@@ -23,6 +23,8 @@ on:
       - "scripts/*.platform-test.ts"
       - "scripts/ci-change-selection.ts"
       - "scripts/clean-committed-head.ts"
+      - "showcase/engine-deployment.ts"
+      - "showcase/m4-incident-operations/**"
   push:
     branches:
       - main
@@ -47,6 +49,8 @@ on:
       - "scripts/*.platform-test.ts"
       - "scripts/ci-change-selection.ts"
       - "scripts/clean-committed-head.ts"
+      - "showcase/engine-deployment.ts"
+      - "showcase/m4-incident-operations/**"
   workflow_dispatch:
 
 permissions:
@@ -111,6 +115,11 @@ jobs:
 
       - name: Verify Product 2 PostgreSQL
         run: ./scripts/pnpm.sh run test:pre-push:platform-postgresql
+
+      # Uses what the step before built, beside a Temporal server of its own.
+      - name: Verify the restore of either database
+        if: ${{ !cancelled() }}
+        run: ./scripts/pnpm.sh run test:restore:hosted:built
 
       # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
       - name: Warn past 70% of the job's limit

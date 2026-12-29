@@ -27,7 +27,7 @@ const historyModule = await import(
     .toString("base64")}`
 ) as Readonly<{
   missingRevisions: (gaps: readonly ExecutionHistoryGap[]) => string;
-  ProcessInstanceExecutionHistory: ComponentType<Readonly<{ batches: readonly CommittedTransitionBatch[]; gaps: readonly ExecutionHistoryGap[] }>>;
+  ProcessInstanceExecutionHistory: ComponentType<Readonly<{ batches: readonly CommittedTransitionBatch[]; inLocalMode: boolean; gaps: readonly ExecutionHistoryGap[] }>>;
 }>;
 
 const batches = [{
@@ -63,7 +63,7 @@ const batches = [{
 }] as const satisfies readonly CommittedTransitionBatch[];
 
 test("shows each record's role, element and element type in revision order, and no scope ordinal", () => {
-  const markup = renderToStaticMarkup(createElement(historyModule.ProcessInstanceExecutionHistory, { batches, gaps: [] }));
+  const markup = renderToStaticMarkup(createElement(historyModule.ProcessInstanceExecutionHistory, { batches, gaps: [], inLocalMode: false }));
 
   assert.deepEqual([...markup.matchAll(/data-revision="(\d+)"/gu)].map((match) => match[1]), ["1", "2", "3", "4"]);
   assert.match(markup, /<strong>Start<\/strong>/u);
@@ -75,7 +75,7 @@ test("shows each record's role, element and element type in revision order, and 
 
 test("shows in its place which steps the platform can no longer reach, when it noticed, and whether nobody expected it", () => {
   const show = (gaps: readonly ExecutionHistoryGap[]) => renderToStaticMarkup(createElement(historyModule.ProcessInstanceExecutionHistory, {
-    batches: [batches[0], { ...batches[1], fromRevision: 9, throughRevision: 10, transitions: [{ ...batches[1].transitions[0], revision: 10 }] }], gaps,
+    inLocalMode: false, batches: [batches[0], { ...batches[1], fromRevision: 9, throughRevision: 10, transitions: [{ ...batches[1].transitions[0], revision: 10 }] }], gaps,
   }));
   const gap = { afterRevision: 3, throughRevision: 8, noticedAtEpochMs: Date.UTC(2026, 11, 28, 12) };
   const markup = show([gap, { afterRevision: 8, throughRevision: 9, noticedAtEpochMs: gap.noticedAtEpochMs, early: true }]);
@@ -84,6 +84,12 @@ test("shows in its place which steps the platform can no longer reach, when it n
   assert.match(markup, /<time dateTime="2026-12-28T12:00:00.000Z">/u);
   assert.match(markup, /<span>Revision 9<\/span>[\s\S]*Somebody deleted these steps in Temporal before their time, or the platform was connected to another server, or it could not read for how\s+long Temporal keeps them/u);
   assert.doesNotMatch(show([gap]), /Unexpected|deleted/u);
+});
+
+test("says of a history in local mode, and of no other, that it may lack steps", () => {
+  const show = (inLocalMode: boolean) => renderToStaticMarkup(createElement(historyModule.ProcessInstanceExecutionHistory, { batches, gaps: [], inLocalMode }));
+  assert.match(show(true), /In local mode a complete history is not guaranteed\.[\s\S]*Steps that Temporal has deleted by then are missing\./u);
+  assert.doesNotMatch(show(false), /local mode|not guaranteed/u);
 });
 
 test("names the first three ranges that are missing and how many more there are", () => {

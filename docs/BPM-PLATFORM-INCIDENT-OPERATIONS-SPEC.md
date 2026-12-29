@@ -403,7 +403,7 @@ A version that the wrong engine registered is not known to the right one: deploy
 
 ### Instances without a record
 
-After Product 2's own database is restored from a backup, instances run in the engine that no list, task or history here shows. The engine still has them, so Product 2 searches its list for them and takes up each one whose version it has. `GET /api/v1/instance-search` tells the operations group what it found; the section on the Incidents page shows it. The search deploys no version and sends no start. The answer names no instance, no address and no Workflow or Run.
+After Product 2's own database is restored from a backup, instances run in the engine that no list, task or history here shows. What an operator does then, step by step, stands in the [backup and restore guide](BACKUP-AND-RESTORE-GUIDE.md). The engine still has them, so Product 2 searches its list for them and takes up each one whose version it has. `GET /api/v1/instance-search` tells the operations group what it found; the section on the Incidents page shows it. The search deploys no version and sends no start. The answer names no instance, no address and no Workflow or Run.
 
 ```ts
 type PublicInstanceSearch = DeepReadonly<{
@@ -457,6 +457,7 @@ A database restored from a backup lacks the versions deployed since, while the e
 - **The same files** means the BPMN file, the semantic profile, the source overlay and the DMN files, by their checksums. The engine keeps them with each deployment. Where they differ from those of the version named in `asVersion`, or the engine has no such version, the answer is 409 `versionNotRestorable`, and nothing is stored.
 - **A new version replaces the current one, lost or not.** What the replaced one had scheduled by a Timer start ends in the engine and does not come back, not even when that version is restored. The answer to the deployment says so where the replaced version is a lost one (`platform.lostVersionReplaced`).
 - **`GET /api/v1/definitions/lost-versions`** names every lost version with its number, its checksums and whether it is the current one. The form “Add BPMN definition” shows them before the button and offers to restore one.
+- **A version that the engine had refused is not among the lost ones.** If its files get the number it had, the engine answers with the same refusal once more, also where its reason is gone by now. Sent again they get the next number, and the engine decides anew.
 - **Two deployments at once** never give one number to two files, and the current version is the one that sending them one after the other leaves. If both send the files of a lost version, that version comes back once, or the later one becomes a new version of the same files.
 - **A limit: a deployment nobody can read** is one whose Workflow Temporal no longer holds, or that was registered by a release before this one. Its process and number are unknown, so a new version can get its number. The platform then never shows the instances of the lost one. The very file that such a deployment has does not get its number again: the engine still has a record of it, which Product 2 asks for before it gives the number, and the file becomes a version of its own. Which version is the current one can be told wrongly here, since only the readable ones are compared. The list, the form and the answer to every deployment name it by the engine's own number (`platform.deploymentUnreadable`).
 - **No answer, no deployment.** The engine has 5 seconds to tell its versions, and no longer than until 27 seconds after the request came in. Otherwise the answer is 503 `engineVersionsUnavailable`, and nothing is stored.
@@ -580,7 +581,7 @@ type PublicUnknownInstances = DeepReadonly<{
     lastReadAt: string | null;
     releasableFrom: string;
   }[];
-  /** How many are left out of `instances` because their stored identity cannot be read. The log of the platform server names each. */
+  /** How many are left out of `instances` because their stored identity cannot be read. The log of the platform server names each once. */
   unreadable: number;
   releases: { releaseId: string; actorId: string; recordedAt: string; instances: number; temporalPutBack: boolean }[];
   runningAgain: PublicHistoryInstances;
@@ -614,7 +615,10 @@ An instance whose end was read, but not all its steps, before Temporal deleted i
 
 An instance whose history was [given up](#incomplete-histories) is asked for as well: every ten minutes each recovery Worker asks for up to 100 of them, chosen at random. One that Temporal does not know can be released like the others an hour later.
 
-One case has no remedy: an ended instance whose steps contradict what Temporal tells of it. They are given up, but not as missing ones, so the step metrics of its version stay unavailable. The log names it.
+Two cases have no remedy, and in both the step metrics of the version stay unavailable:
+
+- An ended instance whose steps contradict what Temporal tells of it. They are given up, but not as missing ones. The log names it.
+- An instance whose history was given up and in whose place Temporal has another instance. Temporal does not answer that the instance is missing, so it never counts as unknown and cannot be released. It stays in `givenUp` and open in the lists.
 
 ### Cancelling an instance
 

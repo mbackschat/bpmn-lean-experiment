@@ -9,6 +9,7 @@ import {
   ExecutionPublicationApiErrorCodes,
   ExecutionPublicationUnavailableMessage,
   parseWireJson,
+  ProjectionFreshnessHttpHeader,
   publicationIdentityForPublicProcessInstance,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -34,8 +35,11 @@ export type ExecutionPublicationDownload = Readonly<{
   filename: string;
 }>;
 
+/** In local mode nobody reads an instance in the background. Such a server does not say how fresh its reading is, and a shared one always does. */
+export type ShownExecution = ExecutionPublicationExport & Readonly<{ inLocalMode: boolean }>;
+
 export type ProcessExecutionApi = Readonly<{
-  getComplete(instance: PublicProcessInstanceIdentity): Promise<ExecutionPublicationExport>;
+  getComplete(instance: PublicProcessInstanceIdentity): Promise<ShownExecution>;
   getExport(instance: PublicProcessInstanceIdentity): Promise<ExecutionPublicationDownload>;
   invalidate(): void;
 }>;
@@ -92,7 +96,7 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
 
   async getComplete(
     requestedInstance: PublicProcessInstanceIdentity,
-  ): Promise<ExecutionPublicationExport> {
+  ): Promise<ShownExecution> {
     const instance = snapshotInstance(requestedInstance);
     const identity = publicationIdentityForPublicProcessInstance(instance);
     const generation = this.#publicationRequests.begin();
@@ -146,7 +150,10 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
           current: page.current,
         };
         try {
-          return decodeExecutionPublicationExport(candidate, identity);
+          return {
+            ...decodeExecutionPublicationExport(candidate, identity),
+            inLocalMode: !response.headers.has(ProjectionFreshnessHttpHeader.ObservedAfterEpochMs),
+          };
         } catch (cause: unknown) {
           throw new ProcessExecutionProtocolError(
             "complete execution publication violates the public contract",

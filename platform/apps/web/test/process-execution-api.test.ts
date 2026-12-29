@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   decodeCanonicalExecutionPublicationExport,
   executionPublicationExportFormat,
+  projectionFreshnessResponseHeaders,
   publicationIdentityForPublicProcessInstance,
   serializeExecutionPublicationExport,
 } from "@bpmn-lean/platform-contracts";
@@ -135,6 +136,13 @@ test("reads one complete publication only from contiguous HTTP pages", async () 
   assert.deepEqual(requests, [
     "https://platform.test/api/v1/process-instances/Instance_1/execution?afterRevision=0&limit=100",
   ]);
+});
+
+test("a server that says how fresh its reading is follows its instances by itself, and one in local mode says nothing", async () => {
+  for (const [headers, inLocalMode] of [[{}, true], [projectionFreshnessResponseHeaders({ observedAfterEpochMs: 1, maxAgeMs: 1_000 }), false]] as const) {
+    const api = new ProcessExecutionApiClient("https://platform.test", async () => Response.json(page(), { headers }));
+    assert.equal((await api.getComplete(instance)).inLocalMode, inLocalMode);
+  }
 });
 
 test("re-reads the moved head from the same cursor without repeating its batches", async () => {
