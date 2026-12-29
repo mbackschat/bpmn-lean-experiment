@@ -1,0 +1,166 @@
+/**
+ * The program a deployment registers with (PC-SCOPE-03): its own document's, plus one copy of each process its Calls
+ * reach in other deployments, taken from the programs those registered with. `packages/differential` holds that the
+ * kernel binds in it what it binds in the program that carries every version.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { CallBindingKind, UnboundCause, kernelProfileOptions, openCalls, programWithCalled, readKernelProgram } from "@bpmn-lean/bpmn-source";
+import type { BoundProgram, KernelJson, KernelRead, RegisteredProgram } from "@bpmn-lean/bpmn-source";
+
+type Json = Record<string, any>;
+
+/** A Call's text is the key. The standards reading, with no relation selected, takes it as a QName. */
+const cibKey = ["CIB-EXT-0045"];
+
+const definitions = (body: string, namespace = "urn:a"): string => `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  xmlns:a="urn:a" xmlns:b="urn:b" id="D" targetNamespace="${namespace}">${body}</bpmn:definitions>`;
+const task = (key: string, id = "Work"): string => `<bpmn:process id="${key}" isExecutable="true"><bpmn:task id="${id}"/></bpmn:process>`;
+const calling = (key: string, ...called: readonly string[]): string => `<bpmn:process id="${key}" isExecutable="true">
+  ${called.map((target, index) => `<bpmn:callActivity id="Call${String(index + 1)}" ${target.includes("=") ? target : `calledElement="${target}"`}/>`).join("")}
+</bpmn:process>`;
+
+async function read(xml: string, relations: readonly string[] = cibKey): Promise<KernelJson> {
+  const result: KernelRead = await readKernelProgram({
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+  }, kernelProfileOptions([...relations]));
+  assert.equal(result.kind, "read", JSON.stringify(result));
+  return (result as Extract<KernelRead, { kind: "read" }>).program;
+}
+
+const registered = (deploymentId: number, program: KernelJson, ...versions: (readonly [string, number])[]): RegisteredProgram =>
+  ({ deploymentId, versions, program });
+const bound = (answer: BoundProgram): Json => {
+  assert.ok("program" in answer, JSON.stringify(answer));
+  return answer.program as Json;
+};
+const carried = (program: Json): string[] => program["processes"].map(({ definition }: Json) =>
+  `${String(definition.key)} ${String(definition.version)} of ${String(definition.deployment)}`);
+const elementIds = (program: Json): string[] => program["elements"].map((entry: Json) => (Object.values(entry)[0] as Json)["header"].id);
+
+test("a program's open Calls name the processes its own document does not declare, each once per element", async () => {
+  const program = await read(definitions(calling("Order", "Check", "Own", "Order", "Score") + task("Own")));
+  assert.deepEqual(openCalls(program).map(({ element, key, binding }) => [element, key, binding]),
+    [["Call1", "Check", CallBindingKind.Latest], ["Call4", "Score", CallBindingKind.Latest]]);
+  assert.deepEqual(openCalls(await read(definitions(task("Check")))), []);
+});
+
+test("under QName resolution a process of the document in another namespace leaves its Call open", async () => {
+  const xml = definitions(calling("Order", "b:Own") + task("Own"));
+  assert.deepEqual(openCalls(await read(xml, [])), [{ element: "Call1", key: "Own", namespace: "urn:b", binding: CallBindingKind.Latest }]);
+  assert.deepEqual(openCalls(await read(definitions(calling("Order", "a:Own") + task("Own")), [])), []);
+});
+
+test("the caller is stamped with its number and versions, and carries the called process of the registered program", async () => {
+  const order = await read(definitions(calling("Order", "Check") + task("Own")));
+  const program = bound(programWithCalled(order, { deploymentId: 7, versions: [["Order", 3], ["Own", 2]] },
+    [registered(4, await read(definitions(task("Check"))), ["Check", 2])]));
+  assert.equal(program["identity"].deployment, 7);
+  assert.deepEqual(carried(program), ["Own 2 of 7", "Check 2 of 4"]);
+  assert.deepEqual(elementIds(program), ["Call1", "Work", "Work@4"]);
+});
+
+test("a chain takes the copies its called process registered with as they are, however new their processes are now", async () => {
+  const check = bound(programWithCalled(await read(definitions(calling("Check", "Score"))), { deploymentId: 2, versions: [["Check", 1]] },
+    [registered(1, await read(definitions(task("Score"))), ["Score", 1])]));
+  const program = bound(programWithCalled(await read(definitions(calling("Order", "Check", "Score"))), { deploymentId: 4, versions: [["Order", 1]] },
+    [registered(2, check, ["Check", 1]), registered(3, await read(definitions(task("Score"))), ["Score", 2])]));
+  assert.deepEqual(carried(program), ["Check 1 of 2", "Score 1 of 1", "Score 2 of 3"]);
+  assert.deepEqual(elementIds(program), ["Call1", "Call2", "Call1@2", "Work@1", "Work@3"]);
+});
+
+test("a process that two called processes carry is carried once", async () => {
+  const score = registered(1, await read(definitions(task("Score"))), ["Score", 1]);
+  const check = bound(programWithCalled(await read(definitions(calling("Check", "Score"))), { deploymentId: 2, versions: [["Check", 1]] }, [score]));
+  const bill = bound(programWithCalled(await read(definitions(calling("Bill", "Score"))), { deploymentId: 3, versions: [["Bill", 1]] }, [score]));
+  const program = bound(programWithCalled(await read(definitions(calling("Order", "Check", "Bill", "Score"))), { deploymentId: 4, versions: [["Order", 1]] },
+    [registered(2, check, ["Check", 1]), registered(3, bill, ["Bill", 1]), score]));
+  assert.deepEqual(carried(program), ["Bill 1 of 3", "Check 1 of 2", "Score 1 of 1"]);
+  assert.equal(new Set(elementIds(program)).size, elementIds(program).length);
+});
+
+test("a called process brings the processes of its own document that it calls, and no other", async () => {
+  const file = await read(definitions(calling("Check", "Inner") + task("Inner") + task("Aside", "Other")));
+  const program = bound(programWithCalled(await read(definitions(calling("Order", "Check"))), { deploymentId: 9, versions: [["Order", 1]] },
+    [registered(5, file, ["Check", 1], ["Inner", 4], ["Aside", 1])]));
+  assert.deepEqual(carried(program), ["Check 1 of 5", "Inner 4 of 5"]);
+});
+
+test("a second process of a registered document is called as its first is", async () => {
+  const file = await read(definitions(calling("Check", "Inner") + task("Inner")));
+  const program = bound(programWithCalled(await read(definitions(calling("Order", "Inner"))), { deploymentId: 9, versions: [["Order", 1]] },
+    [registered(5, file, ["Check", 1], ["Inner", 4])]));
+  assert.deepEqual(carried(program), ["Inner 4 of 5"]);
+});
+
+test("a Call that finds no registered process is unbound for want of it", async () => {
+  const answer = programWithCalled(await read(definitions(calling("Order", "Check"))), { deploymentId: 2, versions: [["Order", 1]] }, []);
+  assert.deepEqual(answer, { unbound: UnboundCause.Missing, call: { element: "Call1", key: "Check", namespace: null, binding: CallBindingKind.Latest }, found: null });
+});
+
+test("a Call bound by version, tag or deployment is unbound, whatever is registered", async () => {
+  const check = registered(1, await read(definitions(task("Check"))), ["Check", 1]);
+  for (const [binding, value] of [[CallBindingKind.Version, `camunda:calledElementVersion="1"`], [CallBindingKind.Deployment, ""],
+    [CallBindingKind.VersionTag, `camunda:calledElementVersionTag="t"`]] as const) {
+    const answer = programWithCalled(await read(definitions(calling("Order", `calledElement="Check" camunda:calledElementBinding="${binding}" ${value}`))),
+      { deploymentId: 2, versions: [["Order", 1]] }, [check]);
+    assert.ok("unbound" in answer, binding);
+    assert.deepEqual([answer.unbound, answer.call.binding], [UnboundCause.Binding, binding], binding);
+  }
+});
+
+test("the newest process of a key in another namespace is no substitute for an older one in the Call's", async () => {
+  const newer = registered(3, await read(definitions(task("Check"), "urn:b"), []), ["Check", 2]);
+  const answer = programWithCalled(await read(definitions(calling("Order", "a:Check")), []), { deploymentId: 4, versions: [["Order", 1]] }, [newer]);
+  assert.ok("unbound" in answer);
+  assert.deepEqual([answer.unbound, answer.found], [UnboundCause.Namespace, { deploymentId: 3, version: 2 }]);
+});
+
+test("a called process registered under other options is unbound, though its profile has the caller's name", async () => {
+  const order = await read(definitions(calling("Order", "Check")));
+  const answer = programWithCalled(order, { deploymentId: 2, versions: [["Order", 1]] },
+    [registered(1, await read(definitions(task("Check")), [...cibKey, "CIB-LIM-0022"]), ["Check", 1])]);
+  assert.ok("unbound" in answer);
+  assert.deepEqual([answer.unbound, answer.found], [UnboundCause.Options, { deploymentId: 1, version: 1 }]);
+});
+
+const waiting = (key: string, name: string, rest = ""): string => `<bpmn:message id="Message_1" name="${name}"/>
+  <bpmn:process id="${key}" isExecutable="true"><bpmn:intermediateCatchEvent id="Wait"><bpmn:messageEventDefinition messageRef="Message_1"/></bpmn:intermediateCatchEvent>${rest}</bpmn:process>`;
+const callCheck = `<bpmn:callActivity id="Call" calledElement="Check"/>`;
+
+test("a Message id that stands for another Message in the called process is refused, by its name where names address", async () => {
+  const relations = [...cibKey, "CIB-LIM-0022"];
+  const as = { deploymentId: 2, versions: [["Order", 1]] } as const;
+  const check = registered(1, await read(definitions(waiting("Check", "Paid")), relations), ["Check", 1]);
+  const answer = programWithCalled(await read(definitions(waiting("Order", "Cancelled", callCheck)), relations), as, [check]);
+  assert.deepEqual(answer, { unbound: UnboundCause.Message, call: { element: "Call", key: "Check", namespace: null, binding: CallBindingKind.Latest },
+    found: { deploymentId: 1, version: 1 }, messageId: "Message_1" });
+  // The same file saved under two names: one Message, whichever process waits for it.
+  assert.deepEqual(carried(bound(programWithCalled(await read(definitions(waiting("Order", "Paid", callCheck)), relations), as, [check]))), ["Check 1 of 1"]);
+});
+
+test("where a Message is its QName, one of the same id and name in another namespace is another Message", async () => {
+  const check = registered(1, await read(definitions(waiting("Check", "Paid"), "urn:b"), []), ["Check", 1]);
+  const answer = programWithCalled(await read(definitions(waiting("Order", "Paid", `<bpmn:callActivity id="Call" calledElement="b:Check"/>`)), []),
+    { deploymentId: 2, versions: [["Order", 1]] }, [check]);
+  assert.ok("unbound" in answer);
+  assert.equal(answer.unbound, UnboundCause.Message);
+});
+
+test("the list of relations and the order of an object's names make no other options", async () => {
+  const check = await read(definitions(task("Check"))) as Json;
+  const reversed = (value: any): any => Array.isArray(value) ? value.map(reversed) : value !== null && typeof value === "object"
+    ? Object.fromEntries(Object.entries(value).reverse().map(([name, entry]) => [name, reversed(entry)])) : value;
+  const stored = reversed({ ...check, options: { ...check["options"], relations: ["CIB-AGR-0001"] } }) as KernelJson;
+  assert.deepEqual(carried(bound(programWithCalled(await read(definitions(calling("Order", "Check"))), { deploymentId: 2, versions: [["Order", 1]] },
+    [registered(1, stored, ["Check", 1])]))), ["Check 1 of 1"]);
+});
+
+test("what it was given is left as it was", async () => {
+  const [order, check] = [await read(definitions(calling("Order", "Check"))), await read(definitions(task("Check")))];
+  const before = structuredClone([order, check]);
+  programWithCalled(order, { deploymentId: 2, versions: [["Order", 1]] }, [registered(1, check, ["Check", 1])]);
+  assert.deepEqual([order, check], before);
+});

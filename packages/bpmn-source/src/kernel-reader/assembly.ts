@@ -16,8 +16,8 @@ import type { KernelJson } from "./wire.js";
 /** One deployment of the population: its deploy ordinal and its reader program, whose identity holds its root's version tag. */
 export type AssemblyDeployment = Readonly<{ deploymentId: number; program: KernelJson }>;
 
-type Fields = { [key: string]: KernelJson };
-type Rename = (id: string) => string;
+export type Fields = { [key: string]: KernelJson };
+export type Rename = (id: string) => string;
 
 /**
  * A copied element's identifier: unique in the program because a source document's identifiers are `xsd:ID`, which
@@ -26,26 +26,26 @@ type Rename = (id: string) => string;
  */
 export const carriedId = (id: string, deploymentId: number): string => `${id}@${String(deploymentId)}`;
 
-function fields(value: KernelJson | undefined, where: string): Fields {
+export function fields(value: KernelJson | undefined, where: string): Fields {
   if (value === null || value === undefined || typeof value !== "object" || Array.isArray(value)) {
     throw new TypeError(`assembly: ${where} is not an object`);
   }
   return value;
 }
 
-function strings(value: KernelJson | undefined, where: string): string[] {
+export function strings(value: KernelJson | undefined, where: string): string[] {
   if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
     throw new TypeError(`assembly: ${where} is not a list of identifiers`);
   }
   return value as string[];
 }
 
-function string(value: KernelJson | undefined, where: string): string {
+export function string(value: KernelJson | undefined, where: string): string {
   if (typeof value !== "string") throw new TypeError(`assembly: ${where} is not a string`);
   return value;
 }
 
-const jsonList = (value: KernelJson | undefined, where: string): KernelJson[] => {
+export const jsonList = (value: KernelJson | undefined, where: string): KernelJson[] => {
   if (!Array.isArray(value)) throw new TypeError(`assembly: ${where} is not a list`);
   return value;
 };
@@ -54,7 +54,7 @@ const optional = (value: KernelJson | undefined, rename: Rename, where: string):
   value === null ? null : rename(string(value, where));
 
 /** A constructor in the IL's wire form: a nullary one is its name, any other `{"<name>": {<arguments>}}`. */
-function variant(value: KernelJson | undefined, where: string): [string, Fields] {
+export function variant(value: KernelJson | undefined, where: string): [string, Fields] {
   if (typeof value === "string") return [value, {}];
   const entries = Object.entries(fields(value, where));
   const [entry] = entries;
@@ -62,7 +62,7 @@ function variant(value: KernelJson | undefined, where: string): [string, Fields]
   return [entry[0], fields(entry[1], where)];
 }
 
-enum ElementKind { Activity = "activity", Scope = "scope", Event = "event", Gateway = "gateway", Start = "start" }
+export enum ElementKind { Activity = "activity", Scope = "scope", Event = "event", Gateway = "gateway", Start = "start" }
 enum ThrowKind {
   None = "none", Message = "message", Signal = "signal", Error = "error", Escalation = "escalation",
   Compensation = "compensation", Cancel = "cancel", Terminate = "terminate",
@@ -180,21 +180,25 @@ function renameElement(element: KernelJson, rename: Rename): KernelJson {
   return assertNever(kind);
 }
 
-const headerFields = (element: KernelJson): Fields => fields(variant(element, "element")[1]["header"], "header");
+export const headerFields = (element: KernelJson): Fields => fields(variant(element, "element")[1]["header"], "header");
+
+/** What a Call Activity says of its Call, `null` for any other element. */
+export function callPayload(element: KernelJson): Fields | null {
+  const [tag, args] = variant(element, "element");
+  if (tag !== ElementKind.Activity) return null;
+  const [work, call] = variant(fields(args["payload"], "payload")["work"], "work");
+  return work === "call" ? fields(call["payload"], "call") : null;
+}
 
 /** The keys a program's Calls name: each resolved QName's local part. */
 function calledKeys(program: Fields): string[] {
   return jsonList(program["elements"], "elements").flatMap((element) => {
-    const [tag, args] = variant(element, "element");
-    if (tag !== ElementKind.Activity) return [];
-    const [work, call] = variant(fields(args["payload"], "payload")["work"], "work");
-    if (work !== "call") return [];
-    const qName = fields(call["payload"], "call")["calledQName"] ?? null;
+    const qName = callPayload(element)?.["calledQName"] ?? null;
     return qName === null ? [] : [string(fields(qName, "called QName")["localName"], "called QName")];
   });
 }
 
-type Source = Readonly<{
+export type Source = Readonly<{
   definition: Fields;
   topLevel: readonly string[];
   variables: KernelJson;
@@ -204,8 +208,14 @@ type Source = Readonly<{
   listeners: KernelJson;
 }>;
 
+/** A called process of a program as a copy's source, under `definition`. */
+export const sourceOf = (process: Fields, definition: Fields): Source => ({
+  definition, topLevel: strings(process["children"], "children"), variables: process["variables"] ?? [], executable: process["executable"] ?? false,
+  declarations: process["declarations"] ?? [], priorities: process["priorities"] ?? { job: null, task: null }, listeners: process["listeners"] ?? [],
+});
+
 /** The process of key `key` a deployment's program declares, its root or one of its called processes. */
-function sourceProcess(deployment: AssemblyDeployment, key: string): Source | null {
+export function sourceProcess(deployment: AssemblyDeployment, key: string): Source | null {
   const program = fields(deployment.program, "program");
   const identity = fields(program["identity"], "identity");
   const processes = jsonList(program["processes"], "processes").map((entry) => fields(entry, "called process"));
@@ -225,23 +235,13 @@ function sourceProcess(deployment: AssemblyDeployment, key: string): Source | nu
     };
   }
   const process = processes.find((entry) => fields(entry["definition"], "definition")["key"] === key);
-  if (process === undefined) return null;
-  return {
-    definition: stamp(fields(process["definition"], "definition")["versionTag"] ?? null),
-    topLevel: strings(process["children"], "children"),
-    variables: process["variables"] ?? [],
-    executable: process["executable"] ?? false,
-    declarations: process["declarations"] ?? [],
-    priorities: process["priorities"] ?? { job: null, task: null },
-    listeners: process["listeners"] ?? [],
-  };
+  return process === undefined ? null : sourceOf(process, stamp(fields(process["definition"], "definition")["versionTag"] ?? null));
 }
 
-type Copy = Readonly<{ process: KernelJson; elements: KernelJson[]; flows: KernelJson[]; calls: string[] }>;
+export type Copy = Readonly<{ process: KernelJson; elements: KernelJson[]; flows: KernelJson[]; calls: string[] }>;
 
-/** A renamed copy of one process: its elements in program order, its boundaries' and elements' flows, its Calls' keys. */
-function copyOf(deployment: AssemblyDeployment, source: Source): Copy {
-  const program = fields(deployment.program, "program");
+/** A copy of one process of `program`, renamed: its elements in program order, its boundaries' and elements' flows, its Calls' keys. */
+export function copyOf(program: Fields, source: Source, rename: Rename): Copy {
   const elements = jsonList(program["elements"], "elements");
   const parents = new Map(elements.map(headerFields).map((header) => [string(header["id"], "element id"), header["parent"]]));
   const topLevel = new Set(source.topLevel);
@@ -259,7 +259,6 @@ function copyOf(deployment: AssemblyDeployment, source: Source): Copy {
     const boundaryIds = boundaries.map((entry) => string(fields(entry, "boundary")["id"], "boundary id"));
     return [string(headerFields(element)["id"], "element id"), ...boundaryIds];
   }));
-  const rename: Rename = (id) => carriedId(id, deployment.deploymentId);
   const flows = jsonList(program["flows"], "flows").map((entry) => fields(entry, "flow"))
     .filter((flow) => owned.has(string(flow["source"], "flow source")))
     .map((flow) => ({ ...flow, id: rename(string(flow["id"], "flow id")), source: rename(string(flow["source"], "flow source")),
@@ -292,7 +291,7 @@ export function assembleProgram(deployments: ReadonlyArray<AssemblyDeployment>, 
       .sort((left, right) => left.deploymentId - right.deploymentId)
       .flatMap((deployment) => {
         const source = sourceProcess(deployment, key);
-        return source === null ? [] : [copyOf(deployment, source)];
+        return source === null ? [] : [copyOf(fields(deployment.program, "program"), source, (id) => carriedId(id, deployment.deploymentId))];
       });
     copies.set(key, found);
     pending.push(...found.flatMap((copy) => copy.calls));
