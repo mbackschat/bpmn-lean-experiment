@@ -110,7 +110,7 @@ import type {
 } from "./family-loops.js";
 import {
   checkRecoveryWorkerReadiness,
-  requireRecoveryWorkerStore,
+  confirmRecoveryWorkerStore,
 } from "./readiness.js";
 import type {
   RecoveryWorkerReadinessOptions,
@@ -147,6 +147,7 @@ export async function createRecoveryWorker(
   overrides: RecoveryWorkerCompositionOverrides = {},
 ): Promise<RecoveryWorkerRuntime> {
   const config = snapshotRecoveryWorkerConfig(configValue);
+  const failing = config.healthFile === null ? null : new FailingFamilies(config.healthFile);
   const createDatabase = overrides.createPostgresqlRuntime ?? createDatabaseRuntime;
   const database = createDatabase(config);
   const reportFailure = overrides.reportFailure ?? createRecoveryFailureReporter();
@@ -163,7 +164,7 @@ export async function createRecoveryWorker(
       store,
       reportFailure,
     );
-    const failing = config.healthFile === null ? null : new FailingFamilies(config.healthFile);
+    failing?.started();
     return new RecoveryWorkerRuntime(
       loops,
       engine,
@@ -241,7 +242,7 @@ function createDomainRecoveryLoops(
     concurrency: config.concurrencyPerFamily,
     pollingDelayMs: config.pollingDelayMs,
     createLeaseToken: randomUUID,
-    confirmStore: async () => { await requireRecoveryWorkerStore(storeCheck(database, config, store)); },
+    confirmStore: async () => { await confirmRecoveryWorkerStore(storeCheck(database, config, store)); },
     reportFailure,
   });
 }
