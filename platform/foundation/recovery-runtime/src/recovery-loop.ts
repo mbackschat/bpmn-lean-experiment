@@ -162,10 +162,10 @@ export class RecoveryLoop {
     signal: AbortSignal,
     observeRun: RecoveryLoopObserver,
   ): Promise<void> {
+    this.#stop = signal;
     if (typeof observeRun !== "function") {
       throw new TypeError("recovery observeRun must be a function");
     }
-    this.#stop = signal;
     while (!signal.aborted) {
       const { run, settlementFailure } = await this.#runBatch();
       await observeRun({ ...run }, settlementFailure);
