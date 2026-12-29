@@ -67,7 +67,7 @@ import {
   BpmnProcessExecutionPublicationGateway,
   BpmnProcessFlowNodeOccurrenceGateway,
 } from "./process-publication-gateway.js";
-import { BpmnProcessWorkGateway } from "./process-work-gateway.js";
+import { BpmnProcessWorkGateway, type RefusedCompletion } from "./process-work-gateway.js";
 import { BpmnTimerStartGateway } from "./timer-start-gateway.js";
 
 export const DefinitionCompilationStatus = EngineDefinitionCompilationStatus;
@@ -382,6 +382,8 @@ export type BpmnEngineGatewayRuntimeOptions = GatewayLimits & Readonly<{
   servedRequirements: EngineServedRequirements;
   /** Told why the engine host failed a read that the engine answers as unavailable. */
   reportFailure: (error: unknown) => void;
+  /** Told each refused completion of a task (`BpmnProcessWorkGateway`). */
+  reportRefusedCompletion: (refused: RefusedCompletion) => void;
   /**
    * The engine host to run against instead of a Temporal connection opened from the options above, such as the
    * in-process host of `@bpmn-lean/platform-engine-gateway/testing`; it must serve `temporalTaskQueue`,
@@ -424,7 +426,7 @@ export class BpmnEngineGatewayRuntime {
     this.timerStarts = new BpmnTimerStartGateway(host);
     this.messageStartHost = new BpmnDefinitionMessageStartGateway(context);
     this.correlatedMessageHost = new BpmnDefinitionCorrelatedMessageGateway(context);
-    this.processWork = new BpmnProcessWorkGateway(host);
+    this.processWork = new BpmnProcessWorkGateway(host, options.reportRefusedCompletion);
     this.processOperations = new BpmnProcessOperationsGateway(host);
     this.processExecution = new BpmnProcessExecutionPublicationGateway(host);
     this.processFlowNodeOccurrences = new BpmnProcessFlowNodeOccurrenceGateway(host);
@@ -562,5 +564,6 @@ export {
   type ProcessWorkObservationRequest,
   type ProcessWorkObservationResult,
   type ProcessWorkTask,
+  type RefusedCompletion,
   type SerializedProcessWorkLocator,
 } from "./process-work-gateway.js";

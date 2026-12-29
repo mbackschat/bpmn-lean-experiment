@@ -181,8 +181,8 @@ test("a refused completion is told by a reason of the platform's own, and a code
   const at = { locator: new BpmnProcessWorkGateway(host).canonicalLocator("I"), hostingProcessInstanceId: "I" };
   const stimulus = { kind: "completeUserTaskInstance", commandId: "c", taskId: { processInstanceId: "I", elementId: "T", activation: 1 }, submittedValues: [] } as const;
   for (const [code, reason] of [
-    ["host.capacity.stimulus", "valueTooLarge"], ["host.capacity.state", "instanceTooLarge"], ["host.capacity.publicationBatch", "instanceTooLarge"],
-    ["host.capacity.continuation", "instanceTooLarge"], ["host.capacity.effectRequest", "instanceTooLarge"], ["host.capacity.pendingTimers", "tooManyTimers"],
+    ["host.capacity.stimulus", "valueTooLarge"], ["host.capacity.state", "tooMuchData"], ["host.capacity.publicationBatch", "tooManySteps"], ["closure-bound", "tooManySteps"],
+    ["host.capacity.continuation", "tooMuchData"], ["host.capacity.effectRequest", "tooMuchData"], ["host.capacity.pendingTimers", "tooManyTimers"],
     ["host.capacity.handlerKey", null], ["exclusive-gateway-no-outgoing-flow", null],
   ] as const) {
     const refusing = { ...host, processes: { command: async () => ({ outcome: "unsupported", code, revision: null }) } } as unknown as MemoryEngineHost;
@@ -385,6 +385,7 @@ test("a runtime whose engine host cannot be reached answers unavailable and tell
     servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
     temporalAddress: "127.0.0.1:1", temporalTls: null, temporalNamespace: "default", temporalTaskQueue: "unreachable", temporalConnectTimeoutMs: 100,
     reportFailure: (error) => { told.push(error); },
+    reportRefusedCompletion: () => undefined,
   });
   try {
     const observed = await runtime.processOperations.observeIncidents({

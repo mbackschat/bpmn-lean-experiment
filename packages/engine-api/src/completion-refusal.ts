@@ -10,9 +10,21 @@ export const engineTaskNotOpenCode = "unknown-user-task";
 /** A submitted value lies outside what the engine stores, or all of them together are more than one command carries. */
 export const engineValueTooLargeCodes: readonly string[] = ["value-outside-domain", capacityCode(CapacityBound.Stimulus)];
 
-/** With these values the instance would hold, publish or send a handler more at once than the engine takes. */
-export const engineInstanceDataTooLargeCodes: readonly string[] =
-  [CapacityBound.State, CapacityBound.PublicationBatch, CapacityBound.Continuation, CapacityBound.EffectRequest].map(capacityCode);
+/** A later step computed a text, a number or a collection that the engine does not store. */
+export const engineComputedValueCodes: readonly string[] = [
+  "juel.resultOutsideDomain", "juel.textCapacity", "juel.decimalRange", "mapping.valueOutsideDomain", "write.valueOutsideDomain",
+  "decision-result-outside-domain", "decision-conversion-range",
+];
+
+/** The instance would hold more data, or hand a handler more at once, than the engine takes. */
+export const engineTooMuchDataCodes: readonly string[] =
+  [CapacityBound.State, CapacityBound.Continuation, CapacityBound.EffectRequest].map(capacityCode);
+
+/**
+ * The completion would run more steps at once than the engine publishes or runs. A publication holds steps and occurrences and
+ * no value of a variable, so no shorter text helps, and the host does not say whether the steps would ever have ended.
+ */
+export const engineTooManyStepsCodes: readonly string[] = [capacityCode(CapacityBound.PublicationBatch), "closure-bound"];
 
 /** After the completion more Timers would be due in the instance than the engine keeps. */
 export const engineTooManyTimersCode = capacityCode(CapacityBound.PendingTimers);

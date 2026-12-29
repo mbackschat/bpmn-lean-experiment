@@ -52,7 +52,7 @@ import {
 import type {
   BpmnEngineGatewayRuntime,
 } from "@bpmn-lean/platform-engine-gateway";
-import { writeToStderr } from "@bpmn-lean/platform-failure-log";
+import { writeFactLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
 import {
   FakeActorResolver,
   OperationsAuthorizationDecision,
@@ -693,5 +693,6 @@ function createEngineGatewayRuntime(
     temporalConnectTimeoutMs: config.temporalConnectTimeoutMs,
     ...engineDeploymentRuntimeOptions(config.engineDeployment),
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.Engine, error),
+    reportRefusedCompletion: (refused) => { writeFactLine({ event: "completionRefused", ...refused }); },
   });
 }

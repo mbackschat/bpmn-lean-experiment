@@ -63,7 +63,7 @@ import {
   messageStartPublicationWorkflowId,
 } from "@bpmn-lean/platform-engine-gateway";
 import type { BpmnEngineGatewayRuntimeOptions } from "@bpmn-lean/platform-engine-gateway";
-import { writeToStderr } from "@bpmn-lean/platform-failure-log";
+import { writeFactLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
 import {
   IncidentActionAuditOutboxService,
   IncidentActionReconciliationService,
@@ -226,6 +226,7 @@ async function createLocalPlatformServer(
     earlierPublicationWaitMs: answerLimitMs * earlierPartShare,
     ...engineDeploymentRuntimeOptions(snapshot.engineDeployment),
     reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.Engine, error),
+    reportRefusedCompletion: (refused) => { writeFactLine({ event: "completionRefused", ...refused }); },
     ...(engineHostRuntime === undefined ? {} : { engineHostRuntime }),
   });
   const artifacts = new FileArtifactStore(

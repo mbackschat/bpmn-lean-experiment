@@ -49,23 +49,27 @@ const answers = {
 
 test("each refusal of the engine tells the person what became of the task and what to do, and never the engine's word for it", () => {
   const told = (engineResult: object) =>
-    rejectedCompletionMessage({ state: "rejected", actionId: "a", taskId, engineResult } as Parameters<typeof rejectedCompletionMessage>[0]);
+    rejectedCompletionMessage({ state: "rejected", actionId: "7f3a", taskId, engineResult } as Parameters<typeof rejectedCompletionMessage>[0]);
   const semantic = (outcome: string, reason?: string) => told({ kind: "semantic", outcome, ...(reason === undefined ? {} : { reason }) });
   const messages = [
-    [semantic("rejected", "taskNotOpen"), /^This task is no longer open: .* Nothing you entered was taken\. Go back to the tasks/u],
+    [semantic("rejected", "taskNotOpen"), /^This task is no longer open: .* Nothing you entered was taken\. Copy what you want to keep, then go back to the tasks/u],
     [semantic("rejected", "valueTooLarge"), /too long for the engine to store.*Shorten the longest texts/u],
-    [semantic("unsupported", "instanceTooLarge"), /more data at once than the engine can take.*Shorter texts can help/u],
+    [semantic("unsupported", "resultNotStorable"), /a later step computes something from these entries that the engine cannot store.*Shorter texts or smaller numbers can help/u],
+    [semantic("unsupported", "tooMuchData"), /more data at once than the engine can take.*Shorter texts can help/u],
+    [semantic("unsupported", "tooManySteps"), /more steps at once than the engine can take, as in a loop that does not end.*Check your entries/u],
     [semantic("unsupported", "tooManyTimers"), /more Timers at once than the engine can keep/u],
-    [semantic("rolledBack"), /a later step cannot go on with these entries.*Check your entries/u],
-    [semantic("semanticFailure"), /a later step cannot go on with these entries.*Check your entries/u],
-    [semantic("unsupported"), /something that the engine cannot carry out.*maintains the process model/u],
+    [semantic("rolledBack"), /because a later step failed.*Check your entries, since that step may depend on them/u],
+    [semantic("semanticFailure"), /because a later step failed.*Check your entries, since that step may depend on them/u],
+    [semantic("unsupported"), /something that the engine cannot carry out/u],
     [semantic("rejected"), /^The engine refused the completion\. Nothing was changed\./u],
   ] as const;
   for (const [message, expected] of messages) {
     assert.match(message, expected);
     assert.doesNotMatch(message, /semantic|rolledBack|unsupported|host\.|undefined/u);
+    assert.equal(message.includes("tell whoever"), message.includes("Name action 7f3a to them"), "whoever is told needs what the log names it by");
   }
-  assert.equal(new Set(messages.map(([message]) => message)).size, 7, "only a rolled back and a failed step read alike");
+  assert.equal(new Set(messages.map(([message]) => message)).size, 9, "only a rolled back and a failed step read alike");
+  assert.doesNotMatch(semantic("unsupported", "tooManySteps"), /horter/u, "no shorter text ends a loop");
 });
 
 for (const code of WorkApiErrorCodes) {

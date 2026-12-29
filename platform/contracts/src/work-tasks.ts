@@ -175,8 +175,12 @@ export enum CompletionRefusalReason {
   TaskNotOpen = "taskNotOpen",
   /** A submitted value, or all together, are more than the engine stores. */
   ValueTooLarge = "valueTooLarge",
+  /** A later step computes from the values one that the engine does not store. */
+  ResultNotStorable = "resultNotStorable",
   /** With these values the instance would hold or pass on more data at once than the engine takes. */
-  InstanceTooLarge = "instanceTooLarge",
+  TooMuchData = "tooMuchData",
+  /** With these values the instance would run more steps at once than the engine takes, whether or not they ever ended. */
+  TooManySteps = "tooManySteps",
   /** After the completion the instance would wait for more Timers at once than the engine keeps. */
   TooManyTimers = "tooManyTimers",
 }

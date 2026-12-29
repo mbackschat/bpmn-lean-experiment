@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
+import { FormValidationIssueCode } from "@bpmn-lean/platform-contracts";
 import type {
   FormValidationIssue,
   PublicStructuredTaskFormV1,
@@ -239,7 +240,8 @@ test("an action whose own value the engine cannot store says that no entry helps
   const broken = { ...form, taskDefinition: { ...taskDefinition, form: { ...taskDefinition.form, actions: [{ ...approve!, resolutionValue: "a".repeat(1_025) }, ...others] } } } as unknown as PublicStructuredTaskFormV1;
   const result = module.prepareStructuredFormSubmission(broken, "approve", module.initialStructuredFormDraft(broken));
   assert.deepEqual(result, { kind: "rejected", issues: [{ code: "valueTooLarge", target: { kind: "resolutionAction" } }] });
-  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, { form: broken, issues: result.issues, onSubmit: () => undefined }));
+  const issues: readonly FormValidationIssue[] = [{ code: FormValidationIssueCode.ValueTooLarge, target: { kind: "resolutionAction" } }];
+  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, { form: broken, issues, onSubmit: () => undefined }));
   assert.match(html, /This choice cannot be submitted, whatever you enter: its own value in the process model is longer than the engine can store\./u);
 });
 
