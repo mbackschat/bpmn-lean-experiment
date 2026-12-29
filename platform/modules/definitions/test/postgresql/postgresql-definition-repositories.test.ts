@@ -440,6 +440,8 @@ async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
         bpmn_platform.definition_engine_registrations,
         bpmn_platform.definition_engine_deployments,
         bpmn_platform.definition_decision_files,
+        bpmn_platform.definition_timer_start_marks,
+        bpmn_platform.definition_starts_by_hand,
         bpmn_platform.definition_timer_starts,
         bpmn_platform.definition_versions,
         bpmn_platform.definition_version_heads,
