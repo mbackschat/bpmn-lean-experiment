@@ -114,15 +114,12 @@ export class WorkCompletionService {
       const form = visible.detail.form;
       if (form === null || "schemaVersion" in form) return { kind: "notFound" };
       const field = form.fields[0];
-      if (field.compatibility === "incompatible") {
-        return { kind: "formValueIncompatible" };
-      }
       if (request.shownVersions !== undefined && request.shownVersions[0] !== form.valueVersions[0]) {
         return rejected([{ code: FormValidationIssueCode.CurrentValueChanged, target: { kind: "field", key: field.key } }]);
       }
       const submittedField = projectSubmittedField(field, request.submittedValues[0]);
       if (submittedField === null) return { kind: "formValueIncompatible" };
-      if (submittedField.declaredType === "string" && textFieldRoom(submittedField.value.value) < 0) {
+      if (submittedField.value.kind === "string" && textFieldRoom(submittedField.value.value) < 0) {
         return rejected([{ code: FormValidationIssueCode.ValueTooLarge, target: { kind: "field", key: field.key } }]);
       }
       binding = {
@@ -248,6 +245,11 @@ function projectSubmittedField(
     case "boolean":
       return field.type === "boolean"
         ? { key: field.key, declaredType: "boolean", value: submitted.value }
+        : null;
+    case "null":
+    case "kept":
+      return field.compatibility === "incompatible"
+        ? { key: field.key, declaredType: field.type, value: submitted.value }
         : null;
   }
 }

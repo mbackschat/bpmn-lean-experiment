@@ -22,6 +22,7 @@ import {
 import { CompletionRefusalReason } from "./work-tasks.js";
 import type { WirePosition } from "./strict-json.js";
 import type {
+  LegacyWorkCompletionRequest,
   StructuredWorkCompletionRequestV1,
 } from "./work-completion-contracts.js";
 import type {
@@ -70,13 +71,7 @@ export function decodeWorkCompletionRequest(value: unknown): WorkCompletionReque
   const submitted = submittedValues[0];
   requireObject(submitted, "Work completion request.submittedValues[0]");
   requireExactKeys(submitted, "Work completion request.submittedValues[0]", ["key", "value"]);
-  const decodedValue = decodePublicFormValue(
-    readOwn(submitted, "value"),
-    "Work completion request.submittedValues[0].value",
-  );
-  if (decodedValue.kind !== "string" && decodedValue.kind !== "boolean") {
-    throw new TypeError("Work completion request value must be a string or Boolean submission");
-  }
+  const decodedValue = decodeLegacySubmittedValue(readOwn(submitted, "value"));
   return {
     taskId: decodePublicWorkTaskId(readOwn(value, "taskId"), "Work completion request.taskId"),
     expectedClaimGeneration: requirePositiveSafeInteger(
@@ -94,6 +89,20 @@ export function decodeWorkCompletionRequest(value: unknown): WorkCompletionReque
       ? { shownVersions: [decodeValueVersions(readOwn(value, "shownVersions"), 1, "Work completion request.shownVersions")[0]!] as const }
       : {}),
   };
+}
+
+function decodeLegacySubmittedValue(value: unknown): LegacyWorkCompletionRequest["submittedValues"][0]["value"] {
+  const label = "Work completion request.submittedValues[0].value";
+  requireObject(value, label);
+  if (readOwn(value, "kind") === "kept") {
+    requireExactKeys(value, label, ["kind"]);
+    return { kind: "kept" };
+  }
+  const decoded = decodePublicFormValue(value, label);
+  if (decoded.kind !== "string" && decoded.kind !== "boolean" && decoded.kind !== "null") {
+    throw new TypeError("Work completion request value must be a string or Boolean submission, null or kept");
+  }
+  return decoded;
 }
 
 export function decodeWorkCompletionResult(value: unknown): WorkCompletionResult {

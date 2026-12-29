@@ -24,7 +24,17 @@ import type { WorkCompletionSubmission } from "./work-completion-operation";
 import { isCompletionUnresolved, WorkCompletionViewKind } from "./work-completion-operation";
 import { TaskDetailCurrentness } from "./task-detail-reading.ts";
 import { structuredFormStateKey } from "./structured-form-state-key.ts";
-import { ChangedValueNote, changedValueMessage, useStoredValues } from "./stored-value.tsx";
+import {
+  ChangedValueNote,
+  changedValueMessage,
+  changedValuesRule,
+  enteredText,
+  isLeftAlone,
+  MisfitNote,
+  ReplacementChoice,
+  storedValueText,
+  useStoredValues,
+} from "./stored-value.tsx";
 import { WorkTextField } from "./work-text-field.tsx";
 import styles from "./work-inbox.module.css";
 
@@ -204,9 +214,6 @@ export function WorkTaskForm({
   }
   const field = detail.form?.fields[0];
   if (field === undefined) return <p>This task has no generated form.</p>;
-  if (field.compatibility === "incompatible") {
-    return <p role="alert">The current value does not match the declared field type.</p>;
-  }
   return (
     <>
       {outdatedNotice}
@@ -233,17 +240,24 @@ function GeneratedForm({ form, field, isDisabled, isPending, issues, onComplete 
   issues: readonly FormValidationIssue[];
   onComplete: WorkTaskFormProps["onComplete"];
 }>) {
-  const [entry, setEntry] = useState<string | boolean>();
+  // `null` where the person chose to remove a stored value that the field cannot show.
+  const [entry, setEntry] = useState<string | boolean | null>();
   const [isStopped, setStopped] = useState(false);
   const stored = useStoredValues(form, issues, isDisabled);
   const changedFrom = stored.changedFrom(field.key);
   const initial = initialFormValue(field);
+  const isMisfit = field.compatibility === "incompatible";
+  const storedValue = storedValueText(field.currentValue);
   const isRefused = isStopped || issues.some(({ code }) => code === FormValidationIssueCode.CurrentValueChanged);
   function submit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     const stopped = stored.stopForChanges([field.key]).length > 0;
     setStopped(stopped);
     if (stopped) return;
+    if (isMisfit && (entry === null || isLeftAlone(entry))) {
+      onComplete({ kind: entry === null ? "null" : "kept" });
+      return;
+    }
     const data = new FormData(event.currentTarget);
     switch (field.type) {
       case "string":
@@ -278,11 +292,28 @@ function GeneratedForm({ form, field, isDisabled, isPending, issues, onComplete 
           value={typeof entry === "boolean" ? entry : initial.kind === "boolean" ? initial.value : null}
           onChange={setEntry}
           isDisabled={isDisabled}
+          isRequired={!isMisfit}
         />
       )}
       {changedFrom === undefined ? null : (
-        <ChangedValueNote from={changedFrom} to={field.currentValue} isEntered={entry !== undefined} />
+        <ChangedValueNote from={storedValueText(changedFrom)} to={storedValue}>
+          {isMisfit || entry === undefined ? null : (
+            <ReplacementChoice entry={enteredText(entry)} isDisabled={isDisabled} onKeep={() => setEntry(undefined)} stored={storedValue} />
+          )}
+        </ChangedValueNote>
       )}
+      {isMisfit ? (
+        <MisfitNote
+          entry={entry}
+          entryText={enteredText(entry)}
+          isDisabled={isDisabled}
+          isRequired={false}
+          onChange={setEntry}
+          reason={field.currentValue.kind === "unsupported" ? "." : field.type === "string" ? ", which is not a text." : ", which is neither true nor false."}
+          stored={storedValue}
+        />
+      ) : null}
+      <p className={styles.helpText}>{changedValuesRule}</p>
       {isDisabled && !isPending ? null : (
         <Button type="submit" isPending={isPending}>Complete task</Button>
       )}

@@ -20,7 +20,8 @@ export type LegacyWorkCompletionRequest = DeepReadonly<{
   expectedClaimGeneration: number;
   submittedValues: [{
     key: string;
-    value: Extract<PublicFormValue, { kind: "string" | "boolean" }>;
+    /** `kept` leaves a stored value that does not fit the field as it is, and null removes it; for one that fits, neither. */
+    value: Extract<PublicFormValue, { kind: "string" | "boolean" | "null" }> | { kind: "kept" };
   }];
   shownVersions?: [string];
 }>;

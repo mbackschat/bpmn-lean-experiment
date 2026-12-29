@@ -227,6 +227,28 @@ test("a field that another step changed since it was shown stops the completion,
   }
 });
 
+test("a value that changes again after the stop is stopped again, until the last one was shown", async () => {
+  const flags = (...value: string[]): EngineInputVariable => ({ name: "riskFlags", value: { kind: "stringList", value } });
+  const harness = await createHarness({ inputVariables: [high] });
+  try {
+    await claim(harness);
+    const send = async (actionId: string, shownVersions: readonly string[]) => {
+      const result = await harness.service.completeTask(actionId, { ...structuredRequest("approve", { riskFlags: ["high"] }), shownVersions });
+      return result.kind;
+    };
+    const opened = await harness.versions();
+    harness.store([flags("low")]);
+    assert.equal(await send("first", opened), "formValidationFailed");
+    const shown = await harness.versions();
+    harness.store([flags("high", "low")]);
+    assert.equal(await send("second", shown), "formValidationFailed");
+    assert.equal(harness.completionCalls, 0);
+    assert.equal(await send("third", await harness.versions()), "result");
+  } finally {
+    await harness.close();
+  }
+});
+
 test("a changed field that the action hides stops nothing and is kept", async () => {
   const harness = await createHarness({ inputVariables: [reason("first")] });
   try {

@@ -204,6 +204,11 @@ function snapshotSubmittedField(
 ): LegacyWorkCompletionBinding["submittedField"] {
   requireExactKeys(field, "submitted field", ["declaredType", "key", "value"]);
   const key = requireString(field.key, "submitted field key");
+  const { value } = field;
+  if ((value.kind === "null" || value.kind === "kept") && (field.declaredType === "string" || field.declaredType === "boolean")) {
+    requireExactKeys(value, "submitted decision", ["kind"]);
+    return { key, declaredType: field.declaredType, value: { kind: value.kind } };
+  }
   if (field.declaredType === "string") {
     requireExactKeys(field.value, "submitted string value", ["kind", "value"]);
     if (field.value.kind !== "string") {

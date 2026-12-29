@@ -178,7 +178,7 @@ Product 2 computes `submittedValues` as follows:
 
 1. reject an unknown action, unknown or duplicate key, hidden submitted field, missing required visible field, wrong type, failed bound, invalid option, or duplicate list member;
 2. normalize each accepted multiple-choice list into catalog option declaration order, so permutations of the same selected set have one durable meaning;
-3. emit one binding for every field, because the completion submits the task's whole OutputSet: tagged null for an optional visible blank, and `kept` for a field hidden for the chosen action (below) and for a visible one that was left alone with a value that does not fit it;
+3. emit one binding for every field, because the completion submits the task's whole OutputSet: tagged null for an optional visible blank ([what blank means](#an-emptied-field)), and `kept` for a field hidden for the chosen action (below) and for a visible one that was left alone with a value that does not fit it;
 4. append exactly one String binding from `resolutionVariable` to the chosen action's fixed `resolutionValue` and reject any field key equal to that variable;
 5. sort the resulting bindings by the existing canonical binding order and submit them through the existing content-bound completion command.
 
@@ -194,14 +194,19 @@ Existing retained-action precedence also remains unchanged. For an already known
 
 The public error is `formValidationFailed` with an ordered non-empty list of field or action issues. Each issue contains a stable code and either one field key, the action selector, or the complete form. It contains no Zod issue object, regex implementation, source XML, stack, host identity, or submitted secret value.
 
+#### An emptied field
+
+A field that the action does not require is blank again when a person erases what is in it, and it then submits null, as if nothing had been entered. Two values are not blank: an empty choice of several, and an empty text in a field whose `minLength` is 0; each is submitted as itself where the form opened with a value in the field, and as null where it opened blank. A stored value that does not fit its field stays when the entry over it is erased, and goes only by "Remove the stored value". In a field that the action requires, an erased entry is refused at the field. Characters that are no number or no complete date are refused as well: the browser reports such a field as empty, so the page asks it whether something unreadable is in it and never takes that for a blank.
+
 #### A value changed while the form was open
 
-A visible field is different, since the person answers for what is shown: keeping a value of 5,000 for someone who approved the 500 they saw would be as wrong as overwriting it. The request therefore names the versions of the values the form showed ([task detail](BPM-PLATFORM-HUMAN-WORK-SPEC.md#task-detail-and-typed-form)), and Product 2 compares them with a fresh reading before it validates or reserves anything. Where a field that the action shows has another value by now, nothing is completed: the answer is `formValidationFailed` with `currentValueChanged` for each such field. The page reads the task again and shows at the field what was shown at opening and what is stored now. The person confirms by submitting again, or changes the entry first.
+A visible field is different, since the person answers for what is shown: keeping a value of 5,000 for someone who approved the 500 they saw would be as wrong as overwriting it. The request therefore names the versions of the values the form showed ([task detail](BPM-PLATFORM-HUMAN-WORK-SPEC.md#task-detail-and-typed-form)), and Product 2 compares them with a fresh reading before it validates or reserves anything. Where a field that the action shows has another value by now, nothing is completed: the answer is `formValidationFailed` with `currentValueChanged` for each such field. The page reads the task again and shows at the field what was shown at opening and what is stored now. The person confirms by submitting again, or changes the entry first. The form says so under its buttons before anything happens: "If something this action asks you to decide on or replace has changed, we show you before you proceed."
 
 - An untouched field then shows the new value, and submitting again confirms it.
-- An entered value stays in its field, and the page says that it replaces the stored one. It is stopped as well, because the person decided to replace the value they saw and not the later one; without the stop the other person's change would be lost just as silently.
+- An entered value stays in its field, and the page names the choice by both values: "Submitting replaces 5,000 with 600." beside the button "Keep 5,000", which gives the entry up. Where one of the two is longer than 60 characters it says "Submitting replaces what is stored now with your entry.", because two long texts may differ only where a sentence would cut them. It is stopped as well, because the person decided to replace the value they saw and not the later one; without the stop the other person's change would be lost just as silently.
 - A field that the action hides stops nothing, since its value is kept.
 - The page reads a task again by itself too, for example when its window comes back to the front. A change found that way is told at the field at once, and the next submission is still stopped once, so that nobody confirms a value that changed under their hand.
+- Each further change stops once more: whoever was told of 5,000 and submits while 6,000 is stored is told of 6,000 first.
 - A repeat and a recovery of an action that Product 2 has accepted are never compared, since its own earlier write would stop them.
 - A caller that sends no versions is not compared, and a visible field it leaves out gets the value read when the completion arrives.
 

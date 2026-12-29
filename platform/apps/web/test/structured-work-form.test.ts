@@ -309,11 +309,18 @@ function opened(of: PublicStructuredTaskFormV1) {
       page.draw();
     },
     enter: (key: string, value: unknown) => { props(({ field, onChange }) => field?.key === key && onChange !== undefined).onChange!(value); page.draw(); },
+    /** Takes the stored value in place of the entry that would replace it. */
+    keep: () => { props(({ onKeep }) => onKeep !== undefined).onKeep!(); page.draw(); },
+    /** Puts characters into a field that the browser cannot read as its kind of value, and so reports as empty. */
+    garble: (key: string) => {
+      const wrapper = props((candidate) => candidate["data-validation-target"] === key);
+      wrapper.ref!({ querySelector: () => ({ focus: () => undefined, validity: { badInput: true } }), matches: () => false });
+    },
     press: (label: string) => { props(({ children, onPress }) => children === label && onPress !== undefined).onPress!(); page.draw(); },
   };
 }
 
-type ElementProps = Readonly<{ children?: ReactNode; field?: { key: string }; onChange?: (value: unknown) => void; onPress?: () => void }>;
+type ElementProps = Readonly<{ children?: ReactNode; "data-validation-target"?: string; onKeep?: () => void; ref?: (element: unknown) => void; field?: { key: string }; onChange?: (value: unknown) => void; onPress?: () => void }>;
 
 /** The props of every element that a form returned, without drawing the components among them. */
 function elements(node: ReactNode): readonly ElementProps[] {
@@ -337,7 +344,7 @@ test("a value left alone that another step changed is followed, told with what i
   for (const refusal of [undefined, [changedAmount]]) {
     const page = opened(amount(500));
     page.read(amount(5_000), refusal);
-    assert.match(page.html, /When you opened it: 500\. Stored now: 5000\./u);
+    assert.match(page.html, /When you opened it: 500\. Stored now: 5,000\./u);
     assert.match(page.html, /name="approvedAmount"[^>]*value="5000"|value="5000"[^>]*name="approvedAmount"/u);
     page.press("Approve");
     // The server's stop was the first one, and the values were in sight since then.
@@ -354,11 +361,101 @@ test("an entered value stays when the stored one changes, and both stored values
   const page = opened(amount(500));
   page.enter("approvedAmount", "700");
   page.read(amount(5_000));
-  assert.match(page.html, /When you opened it: 500\. Stored now: 5000\. Your entry replaces it if you submit\./u);
+  assert.match(page.html, /When you opened it: 500\. Stored now: 5,000\.[^]*Submitting replaces 5,000 with 700\.[^]*>Keep 5,000</u);
   page.press("Approve");
   assert.equal(page.sent.length, 0);
   page.press("Approve");
   assert.deepEqual(page.sent.map(({ fields }) => fields.approvedAmount), [700]);
+});
+
+test("a value that changes again between the first stop and the second press stops once more", () => {
+  for (const refusal of [undefined, [changedAmount]]) {
+    for (const entered of [undefined, "700"]) {
+      const page = opened(amount(500));
+      if (entered !== undefined) page.enter("approvedAmount", entered);
+      page.read(amount(5_000), refusal);
+      if (refusal === undefined) page.press("Approve");
+      page.read(amount(6_000));
+      page.press("Approve");
+      assert.equal(page.sent.length, 0, "the person was told of 5,000 and not of 6,000");
+      assert.match(page.html, /When you opened it: 500\. Stored now: 6,000\./u);
+      page.press("Approve");
+      assert.deepEqual(page.sent.map(({ fields }) => fields.approvedAmount), [entered === undefined ? 6_000 : 700]);
+    }
+  }
+});
+
+test("a person whose entry meets a changed value can take the stored one, and long texts are not cut into the choice", () => {
+  const page = opened(amount(500));
+  page.enter("approvedAmount", "700");
+  page.read(amount(5_000));
+  page.keep();
+  assert.doesNotMatch(page.html, /Submitting replaces/u);
+  page.press("Approve");
+  page.press("Approve");
+  assert.deepEqual(page.sent.map(({ fields }) => fields.approvedAmount), [5_000]);
+
+  const reference = (value: string) => storing({ requestReference: { kind: "string", value } });
+  const long = opened(reference("a".repeat(100)));
+  long.enter("requestReference", `${"a".repeat(100)}c`);
+  long.read(reference(`${"a".repeat(100)}b`));
+  assert.match(long.html, /Submitting replaces what is stored now with your entry\.[^]*>Keep what is stored now</u);
+});
+
+test("the form says what it does about changes, whatever is entered", () => {
+  assert.ok(opened(form).html.includes("If something this action asks you to decide on or replace has changed, we show you before you proceed."));
+});
+
+/** The complete form with other field definitions, every field optional. */
+function optional(changes: Readonly<Record<string, object>>, values: Readonly<Record<string, PublicFormValue>> = {}): PublicStructuredTaskFormV1 {
+  const of = storing({ expenseDate: { kind: "null" }, ...values });
+  const fields = of.taskDefinition.form.fields.map((field) => ({ ...field, requiredForActions: [], visibleForActions: "all", ...changes[field.key] }));
+  return { ...of, taskDefinition: { ...of.taskDefinition, form: { ...of.taskDefinition.form, fields } } } as unknown as PublicStructuredTaskFormV1;
+}
+
+test("an optional text, number or date that is entered and then erased is blank again", () => {
+  for (const [key, entry] of [["resolutionReason", "Duplicate"], ["approvedAmount", "7"], ["expenseDate", "2026-08-16"]] as const) {
+    const page = opened(optional({}));
+    page.press("Approve");
+    page.enter(key, entry);
+    page.enter(key, "");
+    page.press("Approve");
+    assert.equal(page.sent.length, 2, page.html);
+    assert.equal(page.sent[1]!.fields[key], null, key);
+    assert.deepEqual(page.sent[1], page.sent[0], "as if nothing had been entered");
+  }
+  const stored = opened(optional({}, { approvedAmount: { kind: "integer", value: 500 } }));
+  stored.enter("approvedAmount", "");
+  stored.press("Approve");
+  assert.equal(stored.sent[0]?.fields.approvedAmount, null, "an erased value is removed");
+});
+
+test("an erased text stays an empty text only where the field takes one and something was stored", () => {
+  for (const [value, submitted] of [[{ kind: "null" }, null], [{ kind: "string", value: "Duplicate" }, ""]] as const) {
+    const page = opened(optional({ resolutionReason: { minLength: 0 } }, { resolutionReason: value }));
+    page.enter("resolutionReason", "Other");
+    page.enter("resolutionReason", "");
+    page.press("Approve");
+    assert.equal(page.sent[0]?.fields.resolutionReason, submitted);
+  }
+});
+
+test("an erased entry of a field the action requires is refused", () => {
+  const page = opened(storing({}));
+  page.enter("requestReference", "");
+  page.press("Approve");
+  assert.equal(page.sent.length, 0);
+  assert.match(page.html, /Enter at least 1 character\./u);
+});
+
+test("characters that are no number or no complete date are never taken for a blank field", () => {
+  for (const [key, told] of [["approvedAmount", /Enter a whole number from 0 to 1000000\./u], ["expenseDate", /Enter a valid calendar date\./u]] as const) {
+    const page = opened(optional({}));
+    page.garble(key);
+    page.press("Approve");
+    assert.equal(page.sent.length, 0);
+    assert.match(page.html, told);
+  }
 });
 
 test("each further change stops once more, a change back is none, and one of a field the action hides stops nothing", () => {

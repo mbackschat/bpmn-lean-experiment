@@ -1,4 +1,6 @@
+import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 
 import { FormValidationIssueCode } from "@bpmn-lean/platform-contracts";
 import type {
@@ -53,19 +55,80 @@ export function useStoredValues(form: ShownForm, issues: readonly FormValidation
   };
 }
 
-/** Beside a field whose stored value changed while the form was open: what was shown, what is stored and what submitting does. */
-export function ChangedValueNote({ field, from, isEntered, to }: Readonly<{
-  field?: StructuredFieldV1;
-  from: PublicFormValue;
-  isEntered: boolean;
-  to: PublicFormValue;
+/** Where the form explains itself: what a person can rely on whatever they enter. */
+export const changedValuesRule = "If something this action asks you to decide on or replace has changed, we show you before you proceed.";
+
+/** Beside a field whose stored value changed while the form was open: what was shown and what is stored. */
+export function ChangedValueNote({ children, from, to }: Readonly<{ children?: ReactNode; from: string; to: string }>) {
+  return (
+    <div role="note">
+      <p className={styles.helpText!}>Changed while you had this form open. When you opened it: {from}. Stored now: {to}.</p>
+      {children}
+    </div>
+  );
+}
+
+/** The choice of a person whose own entry meets a value that was changed meanwhile, named by both values. */
+export function ReplacementChoice({ entry, isDisabled, onKeep, stored }: Readonly<{
+  entry: string;
+  isDisabled: boolean;
+  onKeep: () => void;
+  stored: string;
 }>) {
   return (
-    <p className={styles.helpText} role="note">
-      Changed while you had this form open. When you opened it: {storedValueText(from, field)}. Stored now: {storedValueText(to, field)}.
-      {isEntered ? " Your entry replaces it if you submit." : ""}
-    </p>
+    <>
+      <p className={styles.helpText!}>{replacementText(stored, entry)}</p>
+      <Button variant={ButtonVariant.Secondary} isDisabled={isDisabled} onPress={onKeep}>
+        {stored !== nothing && isShort(stored) ? `Keep ${stored}` : "Keep what is stored now"}
+      </Button>
+    </>
   );
+}
+
+/** Beside a field that cannot show what is stored: the value, why it does not fit, and what becomes of it. */
+export function MisfitNote({ entry, entryText, isDisabled, isRequired, onChange, reason, stored }: Readonly<{
+  entry: unknown;
+  entryText: string;
+  isDisabled: boolean;
+  isRequired: boolean;
+  onChange: (value: null | undefined) => void;
+  reason: string;
+  stored: string;
+}>) {
+  const isRemoved = entry === null && !isRequired;
+  const outcome = isRemoved ? "It is removed if you submit."
+    : entry !== null && !isLeftAlone(entry) ? replacementText(stored, entryText)
+    : isRequired ? "Enter a value."
+    : "If you enter nothing, it stays.";
+  return (
+    <div role="note">
+      <p className={styles.helpText!}>Stored here: {stored}{reason} {outcome}</p>
+      {isRequired ? null : (
+        <Button variant={ButtonVariant.Secondary} isDisabled={isDisabled} onPress={() => onChange(isRemoved ? undefined : null)}>
+          {isRemoved ? "Keep the stored value" : "Remove the stored value"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Whether nothing was entered in a field, or what was entered is gone again. */
+export function isLeftAlone(entry: unknown): boolean {
+  return entry === undefined || entry === "" || (Array.isArray(entry) && entry.length === 0);
+}
+
+const nothing = "nothing";
+
+function replacementText(stored: string, entry: string): string {
+  // Two long texts may differ only where a sentence would cut them.
+  if (!isShort(stored) || !isShort(entry)) return "Submitting replaces what is stored now with your entry.";
+  if (stored === entry) return "Your entry is what is stored now.";
+  if (stored === nothing) return `Submitting stores ${entry}.`;
+  return entry === nothing ? `Submitting removes ${stored}.` : `Submitting replaces ${stored} with ${entry}.`;
+}
+
+function isShort(text: string): boolean {
+  return [...text].length <= 60;
 }
 
 /** What the page says at a field whose stored value changed under the person. */
@@ -77,9 +140,9 @@ export function changedValueMessage(label: string): string {
 export function storedValueText(value: PublicFormValue, field?: StructuredFieldV1): string {
   switch (value.kind) {
     case "absent":
-      return field === undefined || field.defaultValue === null ? "nothing" : enteredText(field.defaultValue, field);
+      return enteredText(field?.defaultValue ?? null, field);
     case "null":
-      return "nothing";
+      return nothing;
     case "unsupported":
       return "a value that a form cannot show";
     case "string":
@@ -90,12 +153,14 @@ export function storedValueText(value: PublicFormValue, field?: StructuredFieldV
   }
 }
 
-function enteredText(value: string | boolean | number | readonly string[], field: StructuredFieldV1 | undefined): string {
+/** As {@link storedValueText}, for a value that a person entered or a form proposes; a number is one, not its characters. */
+export function enteredText(value: unknown, field?: StructuredFieldV1): string {
   if (typeof value === "boolean") return value ? "True" : "False";
-  if (typeof value === "number") return String(value);
-  if (typeof value !== "string") {
+  if (typeof value === "number") return value.toLocaleString("en-US");
+  if (Array.isArray(value)) {
     return value.length === 0 ? "no choice" : new Intl.ListFormat("en").format(value.map((item) => enteredText(item, field)));
   }
+  if (typeof value !== "string") return nothing;
   if (value === "") return "an empty text";
   const label = field !== undefined && "options" in field ? field.options.find((option) => option.value === value)?.label : undefined;
   const characters = [...(label ?? value)];

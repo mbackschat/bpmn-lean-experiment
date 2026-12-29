@@ -1,7 +1,6 @@
 import type {
   FormValidationIssue,
   LegacyWorkCompletionRequest,
-  PublicFormValue,
   PublicTaskDetail,
   StructuredWorkCompletionRequestV1,
   WorkCompletionRequest,
@@ -87,7 +86,7 @@ export type StructuredCompletionSubmission = Pick<
 >;
 
 export type WorkCompletionSubmission =
-  | Extract<PublicFormValue, { kind: "string" | "boolean" }>
+  | LegacyWorkCompletionRequest["submittedValues"][0]["value"]
   | StructuredCompletionSubmission;
 
 /** Mints and freezes one exact completion operation before its first submission. */
@@ -137,10 +136,11 @@ function createCompletionRequest(
     throw new Error("A legacy completion requires the legacy task form.");
   }
   const field = form.fields[0];
-  if (field.type !== submission.kind) {
-    throw new Error("The completion value does not match the published field type.");
+  const isEntry = submission.kind === "string" || submission.kind === "boolean";
+  if (isEntry ? field.type !== submission.kind : field.compatibility === "compatible") {
+    throw new Error("The completion value does not match the published field.");
   }
-  const submittedValue = Object.freeze({ kind: submission.kind, value: submission.value });
+  const submittedValue = Object.freeze({ ...submission });
   const submittedValues = Object.freeze([Object.freeze({
     key: field.key,
     value: submittedValue,

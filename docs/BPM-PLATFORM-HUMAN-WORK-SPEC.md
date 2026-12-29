@@ -205,7 +205,7 @@ A variable's value never makes its task unreadable. The engine publishes more th
 
 Each form also carries `valueVersions`, one opaque version per field in the order of the fields: a digest of the value the field shows, or of the engine's own value where the form cannot show it, so that a change of such a value is noticed too. A value that a person cannot tell from the one before, such as an Integer of another Java class, keeps its version. The page sends the versions back with the completion as `shownVersions`, and a value that was changed since stops it ([a value changed while the form was open](BPM-PLATFORM-STRUCTURED-HUMAN-WORK-SPEC.md#a-value-changed-while-the-form-was-open)), for the generated form of one field as for a structured one.
 
-E2 metadata is passive, so the observed value may disagree with the declared field type. The legacy detail preserves the raw value of a kind it carries as `incompatible`, renders it read-only, and disables completion with `formValueIncompatible`; it never stringifies, parses, defaults, or hides the mismatch. Legacy completion requires a compatible detail, exactly the published field key, and exactly one string or Boolean value matching the published field type. A string above the 1,024 UTF-8 bytes that the engine stores is refused as `formValidationFailed` with `valueTooLarge` at that field, and the page says while one types how much still fits. This is Product 2 request validation for its generated form, not an engine form-validation claim.
+E2 metadata is passive, so the observed value may disagree with the declared field type. The legacy detail preserves the raw value of a kind it carries as `incompatible` and never stringifies, parses, defaults, or hides the mismatch. The page tells the value beside an empty field, as the structured form does, and the person leaves it, removes it, or replaces it by an entry. Legacy completion requires exactly the published field key and exactly one value: a string or Boolean matching the published field type or, only where the stored value is incompatible, `kept`, which leaves it as it is at the completion, or null, which removes it. Any other value is refused as `formValueIncompatible`. An erased text is submitted as the empty text, like a text field that stayed blank, because this form has no null for a value that fits. A string above the 1,024 UTF-8 bytes that the engine stores is refused as `formValidationFailed` with `valueTooLarge` at that field, and the page says while one types how much still fits. This is Product 2 request validation for its generated form, not an engine form-validation claim.
 
 ### Structured Human Work extension
 
@@ -257,7 +257,7 @@ type WorkReleaseRequest = DeepReadonly<{
 type LegacyWorkCompletionRequest = DeepReadonly<{
   taskId: PublicWorkTask["task"]["id"];
   expectedClaimGeneration: number;
-  submittedValues: readonly [{ key: string; value: Extract<PublicFormValue, { kind: "string" | "boolean" }> }];
+  submittedValues: readonly [{ key: string; value: Extract<PublicFormValue, { kind: "string" | "boolean" | "null" }> | { kind: "kept" } }];
   shownVersions?: readonly [string];
 }>;
 

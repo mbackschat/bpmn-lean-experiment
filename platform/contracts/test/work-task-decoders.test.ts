@@ -113,6 +113,16 @@ test("a snapshot tells tasks it cannot present by step and fixed reason alone, i
 
 const valueVersions = ["RBNvo1WzZ4oRRq0W9-hkng"] as const;
 
+test("a completion of a generated form submits a string, a Boolean, null or what is stored, and nothing beside `kept`", () => {
+  const request = (value: unknown) => ({ taskId: workTask.task.id, expectedClaimGeneration: 1, submittedValues: [{ key: "approved", value }] });
+  for (const value of [{ kind: "string", value: "yes" }, { kind: "boolean", value: false }, { kind: "null" }, { kind: "kept" }]) {
+    assert.deepEqual(decodeWorkCompletionRequest(request(value)), request(value));
+  }
+  for (const value of [{ kind: "kept", value: "yes" }, { kind: "absent" }, { kind: "unsupported" }, { kind: "integer", value: 5 }]) {
+    assert.throws(() => decodeWorkCompletionRequest(request(value)), TypeError);
+  }
+});
+
 test("requires one version for the value of each field", () => {
   const field = { key: "approved", type: "boolean", currentValue: { kind: "absent" }, compatibility: "compatible" };
   for (const invalid of [undefined, [], [...valueVersions, ...valueVersions], ["short"], [7]]) {

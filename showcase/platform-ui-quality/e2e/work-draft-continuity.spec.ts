@@ -100,6 +100,30 @@ test("Work draft survives primary navigation away and back @responsive", async (
   await expect(page.getByRole("textbox", { name: "Reason", exact: true })).toHaveValue("Keep the selected action");
 });
 
+test("half a date is refused at its field and never sent as a blank one @responsive", async ({ page }) => {
+  const detail = structuredDetail(1);
+  const form = detail.form as PublicStructuredTaskFormV1;
+  const { form: definition } = form.taskDefinition;
+  const fields = definition.fields.map((field) => field.key === "attachments"
+    ? { key: "due", label: "Due", kind: "date" as const, defaultValue: null, helpText: null, visibleForActions: "all" as const, requiredForActions: [] } : field);
+  const requests = await installWorkFixtures(page, [{ ...detail, form: {
+    ...form, taskDefinition: { ...form.taskDefinition, form: { ...definition, fields } },
+    fields: form.fields.map((field) => field.key === "attachments" ? { ...field, key: "due" } : field),
+  } }]);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit task: Review 1", exact: true }).click();
+  await page.getByRole("textbox", { name: "Reference", exact: true }).fill("Draft-4711");
+  await page.locator('input[name="due"]').pressSequentially("12");
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Enter a valid calendar date.");
+  expect(requests).toHaveLength(0);
+  await page.locator('input[name="due"]').fill("2026-12-30");
+  await page.locator('input[name="due"]').fill("");
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]!.body).toMatchObject({ fields: { due: null } });
+});
+
 test("retained completion makes radio and checkbox choices visibly unavailable @responsive", async ({ page }) => {
   await installWorkFixtures(page, [structuredDetail(1)]);
   await page.goto("/");
