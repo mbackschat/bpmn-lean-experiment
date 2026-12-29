@@ -26,8 +26,9 @@ type EngineDeploymentVersionsOptions = Readonly<{
 /**
  * Which stored version the engine holds under a deployment's number. The engine tells it each time before it is used, since a
  * Temporal put back to an older state has the same first Run and gives the numbers it lost out again; what it told is remembered
- * for a page that asks no engine. A deployment that does not tell its version counts as the remembered one where the engine's record of
- * that version names this number; no other version is tried, so without a remembered one its number stays unresolved. Another engine has other numbers, so no answer counts before a look after it showed the same one.
+ * for a page that asks no engine. A deployment that does not tell its version counts as the remembered one where the engine's record
+ * of that version names this number; no other version is tried, so without a remembered one its number stays unresolved. Another
+ * engine has other numbers, so no answer counts before a look after it showed the same one.
  */
 export class EngineDeploymentVersions {
   constructor(private readonly options: EngineDeploymentVersionsOptions) {}
