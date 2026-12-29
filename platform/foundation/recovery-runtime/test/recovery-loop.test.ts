@@ -961,6 +961,42 @@ test("an item asked for whose reading is under way elsewhere holds up no other o
   assert.deepEqual(read, [8, 1, 2, 3, 9]);
 });
 
+test("an item that is still asked for after its reading has its next turn after the others asked for, and never comes twice in a row", async () => {
+  const known = Array.from({ length: 60 }, (_, index) => index + 1);
+  const asked = [201, 3, 202, 203];
+  const read = await readWithWishes(60, () => asked, {
+    batchSize: 60,
+    listCandidateKeys: async () => known.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+    handle: async ({ itemKey: [id] }) => {
+      // Both 201 and 3 have more to read than one reading takes.
+      if (id === 202 || id === 203) asked.splice(asked.indexOf(id), 1);
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  });
+  // The round comes to 3 itself just before the turn of the wishes, which then passes it over.
+  assert.deepEqual(read.slice(0, 25), [201, 1, 2, 3, 202, 4, 5, 6, 3, 7, 8, 9, 203, 10, 11, 12, 201, 13, 14, 15, 3, 16, 17, 18, 201]);
+  assert.deepEqual(read.filter((id, index) => id === read[index - 1]), [], "no two readings of one item in a row");
+});
+
+test("where nothing else is due a batch ends once each item asked for was read, so that a pause comes before the next reading", async () => {
+  for (const listed of [[], [8, 9]]) {
+    const batches: number[] = [];
+    const read: number[] = [];
+    const asked = async () => [8, 9].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage;
+    const loop = new RecoveryLoop(new QueueStore(), loopOptions({
+      listWished: asked, listCandidateKeys: async () => listed.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+      handle: async ({ itemKey: [id] }) => { read.push(id!); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
+    }));
+    for (let batch = 0; batch < 6; batch += 1) {
+      await loop.runOnce();
+      assert.deepEqual([...new Set(read)].sort(), [8, 9]);
+      batches.push(read.splice(0).length);
+    }
+    // With readings of the round between them a turn of the wishes comes now and then, and it may be for one read before.
+    assert.ok(batches.every((count) => count <= (listed.length === 0 ? 2 : 3)), String(batches));
+  }
+});
+
 test("an item asked for is read out of its turn where nothing else is due", async () => {
   const asked = [8, 9];
   const read = await readWithWishes(2, () => asked, {

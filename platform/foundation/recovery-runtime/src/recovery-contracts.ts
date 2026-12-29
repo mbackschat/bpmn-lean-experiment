@@ -169,7 +169,8 @@ export type RecoveryLoopOptions = Readonly<{
    * Which items somebody asks to be read now, the one asked for first at the front, whether or not they are on the page of
    * `listCandidateKeys`. One of each four claims is for them while others are due too. It is asked anew at each such claim, and
    * the lease rows of all that it names are then looked up, so it must be cheap, short and leave out an item that was read since.
-   * One whose reading fails keeps its pause and then waits like the others.
+   * One whose reading fails keeps its pause and then waits like the others, and one that is named again after its reading has its
+   * next turn after all others named.
    */
   listWished?: () => Promise<RecoveryCandidatePage>;
   handle: (
