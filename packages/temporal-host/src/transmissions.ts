@@ -95,7 +95,9 @@ const saysClosing = (status: Status): boolean => status.details === closingMessa
  * to close, which may go on all the same (`service/history/api/updateworkflow/api.go` 148-154), and of an Update a Run had
  * not accepted when it continued as new. That Update stays in the closed Run's registry, so every repeat to this Run is
  * answered so for as long as the server keeps the Run in memory (`update/update.go`, `abort`). By itself it tells
- * neither which of the two it is nor what became of another request under the same Update ID.
+ * neither which of the two it is nor what became of another request under the same Update ID. Over a Worker's connection it never
+ * matches: the SDK leaves the status message out of `details` there (`@temporalio/core-bridge` 1.27.0, `errors.ts`,
+ * `ServiceError.fromNative`), so such a failure stays one without an answer.
  */
 export function runIsClosing(error: unknown): boolean {
   for (let cause = error; cause instanceof Error; cause = cause.cause) {
