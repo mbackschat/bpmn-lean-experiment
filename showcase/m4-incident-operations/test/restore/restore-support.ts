@@ -10,6 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
+import { engineProcessWorkflowId } from "@bpmn-lean/engine-api";
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { showcaseEngineDeploymentEnvironment } from "../../../engine-deployment.ts";
@@ -21,27 +22,50 @@ const waitMs = 30_000;
 /** A part that starts, a cold download of the Temporal server included, and one that stops. */
 const startMs = 40_000;
 const stopMs = 10_000;
+const grpcNotFound = 5;
 
-export type Temporal = Readonly<{ address: string; namespace: string; stop: () => Promise<void> }>;
+export type Temporal = Readonly<{
+  address: string;
+  namespace: string;
+  /** Starts the engine Worker, which sets the engine up where there is none. */
+  serve: () => Promise<void>;
+  /** Deletes the instance and waits until the server holds nothing of it. */
+  forget: (processInstanceId: string) => Promise<void>;
+  stop: () => Promise<void>;
+}>;
 
-/** Temporal with its state in `file`, and an engine Worker with the population of the platform's Task Queue. */
+/** Temporal with its state in `file`, which is empty where there is no such file. */
 export async function startTemporal(file: string): Promise<Temporal> {
   const environment = await withDeadline(createCachedLocalEnvironment({
     identity: "bpmn-restore-server", downloadDirectory: fileURLToPath(new URL(".cache/temporal-cli/", root)), // Readers of such a file, the backup among them, never keep the server from writing.
     serverArguments: ["--db-filename", file, "--sqlite-pragma", "journal_mode=WAL"],
   }), startMs, "the start of Temporal");
-  let worker: ShowcaseWorker;
-  try {
-    worker = await withDeadline(ShowcaseWorker.start(environment, { taskQueue, identity: "bpmn-restore-worker", effects: noEffects }), startMs, "the start of the engine Worker");
-  } catch (error: unknown) {
-    await environment.teardown();
-    throw error;
-  }
+  const namespace = environmentNamespace(environment);
+  let worker: ShowcaseWorker | null = null;
   return {
-    address: environment.address, namespace: environmentNamespace(environment),
+    address: environment.address, namespace,
+    serve: async () => {
+      worker = await withDeadline(ShowcaseWorker.start(environment, { taskQueue, identity: "bpmn-restore-worker", effects: noEffects }), startMs, "the start of the engine Worker");
+    },
+    forget: async (processInstanceId) => {
+      const request = { namespace, workflowExecution: { workflowId: engineProcessWorkflowId(taskQueue, processInstanceId) } };
+      await environment.client.workflowService.deleteWorkflowExecution(request);
+      const isGone = async () => {
+        try {
+          await environment.client.workflowService.describeWorkflowExecution({ namespace, execution: request.workflowExecution });
+          return false;
+        } catch (error: unknown) {
+          if ((error as Readonly<{ code?: unknown }>).code === grpcNotFound) return true;
+          throw error;
+        }
+      };
+      for (const endsAt = Date.now() + waitMs; !await isGone(); await delay(100)) {
+        if (Date.now() > endsAt) throw new Error("Temporal still holds the deleted instance");
+      }
+    },
     stop: async () => {
       try {
-        await withDeadline(worker.shutdown(), stopMs, "the end of the engine Worker");
+        if (worker !== null) await withDeadline(worker.shutdown(), stopMs, "the end of the engine Worker");
       } finally {
         await environment.teardown();
       }

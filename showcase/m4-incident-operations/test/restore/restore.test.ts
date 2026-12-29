@@ -1,6 +1,7 @@
 /**
  * What the backup and restore guide promises, over a real Temporal and a real PostgreSQL: the platform's database put back from an older
- * backup, and Temporal put back to an older state. Both begin at one installation that went on after its backups were made.
+ * backup, Temporal put back to an older state, and Temporal emptied. All begin at one installation that went on after its backups
+ * were made. Beside them an instance that somebody deleted in Temporal, since a release rests on the same answer of the server.
  */
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -15,7 +16,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 
 import { backUpTemporal, migrate, startTemporal, withDatabase, withPlatform } from "./restore-support.ts";
-import type { Platform, Temporal } from "./restore-support.ts";
+import type { Answer, Platform, Temporal } from "./restore-support.ts";
 
 const base = process.env.BPMN_TEST_POSTGRES_URL;
 if (base === undefined) throw new TypeError("BPMN_TEST_POSTGRES_URL is required");
@@ -41,6 +42,7 @@ before(async () => {
   await withDatabase(base, async (sql) => await sql(`CREATE DATABASE ${databases[0]!}`));
   await migrate(live);
   temporal = await startTemporal(temporalFile);
+  await temporal.serve();
   known = await withPlatform(live, temporal, async (platform) => {
     assert.deepEqual(await deploy(platform, source), [1]);
     const instance = await start(platform, 1, "before");
@@ -81,31 +83,66 @@ test("a platform put back from an older backup gets its lost version back under 
   });
 });
 
+test("an instance deleted in Temporal is missed alone and released, and is asked for later without coming back", async () => {
+  await temporal!.forget(known);
+  await withPlatform(backup, temporal!, async (platform) => {
+    await untilUnknown(platform, [known]);
+    await letAnHourPass(backup);
+    const refused = await release(platform, 1, [known, ...since]);
+    assert.deepEqual([refused.status, decodeInstanceReleaseRefusal(refused.body).refused], [409, {
+      reason: "unknownInstancesChanged", changed: since.map((processInstanceId) => ({ processInstanceId, why: "known" })),
+    }]);
+    assert.equal((await release(platform, 2, [known])).status, 200);
+    await untilTasksOf(platform, since);
+    await untilAskedAgain(platform);
+    const { unknown, runningAgain } = decodePublicUnknownInstances((await platform.ask("GET", unknownInstancesPath())).body);
+    assert.deepEqual([unknown, runningAgain], [0, { count: 0, first: [] }]);
+    await untilTasksOf(platform, since);
+  });
+});
+
 test("after Temporal is put back alone, the instances it lost are found, released with a confirmation, and the lists are whole again", async () => {
   await temporal!.stop();
   temporal = null;
   temporal = await startTemporal(temporalBackup);
+  await temporal.serve();
   await withPlatform(live, temporal, async (platform) => {
     const { look, known: seen } = await engine(platform);
     assert.equal(look, "same");
     assert.notEqual(seen?.olderSince ?? null, null, "the platform saw more of the engine than Temporal shows");
-    await platform.until(unknownInstancesPath(), "both lost instances as unknown", (body) => {
-      const { instances } = decodePublicUnknownInstances(body);
-      return JSON.stringify(instances.map(({ instance }) => instance.processInstanceId).sort()) === JSON.stringify([...since].sort());
-    });
+    await untilUnknown(platform, since);
     await platform.until(workTasksPath(), "a task list that says what it lacks", (body) =>
       decodeWorkTaskSnapshot(body).unread?.causes.some(({ cause, processInstances }) => cause === "unknown" && processInstances === 2) === true);
-    await letAnHourPass();
-    const release = async (id: string, confirmed: object) => await platform.ask("PUT", instanceReleasePath(id), {
-      type: "application/json", content: JSON.stringify({ processInstanceIds: since, ...confirmed }),
-    });
-    const refused = await release("00000000-0000-4000-8000-000000000001", {});
+    await letAnHourPass(live);
+    const refused = await release(platform, 1, since);
     assert.equal(refused.status, 409, JSON.stringify(refused.body));
     assert.equal(decodeInstanceReleaseRefusal(refused.body).refused.reason, "temporalStateOlder");
-    const released = await release("00000000-0000-4000-8000-000000000002", { temporalPutBack: true });
+    const released = await release(platform, 2, since, { temporalPutBack: true });
     assert.equal(released.status, 200, JSON.stringify(released.body));
     assert.equal(decodeInstanceReleaseResult(released.body).released, 2);
     await untilTasksOf(platform, [known]);
+  });
+});
+
+test("an emptied Temporal is told as one without the engine, one set up there again as another engine, and neither lets anything be released", async () => {
+  await temporal!.stop();
+  temporal = null;
+  const emptied = temporal = await startTemporal(join(directory, "temporal-emptied.db"));
+  await withPlatform(live, emptied, async (platform) => {
+    const refusal = async (attempt: number) => {
+      const { status, body } = await release(platform, attempt, [known]);
+      return [status, decodeInstanceReleaseRefusal(body).refused];
+    };
+    const told = async () => {
+      const { look, hasRegisteredVersion } = await engine(platform);
+      const { population, instances } = decodePublicUnknownInstances((await platform.ask("GET", unknownInstancesPath())).body);
+      return [look, hasRegisteredVersion, population, instances];
+    };
+    assert.deepEqual(await told(), ["absent", true, "absent", []]);
+    assert.deepEqual(await refusal(3), [409, { reason: "populationNotConfirmed", population: "absent" }]);
+    await emptied.serve();
+    assert.deepEqual(await told(), ["other", true, "other", []]);
+    assert.deepEqual(await refusal(4), [409, { reason: "populationNotConfirmed", population: "other" }]);
   });
 });
 
@@ -123,6 +160,32 @@ async function start(platform: Platform, version: number, startId: string): Prom
   const result = decodeProcessInstanceStartResult(body);
   if (result.status !== "started") throw new Error(JSON.stringify(result));
   return result.instance.processInstanceId;
+}
+
+/** Asks for a release; `attempt` makes its ID, which is another one for each question to one database. */
+async function release(platform: Platform, attempt: number, processInstanceIds: readonly string[], confirmed: Readonly<{ temporalPutBack?: true }> = {}): Promise<Answer> {
+  return await platform.ask("PUT", instanceReleasePath(`00000000-0000-4000-8000-00000000000${String(attempt)}`), {
+    type: "application/json", content: JSON.stringify({ processInstanceIds, ...confirmed }),
+  });
+}
+
+/** Waits until exactly `instances` are told as unknown to the engine. */
+async function untilUnknown(platform: Platform, instances: readonly string[]): Promise<void> {
+  await platform.until(unknownInstancesPath(), `${String(instances.length)} instances alone as unknown`, (body) => JSON.stringify(
+    decodePublicUnknownInstances(body).instances.map(({ instance }) => instance.processInstanceId).sort()) === JSON.stringify([...instances].sort()));
+}
+
+/** Makes the released instance due, which else is looked for once a day, and waits until it was asked for. */
+async function untilAskedAgain(platform: Platform): Promise<void> {
+  const watch = "bpmn_platform.operate_released_instance_watch";
+  await withDatabase(backup, async (sql) => {
+    await sql(`UPDATE ${watch} SET asks_at_epoch_ms = 0`);
+    let asked = false;
+    await platform.until(enginePopulationPath(), "the question for the released instance", () => asked, async () => {
+      await letTheSearchGoOn();
+      asked = (await sql(`SELECT 1 FROM ${watch} WHERE asks_at_epoch_ms = 0`)).length === 0;
+    });
+  });
 }
 
 async function engine(platform: Platform) {
@@ -162,8 +225,8 @@ async function letTheSearchGoOn(): Promise<void> {
 }
 
 /** Puts back by two hours since when the engine was found and the instances were missed; a release asks for one hour of each. */
-async function letAnHourPass(): Promise<void> {
-  await withDatabase(live, async (sql) => {
+async function letAnHourPass(database: string): Promise<void> {
+  await withDatabase(database, async (sql) => {
     await sql("UPDATE bpmn_platform.operate_engine_population SET same_since_epoch_ms = same_since_epoch_ms - 7200000, revision = revision + 1");
     await sql("UPDATE bpmn_platform.operate_process_instances SET unknown_to_engine_since_epoch_ms = unknown_to_engine_since_epoch_ms - 7200000 WHERE unknown_to_engine_since_epoch_ms IS NOT NULL");
   });
