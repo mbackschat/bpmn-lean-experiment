@@ -193,18 +193,20 @@ export function isFinalWith(
 }
 
 /**
- * Admits one strict page onto the retained occurrences, under a complete E1. While E1 is not complete or not as far as
- * the page, which a running instance passes through again and again, it throws `FlowNodeOccurrenceAuthorityNotReadyError`.
+ * Admits one strict page onto the retained occurrences, under a complete E1, and otherwise throws
+ * `FlowNodeOccurrenceAuthorityNotReadyError`, as it does for a page with another head where the heads must be `exact`. Where
+ * they `mayDiffer`, a page that is further than E1 is admitted up to it: an instance that takes an input between any two
+ * readings would else never be read. What it leaves is whole as of the time at which E1 was read.
  */
 export function applyFlowNodeOccurrencePage(
   prior: FlowNodeOccurrenceProjectionImage,
   page: FlowNodeOccurrencePage,
   execution: ExecutionPublicationProjectionImage,
-  executionHead: "exact" | "mayBeAhead" = "exact",
+  heads: "exact" | "mayDiffer" = "exact",
 ): FlowNodeOccurrenceProjectionImage {
-  requireAuthority(page, execution, executionHead);
+  requireAuthority(page, execution, heads);
   const fold = foldOf(prior);
-  return foldPage(fold, page, execution) ? imageOf(fold) : prior;
+  return foldPage(fold, page.headRevision > execution.headRevision ? upTo(page, execution.headRevision) : page, execution) ? imageOf(fold) : prior;
 }
 
 /** What `applyFlowNodeOccurrencePage` makes of `pages`, one after the other, from nothing. */
@@ -222,16 +224,17 @@ export function applyFlowNodeOccurrencePages(
 }
 
 function requireAuthority(
-  page: FlowNodeOccurrencePage, execution: ExecutionPublicationProjectionImage, executionHead: "exact" | "mayBeAhead",
+  page: FlowNodeOccurrencePage, execution: ExecutionPublicationProjectionImage, heads: "exact" | "mayDiffer",
 ): void {
-  if (
-    !isCompleteExecution(execution) ||
-    (executionHead === "exact"
-      ? execution.headRevision !== page.headRevision
-      : execution.headRevision < page.headRevision)
-  ) {
+  if (!isCompleteExecution(execution) || (heads === "exact" && execution.headRevision !== page.headRevision)) {
     throw new FlowNodeOccurrenceAuthorityNotReadyError();
   }
+}
+
+/** The page as the engine would have answered it at `headRevision`. A batch that goes beyond it is left out whole, so that one which only straddles it leaves a page that does not reach its head. */
+function upTo(page: FlowNodeOccurrencePage, headRevision: number): FlowNodeOccurrencePage {
+  const batches = page.batches.filter(({ throughRevision }) => throughRevision <= headRevision);
+  return { ...page, headRevision, batches, pageThroughRevision: batches.at(-1)?.throughRevision ?? page.requestedAfterRevision };
 }
 
 /**

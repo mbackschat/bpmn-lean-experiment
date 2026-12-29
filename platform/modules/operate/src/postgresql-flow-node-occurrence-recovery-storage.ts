@@ -28,6 +28,7 @@ import {
   readStoredOccurrenceHead,
   sameOccurrenceHead,
 } from "./flow-node-occurrence-storage.js";
+import type { PostgresqlOccurrenceSnapshot } from "./flow-node-occurrence-storage.js";
 import type { ExecutionPublicationHead, ExecutionPublicationProjectionImage } from "./execution-publication-contracts.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { lockProjectedInstance, readStoredExecutionHead, sameRegistration } from "./execution-publication-storage.js";
@@ -36,15 +37,12 @@ import { settleStepContribution } from "./postgresql-step-statistics.js";
 import { stepContribution } from "./step-contribution.js";
 
 /** What an occurrence step was prepared from: the occurrences, and the execution that admits them. */
-export type PreparedOccurrences = Readonly<{
-  registration: OperateProcessRegistration;
-  execution: ExecutionPublicationProjectionImage;
-  occurrence: FlowNodeOccurrenceProjectionImage | null;
-}>;
+export type PreparedOccurrences = PostgresqlOccurrenceSnapshot & Readonly<{ execution: ExecutionPublicationProjectionImage }>;
 
 /**
  * Applies one prepared occurrence suffix under the caller's lease transaction. Nothing else but a mark writes occurrences. The
- * execution may have gone on meanwhile: that adds to the batches the page is judged against and changes none of them.
+ * execution may have gone on meanwhile: that adds to the batches the page is judged against and changes none of them. Where the
+ * page is further than the prepared execution, its steps are whole as of the time at which that was seen, not as of now.
  */
 export async function applyPreparedFlowNodeOccurrencePage(
   session: PostgresqlSession,
@@ -52,8 +50,9 @@ export async function applyPreparedFlowNodeOccurrencePage(
   page: FlowNodeOccurrencePage,
 ): Promise<void> {
   const { execution, prior } = await requirePreparedOccurrences(session, prepared);
-  const next = applyFlowNodeOccurrencePage(prior, page, prepared.execution, "mayBeAhead");
-  await writeAppliedPostgresqlOccurrences(session, prior, next);
+  const next = applyFlowNodeOccurrencePage(prior, page, prepared.execution, "mayDiffer");
+  const seen = page.headRevision > prepared.execution.headRevision ? { atEpochMs: prepared.executionSeenAtEpochMs } : "now";
+  await writeAppliedPostgresqlOccurrences(session, prior, next, seen);
   await settle(session, prepared.registration, execution, next);
 }
 
@@ -70,7 +69,7 @@ export async function markFlowNodeOccurrences(
   const { execution, prior } = await requirePreparedOccurrences(session, prepared);
   if (isFinalWith(prior, execution)) return;
   const next = { ...prior, status };
-  await writePostgresqlOccurrenceHeader(session, next);
+  await writePostgresqlOccurrenceHeader(session, next, "now");
   await settle(session, prepared.registration, execution, next);
 }
 
@@ -132,16 +131,21 @@ async function writeAppliedPostgresqlOccurrences(
   session: PostgresqlSession,
   prior: FlowNodeOccurrenceProjectionImage,
   next: FlowNodeOccurrenceProjectionImage,
+  seen: SeenWhole,
 ): Promise<void> {
   if (sameOccurrenceHead(prior, next) && !isWhole(next)) return;
-  await writePostgresqlOccurrenceHeader(session, next);
+  await writePostgresqlOccurrenceHeader(session, next, seen);
   await appendPostgresqlOccurrenceSuffix(session, prior, next);
 }
 
-/** Writes the header, stamped with the database's time exactly where `image` is whole. */
+/** The time as of which occurrences are whole: that of the database now, or an earlier one, `null` where nobody knows it. */
+type SeenWhole = "now" | Readonly<{ atEpochMs: number | null }>;
+
+/** Writes the header, stamped with `seen` exactly where `image` is whole. */
 async function writePostgresqlOccurrenceHeader(
   session: PostgresqlSession,
   image: FlowNodeOccurrenceProjectionImage,
+  seen: SeenWhole,
 ): Promise<void> {
   await session.query({
     text: `
@@ -152,7 +156,7 @@ async function writePostgresqlOccurrenceHeader(
         $1, $2, $3, $4, $5,
         CASE WHEN $6 THEN
           floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint
-        ELSE NULL END
+        ELSE $7::bigint END
       )
       ON CONFLICT (process_instance_id) DO UPDATE SET
         identity_json = excluded.identity_json,
@@ -167,7 +171,8 @@ async function writePostgresqlOccurrenceHeader(
       image.status,
       image.headRevision,
       image.producerHeadRevision,
-      isWhole(image),
+      isWhole(image) && seen === "now",
+      isWhole(image) && seen !== "now" ? seen.atEpochMs : null,
     ],
   });
 }

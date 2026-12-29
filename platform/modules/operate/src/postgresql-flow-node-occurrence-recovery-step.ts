@@ -62,10 +62,9 @@ export type PostgresqlFlowNodeOccurrenceRecoveryStepOptions = Readonly<{
 /**
  * Prepares one occurrence page only after reading its retained E1 authority coherently.
  *
- * E1 is the authority for which semantic revisions may exist. While retained E1 is not complete, or
- * the producer's occurrence page is ahead of it, the step retries until E1 recovery catches up instead
- * of accepting an occurrence the platform cannot yet corroborate. Neither is ever a failure: a failed
- * lease is not claimed again. Preparation performs no durable mutation or
+ * E1 is the authority for which semantic revisions may exist. A page that is ahead of it is taken up to it, and while
+ * retained E1 is not complete, or has nothing that the occurrences lack, the step retries until E1 recovery catches up. Neither
+ * is ever a failure: a failed lease is not claimed again. Preparation performs no durable mutation or
  * gateway call inside a transaction. A Complete result carries the sole apply callback, which the
  * recovery loop invokes under the current lease token and which requires that the retained image is still the same.
  */
@@ -209,18 +208,15 @@ function prepareAvailable(
   page: FlowNodeOccurrencePage,
 ): PostgresqlOperateRecoveryStepResult {
   const { registration, execution, occurrence } = prepared;
-  if (page.headRevision > execution.headRevision) {
-    // Producer occurrence publication may race ahead of retained E1. This is convergence lag, not a
-    // producer gap: E1 recovery must establish the authority before this page can be applied.
+  if (page.headRevision > execution.headRevision && execution.headRevision === (occurrence?.headRevision ?? 0)) {
+    // The occurrences are as far as the stored execution, which has to go on first.
     return retry(PostgresqlOperateRecoveryRetryReason.ExecutionAuthorityNotReady, null);
   }
   const prior = occurrence ?? createEmptyFlowNodeOccurrenceProjection(
     occurrenceIdentityFromRegistration(registration),
   );
   try {
-    // Retained E1 may legitimately be ahead of this occurrence page. The fold still requires exact
-    // overlap and forbids the occurrence page itself from advancing beyond E1 authority.
-    applyFlowNodeOccurrencePage(prior, page, execution, "mayBeAhead");
+    applyFlowNodeOccurrencePage(prior, page, execution, "mayDiffer");
   } catch (error: unknown) {
     return fail(
       PostgresqlOperateRecoveryFailureCode.ChangedOverlap,

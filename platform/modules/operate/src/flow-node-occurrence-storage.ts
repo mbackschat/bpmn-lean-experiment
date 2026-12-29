@@ -46,6 +46,8 @@ export type PostgresqlOccurrenceSnapshot = Readonly<{
   registration: OperateProcessRegistration;
   execution: ExecutionPublicationProjectionImage | null;
   occurrence: FlowNodeOccurrenceProjectionImage | null;
+  /** When the stored execution was last seen whole; `null` where it is not, or was stored before that time was. */
+  executionSeenAtEpochMs: number | null;
 }>;
 
 /** Whether the execution of a coherent read can admit a page now; until then occurrence recovery waits. */
@@ -129,6 +131,7 @@ export async function readPostgresqlOccurrenceSnapshot(
         e.head_revision::text AS execution_head_revision,
         e.producer_head_revision::text AS execution_producer_head_revision,
         e.current_json AS execution_current_json,
+        e.last_complete_observed_at_epoch_ms::text AS execution_observed_at_epoch_ms,
         COALESCE((
           SELECT jsonb_agg(jsonb_build_object(
             'from_revision', b.from_revision::text,
@@ -197,6 +200,7 @@ export function decodePostgresqlOccurrenceSnapshotRow(
     registration,
     execution,
     occurrence: decodeOccurrence(row, registration, execution),
+    executionSeenAtEpochMs: requireNullablePositive(row, "execution_observed_at_epoch_ms"),
   };
 }
 
