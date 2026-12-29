@@ -135,6 +135,40 @@ test("a held timer begins nothing, and its release goes on with the first date a
   assert.equal(await host.timers.run(), 1);
 });
 
+test("dates that passed before a hold are counted at the release, and those of the hold are not", async () => {
+  const { host, change, read } = await cron();
+  await change("active", 0);
+  host.clock.nowMs = 30 * minuteMs;
+  assert.equal(await host.timers.run(), 1);
+  host.clock.nowMs = 200 * minuteMs;
+  await change("held", 1);
+  host.clock.nowMs = 250 * minuteMs;
+  await change("active", 2);
+  assert.equal(await host.timers.run(), 0);
+  const timer = await read();
+  assert.deepEqual(due(timer), ["active", 30 * minuteMs, 270 * minuteMs]);
+  assert.deepEqual(timer.notMade, [{ reason: "skipped", refusal: null, count: 5, atLeast: false, firstDueAtEpochMs: 60 * minuteMs, lastDueAtEpochMs: 180 * minuteMs }]);
+});
+
+test("a second hold before the engine looked again loses none of the dates that passed while the timer was active", async () => {
+  const { host, change, read } = await cron();
+  await change("active", 0);
+  // Active until 70, from 100 to 160 and from 200 on, held between: 30, 60, 120 and 150 passed while it was active.
+  for (const [minute, state, revision] of [[70, "held", 1], [100, "active", 2], [160, "held", 3], [200, "active", 4]] as const) {
+    host.clock.nowMs = minute * minuteMs;
+    assert.equal((await change(state, revision)).status, "known");
+  }
+  assert.equal(await host.timers.run(), 0);
+  const timer = await read();
+  assert.deepEqual(due(timer), ["active", null, 210 * minuteMs]);
+  assert.deepEqual(timer.notMade.map(({ count, firstDueAtEpochMs, lastDueAtEpochMs }) => [count, firstDueAtEpochMs, lastDueAtEpochMs]), [[4, 30 * minuteMs, 150 * minuteMs]]);
+  host.clock.nowMs = 205 * minuteMs;
+  await change("held", 5);
+  await change("active", 6);
+  assert.equal(await host.timers.run(), 0);
+  assert.equal((await read()).notMade[0]?.count, 4, "what was counted is not counted again");
+});
+
 test("a held duration that has passed names no next date and is finished once released", async () => {
   const { host, change, read } = await timed("hourly-start-v2", "Process_DurationBatch", "StartAfterDuration");
   await change("held", 0);
@@ -178,6 +212,7 @@ test("a later version ends the timer at its next date, and at once when the call
   await host.timers.run();
   const ended = await first.read();
   assert.deepEqual([ended.state, ended.lastStart, ended.notMade], ["replaced", null, []]);
+  assert.equal((await first.change("replaced", 1)).status, "known", "it ended by itself as the change wants it");
   const told = await cron();
   await told.change("active", 0);
   assert.equal((await told.change("replaced", 1)).status, "known");

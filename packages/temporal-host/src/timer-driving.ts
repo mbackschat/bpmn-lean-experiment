@@ -3,8 +3,10 @@
  * drivers row): it carries out what `timer-driver.ts` decides, sleeps until a date is due and has the population start it.
  *
  * It may sleep for a year, and whatever release runs then replays its history. So this module reaches no kernel and computes
- * no date: Activities do both, and their answers stand in the history. Only a change of this module or of
- * `timer-driver.ts` can be one that the history of a sleeping driver does not fit.
+ * no date: Activities do both, and their answers stand in the history. What binds the history of a sleeping driver is this
+ * module and `timer-driver.ts`, and what they exchange with others: the names of its three Activities, of its Update and of its
+ * Query, the forms of their requests and answers (`TimerLookRequest`, `TimerDates`, `TimerVerdict`, `TimerOrder`), and the arguments
+ * a Run was started with (`TimerDriverArgs`, with the whole `TimerDriver` and the `HostConfig`).
  */
 import { condition, continueAsNew, isCancellation, proxyActivities, setHandler, sleep, workflowInfo } from "@temporalio/workflow";
 
@@ -14,7 +16,7 @@ import type { PopulationActivities, TimerAsked, TimerDriverArgs } from "./popula
 import { TimerVerdictKind, type TimerVerdict } from "./port.js";
 import { timerOrderUpdate, timerViewQuery } from "./protocol.js";
 import {
-  TimerStepKind, answered, asked, commandOf, looked, nextStep, ordered, timerAnswerLostCode, viewOf,
+  TimerStepKind, answered, asked, commandOf, looked, nextStep, ordered, viewOf,
   type TimerDate, type TimerDates, type TimerDriverView, type TimerLook,
 } from "./timer-driver.js";
 
@@ -70,7 +72,7 @@ export async function driveTimer(args: TimerDriverArgs): Promise<TimerDriverView
       return outcome;
     } catch (error) {
       if (isCancellation(error)) throw error;
-      return { kind: TimerVerdictKind.Refused, code: timerAnswerLostCode };
+      return { kind: TimerVerdictKind.AnswerLost };
     }
   };
 

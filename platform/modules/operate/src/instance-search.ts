@@ -149,13 +149,17 @@ export interface InstanceSearchEngine {
 
 /** Which stored version an engine, named by its first Run, holds under a deployment's number. */
 export interface DeploymentVersions {
-  /** As far as the store tells it. */
+  /** As far as the store tells it, which no engine confirmed since. */
   known(engineRunId: string, deploymentId: number): Promise<Readonly<{ processId: string; version: number }> | null>;
   /**
-   * Asks the engine for the numbers the store lacks, and keeps none unless `isShown` says after the answers that Temporal still shows
-   * it. One left out belongs to no stored version, and what cannot be told is thrown.
+   * The versions that the engine confirms now, each only if `isShown` says after the answer that Temporal still shows it. A number left
+   * out belongs to no stored version, unless a `failure` says that not every answer came.
    */
-  of(engine: Readonly<{ firstRunId: string; isShown: () => Promise<boolean> }>, deploymentIds: readonly number[], sendBeforeEpochMs: number): Promise<ReadonlyMap<number, Readonly<{ processId: string; version: number }>>>;
+  of(engine: Readonly<{ firstRunId: string; isShown: () => Promise<boolean> }>, deploymentIds: readonly number[], sendBeforeEpochMs: number): Promise<Readonly<{
+    versions: ReadonlyMap<number, Readonly<{ processId: string; version: number }>>; failure: InstanceSearchStep["failure"];
+  }>>;
+  /** A stored version with this file that the engine did not register, one it may still answer for before one it refused. */
+  unregistered(processId: string, sourceSha256: string): Promise<Readonly<{ processId: string; version: number; registration: "pending" | "refused" }> | null>;
 }
 
 export type RecordedInstances = Readonly<{
@@ -190,21 +194,25 @@ export type InstanceSearchStep = Readonly<{ again: boolean; failure: Readonly<{ 
  *
  * What the engine begins by itself, by a Signal, a condition, a Message or a Timer, nobody records before. A short round looks for
  * the running ones of the last minutes in between and takes them up at once. It keeps nothing of what it cannot take up, which the
- * other rounds find.
+ * other rounds find. A step makes what is due of both kinds, so neither waits for the other, nor for one that fails each time.
  */
 export class InstanceSearchService {
   constructor(private readonly options: InstanceSearchServiceOptions) {}
 
   /** Does one part of the search in about the time until `deadlineEpochMs`, a time of this process. */
   async step(deadlineEpochMs: number): Promise<InstanceSearchStep> {
+    const { revision, state, shortRestsUntilEpochMs, nowEpochMs } = await this.options.repository.read();
+    const resting = state !== null && rests(state.restsUntilEpochMs, nowEpochMs, instanceSearchEveryMs);
+    // Until a first round came through it finds every instance anyway.
+    const failure = state === null || state.searchedToEpochMs === null || rests(shortRestsUntilEpochMs, nowEpochMs, shortInstanceSearchEveryMs) ? null
+      : await this.#shortRound(state, shortRestsUntilEpochMs, nowEpochMs, resting ? deadlineEpochMs : halfwayTo(deadlineEpochMs));
+    if (resting) return { again: false, failure };
+    const step = await this.#longStep(revision, state, nowEpochMs, deadlineEpochMs);
+    return { ...step, failure: step.failure ?? failure };
+  }
+
+  async #longStep(revision: number, stored: InstanceSearchState | null, nowEpochMs: number, deadlineEpochMs: number): Promise<InstanceSearchStep> {
     const { repository } = this.options;
-    const { revision, state: stored, shortRestsUntilEpochMs, nowEpochMs } = await repository.read();
-    const resting = stored !== null && rests(stored.restsUntilEpochMs, nowEpochMs, instanceSearchEveryMs);
-    // Before a round came through this may be another engine, and each instance is found by that round anyway.
-    if (stored !== null && !stored.away && !rests(shortRestsUntilEpochMs, nowEpochMs, shortInstanceSearchEveryMs)) {
-      return { again: !resting, failure: await this.#shortRound(stored, nowEpochMs, deadlineEpochMs) };
-    }
-    if (resting) return { again: false, failure: null };
     const before = await this.#engine();
     if (before.firstRunId === null) return await this.#notSame(revision, stored, nowEpochMs, before.failure);
     const known = stored !== null && stored.firstRunId === before.firstRunId;
@@ -260,14 +268,16 @@ export class InstanceSearchService {
     return { recorded, open, left, failure };
   }
 
-  /** Takes up the running instances that the engine began by itself in the last minutes. */
-  async #shortRound(state: InstanceSearchState, nowEpochMs: number, deadlineEpochMs: number): Promise<InstanceSearchStep["failure"]> {
+  /** Takes up the running instances that the engine began by itself in the last minutes, or since the last such round if that is longer ago. */
+  async #shortRound(state: InstanceSearchState, restedUntilEpochMs: number, nowEpochMs: number, deadlineEpochMs: number): Promise<InstanceSearchStep["failure"]> {
     const { repository, engine, recordedInstances } = this.options;
     const sendBeforeEpochMs = halfwayTo(deadlineEpochMs);
+    // After a failure the next step can come minutes later.
+    const sinceEpochMs = Math.max(0, nowEpochMs - instanceSearchEveryMs, Math.min(nowEpochMs, restedUntilEpochMs) - shortBackMs);
     let failure: InstanceSearchStep["failure"] = null;
     let recorded: readonly string[] = [];
     try {
-      const { instances } = await engine.instancesSince(Math.max(0, nowEpochMs - shortBackMs), null, sendBeforeEpochMs, true);
+      const { instances } = await engine.instancesSince(sinceEpochMs, null, sendBeforeEpochMs, true);
       const own = instances.flatMap(({ processInstanceId, definition, deploymentId }) =>
         definition === null && isDeploymentNumber(deploymentId) ? [{ processInstanceId, deploymentId }] : []);
       const held = await recordedInstances(own.map(({ processInstanceId }) => processInstanceId));
@@ -283,10 +293,10 @@ export class InstanceSearchService {
 
   async #takeUpBegun(state: InstanceSearchState, found: readonly Readonly<{ processInstanceId: string; deploymentId: number }>[], sendBeforeEpochMs: number, deadlineEpochMs: number,
   ): Promise<Readonly<{ recorded: readonly string[]; failure: InstanceSearchStep["failure"] }>> {
-    const { engine, deployments } = this.options;
+    const { engine } = this.options;
     const nobody = { recorded: [], failure: null };
     if ((await this.#engine()).firstRunId !== state.firstRunId) return nobody;
-    const versions = await deployments.of(this.#numbering(state), [...new Set(found.map(({ deploymentId }) => deploymentId))], sendBeforeEpochMs);
+    const { versions, failure: untold } = await this.#versionsOf(state, [...new Set(found.map(({ deploymentId }) => deploymentId))], sendBeforeEpochMs);
     const committed: InstanceToTakeUp[] = [];
     await severalAtOnce(found, async ({ processInstanceId, deploymentId }) => {
       const version = await this.#heldVersion(versions.get(deploymentId));
@@ -295,7 +305,8 @@ export class InstanceSearchService {
       if (start.status === "committed") committed.push({ instance: { processInstanceId, definition: version }, directIntent: start.directIntent, ended: start.ended, startedByEngine: true });
     });
     if ((await this.#engine()).firstRunId !== state.firstRunId) return nobody;
-    return await this.#record(committed, halfwayTo(deadlineEpochMs));
+    const { recorded, failure } = await this.#record(committed, halfwayTo(deadlineEpochMs));
+    return { recorded, failure: failure ?? untold };
   }
 
   /** What the page of the operators tells. */
@@ -322,20 +333,20 @@ export class InstanceSearchService {
   /** What is told of the versions, with the deployments whose version is known among them and the others by their number. */
   async #versionsAndDeployments(engineRunId: string, versions: UnrecordedInstancesReading["versions"], deployments: UnrecordedInstancesReading["deployments"],
   ): Promise<Pick<PublicInstanceSearch, "versions" | "deployments" | "moreVersions">> {
-    const told = await Promise.all(versions.map(async ({ definition, instances }) => {
+    const told: PublicInstanceSearch["versions"][number][] = await Promise.all(versions.map(async ({ definition, instances }) => {
       const { definitionKey: processId, version, sha256: sourceSha256 } = definition.ref;
       return { processId, version, sourceSha256, state: (await this.#held(definition)).state, instances };
     }));
     const unknown: PublicInstanceSearch["deployments"][number][] = [];
     for (const { deploymentId: number, source, instances } of deployments) {
-      const version = await this.#heldVersion(await this.options.deployments.known(engineRunId, number) ?? undefined);
-      if (version === null) {
+      const added = await this.#toldVersion(engineRunId, number, source);
+      if (added === null) {
         unknown.push({ number, processId: source?.processId ?? null, sourceSha256: source?.sourceSha256 ?? null, instances });
         continue;
       }
-      const same = told.findIndex(({ processId, version: other, state }) => processId === version.processId && other === version.version && state === UnrecordedVersionState.Present);
-      const added = { processId: version.processId, version: version.version, sourceSha256: version.source.sha256, state: UnrecordedVersionState.Present, instances };
-      if (same === -1) told.push(added);
+      const same = told.findIndex(({ processId, version, sourceSha256, state }) =>
+        processId === added.processId && version === added.version && sourceSha256 === added.sourceSha256 && state === added.state);
+      if (same === -1) told.push({ ...added, instances });
       else told[same] = { ...added, instances: instances + told[same]!.instances };
     }
     return {
@@ -343,6 +354,17 @@ export class InstanceSearchService {
       deployments: unknown.slice(0, maximumUnrecordedVersions),
       moreVersions: told.length > maximumUnrecordedVersions || deployments.length > maximumUnrecordedVersions,
     };
+  }
+
+  /** The version here behind a deployment's number, or one with its file that the engine did not register, for which no file is missing. */
+  async #toldVersion(engineRunId: string, deploymentId: number, source: UnrecordedInstancesReading["deployments"][number]["source"],
+  ): Promise<Omit<PublicInstanceSearch["versions"][number], "instances"> | null> {
+    const { deployments } = this.options;
+    const held = await this.#heldVersion(await deployments.known(engineRunId, deploymentId) ?? undefined);
+    if (held !== null) return { processId: held.processId, version: held.version, sourceSha256: held.source.sha256, state: UnrecordedVersionState.Present };
+    const stored = source === null ? null : await deployments.unregistered(source.processId, source.sourceSha256);
+    return stored === null ? null : { processId: stored.processId, version: stored.version, sourceSha256: source!.sourceSha256,
+      state: stored.registration === "pending" ? UnrecordedVersionState.Unconfirmed : UnrecordedVersionState.Replaced };
   }
 
   /**
@@ -385,8 +407,9 @@ export class InstanceSearchService {
     for (const definition of waiting.definitions) {
       if ((await this.#held(definition)).state === UnrecordedVersionState.Present) definitions.push(definition);
     }
+    if (waiting.deploymentIds.length === 0) return { definitions, deploymentIds: [], asksAtEpochMs: nowEpochMs };
     // Where the engine gives no number the round is through all the same, and the next one asks again.
-    const versions = waiting.deploymentIds.length === 0 ? new Map() : await this.options.deployments.of(this.#numbering(state), waiting.deploymentIds, sendBeforeEpochMs).catch(() => new Map());
+    const { versions } = await this.#versionsOf(state, waiting.deploymentIds, sendBeforeEpochMs);
     return { definitions, deploymentIds: [...versions.keys()], asksAtEpochMs: nowEpochMs };
   }
 
@@ -419,7 +442,7 @@ export class InstanceSearchService {
 
   async #ask(state: InstanceSearchState, nowEpochMs: number, sendBeforeEpochMs: number,
   ): Promise<Readonly<{ change: InstanceSearchChange; committed: readonly InstanceToTakeUp[]; unresolved: InstanceSearchStep["failure"] }>> {
-    const { repository, engine, recordedInstances, deployments } = this.options;
+    const { repository, engine, recordedInstances } = this.options;
     const nextRound = nextRoundAt(state, nowEpochMs);
     const due = await repository.due(nowEpochMs, askedPerStep);
     const { recorded, open } = await recordedInstances(due.map(({ processInstanceId }) => processInstanceId));
@@ -429,11 +452,8 @@ export class InstanceSearchService {
     const answered: { processInstanceId: string; committed: boolean; asksAtEpochMs: number }[] = [];
     const unasked = due.filter(({ processInstanceId }) => !recorded.has(processInstanceId) && !open.has(processInstanceId));
     const numbers = [...new Set(unasked.flatMap(({ deploymentId }) => deploymentId === null ? [] : [deploymentId]))];
-    let unresolved: InstanceSearchStep["failure"] = null;
-    const versions = numbers.length === 0 ? new Map<number, never>() : await deployments.of(this.#numbering(state), numbers, sendBeforeEpochMs).catch((error: unknown) => {
-      unresolved = { error };
-      return null;
-    });
+    const { versions, failure: untold } = numbers.length === 0 ? { versions: new Map<number, never>(), failure: null } : await this.#versionsOf(state, numbers, sendBeforeEpochMs);
+    let unresolved = untold;
     const sources = new Map<number, Promise<UnrecordedDeployment | null>>();
     /** What the engine tells of a deployment without a version here, asked once in a step. */
     const sourceOf = async (deploymentId: number): Promise<UnrecordedDeployment | null> => {
@@ -442,7 +462,7 @@ export class InstanceSearchService {
       return await asked;
     };
     const versionOf = async (definition: PublicationDefinitionIdentity | null, deploymentId: number | null): Promise<DeployedDefinitionVersion | null> => {
-      if (definition === null) return await this.#heldVersion(deploymentId === null ? undefined : versions?.get(deploymentId));
+      if (definition === null) return await this.#heldVersion(deploymentId === null ? undefined : versions.get(deploymentId));
       const held = await this.#held(definition);
       return held.state === UnrecordedVersionState.Present ? held.version : null;
     };
@@ -463,7 +483,7 @@ export class InstanceSearchService {
             break;
           }
           try {
-            const source = deploymentId === null || versions === null ? null : await sourceOf(deploymentId);
+            const source = deploymentId === null || untold !== null ? null : await sourceOf(deploymentId);
             if (source !== null) deployed.set(source.deploymentId, source);
           } catch (error: unknown) {
             unresolved ??= { error };
@@ -495,10 +515,10 @@ export class InstanceSearchService {
     return { firstRunId: look === EnginePopulationLook.Same ? known?.firstRunId ?? null : null, failure };
   }
 
-  /** The engine whose numbers are asked for, which has to be the one Temporal shows after the answers too. */
-  #numbering({ firstRunId }: InstanceSearchState): Parameters<DeploymentVersions["of"]>[0] {
+  /** The versions of an engine's numbers, which has to be the one Temporal shows after the answers too. A number without an answer leaves half of the time to the instances. */
+  async #versionsOf({ firstRunId }: InstanceSearchState, deploymentIds: readonly number[], sendBeforeEpochMs: number): ReturnType<DeploymentVersions["of"]> {
     if (firstRunId === null) throw new TypeError("an instance is stored without the engine that has it");
-    return { firstRunId, isShown: async () => (await this.#engine()).firstRunId === firstRunId };
+    return await this.options.deployments.of({ firstRunId, isShown: async () => (await this.#engine()).firstRunId === firstRunId }, deploymentIds, halfwayTo(sendBeforeEpochMs));
   }
 
   /** What a look means that did not find the engine: one without an answer says nothing of the round, which goes on where it is. */

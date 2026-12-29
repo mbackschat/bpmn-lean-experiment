@@ -14,9 +14,10 @@ const hostingInstance = { ...publication.instance, processInstanceId: "damaged" 
 const unread = [{ hostingInstance, cause: "unreadable", sinceEpochMs: 1_000 }] as const;
 const causes = [{ cause: "unreadable", processInstances: 1, sinceEpochMs: 1_000 }];
 
-function service(value: SystemWorkSnapshot, group: string) {
+function service(value: SystemWorkSnapshot, group: string, read: () => SystemWorkSnapshot = () => value, registered: readonly string[] = []) {
   return new PostgresqlWorkSnapshotService({
-    reader: { read: async () => ({ value, freshness: null }) },
+    reader: { read: async () => ({ value: read(), freshness: null }) },
+    registrations: { getProcessRegistration: async (id) => registered.includes(id) ? { ...publication, observation: "active" } : null },
     actors: new FakeActorResolver({ id: "demo-user", groups: [group] }),
     authorization: new TaskAuthorizationPolicy(),
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
@@ -63,4 +64,17 @@ test("a task absent from an incomplete list is not known to be absent", async ()
   const system = { tasks: [], unsupportedTasks: [], unread };
   await assert.rejects(service(system, "reviewers").findTaskCandidate(taskId), WorkSnapshotUnavailableError);
   assert.equal(await service({ ...system, unread: [] }, "reviewers").findTaskCandidate(taskId), null);
+});
+
+test("a task that is gone from an instance that was read is absent, whatever else was not read yet", async () => {
+  const read = { tasks: [], unsupportedTasks: [], unread: [{ hostingInstance, cause: "notReadYet", sinceEpochMs: 1_000 }] } as const;
+  const find = async (processInstanceId: string, registered: readonly string[], reads: readonly SystemWorkSnapshot[] = [read]) => {
+    let asked = 0;
+    return await service(read, "reviewers", () => reads[Math.min(asked++, reads.length - 1)]!, registered).findTaskCandidate({ processInstanceId, elementId: "Review", activation: 1 });
+  };
+  assert.equal(await find("read", ["read", "damaged"]), null);
+  await assert.rejects(find("damaged", ["read", "damaged"]), WorkSnapshotUnavailableError, "it was not read itself");
+  await assert.rejects(find("called", ["read", "damaged"]), WorkSnapshotUnavailableError, "nobody knows which instance hosts a called one");
+  const since = { ...read, unread: [{ ...read.unread[0], hostingInstance: { ...hostingInstance, processInstanceId: "registered since" } }] };
+  await assert.rejects(find("registered since", ["registered since"], [read, since]), WorkSnapshotUnavailableError, "the list was read before the registration");
 });

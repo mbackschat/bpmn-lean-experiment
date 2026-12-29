@@ -216,7 +216,7 @@ test("a task that is not listed while new instances are read is no 404, and the 
     [[missing("notReadYet")], 503, later], [[missing("unanswered"), missing("notReadYet")], 503, later],
     [[missing("unanswered")], 503, "The current Work snapshot is unavailable."], [[], 404, "The Work task was not found."],
   ] as const) {
-    const snapshot = new PostgresqlWorkSnapshotService({ reader: { read: async () => ({ value: { tasks: [], unsupportedTasks: [], unread }, freshness: null }) } } as never);
+    const snapshot = new PostgresqlWorkSnapshotService({ registrations: { getProcessRegistration: async () => null }, reader: { read: async () => ({ value: { tasks: [], unsupportedTasks: [], unread }, freshness: null }) } } as never);
     const recorded = recordingInternalFailures();
     const routes = createRoutes({ getTaskDetail: async (id: PublicWorkTaskId) => await snapshot.findTaskCandidate(id) as never }, undefined, recorded.reporter);
     const response = await routes.handle(new Request(taskUrl()));

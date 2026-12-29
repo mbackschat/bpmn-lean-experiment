@@ -1,11 +1,16 @@
-/** The drivers of a population's Timer starts in one process, for the in-memory host: they act when their test says so. */
+/**
+ * The drivers of a population's Timer starts in one process, for the in-memory host: they act when their test calls `run`, one call at
+ * a time. They decide and count as on Temporal, but of what only Temporal has, a test sees nothing here: a command that throws is a
+ * lost answer at once, where Temporal repeats it; no answer is ever pending or too early; no driver is ended from outside or
+ * forgotten; and the next date after an order is `null` until `run`.
+ */
 import { timerDriverWorkflowId } from "./population-address.js";
 import { deploymentLostCode } from "./population-lost.js";
 import { TimerVerdictKind, type PopulationPort, type TimerVerdict, type Wire } from "./port.js";
 import type { PopulationHost } from "./process-port.js";
 import { timerDates } from "./timer-dates.js";
 import {
-  TimerDriverState, TimerStepKind, answered, asked, beginDriver, commandOf, looked, nextStep, ordered, timerAnswerLostCode, viewOf,
+  TimerDriverState, TimerStepKind, answered, asked, beginDriver, commandOf, looked, nextStep, ordered, viewOf,
   type TimerDate, type TimerDriver, type TimerDriverView, type TimerName, type TimerOrder,
 } from "./timer-driver.js";
 import type { TimerHost, TimerOrdered } from "./timer-host.js";
@@ -71,7 +76,7 @@ export class MemoryTimers implements MemoryTimerHost {
       const answer = await this.population(population).command("timerStart", { commandId: commandOf(date), deploymentId, startEvent, dueMs: date.dueMs });
       return "refused" in answer ? { kind: TimerVerdictKind.Refused, code: answer.refused } : this.port.timerVerdict(answer.resolution);
     } catch {
-      return { kind: TimerVerdictKind.Refused, code: timerAnswerLostCode };
+      return { kind: TimerVerdictKind.AnswerLost };
     }
   }
 

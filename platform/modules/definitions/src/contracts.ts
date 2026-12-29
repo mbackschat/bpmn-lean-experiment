@@ -260,13 +260,18 @@ export interface DefinitionEngineRegistrationRepository {
   recordEngineRegistration(reference: DefinitionReference, registration: DefinitionEngineRegistration): Promise<void>;
 }
 
-/** The number under which an engine, named by its first Run, registered each stored version: all that an instance it began by itself tells of its version. */
+export type UnregisteredVersion = DefinitionReference & Readonly<{ registration: "pending" | "refused" }>;
+
+/** The number under which an engine, named by its first Run, registered each stored version: all that an instance it began by itself tells of its version. An engine put back to an older state gives numbers out again. */
 export interface DefinitionDeploymentNumberRepository {
-  versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionReference | null>;
+  versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionMetadata | null>;
   /** The registered versions whose number is not known here, higher versions first. */
   listWithoutDeployment(engineRunId: string): Promise<ReadonlyArray<DefinitionMetadata>>;
-  /** Records a number for a stored version; one once recorded is kept. */
+  /** Records a number for a stored version, in the place of what was recorded for either. */
   recordDeployment(engineRunId: string, reference: DefinitionReference, deploymentId: number): Promise<void>;
+  forgetDeployment(engineRunId: string, reference: DefinitionReference): Promise<void>;
+  /** A stored version with this file that the engine did not register, one it may still answer for before one it refused. */
+  unregisteredVersion(processId: string, sourceSha256: string): Promise<UnregisteredVersion | null>;
 }
 
 /** The numbers of a process's stored versions, and the way back for one that the store lost, as a restored one did. */

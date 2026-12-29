@@ -16,7 +16,7 @@ export const instanceSearchDueSql = `
   SELECT 1 FROM (SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint AS now_epoch_ms) AS clock
   WHERE NOT EXISTS (
     SELECT 1 FROM ${searchTable} WHERE rests_until_epoch_ms > now_epoch_ms AND rests_until_epoch_ms <= now_epoch_ms + ${instanceSearchEveryMs}
-  ) OR (EXISTS (SELECT 1 FROM ${searchTable} WHERE NOT away) AND NOT EXISTS (
+  ) OR (EXISTS (SELECT 1 FROM ${searchTable} WHERE searched_to_epoch_ms IS NOT NULL) AND NOT EXISTS (
     SELECT 1 FROM ${shortTable} WHERE rests_until_epoch_ms > now_epoch_ms AND rests_until_epoch_ms <= now_epoch_ms + ${shortInstanceSearchEveryMs}
   ))
 `;
@@ -96,7 +96,7 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
         await session.query({
           text: `
             INSERT INTO ${deploymentsTable} (deployment_id, process_id, source_sha256)
-            SELECT * FROM unnest($1::bigint[], $2::text[], $3::text[]) ON CONFLICT (deployment_id) DO NOTHING
+            SELECT * FROM unnest($1::bigint[], $2::text[], $3::text[]) ON CONFLICT (deployment_id) DO UPDATE SET process_id = excluded.process_id, source_sha256 = excluded.source_sha256
           `,
           values: [deployed.map(({ deploymentId }) => deploymentId), deployed.map(({ processId }) => processId), deployed.map(({ sourceSha256 }) => sourceSha256)],
         });

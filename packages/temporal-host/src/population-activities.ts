@@ -78,21 +78,20 @@ import { Silences, type Silence } from "./population-silent.js";
 import { isLost, isOpen, type AtShard, type LostShard, type ShardName } from "./population-shards.js";
 import { areRecords, isCount, isRecord, type Attempt, type NotingAttempt } from "./population-attempt.js";
 import { firstReceiver, isClosingPlace } from "./population-closing.js";
-import { withLost, type AskedDeployments } from "./population-lost.js";
+import { PopulationGoneError } from "./population-gone.js";
+import { deploymentLostCode, withLost, type AskedDeployments } from "./population-lost.js";
 import { registryCapacity, type RegistryLookup, type WaitAddress } from "./population-registry.js";
 import { expandStrings } from "./wire-codec.js";
 import { PageFill, type Gathered, type PackedChainSignals, type ScanCursor, type ScanPage } from "./population-scan.js";
 import { isSnapshotPlace, snapshotPage, type SnapshotPage, type SnapshotPlace } from "./population-snapshot.js";
 import { instanceTaskTimeout, readPages } from "./capacity.js";
 import { answerIn } from "./chain-candidate.js";
-import { deploymentLostCode } from "./population-lost.js";
 import { populationPort } from "./population-port.js";
 import { TimerVerdictKind, type JsonValue, type ReachOutcome } from "./port.js";
 import { populationStartMemo } from "./process-port.js";
 import type { ReadPlaces } from "./run-history.js";
 import { judgedDeployment } from "./run-verdict.js";
 import { timerDates } from "./timer-dates.js";
-import { timerAnswerLostCode } from "./timer-driver.js";
 import {
   deploymentConditionalStartsQuery,
   deploymentMessageStartsQuery,
@@ -932,7 +931,14 @@ export function createPopulationActivities(clock: () => number = () => performan
       return read === null ? { lacks: deploymentLostCode } : timerDates(populationPort, read.answer, name, look);
     },
     askForTimerDate: async (request) => {
-      const outcome = await firingPopulation(request).submit("timerStart", firingCommand(request));
+      const population = firingPopulation(request);
+      const outcome = await population.submit("timerStart", firingCommand(request)).catch(async (error: unknown) => {
+        if (!(error instanceof PopulationGoneError)) throw error;
+        // An attempt before this one may have been answered, whose record outlives the ingress.
+        const answer = await population.recordedAnswer("timerStart", firingCommand(request));
+        return answer === null ? { gone: error.code } : { kind: "answered" as const, answer };
+      });
+      if ("gone" in outcome) return { kind: TimerVerdictKind.Gone, code: outcome.gone };
       if ("refused" in outcome) return { kind: TimerVerdictKind.Refused, code: outcome.refused };
       return outcome.kind === "pending" ? outcome : populationPort.timerVerdict(outcome.answer.resolution);
     },
@@ -942,7 +948,7 @@ export function createPopulationActivities(clock: () => number = () => performan
         return answer === null ? { kind: "pending" } : populationPort.timerVerdict(answer.resolution);
       } catch (error) {
         if (!(error instanceof AnswerLostError)) throw error;
-        return { kind: TimerVerdictKind.Refused, code: timerAnswerLostCode };
+        return { kind: TimerVerdictKind.AnswerLost };
       }
     },
   });

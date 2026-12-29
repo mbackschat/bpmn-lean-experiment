@@ -7,7 +7,7 @@ import { timerDriverWorkflowId } from "./population-address.js";
 import { timerDriverWorkflowType, type TimerDriverArgs } from "./population-contract.js";
 import { populationPort } from "./population-port.js";
 import { deploymentSummaryQuery, timerOrderUpdate, timerViewQuery } from "./protocol.js";
-import { TimerDriverState, beginDriver, viewOf, type TimerDriverView, type TimerName, type TimerOrder } from "./timer-driver.js";
+import { TimerDriverState, beginDriver, isAsOrdered, viewOf, type TimerDriverView, type TimerName, type TimerOrder } from "./timer-driver.js";
 import type { TimerHost, TimerOrdered } from "./timer-host.js";
 
 /** How long an order or a read waits for a Worker. An order that is not answered may still be taken, and its repeat is then the same one. */
@@ -35,7 +35,7 @@ export class TimerClient implements TimerHost {
     } catch (error) {
       const view = await this.ended(name);
       if (view === undefined) throw error;
-      return view === null ? null : { taken: view.state === state && view.revision === revision + 1, view };
+      return view === null ? null : { taken: isAsOrdered(view, order), view };
     }
   }
 

@@ -22,6 +22,7 @@ export type {
   DefinitionNumberRepository,
   DefinitionEngineRegistration,
   DefinitionDeploymentNumberRepository,
+  UnregisteredVersion,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
   DefinitionReference,

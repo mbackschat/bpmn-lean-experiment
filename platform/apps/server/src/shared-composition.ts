@@ -340,6 +340,7 @@ function composeSharedPlatformServer(
       maxProcesses: config.maxWorkProcesses,
       maxTasks: config.maxWorkTasks,
     }),
+    registrations: workRepository,
     actors,
     authorization: taskAuthorization,
     operationsAuthorization,

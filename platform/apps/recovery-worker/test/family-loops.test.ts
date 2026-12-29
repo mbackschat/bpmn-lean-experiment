@@ -131,15 +131,19 @@ test("a look at the engine that got no answer waits longer each time and tells i
   }
 });
 
-test("a step of the search that got no answer waits longer each time and tells its cause, and any other one is asked for by its due time", async () => {
+test("a step of the search that failed tells its cause, and waits longer each time unless more of the search is due", async () => {
   const error = new Error("unavailable");
-  const step = async (failure: { error: unknown } | null) => await handleInstanceSearch({ step: async (deadlineEpochMs) => {
+  const step = async (failure: { error: unknown } | null, again: boolean) => await handleInstanceSearch({ step: async (deadlineEpochMs) => {
     assert.equal(deadlineEpochMs, context.deadlineEpochMs);
-    return { again: true, failure };
+    return { again, failure };
   } }, context);
   const context = handlerContext(async () => LeaseMutationResult.Applied);
-  assert.deepEqual(await step({ error }), { kind: RecoveryHandlerOutcomeKind.Undecided, cause: { error } });
-  assert.equal((await step(null)).kind, RecoveryHandlerOutcomeKind.Complete);
+  assert.deepEqual(await step({ error }, false), { kind: RecoveryHandlerOutcomeKind.Undecided, cause: { error } });
+  for (const failure of [{ error }, null]) {
+    const { kind, cause } = await step(failure, true);
+    assert.deepEqual([kind, cause], [RecoveryHandlerOutcomeKind.Complete, failure]);
+  }
+  assert.equal((await step(null, false)).kind, RecoveryHandlerOutcomeKind.Complete);
 });
 
 test("incident action uses bounded reconcileAction and maps reserved Audit to Retry", async () => {

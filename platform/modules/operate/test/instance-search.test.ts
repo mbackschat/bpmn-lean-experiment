@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after, mock, test } from "node:test";
 
 import { decodePublicInstanceSearch } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion, EnginePopulationLook } from "@bpmn-lean/platform-contracts";
@@ -29,9 +29,11 @@ function platform({ pageSize = 500 } = {}) {
   const at = {
     now: 100 * day, run: "run-1" as string | null, look: "same" as EnginePopulationLook, held: [] as Listed[], foreign: 0, recorded: new Set<string>(), open: new Set<string>(), unsettled: new Set<string>(),
     starts: new Map<string, Start>(), versions: new Map<number, string>(), registrations: new Map<number, "refused" | "pending">(), listed: [] as (number | null)[], pages: [] as (string | null)[], broken: false, asked: [] as string[],
-    ended: new Set<string>(), taken: [] as InstanceToTakeUp[], refused: new Set<string>(),
+    ended: new Set<string>(), unregistered: null as null | { processId: string; version: number; registration: "pending" | "refused" }, taken: [] as InstanceToTakeUp[], refused: new Set<string>(),
     /** The version that the engine registered under a number, and whether it tells one. */
-    numbers: new Map<number, number>(), numberless: false, sources: [] as number[],
+    numbers: new Map<number, number>(), numberless: false, /** Numbers without an answer, for which the question takes all the time it has. */
+    silent: new Set<number>(), /** What the platform's list refuses, and how many entries the short round's page has. */
+    listless: false, shortPage: 500, sources: [] as number[],
     /** The times from which the short rounds read the running instances. */
     short: [] as number[],
     /** Told after each request to the engine, as something that happens meanwhile. */
@@ -53,18 +55,19 @@ function platform({ pageSize = 500 } = {}) {
           if (at.broken) throw error;
           const instances = at.held.filter(({ processInstanceId, startedAtEpochMs }) => startedAtEpochMs >= since! && !at.ended.has(processInstanceId));
           at.meanwhile();
-          return { instances, foreign: 0, next: null };
+          return { instances: instances.slice(0, at.shortPage), foreign: 0, next: instances.length > at.shortPage ? "further" : null };
         }
         at.listed.push(since);
         at.pages.push(page);
-        if (at.broken) throw error;
+        if (at.broken || at.listless) throw error;
         const from = Number(page ?? 0);
         const begun = at.held.filter(({ startedAtEpochMs }) => since === null || startedAtEpochMs >= since);
         at.meanwhile();
         return { instances: begun.slice(from, from + pageSize), foreign: at.foreign, next: from + pageSize < begun.length ? String(from + pageSize) : null };
       },
-      instanceStart: async (id) => {
+      instanceStart: async (id, _committed, sendBefore) => {
         at.asked.push(id);
+        if (Date.now() >= sendBefore) return { status: "undecided" };
         at.meanwhile();
         const status = at.starts.get(id) ?? "committed";
         return status === "committed" ? { status, directIntent: at.held.some(({ processInstanceId, definition }) => processInstanceId === id && definition === null) ? null : intent, ended: at.ended.has(id) } : { status };
@@ -84,11 +87,14 @@ function platform({ pageSize = 500 } = {}) {
     },
     deployments: {
       known: async (engine, number) => engine === "run-1" && at.numbers.has(number) ? { processId: "Order_Process", version: at.numbers.get(number)! } : null,
-      of: async ({ firstRunId }, numbers) => {
+      of: async ({ firstRunId }, numbers, sendBefore) => {
         assert.equal(firstRunId, at.run);
-        if (at.numberless) throw error;
-        return new Map(numbers.filter((number) => at.numbers.has(number)).map((number) => [number, { processId: "Order_Process", version: at.numbers.get(number)! }]));
+        if (at.numberless) return { versions: new Map(), failure: { error } };
+        const silent = numbers.some((number) => at.silent.has(number));
+        if (silent) mock.timers.setTime(sendBefore);
+        return { versions: new Map(numbers.filter((number) => at.numbers.has(number) && !at.silent.has(number)).map((number) => [number, { processId: "Order_Process", version: at.numbers.get(number)! }])), failure: silent ? { error } : null };
       },
+      unregistered: async () => at.unregistered,
     },
     takeUp: async (found) => {
       if (at.refused.has(found.instance.processInstanceId)) throw error;
@@ -98,15 +104,9 @@ function platform({ pageSize = 500 } = {}) {
       return true;
     },
   });
-  const one = async () => await service.step(Date.now() + 60_000);
-  /** One step of the search; a short round that is due comes before it by itself. */
-  const step = async () => {
-    const { length } = at.short;
-    const made = await one();
-    return at.short.length > length && made.again ? await one() : made;
-  };
+  const step = async () => await service.step(Date.now() + 60_000);
   return {
-    at, instances, repository, service, one, step, error,
+    at, instances, repository, service, step, error,
     /** Steps until none is due. */
     round: async () => { while ((await step()).again); },
     told: async () => decodePublicInstanceSearch(await service.tell()),
@@ -181,18 +181,18 @@ test("the task list lacks instances for as long as one that was found is not tak
 });
 
 test("what the engine began by itself in the last minutes is taken up by the next short round, and by nobody twice", async () => {
-  const { at, one, round, told, state } = platform();
+  const { at, step, round, told, state } = platform();
   at.versions = held;
   at.numbers.set(7, 4);
   await round();
   const { searchedToEpochMs } = (await state())!;
-  assert.deepEqual(at.short, [at.now - 2 * minute]);
+  assert.deepEqual(at.short, [at.now - 10 * minute], "the first one reads what a pause may have left out");
   at.held = [byItself("signalled", at.now - 1_000), direct("a caller's", at.now - 1_000), byItself("over already", at.now - 1_000)];
   at.ended.add("over already");
   at.now += 29_999;
-  assert.deepEqual([await one(), at.short.length], [{ again: false, failure: null }, 1], "it rests half a minute");
+  assert.deepEqual([await step(), at.short.length], [{ again: false, failure: null }, 1], "it rests half a minute");
   at.now += 1;
-  assert.deepEqual(await one(), { again: false, failure: null });
+  assert.deepEqual([await step(), at.short.at(-1)], [{ again: false, failure: null }, at.now - 2 * minute]);
   assert.deepEqual(at.taken.map(({ instance, directIntent, startedByEngine }) => [instance.processInstanceId, instance.definition.version, directIntent, startedByEngine]), [["signalled", 4, null, true]]);
   assert.deepEqual([(await state())?.searchedToEpochMs, (await told()).takenUp], [searchedToEpochMs, 0], "no time moves, and it was never lost");
   for (let rounds = 0; rounds < 40; rounds += 1) {
@@ -223,7 +223,7 @@ test("a timer that starts an instance every few seconds is kept up with, and a q
 });
 
 test("the short round waits until a round came through, and takes up nothing at another engine", async () => {
-  const { at, one, step, round } = platform();
+  const { at, step, round } = platform();
   at.versions = held;
   at.numbers.set(7, 4);
   at.held = [byItself("begun", at.now)];
@@ -238,7 +238,7 @@ test("the short round waits until a round came through, and takes up nothing at 
     at.held = [byItself("elsewhere", at.now)];
     at.now += 30_000;
     at.meanwhile = elsewhere;
-    await one();
+    await step();
     assert.deepEqual(at.taken, []);
     at.meanwhile = () => {};
     at.look = "same";
@@ -246,8 +246,8 @@ test("the short round waits until a round came through, and takes up nothing at 
   }
 });
 
-test("a short round that fails is reported, rests and holds up no other round", async () => {
-  const { at, one, round, step, error, state } = platform();
+test("a short round that fails is reported and rests, and a long one that is due goes on beside it", async () => {
+  const { at, step, round, error, state } = platform();
   at.versions = held;
   at.numbers.set(7, 4);
   await round();
@@ -255,23 +255,66 @@ test("a short round that fails is reported, rests and holds up no other round", 
   for (const fails of ["broken", "numberless"] as const) {
     at.now += 30_000;
     at[fails] = true;
-    assert.deepEqual([await one(), at.taken], [{ again: false, failure: { error } }, []], fails);
-    assert.deepEqual(await one(), { again: false, failure: null });
+    assert.deepEqual([await step(), at.taken], [{ again: false, failure: { error } }, []], fails);
+    assert.deepEqual(await step(), { again: false, failure: null });
     at[fails] = false;
   }
   at.now += 30_000;
-  await one();
+  await step();
   assert.deepEqual(names(at.taken), ["begun"]);
   at.now += 10 * minute;
-  at.broken = true;
-  assert.equal((await one()).again, true, "the round itself is still due");
-  at.broken = false;
-  await step();
+  at.numberless = true;
+  at.held = [byItself("later", at.now), direct("of a caller", at.now - 9 * minute)];
+  assert.deepEqual(await step(), { again: true, failure: { error } });
   assert.equal((await state())?.searchedToEpochMs, at.now);
 });
 
+test("a long round that its list refuses holds up no short one, which then reads as far back as the pause was long", async () => {
+  const { at, step, round, error } = platform();
+  at.versions = held;
+  at.numbers.set(7, 4);
+  await round();
+  at.listless = true;
+  for (let minutes = 0; minutes < 30; minutes += 5) {
+    at.held.push(byItself(`begun after ${String(minutes)}`, at.now + minute));
+    at.now += 5 * minute;
+    assert.deepEqual((await step()).failure, minutes < 5 ? null : { error });
+    assert.deepEqual(at.taken.length, at.held.length);
+  }
+});
+
+test("what stands on a further page of the short round's list or meets a start still open here is left to the long one", async () => {
+  const { at, step, round } = platform();
+  at.versions = held;
+  at.numbers.set(7, 4);
+  await round();
+  at.now += minute;
+  at.shortPage = 2;
+  at.held = ["open here", "on the page", "further"].map((id) => byItself(id, at.now));
+  at.open.add("open here");
+  assert.deepEqual([await step(), names(at.taken), at.asked], [{ again: false, failure: null }, ["on the page"], ["on the page"]]);
+  at.open.clear();
+  at.now += 10 * minute;
+  await round();
+  assert.deepEqual(names(at.taken), ["further", "on the page", "open here"]);
+});
+
+test("a lost number whose file is stored here in a version the engine did not register is told as for callers, and asks for no file", async () => {
+  const { at, round, told } = platform();
+  at.held = [byItself("by itself", at.now - day), direct("of a caller", at.now - day, 5)];
+  await round();
+  assert.deepEqual([(await told()).versions.length, (await told()).deployments.length], [1, 1]);
+  for (const [registration, state] of [["pending", "unconfirmed"], ["refused", "replaced"]] as const) {
+    at.unregistered = { processId: "Order_Process", version: 5, registration };
+    at.versions = new Map([[5, "5f".repeat(32)]]);
+    at.registrations.set(5, registration);
+    const { versions, deployments } = await told();
+    assert.deepEqual([versions, deployments], [[{ processId: "Order_Process", version: 5, sourceSha256: "5f".repeat(32), state, instances: 2 }], []]);
+  }
+});
+
 test("what a short round took up is no longer told as waiting, though a round had found it before", async () => {
-  const { at, repository, one, round, told } = platform();
+  const { at, repository, step, round, told } = platform();
   at.versions = held;
   at.numbers.set(7, 4);
   at.held = [byItself("begins", at.now)];
@@ -280,7 +323,7 @@ test("what a short round took up is no longer told as waiting, though a round ha
   assert.equal((await told()).undecided, 1);
   at.starts.clear();
   at.now += 30_000;
-  await one();
+  await step();
   assert.deepEqual([names(at.taken), (await told()).undecided, await repository.due(at.now + day, 10)], [["begins"], 0, []]);
 });
 
@@ -318,6 +361,26 @@ test("while the engine tells no numbers its own instances wait for the next roun
   assert.deepEqual(names(at.taken), ["by itself", "of a caller"]);
 });
 
+test("a number the engine never answers leaves time for the other instances, and the search rests after it", async () => {
+  mock.timers.enable({ apis: ["Date"], now: 100 * day });
+  try {
+    const { at, step, error } = platform();
+    at.versions = held;
+    at.numbers = new Map([[7, 4], [8, 4]]);
+    at.silent.add(8);
+    at.held = [byItself("of a silent number", at.now - day, 8), direct("of a caller", at.now - day)];
+    await step();
+    assert.deepEqual(await step(), { again: false, failure: { error } });
+    assert.deepEqual(names(at.taken), ["of a caller"]);
+    at.held.push(byItself("begun now, silent", at.now, 8), byItself("begun now", at.now));
+    at.now += minute;
+    assert.deepEqual(await step(), { again: false, failure: { error } });
+    assert.deepEqual(names(at.taken), ["begun now", "of a caller"], "the short round");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
 test("the instances of a version that arrives are taken up in the round after it, though they were asked for this day", async () => {
   const { at, round } = platform();
   at.held = [direct("waits", at.now - day), direct("waits for another", at.now - day, 5)];
@@ -329,11 +392,11 @@ test("the instances of a version that arrives are taken up in the round after it
 });
 
 test("nothing is taken up where the engine is another one after the question than before it", async () => {
-  const { at, one, step } = platform();
+  const { at, repository, step } = platform();
   at.versions = held;
   at.held = [direct("elsewhere", at.now - day)];
   await step();
-  assert.deepEqual([(await one()).again, at.short.length], [true, 1], "the short round, and then the question");
+  await repository.endShortRound(at.now + 30_000, []);
   at.meanwhile = () => { at.look = "other"; };
   await step();
   assert.deepEqual([at.asked, at.taken], [["elsewhere"], []]);
