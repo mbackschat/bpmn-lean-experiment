@@ -58,15 +58,16 @@ for (const { way, asVersion } of [{ way: "under the number its sender names", as
   });
 }
 
-test("a new version whose number is passed over for an unreadable deployment has its timer too", async (context) => {
+test("a new version whose number is passed over for an unreadable deployment gets the timer that its deployment asks for", async (context) => {
   const clock = { nowMs: beganMs };
   const engine = timerEngine(clock);
   const installation = await timerInstallation(context, clock);
   const platform = installation.open(installation.file, engine);
   await platform.deploy(nightly("one"), "held");
   engine.host.population.labelled = async () => null;
-  const { state, setBy, pending, version } = (await platform.deploy(nightly("two")))!;
-  assert.deepEqual([version, state, setBy.by, setBy.fromVersion, pending], [2, "held", "inherited", 1, false]);
+  const { state, setBy, pending, schedule, version } = (await platform.deploy(nightly("two"), "active"))!;
+  assert.deepEqual([version, state, setBy.by, pending], [2, "active", "deployment", false]);
+  assert.notEqual(schedule, null);
 });
 
 test("an explicit held of a lost version that comes back is kept", async (context) => {
