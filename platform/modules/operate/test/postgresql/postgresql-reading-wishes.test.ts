@@ -62,9 +62,10 @@ if (baseUrl === undefined) {
     for (let turn = 0; turn < 200 && !(await stored(asked.at(-1)![0])); turn += 1) await wait(10);
     await wishes.close();
   };
+  // Decoded here, since PostgreSQL's text holds no NUL and an identity may.
   const table = async () => (await runtime.query({
-    text: "SELECT convert_from(process_instance_id, 'UTF8') AS id, asked_at_epoch_ms::float8 AS at FROM bpmn_platform.operate_reading_wishes ORDER BY id",
-  })).rows.map(({ id, at }) => [id, at] as const);
+    text: "SELECT process_instance_id AS id, asked_at_epoch_ms::float8 AS at FROM bpmn_platform.operate_reading_wishes ORDER BY id",
+  })).rows.map(({ id, at }) => [Buffer.from(id as Uint8Array).toString("utf8"), at] as const);
   const stored = async (id: string) => (await table()).some(([one]) => one === id);
   const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
   const listed = async () => [await source.listWished(CommittedExecution), await source.listWished(FlowNodeOccurrence)]
