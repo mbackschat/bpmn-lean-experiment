@@ -259,6 +259,7 @@ test("preserves legacy public API error order and appends route-specific codes",
     "engineVersionsUnavailable",
     "engineDeploymentsFull",
     "engineUnanswered",
+    "startUndecided",
   ]);
 });
 
@@ -286,6 +287,7 @@ test("legacy Definition, Schedule, Message, and Search sets reject every later r
     PublicApiErrorCode.EngineDeploymentsFull,
     PublicApiErrorCode.ListCeilingExceeded,
     PublicApiErrorCode.StartFailing,
+    PublicApiErrorCode.StartUndecided,
   ];
   for (const route of legacyRoutes) {
     for (const code of laterRouteCodes) {
@@ -300,10 +302,12 @@ test("legacy Definition, Schedule, Message, and Search sets reject every later r
   }
 });
 
-test("only the start of a definition tells that the engine keeps failing at it", () => {
-  const failing = { error: { code: PublicApiErrorCode.StartFailing, message: "The engine keeps failing at this start." } };
-  assert.deepEqual(DefinitionStartApiErrorCodes, [...legacyErrorCodes, PublicApiErrorCode.StartFailing]);
-  assert.deepEqual(decodePublicApiErrorResponse(failing, DefinitionStartApiErrorCodes), failing);
+test("only the start of a definition tells that its outcome is open, and that the engine keeps failing at it", () => {
+  assert.deepEqual(DefinitionStartApiErrorCodes, [...legacyErrorCodes, PublicApiErrorCode.StartFailing, PublicApiErrorCode.StartUndecided]);
+  for (const code of [PublicApiErrorCode.StartFailing, PublicApiErrorCode.StartUndecided]) {
+    const answer = { error: { code, message: "The outcome is open." } };
+    assert.deepEqual(decodePublicApiErrorResponse(answer, DefinitionStartApiErrorCodes), answer);
+  }
 });
 
 test("rejects unknown, empty, and private API error fields", () => {

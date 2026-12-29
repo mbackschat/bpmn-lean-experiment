@@ -3,6 +3,7 @@ import {
   ProcessInstanceStartStatus,
   PublicApiErrorCode,
   reportInternalFailure,
+  undecidedStartRetrySeconds,
 } from "@bpmn-lean/platform-contracts";
 import type {
   AdmissionDiagnostic,
@@ -169,6 +170,15 @@ export class DefinitionHttpRoutes {
       if (error instanceof HttpRequestFailure) {
         return errorResponse(error.status, error.code, error.message);
       }
+      // No failure of the server's: the service told why it does not know the outcome.
+      if (error instanceof DefinitionStartUndecidedError) {
+        return errorResponse(
+          503,
+          PublicApiErrorCode.StartUndecided,
+          "It cannot be confirmed yet whether the instance was started; it may already exist. Wait, then repeat this request to exactly the same URL with the same body: that cannot create a second instance. Another version or another startId can.",
+          { "retry-after": String(undecidedStartRetrySeconds) },
+        );
+      }
       reportInternalFailure(
         this.#reportInternalFailure,
         "DefinitionHttpRoutes",
@@ -180,13 +190,6 @@ export class DefinitionHttpRoutes {
           503,
           PublicApiErrorCode.StartFailing,
           "The engine has this start and failed at least five times in a row to carry it on. It keeps trying by itself.",
-        );
-      }
-      if (error instanceof DefinitionStartUndecidedError) {
-        return errorResponse(
-          500,
-          PublicApiErrorCode.InternalFailure,
-          "It is not known yet whether the instance was started. The same start sent again begins no second instance, and its answer tells the outcome once it is known.",
         );
       }
       if (error instanceof DefinitionEngineRegistrationError && error.code === definitionDecisionFilesDriftCode) {

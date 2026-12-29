@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import {
   BpmnEngineGateway,
   BpmnProcessWorkGateway,
@@ -386,6 +387,35 @@ test("a request that recovery overtakes answers with the instance that recovery 
   assert.equal((await repository.get("overtaken-engine-instance"))?.state, ConfirmedProcessInstanceState.Confirmed);
 });
 
+// The local server has no recovery beside it: until its next start only the repeats themselves can ask the engine.
+test("a repeat settles a start whose outcome its request could not store, without a restart or a second instance", async () => {
+  const repository = new OvertakenRepository();
+  const engine = await engineStartFixture(repository, "registered", 0);
+  const start = () => engine.service(engine.processes, () => "unstored-engine-instance").start(engine.reference, { initialVariables: [] });
+  repository.failures = [ConfirmedProcessInstanceState.Confirmed, ConfirmedProcessInstanceState.Confirmed];
+  await assert.rejects(start(), /the database is away/u);
+  assert.equal((await repository.get("unstored-engine-instance"))?.state, ConfirmedProcessInstanceState.Starting);
+
+  const repeated = await start();
+
+  assert.ok(repeated.status === DefinitionVersionStartStatus.Started && !repeated.created && repeated.instance.processInstanceId === "unstored-engine-instance");
+  assert.equal((await repository.get("unstored-engine-instance"))?.state, ConfirmedProcessInstanceState.Confirmed);
+});
+
+test("each start that is answered as undecided has one line that names its instance or its cause", async () => {
+  const lines: unknown[] = [];
+  const repository = new InMemoryConfirmedProcessInstanceRepository();
+  const engine = await engineStartFixture(repository, "registered", 0, (error) => { lines.push(error); });
+  const held = unansweredStart(engine.processes);
+  const start = () => engine.service(held.processes, () => "undecided-line").start(engine.reference, { initialVariables: [] });
+  await assert.rejects(start(), DefinitionStartUndecidedError);
+  assert.equal(lines.length, 1, "why the sending failed");
+  await assert.rejects(start(), DefinitionStartUndecidedError);
+  const line = lines[1];
+  assert.ok(line instanceof DiagnosedFailure);
+  assert.deepEqual([lines.length, line.diagnosis, line.processInstanceId], [2, FailureDiagnosis.DirectStartUndecided, "undecided-line"]);
+});
+
 // A recovery pass may read the chain while its start's first Workflow task still runs: the chain retains the start's
 // intent, yet only the kernel's verdict decides whether the row is confirmed.
 for (const verdict of ["commits", "refuses"] as const) {
@@ -604,11 +634,17 @@ test("recovery leaves an intent the engine does not compute to the engine's refu
 /** Runs `overtake` once, just before a request takes the right to send its reserved start. */
 class OvertakenRepository extends InMemoryConfirmedProcessInstanceRepository {
   overtake: (() => Promise<void>) | null = null;
+  /** The states that cannot be stored, each once. */
+  failures: ConfirmedProcessInstanceState[] = [];
 
   override async compareAndSetState(...given: Parameters<InMemoryConfirmedProcessInstanceRepository["compareAndSetState"]>) {
     const overtake = this.overtake;
     this.overtake = null;
     await overtake?.();
+    if (this.failures[0] === given[1]) {
+      this.failures.shift();
+      throw new Error("the database is away");
+    }
     return await super.compareAndSetState(...given);
   }
 }
@@ -631,6 +667,8 @@ function registryReadable(population: EnginePopulation, readable: () => boolean)
 async function engineStartFixture(
   repository: InMemoryConfirmedProcessInstanceRepository = new InMemoryConfirmedProcessInstanceRepository(),
   version: "registered" | "unregistered" = "registered",
+  waitForSenderMs = 5_000,
+  reportFailure: (error: unknown) => void = () => undefined,
 ) {
   const bytes = new Uint8Array(await readFile(new URL(
     "../../../../scenarios/user-task-preserved-notation/process.bpmn",
@@ -674,7 +712,8 @@ async function engineStartFixture(
   };
   if (version === "registered") await register();
   const publications = new ConfirmedProcessInstancePublicationService({
-    reportFailure: () => undefined,
+    waitForSenderMs,
+    reportFailure,
     repository,
     operate: { recordConfirmedProcessInstance: async () => undefined },
     work: { recordConfirmedProcessInstance: async () => undefined },
