@@ -112,10 +112,12 @@ test("a hold that waits for the engine is asked for again at once by the same wi
   await platform.deploy(nightly("one"));
   engine.silent = true;
   await platform.change(1, Held, 1);
+  await storePending(platform, Active);
   engine.silent = false;
   const { revision, setBy: { at } } = await platform.timer(1);
   const again = await platform.change(1, Held, revision, "otto");
   assert.ok(again.kind === "changed");
+  assert.deepEqual([again.alsoHeld, (await platform.timer(2)).state], [[], "active"], "a version deployed since keeps what its deployment asked for");
   const { state, pending, setBy } = again.timer;
   assert.deepEqual([state, pending, again.timer.revision, setBy.actorId, setBy.at], ["held", false, revision, "olga", at], "it is no change of its own");
 });

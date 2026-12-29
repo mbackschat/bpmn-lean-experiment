@@ -66,7 +66,10 @@ export function newTimerStart(
   };
 }
 
-/** A change against the timers of its process, with every row it writes. A hold also holds the later versions, which wait for the engine. */
+/**
+ * A change against the timers of its process, with every row it writes. A hold also holds the later versions, which wait for the engine.
+ * The state that is wanted already only has the engine asked again, so it leaves them as their deployments wanted them.
+ */
 export function changedTimers(
   { running, newest, timers }: ProcessTimerStarts, change: TimerStartChange,
 ): Readonly<{ outcome: TimerStartChangeOutcome; writes: readonly Readonly<{ read: StoredTimerStart; next: StoredTimerStart }>[] }> {
@@ -90,7 +93,8 @@ export function changedTimers(
     if (timer.engineLacks !== null) return refuse({ kind: "lost", isLater: false });
     return refuse({ kind: "unconfirmed", isRegistered: version === running });
   }
-  const changed = change.state === TimerStartWish.Active ? [timer] : timers.filter(({ reference }) => reference.version >= version);
+  const isWanted = timer.wanted === change.state && !isForEngineToSay(timer);
+  const changed = change.state === TimerStartWish.Active || isWanted ? [timer] : timers.filter(({ reference }) => reference.version >= version);
   const writes = changed.filter((read) => read.wanted !== change.state || isForEngineToSay(read))
     .map((read) => ({ read, next: wishing(read, change.state, TimerStartSetter.Operator, change.actorId, change.atEpochMs) }));
   return { outcome: { kind: "changed", alsoHeld: writes.map(({ read }) => read.reference.version).filter((written) => written > version) }, writes };

@@ -5,7 +5,7 @@ import { TimerStartSetter, TimerStartState, TimerStartWish } from "@bpmn-lean/pl
 import type { StoredTimerStart } from "@bpmn-lean/platform-definitions";
 import type { DefinitionTimer, DefinitionTimerAnswer, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
 
-const { answered, hasEnded, nextOrder } = await import(new URL("../dist/definition-timer-start-rules.js", import.meta.url).href) as
+const { answered, changedTimers, hasEnded, nextOrder } = await import(new URL("../dist/definition-timer-start-rules.js", import.meta.url).href) as
   typeof import("../src/definition-timer-start-rules.ts");
 
 type EngineSide = Readonly<{ state: TimerStartState; revision: number }> | null;
@@ -106,6 +106,18 @@ test("a version that the engine does not have needs no end of its timer; that of
     assert.equal(answered(row, null, rejected, 2, true).engine?.state, TimerStartState.Replaced);
     const { confirmed, engineLacks, engine, readAtEpochMs, wanted } = answered({ ...row, confirmed: true }, null, rejected, 2, false);
     assert.deepEqual([confirmed, engineLacks, engine, readAtEpochMs, wanted], [false, "version", row.engine, row.readAtEpochMs, row.wanted]);
+  }
+});
+
+test("a hold also holds the later versions, unless the timer was wanted held already", () => {
+  const { Active, Held } = TimerStartWish;
+  for (const row of rows()) {
+    if (hasEnded(row)) continue;
+    const later: StoredTimerStart = { ...row, reference: { processId: "P", version: 2 }, wanted: Active, setBy: TimerStartSetter.Deployment, confirmed: false, engine: null, readAtEpochMs: null };
+    const { outcome } = changedTimers({ running: 1, replaced: null, newest: 2, timers: [row, later] }, { reference, state: Held, revision: 1, actorId: "olga", atEpochMs: 3 });
+    // Nobody decided on this hold: it stands until the engine tells the state from before a loss.
+    const isStandIn = row.setBy === TimerStartSetter.Recovered && row.readAtEpochMs === null;
+    assert.deepEqual(outcome, { kind: "changed", alsoHeld: row.wanted === Held && !isStandIn ? [] : [2] }, JSON.stringify(row));
   }
 });
 
