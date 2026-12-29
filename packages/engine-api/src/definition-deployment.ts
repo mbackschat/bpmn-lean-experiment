@@ -209,8 +209,11 @@ async function otherDecisionFiles(host: EngineHost, deploymentId: number, files:
   return !sameJson(digests.sort(), files.map(({ sha256 }) => sha256).sort());
 }
 
-/** What the engine registered as `deploymentId`: the definition version it was named, and the digests of its DMN files in ascending order. */
-export type EngineDeployedVersion = Readonly<{ deploymentId: number; definition: EngineDefinitionIdentity; decisionFiles: readonly string[] }>;
+/**
+ * What the engine registered as `deploymentId`: the definition version it was named, the digests of its DMN files in ascending order,
+ * and the Run that a Temporal put back to an older state does not give to another one (`LabelledDeployment`).
+ */
+export type EngineDeployedVersion = Readonly<{ deploymentId: number; runId: string; definition: EngineDefinitionIdentity; decisionFiles: readonly string[] }>;
 
 /** The label a version registers with. Its request identifier and its digest say the same, but nobody can read a version out of them. */
 function deploymentLabel({ compilation: { definition, resources } }: CompiledDefinition): JsonValue {
@@ -227,12 +230,14 @@ export async function engineDeploymentIds(host: EngineHost, sendBeforeEpochMs: n
  * label that names a version. A question without an answer is thrown.
  */
 export async function engineDeployedVersion(host: EngineHost, deploymentId: number, sendBeforeEpochMs: number): Promise<EngineDeployedVersion | null> {
-  const label = (await sendingBefore(sendBeforeEpochMs, () => host.population.labelled(deploymentId)))?.label;
+  const held = await sendingBefore(sendBeforeEpochMs, () => host.population.labelled(deploymentId));
+  if (held === null) return null;
+  const { label, runId } = held;
   const [definition, decisionFiles] = [member(label, "definition"), member(label, "decisionFiles")];
   const ref = member(definition, "ref");
   if (typeof member(ref, "definitionKey") !== "string" || !Number.isSafeInteger(member(ref, "version")) || typeof member(ref, "sha256") !== "string" ||
       typeof member(definition, "profile") !== "string" || !Array.isArray(decisionFiles)) return null;
-  return { deploymentId, definition: definition as EngineDefinitionIdentity, decisionFiles: decisionFiles as readonly string[] };
+  return { deploymentId, runId, definition: definition as EngineDefinitionIdentity, decisionFiles: decisionFiles as readonly string[] };
 }
 
 /** The result of a registration the population decided. */

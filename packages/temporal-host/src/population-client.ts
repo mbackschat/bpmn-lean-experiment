@@ -354,7 +354,7 @@ export class PopulationClient implements PopulationHost {
   /** The registered deployment `deploymentId` with its label, `null` when it is lost. */
   async labelled(deploymentId: number): Promise<LabelledDeployment | null> {
     const held = await askDeployment(this.client, this.population, deploymentId, (deployment) => deployment.query(deploymentLabelQuery));
-    return held === null ? null : { deploymentId, label: held.answer };
+    return held === null ? null : { deploymentId, ...held.answer };
   }
 
   /**

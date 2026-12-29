@@ -13,7 +13,7 @@ const label = (version: number) => ({
 
 /** An engine with `count` deployments, whose reads are recorded; `lost` ones nobody can tell. */
 function engine(count: number, lost: readonly number[] = []) {
-  const state = { count, run: "first", asked: [] as number[], atOnce: 0, most: 0 };
+  const state = { count, run: "first", deployed: new Map<number, string>(), asked: [] as number[], atOnce: 0, most: 0 };
   const { host } = createMemoryEngineHostRuntime();
   const population: EngineHost["population"] = {
     ...host.population,
@@ -24,7 +24,7 @@ function engine(count: number, lost: readonly number[] = []) {
       state.most = Math.max(state.most, state.atOnce += 1);
       await new Promise(setImmediate);
       state.atOnce -= 1;
-      return lost.includes(deploymentId) ? null : { deploymentId, label: label(deploymentId) };
+      return lost.includes(deploymentId) || deploymentId > state.count ? null : { deploymentId, runId: state.deployed.get(deploymentId) ?? "r", label: label(deploymentId) };
     },
   };
   return { state, versions: new RegisteredVersions({ ...host, population }) };
@@ -38,7 +38,20 @@ test("a deployment is read once, at most ten at a time, and one that nobody can 
   state.count = 26;
   state.asked = [];
   assert.equal((await versions.all(Infinity)).versions.length, 25);
-  assert.deepEqual(state.asked, [7, 26]);
+  assert.deepEqual(state.asked, [25, 7, 26], "the newest one proves the others");
+});
+
+test("nothing remembered is told of a Temporal put back to an older state, although it is the same engine", async () => {
+  const { state, versions } = engine(4);
+  await versions.all(Infinity);
+  // It lost the last two and gave their numbers out again, the last one to the very version that had it.
+  state.deployed.set(3, "later").set(4, "later");
+  state.asked = [];
+  await versions.all(Infinity);
+  assert.deepEqual(state.asked, [4, 1, 2, 3, 4]);
+  state.count = 2;
+  state.asked = [];
+  assert.deepEqual((await versions.all(Infinity)).versions.map(({ version }) => version), [1, 2]);
 });
 
 test("another engine under the same address is read anew, and one that changed during the question answers nothing", async () => {
@@ -67,5 +80,5 @@ test("what was read before the time ended is not asked for again", async () => {
   assert.equal(state.asked.length, 20);
   state.asked = [];
   assert.equal((await versions.all(Infinity)).versions.length, 30);
-  assert.equal(state.asked.length, 10);
+  assert.equal(state.asked.length, 11);
 });

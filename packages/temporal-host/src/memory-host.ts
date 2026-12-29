@@ -313,7 +313,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       deploymentIds: async (): Promise<readonly number[]> => registeredDeploymentIds(held().driver.ingress),
       labelled: async (deploymentId): Promise<LabelledDeployment | null> => {
         const deployment = this.#populations.get(name)?.programs.get(deploymentId);
-        return deployment === undefined ? null : { deploymentId, label: deployment.label };
+        return deployment === undefined ? null : { deploymentId, runId: `memory:${name}:${String(deploymentId)}`, label: deployment.label };
       },
       command: async (kind, command): Promise<CommandAnswer | PopulationRefusal> => {
         const { driver } = held();

@@ -144,7 +144,8 @@ export interface InstanceSearchEngine {
     | Readonly<{ status: "committed"; directIntent: InstanceToTakeUp["directIntent"]; ended: boolean }>
     | Readonly<{ status: "notCommitted" | "undecided" | "missing" }>
   >;
-  deployedSource(deploymentId: number, sendBeforeEpochMs: number): Promise<Readonly<{ processId: string; sourceSha256: string }> | null>;
+  /** The version registered under a number, `null` where nobody can tell it any more. */
+  deployedVersion(deploymentId: number, sendBeforeEpochMs: number): Promise<Readonly<{ processId: string; sourceSha256: string }> | null>;
 }
 
 /** Which stored version an engine, named by its first Run, holds under a deployment's number. */
@@ -457,7 +458,8 @@ export class InstanceSearchService {
     const sources = new Map<number, Promise<UnrecordedDeployment | null>>();
     /** What the engine tells of a deployment without a version here, asked once in a step. */
     const sourceOf = async (deploymentId: number): Promise<UnrecordedDeployment | null> => {
-      const asked = sources.get(deploymentId) ?? engine.deployedSource(deploymentId, sendBeforeEpochMs).then((source) => source === null ? null : { deploymentId, ...source });
+      const asked = sources.get(deploymentId) ?? engine.deployedVersion(deploymentId, sendBeforeEpochMs).then((version) =>
+        version === null ? null : { deploymentId, processId: version.processId, sourceSha256: version.sourceSha256 });
       sources.set(deploymentId, asked);
       return await asked;
     };

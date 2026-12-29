@@ -264,9 +264,6 @@ export {
 } from "./process-operations.js";
 export {
   EngineInstanceStart, type EngineInstanceStartAnswer,
-  type EngineDeployedSource,
-  engineDeployedSource,
-  engineDeploymentNumber,
   engineInstanceStart,
   engineInstancesSince,
   type EngineListedInstance,

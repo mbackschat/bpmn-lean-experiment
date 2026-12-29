@@ -964,7 +964,7 @@ export function createRunDeployment<P, S, I, M>(
   return async (args) => {
     const program = kernel.decodeProgram(args.program);
     setHandler(deploymentProgramQuery, (): JsonValue => args.program);
-    setHandler(deploymentLabelQuery, () => args.label);
+    setHandler(deploymentLabelQuery, () => ({ label: args.label, runId: workflowInfo().runId }));
     setHandler(deploymentSummaryQuery, () => args.summary);
     setHandler(deploymentSignalStartsQuery, (address, variables) => ({
       receivers: port.signalStartReceivers(program, args.deploymentId, address, variables),

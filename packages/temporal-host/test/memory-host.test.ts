@@ -381,7 +381,7 @@ test("a population lists its registered deployments in deploy order with their p
   assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "c", label: { of: "c" }, digest: "c", program: tasks }));
   assert.deepEqual(await population.deployments(), [{ deploymentId: 1, program: tasks }, { deploymentId: 3, program: tasks }]);
   assert.deepEqual(await population.deploymentIds(), [1, 3]);
-  assert.deepEqual(await population.labelled(3), { deploymentId: 3, label: { of: "c" } });
+  assert.deepEqual((await population.labelled(3))?.label, { of: "c" });
   assert.equal(await population.labelled(2), null);
 });
 

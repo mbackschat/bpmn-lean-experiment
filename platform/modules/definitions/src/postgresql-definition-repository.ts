@@ -238,22 +238,6 @@ export class PostgresqlDefinitionRepository implements
     return row === undefined ? null : decodeDefinitionMetadata(row);
   }
 
-  async listWithoutDeployment(engineRunId: string): Promise<ReadonlyArray<DefinitionMetadata>> {
-    const { rows } = await this.#runtime.query({
-      text: `
-        SELECT definition.* FROM bpmn_platform.definition_versions AS definition
-        JOIN bpmn_platform.definition_engine_registrations AS registration USING (process_id, version)
-        WHERE registration.state = 'registered' AND NOT EXISTS (
-          SELECT 1 FROM bpmn_platform.definition_engine_deployments AS deployment
-          WHERE deployment.first_run_id = $1 AND deployment.process_id = definition.process_id AND deployment.version = definition.version
-        )
-        ORDER BY definition.version DESC, definition.process_id
-      `,
-      values: [engineRunId],
-    });
-    return rows.map(decodeDefinitionMetadata);
-  }
-
   async recordDeployment(engineRunId: string, { processId, version }: DefinitionReference, deploymentId: number): Promise<void> {
     const values = [engineRunId, encodePostgresqlText(processId), version, deploymentId];
     await this.#runtime.transaction(async (session) => {

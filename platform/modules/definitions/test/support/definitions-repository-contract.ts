@@ -224,14 +224,9 @@ export function registerDefinitionsRepositoryContract(
     });
   });
 
-  test(`${label}: a version keeps the number each engine registered it under, the newest one it told, and only registered ones without one are listed`, async () => {
+  test(`${label}: a version keeps the number each engine registered it under, the newest one it told`, async () => {
     await usingFixture(createFixture, async ({ definitions }) => {
       for (const processId of ["B", "A", "A", "A"]) await definitions.allocateNext(metadata(processId), null, []);
-      const lacking = async (engine = "run-1") => (await definitions.listWithoutDeployment(engine)).map(({ processId, version }) => `${processId}/${version}`);
-      assert.deepEqual(await lacking(), [], "none is registered");
-      for (const [processId, version] of [["A", 1], ["A", 2], ["B", 1]] as const) await definitions.recordEngineRegistration({ processId, version }, { state: "registered" });
-      await definitions.recordEngineRegistration({ processId: "A", version: 3 }, { state: "refused", code: "x" });
-      assert.deepEqual(await lacking(), ["A/2", "A/1", "B/1"]);
       assert.equal(await definitions.versionOfDeployment("run-1", 0), null);
       const versionOf = async (engine: string, number: number) => {
         const version = await definitions.versionOfDeployment(engine, number);
@@ -240,12 +235,11 @@ export function registerDefinitionsRepositoryContract(
       for (const deploymentId of [9, 0]) await definitions.recordDeployment("run-1", { processId: "A", version: 1 }, deploymentId);
       assert.deepEqual([await versionOf("run-1", 0), await versionOf("run-1", 9)], ["A/1", null]);
       await definitions.recordDeployment("run-1", { processId: "B", version: 1 }, 0);
-      assert.deepEqual([await versionOf("run-1", 0), await lacking()], ["B/1", ["A/2", "A/1"]], "given out again");
+      assert.equal(await versionOf("run-1", 0), "B/1", "given out again");
       await definitions.forgetDeployment("run-1", { processId: "B", version: 1 });
-      assert.deepEqual(await lacking(), ["A/2", "A/1", "B/1"]);
+      assert.equal(await versionOf("run-1", 0), null);
       await definitions.recordDeployment("run-1", { processId: "A", version: 1 }, 0);
-      assert.deepEqual(await lacking(), ["A/2", "B/1"]);
-      assert.deepEqual([await lacking("run-2"), await versionOf("run-2", 0)], [["A/2", "A/1", "B/1"], null], "another engine counts anew");
+      assert.equal(await versionOf("run-2", 0), null, "another engine counts anew");
       await definitions.recordDeployment("run-2", { processId: "B", version: 1 }, 0);
       assert.deepEqual([await versionOf("run-1", 0), await versionOf("run-2", 0)], ["A/1", "B/1"]);
     });

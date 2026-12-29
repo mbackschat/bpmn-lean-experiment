@@ -289,20 +289,6 @@ export class SqliteDefinitionRepository implements
     return row === undefined ? null : decodeMetadata(row);
   }
 
-  async listWithoutDeployment(engineRunId: string): Promise<ReadonlyArray<DefinitionMetadata>> {
-    return this.#database.prepare(`
-      SELECT ${metadataColumns} FROM definition_versions AS definition
-      WHERE EXISTS (
-        SELECT 1 FROM definition_engine_registrations AS registration
-        WHERE registration.process_id = definition.process_id AND registration.version = definition.version AND registration.state = 'registered'
-      ) AND NOT EXISTS (
-        SELECT 1 FROM definition_engine_deployments AS deployment
-        WHERE deployment.first_run_id = ? AND deployment.process_id = definition.process_id AND deployment.version = definition.version
-      )
-      ORDER BY definition.version DESC, definition.process_id
-    `).all(engineRunId).map(decodeMetadata);
-  }
-
   async recordDeployment(engineRunId: string, { processId, version }: DefinitionReference, deploymentId: number): Promise<void> {
     this.#database.prepare("INSERT OR REPLACE INTO definition_engine_deployments (first_run_id, process_id, version, deployment_id) VALUES (?, ?, ?, ?)")
       .run(engineRunId, processId, version, deploymentId);

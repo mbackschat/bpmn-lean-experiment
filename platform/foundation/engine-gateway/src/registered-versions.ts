@@ -22,12 +22,13 @@ const readAtOnce = 10;
 
 /**
  * The versions the engine holds. It never changes a deployment, so each is read once and remembered, for as long as the server
- * shows the same engine: another one gives the same numbers to other versions. What was read is kept when the time ends before the
- * rest, so the next question needs less.
+ * shows the same engine and that one still holds the newest remembered deployment under its Run: another engine, or a Temporal put
+ * back to an older state, gives the same numbers to other versions. What was read is kept when the time ends before the rest, so
+ * the next question needs less.
  */
 export class RegisteredVersions {
   #engine: string | null = null;
-  readonly #read = new Map<number, RegisteredDefinitionVersion>();
+  readonly #read = new Map<number, Readonly<{ runId: string; version: RegisteredDefinitionVersion }>>();
 
   constructor(private readonly host: EngineHost) {}
 
@@ -41,6 +42,8 @@ export class RegisteredVersions {
     if (engine !== this.#engine) this.#read.clear();
     this.#engine = engine;
     const deploymentIds = await engineDeploymentIds(this.host, sendBeforeEpochMs);
+    const newest = Math.max(...this.#read.keys());
+    if (this.#read.size > 0 && (await engineDeployedVersion(this.host, newest, sendBeforeEpochMs))?.runId !== this.#read.get(newest)!.runId) this.#read.clear();
     const unknown = deploymentIds.filter((deploymentId) => !this.#read.has(deploymentId));
     const unreadable: number[] = [];
     for (let from = 0; from < unknown.length; from += readAtOnce) {
@@ -49,17 +52,17 @@ export class RegisteredVersions {
       const answers = await Promise.all(asked.map((deploymentId) => engineDeployedVersion(this.host, deploymentId, sendBeforeEpochMs)));
       for (const [index, answer] of answers.entries()) {
         if (answer === null) unreadable.push(asked[index]!);
-        else this.#read.set(answer.deploymentId, platformVersion(answer));
+        else this.#read.set(answer.deploymentId, { runId: answer.runId, version: registeredVersion(answer) });
       }
     }
     if (engine === null || await shown() !== engine) {
       this.#read.clear();
       throw new Error("the server showed another engine, or none, after the question for its deployments");
     }
-    return { versions: deploymentIds.map((deploymentId) => this.#read.get(deploymentId)).filter((version) => version !== undefined), unreadable };
+    return { versions: deploymentIds.map((deploymentId) => this.#read.get(deploymentId)?.version).filter((version) => version !== undefined), unreadable };
   }
 }
 
-function platformVersion({ deploymentId, definition, decisionFiles }: EngineDeployedVersion): RegisteredDefinitionVersion {
+export function registeredVersion({ deploymentId, definition, decisionFiles }: EngineDeployedVersion): RegisteredDefinitionVersion {
   return { ...platformIdentity(definition), deploymentId, version: definition.ref.version!, sourceSha256: definition.ref.sha256, decisionFiles };
 }

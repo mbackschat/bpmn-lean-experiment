@@ -265,8 +265,6 @@ export type UnregisteredVersion = DefinitionReference & Readonly<{ registration:
 /** The number under which an engine, named by its first Run, registered each stored version: all that an instance it began by itself tells of its version. An engine put back to an older state gives numbers out again. */
 export interface DefinitionDeploymentNumberRepository {
   versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionMetadata | null>;
-  /** The registered versions whose number is not known here, higher versions first. */
-  listWithoutDeployment(engineRunId: string): Promise<ReadonlyArray<DefinitionMetadata>>;
   /** Records a number for a stored version, in the place of what was recorded for either. */
   recordDeployment(engineRunId: string, reference: DefinitionReference, deploymentId: number): Promise<void>;
   forgetDeployment(engineRunId: string, reference: DefinitionReference): Promise<void>;

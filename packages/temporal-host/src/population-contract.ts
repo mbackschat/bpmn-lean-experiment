@@ -107,9 +107,13 @@ export interface RegisteredDeployment {
   readonly program: JsonValue;
 }
 
-/** A registered deployment: its deploy ordinal and the label it was registered with. */
+/**
+ * A registered deployment: its deploy ordinal, the label it was registered with, and the Run of its Workflow. A Temporal put back to
+ * an older state gives the ordinals it lost out again, each to a new Run. So one still under its Run was never lost, nor any before it.
+ */
 export interface LabelledDeployment {
   readonly deploymentId: number;
+  readonly runId: string;
   readonly label: JsonValue;
 }
 

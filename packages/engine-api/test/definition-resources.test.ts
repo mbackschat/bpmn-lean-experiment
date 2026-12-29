@@ -415,7 +415,9 @@ test("the engine tells of each deployment the version, its overlay and its DMN f
   const request = await stored(host, bytes, "Process_BonusLater", files, 3);
   await deployed(request);
   const [deploymentId] = await engineDeploymentIds(host, Infinity);
-  assert.deepEqual(await engineDeployedVersion(host, deploymentId!, Infinity), { deploymentId,
+  const { runId, ...version } = (await engineDeployedVersion(host, deploymentId!, Infinity))!;
+  assert.equal(typeof runId, "string");
+  assert.deepEqual(version, { deploymentId,
     definition: { ref: { definitionKey: "Process_BonusLater", version: 3, sha256: request.expectedSha256 }, profile: profile.id, sourceOverlay: null },
     decisionFiles: files.map((resource) => resource.sha256) });
   const { program } = (await host.population.registered(deploymentId!))!;

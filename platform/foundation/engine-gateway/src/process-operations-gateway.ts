@@ -3,8 +3,7 @@ import {
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
   cancelEngineProcess,
-  engineDeployedSource,
-  engineDeploymentNumber,
+  engineDeployedVersion,
   engineHistoryRetentionMs,
   engineSighting,
   engineInstanceStart,
@@ -15,7 +14,6 @@ import {
   parseEngineProcessLocator,
   releaseEngineHold,
   submitEngineIncidentOperation,
-  type EngineDeployedSource,
   type EngineFailing,
   type EngineHeldStep,
   type EngineHoldReleaseResult,
@@ -34,15 +32,15 @@ import type {
   PublicEffectIncident,
   PublicHeldStepId,
   PublicRetryIncidentInteraction,
-  PublicationDefinitionIdentity,
   UnsupportedIncident,
   UntakenSteps,
   UntakenStepsReading,
 } from "@bpmn-lean/platform-contracts";
 
 import { unsupportedEntry, unsupportedIncidentReason } from "./entry-facts.js";
-import { engineDefinitionIdentity, occurrenceId } from "./gateway-context.js";
+import { occurrenceId } from "./gateway-context.js";
 import { processCommandResult, type ProcessCommandResult } from "./process-command-result.js";
+import { registeredVersion, type RegisteredDefinitionVersion } from "./registered-versions.js";
 
 export const ProcessIncidentObservationStatus = EngineIncidentObservationStatus;
 
@@ -207,14 +205,10 @@ export class BpmnProcessOperationsGateway {
     return engineInstancesSince(this.#host, sinceEpochMs, page, sendBeforeEpochMs, running);
   }
 
-  /** The number the engine registered a stored version under (`engineDeploymentNumber`). */
-  deploymentNumber(definition: PublicationDefinitionIdentity, sendBeforeEpochMs: number): Promise<number | null> {
-    return engineDeploymentNumber(this.#host, engineDefinitionIdentity(definition), sendBeforeEpochMs);
-  }
-
-  /** The process and the file behind such a number (`engineDeployedSource`). */
-  deployedSource(deploymentId: number, sendBeforeEpochMs: number): Promise<EngineDeployedSource | null> {
-    return engineDeployedSource(this.#host, deploymentId, sendBeforeEpochMs);
+  /** The version that the engine registered under a number, `null` where nobody can tell it any more (`engineDeployedVersion`). */
+  async deployedVersion(deploymentId: number, sendBeforeEpochMs: number): Promise<RegisteredDefinitionVersion | null> {
+    const deployed = await engineDeployedVersion(this.#host, deploymentId, sendBeforeEpochMs);
+    return deployed === null ? null : registeredVersion(deployed);
   }
 
   /** What the engine says of the start of one of them (`engineInstanceStart`). */
