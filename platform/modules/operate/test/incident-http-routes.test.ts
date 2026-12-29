@@ -76,6 +76,8 @@ const incident = {
   availableInteractions: [retry, cancel],
 } as const;
 
+const entryNotKnown = "Whether this incident or held step is still current is not known at the moment. Try again in a moment.";
+
 test("serves strict list, exact detail, and normalized audit filters after outbox reconciliation", async () => {
   const calls = counters();
   const routes = createRoutes({ calls });
@@ -316,7 +318,7 @@ test("one incident is served without the list, and one nobody can tell of now is
   known = false;
   const absent = await routes.handle(other);
   assert.equal(absent?.status, 503);
-  await assertError(absent, "incidentSnapshotUnavailable", "The current incident snapshot is unavailable.");
+  await assertError(absent, "incidentSnapshotUnavailable", entryNotKnown);
   assert.equal(calls.aggregations, 1, "only the list reads the list");
 });
 
@@ -340,7 +342,7 @@ test("maps incomplete fresh snapshots to 503 while complete absence conflicts wi
       response,
       incomplete ? "incidentSnapshotUnavailable" : "conflict",
       incomplete
-        ? "The current incident snapshot is unavailable."
+        ? entryNotKnown
         : "The incident action conflicts with current state.",
     );
     assert.equal(reservations, 0);
@@ -355,7 +357,7 @@ test("maps incomplete list and detail aggregates to only the canonical 503 error
   });
   for (const [path, message] of [
     ["/api/v1/incidents", "The current incident snapshot is unavailable."],
-    ["/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1", "Whether this incident or held step is still current is not known at the moment. Try again in a moment."],
+    ["/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1", entryNotKnown],
   ] as const) {
     const response = await routes.handle(request(path));
     assert.equal(response?.status, 503);
@@ -381,14 +383,10 @@ test("reports the cause of an incomplete snapshot to the list, the detail and a 
     request("/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1"),
     actionRequest("unseen-action", retry),
   ];
-  for (const each of requests) {
+  for (const [index, each] of requests.entries()) {
     const response = await routes.handle(each);
     assert.equal(response?.status, 503);
-    await assertError(
-      response,
-      "incidentSnapshotUnavailable",
-      "The current incident snapshot is unavailable.",
-    );
+    await assertError(response, "incidentSnapshotUnavailable", index === 0 ? "The current incident snapshot is unavailable." : entryNotKnown);
   }
   assert.deepEqual(recorded.reports.map(({ error }) => error), [unavailable, unavailable, unavailable]);
 });

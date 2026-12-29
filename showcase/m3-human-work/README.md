@@ -8,6 +8,8 @@ The [single-review corpus journey](e2e/corpus-user-task-journey.spec.ts) and [pa
 
 The [structured Human Work journey](e2e/structured-human-work-journey.spec.ts) deploys the retained expense-exception model, proves priority ordering and claim-first interaction, exercises Text, multiline Text, Boolean, Integer, Date, Single choice, and Multiple choice controls, and completes Approve, Request changes, and Abort. It separates client and server rejection, canonical list retry, changed-action conflict, conditional reason input, terminal History, exact Work audit, and 1280/1600 containment. All real-host Chromium acceptance serves the already-built web bundle through `vite preview`; the release graph is prepared once and reused.
 
+The [journey among many instances](e2e/work-among-many-instances.spec.ts) keeps 101 instances open, more than one look at the list asks the engine for. A person finds all of them in the list, claims one, opens it by its link and after a reload, and completes it.
+
 The [changed decision table](e2e/changed-decision-table.spec.ts) shows what a new version of a DMN file does. To try it by hand:
 
 1. Under Definitions, deploy [discount.bpmn](models/discount.bpmn) together with [discount.dmn](models/discount.dmn) under the profile `cibseven-2.2.0`, and start version 1.
