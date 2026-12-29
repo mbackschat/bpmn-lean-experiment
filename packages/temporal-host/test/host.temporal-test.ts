@@ -601,7 +601,7 @@ test("a delivery and a population start are answered by the Workflow Task that c
     const config: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
     const population = await createdPopulation(environment.client, queue, name, config);
     for (const [digest, program, deploymentId] of [["receiver", closing.receiver, 1], ["started", await startedBy("message", "B", "M"), 2]] as const) {
-      const deployed = await population.registerDeployment({ deploymentRequestId: label: null, digest, digest, program });
+      const deployed = await population.registerDeployment({ deploymentRequestId: digest, label: null, digest, program });
       assert.equal("deploymentId" in deployed && deployed.deploymentId, deploymentId);
     }
     const receiverId = processInstanceWorkflowId(name, "receiver");
