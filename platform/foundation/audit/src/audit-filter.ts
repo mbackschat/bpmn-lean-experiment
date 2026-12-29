@@ -1,3 +1,5 @@
+import type { AuditOrder } from "@bpmn-lean/platform-contracts";
+
 import type { AuditRepositoryQuery } from "./audit-contracts.js";
 import type { IncidentAuditRepositoryQuery } from "./incident-audit-contracts.js";
 
@@ -60,6 +62,15 @@ type AuditFilterParameter = (value: string | number, column: string | null) => s
 
 export function selectsByFiltersSql(filters: readonly AuditFilter[], parameter: AuditFilterParameter): string {
   return joined(filters.map((filter) => matchesColumnsSql(filter, parameter)), "AND") || "true";
+}
+
+/** Where a page begins and which way it runs, for a statement whose rows have an `ordinal`. */
+export function auditPageSql(
+  { order, afterOrdinal }: Readonly<{ order?: AuditOrder; afterOrdinal?: number }>,
+  parameter: AuditFilterParameter,
+): Readonly<{ begins: string; direction: "ASC" | "DESC" }> {
+  const [direction, behind] = order === "newestFirst" ? ["DESC", "<"] as const : ["ASC", ">"] as const;
+  return { begins: afterOrdinal === undefined ? "true" : `ordinal ${behind} ${parameter(afterOrdinal, "ordinal")}`, direction };
 }
 
 /**

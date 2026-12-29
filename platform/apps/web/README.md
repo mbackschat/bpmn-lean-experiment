@@ -30,7 +30,7 @@ The development server proxies `/api` to `http://127.0.0.1:3000`. Set `PLATFORM_
 
 ## Review recorded actions
 
-Open **Operations → Action history** after claiming, releasing or completing a task. Your task actions appear beside the operator actions available to Operations users. Filter by activity type or exact process-instance ID, refresh after new activity, and use each list’s Load more control for older pages in recording order. **View process** opens that instance’s complete Operator history. The lists have independent recording order and visibility; this is not a combined timeline or a record of every engine operation. Existing `/#/operations?tab=audit` links still work.
+Open **Operations → Action history** after claiming, releasing or completing a task. Your task actions appear beside the operator actions available to Operations users. Filter by activity type or exact process-instance ID, refresh after new activity, and use each list’s Load more control for older pages: each list begins with what was recorded last. **View process** opens that instance’s complete Operator history. The lists have independent recording order and visibility; this is not a combined timeline or a record of every engine operation. Existing `/#/operations?tab=audit` links still work.
 
 ## Test locally
 

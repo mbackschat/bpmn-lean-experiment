@@ -771,6 +771,7 @@ type IncidentAuditRequest = DeepReadonly<{
   incidentActivation?: number;
   incidentGeneration?: number;
   actionKind?: "retryIncident" | "cancelIncidentProcess" | "cancelInstance" | "releaseHeldStep";
+  order?: "newestFirst";
   cursor?: string;
   limit?: number;
 }>;
@@ -781,7 +782,7 @@ type IncidentAuditPage = DeepReadonly<{
 }>;
 ```
 
-The four flattened `incidentProcessInstanceId`, `incidentElementId`, `incidentActivation`, and `incidentGeneration` fields are either all absent or all present and reconstruct one complete exact incident identity. Query keys are unique and emitted in the canonical order shown by the type. Actor, hosting Process, exact incident, and action kind are exact filters. The default limit is 50 and the maximum is 100. Results use private monotonically increasing insertion ordinal ascending; a cursor resumes exclusively after the last returned ordinal, so later insertion cannot duplicate or reorder an earlier page. The cursor is canonical `v1.` plus nonempty unpadded base64url and exposes no ordinal. `eventId` remains a globally unique opaque identity without public ordering. `recordedAt` is canonical UTC RFC 3339 with millisecond precision, `YYYY-MM-DDTHH:mm:ss.sssZ`. Unknown or duplicate keys, partial incident identity, malformed cursor, noncanonical integer, timestamp, or equivalent encoding are invalid.
+The four flattened `incidentProcessInstanceId`, `incidentElementId`, `incidentActivation`, and `incidentGeneration` fields are either all absent or all present and reconstruct one complete exact incident identity. Query keys are unique and emitted in the canonical order shown by the type. Actor, hosting Process, exact incident, and action kind are exact filters. The default limit is 50 and the maximum is 100. Results use a private, monotonically increasing insertion ordinal, ascending or, with `order` `newestFirst`, descending; a cursor resumes exclusively after the last returned ordinal in that order and is refused in the other one, so later insertion cannot duplicate or reorder an earlier page. The [rules of the two orders](BPM-PLATFORM-HUMAN-WORK-SPEC.md#audit-search) are those of the Work audit. The cursor is canonical `v1.` plus nonempty unpadded base64url and exposes no ordinal. `eventId` remains a globally unique opaque identity without public ordering. `recordedAt` is canonical UTC RFC 3339 with millisecond precision, `YYYY-MM-DDTHH:mm:ss.sssZ`. Unknown or duplicate keys, partial incident identity, malformed cursor, noncanonical integer, timestamp, or equivalent encoding are invalid.
 
 Wall-clock insertion order is platform audit order, never semantic execution order. Audit contains no private locator, Workflow or Run identity, Task Queue, Event History, Activity attempt, retry count, stack trace, inferred cause, or transport payload.
 

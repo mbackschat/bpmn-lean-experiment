@@ -23,6 +23,7 @@ import type {
   AuditStreamSnapshot,
 } from "./bounded-audit-snapshot.js";
 import {
+  auditPageSql,
   contradictsFiltersSql,
   hostingProcessInstanceFilter,
   selectsByFiltersSql,
@@ -160,7 +161,7 @@ export class PostgresqlAuditRepository implements AuditRepository {
     const parameter = numbered(values);
     const selects = selectsByFiltersSql(filters, parameter);
     const contradicts = contradictsFiltersSql(filters, parameter, "strpos");
-    const after = parameter(query.afterOrdinal ?? 0, "ordinal");
+    const page = auditPageSql(query, parameter);
     const limit = parameter(query.limit, "limit");
     const result = await this.#database.query<ReadRow>({
       text: `${coverageSql}
@@ -172,11 +173,11 @@ export class PostgresqlAuditRepository implements AuditRepository {
             task_element_id, task_activation::text AS task_activation,
             action_kind, action_id, action_outcome, event_json
           FROM bpmn_platform.audit_work_events
-          WHERE ${selects} AND ordinal > ${after}
-          ORDER BY audit_work_events.ordinal ASC
+          WHERE ${selects} AND ${page.begins}
+          ORDER BY audit_work_events.ordinal ${page.direction}
           LIMIT ${limit}
         ) selected ON true
-        ORDER BY selected.order_ordinal ASC NULLS LAST
+        ORDER BY selected.order_ordinal ${page.direction} NULLS LAST
       `,
       values,
     });

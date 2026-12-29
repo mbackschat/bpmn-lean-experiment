@@ -46,6 +46,8 @@ test("Action history includes task and operator actions with independent paging 
   await expect(tasks).toContainText("Complete task");
   expect(await tasks.locator("tbody tr").allTextContents()).toEqual([expect.stringContaining("Claim task"), expect.stringContaining("Complete task")]);
   expect(requests.filter((url) => url.searchParams.has("cursor")).map((url) => url.pathname)).toEqual(["/api/v1/work-audit"]);
+  expect([...new Set(requests.map((url) => url.searchParams.get("order")))]).toEqual(["newestFirst"]);
+  await expect(history).toContainText("Each list begins with what was recorded last. Refresh history shows what was recorded since.");
   await expect(tasks.getByRole("link", { name: "View process", exact: true }).first()).toHaveAttribute("href", new RegExp(`instance=${instance}.*view=operator-history`));
   expect(await horizontalOverflowFindings(page.locator("html"))).toEqual([]);
   expect(await horizontalOverflowFindings(history)).toEqual([]);

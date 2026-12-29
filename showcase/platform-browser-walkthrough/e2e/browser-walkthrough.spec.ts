@@ -112,7 +112,7 @@ test("captures the ordered text-first platform walkthrough landmarks", async ({ 
   await page.getByRole("button", { name: "Apply filters", exact: true }).click();
   const taskActions = page.getByRole("region", { name: "Your task actions", exact: true });
   await expect(taskActions.getByRole("table")).toContainText("Complete task");
-  await taskActions.getByRole("button", { name: "Show details", exact: true }).last().click();
+  await taskActions.getByRole("button", { name: "Show details", exact: true }).first().click();
   await capture(page, "10-task-action-history.png", taskActions, captured);
 
   await openCompletedProcess(page, expenseInstanceId, captured);
@@ -209,7 +209,7 @@ test("captures the ordered text-first platform walkthrough landmarks", async ({ 
   const audit = auditPanel.getByRole("table", { name: "Operator actions" });
   await refreshAuditUntilActionsCommitted(page, auditPanel, audit);
   await expect(audit).toContainText("demo-user");
-  await audit.getByRole("button", { name: "Show details", exact: true }).last().click();
+  await audit.getByRole("button", { name: "Show details", exact: true }).first().click();
   await capture(page, "17-incident-action-history.png", auditPanel, captured);
 
   expect(captured).toEqual(screenshotCatalog.map(({ filename }) => filename));

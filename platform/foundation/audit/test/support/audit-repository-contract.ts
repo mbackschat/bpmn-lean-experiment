@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { InvalidAuditCursorError } from "@bpmn-lean/platform-contracts";
 import type {
   IncidentAuditEvent,
   PublicEffectIncidentId,
   PublicHeldStepId,
   WorkAuditEvent,
 } from "@bpmn-lean/platform-contracts";
+import { AuditSearchService, IncidentAuditSearchService } from "@bpmn-lean/platform-audit";
 import type {
   AuditRepository,
   IncidentAuditRepository,
@@ -27,6 +29,7 @@ export function registerAuditRepositoryContract(
   createHarness: () => Promise<AuditRepositoryHarness>,
 ): void {
   registerDeceptiveNames(name, createHarness);
+  registerNewestFirst(name, createHarness);
 
   test(`${name} applies exact Work audit source ordinals and rejects divergence`, async () => {
     await withHarness(createHarness, async ({ work, publishWork }) => {
@@ -241,6 +244,49 @@ function registerDeceptiveNames(name: string, createHarness: () => Promise<Audit
       for (const [index, actorId] of deceptiveNames.entries()) {
         assert.deepEqual((await work.search({ actorId, limit: 10 })).map(({ ordinal }) => ordinal), [index + 1], actorId);
         assert.deepEqual((await incident.search({ actorId, limit: 10 })).map(({ ordinal }) => ordinal), [index + 1], actorId);
+      }
+    });
+  });
+}
+
+function registerNewestFirst(name: string, createHarness: () => Promise<AuditRepositoryHarness>): void {
+  test(`${name} reads both streams from the newest event back, unmoved by events recorded in between`, async () => {
+    await withHarness(createHarness, async ({ work, publishWork, incident, publishIncident }) => {
+      const record = async (ordinal: number): Promise<void> => {
+        // Beside the reader's events stand those of somebody else, whom neither filter lets in.
+        const actorId = ordinal % 3 === 0 ? "somebody else" : "reader";
+        const workEvent = workItem(ordinal, { actorId });
+        await publishWork(workEvent);
+        await work.record(workEvent);
+        const incidentEvent = incidentItem(ordinal, { actorId });
+        await publishIncident(incidentEvent);
+        await incident.record(incidentEvent);
+      };
+      for (let ordinal = 1; ordinal <= 11; ordinal += 1) await record(ordinal);
+      const streams = [
+        ["work", new AuditSearchService(work)],
+        ["incident", new IncidentAuditSearchService(incident)],
+      ] as const;
+      const eventIds = (page: Readonly<{ events: readonly Readonly<{ eventId: string }>[] }>): readonly string[] => page.events.map(({ eventId }) => eventId);
+      const pages = new Map<string, Readonly<{ ascending: string; newest: string }>>();
+      for (const [stream, service] of streams) {
+        const newest = await service.search({ actorId: "reader", order: "newestFirst", limit: 3 });
+        assert.deepEqual(eventIds(newest), [11, 10, 8].map((ordinal) => `${stream}-event-${ordinal}`));
+        const ascending = await service.search({ actorId: "reader", limit: 3 });
+        assert.deepEqual(eventIds(ascending), [1, 2, 4].map((ordinal) => `${stream}-event-${ordinal}`));
+        pages.set(stream, { ascending: ascending.nextCursor!, newest: newest.nextCursor! });
+      }
+      for (const ordinal of [12, 13, 14]) await record(ordinal);
+      for (const [stream, service] of streams) {
+        const { ascending, newest } = pages.get(stream)!;
+        const second = await service.search({ actorId: "reader", order: "newestFirst", cursor: newest, limit: 3 });
+        assert.deepEqual(eventIds(second), [7, 5, 4].map((ordinal) => `${stream}-event-${ordinal}`));
+        const last = await service.search({ actorId: "reader", order: "newestFirst", cursor: second.nextCursor!, limit: 3 });
+        assert.deepEqual([eventIds(last), last.nextCursor], [[2, 1].map((ordinal) => `${stream}-event-${ordinal}`), null]);
+        assert.deepEqual(eventIds(await service.search({ actorId: "reader", order: "newestFirst", limit: 1 })), [`${stream}-event-14`]);
+
+        await assert.rejects(service.search({ actorId: "reader", order: "newestFirst", cursor: ascending, limit: 3 }), InvalidAuditCursorError);
+        await assert.rejects(service.search({ actorId: "reader", cursor: newest, limit: 3 }), InvalidAuditCursorError);
       }
     });
   });

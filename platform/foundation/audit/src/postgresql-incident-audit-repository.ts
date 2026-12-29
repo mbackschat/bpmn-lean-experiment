@@ -25,6 +25,7 @@ import type {
   StoredIncidentAuditEvent,
 } from "./incident-audit-contracts.js";
 import {
+  auditPageSql,
   contradictsFiltersSql,
   hostingProcessInstanceFilter,
   incidentAuditFilters,
@@ -181,7 +182,7 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
     const parameter = numbered(values);
     const selects = selectsByFiltersSql(filters, parameter);
     const contradicts = contradictsFiltersSql(filters, parameter, "strpos");
-    const after = parameter(query.afterOrdinal ?? 0, "ordinal");
+    const page = auditPageSql(query, parameter);
     const limit = parameter(query.limit, "limit");
     const result = await this.#database.query<ReadRow>({
       text: `${coverageSql}
@@ -195,11 +196,11 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
             held_step_number::text AS held_step_number, action_kind,
             action_id, outcome, event_json
           FROM bpmn_platform.audit_incident_events
-          WHERE ${selects} AND ordinal > ${after}
-          ORDER BY audit_incident_events.ordinal ASC
+          WHERE ${selects} AND ${page.begins}
+          ORDER BY audit_incident_events.ordinal ${page.direction}
           LIMIT ${limit}
         ) selected ON true
-        ORDER BY selected.order_ordinal ASC NULLS LAST
+        ORDER BY selected.order_ordinal ${page.direction} NULLS LAST
       `,
       values,
     });
