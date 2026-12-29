@@ -652,7 +652,7 @@ function countingRuntime(
 }
 
 async function unreadIn(runtime: PostgresqlRuntime, reported?: unknown[]) {
-  const { value } = await new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), ...(reported === undefined ? {} : { reportUnread: (failure) => { reported.push(failure); } }) }).read();
+  const { value } = await new PostgresqlWorkSnapshotReader({ ...readerOptions(runtime), ...(reported === undefined ? {} : { reportUnread: (failure: DiagnosedFailure) => { reported.push(failure); } }) }).read();
   return [value.tasks.length, value.unread.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause])];
 }
 

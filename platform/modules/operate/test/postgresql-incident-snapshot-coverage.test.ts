@@ -56,7 +56,7 @@ test("a list is told only when the rows of every registration are there", async 
   const row = {
     sound: true, now_epoch_ms: 1_000, population_head: 3, served_generation: 1, target_population_head: 3, completed_at: new Date(999), registration_count: 3,
     uncovered_count: 0, open_item_count: 0, not_read_yet_count: 0, not_read_yet: null, incident_count: 0, observed_after_at: new Date(999), last_reading_at: new Date(999),
-    told_population_ordinal: null,
+    told_population_ordinal: null, incident_json: null,
   };
   const read = async (over: object) => (await new PostgresqlIncidentSnapshotReader({
     runtime: { query: async () => ({ rows: [{ ...row, ...over }] }) } as never,

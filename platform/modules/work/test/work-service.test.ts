@@ -1,7 +1,4 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 
 import {
@@ -13,7 +10,6 @@ import {
 import { decodeWorkTaskSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 
 import {
-  SqliteWorkRepository,
   WorkService,
   WorkSnapshotUnavailableError,
   WorkTaskNotKnownError,
@@ -271,24 +267,14 @@ test("classifies every registration state without producing a partial snapshot",
 });
 
 test("shows as many tasks as the list may, the actor's own ones among them, and counts the rest", async () => {
-  await withRepository(async (repository) => {
-    const { instance, locator } = registration("host-a");
-    await repository.recordConfirmedProcessInstance({ instance, locator });
-    const tasks = ["a", "b", "c", "d"].map((elementId) => openTask(elementId, "reviewers", 1));
-    const service = createService({ "host-a": { status: "open", openUserTasks: tasks } }, { repository, limits: { maxProcesses: 10, maxTasks: 2 } });
-    const listed = async () => {
-      const { tasks: shown, omittedTasks } = await service.listTasks();
-      return [shown.map(({ task }) => task.id.elementId), omittedTasks];
-    };
-    assert.deepEqual(await listed(), [["a", "b"], 2]);
-    const action = { hostingInstance: instance, taskId: tasks[3]!.id };
-    const audit = (outcome: string) => ({ eventId: `event-${outcome}`, actorId: "demo-user", recordedAt: "2026-12-29T00:00:00.000Z", task: action, action: { kind: "claim", actionId: "claim-d", outcome } });
-    await repository.claimTask({
-      actionId: "claim-d", actorId: "demo-user", expectedGeneration: 0, task: { hostingProcessInstanceId: "host-a", taskId: tasks[3]!.id },
-      audit: { claimed: audit("claimed"), idempotent: audit("idempotent"), conflict: audit("conflict") },
-    } as never);
-    assert.deepEqual(await listed(), [["a", "d"], 2]);
-  });
+  const tasks = ["a", "b", "c", "d"].map((elementId) => openTask(elementId, "reviewers", 1));
+  const listed = async (own: Partial<ServiceOptions>) => {
+    const service = createService({ "host-a": { status: "open", openUserTasks: tasks } }, { registrations: [registration("host-a")], limits: { maxProcesses: 10, maxTasks: 2 }, ...own });
+    const { tasks: shown, omittedTasks } = await service.listTasks();
+    return [shown.map(({ task }) => task.id.elementId), omittedTasks];
+  };
+  assert.deepEqual(await listed({}), [["a", "b"], 2]);
+  assert.deepEqual(await listed({ claimedElement: "d" }), [["a", "d"], 2]);
   const exact = createService({ "host-a": { status: "open", openUserTasks: [openTask("a", "reviewers", 1)] } }, { registrations: [registration("host-a")], limits: { maxProcesses: 1, maxTasks: 1 } });
   assert.equal("omittedTasks" in await exact.listTasks(), false);
   for (const limits of [{ maxProcesses: 0, maxTasks: 1 }, { maxProcesses: 1, maxTasks: 0 }]) assert.throws(() => createService({}, { limits }), /positive safe integer/u);
@@ -456,22 +442,12 @@ type ServiceOptions = Readonly<{
   /** Where the reported failures go; without it a report fails the test. */
   reported?: Error[];
   readHumanTaskCatalog?: () => Promise<ReturnType<typeof humanTaskCatalog> | null>;
-  repository?: SqliteWorkRepository;
   observe?: (hostingProcessInstanceId: string) => Promise<WorkObservation>;
   hasKnownEnd?: (processInstanceId: string) => Promise<boolean>;
   unrecorded?: boolean;
+  /** The element whose tasks demo-user has claimed. */
+  claimedElement?: string;
 }>;
-
-async function withRepository(run: (repository: SqliteWorkRepository) => Promise<void>): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-service-"));
-  const repository = new SqliteWorkRepository(join(root, "work.sqlite"));
-  try {
-    await run(repository);
-  } finally {
-    repository.close();
-    await rm(root, { recursive: true, force: true });
-  }
-}
 
 function createService(
   observations: Record<string, WorkObservation>,
@@ -479,7 +455,7 @@ function createService(
 ): WorkService {
   const registrations = options.registrations ?? [registration("host-b"), registration("host-a")];
   return new WorkService({
-    repository: options.repository ?? {
+    repository: {
       listNonclosed: async (limit, after) => {
         const open = registrations.filter(({ observation }) => observation !== "closed");
         const from = open.findIndex(({ instance }) => instance.processInstanceId === after?.instance.processInstanceId) + 1;
@@ -487,7 +463,8 @@ function createService(
       },
       getProcessRegistration: async (id) => structuredClone(registrations.find(({ instance }) => instance.processInstanceId === id) ?? null),
       recordObservation: options.recordObservation ?? (async () => undefined),
-      getClaim: async () => ({ claimGeneration: 0, claim: null }),
+      getClaim: async ({ taskId }) => taskId.elementId === options.claimedElement
+        ? { claimGeneration: 1, claim: { actorId: "demo-user", generation: 1 } } : { claimGeneration: 0, claim: null },
     },
     gateway: {
       observeOpenWork: async ({ hostingProcessInstanceId }: { hostingProcessInstanceId: string }) =>
