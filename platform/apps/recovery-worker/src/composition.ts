@@ -286,7 +286,7 @@ function createDomainRecoveryBindings(
     incidentAudit,
   );
   const recoveryOnlyAggregation = {
-    currentSnapshot: async () => {
+    publishedSubject: async () => {
       throw new Error("interactive incident aggregation is unavailable in recovery-worker");
     },
     registration: async () => {

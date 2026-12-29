@@ -305,6 +305,7 @@ async function createLocalPlatformServer(
     const incidents = new IncidentAggregationService({
       repository: processInstanceRepository,
       gateway: engineRuntime.processOperations,
+      hasUnrecordedInstances: async () => await instanceSearch.hasUnrecorded(),
       reportUnread: (error) => reportInternalFailure({ route: "incidentList", method: "GET", path: incidentsPath(), error }),
     });
     const incidentActions = new SqliteIncidentActionRepository(
@@ -606,6 +607,10 @@ async function createLocalPlatformServer(
           value: await incidents.currentSnapshot(),
           freshness: null,
         }),
+        findIncident: async (incidentId) => {
+          const value = await incidents.findIncident(incidentId);
+          return value === null ? null : { value, freshness: null };
+        },
       },
       mutations: incidentMutations,
       audit: incidentAuditSearch,
@@ -631,6 +636,7 @@ async function createLocalPlatformServer(
         readHumanTaskCatalog: ({ processId, version }) =>
           repository.getHumanTaskCatalog({ processId, version }),
       },
+      hasUnrecordedInstances: async () => await instanceSearch.hasUnrecorded(),
       reportUnread: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
     });
     const workDetails = new WorkTaskDetailService({

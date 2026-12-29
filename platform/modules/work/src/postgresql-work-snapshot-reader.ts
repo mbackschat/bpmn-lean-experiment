@@ -354,26 +354,8 @@ function decodeRead(
     registrations.set(ordinal, registrationKey);
 
     if (row.task_json === null) continue;
-    const task = decodeStoredOpenWorkTask(row.task_json, current.instance);
-    if (decodePostgresqlWorkText(
-      row.task_process_instance_id,
-      "snapshot task process_instance_id",
-    ) !== task.id.processInstanceId ||
-        decodePostgresqlWorkText(row.element_id, "snapshot task element_id") !== task.id.elementId ||
-        positive(row.activation, "snapshot task activation") !== task.id.activation) {
-      throw new TypeError("snapshot task disagrees with redundant columns");
-    }
-    const structuredTask = decodeStoredStructuredTask(
-      row.structured_task_json,
-      { registration: current, task },
-    );
-    if ((structuredTask?.taskDefinition.worklistPriority ?? null) !==
-        nullableNumber(row.worklist_priority)) {
-      throw new TypeError("snapshot priority disagrees with structured task");
-    }
-    const claim = row.claim_generation === null
-      ? { claimGeneration: 0, claim: null }
-      : decodePostgresqlClaim(row);
+    const item = decodeSnapshotTask(row, current);
+    const { task } = item;
     const key = JSON.stringify([
       current.instance.processInstanceId,
       task.id.processInstanceId,
@@ -382,7 +364,7 @@ function decodeRead(
     ]);
     if (taskKeys.has(key)) throw new TypeError("snapshot task identity is duplicated");
     taskKeys.add(key);
-    tasks.push({ registration: current, task, claim, structuredTask });
+    tasks.push(item);
   }
   if (registrations.size !== openItems + notReadYet || taskKeys.size !== taskCount) {
     throw new TypeError("snapshot row coverage is incomplete");
@@ -394,6 +376,39 @@ function decodeRead(
     value: structuredClone({ tasks, unsupportedTasks, unread }),
     freshness: { observedAfterEpochMs, maxAgeMs },
   };
+}
+
+/** The columns of one stored task and its claim. */
+export type SnapshotTaskRow = PostgresqlRow & Readonly<{
+  task_process_instance_id: unknown;
+  element_id: unknown;
+  activation: unknown;
+  task_json: unknown;
+  structured_task_json: unknown;
+  worklist_priority: unknown;
+  claim_generation: unknown;
+  actor_id: unknown;
+}>;
+
+/** Decodes one stored task of the instance registered as `registration`, and refuses columns that contradict each other. */
+export function decodeSnapshotTask(row: SnapshotTaskRow, registration: SystemWorkTask["registration"]): SystemWorkTask {
+  const task = decodeStoredOpenWorkTask(row.task_json, registration.instance);
+  if (decodePostgresqlWorkText(
+    row.task_process_instance_id,
+    "snapshot task process_instance_id",
+  ) !== task.id.processInstanceId ||
+      decodePostgresqlWorkText(row.element_id, "snapshot task element_id") !== task.id.elementId ||
+      positive(row.activation, "snapshot task activation") !== task.id.activation) {
+    throw new TypeError("snapshot task disagrees with redundant columns");
+  }
+  const structuredTask = decodeStoredStructuredTask(row.structured_task_json, { registration, task });
+  if ((structuredTask?.taskDefinition.worklistPriority ?? null) !== nullableNumber(row.worklist_priority)) {
+    throw new TypeError("snapshot priority disagrees with structured task");
+  }
+  const claim = row.claim_generation === null
+    ? { claimGeneration: 0, claim: null }
+    : decodePostgresqlClaim(row);
+  return { registration, task, claim, structuredTask };
 }
 
 /**
@@ -448,7 +463,7 @@ function requirePositive(value: number, label: string): void {
   }
 }
 
-type SnapshotReadRow = PostgresqlRow & Readonly<{
+type SnapshotReadRow = SnapshotTaskRow & Readonly<{
   now_epoch_ms: unknown;
   population_head: unknown;
   completed_generation: unknown;
@@ -488,12 +503,4 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   work_locator: unknown;
   observation: unknown;
   current_population_ordinal: unknown;
-  task_process_instance_id: unknown;
-  element_id: unknown;
-  activation: unknown;
-  task_json: unknown;
-  structured_task_json: unknown;
-  worklist_priority: unknown;
-  claim_generation: unknown;
-  actor_id: unknown;
 }>;

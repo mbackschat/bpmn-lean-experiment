@@ -220,7 +220,7 @@ if (baseUrl === undefined) {
     };
     const mutations = new IncidentMutationService({
       reportFailure: () => undefined,
-      aggregation: new IncidentAggregationService({ repository: processes, gateway, reportUnread: (failure) => assert.fail(failure) }),
+      aggregation: new IncidentAggregationService({ repository: processes, gateway, hasUnrecordedInstances: async () => false, reportUnread: (failure) => assert.fail(failure) }),
       repository: incidents,
       recovery: incidents,
       gateway,

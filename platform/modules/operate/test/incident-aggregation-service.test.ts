@@ -13,8 +13,12 @@ import type { IncidentAggregationServiceOptions } from "@bpmn-lean/platform-oper
 import { decodePublicIncidentSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { ListCeiling, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
-function aggregation(options: Omit<IncidentAggregationServiceOptions, "reportUnread">, reported: DiagnosedFailure[] = []) {
-  return new IncidentAggregationService({ ...options, reportUnread: (failure) => { reported.push(failure); } });
+function aggregation(
+  options: Omit<IncidentAggregationServiceOptions, "reportUnread" | "hasUnrecordedInstances"> & Readonly<{ unrecorded?: boolean }>,
+  reported: DiagnosedFailure[] = [],
+) {
+  const { unrecorded = false, ...rest } = options;
+  return new IncidentAggregationService({ ...rest, hasUnrecordedInstances: async () => unrecorded, reportUnread: (failure) => { reported.push(failure); } });
 }
 
 /** The refusal of a list that holds more than `ceiling`, or of one that names no ceiling, which no failure caused. */
@@ -330,6 +334,76 @@ test("tells the steps no Worker has taken by handler, outside the ceiling of the
       [handler?.operation, count, instances, since, example.processInstanceId]), [["ship", 2, 2, early, "second"], ["bill", 1, 1, late, "second"]]);
     assert.equal(snapshot.untakenSteps?.unknownInstances, 1);
     assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
+  });
+});
+
+test("an incident and a held step are found by their own instance at one hundred and one open ones, and nobody else is asked", async (t) => {
+  await withRepository(async (repository) => {
+    const ids = Array.from({ length: 101 }, (_, index) => `instance-${String(index).padStart(3, "0")}`);
+    for (const id of [...ids, "over"]) await repository.recordConfirmed(publication(id));
+    await repository.recordObservation("over", "closed");
+    const id = "instance-050";
+    const published = operationsIncident(id, "Task");
+    const [retry] = published.interactions;
+    const cancel = { kind: "cancelIncidentProcess", processInstanceId: id, incidentId: retry.incidentId } as const;
+    const held = { id: { life: "life-1", number: 3, occurrence: { processInstanceId: id, elementId: "Held", activation: 1 } }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer" } as const;
+    const release = { kind: "releaseHeldStep", heldStepId: held.id } as const;
+    const reading = { status: "observed", incidents: [{ ...published, interactions: [retry, cancel] }], heldSteps: [held], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] };
+    const asked: string[] = [];
+    let answer: () => Promise<unknown> = async () => reading;
+    const service = aggregation({ repository, gateway: {
+      observeIncidents: async ({ hostingProcessInstanceId }) => { asked.push(hostingProcessInstanceId); return await answer(); },
+    } });
+
+    for (const interaction of [retry, cancel, release]) {
+      const found = await service.publishedSubject(interaction);
+      assert.deepEqual([found?.registration.instance.processInstanceId, found?.subject],
+        [id, interaction === release ? { interaction } : { incident: published.incident, interaction }]);
+    }
+    assert.deepEqual((await service.findIncident(retry.incidentId))?.availableInteractions, [retry, cancel]);
+    const later = { ...retry, incidentId: { ...retry.incidentId, generation: 2 } };
+    assert.deepEqual([await service.publishedSubject(later), await service.findIncident(later.incidentId)], [null, null], "its instance answered without it");
+    assert.deepEqual(asked, Array.from({ length: 6 }, () => id));
+    const over = operationsIncident("over", "Task").interactions[0];
+    assert.deepEqual([await service.publishedSubject(over), await service.findIncident(over.incidentId)], [null, null]);
+    assert.equal(asked.length, 6);
+
+    const damage = new TypeError("damaged");
+    for (const [silent, cause] of [
+      [async () => ({ status: "unavailable" }), undefined], [async () => ({ status: "unknown" }), undefined],
+      [async () => ({ status: "unreadable", cause: damage }), damage], [async () => { throw damage; }, damage],
+    ] as const) {
+      answer = silent;
+      const refused = (error: unknown) => error instanceof IncidentSnapshotUnavailableError && error.ceiling === null && error.cause === cause;
+      await assert.rejects(service.publishedSubject(retry), refused);
+      await assert.rejects(service.findIncident(retry.incidentId), refused);
+    }
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const waiting = Promise.withResolvers<void>();
+    answer = () => { waiting.resolve(); return new Promise(() => undefined); };
+    const silent = service.publishedSubject(release);
+    await waiting.promise;
+    t.mock.timers.tick(5_000);
+    await assert.rejects(silent, IncidentSnapshotUnavailableError);
+  });
+});
+
+test("an entry of an instance nobody has registered is gone only when every instance was read and none waits to be taken up", async () => {
+  await withRepository(async (repository) => {
+    await repository.recordConfirmed(publication("caller"));
+    const { incidentId } = operationsIncident("called", "Task").interactions[0];
+    const held = { id: { life: "life-1", number: 3, occurrence: incidentId.effectId }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer" } as const;
+    const release = { kind: "releaseHeldStep", heldStepId: held.id } as const;
+    const absent = { ...release, heldStepId: { ...held.id, number: 4 } };
+    const reading = { status: "observed", incidents: [], heldSteps: [held], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] };
+    for (const unrecorded of [false, true]) {
+      const service = aggregation({ repository, unrecorded, gateway: { observeIncidents: async () => structuredClone(reading) } });
+      assert.equal((await service.publishedSubject(release))?.registration.instance.processInstanceId, "caller");
+      for (const find of [async () => await service.publishedSubject(absent), async () => await service.findIncident(incidentId)]) {
+        if (unrecorded) await assert.rejects(find(), IncidentSnapshotUnavailableError);
+        else assert.equal(await find(), null);
+      }
+    }
   });
 });
 

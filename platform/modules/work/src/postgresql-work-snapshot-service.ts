@@ -1,4 +1,3 @@
-import { UnreadCause } from "@bpmn-lean/platform-contracts";
 import type {
   ProjectionRead,
   PublicWorkTaskId,
@@ -6,14 +5,18 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlWorkRepository } from "./postgresql-work-repository.js";
 import type { PostgresqlWorkSnapshotReader } from "./postgresql-work-snapshot-reader.js";
-import type { SystemWorkTask } from "./work-service.js";
-import { WorkSnapshotUnavailableError } from "./work-service.js";
+import type { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
+import type { WorkTaskCandidate } from "./work-service.js";
+import { WorkTaskNotKnownError } from "./work-service.js";
 import { projectWorkTaskSnapshot } from "./work-task-projection.js";
 import type { WorkTaskPolicies } from "./work-task-projection.js";
 
 export type PostgresqlWorkSnapshotServiceOptions = WorkTaskPolicies & Readonly<{
   reader: Pick<PostgresqlWorkSnapshotReader, "read">;
-  registrations: Pick<PostgresqlWorkRepository, "getProcessRegistration">;
+  lookup: Pick<PostgresqlWorkTaskLookup, "find" | "isKnownAbsent">;
+  registrations: Pick<PostgresqlWorkRepository, "getProcessRegistration" | "getClaim">;
+  /** Whether the engine has instances that Product 2 has not taken up, so that no list and no registration tells of them. */
+  hasUnrecordedInstances(): Promise<boolean>;
 }>;
 
 /** Applies existing actor visibility and claimability to one complete shared image. */
@@ -32,30 +35,23 @@ export class PostgresqlWorkSnapshotService {
     };
   }
 
-  async findTaskCandidate(
-    taskId: PublicWorkTaskId,
-  ): Promise<SystemWorkTask | null> {
+  /**
+   * Whom to ask for a task, however old the list is and however many instances are open. `null` says that it is gone, and
+   * only where that is certain: its instance is over, or a list within the permitted age read every open instance and found
+   * it in none. A task that is only not stored yet, or stored no more, comes without itself, for the engine to tell.
+   */
+  async findTaskCandidate(taskId: PublicWorkTaskId): Promise<WorkTaskCandidate | null> {
+    const { lookup, registrations } = this.#options;
+    const stored = await lookup.find(taskId);
+    if (stored !== null) return stored.registration.observation === "closed" ? null : stored;
     const { processInstanceId } = taskId;
-    let { tasks, unread } = (await this.#options.reader.read()).value;
-    const find = () => tasks.filter(({ task }) => sameTaskId(task.id, taskId));
-    let matches = find();
-    let certain = unread.length === 0;
-    // A called instance has no registration, and nobody tells which one hosts it. A list read after the registration names the instance if it lacks it.
-    if (matches.length === 0 && !certain && await this.#options.registrations.getProcessRegistration(processInstanceId) !== null) {
-      ({ tasks, unread } = (await this.#options.reader.read()).value);
-      matches = find();
-      certain = unread.every(({ hostingInstance }) => hostingInstance.processInstanceId !== processInstanceId);
+    const registration = await registrations.getProcessRegistration(processInstanceId);
+    if (registration !== null) {
+      if (registration.observation === "closed") return null;
+      return { registration, task: null, claim: await registrations.getClaim({ hostingProcessInstanceId: processInstanceId, taskId }) };
     }
-    // The task may belong to an instance that is missing from the list, so its absence is not known.
-    if (matches.length > 1 || (matches.length === 0 && !certain)) {
-      throw new WorkSnapshotUnavailableError(undefined, null, matches.length === 0 && unread.some(({ cause }) => cause === UnreadCause.NotReadYet));
-    }
-    return matches.length === 0 ? null : structuredClone(matches[0]!);
+    // An instance called by another, or one that Product 2 has not taken up: nobody tells whom to ask.
+    if (await this.#options.hasUnrecordedInstances() || !await lookup.isKnownAbsent(taskId)) throw new WorkTaskNotKnownError();
+    return null;
   }
-}
-
-function sameTaskId(left: PublicWorkTaskId, right: PublicWorkTaskId): boolean {
-  return left.processInstanceId === right.processInstanceId &&
-    left.elementId === right.elementId &&
-    left.activation === right.activation;
 }

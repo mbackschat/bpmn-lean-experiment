@@ -17,6 +17,7 @@ import {
   SqliteWorkRepository,
   WorkService,
   WorkSnapshotUnavailableError,
+  WorkTaskNotKnownError,
 } from "@bpmn-lean/platform-work";
 
 const definition = {
@@ -368,6 +369,66 @@ test("one hundred and one open registrations over the default ceiling recover by
   });
 });
 
+test("a task is found by its own instance at one hundred and one open ones, and nobody else is asked", async () => {
+  const ids = Array.from({ length: 101 }, (_, index) => `host-${String(index).padStart(3, "0")}`);
+  const asked: string[] = [];
+  const recorded: [string, string][] = [];
+  const task = { ...openTask("Review", "reviewers", 1), id: { processInstanceId: "host-050", elementId: "Review", activation: 1 } };
+  let answer: () => Promise<WorkObservation> = async () => ({ status: "open", openUserTasks: [task] });
+  const service = createService({}, {
+    registrations: [...ids.map((id) => registration(id)), registration("host-over", "closed")],
+    limits: { maxProcesses: 100, maxTasks: 1_000 },
+    observe: async (id) => { asked.push(id); return await answer(); },
+    recordObservation: async (id, observation) => { recorded.push([id, observation]); },
+  });
+
+  const found = await service.findVisibleTask(task.id);
+  assert.deepEqual([found?.task, found?.registration.instance.processInstanceId], [task, "host-050"]);
+  assert.equal(await service.findVisibleTask({ ...task.id, activation: 2 }), null, "its instance answered and has no such task");
+  assert.equal(await service.findVisibleTask({ ...task.id, processInstanceId: "host-over" }), null);
+  assert.deepEqual(asked, ["host-050", "host-050"]);
+  assert.deepEqual(recorded, []);
+
+  const damage = new TypeError("damaged");
+  const silences: [() => Promise<WorkObservation>, Error | undefined][] = [
+    [async () => ({ status: "unavailable" }), undefined], [async () => ({ status: "unknown" }), undefined],
+    [async () => ({ status: "unreadable", cause: damage }), damage], [async () => { throw damage; }, damage],
+  ];
+  for (const [silent, cause] of silences) {
+    answer = silent;
+    await assert.rejects(service.findVisibleTask(task.id), (error: unknown) => {
+      assert.ok(error instanceof WorkTaskNotKnownError);
+      const told = error.cause instanceof DiagnosedFailure ? error.cause.cause : error.cause;
+      assert.equal((told as Error | undefined)?.message, cause?.message);
+      return true;
+    });
+  }
+  answer = async () => ({ status: "closed" });
+  assert.equal(await service.findVisibleTask(task.id), null);
+  assert.deepEqual(recorded, [["host-050", "closed"]]);
+});
+
+test("an instance that stays silent leaves its task unknown after the wait of a list, not for ever", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const asked = Promise.withResolvers<void>();
+  const service = createService({}, { observe: () => { asked.resolve(); return new Promise<never>(() => undefined); } });
+  const found = service.findVisibleTask({ processInstanceId: "host-a", elementId: "Review", activation: 1 });
+  await asked.promise;
+  t.mock.timers.tick(5_000);
+  await assert.rejects(found, WorkTaskNotKnownError);
+});
+
+test("a task of an instance nobody has registered is gone only when every instance was read and none waits to be taken up", async () => {
+  const absent = { processInstanceId: "called-a", elementId: "Review", activation: 9 };
+  const observations: Record<string, WorkObservation> = {
+    "host-a": { status: "open", openUserTasks: [openTask("Review", "reviewers", 1)] }, "host-b": { status: "open", openUserTasks: [] },
+  };
+  assert.equal(await createService(observations).findVisibleTask(absent), null);
+  await assert.rejects(createService(observations, { unrecorded: true }).findVisibleTask(absent), WorkTaskNotKnownError);
+  await assert.rejects(createService({ ...observations, "host-b": { status: "unavailable" } }).findVisibleTask(absent), WorkTaskNotKnownError);
+  assert.equal((await createService(observations, { unrecorded: true }).findVisibleTask({ ...absent, activation: 1 }))?.registration.instance.processInstanceId, "host-a");
+});
+
 test("counts only the hosts that are not closed toward the Process ceiling", async () => {
   const service = createService({ "host-c": { status: "open", openUserTasks: [openTask("Review", "reviewers", 1)] } }, {
     registrations: [registration("host-a", "closed"), registration("host-b", "closed"), registration("host-c")],
@@ -421,6 +482,7 @@ type ServiceOptions = Readonly<{
   repository?: SqliteWorkRepository;
   observe?: (hostingProcessInstanceId: string) => Promise<WorkObservation>;
   hasKnownEnd?: (processInstanceId: string) => Promise<boolean>;
+  unrecorded?: boolean;
 }>;
 
 async function withRepository(run: (repository: SqliteWorkRepository) => Promise<void>): Promise<void> {
@@ -446,6 +508,7 @@ function createService(
         const from = open.findIndex(({ instance }) => instance.processInstanceId === after?.instance.processInstanceId) + 1;
         return structuredClone(open.slice(from, from + limit));
       },
+      getProcessRegistration: async (id) => structuredClone(registrations.find(({ instance }) => instance.processInstanceId === id) ?? null),
       recordObservation: options.recordObservation ?? (async () => undefined),
       getClaim: async () => ({ claimGeneration: 0, claim: null }),
     },
@@ -455,6 +518,7 @@ function createService(
           ? observations[hostingProcessInstanceId] : await options.observe(hostingProcessInstanceId))) as never,
     },
     ends: { hasKnownEnd: options.hasKnownEnd ?? (async () => false) },
+    hasUnrecordedInstances: async () => options.unrecorded ?? false,
     actors: new FakeActorResolver({ id: "demo-user", groups: options.actorGroups ?? ["reviewers"] }),
     authorization: new TaskAuthorizationPolicy(),
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),

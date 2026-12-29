@@ -375,17 +375,7 @@ function decodeRead(
     registrations.set(ordinal, registrationKey);
 
     if (row.incident_json === null) continue;
-    const encoded = requireString(row.incident_json);
-    const incident = decodePublicIncident(JSON.parse(encoded));
-    if (JSON.stringify(incident) !== encoded ||
-        !sameJson(incident.hostingInstance, current.instance) ||
-        decodeByteText(row.incident_process_instance_id) !==
-          incident.incident.id.effectId.processInstanceId ||
-        decodeByteText(row.incident_element_id) !== incident.incident.id.effectId.elementId ||
-        positive(row.incident_activation) !== incident.incident.id.effectId.activation ||
-        positive(row.incident_generation) !== incident.incident.id.generation) {
-      throw new TypeError("snapshot incident redundant values drifted");
-    }
+    const incident = decodeSnapshotIncident(row, current.instance);
     const key = JSON.stringify(incident.incident.id);
     if (incidentKeys.has(key)) throw new TypeError("snapshot incident identity duplicated");
     incidentKeys.add(key);
@@ -414,6 +404,31 @@ function decodeRead(
     value: structuredClone(value),
     freshness: { observedAfterEpochMs, maxAgeMs: options.maxAgeMs },
   };
+}
+
+/** The columns of one stored incident. */
+export type SnapshotIncidentRow = PostgresqlRow & Readonly<{
+  incident_process_instance_id: unknown;
+  incident_element_id: unknown;
+  incident_activation: unknown;
+  incident_generation: unknown;
+  incident_json: unknown;
+}>;
+
+/** Decodes one stored incident of `hostingInstance`, and refuses columns that contradict each other. */
+export function decodeSnapshotIncident(row: SnapshotIncidentRow, hostingInstance: PublicIncident["hostingInstance"]): PublicIncident {
+  const encoded = requireString(row.incident_json);
+  const incident = decodePublicIncident(JSON.parse(encoded));
+  const { effectId, generation } = incident.incident.id;
+  if (JSON.stringify(incident) !== encoded ||
+      !sameJson(incident.hostingInstance, hostingInstance) ||
+      decodeByteText(row.incident_process_instance_id) !== effectId.processInstanceId ||
+      decodeByteText(row.incident_element_id) !== effectId.elementId ||
+      positive(row.incident_activation) !== effectId.activation ||
+      positive(row.incident_generation) !== generation) {
+    throw new TypeError("snapshot incident redundant values drifted");
+  }
+  return incident;
 }
 
 /**
@@ -452,7 +467,7 @@ function decodeStoredUnsupportedIncidents(encoded: unknown): readonly Unsupporte
   return decoded;
 }
 
-function decodeStoredHeldSteps(encoded: unknown): readonly HeldStep[] {
+export function decodeStoredHeldSteps(encoded: unknown): readonly HeldStep[] {
   const text = requireString(encoded);
   const decoded = decodeHeldSteps(JSON.parse(text), "stored held steps");
   if (JSON.stringify(decoded) !== text) throw new TypeError("stored held steps are not exact canonical JSON");
@@ -500,7 +515,7 @@ function positive(value: unknown): number {
   return decoded;
 }
 
-function epochMs(value: unknown): number {
+export function epochMs(value: unknown): number {
   if (!(value instanceof Date) || !Number.isSafeInteger(value.getTime())) {
     throw new TypeError("stored incident snapshot timestamp is invalid");
   }
@@ -525,7 +540,7 @@ function requirePositive(value: number, label: string): void {
   }
 }
 
-type SnapshotReadRow = PostgresqlRow & Readonly<{
+type SnapshotReadRow = SnapshotIncidentRow & Readonly<{
   valid: unknown;
   sound: unknown;
   engine_answers: unknown;
@@ -565,9 +580,4 @@ type SnapshotReadRow = PostgresqlRow & Readonly<{
   expected_process_locator: unknown;
   expected_observation: unknown;
   current_population_ordinal: unknown;
-  incident_process_instance_id: unknown;
-  incident_element_id: unknown;
-  incident_activation: unknown;
-  incident_generation: unknown;
-  incident_json: unknown;
 }>;
