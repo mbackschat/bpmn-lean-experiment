@@ -1,10 +1,10 @@
 import { decodeUnreadCause, DiagnosedFailure, FailureDiagnosis, publicAgedReadings, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { ProjectionRead, PublicUnreadInstance, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
-import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
 
 import {
   decodePostgresqlClaim,

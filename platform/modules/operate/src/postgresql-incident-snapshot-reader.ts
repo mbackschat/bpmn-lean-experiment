@@ -20,11 +20,11 @@ import type {
   UnsupportedIncident,
   UntakenStepsReading,
 } from "@bpmn-lean/platform-contracts";
-import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
+import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import { IncidentSnapshotUnavailableError } from "./incident-contracts.js";

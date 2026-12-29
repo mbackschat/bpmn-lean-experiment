@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime";
+import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
 
 /** Readings that end when the test says so, each with its number as its value. */
 function readings() {

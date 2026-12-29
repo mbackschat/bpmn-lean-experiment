@@ -62,6 +62,9 @@
       "@bpmn-lean/platform-postgresql-runtime/migrations": [
         "./platform/foundation/postgresql-runtime/src/postgresql-migrations.ts"
       ],
+      "@bpmn-lean/platform-postgresql-runtime/shared-reading": [
+        "./platform/foundation/postgresql-runtime/src/shared-reading.ts"
+      ],
       "@bpmn-lean/platform-recovery-runtime": [
         "./platform/foundation/recovery-runtime/src/index.ts"
       ],

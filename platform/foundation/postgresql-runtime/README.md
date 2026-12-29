@@ -6,7 +6,7 @@ The default package test command uses deterministic in-process contract tests an
 
 Every pool bound and timeout is explicit. Transactions use PostgreSQL `READ COMMITTED`, release their checked-out session in all outcomes, and keep the database clock as the lease-time authority. The public query contract exposes project-owned rows and results rather than `pg` types.
 
-`SharedReading` lets everybody who looks within a short time share one reading of the store. It holds one value at most and tells each look whether its reading began earlier, for then the caller brings up to date what must not be missing. The lists of tasks and incidents [use it](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers).
+`SharedReading` from `@bpmn-lean/platform-postgresql-runtime/shared-reading` lets everybody who looks within a short time share one reading of the store. It holds one value at most and tells each look whether its reading began earlier, for then the caller brings up to date what must not be missing. The lists of tasks and incidents [use it](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers).
 
 Text that must keep every character is stored as `bytea`, and `@bpmn-lean/platform-postgresql-runtime/exact-text` reads it back exactly. A plain `TextDecoder` drops a leading U+FEFF and so gives two stored identities one name.
 
