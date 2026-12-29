@@ -5,7 +5,9 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { TestContext } from "node:test";
 
-import { PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
+import {
+  BeforePostgresqlAuditRepository, BeforePostgresqlIncidentAuditRepository, PostgresqlAuditRepository, PostgresqlIncidentAuditRepository,
+} from "@bpmn-lean/platform-audit";
 import {
   decodeIncidentAuditEvent,
   decodeWorkAuditEvent,
@@ -256,10 +258,11 @@ if (baseUrl === undefined || !Number.isSafeInteger(events) || (part !== "reads" 
   });
 
   if (part === "reads") {
+    const looksOf = (Work: typeof PostgresqlAuditRepository | typeof BeforePostgresqlAuditRepository, Incidents: typeof PostgresqlIncidentAuditRepository | typeof BeforePostgresqlIncidentAuditRepository) => {
     const tasksOf = (query: Readonly<{ actorId: string; actionKind?: "release" }>) => async (database: PostgresqlRuntime) =>
-      (await new PostgresqlAuditRepository(database).search({ ...query, order: "newestFirst", limit: pageRows })).length;
+      (await new Work(database).search({ ...query, order: "newestFirst", limit: pageRows })).length;
     const operatorsOf = (query: Readonly<{ actionKind?: "cancelIncidentProcess" }>) => async (database: PostgresqlRuntime) =>
-      (await new PostgresqlIncidentAuditRepository(database).search({ ...query, order: "newestFirst", limit: pageRows })).length;
+      (await new Incidents(database).search({ ...query, order: "newestFirst", limit: pageRows })).length;
     const exported = async (database: PostgresqlRuntime) => {
       const instance: PublicProcessInstanceIdentity = {
         processInstanceId: repairedInstance,
@@ -270,67 +273,57 @@ if (baseUrl === undefined || !Number.isSafeInteger(events) || (part !== "reads" 
       };
       const none = { reconcileAll: async () => undefined };
       return (await new OperatorAuditExportService({
-        workOutbox: none, incidentOutbox: none, workAudit: new PostgresqlAuditRepository(database), incidentAudit: new PostgresqlIncidentAuditRepository(database),
+        workOutbox: none, incidentOutbox: none, workAudit: new Work(database), incidentAudit: new Incidents(database),
         releases: new PostgresqlInstanceReleaseRepository(database),
       }).create(instance)).byteLength;
     };
     // The task actions are always asked for by person, so no filter means only that one.
     const shipped: ReadonlyArray<readonly [string, (database: PostgresqlRuntime) => Promise<number>]> = [
-      ["today: task actions of the busiest person, no filter", tasksOf({ actorId: busiest })],
-      ["today: task actions of the busiest person, filter 'release'", tasksOf({ actorId: busiest, actionKind: "release" })],
-      ["today: operator actions, no filter", operatorsOf({})],
-      ["today: operator actions, filter 'cancel'", operatorsOf({ actionKind: "cancelIncidentProcess" })],
-      ["today: operator history of one instance, its task actions", async (database) => {
-        const { events: found } = await new PostgresqlAuditRepository(database).snapshotHostingProcessInstance(oldInstance, limits);
+      ["task actions of the busiest person, no filter", tasksOf({ actorId: busiest })],
+      ["task actions of the busiest person, filter 'release'", tasksOf({ actorId: busiest, actionKind: "release" })],
+      ["operator actions, no filter", operatorsOf({})],
+      ["operator actions, filter 'cancel'", operatorsOf({ actionKind: "cancelIncidentProcess" })],
+      ["operator history of one instance, its task actions", async (database) => {
+        const { events: found } = await new Work(database).snapshotHostingProcessInstance(oldInstance, limits);
         assert.ok(found.length >= 6 && found.length < 20, String(found.length));
         return found.length;
       }],
-      ["today: operator history and export of one repaired instance, in bytes", exported],
+      ["operator history and export of one repaired instance, in bytes", exported],
     ];
-    for (const [what, read] of shipped) {
-      test(what, { timeout: 180_000 }, async (context) => { await measureRead(context, what, read); });
-    }
-
-    /** The page as the design reads it: both heads, both ends, the mark, and each of its rows beside its source. */
-    const designed = (filter: string, order: "ASC" | "DESC", limit: string) => `
-      WITH status AS (
-        SELECT source_head.head::text AS source_head, sink_head.head::text AS sink_head,
-          (SELECT min(ordinal)::text FROM ${work.source}) AS source_first, (SELECT max(ordinal)::text FROM ${work.source}) AS source_last,
-          (SELECT min(ordinal)::text FROM ${work.sink}) AS sink_first, (SELECT max(ordinal)::text FROM ${work.sink}) AS sink_last,
-          (SELECT damaged_ordinal::text FROM ${marks} WHERE stream = 'work') AS damaged_ordinal
-        FROM ${work.sourceHead} AS source_head CROSS JOIN ${work.sinkHead} AS sink_head
-      )
-      SELECT status.*, selected.*,
-        (source.event_id = selected.event_id AND source.action_id = selected.action_id AND source.action_outcome = selected.action_outcome AND source.event_json = selected.event_json) IS TRUE AS equals_source
-      FROM status
-      LEFT JOIN LATERAL (
-        SELECT ordinal, event_id, actor_id, task_process_instance_id, hosting_process_instance_id, task_element_id, task_activation, action_kind, action_id, action_outcome, event_json
-        FROM ${work.sink} WHERE ${filter} ORDER BY ordinal ${order} ${limit}
-      ) AS selected ON true
-      LEFT JOIN ${work.source} AS source ON source.ordinal = selected.ordinal
-      ORDER BY selected.ordinal ${order}`;
-    const readDesigned = (query: PostgresqlQuery) => async (database: PostgresqlRuntime) => {
-      const { rows } = await database.query(query);
-      const status = rows[0]!;
-      assert.ok(status.source_head === status.sink_head && status.sink_last === status.sink_head && status.source_last === status.source_head && status.sink_first === "1" && status.source_first === "1");
-      assert.equal(status.damaged_ordinal, null);
-      if (status.ordinal === null) return 0;
-      for (const row of rows) requireAgreement(row);
-      return rows.length;
+    return shipped;
     };
-    test("the same looks as the design reads them", { timeout: 120_000 }, async (context) => {
-      const newest = `LIMIT ${String(pageRows)}`;
-      const releasesOf = (actor: string) => ({ text: designed("actor_id = $1 AND action_kind = 'release'", "DESC", newest), values: [bytes(actor)] });
-      const rare = releasesOf(busiest);
-      await measureRead(context, "design: task actions of the busiest person, no filter", readDesigned({ text: designed("actor_id = $1", "DESC", newest), values: [bytes(busiest)] }));
-      await measureRead(context, "design: task actions of the busiest person, filter 'release'", readDesigned(rare));
-      await measureRead(context, "design: task actions of a person in the middle, filter 'release'", readDesigned(releasesOf(halfway)));
-      await measureRead(context, "design: operator history of one instance, its task actions", readDesigned({ text: designed("hosting_process_instance_id = $1", "ASC", ""), values: [bytes(oldInstance)] }));
-      const [, indexMs] = await timed(async () => await ask(`CREATE INDEX measured_actor_kind ON ${work.sink} (actor_id, action_kind, ordinal)`));
-      await ask(`ANALYZE ${work.sink}`);
-      told(context, "an index by person and kind built", { ms: rounded(indexMs) });
-      await measureRead(context, "design with that index: task actions of the busiest person, filter 'release'", readDesigned(rare));
+    const before = looksOf(BeforePostgresqlAuditRepository, BeforePostgresqlIncidentAuditRepository);
+    const now = looksOf(PostgresqlAuditRepository, PostgresqlIncidentAuditRepository);
+    for (const [index, [what, read]] of now.entries()) {
+      test(`before: ${what}`, { timeout: 180_000 }, async (context) => { await measureRead(context, `before: ${what}`, before[index]![1]); });
+      test(`after: ${what}`, { timeout: 180_000 }, async (context) => { await measureRead(context, `after: ${what}`, read); });
+    }
+    /** The pass that was measured alone on 2026-12-29 at 1.95 s and 1.09 s, so that this machine can be compared with that one. */
+    test("the pass measured alone", { timeout: 60_000 }, async (context) => {
+      const query = {
+        text: `SELECT count(*)::text AS stored, min(ordinal)::text AS first, max(ordinal)::text AS last, bool_and((
+            source.event_id = sink.event_id AND source.action_id = sink.action_id AND source.action_outcome = sink.action_outcome AND source.event_json = sink.event_json
+              AND COALESCE(sink.actor_id = $1, false) = (strpos(sink.event_json, $2) > 0)) IS TRUE) AS whole
+          FROM ${work.source} AS source FULL JOIN ${work.sink} AS sink USING (ordinal)`,
+        values: [bytes(busiest), `"actorId":${JSON.stringify(busiest)}`],
+      };
+      await evict();
+      const cold = await explained(query);
+      told(context, "the pass measured alone", { cold, warm: await explained(query) });
     });
+    /** What a database without idle processors takes, since the plans above share the work among several. */
+    test("after, by one process", { timeout: 60_000 }, async (context) => {
+      const { sent, database } = watched(patient);
+      await now[0]![1](database);
+      const alone = async () => await patient.transaction(async (session) => {
+        await session.query({ text: "SET LOCAL max_parallel_workers_per_gather = 0" });
+        const [, ms] = await timed(async () => await session.query(sent[0]!));
+        return rounded(ms);
+      });
+      await evict();
+      told(context, "after: task actions of the busiest person, no filter, by one process", { cold: await alone(), warm: await alone() });
+    });
+
   } else {
     let head = events;
     /** One action is stored as its module stores it, delivered by the shipped repository and acknowledged; each in a transaction of its own. */

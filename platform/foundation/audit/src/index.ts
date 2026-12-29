@@ -40,3 +40,5 @@ export type { IncidentAuditEventSeed } from "./incident-audit-event-factory.js";
 export { IncidentAuditSearchService } from "./incident-audit-search-service.js";
 export { SqliteIncidentAuditRepository, incidentAuditSqliteStore } from "./sqlite-incident-audit-repository.js";
 export { PostgresqlIncidentAuditRepository } from "./postgresql-incident-audit-repository.js";
+export { PostgresqlAuditRepository as BeforePostgresqlAuditRepository } from "./before-postgresql-audit-repository.js";
+export { PostgresqlIncidentAuditRepository as BeforePostgresqlIncidentAuditRepository } from "./before-postgresql-incident-audit-repository.js";
