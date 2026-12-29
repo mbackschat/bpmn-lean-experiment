@@ -64,6 +64,11 @@
   margin: 0;
 }
 
+.explanation {
+  display: grid;
+  gap: var(--ui-space-2);
+}
+
 .deployActions {
   display: flex;
   flex-wrap: wrap;

@@ -14,6 +14,8 @@ import type { ProcessInstanceSearchApi } from "./process-instance-search-api.ts"
 import type { ProcessExecutionApi } from "./process-execution-api.ts";
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
 import { ProcessInstanceSearchPanel } from "./process-instance-search-panel.tsx";
+import { TimerStartsPanel } from "./timer-starts-panel.tsx";
+import type { TimerStartsApi } from "./timer-starts-api.ts";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import styles from "./operations-workspace.module.css";
 
@@ -25,6 +27,7 @@ export type OperationsWorkspaceProps = Readonly<{
   operatorAuditApi: OperatorAuditApi;
   processExecutionApi: ProcessExecutionApi;
   processInstanceSearchApi: ProcessInstanceSearchApi;
+  timerStartsApi: TimerStartsApi;
   initialInstance?: PublicProcessInstanceIdentity;
   initialFound?: boolean;
   navigation?: WorkspaceNavigation<OperationsSearch>;
@@ -39,6 +42,7 @@ export function OperationsWorkspace({
   operatorAuditApi,
   processExecutionApi,
   processInstanceSearchApi,
+  timerStartsApi,
   initialInstance,
   initialFound = false,
   navigation,
@@ -55,7 +59,7 @@ export function OperationsWorkspace({
         selectedKey={tab}
         onSelectionChange={(next) => {
           if (navigation === undefined) setTab(next);
-          else if (next === "process-instances" || next === "incidents" || next === "audit" || next === "metrics") {
+          else if (next === "process-instances" || next === "incidents" || next === "timers" || next === "audit" || next === "metrics") {
             navigation.navigate({ ...navigation.search, tab: next });
           }
         }}
@@ -85,6 +89,15 @@ export function OperationsWorkspace({
               definitionApi={definitionApi}
               isActive={tab === "incidents"}
               {...(navigation === undefined ? {} : { navigation })}
+            />
+          ),
+        }, {
+          id: "timers",
+          label: "Timers",
+          content: (
+            <TimerStartsPanel
+              api={timerStartsApi}
+              {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
             />
           ),
         }, {

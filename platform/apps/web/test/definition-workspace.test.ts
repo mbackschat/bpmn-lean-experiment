@@ -42,8 +42,9 @@ const { DecisionFileList } = await bundled("../src/definition-decision-files.tsx
 const { LostVersions } = await bundled("../src/lost-versions.tsx") as Readonly<{
   LostVersions: ComponentType<Readonly<{ lost: LostDefinitionVersionsResponse; disabled: boolean }>>;
 }>;
-const { DefinitionWorkspace } = await bundled("../src/definition-workspace.tsx") as Readonly<{
+const { DefinitionWorkspace, TimerStartChoice } = await bundled("../src/definition-workspace.tsx") as Readonly<{
   DefinitionWorkspace: ComponentType<DefinitionWorkspaceProps>;
+  TimerStartChoice: ComponentType<Readonly<{ disabled: boolean }>>;
 }>;
 
 function deploymentForm(): FormData {
@@ -78,6 +79,21 @@ test("takes the chosen DMN files with their names, and none where none is chosen
   ]);
   form.append("decisionFiles", new File([], "empty.dmn"));
   await assert.rejects(module.readDefinitionDeploymentInput(form), /nonempty DMN files/u);
+});
+
+test("reads the choice for the timer only where one was made, and refuses another word", async () => {
+  const form = deploymentForm();
+  form.set("timerStart", "");
+  assert.equal("timerStart" in await module.readDefinitionDeploymentInput(form), false);
+  form.set("timerStart", "held");
+  assert.equal((await module.readDefinitionDeploymentInput(form)).timerStart, "held");
+  form.set("timerStart", "paused");
+  await assert.rejects(module.readDefinitionDeploymentInput(form), TypeError);
+});
+
+test("the deployment form says beside the choice for the timer that a passed date starts one instance at once", () => {
+  const html = renderToStaticMarkup(createElement(TimerStartChoice, { disabled: false }));
+  assert.match(html, /<select name="timerStart" aria-describedby="([^"]+)">.*<option value="" selected="">Decide as before<\/option>.*<div id="\1"[^>]*><p>If the timer is active and its date has already passed, one instance starts at once\.<\/p>/su);
 });
 
 test("reads exact overlay bytes and literal identity without parsing or calculating them", async () => {

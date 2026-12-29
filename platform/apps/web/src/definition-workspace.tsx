@@ -1,11 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { Button, ButtonVariant, InlineDisclosure, ModalDialog } from "@bpmn-lean/platform-ui-kit";
-import { DefinitionDeployStatus } from "@bpmn-lean/platform-contracts";
+import { DefinitionDeployStatus, TimerStartState, TimerStartWish } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionDeployResult,
   DeployedDefinitionVersion,
   DeploymentNotice,
   PublicProcessInstanceIdentity,
+  PublicTimerStart,
 } from "@bpmn-lean/platform-contracts";
 import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -25,6 +26,7 @@ import { MessageStartPublicationPanel } from "./message-start-publication-panel"
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { RefreshNote } from "./refresh-note.tsx";
+import { nextText, passedDateText, sourceText, stateText } from "./timer-start-texts.ts";
 import styles from "./definition-workspace.module.css";
 
 export type DefinitionWorkspaceProps = Readonly<{
@@ -123,7 +125,7 @@ export function DefinitionWorkspace({
       </section>
       <ModalDialog isOpen={deployOpen} title="Add BPMN definition" isDismissable={!deploying} onCancel={() => setDeployOpen(false)}>
         <form className={styles.deployForm} onSubmit={(event) => { void submitDeployment(event); }}>
-          <p>Choose a BPMN file and the semantic profile it uses. If it has business rule tasks, choose all their DMN files in one selection. Deployment adds the definition; it does not start a process.</p>
+          <p>Choose a BPMN file and the semantic profile it uses. If it has business rule tasks, choose all their DMN files in one selection. Deployment adds the definition. It starts no process, unless a timer starts the process and is active.</p>
           <label>
             BPMN XML file
             <input autoFocus disabled={deploying} name="source" type="file" accept=".bpmn,application/bpmn+xml,application/xml,text/xml" required />
@@ -133,6 +135,7 @@ export function DefinitionWorkspace({
             {/* guard-exception(7): PLAN P1: a placeholder naming the standards profile, which P1, whose exit extends guard 7 to the platform, replaces */}
             <input disabled={deploying} name="semanticProfile" type="text" placeholder="bpmn-2.0.2" required />
           </label>
+          <TimerStartChoice disabled={deploying} />
           <label>
             DMN files (optional)
             <input disabled={deploying} name="decisionFiles" type="file" accept=".dmn,.xml,application/dmn+xml,application/xml,text/xml" multiple />
@@ -244,6 +247,38 @@ function DefinitionDetails({
   );
 }
 
+/** Nobody has read the model yet, so the choice is offered for every one and says when it matters. */
+export function TimerStartChoice({ disabled }: Readonly<{ disabled: boolean }>) {
+  const explanation = useId();
+  return (
+    <>
+      <label>
+        If a timer starts the process
+        <select name="timerStart" disabled={disabled} defaultValue="" aria-describedby={explanation}>
+          <option value="">Decide as before</option>
+          <option value={TimerStartWish.Active}>Start instances by itself</option>
+          <option value={TimerStartWish.Held}>Hold the timer</option>
+        </select>
+      </label>
+      <div id={explanation} className={styles.explanation}>
+        <p>{passedDateText}</p>
+        <p>“Decide as before” takes over the state from the version before. The first version of a process follows the setting of this installation.</p>
+      </div>
+    </>
+  );
+}
+
+/** What the timer of the new version does now, and who decided that. */
+function DeployedTimer({ timer }: Readonly<{ timer: PublicTimerStart }>) {
+  return (
+    <div className={styles.notices}>
+      <p><strong>Timer:</strong> {stateText(timer)} {sourceText(timer)}.</p>
+      {timer.state === TimerStartState.Active && timer.nextDueAt !== null ? <p>Next start: {nextText(timer)}.</p> : null}
+      <Link className={styles.metricsLink} to="/operations" search={{ tab: "timers" }}>View timers in Operations</Link>
+    </div>
+  );
+}
+
 /** What the deployment accepted but will not execute; it is part of a success, so it carries no error role or color. */
 function DeploymentNotices({ notices: all }: Readonly<{ notices: ReadonlyArray<DeploymentNotice> }>) {
   const heading = useId();
@@ -307,6 +342,7 @@ function DeploymentResult({ result }: Readonly<{ result: DefinitionDeployResult 
         <section className={`${styles.result} ${styles.accepted}`} aria-live="polite">
           <strong>Admitted and deployed</strong>
           <span>{result.definition.processId}, version {result.definition.version}</span>
+          {result.timerStart === null ? null : <DeployedTimer timer={result.timerStart} />}
           <DeploymentNotices notices={result.notices} />
         </section>
       );

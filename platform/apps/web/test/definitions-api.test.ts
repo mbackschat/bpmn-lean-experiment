@@ -143,6 +143,21 @@ test("captures an explicit overlay triple in native multipart without rewriting 
   assert.deepEqual(new Uint8Array(await bpmn.arrayBuffer()), bytes);
 });
 
+test("sends the choice for the timer as a part, and the file alone without one", async () => {
+  const bytes = encoder.encode("<definitions/>");
+  const bodies: unknown[] = [];
+  const client = new DefinitionApiClient("https://platform.test/", async (_url, init) => {
+    bodies.push(init?.body);
+    return jsonResponse(201, deployedResult(bytes));
+  });
+  await client.deploy({ bytes, sourceId: "s", semanticProfile: "p", timerStart: "held" });
+  await client.deploy({ bytes, sourceId: "s", semanticProfile: "p" });
+  const [chosen, plain] = bodies;
+  assert.ok(chosen instanceof FormData);
+  assert.deepEqual([[...chosen.keys()], chosen.get("timerStart")], [["bpmn", "timerStart"], "held"]);
+  assert.deepEqual(plain, bytes);
+});
+
 test("sends each DMN file as a part of its own, and reads a version's files only as that version's", async () => {
   const bytes = encoder.encode("<definitions/>");
   const decisionFiles = [{ name: "b \u{1f680}.dmn", bytes: encoder.encode("<b/>") }, { name: "a.dmn", bytes: encoder.encode("<a/>") }];

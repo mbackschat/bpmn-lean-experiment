@@ -2,7 +2,7 @@ import { Activity, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import type { FormEvent } from "react";
 import { Button } from "@bpmn-lean/platform-ui-kit";
 
-import { DefinitionDeployStatus } from "@bpmn-lean/platform-contracts";
+import { DefinitionDeployStatus, decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionDeployResult,
   DeployedDefinitionVersion,
@@ -243,12 +243,14 @@ export async function readDefinitionDeploymentInput(form: FormData): Promise<Def
   const sourceId = source.name;
   const restored = form.get("asVersion");
   const asVersion = typeof restored === "string" && restored !== "" ? { asVersion: Number(restored) } : {};
+  const wish = form.get("timerStart");
+  const timerStart = wish === null || wish === "" ? {} : { timerStart: decodeTimerStartWish(wish, "The choice for the timer") };
   // A file field without a choice submits one file without a name.
   const chosen = form.getAll("decisionFiles").filter((file) => file instanceof File && (file.name.length > 0 || file.size > 0)) as File[];
   if (chosen.some(({ size }) => size === 0)) throw new TypeError("Choose nonempty DMN files.");
   const hasOverlay = overlay instanceof File && (overlay.name.length > 0 || overlay.size > 0);
   if (!hasOverlay && (id === null || id === "") && (sha256 === null || sha256 === "")) {
-    return { bytes: new Uint8Array(await source.arrayBuffer()), sourceId, semanticProfile, ...asVersion, ...await decisionFilesOf(chosen) };
+    return { bytes: new Uint8Array(await source.arrayBuffer()), sourceId, semanticProfile, ...asVersion, ...timerStart, ...await decisionFilesOf(chosen) };
   }
   if (!hasOverlay || !(overlay instanceof File) || typeof id !== "string" || id.length === 0 || typeof sha256 !== "string" || sha256.length === 0) {
     throw new TypeError("Supply the source overlay file, ID and SHA-256 together.");
@@ -258,7 +260,7 @@ export async function readDefinitionDeploymentInput(form: FormData): Promise<Def
   if (!/^[0-9a-f]{64}$/u.test(sha256)) throw new TypeError("Source overlay SHA-256 must contain exactly 64 lowercase hexadecimal characters.");
   const [bytes, overlayBytes] = await Promise.all([source.arrayBuffer(), overlay.arrayBuffer()]);
   return {
-    bytes: new Uint8Array(bytes), sourceId, semanticProfile, ...asVersion,
+    bytes: new Uint8Array(bytes), sourceId, semanticProfile, ...asVersion, ...timerStart,
     sourceOverlay: { id, sha256, bytes: new Uint8Array(overlayBytes) },
     ...await decisionFilesOf(chosen),
   };

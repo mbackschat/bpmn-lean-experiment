@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { ProcessInstanceStartStatus } from "@bpmn-lean/platform-contracts";
 import type {
@@ -10,6 +10,7 @@ import { Button, ButtonVariant, InlineDisclosure } from "@bpmn-lean/platform-ui-
 
 import type { DefinitionApiClient } from "./definitions-api";
 import styles from "./definition-start-panel.module.css";
+import { startBesideTimerText } from "./timer-start-texts.ts";
 import { resolveMuePreviewAlphaStart } from "./mue-preview-alpha-start";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
 import { LatestRequest } from "./latest-request.ts";
@@ -37,6 +38,8 @@ export function DefinitionStartPanel({
   const [error, setError] = useState<string | null>(null);
   const [inputs, setInputs] = useState<readonly (DefinitionStartInput & Readonly<{ id: number }>)[]>([]);
   const nextInputId = useRef(0);
+  const besideTimer = useId();
+  const isTimed = definition.startCapabilities.timerStarts.length > 0;
   const addInputButton = useRef<HTMLButtonElement>(null);
   const startPending = useRef(false);
   const automaticNavigation = useRef(new LatestRequest());
@@ -77,10 +80,11 @@ export function DefinitionStartPanel({
             {" "}Each start creates a separate instance.
           </p>
         </div>
-        <Button variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} onPress={() => { void start(); }}>
+        <Button variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} {...(isTimed ? { "aria-describedby": besideTimer } : {})} onPress={() => { void start(); }}>
           {starting ? "Starting…" : `Start version ${definition.version}`}
         </Button>
       </div>
+      {isTimed ? <p className={styles.besideTimer} id={besideTimer}>{startBesideTimerText} Operations, Timers, shows the next one and whether the timer is held.</p> : null}
       {preset === null ? (
         <div className={styles.inputs}>
           <h3>Start inputs</h3>

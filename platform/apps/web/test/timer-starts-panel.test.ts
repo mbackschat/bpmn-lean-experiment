@@ -1,0 +1,110 @@
+/** The page Operations, Timers: what stands there of each timer, and what is told after something was done on it. */
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+
+import type { PublicTimerStart, TimerStartListResponse } from "@bpmn-lean/platform-contracts";
+import { createElement } from "react";
+import type { ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { build } from "vite";
+
+import { TimerStartsApiClient, failedChangeText } from "../src/timer-starts-api.ts";
+
+type PanelModule = typeof import("../src/timer-starts-panel.tsx");
+const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
+const { TimerStarts } = await loadPanel();
+
+const at = "2026-12-29T02:00:00.000Z";
+const timer: PublicTimerStart = {
+  processId: "Nightly", version: 4, startEventId: "S", schedule: null, state: "active", revision: 7, pending: false,
+  setBy: { by: "inherited", actorId: null, fromVersion: 3, at }, nextDueAt: at, startingDueAt: at, lastStart: { dueAt: at, processInstanceId: "by-timer" },
+  lastStartByHand: { state: "requested", processInstanceId: "by-hand", actorId: "olga", at },
+  notMade: [
+    { reason: "skipped", refusal: null, count: 3, atLeast: false, firstDueAt: at, lastDueAt: at, done: { count: 3, actorId: "olga", at } },
+    { reason: "refused", refusal: "some-code", count: 2, atLeast: false, firstDueAt: at, lastDueAt: at, done: null },
+  ],
+};
+
+test("a timer shows its state with the source, its next date, what is requested and what started, and one change", () => {
+  const html = render([timer]);
+  for (const text of ["Nightly", "Active. It starts instances by itself.", "Inherited from version 3", "29 December 2026, 02:00 UTC", "Start requested for", "Started for", "Start by hand requested by olga"]) {
+    assert.ok(html.includes(text), text);
+  }
+  assert.match(html, /<button[^>]*aria-label="Hold timer of Nightly, version 4"[^>]*>Hold timer<\/button>/u);
+  assert.match(html, /aria-label="Open Process instance by-timer"/u);
+  assert.doesNotMatch(html, /Open Process instance by-hand/u, "nobody can open an instance that is not confirmed");
+});
+
+test("only the dates that nobody is done with stand apart, each with its Done", () => {
+  const html = render([timer]);
+  assert.match(html, /some-code/u);
+  assert.equal(html.match(/>\s*Mark as done\s*<\/button>/gu)?.length, 1);
+  assert.doesNotMatch(render([{ ...timer, notMade: [timer.notMade[0]!] }]), /Dates without an instance/u);
+});
+
+test("a held timer can be released once the engine confirmed the hold, and an ended one cannot be changed", () => {
+  const held = { ...timer, state: "held", startingDueAt: null } as const;
+  assert.match(render([held]), /Automatic starts are paused\. Starts by hand are available\..*<button[^>]*aria-label="Release timer of Nightly, version 4"/su);
+  assert.doesNotMatch(render([{ ...held, pending: true }]), /Release timer/u);
+  assert.doesNotMatch(render([{ ...held, state: "finished" }]), /Release timer|Hold timer/u);
+});
+
+test("the page says when there is no timer, when there are more, and nothing of either before it has read them", () => {
+  assert.match(render([]), /No deployed process starts by a timer\./u);
+  assert.match(render([timer], true), /There are more timers than these 1\./u);
+  assert.doesNotMatch(markup(null), /No deployed process/u);
+});
+
+test("a refusal of the platform is told as it stands, and after any other failure nobody is told that nothing was changed", async () => {
+  const api = (status: number, body: unknown) => new TimerStartsApiClient("http://test", async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
+  const failure = async (status: number, body: unknown) => await api(status, body).change(timer, { state: "held", revision: 7 }).then(() => assert.fail("the change was answered"), failedChangeText);
+  assert.equal((await failure(409, { error: { code: "conflict", message: "Somebody changed this timer meanwhile. Nothing was changed now." } })), "Somebody changed this timer meanwhile. Nothing was changed now.");
+  assert.match((await failure(500, { error: { code: "internalFailure", message: "The timer request could not be completed." } })), /^It is not known whether this was done:/u);
+  assert.match(failedChangeText(new TypeError("fetch failed")), /^It is not known whether this was done: fetch failed\. Look at the timer/u);
+});
+
+test("the client names the version, the revision and the dates it is about", async () => {
+  const sent: string[] = [];
+  const client = new TimerStartsApiClient("http://test", async (input, init) => {
+    sent.push(`${init?.method} ${new URL(String(input)).pathname} ${String(init?.body)}`);
+    return Response.json(init?.method === "GET" ? { timerStarts: [timer], more: false } : init?.method === "PUT" ? { timerStart: timer, alsoHeld: [] } : { timerStart: timer });
+  });
+  assert.deepEqual((await client.list()).timerStarts, [timer]);
+  await client.change(timer, { state: "held", revision: 7 });
+  await client.done(timer, { reason: "refused", refusal: "some-code", count: 2 });
+  assert.deepEqual(sent, [
+    "GET /api/v1/timer-starts undefined",
+    'PUT /api/v1/definitions/Nightly/versions/4/timer-start {"state":"held","revision":7}',
+    'POST /api/v1/definitions/Nightly/versions/4/timer-start/done {"reason":"refused","refusal":"some-code","count":2}',
+  ]);
+});
+
+function render(timerStarts: TimerStartListResponse["timerStarts"], more = false): string {
+  return markup({ timerStarts, more });
+}
+
+function markup(list: TimerStartListResponse | null): string {
+  const none = (): void => undefined;
+  return renderToStaticMarkup(createElement(TimerStarts as ComponentType<Parameters<PanelModule["TimerStarts"]>[0]>, {
+    list, notice: null, busy: false, openInstance: none, onChange: none, onDone: none, onReload: none,
+  }));
+}
+
+async function loadPanel(): Promise<PanelModule> {
+  const built = await build({
+    configFile: false, logLevel: "silent",
+    build: {
+      minify: false, ssr: fileURLToPath(new URL("../src/timer-starts-panel.tsx", import.meta.url)), target: "esnext", write: false,
+      rollupOptions: { external: (id) => dependencies.includes(id as typeof dependencies[number]) },
+    },
+  });
+  if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected timers page build result.");
+  const chunk = built.output.find((entry) => entry.type === "chunk");
+  if (chunk === undefined) throw new Error("The timers page test bundle is missing.");
+  let runnable = chunk.code;
+  for (const dependency of dependencies) for (const quote of ["'", '"']) {
+    runnable = runnable.replaceAll(`${quote}${dependency}${quote}`, JSON.stringify(import.meta.resolve(dependency)));
+  }
+  return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as PanelModule;
+}

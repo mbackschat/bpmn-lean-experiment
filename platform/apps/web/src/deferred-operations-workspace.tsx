@@ -11,11 +11,12 @@ import {
 import type { OperationsWorkspaceProps } from "./operations-workspace.tsx";
 import { ProcessExecutionApiClient } from "./process-execution-api.ts";
 import { ProcessInstanceSearchApiClient } from "./process-instance-search-api.ts";
+import { TimerStartsApiClient } from "./timer-starts-api.ts";
 
 export type DeferredOperationsWorkspaceProps = Readonly<
   Omit<
     OperationsWorkspaceProps,
-    "definitionApi" | "metricsApi" | "workAuditApi" | "incidentApi" | "operatorAuditApi" | "processExecutionApi" | "processInstanceSearchApi"
+    "definitionApi" | "metricsApi" | "workAuditApi" | "incidentApi" | "operatorAuditApi" | "processExecutionApi" | "processInstanceSearchApi" | "timerStartsApi"
   > & { origin: string }
 >;
 
@@ -33,6 +34,7 @@ export function DeferredOperationsWorkspace({
     () => new ProcessInstanceSearchApiClient(origin),
     [origin],
   );
+  const timerStartsApi = useMemo(() => new TimerStartsApiClient(origin), [origin]);
   return (
     <OperationsWorkspace
       {...props}
@@ -43,6 +45,7 @@ export function DeferredOperationsWorkspace({
       operatorAuditApi={operatorAuditApi}
       processExecutionApi={processExecutionApi}
       processInstanceSearchApi={processInstanceSearchApi}
+      timerStartsApi={timerStartsApi}
     />
   );
 }

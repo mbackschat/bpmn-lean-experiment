@@ -51,7 +51,7 @@ export function validateDefinitionSearch(input: Record<string, unknown>): Defini
 
 export function validateOperationsSearch(input: Record<string, unknown>): OperationsSearch {
   return {
-    ...choiceField(input, "tab", ["process-instances", "incidents", "audit", "metrics"]),
+    ...choiceField(input, "tab", ["process-instances", "incidents", "timers", "audit", "metrics"]),
     ...choiceField(input, "view", ["overview", "diagram", "history", "operator-history", "audit"]),
     ...textField(input, "instance"), ...textField(input, "incident"),
     ...choiceField(input, "auditType", ["tasks", "incidents"]), ...textField(input, "auditInstance"),

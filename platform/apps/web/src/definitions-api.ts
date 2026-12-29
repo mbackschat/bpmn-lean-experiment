@@ -34,6 +34,7 @@ import type {
   LostDefinitionVersionsResponse,
   ProcessInstanceStartResult,
   ResolvedBpmnDiagramPresentation,
+  TimerStartWish,
 } from "@bpmn-lean/platform-contracts";
 
 import {
@@ -50,6 +51,8 @@ export type DefinitionDeploymentInput = Readonly<{
   decisionFiles?: ReadonlyArray<Readonly<{ name: string; bytes: Uint8Array }>>;
   /** The number of a lost version to restore. */
   asVersion?: number;
+  /** Whether the version's timer starts instances; without it the version before decides, and without one the installation. */
+  timerStart?: TimerStartWish;
 }>;
 
 type ErrorCode = DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode;
@@ -102,7 +105,8 @@ export class DefinitionApiClient {
       ...overlaySelection, bytes: overlaySelection.bytes.slice(),
     };
     const decisionFiles = (input.decisionFiles ?? []).map((file) => ({ name: file.name, bytes: file.bytes.slice() }));
-    const plain = sourceOverlay === undefined && decisionFiles.length === 0;
+    const { timerStart } = input;
+    const plain = sourceOverlay === undefined && decisionFiles.length === 0 && timerStart === undefined;
     const url = this.#url(definitionsCollectionPath());
     url.searchParams.set("sourceId", sourceId);
     url.searchParams.set("semanticProfile", semanticProfile);
@@ -113,7 +117,7 @@ export class DefinitionApiClient {
         accept: "application/json",
         "content-type": "application/bpmn+xml",
       } : { accept: "application/json" },
-      body: plain ? bytes : deploymentMultipart(bytes, sourceOverlay, decisionFiles),
+      body: plain ? bytes : deploymentMultipart(bytes, sourceOverlay, decisionFiles, timerStart),
     });
     if (response.status !== 201 && response.status !== 422) {
       return await this.#throwApiError(response, DefinitionDeployApiErrorCodes);
@@ -325,12 +329,14 @@ function deploymentMultipart(
   bytes: Uint8Array,
   overlay: DefinitionDeploymentInput["sourceOverlay"],
   decisionFiles: NonNullable<DefinitionDeploymentInput["decisionFiles"]>,
+  timerStart: TimerStartWish | undefined,
 ): FormData {
   const form = new FormData();
   form.append("bpmn", new Blob([Uint8Array.from(bytes).buffer], { type: "application/bpmn+xml" }), "definition.bpmn");
   for (const file of decisionFiles) {
     form.append("dmn", new Blob([Uint8Array.from(file.bytes).buffer], { type: "application/xml" }), file.name);
   }
+  if (timerStart !== undefined) form.append("timerStart", timerStart);
   if (overlay === undefined) return form;
   form.append("sourceOverlay", new Blob([Uint8Array.from(overlay.bytes).buffer], { type: "application/json" }), "source-overlay.json");
   // HTML §4.10.22.8 normalizes scalar line endings; BPD-CAPTURE-01 requires literal IDs.
