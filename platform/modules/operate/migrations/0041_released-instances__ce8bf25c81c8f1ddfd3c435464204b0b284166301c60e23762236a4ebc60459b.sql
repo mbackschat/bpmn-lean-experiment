@@ -1,3 +1,19 @@
+-- Asked first, since what follows keeps every reader out until the end.
+DO $migration$
+BEGIN
+  -- An earlier worker that still runs does not know the status of a released instance and would give its history up for good.
+  IF EXISTS (
+    SELECT 1
+    FROM bpmn_platform.recovery_leases
+    WHERE family IN ('operate.committed-execution', 'operate.flow-node-occurrence')
+      AND state = 'leased'
+      AND lease_expires_at > clock_timestamp()
+  ) THEN
+    RAISE EXCEPTION 'a recovery worker still holds a history item before migration 0041: stop every earlier worker, wait for its leases to expire and migrate again';
+  END IF;
+END
+$migration$;
+
 -- An operator's release of instances that the engine does not know: who, when and against which engine. No row here is changed or
 -- removed again.
 CREATE TABLE bpmn_platform.operate_instance_releases (
