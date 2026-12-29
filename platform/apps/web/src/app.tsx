@@ -1,15 +1,16 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useRouter, useRouterState } from "@tanstack/react-router";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { AppShell, AppWorkspace } from "./app-shell";
+import { LaterPart, partFile } from "./later-part.ts";
 import { WorkWorkspace } from "./work-workspace";
 import { validateDefinitionSearch, validateOperationsSearch, validateWorkSearch } from "./navigation/route-search.ts";
 import type { DefinitionSearch, OperationsSearch, WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 
-const DefinitionWorkspace = lazy(async () => ({ default: (await import("./deferred-definition-workspace")).DeferredDefinitionWorkspace }));
-const OperationsWorkspace = lazy(async () => ({ default: (await import("./deferred-operations-workspace")).DeferredOperationsWorkspace }));
-const CapabilitiesPanel = lazy(async () => ({ default: (await import("./capabilities-panel")).CapabilitiesPanel }));
+const DefinitionWorkspace = lazy(async () => ({ default: (await partFile(import("./deferred-definition-workspace"))).DeferredDefinitionWorkspace }));
+const OperationsWorkspace = lazy(async () => ({ default: (await partFile(import("./deferred-operations-workspace"))).DeferredOperationsWorkspace }));
+const CapabilitiesPanel = lazy(async () => ({ default: (await partFile(import("./capabilities-panel"))).CapabilitiesPanel }));
 
 export type AppProps = Readonly<{ origin: string; productVersion: string }>;
 
@@ -106,13 +107,13 @@ export function App({ origin, productVersion }: AppProps) {
         onHome={() => { void router.navigate({ to: "/work", search: {} }); }}
         navigationHref={(next) => router.history.createHref(router.buildLocation(destination(next)).href)}
         onNavigate={(next) => { void router.navigate(destination(next)); }}
-        about={<Suspense fallback={<WorkspaceLoadingStatus />}><CapabilitiesPanel productVersion={productVersion} /></Suspense>}
+        about={<LaterPart loading={<WorkspaceLoadingStatus />}><CapabilitiesPanel productVersion={productVersion} /></LaterPart>}
         work={<WorkWorkspace origin={origin} navigation={workNavigation} />}
-        operations={<Suspense fallback={<WorkspaceLoadingStatus />}><OperationsWorkspace origin={origin} navigation={operationsNavigation} {...initial} /></Suspense>}
-        definitions={<Suspense fallback={<WorkspaceLoadingStatus />}><DefinitionWorkspace origin={origin} navigation={definitionNavigation} onOpenInstance={(instance, found) => {
+        operations={<LaterPart loading={<WorkspaceLoadingStatus />}><OperationsWorkspace origin={origin} navigation={operationsNavigation} {...initial} /></LaterPart>}
+        definitions={<LaterPart loading={<WorkspaceLoadingStatus />}><DefinitionWorkspace origin={origin} navigation={definitionNavigation} onOpenInstance={(instance, found) => {
           setInitial({ initialInstance: instance, initialFound: found });
           void router.navigate({ to: "/operations", search: { instance: instance.processInstanceId } });
-        }} /></Suspense>}
+        }} /></LaterPart>}
       />
     </>
   );

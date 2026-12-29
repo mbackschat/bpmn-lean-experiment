@@ -100,6 +100,24 @@ test("Work draft survives primary navigation away and back @responsive", async (
   await expect(page.getByRole("textbox", { name: "Reason", exact: true })).toHaveValue("Keep the selected action");
 });
 
+test("a file that an update took away costs only its part of an open page, not what was entered @responsive", async ({ page }) => {
+  await installWorkFixtures(page, [legacyDetail("string", 1)]);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit task: Review 1", exact: true }).click();
+  await page.getByRole("textbox", { name: "decision", exact: true }).fill("Keep my exact draft");
+  await page.route(/\/assets\/(?:definition-diagram|deferred-definition-workspace)-[^/]*\.js$/u, (route) => route.fulfill({ status: 404 }));
+
+  await page.getByRole("tab", { name: "Diagram", exact: true }).click();
+  await expect(page.getByRole("tabpanel", { name: "Diagram", exact: true }).getByRole("alert")).toContainText("This part of the page could not be loaded.");
+  await page.getByRole("tab", { name: "Form", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "decision", exact: true })).toHaveValue("Keep my exact draft");
+
+  await page.getByRole("link", { name: "Definitions", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ visible: true })).toContainText("This part of the page could not be loaded.");
+  await page.getByRole("link", { name: "Work", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "decision", exact: true })).toHaveValue("Keep my exact draft");
+});
+
 test("half a date is refused at its field and never sent as a blank one @responsive", async ({ page }) => {
   const detail = structuredDetail(1);
   const form = detail.form as PublicStructuredTaskFormV1;
