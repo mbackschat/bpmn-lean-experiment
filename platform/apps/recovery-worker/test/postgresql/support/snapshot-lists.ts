@@ -20,7 +20,7 @@ import {
 
 import { processPublication } from "../../../../../modules/operate/test/support/process-instance-repository-contract.ts";
 
-const maxAgeMs = 60_000;
+const maxAgeMs = 3_600_000;
 const attempt = { get deadlineEpochMs() { return Date.now() + 10_000; } };
 
 /**
