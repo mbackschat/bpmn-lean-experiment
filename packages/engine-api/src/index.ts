@@ -53,6 +53,8 @@ export type {
 } from "./definition-capabilities.js";
 /** The refusal of every sending to a population that another version of the project made: within one version all name the same settings. */
 export { configurationConflictCode as engineConfigurationConflictCode } from "@bpmn-lean/temporal-host/host";
+/** The refusal of every further registration once the engine took `engineDeploymentCapacity` deployments. */
+export { deploymentCapacityCode as engineDeploymentCapacityCode } from "@bpmn-lean/temporal-host/host";
 export {
   createEngineHostRuntime,
   engineDefinitionScheduleId,
@@ -127,6 +129,7 @@ export {
   compileDefinitionForDeployment,
   compileStoredBpmnDefinition,
   engineCrossDeploymentCallCode,
+  engineDeploymentCapacity,
   engineDefinitionNotDeployedCode,
   engineDeployedVersion,
   engineRecordedVersion,

@@ -17,7 +17,9 @@ import type {
   ResolvedBpmnDiagramPresentation,
 } from "@bpmn-lean/platform-contracts";
 
-import { definitionDecisionFilesDriftCode, definitionMessageNameTakenCode } from "@bpmn-lean/platform-engine-gateway";
+import {
+  definitionDecisionFilesDriftCode, definitionDeploymentsFullCode, definitionMessageNameTakenCode, engineDeploymentCapacity,
+} from "@bpmn-lean/platform-engine-gateway";
 
 import {
   DefinitionDeploymentStatus,
@@ -184,6 +186,9 @@ export class DefinitionHttpRoutes {
       }
       if (error instanceof DefinitionEngineRegistrationError && error.code === definitionMessageNameTakenCode) {
         return errorResponse(409, PublicApiErrorCode.Conflict, takenMessageName(error.definition));
+      }
+      if (error instanceof DefinitionEngineRegistrationError && error.code === definitionDeploymentsFullCode) {
+        return errorResponse(409, PublicApiErrorCode.EngineDeploymentsFull, noMoreDeployments(error.definition));
       }
       if (error instanceof DefinitionNotRestorableError) {
         return errorResponse(409, PublicApiErrorCode.VersionNotRestorable, notRestorable(error.definition));
@@ -512,6 +517,12 @@ function takenMessageName({ processId }: DefinitionReference): string {
   return `The engine refused ${processId}: another process already starts by a message of the same name, and each name can start only one process. ` +
     "The version cannot be started and is not listed. If no process under Definitions has that message, one that the platform lost still has it: " +
     "“Add BPMN definition” names the lost versions. Give the message another name, or bring that process back and deploy a version of it without the message.";
+}
+
+function noMoreDeployments({ processId, version }: DefinitionReference): string {
+  return `The engine has taken all ${engineDeploymentCapacity.toLocaleString("en")} deployments that it can ever take, so it refused version ${version} of ${processId}. ` +
+    "That version cannot be started and is not listed, and deploying it again does not help. The versions deployed before can still be started, and running instances go on. " +
+    "New versions need another installation with an engine of its own: ask the operator of this one.";
 }
 
 function notRestorable({ processId, version }: DefinitionReference): string {
