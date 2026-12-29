@@ -96,7 +96,7 @@ const main = fileURLToPath(new URL("../../temporal-host/dist/evaluation-worker-m
 const environment = await createCachedLocalEnvironment({ identity: "list-answers", downloadDirectory: fileURLToPath(new URL("../../../.cache/temporal-cli/", import.meta.url)) });
 const namespace = environment.namespace ?? "default";
 const settings = (index: number): NodeJS.ProcessEnv => ({
-  ...process.env, BPMN_TEMPORAL_ADDRESS: environment.address, BPMN_TEMPORAL_NAMESPACE: namespace, BPMN_TEMPORAL_TASK_QUEUE: taskQueue,
+  ...process.env, BPMN_TEMPORAL_ADDRESS: environment.address, BPMN_TEMPORAL_TLS: "off", BPMN_TEMPORAL_NAMESPACE: namespace, BPMN_TEMPORAL_TASK_QUEUE: taskQueue,
   BPMN_WORKER_IDENTITY: `worker-${String(index)}`, BPMN_WORKER_HEALTH_PORT: String(18_080 + index), BPMN_WORKER_SCRIPT_TIMEOUT_MS: "1000",
   BPMN_WORKER_EFFECTS_JSON: JSON.stringify([{ protocol: "urn:bpmn-lean:effect-protocol:activity-v1", operation: "urn:bpmn-lean:effect-operation:probe-v1", result: { kind: "technicalFailure" } }]),
 });
