@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { snapshotDatabase, snapshotLists } from "./support/snapshot-lists.ts";
+import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
+import { snapshotLists } from "./support/snapshot-lists.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -29,7 +30,7 @@ const earlierStep = {
 if (baseUrl === undefined) {
   test("the upgrade of an unfinished round requires the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  const { runtime, create, migrate, drop } = snapshotDatabase(baseUrl, "closed-count-upgrade");
+  const { runtime, create, migrate, drop } = migratedDatabase(baseUrl, "closed-count-upgrade");
   const { start, lists, turn, round, rounds } = snapshotLists(runtime);
   before(create);
   after(drop);

@@ -19,7 +19,7 @@ import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { PostgresqlWorkRecoveryCandidateSource, PostgresqlWorkRepository, PostgresqlWorkSnapshotRecoveryStep, WorkPostgresqlRecoveryFamily } from "@bpmn-lean/platform-work";
 
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
-import { snapshotDatabase } from "../../../recovery-worker/test/postgresql/support/snapshot-lists.ts";
+import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { createSharedReplica, engineAnswering, requestJson } from "./shared-server-test-support.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -27,7 +27,7 @@ const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 if (baseUrl === undefined) {
   test("actions on single entries require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  const database = snapshotDatabase(baseUrl, "single-entries");
+  const database = migratedDatabase(baseUrl, "single-entries");
   const { runtime } = database;
   /** What each hosting instance has, as the engine tells it. */
   const tasks = new Map<string, PublicWorkTask["task"]>();

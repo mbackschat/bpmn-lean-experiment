@@ -24,7 +24,7 @@ import {
   prepareOccurrence,
 } from "../../../../modules/operate/test/postgresql/postgresql-projection-fixture.ts";
 import type { PreparedApply } from "../../../../modules/operate/test/postgresql/postgresql-projection-fixture.ts";
-import { snapshotDatabase } from "./support/snapshot-lists.ts";
+import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 
 const { handleStepStatistics } = await import(new URL("../../dist/family-loops.js", import.meta.url).href) as
   typeof import("../../src/family-loops.ts");
@@ -35,7 +35,7 @@ const { definition } = registration.instance;
 if (baseUrl === undefined) {
   test("the stored step statistics require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  const { runtime, create, migrate, drop } = snapshotDatabase(baseUrl, "step-statistics");
+  const { runtime, create, migrate, drop } = migratedDatabase(baseUrl, "step-statistics");
   const instances = new PostgresqlProcessInstanceRepository(runtime);
   const reader = new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 600_000 });
   const candidates = async () => await new PostgresqlOperateRecoveryCandidateSource(runtime)
@@ -181,7 +181,7 @@ if (baseUrl === undefined) {
 
   test("migration 0032 keeps what is stored, and the family counts it afterwards", async () => {
     await finish("finished\u0000");
-    const earlier = snapshotDatabase(baseUrl, "step-statistics-upgrade");
+    const earlier = migratedDatabase(baseUrl, "step-statistics-upgrade");
     try {
       await earlier.create();
       await earlier.migrate(31);
