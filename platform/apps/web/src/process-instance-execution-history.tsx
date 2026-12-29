@@ -14,6 +14,7 @@ import styles from "./process-instance-execution-history.module.css";
 export type ProcessInstanceExecutionHistoryProps = Readonly<{
   batches: readonly CommittedTransitionBatch[];
   gaps: readonly ExecutionHistoryGap[];
+  inLocalMode: boolean;
 }>;
 
 const rangesNamed = 3;
@@ -30,6 +31,7 @@ export function missingRevisions(gaps: readonly ExecutionHistoryGap[]): string {
 export function ProcessInstanceExecutionHistory({
   batches,
   gaps,
+  inLocalMode,
 }: ProcessInstanceExecutionHistoryProps) {
   const entries = [
     ...batches.flatMap((batch) => batch.transitions.map((record) => ({ revision: record.revision, commandId: batch.commandId, record }))),
@@ -41,6 +43,12 @@ export function ProcessInstanceExecutionHistory({
         <p className={styles.eyebrow}>Committed semantic history</p>
         <h3 id="execution-history-heading">History</h3>
         <p className={styles.summary}>Every record is one committed engine step in revision order: what caused it and the element it acted on. Records of one command share its command ID.</p>
+        {inLocalMode ? (
+          <p className={styles.summary} data-ui="local-mode-history">
+            In local mode a complete history is not guaranteed. This server reads the steps only when somebody opens the instance, downloads its history or
+            asks for the metrics of its version. Steps that Temporal has deleted by then are missing.
+          </p>
+        ) : null}
       </div>
       <ol className={styles.records}>
         {entries.map((entry) => "gap" in entry ? (

@@ -184,7 +184,7 @@ function ProcessInstanceExecutionDetail({
       }, {
         id: "history",
         label: "History",
-        content: <ProcessInstanceExecutionHistory batches={state.publication.batches} gaps={state.publication.gaps} />,
+        content: <ProcessInstanceExecutionHistory batches={state.publication.batches} gaps={state.publication.gaps} inLocalMode={state.publication.inLocalMode} />,
       }, {
         id: "diagram",
         label: "Diagram",
