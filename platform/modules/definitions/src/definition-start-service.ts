@@ -23,6 +23,7 @@ import type {
 import {
   DefinitionStartFailingError,
   DefinitionStartIntegrityError,
+  DefinitionStartUndecidedError,
   DefinitionArtifactIntegrityError,
   DefinitionVersionStartStatus,
   HeldStartAddress,
@@ -301,8 +302,9 @@ export class DefinitionStartService {
       case "failing":
         throw new DefinitionStartFailingError(reference);
       case "pending":
-      case "notCommitted":
       case "unavailable":
+        throw new DefinitionStartUndecidedError(reference);
+      case "notCommitted":
         throw new DefinitionStartIntegrityError(reference);
       default:
         return assertNever(found.status);
@@ -335,7 +337,7 @@ export class DefinitionStartService {
     }
     if (record.state !== ConfirmedProcessInstanceState.Confirmed) {
       const options = dispatchFailure === undefined ? undefined : { cause: dispatchFailure };
-      throw failing ? new DefinitionStartFailingError(reference, options) : new DefinitionStartIntegrityError(reference, options);
+      throw failing ? new DefinitionStartFailingError(reference, options) : new DefinitionStartUndecidedError(reference, options);
     }
     return {
       status: DefinitionVersionStartStatus.Started,

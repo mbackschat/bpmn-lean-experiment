@@ -347,6 +347,14 @@ export class DefinitionStartIntegrityError extends Error {
   }
 }
 
+/** Raised for a start whose outcome nobody knows yet: its row is open, or the engine gave no answer about its address. */
+export class DefinitionStartUndecidedError extends Error {
+  constructor(definition: DefinitionReference, options?: ErrorOptions) {
+    super(`the outcome of a start of definition ${definition.processId}/${definition.version} is open`, options);
+    this.name = "DefinitionStartUndecidedError";
+  }
+}
+
 /** Raised for a start that stays open because the engine took it and fails again and again to carry its instance on. */
 export class DefinitionStartFailingError extends Error {
   constructor(definition: DefinitionReference, options?: ErrorOptions) {

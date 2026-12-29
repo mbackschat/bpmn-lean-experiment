@@ -27,6 +27,7 @@ import {
   DefinitionEngineVersionsUntoldError,
   DefinitionNotRestorableError,
   DefinitionStartFailingError,
+  DefinitionStartUndecidedError,
   DefinitionVersionStartStatus,
   HeldStartAddress,
 } from "./contracts.js";
@@ -179,6 +180,13 @@ export class DefinitionHttpRoutes {
           503,
           PublicApiErrorCode.StartFailing,
           "The engine has this start and failed at least five times in a row to carry it on. It keeps trying by itself.",
+        );
+      }
+      if (error instanceof DefinitionStartUndecidedError) {
+        return errorResponse(
+          500,
+          PublicApiErrorCode.InternalFailure,
+          "It is not known yet whether the instance was started. The same start sent again begins no second instance, and its answer tells the outcome once it is known.",
         );
       }
       if (error instanceof DefinitionEngineRegistrationError && error.code === definitionDecisionFilesDriftCode) {
