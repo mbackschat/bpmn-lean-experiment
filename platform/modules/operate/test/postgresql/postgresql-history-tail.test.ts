@@ -120,10 +120,12 @@ if (baseUrl === undefined) {
       told(context, "execution step before statistics", { inputs, ms: rounded(await turn(0)), plan: await explained(read[0]!) });
       for (const table of ["publications", "publication_batches", "publication_records", "history_gaps"]) await ask(`ANALYZE bpmn_platform.operate_execution_${table}`);
       [statements, rows] = [0, 0];
+      const [wal] = await ask("SELECT pg_current_wal_insert_lsn()::text AS lsn");
       const times: number[] = [];
       for (let done = 1; done <= 40; done += 1) times.push(await turn(done));
+      const [log] = await ask("SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(), $1::pg_lsn)::text AS bytes", [wal!.lsn]);
       times.sort((left, right) => left - right);
-      told(context, "execution step", { inputs, medianMs: rounded(times[20]!), slowestMs: rounded(times[39]!), statementsEach: statements / 40, rowsEach: rows / 40, plan: await explained(read[0]!) });
+      told(context, "execution step", { inputs, logBytesEach: Number(log!.bytes) / 40, medianMs: rounded(times[20]!), slowestMs: rounded(times[39]!), statementsEach: statements / 40, rowsEach: rows / 40, plan: await explained(read[0]!) });
       const [stored] = await ask("SELECT head_revision::text AS head FROM bpmn_platform.operate_execution_publications");
       assert.equal(stored!.head, String(headAfter(inputs + 41)));
     });
@@ -230,7 +232,12 @@ if (baseUrl === undefined) {
         });
       };
       const walAt = async () => String((await ask("SELECT pg_current_wal_insert_lsn()::text AS lsn"))[0]!.lsn);
+      const writtenSince = async (lsn: string) => Number((await ask("SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(), $1::pg_lsn)::text AS bytes", [lsn]))[0]!.bytes);
+      // The first change of a page after a checkpoint writes the whole page into the log.
+      await ask("CHECKPOINT");
+      const afterCheckpoint = await walAt();
       for (let turn = 0; turn < 100; turn += 1) await step();
+      const firstBytes = await writtenSince(afterCheckpoint) / 100;
       const wal = await walAt();
       const times: number[] = [];
       for (let turn = 0; turn < 1_000; turn += 1) {
@@ -238,9 +245,9 @@ if (baseUrl === undefined) {
         await step();
         times.push(performance.now() - beganStep);
       }
-      const [bytes] = await ask("SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(), $1::pg_lsn)::text AS bytes", [wal]);
+      const logBytes = await writtenSince(wal) / 1_000;
       times.sort((left, right) => left - right);
-      told(context, "one step ends and one begins", { when, medianMs: rounded(times[500]!), slowestTenthMs: rounded(times[900]!), logBytes: Number(bytes!.bytes) / 1_000 });
+      told(context, "one step ends and one begins", { when, medianMs: rounded(times[500]!), slowestTenthMs: rounded(times[900]!), logBytesAfterCheckpoint: firstBytes, logBytes });
     };
 
     await measureOpenRows("without an index, before statistics");
@@ -284,7 +291,7 @@ if (baseUrl === undefined) {
         const beganCount = performance.now();
         for (;;) {
           const rows = await ask(`
-            SELECT start_revision::text AS start_revision, occurrence_json FROM ${steps}
+            SELECT start_revision::text AS last_revision, occurrence_json FROM ${steps}
             WHERE hosting_process_instance_id = $1 AND (start_revision, start_index) > ($2, 0) ORDER BY start_revision, start_index LIMIT $3`, [Buffer.from(id), last, portion]);
           const beganHold = performance.now();
           for (const { occurrence_json: encoded } of rows) {
@@ -297,10 +304,12 @@ if (baseUrl === undefined) {
           longestHoldMs = Math.max(longestHoldMs, performance.now() - beganHold);
           seen += rows.length;
           if (rows.length < portion) break;
-          last = Number(rows.at(-1)!.start_revision);
+          last = Number(rows.at(-1)!.last_revision);
           await new Promise((resolve) => { setImmediate(resolve); });
         }
         assert.equal(seen, stepCount);
+        const ofDatabase = byDatabase.map((row) => [JSON.parse(String(row.element_json)) as string, [Number(row.open), Number(row.completed) + Number(row.cancelled)]] as const);
+        assert.deepEqual(new Map([...counts].toSorted()), new Map(ofDatabase.toSorted()), "both count the same of each element");
         told(context, "counted by the Worker in portions", { stepCount, portion, ms: rounded(performance.now() - beganCount), longestHoldMs: rounded(longestHoldMs) });
       }
     }
