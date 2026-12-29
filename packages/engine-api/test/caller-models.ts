@@ -44,5 +44,12 @@ export function overtaking(host: EngineHost, times: number, between: (reading: n
     if (readings <= times) await between(readings);
     return read;
   };
-  return { ...host, population: { ...population, newestVersions }, readings: () => readings };
+  // The hosted population is a class whose methods a spread would drop, and its private fields need the instance itself.
+  const overtaken = new Proxy(population, {
+    get(target, member) {
+      const value: unknown = Reflect.get(target, member, target);
+      return member === "newestVersions" ? newestVersions : typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { ...host, population: overtaken, readings: () => readings };
 }
