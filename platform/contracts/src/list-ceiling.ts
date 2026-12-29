@@ -1,6 +1,9 @@
 /** What an answer of a current list would hold too much of, and the most it may hold. */
 export type ListCeiling = Readonly<{ counted: "openInstances" | "entries"; limit: number }>;
 
+/** The most that a current list holds, whether of tasks or of incidents and in both storage modes. */
+export const currentListCeilings: Readonly<Record<ListCeiling["counted"], number>> = { openInstances: 100, entries: 1_000 };
+
 /** Who set the limit: a version whose number nobody can change, or an installation that configures it. */
 export type ListCeilingOwner = "version" | "installation";
 

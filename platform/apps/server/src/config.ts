@@ -8,7 +8,7 @@ import {
   type TemporalTls,
 } from "@bpmn-lean/platform-engine-gateway";
 
-import { TimerStartWish } from "@bpmn-lean/platform-contracts";
+import { currentListCeilings, TimerStartWish } from "@bpmn-lean/platform-contracts";
 
 import { PlatformConfigurationError } from "./configuration-error.js";
 import {
@@ -28,8 +28,6 @@ const defaultTemporalConnectTimeoutMs = 5_000;
 const defaultFakeActorId = "demo-user";
 const defaultFakeActorGroups = ["reviewers", "operators"] as const;
 const defaultOperationsGroupId = "operators";
-const defaultMaxWorkProcesses = 100;
-const defaultMaxWorkTasks = 1_000;
 
 export const PlatformStorageMode = Object.freeze({
   Local: "local",
@@ -156,12 +154,12 @@ export function readPlatformServerConfig(
     maxWorkProcesses: readPositiveSafeInteger(
       environment,
       "PLATFORM_MAX_WORK_PROCESSES",
-      defaultMaxWorkProcesses,
+      currentListCeilings.openInstances,
     ),
     maxWorkTasks: readPositiveSafeInteger(
       environment,
       "PLATFORM_MAX_WORK_TASKS",
-      defaultMaxWorkTasks,
+      currentListCeilings.entries,
     ),
     timerStartDefault: requireTimerStartDefault(environment.PLATFORM_TIMER_START_DEFAULT ?? TimerStartWish.Active, "PLATFORM_TIMER_START_DEFAULT"),
     // Read last, so a malformed ordinary setting is reported before a missing deployment.

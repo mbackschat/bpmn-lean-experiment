@@ -1,5 +1,6 @@
 import {
   comparePublicIncidents,
+  currentListCeilings,
   DiagnosedFailure,
   FailureDiagnosis,
   publicHeldSteps,
@@ -17,7 +18,7 @@ import type {
   IncidentSnapshot,
   OperateProcessRegistration,
 } from "./incident-contracts.js";
-import { incidentListLimits, IncidentSnapshotUnavailableError } from "./incident-contracts.js";
+import { IncidentSnapshotUnavailableError } from "./incident-contracts.js";
 import type { ProcessInstanceRepository } from "./contracts.js";
 import {
   requirePositiveSafeInteger,
@@ -48,7 +49,7 @@ export class IncidentAggregationService {
     this.#repository = options.repository;
     this.#gateway = options.gateway;
     this.#open = new OpenRegistrations<OperateProcessRegistration, IncidentObservationResult>({
-      limit: requirePositiveSafeInteger(options.maxRegistrations ?? incidentListLimits.openInstances, "maxRegistrations"),
+      limit: requirePositiveSafeInteger(options.maxRegistrations ?? currentListCeilings.openInstances, "maxRegistrations"),
       key: ({ instance }) => instance.processInstanceId,
       list: async (count, after) => await options.repository.listNonclosed(count, after),
       observe: async (registration) => await this.#observe(registration),
@@ -56,7 +57,7 @@ export class IncidentAggregationService {
       reportFailure: (registration, cause) => options.reportUnread(unreadableIncidents(registration, cause)),
     });
     this.#maxIncidents = requirePositiveSafeInteger(
-      options.maxIncidents ?? incidentListLimits.entries,
+      options.maxIncidents ?? currentListCeilings.entries,
       "maxIncidents",
     );
   }

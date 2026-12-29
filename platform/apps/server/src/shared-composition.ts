@@ -13,6 +13,7 @@ import {
   BpmnAutoLayoutPresentationAdapter,
   projectHumanTaskCatalog,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
+import { currentListCeilings } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   announcingRegistrations,
@@ -83,7 +84,6 @@ import {
   PostgresqlExecutionProjectionReader,
   flowNodeMetricsAnswer,
   readPostgresqlHistoryLosses,
-  incidentListLimits,
   PostgresqlFlowNodeMetricsReader,
   PostgresqlIncidentActionRepository,
   PostgresqlIncidentMutationAggregation,
@@ -326,9 +326,9 @@ function composeSharedPlatformServer(
   const incidentReader = new PostgresqlIncidentSnapshotReader({
     runtime: database,
     maxAgeMs: projectionMaxAgeMs,
-    maxProcesses: incidentListLimits.openInstances,
+    maxProcesses: currentListCeilings.openInstances,
     maxIncidentsPerProcess: maximumIncidentsPerProcess,
-    maxIncidents: incidentListLimits.entries,
+    maxIncidents: currentListCeilings.entries,
   });
   const incidentSnapshot = new PostgresqlIncidentSnapshotService(incidentReader);
   const incidentOutbox = new IncidentActionAuditOutboxService(
