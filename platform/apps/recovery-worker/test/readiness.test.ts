@@ -74,10 +74,10 @@ test("fails readiness for the wrong major, row cardinality, epoch, or lease resu
 });
 
 test("a store that PostgreSQL refuses is none to work with, and one that is slow, cut or away is one to wait for, though no start succeeds with it", async () => {
-  const row = { server_major: 18, epoch_rows: 1, schema_epoch: 44 };
+  const row = { server_major: 18, epoch_rows: 1, schema_epoch: 45 };
   const coded = (code: string) => Object.assign(new Error(code), { code });
   await confirmRecoveryWorkerStore(readinessFixture(row).options);
-  await assert.rejects(confirmRecoveryWorkerStore(readinessFixture({ ...row, schema_epoch: 43 }).options), /contract/u);
+  await assert.rejects(confirmRecoveryWorkerStore(readinessFixture({ ...row, schema_epoch: 44 }).options), /contract/u);
   const failing = (failure: Error) => {
     const { options } = readinessFixture(row);
     const fails = async () => { throw failure; };
