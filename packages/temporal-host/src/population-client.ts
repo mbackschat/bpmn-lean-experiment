@@ -79,6 +79,7 @@ import { receiverUnansweredCode, silenceLimit } from "./population-silent.js";
 import { keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
 import { runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
 import { sendingBefore } from "./send-limit.js";
+import { isServersNotFound } from "./status-detail.js";
 import type { PopulationHost, PopulationSighting } from "./process-port.js";
 import { populationSighting } from "./population-sighting.js";
 import {
@@ -136,8 +137,7 @@ const longestPollMs = 5_000;
 /** With the pauses `longestPollMs` caps, over 40 s: longer than an ending Run stays for its unread answers. */
 const nextRunAttempts = 15;
 
-/** gRPC's NOT_FOUND and RESOURCE_EXHAUSTED ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
-const grpcNotFound = 5;
+/** gRPC's RESOURCE_EXHAUSTED ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
 const grpcResourceExhausted = 8;
 
 /**
@@ -202,7 +202,7 @@ export async function readCommandRecord(client: Client, population: string, comm
     ({ value: started = undefined } = await runHistoryEvents(client, workflowId).next());
   } catch (error) {
     if (!isGrpcServiceError(error)) throw error;
-    if (error.code === grpcNotFound) return null;
+    if (isServersNotFound(error)) return null;
     // The service throws the bare failure, which the SDK's own calls wrap.
     throw new ServiceError(`the command record ${workflowId} could not be read`, { cause: error });
   }

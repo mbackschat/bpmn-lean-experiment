@@ -18,6 +18,7 @@ import type { ReachOutcome } from "./port.js";
 import { EndedUnreadableError } from "./process-port.js";
 import { activityRequest, runHistoryBackwards, runHistoryEvents, workflowInput, workflowResult, type ReadPlaces, type RunHistoryEvent } from "./run-history.js";
 import type { RunEnd } from "./run-verdict.js";
+import { isServersNotFound } from "./status-detail.js";
 import { Transmissions, runIsClosing } from "./transmissions.js";
 
 /** `temporal.api.enums.v1.WorkflowExecutionStatus`, whose names the SDK's client does not export. */
@@ -243,13 +244,30 @@ export async function missedBy(client: Client, workflowId: string, runId: string
   }
 }
 
+/** `temporal.api.enums.v1.UpdateWorkflowExecutionLifecycleStage`, an Update whose outcome is known. */
+const updateCompleted = 3;
+
+/** Whether the server itself says of the closed Run `runId` that it does not know the Update `updateId`, or that the Run was closing. */
+async function isUnknownUpdate(client: Client, workflowId: string, runId: string, updateId: string): Promise<boolean> {
+  try {
+    await new Transmissions().run(() => client.workflowService.pollWorkflowExecutionUpdate({
+      namespace: client.options.namespace, updateRef: { workflowExecution: { workflowId, runId }, updateId }, waitPolicy: { lifecycleStage: updateCompleted },
+    }));
+    return false;
+  } catch (error) {
+    if (isServersNotFound(error) || runIsClosing(error)) return true;
+    throw error;
+  }
+}
+
 /**
  * What the closed Run `runId` did with the Update `updateId`. The server finds an Update a closed Run accepted (Server 1.31.2,
  * `service/history/api/pollupdate/api.go`, `update/registry.go` 205-220 and 455-481), and one that a Run did not accept
  * before it continued as new, for as long as it keeps that Run in memory. It answers that one alone that the Run is
  * closing, since one the Run had accepted gets its outcome or a failure (`update/abort_reason.go` 70-84). Any other it does
  * not find, and answers alike for a Run it removed since that Run was read, so only a Run that still stands afterwards shows
- * that it took nothing.
+ * that it took nothing. The SDK makes one error of that answer and of a proxy's that found nothing, so `isUnknownUpdate` asks
+ * the service itself.
  */
 async function takenBy(client: Client, workflowId: string, runId: string, updateId: string): Promise<Taken> {
   const run = client.workflow.getHandle(workflowId, runId);
@@ -258,7 +276,7 @@ async function takenBy(client: Client, workflowId: string, runId: string, update
     return { kind: "answered", answer: await new Transmissions().run(() => run.getUpdateHandle(updateId).result()) };
   } catch (error) {
     if (error instanceof WorkflowUpdateFailedError) return { kind: "unanswered" };
-    if (!(error instanceof WorkflowNotFoundError) && !runIsClosing(error)) throw error;
+    if (error instanceof WorkflowNotFoundError ? !await isUnknownUpdate(client, workflowId, runId, updateId) : !runIsClosing(error)) throw error;
   }
   try {
     await run.describe();

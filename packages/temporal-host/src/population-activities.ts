@@ -1,8 +1,8 @@
 /**
  * The population Activities: each transports one ingress action to the chains or deployments it names, or one chain's
  * registration or emit to the ingress, and retries transport failures only. A chain or Workflow that no longer exists
- * is an answer (`gone`, `null`), never a retry, and a request the service refuses as invalid is a failure of a type of its
- * own, for good where its Workflow says so (`refusableRetry`).
+ * is an answer (`gone`, `null`), never a retry, once the server itself says so (`not-found.ts`), and a request the service
+ * refuses as invalid is a failure of a type of its own, for good where its Workflow says so (`refusableRetry`).
  */
 import { ApplicationFailure, CancelledFailure, Context } from "@temporalio/activity";
 import {
@@ -25,6 +25,7 @@ import { closedForGood, committedBy, type ClosedRun } from "./closed-chain.js";
 import { askDeployment } from "./deployment-read.js";
 import { engineQueueOf } from "./handler-queue.js";
 import { RunKind, rejectionType, workflowType, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
+import { isAbsent, lastRunOf, takesNothing } from "./not-found.js";
 import {
   commandRecordWorkflowId,
   deliveryUpdateId,
@@ -128,15 +129,25 @@ import {
 type Ingress = (args: PopulationIngressArgs) => Promise<void>;
 
 /**
- * `null` when the Workflow `read` addresses does not exist or refuses it as closed; any other failure is transport's,
- * which Temporal retries.
+ * What an Update of the chain or shard `workflowId` answers, or a Query that asks open ones only; `null` when it does not exist
+ * or takes nothing any more, as it says itself or the server does (`takesNothing`). Any other failure is transport's, which
+ * Temporal retries.
  */
-async function unlessGone<T>(read: () => Promise<T>): Promise<T | null> {
+async function unlessGone<T>(client: Client, workflowId: string, call: () => Promise<T>): Promise<T | null> {
+  try {
+    return await call();
+  } catch (error) {
+    if (isRejection(error) || await takesNothing(client, workflowId, error)) return null;
+    throw error;
+  }
+}
+
+/** What `read` tells of the chain `workflowId`, closed or not, `null` only when the server holds none (`isAbsent`). */
+async function unlessAbsent<T>(client: Client, workflowId: string, read: () => Promise<T>): Promise<T | null> {
   try {
     return await read();
   } catch (error) {
-    if (error instanceof WorkflowNotFoundError) return null;
-    if (isRejection(error)) return null;
+    if (await isAbsent(client, workflowId, error)) return null;
     throw error;
   }
 }
@@ -181,7 +192,7 @@ function openChains({ workflow }: Client): WorkflowClient {
 async function askOpenChain<Answer, Args extends unknown[]>(client: Client, workflowId: string, query: QueryDefinition<Answer, Args>,
   ...args: Args): Promise<Answer | null> {
   try {
-    return await unlessGone(() => openChains(client).getHandle(workflowId).query(query, ...args));
+    return await unlessGone(client, workflowId, () => openChains(client).getHandle(workflowId).query(query, ...args));
   } catch (error) {
     if (error instanceof QueryRejectedError && closedForGood[error.status]) return null;
     throw error;
@@ -207,8 +218,8 @@ const shardWorkflowId = ({ population, kind, shard }: ShardRequest): string =>
  * What `call` brings from the shard, or that it is lost: it ended or is missing, which is refused before anything else, or
  * the one there is not open (`population-shards.ts`), whose Queries answer `null`. Any failure of a Query is transport's.
  */
-async function atShard<T>({ kind, shard }: ShardName, call: () => Promise<T | null>): Promise<T | LostShard> {
-  return await unlessGone(call) ?? { lostShard: { kind, shard } };
+async function atShard<T>(client: Client, workflowId: string, { kind, shard }: ShardName, call: () => Promise<T | null>): Promise<T | LostShard> {
+  return await unlessGone(client, workflowId, call) ?? { lostShard: { kind, shard } };
 }
 
 /**
@@ -218,7 +229,7 @@ async function atShard<T>({ kind, shard }: ShardName, call: () => Promise<T | nu
 function askShard<Answer, Args extends unknown[]>(client: Client, population: string, name: ShardName,
   query: QueryDefinition<Answer | null, Args>, ...args: Args): Promise<Answer | LostShard> {
   const workflowId = shardWorkflowId({ population, ...name });
-  return atShard(name, () => answeredBy(workflowId, () => askOpenChain(client, workflowId, query, ...args)));
+  return answeredBy(workflowId, () => atShard(client, workflowId, name, () => askOpenChain(client, workflowId, query, ...args)));
 }
 
 const registryShard = (shard: number): ShardName => ({ kind: "registry", shard });
@@ -589,12 +600,6 @@ function heartbeats(): ReadPlaces {
   } };
 }
 
-/** The first Run of the chain `workflowId` once it closed for good, else `null`; throws when Temporal holds none. */
-async function closedLife(client: Client, workflowId: string): Promise<string | null> {
-  const found = await client.workflow.getHandle(workflowId).describe();
-  return closedForGood[found.status.code] ? firstRunOf(found) : null;
-}
-
 function firstRunOf({ workflowId, raw }: WorkflowExecutionDescription): string {
   const firstRunId = raw.workflowExecutionInfo?.firstRunId;
   if (!firstRunId) throw new TypeError(`Temporal does not name the first Run of ${workflowId}`);
@@ -607,9 +612,8 @@ function firstRunOf({ workflowId, raw }: WorkflowExecutionDescription): string {
  * now was open for every settlement made before it was asked. A chain Temporal removed meanwhile still owes what it told.
  */
 async function settledSinceClosed(client: Client, { workflowId, revision }: IntentsRequest): Promise<boolean> {
-  const firstRunId = await unlessGone(() => closedLife(client, workflowId));
-  if (firstRunId === null) return false;
-  return await unlessGone(() => client.workflow.getHandle(settledRecordWorkflowId(workflowId, firstRunId, revision)).describe()) !== null;
+  const last = await lastRunOf(client, workflowId);
+  return last?.closed === true && await lastRunOf(client, settledRecordWorkflowId(workflowId, last.firstRunId, revision)) !== null;
 }
 
 /** What the closed chain `workflowId` tells of its population start, `null` when none made it. */
@@ -628,8 +632,8 @@ async function startedBefore(client: Client, workflowId: string, reach: string):
   try {
     return handed(await handle.executeUpdate(populationStartedUpdate, { args: [reach], updateId: startUpdateId }), reach);
   } catch (error) {
-    if (!(error instanceof WorkflowNotFoundError) && !await closedUnfinished(handle, error)) throw error;
-    return ofClosed(await unlessGone(() => closedStart(client, workflowId)) ?? { kind: "deploymentLost" });
+    if (!await takesNothing(client, workflowId, error) && !await closedUnfinished(handle, error)) throw error;
+    return ofClosed(await unlessAbsent(client, workflowId, () => closedStart(client, workflowId)) ?? { kind: "deploymentLost" });
   }
 }
 
@@ -709,7 +713,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       const { client } = Context.current();
       const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery, performing: request.performing };
       const handle = client.workflow.getHandle(request.workflowId);
-      const told = await unlessGone(async () => {
+      const told = await unlessGone(client, request.workflowId, async () => {
         try {
           return await handle.executeUpdate(populationDeliverUpdate, { args: [delivery], updateId: deliveryUpdateId(request.deliveryId) });
         } catch (error) {
@@ -725,7 +729,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       // `service/history/api/updateworkflow/api.go` 118-125; Verify 52050907871); a chain that continued as new since
       // holds the outcome in the ledger it carried, and one that closed before it answered in its last
       // Run's. A read that fails leaves that open, so it is repeated and never read as `gone`.
-      const recorded = await unlessGone(() => committedBy(client, request.workflowId,
+      const recorded = await unlessAbsent(client, request.workflowId, () => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null,
         (run) => deliveryRecorded(run, request.deliveryId), queryReplaced(request.workflowId)));
       return ofClosed(recorded ?? { kind: "gone" });
@@ -763,7 +767,7 @@ export function createPopulationActivities(clock: () => number = () => performan
     readPopulationIntents: async (request) => {
       const { client } = Context.current();
       const handle = client.workflow.getHandle(request.workflowId);
-      return unlessGone(async () => {
+      return unlessAbsent(client, request.workflowId, async () => {
         const held = await committedBy(client, request.workflowId,
           async () => await readPages((from) => handle.query(pendingIntentsQuery, request.revision, from)) as HeldIntents | null,
           (run) => intentsRecorded(run, request.revision), queryReplaced(request.workflowId));
@@ -779,14 +783,14 @@ export function createPopulationActivities(clock: () => number = () => performan
       } catch (error) {
         if (!(error instanceof WorkflowNotFoundError)) throw error;
         // One Temporal holds no more owes nothing, since nobody can read its Signals again.
-        const closed = await unlessGone(async () => ({ firstRunId: await closedLife(client, workflowId) }));
-        if (closed === null) return;
-        // It got another Run meanwhile, by a Reset, which the repeat of this attempt tells.
-        if (closed.firstRunId === null) throw error;
+        const last = await lastRunOf(client, workflowId);
+        if (last === null) return;
+        // It runs after all, or got another Run meanwhile, by a Reset, which the repeat of this attempt tells.
+        if (!last.closed) throw error;
         try {
           await client.workflow.start<(args: SettledRecordArgs) => Promise<void>>(settledRecordWorkflowType, {
-            workflowId: settledRecordWorkflowId(workflowId, closed.firstRunId, revision), taskQueue: engineQueue(),
-            workflowIdReusePolicy: "REJECT_DUPLICATE", args: [{ workflowId, revision, firstRunId: closed.firstRunId }],
+            workflowId: settledRecordWorkflowId(workflowId, last.firstRunId, revision), taskQueue: engineQueue(),
+            workflowIdReusePolicy: "REJECT_DUPLICATE", args: [{ workflowId, revision, firstRunId: last.firstRunId }],
           });
         } catch (standing) {
           if (!(standing instanceof WorkflowExecutionAlreadyStartedError)) throw standing;
@@ -809,7 +813,8 @@ export function createPopulationActivities(clock: () => number = () => performan
       return handle.executeUpdate(populationRegisterUpdate, { args: [registration], updateId: id });
     },
     refuseRegistration: async (request) => {
-      await unlessGone(() => Context.current().client.workflow.getHandle(request.workflowId)
+      const { client } = Context.current();
+      await unlessGone(client, request.workflowId, () => client.workflow.getHandle(request.workflowId)
         .executeUpdate(registrationRefusedUpdate, { args: [request.refusal], updateId: refusedUpdateId(request.refusal.revision) }));
     },
     // While the ingress continues as new its validator rejects an emit, which fails this attempt as transport does, so
@@ -824,7 +829,8 @@ export function createPopulationActivities(clock: () => number = () => performan
       }
     },
     wakePopulationEmit: async (request) => {
-      await unlessGone(() => Context.current().client.workflow.getHandle(request.workflowId)
+      const { client } = Context.current();
+      await unlessGone(client, request.workflowId, () => client.workflow.getHandle(request.workflowId)
         .executeUpdate(emitWakeUpdate, { args: [request.wake] }));
     },
     startDeployment: async (request) => {
@@ -854,11 +860,14 @@ export function createPopulationActivities(clock: () => number = () => performan
       // A start tells the present Run of one that runs already, which may have continued as new.
       return firstRunOf(await client.workflow.getHandle(workflowId).describe());
     },
-    openShard: async (request) => await unlessGone(async () => {
-      await Context.current().client.workflow.getHandle(shardWorkflowId(request))
-        .executeUpdate(openShardUpdate, { args: [request.firstRunId], updateId: `open:${request.firstRunId}` });
-      return true;
-    }) ?? false,
+    openShard: async (request) => {
+      const { client } = Context.current();
+      const workflowId = shardWorkflowId(request);
+      return await unlessGone(client, workflowId, async () => {
+        await client.workflow.getHandle(workflowId).executeUpdate(openShardUpdate, { args: [request.firstRunId], updateId: `open:${request.firstRunId}` });
+        return true;
+      }) ?? false;
+    },
     findShard: async (request) => {
       const workflowId = shardWorkflowId(request);
       if (await askOpenChain(Context.current().client, workflowId, shardOpenedQuery) === true) return;
@@ -866,8 +875,9 @@ export function createPopulationActivities(clock: () => number = () => performan
         "one that ended comes back by a Reset to its last Workflow Task that leaves no Update out, but only while Temporal retains it: afterwards the population stands for good");
     },
     registerAtShard: async (request) => {
+      const { client } = Context.current();
       const workflowId = registryShardWorkflowId(request.population, request.shard);
-      return answeredBy(workflowId, () => atShard(registryShard(request.shard), () => Context.current().client.workflow
+      return answeredBy(workflowId, () => atShard(client, workflowId, registryShard(request.shard), () => client.workflow
         .getHandle(workflowId).executeUpdate(registryRegisterUpdate, {
           args: [{ registration: request.registration, admitsNew: request.admitsNew, keyRoom: request.keyRoom }],
           updateId: registrationUpdateId(request.registration),
@@ -886,9 +896,10 @@ export function createPopulationActivities(clock: () => number = () => performan
       return isLost(found) ? found : found.refused;
     },
     writeShardRecords: async (request) => {
+      const { client } = Context.current();
       const workflowId = keyShardWorkflowId(request.population, request.shard);
       // Boxed, so that `null`, by which the shard took the records, is not read as gone.
-      const written = await answeredBy(workflowId, () => atShard(keyShard(request.shard), async () => ({ refused: await Context.current().client.workflow
+      const written = await answeredBy(workflowId, () => atShard(client, workflowId, keyShard(request.shard), async () => ({ refused: await client.workflow
         .getHandle(workflowId).executeUpdate(keyShardWriteUpdate, { args: [request.writes] }) })));
       return isLost(written) ? written : written.refused;
     },

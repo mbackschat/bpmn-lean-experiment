@@ -12,6 +12,7 @@ import { WorkflowNotFoundError, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import type { PopulationActivities } from "../src/population-contract.ts";
+import { describes } from "./fixtures/described-chain.ts";
 import { hosted } from "./fixtures/hosted-population.ts";
 import { requests } from "./fixtures/population-requests.ts";
 import { overQueryService } from "./fixtures/query-service.ts";
@@ -127,7 +128,7 @@ async function asked(name: Name, taskQueue: string, closed = false) {
       throw refused;
     },
   }, async () => { throw refused; });
-  const client = { withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(), workflow } as unknown as Client;
+  const client = { ...describes(() => 5), withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(), workflow } as unknown as Client;
   await new MockActivityEnvironment({ taskQueue }, { client }).run(createPopulationActivities()[name] as (request: unknown) => Promise<unknown>, requests[name])
     .catch(() => undefined);
   return { updates, started };
