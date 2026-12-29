@@ -779,7 +779,7 @@ test("a link opens its task by its own identity, whatever the list holds", () =>
   assert.match(render(null), /Loading this task/u);
   assert.match(render(null, "no-task"), /This task is unavailable/u);
   const free = render({ workTask: { ...task, claim: null }, form: null });
-  assert.match(free, /Nobody has claimed [^<]*\. Claim it to open its form\./u);
+  assert.match(free, /Nobody has claimed [^<]*\. Claim it to open it\./u);
   assert.match(free, />Claim</u);
   assert.match(render({ workTask: { ...task, claim: { actorId: "demo-user", generation: 1 } }, form: null }), /Loading task detail/u);
   assert.match(render({ workTask: { ...task, hostingInstance: { ...task.hostingInstance, processInstanceId: "another" } }, form: null }), /This task is unavailable/u);

@@ -230,7 +230,7 @@ A User Task with a Data Output has no form here either, and the engine refuses i
 
 While the engine does not answer, or the form catalog of the version cannot be read, the detail is no answer at all (503) instead of a wrong one. The list goes on without the catalog's priority, and the task can still be claimed and released.
 
-A deployment answers with a notice for each User Task that nobody can claim: `platform.taskWithoutGroup` where it names no candidate group, `platform.taskNotClaimable` where another fact keeps it out of Tasks, such as an assignee, candidate users, a form key or several groups, and `platform.taskPerhapsNotClaimable` where only an expression decides that. That is no refusal: another program may complete the task.
+A deployment, and later `GET …/versions/{version}/notices`, answers with a notice for each User Task that nobody can claim: `platform.taskWithoutGroup` where it names no candidate group, `platform.taskNotClaimable` where another fact keeps it out of Tasks, such as an assignee, candidate users, a form key or several groups, and `platform.taskPerhapsNotClaimable` where only an expression decides that. That is no refusal: another program may complete the task.
 
 ### Structured Human Work extension
 
