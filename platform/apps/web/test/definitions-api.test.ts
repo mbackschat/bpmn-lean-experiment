@@ -86,6 +86,19 @@ test("encodes deployment metadata and snapshots exact bytes before fetch can yie
   assert.equal(new Headers(capturedInit?.headers).get("content-type"), "application/bpmn+xml");
 });
 
+test("names the version to restore in the query alone, and reads the lost versions", async () => {
+  const bytes = encoder.encode("<definitions/>");
+  const lost = { versions: [{ processId: "P", version: 2, deployment: 4, sourceSha256: "a".repeat(64), semanticProfile: "p", sourceOverlayId: null, decisionFiles: [], current: false }], unreadableDeployments: [7] };
+  const asked: string[] = [];
+  const client = new DefinitionApiClient("https://platform.test", async (input, init) => {
+    asked.push(String(input));
+    return init?.method === "POST" ? jsonResponse(201, deployedResult(bytes)) : jsonResponse(200, lost);
+  });
+  await client.deploy({ bytes, sourceId: "s", semanticProfile: "p", asVersion: 2 });
+  assert.deepEqual(await client.listLostVersions(), lost);
+  assert.deepEqual(asked, ["https://platform.test/api/v1/definitions?sourceId=s&semanticProfile=p&asVersion=2", "https://platform.test/api/v1/definitions/lost-versions"]);
+});
+
 test("captures an explicit overlay triple in native multipart without rewriting its bytes", async () => {
   const bytes = encoder.encode("<definitions id=\"overlay\"/>");
   const overlayBytes = encoder.encode('{ "id": "not-the-selected-id", "spacing": [ 1, 2 ] }\n');

@@ -8,10 +8,12 @@ const refusalStatus: Partial<Record<PublicApiErrorCatalogCode, number>> = {
   notFound: 404,
   methodNotAllowed: 405,
   conflict: 409,
+  versionNotRestorable: 409,
   payloadTooLarge: 413,
   unsupportedMediaType: 415,
   formValueIncompatible: 422,
   formValidationFailed: 422,
+  engineVersionsUnavailable: 503,
   incidentSnapshotUnavailable: 503,
   workSnapshotUnavailable: 503,
   listCeilingExceeded: 503,
@@ -22,7 +24,7 @@ const refusalStatus: Partial<Record<PublicApiErrorCatalogCode, number>> = {
  *
  * It does not say that nothing is stored under the action ID: 403, 404 and 409 can name an ID that another request bound,
  * and a completion refused with 409 may be reserved, but lost its claim before it was sent. The 503 answers say that
- * the server got no snapshot, which it needs before it reserves.
+ * the server got no snapshot, or not which versions the engine has, and it needs either before it reserves or stores.
  *
  * Only a first submission can be refused. The answer to a repeat says nothing about the earlier submission, which may
  * still be on its way, or stored and no longer matched by the state the server judged now.

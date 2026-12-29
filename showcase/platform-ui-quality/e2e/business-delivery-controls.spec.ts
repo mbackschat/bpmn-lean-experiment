@@ -91,6 +91,34 @@ test("DMN and source overlay fields follow the modal keyboard loop and fit their
   await expect(add).toBeFocused();
 });
 
+test("a lost version is named above the button, fits the form and is restored under its number @responsive", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  await page.route("**/api/v1/definitions/lost-versions", (route) => route.fulfill({ json: {
+    versions: [9, 8].map((version) => ({
+      processId: definition.processId, version, deployment: version + 20, sourceSha256: "c".repeat(64), semanticProfile: definition.semanticProfile,
+      sourceOverlayId: overlayId, decisionFiles: ["d".repeat(64), "e".repeat(64)], current: version === 9,
+    })),
+    unreadableDeployments: [4],
+  } }));
+  const sent: string[] = [];
+  await page.route("**/api/v1/definitions?*", async (route) => {
+    sent.push(new URL(route.request().url()).searchParams.get("asVersion") ?? "none");
+    await route.fulfill({ status: 201, json: { status: "deployed", definition, notices: [] } });
+  });
+  await openDefinitions(page);
+  await page.getByRole("button", { name: "Add BPMN definition", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add BPMN definition", exact: true });
+  const choice = dialog.getByLabel("Store the file as", { exact: true });
+  await expect(choice).toHaveValue("");
+  await expectContainedControls(page, dialog);
+  await fillDeployment(dialog);
+  await dialog.getByLabel("Source overlay SHA-256", { exact: true }).fill(overlaySha256);
+  await choice.selectOption({ label: `Restore as version 8 of ${definition.processId}` });
+  await dialog.getByRole("button", { name: "Deploy definition", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(sent).toEqual(["8"]);
+});
+
 test("source overlay validation and failed deployment retain the complete draft and block pending edits", async ({ page }) => {
   await installPublicApiFixtures(page);
   const pending = Promise.withResolvers<void>();
