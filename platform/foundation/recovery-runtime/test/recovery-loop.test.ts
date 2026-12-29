@@ -641,6 +641,21 @@ test("reports every polling result before sleeping or starting another batch", a
   }]);
 });
 
+test("a loop that is stopped ends with the attempts under way and takes no further item of its batch", async () => {
+  const controller = new AbortController();
+  const observed: RecoveryLoopRun[] = [];
+  const loop = new RecoveryLoop(new FakeLeaseStore([lease(1), lease(2), lease(3), lease(4)]), loopOptions({
+    concurrency: 2,
+    handle: async ({ itemKey }) => {
+      if (itemKey[0] === 1) controller.abort();
+      await wait(1);
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  }));
+  await loop.runUntilAborted(controller.signal, (run) => { observed.push(run); });
+  assert.deepEqual(observed.map(({ claimed, completed }) => [claimed === completed, claimed <= 2]), [[true, true]]);
+});
+
 test("propagates an observer failure without starting another batch", async () => {
   let discoveryCalls = 0;
   const controller = new AbortController();
