@@ -16,7 +16,7 @@ The explicit PostgreSQL 18 witness is separate:
 
 The worker requires `PLATFORM_PROJECTION_REFRESH_AFTER_MS` as the age at which it proactively replaces completed projection generations. Set it below the API's `PLATFORM_PROJECTION_MAX_AGE_MS` so rebuilding starts before readers reach their fail-closed freshness boundary.
 
-The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete the [generations nobody needs any more](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#generations-that-are-kept). After an upgrade from before migration 0031 they may be busy for a while; each of their runs then says `completed: 1`. A deletion that fails is tried again for ever, and no page or readiness check shows it. If `recoveryFailure` names one of these two families again and again, replaced generations pile up in the database; the lists stay right.
+The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete the [generations nobody needs any more](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#generations-that-are-kept). After an upgrade from before migration 0031 they may be busy for a while; [the summary line](#what-the-worker-writes) then counts what they completed. A deletion that fails is tried again for ever, and no page or readiness check shows it. If `recoveryFailure` names one of these two families again and again, replaced generations pile up in the database; the lists stay right.
 
 The family `operate.step-statistics` counts the finished instances from before migration 0032 into the [stored sums of the step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics) and has nothing to do afterwards. Until it is through, the step metrics of a version with more than 100 uncounted instances are unavailable. A `recoveryFailure` with the `reason` `storedCorruption` in this family names an instance whose stored history is damaged; the metrics of its version stay unavailable.
 
@@ -26,7 +26,26 @@ The family `operate.instance-search` searches the engine every ten minutes for [
 
 The family `definitions.timer-start` brings the engine what is wanted of [the timers that start instances by themselves](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) and reads each of them again after five minutes at the latest. One item is one process with all its timers. An item that the engine cannot answer for is tried again for ever, after pauses that grow to five minutes. A version that the engine lost is reported once and not at each of these tries. The operations group sees its timer as `pending` where an order is open, or where the engine turned out to lack the version; otherwise the timer keeps its state, and `readAt` and the page tell how old that is.
 
-Standard output has one JSON line for each batch, with counts only, and [two lines about the engine](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-lines-of-the-log): `engineRecorded` when this worker is the first to meet the engine the store then belongs to, which is to be checked before the first deployment, and `engineOther` when it finds another one than that. A server writes the same lines to its standard error. Standard error says why something failed, with only what the [failure log](../../foundation/failure-log/README.md) may tell of an error:
+### What the Worker writes
+
+Standard output has at most one JSON line in five minutes about the work, however many instances are open, and [two lines about the engine](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-lines-of-the-log): `engineRecorded` when this worker is the first to meet the engine the store then belongs to, which is to be checked before the first deployment, and `engineOther` when it finds another one than that. A server writes the same lines to its standard error.
+
+The line about the work has the `event` `recoverySummary`, in `seconds` the time since the last such line or since the start, and in `families` what each family did in that time. A family that had nothing to do is not named, a count that is zero is left out, and a time in which nobody had work has no line. What was done since the last line is not told when the Worker ends.
+
+```json
+{"event":"recoverySummary","seconds":300,"families":{"operate.committed-execution":{"claimed":8200,"completed":8199,"retried":1},"work.snapshot":{"claimed":12,"completed":12}}}
+```
+
+| Count | Items that |
+|---|---|
+| `claimed` | the family took up; the same open instance is taken up again and again, several times a second |
+| `completed` | were done |
+| `retried` | are taken again later, after a failure or because the engine could not tell yet |
+| `permanentlyFailed` | are [given up for good](#items-given-up-for-good) |
+| `leaseLost` | another Worker took over meanwhile |
+| `errors` | have an outcome that could not be written |
+
+No failure waits for this line. Standard error says at once why something failed, with only what the [failure log](../../foundation/failure-log/README.md) may tell of an error:
 
 | `event` | When | Fields |
 |---|---|---|
@@ -34,7 +53,7 @@ Standard output has one JSON line for each batch, with counts only, and [two lin
 | `recoveryFailure` with a `reason` | an item is [given up for good](#items-given-up-for-good) | `family`, `reason`, `processInstanceId` or `itemKeySha256`, and `error`, whose `cause` is the error behind it where there is one |
 | `recoveryWorkerFailure` | the worker ends, with exit status 1; a wrong setting of [the connection to Temporal](../../../docs/ARCHITECTURE.md#the-connection-to-temporal) is told as a plain sentence instead | `message`, `family` where one family ended it, `error` with its `cause` |
 
-The same `recoveryFailure` of a family has one line in five minutes, but one with a `reason` is never held back. A step that waits because the engine answered that it cannot tell has no line.
+The same `recoveryFailure` of a family has one line in five minutes, but one with a `reason` is never held back. A step that waits because the engine answered that it cannot tell has no line of its own and only counts as `retried` in the summary.
 
 ### Items given up for good
 
