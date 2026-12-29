@@ -255,29 +255,32 @@ type ChangeRow = PostgresqlRow & Readonly<{
 
 /**
  * The reading with the claims and the ended instances of `rows`, or `null` where only a new reading can tell: they are of
- * another generation, or a claim is damaged, which a reading tells of its instance.
+ * another generation, or a claim was damaged since, which a reading tells of its instance.
  */
 function withChanges({ read, generation }: DecodedRead, rows: readonly ChangeRow[]): ProjectionRead<SystemWorkSnapshot> | null {
   if (String(rows[0]?.served_generation) !== generation) return null;
+  const { value } = read;
   const ended = new Set<string>();
   const claims = new Map<string, SystemWorkTask["claim"]>();
-  try {
-    for (const row of rows) {
-      if (row.process_instance_id === null) continue;
-      const hosting = decodePostgresqlWorkText(row.process_instance_id, "changed process_instance_id");
-      if (row.claim_generation === null) ended.add(hosting);
-      else {
-        claims.set(claimKey(hosting, {
-          processInstanceId: decodePostgresqlWorkText(row.task_process_instance_id, "claimed task process_instance_id"),
-          elementId: decodePostgresqlWorkText(row.element_id, "claimed task element_id"),
-          activation: positive(row.activation, "claimed task activation"),
-        }), decodePostgresqlClaim(row));
-      }
+  for (const row of rows) {
+    if (row.process_instance_id === null) continue;
+    // A damaged identity is that of no instance read, and must not take the list from anybody.
+    const hosting = Buffer.from(row.process_instance_id as Uint8Array).toString("utf8");
+    if (row.claim_generation === null) {
+      ended.add(hosting);
+      continue;
     }
-  } catch {
-    return null;
+    try {
+      claims.set(claimKey(hosting, {
+        processInstanceId: decodePostgresqlWorkText(row.task_process_instance_id, "claimed task process_instance_id"),
+        elementId: decodePostgresqlWorkText(row.element_id, "claimed task element_id"),
+        activation: positive(row.activation, "claimed task activation"),
+      }), decodePostgresqlClaim(row));
+    } catch {
+      // A reading that knows of the damage has no task of the instance. Reading again for each look would help nobody.
+      if (value.tasks.some(({ registration }) => registration.instance.processInstanceId === hosting)) return null;
+    }
   }
-  const { value } = read;
   const isOpen = (instance: PublicUnreadInstance["hostingInstance"]) => !ended.has(instance.processInstanceId);
   return {
     ...read,

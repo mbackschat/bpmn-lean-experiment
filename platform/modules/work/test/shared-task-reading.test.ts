@@ -45,11 +45,14 @@ function store(...groups: readonly string[]) {
   };
   const changes = () => {
     const none = { process_instance_id: null, task_process_instance_id: null, element_id: null, activation: null, claim_generation: null, actor_id: null };
+    // An ended instance and a claim whose stored identity is damaged keep nobody from the list.
+    const damaged = { ...none, process_instance_id: Buffer.of(0xff) };
     const rows = [
+      none, damaged, { ...damaged, claim_generation: "1" },
       ...ids.filter((id) => state.ended.has(id)).map((id) => ({ ...none, process_instance_id: Buffer.from(id) })),
       ...[...state.claims.keys()].map((id) => ({ process_instance_id: Buffer.from(id), ...taskColumns(id), ...claimOf(id) })),
     ];
-    return (rows.length === 0 ? [none] : rows).map((row) => ({ served_generation: state.generation, ...row }));
+    return rows.map((row) => ({ served_generation: state.generation, ...row }));
   };
   const reader = new PostgresqlWorkSnapshotReader({
     runtime: { query: async ({ text }: { text: string }) => {
@@ -124,8 +127,10 @@ test("reads again where another generation is served or a claim is damaged", asy
   assert.equal(state.readings, 2);
   state.claims.set("task-1", { generation: 1, actor: "ada" });
   state.damagedClaims.add("task-1");
-  assert.deepEqual(await ada(), [["task-2", null, 0]], "the damage takes its own instance only");
-  assert.equal(state.readings, 3);
+  const others = [["task-2", null, 0]];
+  assert.deepEqual(await ada(), others, "the damage takes its own instance only");
+  assert.deepEqual(await ada(), others);
+  assert.equal(state.readings, 3, "and is shared as well");
 });
 
 test("a failed reading reaches only those who waited for it", async () => {
