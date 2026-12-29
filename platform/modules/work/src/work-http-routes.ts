@@ -74,7 +74,7 @@ type WorkTaskOperations = Readonly<{
 }>;
 
 type WorkAuditOperations = Readonly<{
-  search(request: ReturnType<typeof matchWorkAuditPath> & object): Promise<WorkAuditPage>;
+  search(request: ReturnType<typeof matchWorkAuditPath> & object, signal?: AbortSignal): Promise<WorkAuditPage>;
 }>;
 
 type WorkHttpRoutesOptions = Readonly<{
@@ -188,7 +188,7 @@ export class WorkHttpRoutes {
       case RouteKind.Audit:
         if (request.method !== "GET") return methodNotAllowed("GET");
         await requireEmptyBody(request);
-        return jsonResponse(200, await this.options.audit.search(route.request));
+        return jsonResponse(200, await this.options.audit.search(route.request, request.signal));
     }
   }
 

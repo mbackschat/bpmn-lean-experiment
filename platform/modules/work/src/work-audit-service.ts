@@ -19,7 +19,7 @@ type WorkAuditServiceOptions = Readonly<{
   actors: ActorResolver;
   authorization: Pick<TaskAuthorizationPolicy, "decideAuditActorSelection">;
   outbox: Readonly<{ reconcileAll(): Promise<void> }>;
-  audit: Readonly<{ search(request: AuthorizedAuditRequest): Promise<WorkAuditPage> }>;
+  audit: Readonly<{ search(request: AuthorizedAuditRequest, signal?: AbortSignal): Promise<WorkAuditPage> }>;
 }>;
 
 export class WorkAuditForbiddenError extends Error {
@@ -35,6 +35,7 @@ export class WorkAuditService {
 
   async search(
     request: WorkAuditRequest & Readonly<{ limit: number }>,
+    signal?: AbortSignal,
   ): Promise<WorkAuditPage> {
     await this.options.outbox.reconcileAll();
     const actor = this.options.actors.resolveActor();
@@ -47,7 +48,7 @@ export class WorkAuditService {
         return this.options.audit.search({
           ...request,
           actorId: actor.id,
-        });
+        }, signal);
     }
   }
 }

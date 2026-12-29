@@ -30,7 +30,7 @@ type ConfirmedInstanceLookup = Readonly<{
 }>;
 
 type OperatorAuditExporter = Readonly<{
-  create(instance: PublicProcessInstanceIdentity): Promise<Uint8Array>;
+  create(instance: PublicProcessInstanceIdentity, signal?: AbortSignal): Promise<Uint8Array>;
 }>;
 
 export type OperatorAuditExportHttpRoutesOptions = Readonly<{
@@ -94,7 +94,7 @@ export class OperatorAuditExportHttpRoutes {
     }
 
     try {
-      const bytes = await this.options.exports.create(instance);
+      const bytes = await this.options.exports.create(instance, request.signal);
       decodeCanonicalOperatorAuditExport(bytes, instance);
       return new Response(bytes, {
         status: 200,

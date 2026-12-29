@@ -29,6 +29,7 @@ import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 import { readyStart } from "../support/direct-start-host.ts";
 import { judgedIn } from "../support/judged-row.ts";
+import { workflowIdQuery } from "../support/open-start-guide.ts";
 
 test("PostgreSQL recovery candidate discovery has a bounded typed source", async () => {
   const queries: string[] = [];
@@ -257,6 +258,17 @@ if (baseUrl === undefined) {
       await decoded(new PostgresqlDefinitionsRecoveryCandidateSource(runtime), DefinitionsRecoveryFamily.Schedule),
       open,
     );
+  });
+
+  test("the query in the server's README tells the state and the Workflow of a start", async () => {
+    await resetDatabase(runtime);
+    const stored = await seedDefinition(runtime, artifacts);
+    const processInstanceId = "0f8c1c52-7a0e-8b1d-9c3e-2f5a6b7c8d9e";
+    const workflowId = `bpmn-process-sha256:${"a".repeat(64)}`;
+    await new PostgresqlConfirmedProcessInstanceRepository(runtime)
+      .reserveDirect({ ...directReservation(processInstanceId, stored), locator: `bpmn-process:${encodeURIComponent(workflowId)}` });
+    const { rows } = await runtime.query({ text: workflowIdQuery(processInstanceId), values: [] });
+    assert.deepEqual(rows.map((row) => ({ ...row })), [{ state: "reserved", workflow_id: workflowId }]);
   });
 
   test("discovers a process once while any of its versions has no recorded engine answer", async () => {

@@ -1,11 +1,16 @@
 /** A start bears its caller's identity: however often and whenever it is sent, there is one instance, and the stored row answers. */
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { promisify } from "node:util";
 
 import { decodeWorkTaskSnapshot, definitionVersionStartPath, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
+import { instanceIdCommand, localWorkflowIdQuery } from "../../../modules/definitions/test/support/open-start-guide.ts";
 import { repositoryFile, withSilenceableServer } from "./support/silenceable-server.ts";
 import type { Answer, SilenceableServer } from "./support/silenceable-server.ts";
 
@@ -102,6 +107,23 @@ test("the stored start answers a repeat without the engine, whatever became of t
     assert.deepEqual([repeated.status, instanceOf(repeated)], [200, instance]);
     assert.equal((await start("kept", "b")).status, 409);
     assert.equal(server.engine.unanswered(), asked);
+  });
+});
+
+test("the README leads from a start ID to the row of its start and its Workflow in the engine", { timeout: 30_000 }, async () => {
+  await withDefinition(async ({ server, definition, start }) => {
+    const startId = "1/2 – \"ü\"";
+    const instance = instanceOf(await start(startId));
+    const { stdout } = await promisify(execFile)("/bin/sh", ["-c", instanceIdCommand(definition.processId, definition.version, startId)]);
+    assert.equal(stdout, `${instance}\n`);
+    await server.close();
+
+    const database = new DatabaseSync(join(server.dataDirectory, "definitions.sqlite"), { readOnly: true });
+    const row = database.prepare(localWorkflowIdQuery(instance)).get();
+    database.close();
+
+    assert.equal(row?.["state"], "confirmed");
+    assert.equal(await server.engine.hasWorkflow(String(row["workflow_id"])), true);
   });
 });
 
