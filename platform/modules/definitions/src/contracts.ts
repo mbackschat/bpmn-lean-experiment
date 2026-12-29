@@ -7,6 +7,7 @@ import type {
   DefinitionSourceOverlaySelection,
 } from "@bpmn-lean/platform-engine-gateway";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { definitionDeploymentsFullCode } from "@bpmn-lean/platform-engine-gateway";
 import type {
   HumanTaskCatalogV1,
   PublicSourceOverlayIdentity,
@@ -346,6 +347,14 @@ export class DefinitionStartIntegrityError extends Error {
   }
 }
 
+/** Raised for a start whose outcome nobody knows yet: its row is open, or the engine gave no answer about its address. */
+export class DefinitionStartUndecidedError extends Error {
+  constructor(definition: DefinitionReference, options?: ErrorOptions) {
+    super(`the outcome of a start of definition ${definition.processId}/${definition.version} is open`, options);
+    this.name = "DefinitionStartUndecidedError";
+  }
+}
+
 /** Raised for a start that stays open because the engine took it and fails again and again to carry its instance on. */
 export class DefinitionStartFailingError extends Error {
   constructor(definition: DefinitionReference, options?: ErrorOptions) {
@@ -363,7 +372,8 @@ export class DefinitionEngineRegistrationError extends Error {
   readonly code: string;
 
   constructor(definition: DefinitionReference, code: string) {
-    super(`definition ${definition.processId}/${definition.version} was not registered with the engine: ${code}`);
+    super(`definition ${definition.processId}/${definition.version} was not registered with the engine: ${code}`,
+      code === definitionDeploymentsFullCode ? { cause: new DiagnosedFailure(FailureDiagnosis.EngineDeploymentsFull) } : undefined);
     this.name = "DefinitionEngineRegistrationError";
     this.definition = { processId: definition.processId, version: definition.version };
     this.code = code;

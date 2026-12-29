@@ -23,6 +23,7 @@ import {
   ConfirmedProcessInstanceState,
   DefinitionArtifactIntegrityError,
   DefinitionStartIntegrityError,
+  DefinitionStartUndecidedError,
   DefinitionStartService,
   DefinitionVersionStartStatus,
   InMemoryConfirmedProcessInstanceRepository,
@@ -282,7 +283,7 @@ test("an unresolved start keeps the engine failure that left it indeterminate as
   const fixture = createFixture([stored], new Map([[stored.source.sha256, bytes]]), { startThrows: lost });
   await assert.rejects(
     fixture.service.start({ processId: "Process_A", version: 1, startId: "start" }, emptyStartCommand),
-    (error: unknown) => error instanceof DefinitionStartIntegrityError && error.cause === lost,
+    (error: unknown) => error instanceof DefinitionStartUndecidedError && error.cause === lost,
   );
 });
 

@@ -44,7 +44,7 @@ export { actionFailedCode } from "./population.js";
 export { shardLostCode } from "./population-shards.js";
 export { receiverUnansweredCode } from "./population-silent.js";
 export { configurationConflictCode, handOffsWaitingCode, populationCapacity, queueFullCode } from "./population.js";
-export { deploymentRequestConflictCode } from "./population-registration.js";
+export { deploymentCapacityCode, deploymentRequestConflictCode } from "./population-registration.js";
 export { deploymentLostCode } from "./population-lost.js";
 export { keyShardCapacity, type DeploymentRequestRecord } from "./population-keys.js";
 export { registryCapacity } from "./population-registry.js";

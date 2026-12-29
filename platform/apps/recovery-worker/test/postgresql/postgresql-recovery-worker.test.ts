@@ -23,6 +23,7 @@ import {
   checkRecoveryWorkerReadiness,
   RECOVERY_WORKER_SCHEMA_EPOCH,
 } from "@bpmn-lean/platform-recovery-worker";
+import { claimDue } from "../../../../foundation/recovery-runtime/test/postgresql/claim-due.ts";
 
 const connectionString = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -118,8 +119,8 @@ if (connectionString === undefined) {
     const firstStore = new PostgresqlRecoveryLeaseStore(first);
     const secondStore = new PostgresqlRecoveryLeaseStore(second);
     const [firstClaims, secondClaims] = await Promise.all([
-      firstStore.claimCandidates(claim(candidateKeys, "worker-one", 30_000)),
-      secondStore.claimCandidates(claim(candidateKeys, "worker-two", 30_000)),
+      claimDue(firstStore, claim(candidateKeys, "worker-one", 30_000)),
+      claimDue(secondStore, claim(candidateKeys, "worker-two", 30_000)),
     ]);
     assert.equal(firstClaims.length, 1);
     assert.equal(secondClaims.length, 1);
@@ -140,12 +141,10 @@ if (connectionString === undefined) {
     // The dead lease is separate from the disjoint pair: a lease short enough to wait out could be taken over by the
     // second concurrent claim on a stalled host.
     const deadKey = new TextEncoder().encode("candidate\u0000dead");
-    const [original] = await firstStore.claimCandidates(claim([deadKey], "worker-one", 100));
+    const [original] = await claimDue(firstStore, claim([deadKey], "worker-one", 100));
     assert.ok(original);
     await first.query({ text: "SELECT pg_sleep(0.12)" });
-    const [reclaimed] = await secondStore.claimCandidates(
-      claim([original.itemKey], "reclaimer", 30_000),
-    );
+    const [reclaimed] = await claimDue(secondStore, claim([original.itemKey], "reclaimer", 30_000));
     assert.ok(reclaimed);
     assert.equal(reclaimed.attempt, 2);
     assert.deepEqual(reclaimed.itemKey, original.itemKey);

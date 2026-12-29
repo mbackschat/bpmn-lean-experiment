@@ -1,3 +1,5 @@
+import { setTimeout as wait } from "node:timers/promises";
+
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import { guardedFailureReport, recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
@@ -26,6 +28,8 @@ export type ConfirmedProcessInstancePublicationDependencies = Readonly<{
   work: ConfirmedProcessInstanceWorkSubscriber;
   /** Told why the host failed a start whose row then says only how far it came. */
   reportFailure: FailureReport;
+  /** How long a request waits for the start that another one, or recovery, is sending: by default, five seconds. */
+  waitForSenderMs?: number;
 }>;
 
 /** Owns durable confirmation and independent delivery to Operate and Work. */
@@ -34,12 +38,14 @@ export class ConfirmedProcessInstancePublicationService {
   readonly #operate: ConfirmedProcessInstanceOperateSubscriber;
   readonly #work: ConfirmedProcessInstanceWorkSubscriber;
   readonly #reportFailure: FailureReport;
+  readonly #waitForSenderMs: number;
 
   constructor(dependencies: ConfirmedProcessInstancePublicationDependencies) {
     this.#repository = dependencies.repository;
     this.#operate = dependencies.operate;
     this.#work = dependencies.work;
     this.#reportFailure = guardedFailureReport(dependencies.reportFailure);
+    this.#waitForSenderMs = dependencies.waitForSenderMs ?? 5_000;
   }
 
   async publishConfirmed(
@@ -52,8 +58,8 @@ export class ConfirmedProcessInstancePublicationService {
   }
 
   /**
-   * Dispatches only from a freshly won reserved-to-starting transition; a lost one is left to its winner. A host that
-   * cannot make the start ready leaves the row `reserved`, since nothing was sent.
+   * Dispatches only from a freshly won reserved-to-starting transition; a lost one is left to its winner, whose outcome is
+   * waited for. A host that cannot make the start ready leaves the row `reserved`, since nothing was sent.
    */
   async startDirect(
     reservation: DirectProcessInstanceReservation,
@@ -129,10 +135,11 @@ export class ConfirmedProcessInstancePublicationService {
         this.#reportFailure(error);
         record = await this.#describeOnly(record, snapshot, host);
       }
-    } else if (record.state === ConfirmedProcessInstanceState.Indeterminate) {
+    } else {
       // Without the dispatch right only `indeterminate` is described. A `starting` row belongs to the dispatcher that
       // won it: a description now answers `missing` while that start is in flight and would demote the owner's row.
-      record = await this.#describeOnly(record, snapshot, host);
+      record = await this.#awaitSender(record);
+      if (record.state === ConfirmedProcessInstanceState.Indeterminate) record = await this.#describeOnly(record, snapshot, host);
     }
 
     switch (record.state) {
@@ -301,6 +308,20 @@ export class ConfirmedProcessInstancePublicationService {
     if (reconciled.state === ConfirmedProcessInstanceState.Confirmed) {
       await this.#deliver(reconciled);
     }
+  }
+
+  /**
+   * The row once whoever sends its start has stored the outcome, or as it still is when the wait ends. Recovery lists a row from its
+   * reservation on, so on a busy database it may send the start before the request that reserved it does.
+   */
+  async #awaitSender(judged: ConfirmedProcessInstanceRecord): Promise<ConfirmedProcessInstanceRecord> {
+    const endsAt = performance.now() + this.#waitForSenderMs;
+    let record = judged;
+    for (let pauseMs = 50; record.state === ConfirmedProcessInstanceState.Starting && performance.now() < endsAt; pauseMs = Math.min(2 * pauseMs, 500)) {
+      await wait(pauseMs);
+      record = await this.#requireStart(record);
+    }
+    return record;
   }
 
   async #describeOnly(

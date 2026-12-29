@@ -82,6 +82,10 @@ Migration 0042 stores [the timers that start instances by themselves](../../../d
 - The answer of `POST /api/v1/definitions` has the new required field `timerStart`, `null` for a version without a Timer start.
 - The two others keep [who is done with which dates without an instance](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#dates-without-an-instance) and [who started an instance by hand](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#starts-by-hand) of a version with a Timer start. Starts from before the update are not in the second one.
 
+Migration 0043 adds five small indexes, so that the recovery Workers find what is open without passing over everything that is finished. It changes no row and no answer. It reads five tables once, among them those of the stored executions and steps, and meanwhile holds up every write to them. On a GitHub computer the two indexes over 74,000 instances took 80 ms together (2026-12-29); the time grows with the number of instances.
+
+Migration 0044 marks the Message starts whose instance is confirmed, for the same reason, and adds a column for the mark. No answer changes. A recovery Worker of the version before goes on finding what it looks for, but nothing marks the starts it handles, so the new one looks at them once more. The migration reads all Message starts and confirmed instances once and meanwhile holds up everyone who reads or writes the Message starts. It writes no row of a start whose instance is confirmed: the comparison itself took 0.1 s for 73,000 starts, and 0.9 s from the disk (GitHub computer, 2026-12-29), so ten times as many are expected to take some ten seconds at most. The migration command allows five minutes for a statement.
+
 ### Versions that come back
 
 A version that the platform lost, as after a restore, [comes back under its number](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database), and no other file gets that number. No migration belongs to this, but the engine keeps something new with each deployment.

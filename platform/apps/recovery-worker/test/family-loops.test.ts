@@ -7,6 +7,7 @@ import {
   RecoveryHandlerOutcomeKind,
   RecoveryItemGivenUpError,
 } from "@bpmn-lean/platform-recovery-runtime";
+import type { EnqueueCandidatesInput, RecoveryLeaseStore } from "@bpmn-lean/platform-recovery-runtime";
 import {
   PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryStepKind,
@@ -271,10 +272,7 @@ test("a step whose engine call throws is retried, and one line in five minutes n
     ...options,
     store: {
       ...options.store,
-      claimCandidates: async ({ family }) => family === failing ? [{
-        family, itemKey: encoder.encode(text), leaseToken: "00000000-0000-4000-8000-000000000001", workerId: encoder.encode("worker"),
-        leaseExpiresAtEpochMs: 1, attempt: 1,
-      }] : [],
+      ...claimable(({ family }) => family === failing ? [encoder.encode(text)] : []),
       retry: async () => { retries += 1; return LeaseMutationResult.Applied; },
     },
     pollingDelayMs: 1,
@@ -328,9 +326,7 @@ test("every family tells each item it gives up for good in one line, with the re
       ...options, pollingDelayMs: 1, batchSize: 3,
       store: {
         ...options.store,
-        claimCandidates: async (input) => input.family !== family ? [] : waiting.splice(0, 1).map((itemKey) => ({
-          family, itemKey, leaseToken: "00000000-0000-4000-8000-000000000001", workerId: encoder.encode("worker"), leaseExpiresAtEpochMs: 1, attempt: 1,
-        })),
+        ...claimable((input) => input.family !== family ? [] : waiting.splice(0, 3)),
         fail: async () => LeaseMutationResult.Applied,
       },
       reportFailure: createRecoveryFailureReporter({ writeLine: (line) => lines.push(line), now: () => 0 }),
@@ -352,11 +348,16 @@ test("every family tells each item it gives up for good in one line, with the re
 test("a family's items never read reach the claims of its loop", async () => {
   const claims: unknown[] = [];
   const family = RecoveryWorkerFamily.OperateCommittedExecution;
+  const [known, key] = [encoder.encode("known"), encoder.encode("new")];
   const options = loopOptions();
-  const key = encoder.encode("new");
   const loop = createRecoveryLoops({
     ...options,
-    store: { ...options.store, claimCandidates: async (input) => { claims.push([input.family, input.neverRead]); return []; } },
+    batchSize: 2,
+    store: {
+      ...options.store,
+      enqueueCandidates: async () => [known, key].map((itemKey) => ({ itemKey, dueInMs: 0, attempts: 0 })),
+      claimFirst: async (input) => { claims.push([input.family, input.itemKeys, input.firstAttempt]); return null; },
+    },
     bindings: recoveryWorkerFamilies.map((each) => ({
       ...binding(each), listCandidateKeys: async () => [key],
       ...(each === family ? { listNeverRead: async () => [key] } : {}),
@@ -364,7 +365,7 @@ test("a family's items never read reach the claims of its loop", async () => {
   }).find((each) => each.family === family)!;
   const controller = new AbortController();
   await loop.runUntilAborted(controller.signal, async () => { controller.abort(); });
-  assert.deepEqual(claims, [[family, { keys: [key], turn: true }]]);
+  assert.deepEqual(claims, [[family, [key], true], [family, [known], false]], "the first claim is for the item never read");
 });
 
 test("a given-up item's line keeps the class of the error behind it, and neither its message nor a reason nobody listed", () => {
@@ -417,11 +418,19 @@ function binding(family: string) {
   };
 }
 
+/** A store that has the items `waitingFor` tells and leases each of them. */
+function claimable(waitingFor: (input: EnqueueCandidatesInput) => readonly Uint8Array[]): Pick<RecoveryLeaseStore, "enqueueCandidates" | "claimFirst"> {
+  return {
+    enqueueCandidates: async (input) => waitingFor(input).map((itemKey) => ({ itemKey, dueInMs: 0, attempts: 0 })),
+    claimFirst: async ({ family, itemKeys: [itemKey], leaseToken, workerId }) => ({ family, itemKey: itemKey!, leaseToken, workerId, leaseExpiresAtEpochMs: 1, attempt: 1 }),
+  };
+}
+
 function loopOptions() {
   return {
     sendingBefore: <T>(_epochMs: number, work: () => Promise<T>) => work(),
     store: {
-      claimCandidates: async () => [],
+      ...claimable(() => []),
       applyWhileOwned: async () => LeaseMutationResult.LeaseLost,
       complete: async () => LeaseMutationResult.LeaseLost,
       retry: async () => LeaseMutationResult.LeaseLost,

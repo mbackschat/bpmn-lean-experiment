@@ -309,6 +309,7 @@ function recoveryRows(row: Record<string, unknown>) {
   const runtime = {
     query: async ({ text, values }: { text: string; values: readonly unknown[] }) => {
       if (/^\s*SELECT \*/u.test(text)) return { rowCount: 1, rows: [{ ...row }] };
+      if (/SET confirmation_stored = true/u.test(text)) return { rowCount: 1, rows: [] };
       if (/^\s*UPDATE/u.test(text)) {
         written.push(values[0]);
         row.state = values[0];

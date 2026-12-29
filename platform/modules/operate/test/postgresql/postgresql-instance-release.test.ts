@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, beforeEach, test } from "node:test";
+import { after, afterEach, before, beforeEach, test } from "node:test";
 
 import {
   OperatePostgresqlRecoveryFamily, PostgresqlEnginePopulationRepository, PostgresqlExecutionProjectionReader, PostgresqlExecutionRecoveryStep, PostgresqlFlowNodeMetricsReader,
@@ -13,7 +13,7 @@ import { knownEngine } from "../support/engine-population-repository-contract.ts
 import { day, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId, write } from "../support/instance-release-repository-contract.ts";
 import type { InstanceReleaseStore } from "../support/instance-release-repository-contract.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
-import { candidateKey, observeExecution, observeOccurrence, prepareExecution, prepareOccurrence, readExecution, readOccurrences } from "./postgresql-projection-fixture.ts";
+import { assertListsAreWhole, candidateKey, observeExecution, observeOccurrence, prepareExecution, prepareOccurrence, readExecution, readOccurrences } from "./postgresql-projection-fixture.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -26,6 +26,7 @@ if (baseUrl === undefined) {
   const population = new PostgresqlEnginePopulationRepository(runtime);
   before(async () => { await migrateOperateDatabase(baseUrl); });
   beforeEach(async () => { await resetOperateDatabase(runtime); });
+  afterEach(async () => { await assertListsAreWhole(runtime); });
   after(async () => { await resetOperateDatabase(runtime); await runtime.close(); });
 
   const ask = async (text: string, ...values: unknown[]) => (await runtime.query({ text, values })).rows;

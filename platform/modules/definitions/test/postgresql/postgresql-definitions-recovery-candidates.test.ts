@@ -162,7 +162,8 @@ if (baseUrl === undefined) {
     );
     assert.deepEqual(
       await decoded(source, DefinitionsRecoveryFamily.MessageStart),
-      [activeMessage.publicationId, unpublishedMessage.publicationId].sort(compareUtf8),
+      [activeMessage.publicationId, unpublishedMessage.publicationId, publishedMessage.publicationId].sort(compareUtf8),
+      "an accepted one stays until recovery has seen its confirmation",
     );
     assert.equal(
       (await source.listCandidateKeys(DefinitionsRecoveryFamily.DirectStart, 1)).length,

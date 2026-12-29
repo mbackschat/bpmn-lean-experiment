@@ -13,10 +13,12 @@ import {
   RecoveryHandlerOutcomeKind,
   RecoveryItemGivenUpError,
   RecoveryLoop,
+  RecoveryQueue,
   RecoveryRaceLostError,
 } from "../dist/index.js";
 import type {
-  ClaimCandidatesInput,
+  ClaimFirstInput,
+  EnqueueCandidatesInput,
   FailLeaseInput,
   RecoveryCandidatePage,
   RecoveryCause,
@@ -25,6 +27,7 @@ import type {
   RecoveryLoopOptions,
   RecoveryLoopRun,
   RetryLeaseInput,
+  WaitingCandidate,
 } from "../dist/index.js";
 
 test("validates every loop bound before candidate discovery", () => {
@@ -44,96 +47,94 @@ test("validates every loop bound before candidate discovery", () => {
   assert.equal(discoveryCalls, 0);
 });
 
-test("rejects duplicate candidate keys before opening a transaction", async () => {
-  let transactionCalls = 0;
-  const runtime = {
-    transaction: async () => {
-      transactionCalls += 1;
-      throw new Error("must not open");
-    },
-  };
-  const repository = new PostgresqlRecoveryLeaseStore(runtime as never);
-  const duplicate = Uint8Array.of(0, 255, 0);
-  await assert.rejects(
-    repository.claimCandidates({
-      family: "test",
-      candidateKeys: [duplicate, Uint8Array.from(duplicate)],
-      batchSize: 2,
-      leaseDurationMs: 1_000,
-      workerId: Uint8Array.of(1),
-      createLeaseToken: () => "00000000-0000-4000-8000-000000000001",
-    }),
-    /must not contain duplicates/u,
-  );
-  assert.equal(transactionCalls, 0);
-});
+/** What a claim says beside its keys. */
+const terms = { firstAttempt: false, leaseDurationMs: 1_000, workerId: Uint8Array.of(1), leaseToken: "00000000-0000-4000-8000-000000000001" };
 
-test("rejects unsafe lease values before any PostgreSQL callback", async () => {
-  let transactionCalls = 0;
-  const repository = new PostgresqlRecoveryLeaseStore({
-    transaction: async () => {
-      transactionCalls += 1;
-      throw new Error("must not open");
-    },
-  } as never);
-  const base = {
-    family: "bounds",
-    candidateKeys: [Uint8Array.of(1)],
-    batchSize: 1,
-    leaseDurationMs: 1_000,
-    workerId: Uint8Array.of(1),
-    createLeaseToken: () => "00000000-0000-4000-8000-000000000001",
-  };
-  const invalidClaims = [
-    { ...base, family: "" },
-    { ...base, family: "bad\u0000family" },
-    { ...base, candidateKeys: [new Uint8Array()] },
-    { ...base, candidateKeys: [new Uint8Array(4_097)] },
-    { ...base, workerId: new Uint8Array() },
-    { ...base, batchSize: 1_001 },
-    { ...base, leaseDurationMs: 86_400_001 },
-  ];
-  for (const input of invalidClaims) {
-    await assert.rejects(repository.claimCandidates(input));
+test("rejects duplicate keys and unsafe values before any PostgreSQL callback", async () => {
+  let calls = 0;
+  const mustNotAsk = async () => { calls += 1; throw new Error("must not ask"); };
+  const store = new PostgresqlRecoveryLeaseStore({ transaction: mustNotAsk, query: mustNotAsk } as never);
+  const key = Uint8Array.of(0, 255, 0);
+  const twice = [key, Uint8Array.from(key)];
+  await assert.rejects(store.enqueueCandidates({ family: "test", candidateKeys: twice }), /must not contain duplicates/u);
+  await assert.rejects(store.claimFirst({ ...terms, family: "test", itemKeys: twice }), /must not contain duplicates/u);
+  for (const [family, keys] of [["", [key]], ["bad\u0000family", [key]], ["bounds", [new Uint8Array()]], ["bounds", [new Uint8Array(4_097)]]] as const) {
+    await assert.rejects(store.enqueueCandidates({ family, candidateKeys: keys }));
+    await assert.rejects(store.claimFirst({ ...terms, family, itemKeys: keys }));
   }
-  await assert.rejects(
-    repository.fail(lease(1), {
-      failureCode: "bad\u0000code",
-      failureEvidence: Uint8Array.of(1),
-    }),
-  );
-  await assert.rejects(
-    repository.fail(lease(1), {
-      failureCode: "bad",
-      failureEvidence: new Uint8Array(4_097),
-    }),
-  );
-  assert.equal(transactionCalls, 0);
+  const base = { ...terms, family: "bounds", itemKeys: [key] };
+  for (const input of [
+    { ...base, itemKeys: [] },
+    { ...base, itemKeys: Array.from({ length: 101 }, (_, index) => Uint8Array.of(index)) },
+    { ...base, workerId: new Uint8Array() },
+    { ...base, leaseDurationMs: 86_400_001 },
+    { ...base, leaseToken: "no UUID" },
+  ]) await assert.rejects(store.claimFirst(input));
+  await assert.rejects(store.fail(lease(1), { failureCode: "bad\u0000code", failureEvidence: Uint8Array.of(1) }));
+  await assert.rejects(store.fail(lease(1), { failureCode: "bad", failureEvidence: new Uint8Array(4_097) }));
+  assert.deepEqual([calls, await store.enqueueCandidates({ family: "test", candidateKeys: [] })], [0, []], "without a candidate there is nothing to ask");
 });
 
-test("a claim deletes abandoned rows as its last statement, so that it waits for no other claim while it holds them", async () => {
+test("abandoned rows are deleted last, so that this transaction waits for no other Worker while it holds them", async () => {
   const statements: Array<Readonly<{ text: string; values?: readonly unknown[] }>> = [];
   const key = Uint8Array.of(1);
   const store = new PostgresqlRecoveryLeaseStore({
     transaction: async (run: (session: unknown) => Promise<unknown>) => await run({
       query: async (statement: Readonly<{ text: string; values?: readonly unknown[] }>) => {
         statements.push(statement);
-        if (statement.text.includes("recovery:select-candidates")) return { rows: [{ item_key: key }], rowCount: 1 };
-        return { rows: [{ lease_expires_at_epoch_ms: 1, attempt_count: 1 }], rowCount: 1 };
+        return { rows: statement.text.includes("recovery:waiting-candidates") ? [{ item_key: key, attempt_count: "2", due_in_ms: "30" }] : [], rowCount: 1 };
       },
     }),
   } as never);
-  const claimed = await store.claimCandidates({
-    family: "ordinary-test",
-    candidateKeys: [key],
-    batchSize: 1,
-    leaseDurationMs: 1_000,
-    workerId: Uint8Array.of(9),
-    createLeaseToken: () => "00000000-0000-4000-8000-000000000001",
-  });
-  assert.equal(claimed.length, 1);
-  assert.deepEqual(statements.map(({ text }) => /INSERT INTO|select-candidates|SET|DELETE FROM/u.exec(text)?.[0]), ["INSERT INTO", "select-candidates", "SET", "DELETE FROM"]);
+  assert.deepEqual(await store.enqueueCandidates({ family: "ordinary-test", candidateKeys: [key] }), [{ itemKey: key, attempts: 2, dueInMs: 30 }]);
+  assert.deepEqual(statements.map(({ text }) => /INSERT INTO|waiting-candidates|DELETE FROM/u.exec(text)?.[0]), ["INSERT INTO", "waiting-candidates", "DELETE FROM"]);
   assert.deepEqual(statements.at(-1)?.values, ["ordinary-test", [Buffer.from(key)]], "the supplied candidates keep their rows");
+});
+
+test("a batch orders its items once and offers each claim a few of them, however many wait", async () => {
+  for (const waiting of [100, 1_000]) {
+    let ordered = 0;
+    const offered: number[] = [];
+    const queue = new QueueStore();
+    const store: RecoveryLeaseStore = {
+      enqueueCandidates: async (input) => { ordered += input.candidateKeys.length; return await queue.enqueueCandidates(input); },
+      claimFirst: async (input) => { offered.push(input.itemKeys.length); return await queue.claimFirst(input); },
+      complete: async (...settled) => await queue.complete(...settled), retry: async (settled) => await queue.retry(settled),
+      applyWhileOwned: queue.applyWhileOwned, fail: queue.fail,
+    };
+    const keys = Array.from({ length: waiting }, (_, index) => Uint8Array.of(index >> 8, index & 255, 1));
+    const run = await new RecoveryLoop(store, loopOptions({ batchSize: waiting, listCandidateKeys: async () => keys as never })).runOnce();
+    assert.deepEqual([run.completed, ordered, offered.length], [waiting, waiting, waiting]);
+    assert.ok(Math.max(...offered) <= 8, `${String(Math.max(...offered))} keys for one claim`);
+  }
+});
+
+test("a batch goes on behind the items that another Worker took meanwhile, and leaves them to the next one", async () => {
+  const store = new QueueStore();
+  const keys = Array.from({ length: 30 }, (_, index) => Uint8Array.of(index));
+  const queue = await RecoveryQueue.open(store, loopOptions(), { keys });
+  const elsewhere = [0, 2, ...Array.from({ length: 20 }, (_, index) => index + 5)];
+  for (const id of elsewhere) assert.ok(await store.claimFirst({ ...terms, family: "ordinary-test", itemKeys: [Uint8Array.of(id)] }));
+  const taken: number[] = [];
+  for (let claimed = await queue.claim(false); claimed !== null; claimed = await queue.claim(false)) taken.push(claimed.lease.itemKey[0]!);
+  assert.deepEqual(taken, [1, 3, 4, 25, 26, 27, 28, 29]);
+  assert.equal(await queue.claim(true), null);
+});
+
+test("an item that becomes due during a batch is taken behind the ones due before, and none is asked for too early", async () => {
+  const offered: number[][] = [];
+  const store = new QueueStore();
+  const queue = await RecoveryQueue.open({
+    ...store, enqueueCandidates: async () => [[1, 0], [2, 0], [3, 40], [4, 60_000]].map(([id, dueInMs]) => ({ itemKey: Uint8Array.of(id!), dueInMs: dueInMs!, attempts: 1 })),
+    claimFirst: async ({ itemKeys }: ClaimFirstInput) => { offered.push(itemKeys.map(([id]) => id!)); return lease(itemKeys[0]![0]!); },
+  } as RecoveryLeaseStore, loopOptions(), { keys: [] });
+  await queue.claim(false);
+  await queue.claim(false);
+  assert.equal(await queue.claim(false), null);
+  await wait(45);
+  await queue.claim(false);
+  assert.equal(await queue.claim(false), null);
+  assert.deepEqual(offered, [[1, 2], [2], [3]]);
 });
 
 test("bounds independent work concurrency", async () => {
@@ -190,18 +191,16 @@ test("every attempt ends within its own lease, however long the items before it 
   const ends = new Map<number, number>();
   const leased: number[] = [];
   let next = 0;
-  const store = new FakeLeaseStore([]);
-  store.claimCandidates = async ({ candidateKeys, batchSize, leaseDurationMs }) => {
+  const keys = Array.from({ length: 12 }, (_, index) => Uint8Array.of(index + 1));
+  const store = new FakeLeaseStore(keys.map(([id]) => lease(id!)));
+  store.claimFirst = async ({ itemKeys: [first], leaseDurationMs }) => {
     // Asking takes time as well, and the lease begins only when the server has it.
     context.mock.timers.tick(40);
-    const taken = candidateKeys.slice(0, batchSize).map(([id]) => ({ ...lease(id!), leaseExpiresAtEpochMs: Date.now() + leaseDurationMs }));
-    for (const { itemKey, leaseExpiresAtEpochMs } of taken) {
-      ends.set(itemKey[0]!, leaseExpiresAtEpochMs);
-      leased.push(itemKey[0]!);
-    }
-    return taken;
+    const id = first![0]!;
+    ends.set(id, Date.now() + leaseDurationMs);
+    leased.push(id);
+    return { ...lease(id), leaseExpiresAtEpochMs: Date.now() + leaseDurationMs };
   };
-  const keys = Array.from({ length: 12 }, (_, index) => Uint8Array.of(index + 1));
   const loop = new RecoveryLoop(store, loopOptions({
     batchSize: 10, itemDeadlineMs: 100, leaseDurationMs: 300,
     listCandidateKeys: async () => keys as never,
@@ -220,9 +219,9 @@ test("every attempt ends within its own lease, however long the items before it 
 test("an attempt whose lease took long to come has what is left of it, and one whose lease is over is not begun", async (context) => {
   context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
   const store = new FakeLeaseStore([lease(1), lease(2)]);
-  const claim = store.claimCandidates.bind(store);
-  const claimsTake = [250, 300, 0];
-  store.claimCandidates = async (input) => {
+  const claim = store.claimFirst.bind(store);
+  const claimsTake = [250, 300];
+  store.claimFirst = async (input) => {
     context.mock.timers.tick(claimsTake.shift()!);
     return await claim(input);
   };
@@ -241,8 +240,7 @@ test("an attempt whose lease took long to come has what is left of it, and one w
 
 test("an item is taken once in a batch, though it is due again at once", async () => {
   const keys = [Uint8Array.of(1), Uint8Array.of(2)];
-  const store = new FakeLeaseStore([]);
-  store.claimCandidates = async ({ candidateKeys, batchSize }) => candidateKeys.slice(0, batchSize).map(([id]) => lease(id!));
+  const store = new QueueStore();
   const handled: number[] = [];
   const loop = new RecoveryLoop(store, loopOptions({
     retryDelayMs: 0, listCandidateKeys: async () => keys as never,
@@ -257,13 +255,13 @@ test("an item is taken once in a batch, though it is due again at once", async (
 
 test("a claim that fails ends the batch once the attempts under way are settled", async () => {
   const lost = new Error("connection lost");
-  const store = new FakeLeaseStore([]);
+  const store = new FakeLeaseStore([lease(1), lease(2), lease(3)]);
   let claims = 0;
   let settled = 0;
-  store.claimCandidates = async () => {
+  store.claimFirst = async () => {
     claims += 1;
     if (claims === 2) throw lost;
-    return [lease(claims)];
+    return lease(claims);
   };
   await assert.rejects(new RecoveryLoop(store, loopOptions({
     concurrency: 2,
@@ -279,22 +277,26 @@ test("a claim that fails ends the batch once the attempts under way are settled"
 test("a list or a claim that fails stays in its family, which tries again ever later, and only a store that is none ends it", async () => {
   const slow = Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
   const gone = new Error("connect ECONNREFUSED");
-  for (const failing of ["listNeverRead", "listCandidateKeys", "claimCandidates"] as const) {
+  for (const failing of ["listNeverRead", "listCandidateKeys", "enqueueCandidates", "claimFirst"] as const) {
     const controller = new AbortController();
-    const store = new FakeLeaseStore([lease(1)]);
+    const store = new FakeLeaseStore([lease(1), lease(2)]);
     const reported: unknown[] = [];
     const runs: unknown[] = [];
     const askedAt: number[] = [];
     let storeIsGone = false;
-    const claim = store.claimCandidates.bind(store);
+    const [claim, enqueue] = [store.claimFirst.bind(store), store.enqueueCandidates.bind(store)];
     const times = 4;
     const fails = async () => {
       askedAt.push(performance.now());
       if (askedAt.length !== times) throw slow;
     };
-    store.claimCandidates = async (input) => {
-      if (failing === "claimCandidates") await fails();
+    store.claimFirst = async (input) => {
+      if (failing === "claimFirst") await fails();
       return await claim(input);
+    };
+    store.enqueueCandidates = async (input) => {
+      if (failing === "enqueueCandidates") await fails();
+      return await enqueue(input);
     };
     await new RecoveryLoop(store, loopOptions({
       batchSize: 1, pollingDelayMs: 1, retryDelayMs: 20,
@@ -344,8 +346,8 @@ test("a family that settled items before a claim failed rests as after a first f
   const settledAt: number[] = [];
   let claims = 0;
   const store = new FakeLeaseStore([lease(1), lease(2), lease(3), lease(4), lease(5), lease(6)]);
-  const claim = store.claimCandidates.bind(store);
-  store.claimCandidates = async (input) => {
+  const claim = store.claimFirst.bind(store);
+  store.claimFirst = async (input) => {
     claims += 1;
     if (claims % 2 === 0) throw new Error("canceling statement due to statement timeout");
     return await claim(input);
@@ -863,33 +865,36 @@ function lease(id: number): RecoveryLease {
   };
 }
 
+const keyId = (key: Uint8Array): string => Buffer.from(key).toString("hex");
+
 /** Keeps a queue as the database does: a candidate gets its place when it is first supplied and a new one after it was completed. */
 class QueueStore implements RecoveryLeaseStore {
-  #queue: number[] = [];
-  readonly #attempts = new Map<number, number>();
+  readonly #queue: string[] = [];
+  readonly #attempts = new Map<string, number>();
 
-  async claimCandidates({ candidateKeys, neverRead, batchSize }: ClaimCandidatesInput): Promise<readonly RecoveryLease[]> {
-    const supplied = candidateKeys.map(([id]) => id!);
-    for (const id of supplied) if (!this.#queue.includes(id)) this.#queue.push(id);
-    const unread = new Set((neverRead?.keys ?? []).map(([id]) => id!).filter((id) => !this.#attempts.has(id)));
-    const due = this.#queue.filter((id) => supplied.includes(id));
-    const [own, others] = [due.filter((id) => unread.has(id)), due.filter((id) => !unread.has(id))];
-    const claimed = (neverRead?.turn === true ? [...own, ...others] : [...others, ...own]).slice(0, batchSize);
-    this.#queue = this.#queue.filter((id) => !claimed.includes(id));
-    return claimed.map((id) => {
-      const attempt = (this.#attempts.get(id) ?? 0) + 1;
-      this.#attempts.set(id, attempt);
-      return { ...lease(id), attempt };
-    });
+  async enqueueCandidates({ candidateKeys }: EnqueueCandidatesInput): Promise<readonly WaitingCandidate[]> {
+    const supplied = new Map(candidateKeys.map((key) => [keyId(key), key]));
+    for (const id of supplied.keys()) if (!this.#queue.includes(id)) this.#queue.push(id);
+    return this.#queue.filter((id) => supplied.has(id)).map((id) => ({ itemKey: supplied.get(id)!, dueInMs: 0, attempts: this.#attempts.get(id) ?? 0 }));
+  }
+
+  async claimFirst({ itemKeys, firstAttempt }: ClaimFirstInput): Promise<RecoveryLease | null> {
+    const itemKey = itemKeys.find((key) => this.#queue.includes(keyId(key)) && !(firstAttempt && this.#attempts.has(keyId(key))));
+    if (itemKey === undefined) return null;
+    const id = keyId(itemKey);
+    this.#queue.splice(this.#queue.indexOf(id), 1);
+    const attempt = (this.#attempts.get(id) ?? 0) + 1;
+    this.#attempts.set(id, attempt);
+    return { ...lease(1), itemKey, attempt };
   }
 
   async retry({ itemKey }: RecoveryLease): Promise<LeaseMutationResult> {
-    this.#queue.push(itemKey[0]!);
+    this.#queue.push(keyId(itemKey));
     return LeaseMutationResult.Applied;
   }
 
   async complete({ itemKey }: RecoveryLease, apply: Parameters<RecoveryLeaseStore["complete"]>[1]): Promise<LeaseMutationResult> {
-    this.#attempts.delete(itemKey[0]!);
+    this.#attempts.delete(keyId(itemKey));
     await apply({ query: async () => ({ rows: [], rowCount: 0 }) });
     return LeaseMutationResult.Applied;
   }
@@ -898,7 +903,7 @@ class QueueStore implements RecoveryLeaseStore {
   fail = async () => assert.fail("no failure");
 }
 
-/** Leases each of `leases` once, as many as a claim asks for. */
+/** Leases each of `leases` once, whatever was listed. */
 class FakeLeaseStore implements RecoveryLeaseStore {
   readonly #leases: RecoveryLease[];
   claimOpen = false;
@@ -916,11 +921,16 @@ class FakeLeaseStore implements RecoveryLeaseStore {
     this.#leases = [...leases];
   }
 
-  async claimCandidates({ batchSize }: ClaimCandidatesInput): Promise<readonly RecoveryLease[]> {
+  async enqueueCandidates(): Promise<readonly WaitingCandidate[]> {
+    return this.#leases.map(({ itemKey, attempt }) => ({ itemKey, dueInMs: 0, attempts: attempt - 1 }));
+  }
+
+  async claimFirst({ itemKeys }: ClaimFirstInput): Promise<RecoveryLease | null> {
     this.claimOpen = true;
     await Promise.resolve();
     this.claimOpen = false;
-    return this.#leases.splice(0, batchSize);
+    const place = this.#leases.findIndex((held) => itemKeys.some((key) => keyId(key) === keyId(held.itemKey)));
+    return place < 0 ? null : this.#leases.splice(place, 1)[0]!;
   }
 
   async complete(

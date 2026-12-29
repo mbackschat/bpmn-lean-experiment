@@ -393,11 +393,11 @@ test("definitive direct-start rejection converges after recovery marks the dispa
 test("a request that loses the dispatch right never describes or demotes the owner's starting row", async () => {
   const repository = new DispatchRightLostRepository(null);
   const host = countingHost();
-  const service = directPublicationService(repository);
+  const service = directPublicationService(repository, 120);
 
   const result = await service.startDirect(directReservation(), host);
 
-  assert.equal(result.state, ConfirmedProcessInstanceState.Starting);
+  assert.equal(result.state, ConfirmedProcessInstanceState.Starting, "the wait for the owner ends");
   assert.deepEqual(host.calls, { starts: 0, describes: 0 });
   assert.notEqual(
     await repository.compareAndSetState(
@@ -427,6 +427,19 @@ test("a request that loses the dispatch right answers from the owner's definitiv
     /integrity/u,
   );
   assert.deepEqual(failedHost.calls, { starts: 0, describes: 0 });
+});
+
+test("a request that finds the start in another's hands waits for its outcome, and describes it once the owner gave up", async () => {
+  for (const [outcome, state, describes] of [["confirmed", "confirmed", 0], ["indeterminate", "indeterminate", 1]] as const) {
+    const repository = new InMemoryConfirmedProcessInstanceRepository();
+    const starting = await repository.compareAndSetState((await repository.reserveDirect(directReservation())).record, ConfirmedProcessInstanceState.Starting);
+    assert(starting !== null);
+    const host = countingHost();
+    const answer = directPublicationService(repository).startDirect(directReservation(), host);
+    setTimeout(() => void repository.compareAndSetState(starting, outcome), 20);
+    assert.equal((await answer).state, state);
+    assert.deepEqual(host.calls, { starts: 0, describes });
+  }
 });
 
 /** Lets another dispatcher win reserved-to-starting just before the request's own compare-and-set. */
@@ -500,8 +513,10 @@ class ConcurrentIndeterminateRepository extends InMemoryConfirmedProcessInstance
 
 function directPublicationService(
   repository: InMemoryConfirmedProcessInstanceRepository,
+  waitForSenderMs?: number,
 ): ConfirmedProcessInstancePublicationService {
   return new ConfirmedProcessInstancePublicationService({
+    ...(waitForSenderMs === undefined ? {} : { waitForSenderMs }),
     reportFailure: () => undefined,
     repository,
     operate: { recordConfirmedProcessInstance: async () => undefined },

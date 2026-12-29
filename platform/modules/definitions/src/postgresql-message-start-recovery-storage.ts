@@ -64,6 +64,33 @@ export async function applyMessageStartRecovery(
   }
   if (confirmation !== null) {
     await confirmProcessInstanceForRecovery(session, confirmation);
+    await noteStoredConfirmation(session, expected);
   }
   return true;
+}
+
+export async function isConfirmationStored(session: PostgresqlSession, { identity }: MessageStartPublicationRecord): Promise<boolean> {
+  const { rows } = await session.query({
+    text: "SELECT 1 FROM bpmn_platform.confirmed_process_instances WHERE process_instance_id = $1 AND state = 'confirmed'",
+    values: [encodePostgresqlText(identity.processInstanceId)],
+  });
+  return rows.length > 0;
+}
+
+/**
+ * Takes an accepted start whose instance is confirmed off recovery's list for good, since nothing takes a confirmation back. The
+ * mark says so to the list alone: nobody else reads it, and where it is missing recovery looks at the start once more.
+ */
+export async function noteStoredConfirmation(session: PostgresqlSession, { publicationId }: MessageStartPublicationRecord): Promise<void> {
+  await session.query({
+    text: `
+      UPDATE bpmn_platform.message_start_publications AS publication
+      SET confirmation_stored = true
+      WHERE publication.publication_id = $1 AND publication.state = 'accepted' AND EXISTS (
+        SELECT 1 FROM bpmn_platform.confirmed_process_instances AS confirmed
+        WHERE confirmed.process_instance_id = publication.process_instance_id AND confirmed.state = 'confirmed'
+      )
+    `,
+    values: [encodePostgresqlText(publicationId)],
+  });
 }

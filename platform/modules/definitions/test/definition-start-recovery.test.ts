@@ -26,6 +26,7 @@ import {
   ConfirmedProcessInstanceState,
   DefinitionStartFailingError,
   DefinitionStartIntegrityError,
+  DefinitionStartUndecidedError,
   DefinitionStartService,
   DefinitionVersionStartStatus,
   InMemoryConfirmedProcessInstanceRepository,
@@ -78,7 +79,7 @@ test("restart reconciliation describes an uncertain direct start without redispa
 
   await assert.rejects(
     fixture.service.start(reference(), { initialVariables: [] }),
-    (error: unknown) => error instanceof DefinitionStartIntegrityError,
+    (error: unknown) => error instanceof DefinitionStartUndecidedError,
   );
   fixture.setDescription("matching");
   await fixture.restartedService().reconcileAll({ reportFailure: (error) => assert.fail(String(error)) });
@@ -362,6 +363,29 @@ for (const [hold, ends] of [
   });
 }
 
+// The recovery worker may find a row between the request's reservation and its dispatch, and send the start in its place.
+test("a request that recovery overtakes answers with the instance that recovery starts", async () => {
+  const repository = new OvertakenRepository();
+  const engine = await engineStartFixture(repository);
+  const held = holdStart(engine.processes, "beforeHostStart");
+  const step = new PostgresqlDirectStartRecoveryStep({
+    runtime: recoveryRuntime(repository),
+    host: engine.service(held.processes, () => "unused").directStartRecoveryHost(),
+  });
+  let recovery = Promise.resolve();
+  repository.overtake = async () => {
+    recovery = runRecoveryStep(step, repository, "overtaken-engine-instance");
+    await held.reached;
+    setTimeout(held.release, 20);
+  };
+
+  const answer = await engine.service(engine.processes, () => "overtaken-engine-instance").start(engine.reference, { initialVariables: [] });
+
+  assert.ok(answer.status === DefinitionVersionStartStatus.Started && !answer.created && answer.instance.processInstanceId === "overtaken-engine-instance");
+  await recovery;
+  assert.equal((await repository.get("overtaken-engine-instance"))?.state, ConfirmedProcessInstanceState.Confirmed);
+});
+
 // A recovery pass may read the chain while its start's first Workflow task still runs: the chain retains the start's
 // intent, yet only the kernel's verdict decides whether the row is confirmed.
 for (const verdict of ["commits", "refuses"] as const) {
@@ -398,7 +422,7 @@ test("an engine start its chain has not answered for is confirmed by neither the
   const step = new PostgresqlDirectStartRecoveryStep({ runtime: recoveryRuntime(engine.repository), host: service.directStartRecoveryHost() });
   const state = async () => (await engine.repository.get("unanswered-engine-start"))?.state;
 
-  await assert.rejects(service.start(engine.reference, { initialVariables: [] }), (error: unknown) => error instanceof DefinitionStartIntegrityError);
+  await assert.rejects(service.start(engine.reference, { initialVariables: [] }), (error: unknown) => error instanceof DefinitionStartUndecidedError);
   assert.equal(await state(), ConfirmedProcessInstanceState.Indeterminate);
   await service.reconcileProcessInstance("unanswered-engine-start");
   assert.equal(await state(), ConfirmedProcessInstanceState.Indeterminate);
@@ -576,6 +600,18 @@ test("recovery leaves an intent the engine does not compute to the engine's refu
     hostingProcessInstanceId: "foreign-intent-instance",
   })).status, ProcessWorkObservationStatus.Unknown);
 });
+
+/** Runs `overtake` once, just before a request takes the right to send its reserved start. */
+class OvertakenRepository extends InMemoryConfirmedProcessInstanceRepository {
+  overtake: (() => Promise<void>) | null = null;
+
+  override async compareAndSetState(...given: Parameters<InMemoryConfirmedProcessInstanceRepository["compareAndSetState"]>) {
+    const overtake = this.overtake;
+    this.overtake = null;
+    await overtake?.();
+    return await super.compareAndSetState(...given);
+  }
+}
 
 type EngineProcesses = EngineHostRuntime["host"]["processes"];
 type EnginePopulation = EngineHostRuntime["host"]["population"];

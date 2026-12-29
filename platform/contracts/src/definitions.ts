@@ -131,6 +131,7 @@ export const PublicApiErrorCode = {
   StartFailing: "startFailing",
   VersionNotRestorable: "versionNotRestorable",
   EngineVersionsUnavailable: "engineVersionsUnavailable",
+  EngineDeploymentsFull: "engineDeploymentsFull",
   EngineUnanswered: "engineUnanswered",
 } as const;
 
@@ -161,10 +162,11 @@ export type DefinitionStartApiErrorCode = typeof DefinitionStartApiErrorCodes[nu
 
 /**
  * A deployment tells besides that the engine has no such version of this very file to bring back, and that the engine did not tell
- * which versions it has. Neither stored anything.
+ * which versions it has. Neither stored anything. The third is that the engine takes no more deployments, for good.
  */
 export const DefinitionDeployApiErrorCodes = [
   ...LegacyPublicApiErrorCodes, PublicApiErrorCode.VersionNotRestorable, PublicApiErrorCode.EngineVersionsUnavailable,
+  PublicApiErrorCode.EngineDeploymentsFull,
 ] as const;
 
 export type DefinitionDeployApiErrorCode = typeof DefinitionDeployApiErrorCodes[number];

@@ -401,6 +401,15 @@ A first version that was deployed at a wrong address ties the store to the wrong
 
 A version that the wrong engine registered is not known to the right one: deploy it again. Instances that were started at the wrong address stay there.
 
+#### How many deployments an engine takes
+
+**An engine takes 4,096 deployments in all** ([host restriction](kernel/ARCHITECTURE-SPEC.md#population-ingress) `host.population.deploymentCapacity`). It forgets none: a version that a newer one replaced still counts, and so do most that the engine refused itself, as for a Message name that another process has. A model that the platform's check rejects before (`422`) does not count. Every deployed BPMN file counts, also one that was deployed before unchanged, since that is a new version as well. So 10 deployments a day last for a little more than a year, and a build that deploys all of 30 models every day for less than five months.
+
+- **Only deploy what changed.** Nothing else delays the end, and the platform does not leave out an unchanged file by itself.
+- **From 3,277 deployments on**, four fifths of all, each deployment says how many the engine has taken: the page beside the new version, the answer to a program as the notice `platform.engineDeploymentsRunningOut` with the detail `3277 of 4096`, and the server's log as a `serviceFailure` line of the family `engine`. Only a deployment brings the end nearer, so nothing between two of them has to be looked at. The number is the engine's own for its latest deployment; refused ones after that one are not in it.
+- **After the last one** the engine refuses every new version for good, with 409 `engineDeploymentsFull`. The versions it has can still be started, by hand, by a Message and by their timers, and running instances go on. A lost version still [comes back](#versions-lost-with-the-database), since the engine has it already.
+- **What to do then:** set up a second installation with a Task Queue and an empty database of its own, and deploy the current versions there. Send new starts and Messages to it, hold the timers of the first one, and let that one run until its last instance has ended. Nothing moves an instance or a list from one to the other, so begin with this before the limit is reached and not after. Do not give the first installation's database to a new engine: [it belongs to its own](#the-engine-of-this-environment).
+
 ### Instances without a record
 
 After Product 2's own database is restored from a backup, instances run in the engine that no list, task or history here shows. What an operator does then, step by step, stands in the [backup and restore guide](BACKUP-AND-RESTORE-GUIDE.md). The engine still has them, so Product 2 searches its list for them and takes up each one whose version it has. `GET /api/v1/instance-search` tells the operations group what it found; the section on the Incidents page shows it. The search deploys no version and sends no start. The answer names no instance, no address and no Workflow or Run.

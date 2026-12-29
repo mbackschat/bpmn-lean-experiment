@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 
 import {
   ExecutionPublicationCursorError,
@@ -20,7 +20,7 @@ import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/s
 import { completedPage, current, firstPage, headOnlyPage, identity, registration, secondPage } from "../execution-publication-fixture.ts";
 import { occurrenceFirstPage } from "../flow-node-occurrence-fixture.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
-import { candidateKey, observeExecution, observeOccurrence, prepareExecution, readExecution, readOccurrences } from "./postgresql-projection-fixture.ts";
+import { assertListsAreWhole, candidateKey, observeExecution, observeOccurrence, prepareExecution, readExecution, readOccurrences } from "./postgresql-projection-fixture.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const id = registration.instance.processInstanceId;
@@ -39,6 +39,7 @@ if (baseUrl === undefined) {
 } else {
   const runtime = createOperateTestRuntime(baseUrl, "operate-history-gap", 6);
   before(async () => { await migrateOperateDatabase(baseUrl); });
+  afterEach(async () => { await assertListsAreWhole(runtime); });
   after(async () => { await runtime.close(); });
 
   const start = async () => {

@@ -22,12 +22,16 @@ import type {
   RetryLeaseInput,
 } from "./recovery-contracts.js";
 import {
-  snapshotClaimCandidates,
+  keyText,
   snapshotFailure,
   snapshotLease,
+  snapshotLeaseTerms,
   validateBoundedInteger,
+  validateFamily,
   validateNonnegativeBoundedInteger,
 } from "./recovery-values.js";
+import { RecoveryQueue } from "./recovery-queue.js";
+import type { RecoveryQueueCandidates } from "./recovery-queue.js";
 import { isUnrecoverableKey, unrecoverableKeyReason } from "./unrecoverable-key.js";
 
 type MutableRun = {
@@ -46,9 +50,6 @@ type Batch = { readonly run: MutableRun; familyFailure: RecoveryCause; storeFail
 
 /** While both are due, one of this many claims takes an item for its first attempt that was never read. */
 const claimsPerNeverRead = 4;
-
-/** What one batch chooses from: the items never read, by their keys as text, stand first among the keys. */
-type Candidates = Readonly<{ keys: readonly Uint8Array[]; neverRead: ReadonlySet<string> }>;
 
 /** One leased item; its lease lasts at least until `endsEpochMs` on this process's clock. */
 type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
@@ -72,20 +73,13 @@ export class RecoveryLoop {
   #claimsOfOthers = claimsPerNeverRead - 1;
 
   constructor(store: RecoveryLeaseStore, options: RecoveryLoopOptions) {
-    const validatedClaim = snapshotClaimCandidates({
-      family: options.family,
-      candidateKeys: [],
-      batchSize: options.batchSize,
-      leaseDurationMs: options.leaseDurationMs,
-      workerId: options.workerId,
-      createLeaseToken: options.createLeaseToken,
-    });
+    validateFamily(options.family);
+    const terms = snapshotLeaseTerms(options);
     validateLoopOptions(options);
     this.#store = store;
     this.#options = {
       ...options,
-      family: validatedClaim.family,
-      workerId: validatedClaim.workerId,
+      ...terms,
       reportFailure: guardedFailureReport(options.reportFailure),
     };
   }
@@ -114,7 +108,7 @@ export class RecoveryLoop {
   }
 
   async #settleItems(batch: Batch): Promise<void> {
-    const next = this.#claims(await this.#candidates(), batch);
+    const next = this.#claims(await RecoveryQueue.open(this.#store, this.#options, await this.#candidates()), batch);
     const lanes = Array.from({ length: Math.min(this.#options.concurrency, this.#options.batchSize) }, async () => {
       for (let leased = await next(); leased !== null; leased = await next()) await this.#handleLease(leased, batch);
     });
@@ -123,23 +117,22 @@ export class RecoveryLoop {
     }
   }
 
-  async #candidates(): Promise<Candidates> {
-    const first = await this.#options.listNeverRead?.() ?? [];
-    const neverRead = new Set(first.map(keyText));
+  async #candidates(): Promise<RecoveryQueueCandidates> {
+    const neverRead = await this.#options.listNeverRead?.() ?? [];
+    const first = new Set(neverRead.map(keyText));
     const page = await this.#options.listCandidateKeys();
-    return { keys: [...first, ...page.filter((key) => !neverRead.has(keyText(key)))], neverRead };
+    return { keys: [...neverRead, ...page.filter((key) => !first.has(keyText(key)))], neverRead };
   }
 
   /**
-   * Leases the next due item of `candidates` at each call, `null` once none is due or the batch is full. The claims
-   * follow one another, so that a family with nothing to do costs one claim, however many attempts it may make at once.
+   * Leases the next due item of `queue` at each call, `null` once none is due or the batch is full. The claims
+   * follow one another, so that a family with nothing to do costs no claim, however many attempts it may make at once.
    * An item is taken once in a batch, though its retry may be due before the batch ends.
    *
    * New items may come faster than they can be read, so they get a share of the claims and not all of them: the items read
    * before would otherwise grow older without a limit.
    */
-  #claims({ keys, neverRead }: Candidates, batch: Batch): () => Promise<Leased | null> {
-    let waiting = keys;
+  #claims(queue: RecoveryQueue, batch: Batch): () => Promise<Leased | null> {
     let over = false;
     let earlier: Promise<unknown> = Promise.resolve();
     const claim = async (): Promise<Leased | null> => {
@@ -147,24 +140,12 @@ export class RecoveryLoop {
       over = true;
       // Read before the lease is asked for, which begins later by the database's clock.
       const endsEpochMs = Date.now() + this.#options.leaseDurationMs;
-      const [lease] = await this.#store.claimCandidates({
-        family: this.#options.family,
-        candidateKeys: waiting,
-        ...(neverRead.size === 0 ? {} : {
-          neverRead: { keys: waiting.filter((key) => neverRead.has(keyText(key))), turn: this.#claimsOfOthers >= claimsPerNeverRead - 1 },
-        }),
-        batchSize: 1,
-        leaseDurationMs: this.#options.leaseDurationMs,
-        workerId: this.#options.workerId,
-        createLeaseToken: this.#options.createLeaseToken,
-      });
-      if (lease === undefined) return null;
+      const claimed = await queue.claim(this.#claimsOfOthers >= claimsPerNeverRead - 1);
+      if (claimed === null) return null;
       over = false;
       batch.run.claimed += 1;
-      this.#claimsOfOthers = lease.attempt === 1 && neverRead.has(keyText(lease.itemKey)) ? 0 : this.#claimsOfOthers + 1;
-      const taken = Buffer.from(lease.itemKey);
-      waiting = waiting.filter((key) => !taken.equals(key));
-      return { lease, endsEpochMs };
+      this.#claimsOfOthers = claimed.firstReading ? 0 : this.#claimsOfOthers + 1;
+      return { lease: claimed.lease, endsEpochMs };
     };
     return () => {
       const claimed = earlier.then(claim);
@@ -350,11 +331,8 @@ function isLostWait(error: unknown): boolean {
   return error instanceof Error && "code" in error && (error.code === "55P03" || error.code === "40P01");
 }
 
-function keyText(key: Uint8Array): string {
-  return Buffer.from(key).toString("hex");
-}
-
 function validateLoopOptions(options: RecoveryLoopOptions): void {
+  validateBoundedInteger(options.batchSize, "batchSize", recoveryBounds.batchSize);
   validateBoundedInteger(
     options.itemDeadlineMs,
     "itemDeadlineMs",
@@ -378,6 +356,9 @@ function validateLoopOptions(options: RecoveryLoopOptions): void {
     "pollingDelayMs",
     recoveryBounds.durationMs,
   );
+  if (typeof options.createLeaseToken !== "function") {
+    throw new TypeError("recovery createLeaseToken must be a function");
+  }
   if (typeof options.listCandidateKeys !== "function") {
     throw new TypeError("recovery listCandidateKeys must be a function");
   }

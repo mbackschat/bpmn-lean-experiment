@@ -7,12 +7,13 @@ import type {
 import {
   LeaseMutationResult,
   PostgresqlRecoveryLeaseStore,
+  RecoveryQueue,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   RecoveryLeaseStore,
 } from "@bpmn-lean/platform-recovery-runtime";
 
-export const RECOVERY_WORKER_SCHEMA_EPOCH = 42;
+export const RECOVERY_WORKER_SCHEMA_EPOCH = 44;
 const readinessFamily = "recovery-worker.readiness";
 
 type ReadinessRow = PostgresqlRow & Readonly<{
@@ -40,18 +41,17 @@ async function requireRecoveryWorkerStore(options: Omit<RecoveryWorkerReadinessO
   await requireSchemaEpoch(options.runtime);
   const store = options.leaseStore ?? new PostgresqlRecoveryLeaseStore(options.runtime);
   const itemKey = snapshotNonemptyBytes(options.createReadinessItemKey());
-  const leases = await store.claimCandidates({
+  const queue = await RecoveryQueue.open(store, {
     family: readinessFamily,
-    candidateKeys: [itemKey],
-    batchSize: 1,
     leaseDurationMs: options.leaseDurationMs,
     workerId: snapshotNonemptyBytes(options.workerId),
     createLeaseToken: options.createLeaseToken,
-  });
-  if (leases.length !== 1) {
+  }, { keys: [itemKey] });
+  const claimed = await queue.claim(false);
+  if (claimed === null) {
     throw new StoreContractError("recovery-worker readiness lease was not claimed");
   }
-  const completed = await store.complete(leases[0]!, async () => undefined);
+  const completed = await store.complete(claimed.lease, async () => undefined);
   if (completed !== LeaseMutationResult.Applied) {
     throw new StoreContractError("recovery-worker readiness lease was lost");
   }

@@ -38,6 +38,12 @@ A server that cannot start or close exits with 1 and says why once on stderr: a 
 
 Set `PLATFORM_WEB_ASSET_DIRECTORY` to serve one built web application from the same origin after all API routes. The directory must exist and be readable when the server starts; otherwise the server ends with that wrong setting before it opens anything. Static serving is limited to regular files contained within that directory, excludes `/api` and `/api/**`, and uses the web entry point only as the fallback for extensionless browser routes. The setting is absent by default, so the ordinary local API loop remains unchanged. The process closes the HTTP server and all composed resources once when it receives `SIGINT` or `SIGTERM`. It answers the requests under way first, which an engine that does not answer delays by 30 seconds at most, and a client that is still sending a body or still reading an answer by as long as it takes; a connection kept open for a next request adds up to 5 seconds. Then it closes what it holds and the process ends, also while a call to the engine still waits; only in local mode it first waits for the step of the [search for instances](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-the-search-goes-on) that is under way, 15 seconds at most. Nothing could be recorded any more by then, since the stores are closed: such a call loses only the line that would have told its end, and what it left open is settled by the next start of a local server or by the recovery Worker. Whoever stops the server by force has to leave it that time, as `stop_grace_period` in [`compose.yaml`](../../../compose.yaml) does.
 
+## Limits of long use
+
+One installation takes 4,096 deployments in all, unchanged files included. From 3,277 on each deployment warns its sender and the log, and after the last one it is answered 409 `engineDeploymentsFull`. The [operations specification](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-many-deployments-an-engine-takes) says what counts and what to do in time.
+
+The database keeps every ended instance with its history and only grows, by about 1.7 GB a year at 200 instances a day. The [backup guide](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#how-much-the-database-grows) has the numbers, and says why no row may be deleted by hand.
+
 ## Learn more
 
 - [Platform web application](../web/README.md) is the browser client for this API.

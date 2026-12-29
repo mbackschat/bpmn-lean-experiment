@@ -165,7 +165,7 @@ test("a look without an answer refuses no start, and one that is stored is sent 
   const other = platform(one);
   assert.deepEqual(await other.start("b"), conflict("otherStart"));
   const deaf = platform(one, other.rows, { describeDefinitionVersionStart: async () => ({ status: "unavailable" as Awaited<ReturnType<DefinitionVersionStarter["describeDefinitionVersionStart"]>>["status"] }) });
-  await assert.rejects(deaf.start("a"), { name: "DefinitionStartIntegrityError" });
+  await assert.rejects(deaf.start("a"), { name: "DefinitionStartUndecidedError" });
   assert.deepEqual(await other.start("a"), started(false));
 });
 
