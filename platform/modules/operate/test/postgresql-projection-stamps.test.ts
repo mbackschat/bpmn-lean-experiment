@@ -257,6 +257,23 @@ test("the metrics add the running instances to the totals of the finished ones, 
   assert.equal(await read(1, { contribution_json: null }), "unavailable", "nothing was counted of it");
 });
 
+test("the metrics go on where records of instances are lost, and say by how many they may be wrong", async () => {
+  const read = async (changed: Row) => {
+    const answer = await new PostgresqlFlowNodeMetricsReader({ runtime: { query: async () => ({ rows: [{ ...finished, ...running, ...changed }] }) } as never, maxAgeMs: 1_000 }).read(instance.definition);
+    if (answer.kind !== "available" || answer.read.value.kind !== "available") return answer.kind;
+    const { processInstances, lostRecords } = answer.read.value.snapshot.population;
+    return [processInstances, lostRecords];
+  };
+  assert.deepEqual(await read({}), [1, undefined]);
+  assert.deepEqual(await read({ population_head: "3" }), [1, 2], "of which version they were is not known");
+  const totals = { population_totals: { ...noTotals, instances: "7" }, population_head: "20" };
+  assert.deepEqual(await read({ ...totals, registration_count: "18", exact_population_count: "7" }), [8, 2], "the totals still count one of the two");
+  assert.deepEqual(await read({ ...totals, registration_count: "18", exact_population_count: "6" }), [8, 2], "and here both");
+  assert.equal(await read({ ...totals, registration_count: "18", exact_population_count: "5" }), "unavailable", "the totals count more than were ever lost");
+  assert.equal(await read({ ...totals, registration_count: "18", exact_population_count: "9" }), "unavailable", "the totals count too few");
+  assert.equal(await read({ registration_count: "2" }), "unavailable", "more are registered than were ever counted");
+});
+
 test("the metrics report damage in what is stored, and stay quiet about a projection that is only not current", async () => {
   const other = { ...finished, process_instance_id: Buffer.from("Instance_2") };
   const reported = async (rows: readonly Row[]) => {

@@ -64,7 +64,8 @@ export class FlowNodeMetricsTally {
     this.#notYetCounted += 1;
   }
 
-  result(definition: DeployedDefinitionVersion): Extract<FlowNodeMetricsResult, { kind: typeof FlowNodeMetricsResultKind.Available }> {
+  /** The sum, which can be wrong by `lostRecords` instances. */
+  result(definition: DeployedDefinitionVersion, lostRecords = 0): Extract<FlowNodeMetricsResult, { kind: typeof FlowNodeMetricsResultKind.Available }> {
     const result = decodeFlowNodeMetricsResult({
       kind: FlowNodeMetricsResultKind.Available,
       snapshot: {
@@ -77,6 +78,7 @@ export class FlowNodeMetricsTally {
           notYetCounted: this.#notYetCounted,
           withGap: this.#withGap,
           released: this.#released,
+          ...(lostRecords === 0 ? {} : { lostRecords }),
         },
         flowNodes: publicMetrics(this.#metrics),
       },

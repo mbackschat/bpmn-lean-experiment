@@ -118,11 +118,21 @@ The instance itself runs on, with its tasks and incidents, since the engine does
 
 A failing disk, or rows deleted by hand, can also take the record of an instance itself. The task list and the Incidents page then say that the platform has lost its record of so many instances, and the server's log has a line about it. The lists go on with all other instances. The instances themselves run on in the engine.
 
-Meanwhile a task or an incident of a lost instance can be missing in these lists, and an entry that somebody looks for and that is not there is told as probably done, never as certainly done. Where the record is gone from the table of the operations, the history pages of all instances and the step metrics of all versions are not available either.
+Meanwhile a task or an incident of a lost instance can be missing in these lists, and an entry that somebody looks for and that is not there is told as probably done, never as certainly done. The history of a lost instance is not available. The step metrics of every version say that they may be wrong by as many instances as were lost.
 
 1. **Check the disk and copy the database as it is now** before anything else.
-2. **Find out which instances they are.** Each instance has a record in two tables. Where one of them is lost, the other one still names it: `SELECT convert_from(process_instance_id, 'UTF8') FROM bpmn_platform.operate_process_instances EXCEPT SELECT convert_from(process_instance_id, 'UTF8') FROM bpmn_platform.work_processes;` names those that the task list lacks. With the two tables exchanged it names those that the Incidents page lacks.
-3. **[Put back Product 2's database](#putting-back-product-2s-database)** from a backup from before the loss. Nothing else brings the records back or makes the notice go. This is for the whole database and loses what the backup lacks, so weigh it against the instances found.
+2. **Have the instances recorded again.** Product 2 keeps the confirmed start of each instance in a table of its own and makes both records from it, the one for the tasks and the one for the operations. The statement below asks for that again wherever one of the two is gone, and names the instances. The recovery Workers then record and read them like new ones, and their tasks and incidents are in the lists again. An instance that has ended is recorded too, and its history is read as far as Temporal still keeps it.
+3. **Decide about the rest.** Where the start is gone as well, only [a backup from before the loss](#putting-back-product-2s-database) brings an instance back. It is for the whole database and loses what the backup lacks. The notice stays in either case until such a backup is put back, also when every instance is recorded again, because Product 2 only knows how many records were lost and not whose. The step metrics can then count an instance twice that had ended before the loss.
+
+```sql
+UPDATE bpmn_platform.confirmed_process_instances AS started
+SET operate_pending = true, work_pending = true
+WHERE started.state = 'confirmed' AND (
+  NOT EXISTS (SELECT 1 FROM bpmn_platform.operate_process_instances AS known WHERE known.process_instance_id = started.process_instance_id)
+  OR NOT EXISTS (SELECT 1 FROM bpmn_platform.work_processes AS known WHERE known.process_instance_id = started.process_instance_id)
+)
+RETURNING convert_from(started.process_instance_id, 'UTF8');
+```
 
 ## Timer starts
 

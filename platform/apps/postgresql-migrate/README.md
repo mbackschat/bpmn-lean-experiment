@@ -134,7 +134,7 @@ Besides:
 Neither the number of open instances nor the age of a reading takes the lists of tasks and incidents away any more, and lost rows do not either. No migration belongs to this. A strict reader of the former answers of `GET /api/v1/work-tasks` and `GET /api/v1/incidents` refuses the new optional fields:
 
 - `aged` says [how old a list is](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is), and `omittedTasks`, `omittedIncidents` and `omittedHeldSteps` how many entries [it does not show](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers). A caller that took an answer with 200 for a complete and recent list has to look at them.
-- `lostRecords` counts [instances whose record is gone](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) from the database, whose entries are missing.
+- `lostRecords` counts [instances whose record is gone](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) from the database, whose entries are missing. The population of the step metrics has the same optional field.
 - `unread.instances` names only instances whose reading failed, at most 100 of them, and `unread.omittedInstances` counts the others. Instances with the cause `notReadYet` are only counted in `causes`.
 - The tasks come in the order in which they are to be worked on, and no longer in that of their identities.
 

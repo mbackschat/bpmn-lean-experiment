@@ -51,8 +51,16 @@ export function stoppedInstanceTexts({ population: { stopped } }: FlowNodeMetric
     .map((reason) => `${processStopLabels[reason]}: ${stopped[reason]}`);
 }
 
-/** That every step number leaves instances out, `null` while none does. */
-export function missingStepsText({ population: { processInstances, withoutSteps, notYetCounted, withGap, released } }: FlowNodeMetricsSnapshot): string | null {
+/** That every step number leaves instances out or may be wrong, `null` while none does. */
+export function missingStepsText(snapshot: FlowNodeMetricsSnapshot): string | null {
+  const { lostRecords } = snapshot.population;
+  const leftOut = leftOutText(snapshot);
+  if (lostRecords === undefined) return leftOut;
+  const lost = `The platform lost its records of ${lostRecords} Process instance${lostRecords === 1 ? "" : "s"} of any version. The numbers may leave them out, or count them twice where they are recorded again.`;
+  return leftOut === null ? lost : `${leftOut} ${lost}`;
+}
+
+function leftOutText({ population: { processInstances, withoutSteps, notYetCounted, withGap, released } }: FlowNodeMetricsSnapshot): string | null {
   if (notYetCounted > 0 && notYetCounted === processInstances) {
     return `No steps have been read yet: ${processInstances === 1 ? "the only Process instance is" : `all ${processInstances} Process instances are`} new.`;
   }

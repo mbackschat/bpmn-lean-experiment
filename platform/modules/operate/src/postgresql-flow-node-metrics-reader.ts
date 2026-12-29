@@ -60,7 +60,8 @@ export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
  * that was ended outside the engine and can be read no more counts with what is retained of it, however old. One whose
  * steps were never read adds nothing and is only told of, until the maximum age has passed since its registration. One of
  * whose steps some can no longer be reached is only told of too, however long ago that was. An
- * empty exact population is available with empty metrics. Other missing, stale, future-dated, incomplete, corrupt, or
+ * empty exact population is available with empty metrics. Records of instances that are lost are told of by their number, with
+ * every version, since nobody knows which one they ran. Other missing, stale, future-dated, incomplete, corrupt, or
  * over-limit retained facts fail closed as `Unavailable`; a database query failure still propagates as infrastructure
  * failure. The result carries the cause of what nobody expects, a stored value no writer leaves, which is judged for
  * every member first, so that it is reported also while another member is only not current. Damage in the history of an
@@ -223,13 +224,14 @@ function decodeMetricsRead(
   if (first === undefined) throw new TypeError("metrics statement returned no context");
   const nowEpochMs = nonnegative(first.now_epoch_ms);
   const populationHead = nonnegative(first.population_head);
-  if (nonnegative(first.registration_count) !== populationHead) {
-    throw new TypeError("metrics population control drifted");
-  }
+  const lostRecords = populationHead - nonnegative(first.registration_count);
+  if (lostRecords < 0) throw new TypeError("metrics population control drifted");
   const open = first.registration_ordinal === null ? [] : rows;
   if (open.length > maximumOpenStoredInstances) return unavailableProjectionRead();
   const totals = decodeTotals(first);
-  if (totals.instances + open.length !== nonnegative(first.exact_population_count)) {
+  // The totals go on counting an instance whose record is lost, also beside itself once it is registered again.
+  const withoutRecord = totals.instances + open.length - nonnegative(first.exact_population_count);
+  if (withoutRecord < 0 || withoutRecord > lostRecords) {
     throw new TypeError("metrics totals and the instances beside them are not the population");
   }
 
@@ -261,7 +263,7 @@ function decodeMetricsRead(
   if (nowEpochMs - observedAfterEpochMs > maxAgeMs) {
     throw new ProjectionNotCurrentError("metrics projection freshness expired");
   }
-  return available(tally.result(definition), observedAfterEpochMs, maxAgeMs);
+  return available(tally.result(definition, lostRecords), observedAfterEpochMs, maxAgeMs);
 }
 
 function decodeTotals(row: MetricsReadRow): StepTotals {

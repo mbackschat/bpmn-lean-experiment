@@ -258,10 +258,11 @@ function decodeRead(
   if (first === undefined) throw new TypeError("projection read returned no context");
   const nowEpochMs = nonnegative(first.now_epoch_ms, "statement clock");
   const populationHead = nonnegative(first.population_head, "population head");
-  if (nonnegative(first.registration_count, "registration count") !== populationHead) {
-    throw new TypeError("projection population control drifted");
-  }
   if (first.registration_ordinal === null) {
+    const registrationCount = nonnegative(first.registration_count, "registration count");
+    if (registrationCount > populationHead) throw new TypeError("projection population control drifted");
+    // Whether it is one of those whose record is lost, nobody can tell. The incident list reports the loss.
+    if (registrationCount < populationHead) throw new ProjectionNotCurrentError("the instance may be one whose record is lost");
     return { kind: PostgresqlProjectionReadKind.NotFound };
   }
   const instance = decodeExactRegistration(first, populationHead);

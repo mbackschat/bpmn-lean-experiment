@@ -361,7 +361,7 @@ export function IncidentsOverview({
         They are those of the Process instances that the platform has known longest. The others appear as these are dealt with.
       </OmittedEntries>
       <LostRecords count={lostRecords} entries="incidents, held steps and untaken steps">
-        The instances themselves go on in the engine. Their records come back only with a backup of the platform’s database, as its backup and restore guide describes. Until then, what is missing here may still be open.
+        The instances themselves go on in the engine. The platform’s backup and restore guide describes how their records can be brought back. Until then, what is missing here may still be open.
       </LostRecords>
       {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps and untaken steps" />}
       {(shown || !loading) && error === null && incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && unread === null && lostRecords === null && !tellsFailingInstance(failing) && !tellsStandingEngine(failing) && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)

@@ -1,8 +1,19 @@
 /** What both shared lists tell while instances start: they stay readable, name what they lack, and grow old as before. */
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { after, before, beforeEach, test } from "node:test";
 
+import {
+  DefinitionsRecoveryFamily,
+  PostgresqlConfirmedProcessInstanceRepository,
+  PostgresqlConfirmedRegistrationRecoveryStep,
+  PostgresqlDefinitionsRecoveryCandidateSource,
+} from "@bpmn-lean/platform-definitions";
+import { PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
+import { PostgresqlWorkRepository } from "@bpmn-lean/platform-work";
+
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
+import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
 import { snapshotLists } from "./support/snapshot-lists.ts";
 import type { SnapshotList as List } from "./support/snapshot-lists.ts";
 
@@ -56,6 +67,44 @@ if (baseUrl === undefined) {
     });
     await runtime.query({ text: `UPDATE ${tables.items} SET observed_at = observed_at - ($1::bigint * interval '1 millisecond')`, values: [milliseconds] });
   };
+
+  test("the statement of the backup guide has lost instances recorded again from their starts, and their entries come back", async () => {
+    const guide = await readFile(new URL("../../../../../docs/BACKUP-AND-RESTORE-GUIDE.md", import.meta.url), "utf8");
+    const [, statement] = /^## If records of instances are lost\n[^]*?```sql\n([^]*?)```/mu.exec(guide)!;
+    const [starts, operate, work] = [new PostgresqlConfirmedProcessInstanceRepository(runtime), new PostgresqlProcessInstanceRepository(runtime), new PostgresqlWorkRepository(runtime)];
+    const delivery = new PostgresqlConfirmedRegistrationRecoveryStep({
+      runtime, work, operate: { recordConfirmedProcessInstance: async (session, publication) => { await operate.recordConfirmed(session, publication); } },
+    });
+    const ids = ["kept", "lostHere", "lostThere"];
+    const pending = new PostgresqlDefinitionsRecoveryCandidateSource(runtime);
+    const deliver = async () => {
+      for (const key of await pending.listCandidateKeys(DefinitionsRecoveryFamily.ConfirmedRegistration, 1_000)) {
+        const step = await delivery.prepare(key);
+        if ("apply" in step) await runtime.transaction(async (session) => { await step.apply(session); });
+      }
+    };
+    for (const id of ids) await starts.confirm(processPublication(id));
+    await deliver();
+    await runtime.query({ text: `
+      DELETE FROM bpmn_platform.operate_process_instances WHERE process_instance_id = 'lostHere';
+      DELETE FROM bpmn_platform.work_processes WHERE process_instance_id = 'lostThere'` });
+    const told = async () => {
+      const answers = [];
+      for (const list of lists()) {
+        await turn(list, 1);
+        const { told, lost } = await list.read();
+        answers.push([told.toSorted(), lost]);
+      }
+      return answers;
+    };
+    assert.deepEqual(await told(), [[["kept", "lostThere"], 1], [["kept", "lostHere"], 1]]);
+    const { rows } = await runtime.query({ text: statement! });
+    assert.deepEqual(rows.map((row) => row.convert_from).toSorted(), ["lostHere", "lostThere"]);
+    await deliver();
+    await runtime.query({ text: "SELECT pg_sleep(0.003)" });
+    assert.deepEqual(await told(), [[ids, 1], [ids, 1]], "how many were lost stays known");
+    assert.deepEqual((await runtime.query({ text: statement! })).rows, []);
+  });
 
   for (const index of [0, 1] as const) {
     const list = lists()[index];

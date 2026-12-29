@@ -53,7 +53,7 @@ test("lost records are told before the incidents with what can be done, and keep
   const html = render({ lostRecords: 2, incidents: [incident] });
   const line = html.indexOf("The platform has lost its record of 2 Process instances and cannot tell which. Where one of them is still running, its incidents, held steps and untaken steps are missing here.");
   assert.ok(0 < line && line < html.indexOf("Charge"));
-  assert.match(html, /come back only with a backup of the platform’s database/u);
+  assert.match(html, /backup and restore guide describes how their records can be brought back/u);
   assert.doesNotMatch(render({ lostRecords: 1 }), /No current incidents\./u);
 });
 
