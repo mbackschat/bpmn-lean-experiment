@@ -126,9 +126,26 @@ export interface HostWorkerOptions {
  */
 export const waitingPlaces = 6;
 
+/**
+ * How the engine's Worker asks for Workflow Tasks: eight polls on the queue all engine Workers share and eight on its own, which
+ * brings it the instances it holds in memory. Without a setting the SDK's core 1.27.0 makes that one and four.
+ *
+ * One is too few. Until its next Workflow Task, an instance whose Worker was replaced is reached through the shared queue, its
+ * Queries and its first command alike. Temporal Server 1.31.2 cuts that queue into four partitions, and what reaches one without a
+ * free poll is handed to the first partition, at most ten times a second from each (`matching.numTaskqueueReadPartitions`,
+ * `matching.forwarderMaxRatePerSecond`, `service/matching/pri_matcher.go`). Asked one after the other with two Queries each, 300 such
+ * instances took 16.6 s and 300 in memory 3.1 s, and a second Worker did not help (hosted measurement, 2026-12-29).
+ *
+ * Eight, because each partition but the first lends one waiting poll to the first, so that only a second one stays where the
+ * work arrives; the server spreads the polls evenly. A waiting poll holds one of the Worker's 40 places for Workflow Tasks, so seven
+ * fewer are left to the instances in memory, whose steps run in one thread anyway. All 16 are requests on the one connection. A
+ * server takes 1,200 of them per Namespace at each of its frontends (`frontend.namespaceCount`), enough for 75 Workers.
+ */
+export const workflowPolls = { maxConcurrentWorkflowTaskPolls: 16, nonStickyToStickyPollRatio: 0.5 } as const;
+
 export interface WorkerParts {
   /** The engine's own Worker, which also runs the Workflows. */
-  readonly engine: WorkerPart;
+  readonly engine: WorkerPart & typeof workflowPolls;
   /** The Activities that wait for the population ingress (`WaitingActivity`). */
   readonly waiting: WorkerPart;
   readonly handlers: readonly WorkerPart[];
@@ -138,7 +155,7 @@ export interface WorkerParts {
 export function workerParts(options: Omit<HostWorkerOptions, "connection">): WorkerParts {
   const handlers = handlerParts(options.taskQueue, options.effects, options.callsPerHandler);
   return {
-    engine: { taskQueue: options.taskQueue, activities: createEngineActivities({ scriptTimeoutMs: options.scriptTimeoutMs }) },
+    engine: { taskQueue: options.taskQueue, activities: createEngineActivities({ scriptTimeoutMs: options.scriptTimeoutMs }), ...workflowPolls },
     waiting: {
       taskQueue: waitingQueue(options.taskQueue),
       activities: createWaitingActivities(),
