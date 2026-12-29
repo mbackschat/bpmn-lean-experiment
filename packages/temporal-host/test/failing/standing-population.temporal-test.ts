@@ -250,7 +250,8 @@ test("a deleted instance is gone for who asks and who lists, the one beside it s
   await assert.rejects(elsewhere.instancesSince(queue, null, null));
 
   const ingressId = populationIngressWorkflowId(queue);
-  await environment.client.workflow.getHandle(ingressId).terminate("ended by hand");
+  // Deleted while it runs: one that has closed is only removed once the server has stored how far its queue got, by default
+  // every 30 s (`history.transferProcessorUpdateAckInterval`, server v1.31.2, transfer_queue_task_executor_base.go).
   await remove(ingressId);
   assert.deepEqual(await population.sighting(), { kind: PopulationSightingKind.Absent });
   await createdPopulation(environment.client, queue, queue, config);
