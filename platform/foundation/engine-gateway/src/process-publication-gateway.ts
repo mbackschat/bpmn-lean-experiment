@@ -6,6 +6,7 @@
 import {
   EnginePublicationStatus,
   EngineStop,
+  EngineStopReason,
   observeEngineProcessExecution,
   observeEngineProcessFlowNodeOccurrences,
   parseEngineProcessLocator,
@@ -18,6 +19,7 @@ import {
   ExecutionPublicationResultKind,
   FlowNodeOccurrencePublicationResultKind,
   ProcessStop,
+  ProcessStopReason,
   type CommittedTransitionBatch,
   type CurrentCommittedExecution,
   type ExecutionPublicationResult,
@@ -94,11 +96,19 @@ const processStops: Readonly<Record<EngineStop, ProcessStop>> = {
   [EngineStop.StoppedUnknown]: ProcessStop.StoppedUnknown,
 };
 
-function currentExecution({ revision, state, stopped }: EngineCommittedState): CurrentCommittedExecution {
+const processStopReasons: Readonly<Record<EngineStopReason, ProcessStopReason>> = {
+  [EngineStopReason.WaitingInstancesFull]: ProcessStopReason.WaitingInstancesFull,
+  [EngineStopReason.WaitedAddressesFull]: ProcessStopReason.WaitedAddressesFull,
+  [EngineStopReason.RecordPartFull]: ProcessStopReason.RecordPartFull,
+  [EngineStopReason.EarlierEntry]: ProcessStopReason.EarlierEntry,
+};
+
+function currentExecution({ revision, state, stopped, stopReason }: EngineCommittedState): CurrentCommittedExecution {
   return {
     revision,
     state: structuredClone(state) as unknown as CurrentCommittedExecution["state"],
     ...(stopped === undefined ? {} : { stopped: processStops[stopped] }),
+    ...(stopReason === undefined ? {} : { stopReason: processStopReasons[stopReason] }),
   };
 }
 

@@ -194,6 +194,8 @@ export { PostgresqlInstanceReleaseRepository } from "./postgresql-instance-relea
 export { SqliteInstanceReleaseRepository } from "./sqlite-instance-release-repository.js";
 export { HistoryLossesHttpRoutes, type HistoryInstancesReading, type HistoryLossesReading } from "./history-losses-http-routes.js";
 export { readPostgresqlHistoryLosses } from "./postgresql-history-losses.js";
+export { StoppedInstancesHttpRoutes, type StoppedInstancesReading } from "./stopped-instances-http-routes.js";
+export { readPostgresqlStoppedInstances } from "./postgresql-stopped-instances.js";
 export { IncidentHttpRoutes } from "./incident-http-routes.js";
 export { ProcessInstanceSearchService } from "./process-instance-search-service.js";
 export { SqliteProcessInstanceRepository } from "./sqlite-process-instance-repository.js";

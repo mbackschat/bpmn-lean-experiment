@@ -10,6 +10,7 @@ import {
   decodeCanonicalOperatorAuditExport,
   decodeFlowNodeMetricsResult,
   decodeProcessInstanceSearchPage,
+  decodePublicStoppedInstances,
   decodePublicUnknownInstances,
   decodeWorkTaskSnapshot,
   definitionVersionStartPath,
@@ -18,6 +19,7 @@ import {
   instanceReleasePath,
   operatorAuditExportPath,
   processInstancesPath,
+  stoppedInstancesPath,
   unknownInstancesPath,
   workTaskClaimPath,
   workTaskCompletionPath,
@@ -142,11 +144,15 @@ test("an instance ended outside the engine keeps its last state with a mark, and
   await withPlatform(async ({ engine, send, start, metrics }) => {
     const processInstanceId = await start();
     assert.deepEqual(await metrics(), { population: { processInstances: 1, stopped: running, withoutSteps: 0, notYetCounted: 0, withGap: 0, released: 0 }, review: review({ running: 1 }) });
+    const listed = async () => decodePublicStoppedInstances((await send("GET", stoppedInstancesPath())).body);
+    assert.deepEqual(await listed(), { count: 0, named: [], everyInstance: false });
     assert.equal(decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks.length, 1);
 
     engine("endedOutside");
     const ended = { population: { processInstances: 1, stopped: { ...running, endedOutsideEngine: 1 }, withoutSteps: 0, notYetCounted: 0, withGap: 0, released: 0 }, review: review({ stopped: 1 }) };
     assert.deepEqual(await metrics(), ended);
+    const { count, named } = await listed();
+    assert.deepEqual([count, named.map(({ instance, stopped, stopReason }) => [instance.processInstanceId, stopped, stopReason])], [1, [[processInstanceId, "endedOutsideEngine", null]]]);
     assert.deepEqual(decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks, []);
     assert.equal((await send("GET", workTaskPath({ processInstanceId, elementId: "Review", activation: 1 }))).status, 404);
 

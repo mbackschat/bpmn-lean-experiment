@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { decodePublicEnginePopulation, decodePublicFailingInstances, definitionVersionStartPath, enginePopulationPath, failingInstancesPath, historyLossesPath, instanceSearchPath } from "@bpmn-lean/platform-contracts";
+import { decodePublicEnginePopulation, decodePublicFailingInstances, definitionVersionStartPath, enginePopulationPath, failingInstancesPath, historyLossesPath, instanceSearchPath, stoppedInstancesPath } from "@bpmn-lean/platform-contracts";
 import { EngineFailingReason, EnginePart, createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import { createPlatformServer } from "@bpmn-lean/platform-server";
 
@@ -75,19 +75,20 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     return decodePublicFailingInstances(read.body);
   };
   const idOf = (body: unknown) => (body as Readonly<{ instance: Readonly<{ processInstanceId: string }> }>).instance.processInstanceId;
+  const ingress = { known: true, stands: [], waiting: { instances: { held: 0, limit: 8_192 }, addresses: { held: 0, limit: 65_536 } }, cutSignals: [] };
   try {
     await runtime.listen();
     const deployed = await send("POST", `/api/v1/definitions?sourceId=failing.bpmn&semanticProfile=${profile}`, Uint8Array.from(source), "application/bpmn+xml");
     assert.equal(deployed.status, 201, JSON.stringify(deployed.body));
     const first = await start("first");
     assert.equal(first.status, 201, JSON.stringify(first.body));
-    assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } });
+    assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress } });
     assert.deepEqual(await send("GET", historyLossesPath()), { status: 200, body: { withGap: { count: 0, first: [] }, recovery: null, retentionMs: 604_800_000 } });
     const engineOf = await send("GET", enginePopulationPath());
     assert.equal(engineOf.status, 200, JSON.stringify(engineOf.body));
     const { look, known } = decodePublicEnginePopulation(engineOf.body);
     assert.deepEqual([look, known?.olderSince], ["same", null]);
-    for (const path of [failingInstancesPath(), historyLossesPath(), enginePopulationPath(), instanceSearchPath()]) {
+    for (const path of [failingInstancesPath(), historyLossesPath(), stoppedInstancesPath(), enginePopulationPath(), instanceSearchPath()]) {
       assert.deepEqual(privateFactPaths((await send("GET", path)).body), [], path);
     }
 
@@ -95,7 +96,7 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     const open = await start("second");
     assert.deepEqual([open.status, (open.body as Readonly<{ error: Readonly<{ code: string }> }>).error.code], [503, "startFailing"]);
     const { instances, unnamed, engine } = await listed();
-    assert.deepEqual(engine, { more: false, ingress: { known: true, stands: [] }, parts: [{ part: "ingress", reason: "failed", count: 1, since: "1970-01-01T00:00:00.500Z" }] });
+    assert.deepEqual(engine, { more: false, ingress, parts: [{ part: "ingress", reason: "failed", count: 1, since: "1970-01-01T00:00:00.500Z" }] });
     assert.deepEqual([instances.map(({ start: unconfirmed }) => unconfirmed), unnamed], [[false, true], 0]);
     assert.equal(instances[0]?.instance.processInstanceId, idOf(first.body));
 
@@ -103,7 +104,7 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     const again = await start("second");
     assert.equal(again.status, 200, JSON.stringify(again.body));
     assert.equal(idOf(again.body), instances[1]?.instance.processInstanceId, "the start that was open, and no second instance");
-    assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } });
+    assert.deepEqual(await listed(), { instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress } });
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });

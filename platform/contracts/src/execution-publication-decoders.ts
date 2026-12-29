@@ -13,6 +13,7 @@ import {
   ExecutionRoleKind,
   ProcessStatus,
   ProcessStop,
+  ProcessStopReason,
   executionPublicationExportFormat,
   stateOccurrenceRoles,
 } from "./execution-publications.js";
@@ -42,6 +43,9 @@ const maximumLimit = 100;
 const inputKinds: ReadonlySet<unknown> = new Set(Object.values(ExecutionInputKind));
 const statuses: ReadonlySet<unknown> = new Set(Object.values(ProcessStatus));
 const processStops: ReadonlySet<unknown> = new Set(Object.values(ProcessStop));
+const processStopReasons: ReadonlySet<unknown> = new Set(Object.values(ProcessStopReason));
+const isProcessStop = (value: unknown): value is ProcessStop => processStops.has(value);
+const isProcessStopReason = (value: unknown): value is ProcessStopReason => processStopReasons.has(value);
 
 export function decodeExecutionPublicationRequest(
   value: unknown,
@@ -284,18 +288,26 @@ function requireRole(value: unknown, label: string): void {
   }
 }
 
+/** How an instance stopped without a BPMN end; only one that the engine stopped has a reason. */
+export function decodeProcessStop(stopped: unknown, stopReason: unknown, label: string): Readonly<{ stopped: ProcessStop; stopReason?: ProcessStopReason }> {
+  if (!isProcessStop(stopped)) throw new TypeError(`${label}.stopped is no reason of a running state`);
+  if (stopReason === undefined) return { stopped };
+  if (stopped !== ProcessStop.StoppedByEngine || !isProcessStopReason(stopReason)) throw new TypeError(`${label}.stopReason is no reason of the engine's`);
+  return { stopped, stopReason };
+}
+
 function requireCurrent(value: unknown, processInstanceId: string, head: number, isPublic: boolean): void {
   requireObject(value, "execution publication current");
   const stopped = Object.hasOwn(value, "stopped");
   const released = isPublic && Object.hasOwn(value, "released");
-  exact(value, "execution publication current", ["revision", "state", ...(stopped ? ["stopped"] : []), ...(released ? ["released"] : [])]);
+  const stopReason = Object.hasOwn(value, "stopReason");
+  exact(value, "execution publication current", ["revision", "state", ...(stopped ? ["stopped"] : []), ...(stopReason ? ["stopReason"] : []), ...(released ? ["released"] : [])]);
   if (readOwn(value, "revision") !== head) {
     throw new TypeError("execution publication current revision does not equal head");
   }
   const { status } = requireState(readOwn(value, "state"), processInstanceId, "execution publication current.state");
-  if (stopped && (status !== ProcessStatus.Running || !processStops.has(readOwn(value, "stopped")))) {
-    throw new TypeError("execution publication current.stopped is no reason of a running state");
-  }
+  if (stopped && status !== ProcessStatus.Running) throw new TypeError("execution publication current.stopped is no reason of a running state");
+  if (stopped || stopReason) decodeProcessStop(readOwn(value, "stopped"), stopReason ? readOwn(value, "stopReason") : undefined, "execution publication current");
   if (released && (stopped || status !== ProcessStatus.Running || readOwn(value, "released") !== true)) {
     throw new TypeError("execution publication current.released belongs to a running state alone");
   }

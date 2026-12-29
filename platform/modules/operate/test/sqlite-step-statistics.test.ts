@@ -138,6 +138,29 @@ test("the reason of a stop that arrives after the last step brings the instance 
   });
 });
 
+test("every stopped instance is counted and named with its reason, the one that began last first", async () => {
+  await withStore(async ({ start, finish, executions, occurrences, statistics, execute }) => {
+    assert.deepEqual(await statistics.stoppedInstances(), { count: 0, named: [] });
+    const stop = async (id: string, over: object) => {
+      const one = await start(id);
+      await executions.applyPage(one, of(firstPage(), id));
+      await occurrences.applyPage(one, of(occurrenceFirstPage(), id));
+      await executions.applyPage(one, of({ ...headOnlyPage(2, false), current: { ...current(2), ...over } }, id));
+    };
+    await stop("full", { stopped: "stoppedByEngine", stopReason: "waitingInstancesFull" });
+    await stop("without", { stopped: "stoppedByEngine" });
+    await finish("done");
+    await start("running");
+    await stop("ended\u0000", { stopped: "endedOutsideEngine" });
+    const named = async () => (await statistics.stoppedInstances()).named.map(({ instance, stopped, stopReason }) => [instance.processInstanceId, stopped, stopReason]);
+    assert.equal((await statistics.stoppedInstances()).count, 3);
+    assert.deepEqual(await named(), [["ended\u0000", "endedOutsideEngine", null], ["without", "stoppedByEngine", null], ["full", "stoppedByEngine", "waitingInstancesFull"]]);
+    execute("UPDATE step_population_totals SET stopped_by_engine = 70");
+    const { count, named: some } = await statistics.stoppedInstances();
+    assert.deepEqual([count, some.length], [71, 3], "one that is not found is counted all the same");
+  });
+});
+
 test("an instance that can be read no more stays beside the totals, so that the engine is asked for it again", async () => {
   await withStore(async ({ start, executions, occurrences, cut }) => {
     const one = await start("one");

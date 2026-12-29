@@ -1,4 +1,4 @@
-import { ProcessStop } from "@bpmn-lean/platform-contracts";
+import { ProcessStop, ProcessStopReason } from "@bpmn-lean/platform-contracts";
 import type { PublicCommittedExecution } from "@bpmn-lean/platform-contracts";
 
 /** What the interface calls each reason an instance stopped for without a BPMN end. */
@@ -19,4 +19,22 @@ export const releasedLabel = "Unknown to Temporal, released";
 export function currentStatus({ state: { status }, stopped, released }: PublicCommittedExecution): string {
   if (released === true) return `${releasedLabel}, last status ${status}`;
   return stopped === undefined ? status : `${processStopLabels[stopped]}, last status ${status}`;
+}
+
+const reasonTexts: Readonly<Record<ProcessStopReason, string>> = {
+  [ProcessStopReason.WaitingInstancesFull]: "It came to wait for a Message or a Signal while as many instances waited as the engine takes.",
+  [ProcessStopReason.WaitedAddressesFull]: "It came to wait for a Message or a Signal while the waiting instances waited for as many different names and correlation values as the engine takes.",
+  [ProcessStopReason.RecordPartFull]: "It came to wait for a Message or a Signal, and the part of the engine's record that its identity belongs to was full. A new instance is likely to find room.",
+  [ProcessStopReason.EarlierEntry]: "An earlier instance of the same identity was ended or reset in Temporal, and what the engine still held of it stood in the way. A new instance has another identity.",
+};
+
+const withoutReason: Readonly<Record<ProcessStop, string>> = {
+  [ProcessStop.StoppedByEngine]: "The engine stopped it. The reason is not known.",
+  [ProcessStop.EndedOutsideEngine]: "It was ended in Temporal, by a request or by the Temporal server itself.",
+  [ProcessStop.StoppedUnknown]: "Nothing tells why it stopped.",
+};
+
+/** Why an instance stopped, in a whole sentence. */
+export function stopReasonText(stopped: ProcessStop, stopReason: ProcessStopReason | null): string {
+  return stopReason === null ? withoutReason[stopped] : reasonTexts[stopReason];
 }

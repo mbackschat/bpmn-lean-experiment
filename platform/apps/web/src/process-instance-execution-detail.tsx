@@ -34,7 +34,7 @@ import { ProcessOperatorHistory } from "./process-operator-history.tsx";
 import styles from "./process-instance-execution-detail.module.css";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
-import { currentStatus, processStopLabels, releasedLabel } from "./process-stop-label.ts";
+import { currentStatus, processStopLabels, releasedLabel, stopReasonText } from "./process-stop-label.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { owedFocus, queueFocus } from "./queued-focus.ts";
 import type { FocusOwed } from "./queued-focus.ts";
@@ -404,6 +404,8 @@ export function ExecutionOverview({
         <Fact label="Semantic profile" value={instance.definition.semanticProfile} />
         <Fact label="Head revision" value={String(publication.headRevision)} />
         <Fact label="Current status" value={currentStatus(publication.current)} />
+        {publication.current.stopped === undefined ? null
+          : <Fact label="Why it stopped" value={stopReasonText(publication.current.stopped, publication.current.stopReason ?? null)} />}
         <Fact label="Logical time" value={`${publication.current.state.logicalTimeMs} ms`} />
         {publication.gaps.length === 0 ? null : (
           <Fact label="History" value={`Incomplete: ${missingRevisions(publication.gaps)} missing (see the History tab)`} />

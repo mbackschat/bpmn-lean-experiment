@@ -12,10 +12,12 @@ import type {
   FailingInstanceReason,
   InternalFailureReporter,
   PublicApiErrorResponse,
+  PublicEngineIngress,
   PublicFailingInstance,
   PublicFailingInstances,
   PublicProcessInstanceIdentity,
   PublicStandingEnginePart,
+  PublicWaitingRoom,
 } from "@bpmn-lean/platform-contracts";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
@@ -27,7 +29,12 @@ export type FailingInstancesReading = Readonly<{
   instances: readonly Readonly<{ processInstanceId: string; reason: FailingInstanceReason; sinceEpochMs: number | null }>[];
   more: boolean;
   engine: Readonly<{ parts: readonly Readonly<{ part: EnginePart; reason: FailingInstanceReason; sinceEpochMs: number | null }>[]; more: boolean;
-    ingress: Readonly<{ known: boolean; stands: readonly Readonly<{ cause: EngineStandCause; sinceEpochMs: number | null }>[] }> }>;
+    ingress: Readonly<{
+      known: boolean;
+      stands: readonly Readonly<{ cause: EngineStandCause; sinceEpochMs: number | null }>[];
+      waiting: PublicWaitingRoom | null;
+      cutSignals: readonly Readonly<{ atEpochMs: number; processInstanceId: string | null; reached: number }>[];
+    }> }>;
 }>;
 
 type FailingInstancesHttpRoutesOptions = Readonly<{
@@ -87,12 +94,22 @@ export class FailingInstancesHttpRoutes {
         instance: record.instance, start: !record.confirmed, reason, since: instant(sinceEpochMs),
       });
     }
-    const { known, stands } = engine.ingress;
     return decodePublicFailingInstances({
       instances: instances.sort(compareFailingInstances), unnamed, more,
       engine: { parts: standingParts(engine.parts), more: engine.more,
-        ingress: { known, stands: stands.map(({ cause, sinceEpochMs }) => ({ cause, since: instant(sinceEpochMs) })) } },
+        ingress: await this.#ingress(request, engine.ingress) },
     });
+  }
+
+  async #ingress(request: Request, { known, stands, waiting, cutSignals }: FailingInstancesReading["engine"]["ingress"]): Promise<PublicEngineIngress> {
+    // The engine tells the last one last. Two of the same instant keep that order.
+    const newestFirst = [...cutSignals].reverse().sort((left, right) => right.atEpochMs - left.atEpochMs);
+    const cuts = await Promise.all(newestFirst.map(async ({ atEpochMs, processInstanceId, reached }) => {
+      const record = processInstanceId === null ? null : await this.#find(request, processInstanceId);
+      return { at: new Date(atEpochMs).toISOString(), instance: record?.instance ?? null, reached };
+    }));
+    return { known, waiting, stands: stands.map(({ cause, sinceEpochMs }) => ({ cause, since: instant(sinceEpochMs) })),
+      cutSignals: cuts };
   }
 
   /** A record that cannot be read hides its own instance's name alone. */

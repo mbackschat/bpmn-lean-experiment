@@ -8,7 +8,7 @@ import {
   createSharedPlatformServer,
   PlatformStorageMode,
 } from "@bpmn-lean/platform-server";
-import { decodePublicEnginePopulation, decodePublicFailingInstances, decodePublicHistoryLosses, enginePopulationPath, failingInstancesPath, historyLossesPath } from "@bpmn-lean/platform-contracts";
+import { decodePublicEnginePopulation, decodePublicFailingInstances, decodePublicHistoryLosses, decodePublicStoppedInstances, enginePopulationPath, failingInstancesPath, historyLossesPath, stoppedInstancesPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReport } from "@bpmn-lean/platform-contracts";
 import type { BpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
 import type {
@@ -117,7 +117,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
   const statements: string[] = [];
   const readiness = fakeDatabase(statements, []);
   const engine = { ...fakeEngine([]), processOperations: {
-    failingInstances: async () => ({ instances: [{ processInstanceId: "unknown", reason: "failed", sinceEpochMs: null }], more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } }),
+    failingInstances: async () => ({ instances: [{ processInstanceId: "unknown", reason: "failed", sinceEpochMs: null }], more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [] } } }),
     historyRetentionMs: async () => 604_800_000,
     sighting: async () => ({ kind: "ended" }),
   } } as unknown as BpmnEngineGatewayRuntime;
@@ -128,6 +128,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
         query: async (asked) => {
           const answer = await readiness.query(asked);
           if (asked.text.includes("AS with_gap")) return { rows: [{ with_gap: "0", first_with_gap: [], refused: "0", first_refused: [], at_risk: "2", oldest_read_at: String(302_400_000 - Number(asked.values?.[0])) }], rowCount: 1 } as never;
+          if (asked.text.includes("AS stopped_count")) return { rows: [{ stopped_count: "3", public_identity_json: null, stopped: null, stop_reason: null }], rowCount: 1 } as never;
           if (asked.text.includes("operate_engine_population")) return { rows: [], rowCount: 1 };
           return asked.text.includes("confirmed_process_instances") ? { rows: [], rowCount: 0 } : answer as never;
         },
@@ -141,7 +142,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
     statements.length = 0;
     const response = await fetch(`${origin}${failingInstancesPath()}`, { signal: AbortSignal.timeout(2_000) });
     assert.equal(response.status, 200);
-    assert.deepEqual(decodePublicFailingInstances(await response.json()), { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } });
+    assert.deepEqual(decodePublicFailingInstances(await response.json()), { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [] } } });
     assert.equal(statements.length, 1);
     assert.match(statements[0]!, /confirmed_process_instances/u);
     const losses = await fetch(`${origin}${historyLossesPath()}`, { signal: AbortSignal.timeout(2_000) });
@@ -151,6 +152,8 @@ test("shared composition tells the instances the engine keeps failing at, and as
       recovery: { atRisk: { instances: 2, oldestReadAt: null }, givenUp: { count: 0, first: [] } },
     });
     assert.equal(statements.length, 2);
+    const stopped = await fetch(`${origin}${stoppedInstancesPath()}`, { signal: AbortSignal.timeout(2_000) });
+    assert.deepEqual(decodePublicStoppedInstances(await stopped.json()), { count: 3, named: [], everyInstance: true });
     const engineOf = await fetch(`${origin}${enginePopulationPath()}`, { signal: AbortSignal.timeout(2_000) });
     assert.deepEqual([engineOf.status, decodePublicEnginePopulation(await engineOf.json()).look], [200, "ended"]);
   } finally {

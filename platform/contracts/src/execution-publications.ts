@@ -179,11 +179,29 @@ export const ProcessStop = {
 
 export type ProcessStop = typeof ProcessStop[keyof typeof ProcessStop];
 
-/** `stopped` is present exactly when the instance stopped without a BPMN end; `state` is then its last one. */
+/** Why the engine stopped an instance: it did not take note of what the instance waits for, so no Message or Signal could reach it. */
+export const ProcessStopReason = {
+  /** As many instances as the engine takes were waiting for a Message or a Signal already. */
+  WaitingInstancesFull: "waitingInstancesFull",
+  /** The waiting instances waited at as many different addresses, a name with its correlation values, as the engine takes. */
+  WaitedAddressesFull: "waitedAddressesFull",
+  /** The part of the engine's record that this instance belongs to was full, although the whole was not. */
+  RecordPartFull: "recordPartFull",
+  /** An earlier instance of the same identity ended outside the engine and left an entry that is taken for a later one. */
+  EarlierEntry: "earlierEntry",
+} as const;
+
+export type ProcessStopReason = typeof ProcessStopReason[keyof typeof ProcessStopReason];
+
+/**
+ * `stopped` is present exactly when the instance stopped without a BPMN end; `state` is then its last one. `stopReason` may be
+ * there where the engine stopped it: a reason this release does not know is left out.
+ */
 export type CurrentCommittedExecution = Readonly<{
   revision: number;
   state: ExecutionState;
   stopped?: ProcessStop;
+  stopReason?: ProcessStopReason;
 }>;
 
 /**

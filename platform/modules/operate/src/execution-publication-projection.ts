@@ -293,15 +293,17 @@ function withBothReadings(retained: CurrentCommittedExecution, read: CurrentComm
   const { broadcasts: retainedBroadcasts, ...retainedState } = retained.state;
   const { broadcasts: readBroadcasts, ...readState } = read.state;
   if (!sameJson(retainedState, readState) || contradicts(retainedBroadcasts, readBroadcasts) ||
-      contradicts(retained.stopped, read.stopped)) {
+      contradicts(retained.stopped, read.stopped) || contradicts(retained.stopReason, read.stopReason)) {
     throw integrity("publication current state changed at an accepted revision");
   }
   const broadcasts = retainedBroadcasts ?? readBroadcasts;
   const stopped = retained.stopped ?? read.stopped;
+  const stopReason = retained.stopReason ?? read.stopReason;
   return {
     ...retained,
     state: { ...retainedState, ...(broadcasts === undefined ? {} : { broadcasts }) },
     ...(stopped === undefined ? {} : { stopped }),
+    ...(stopReason === undefined ? {} : { stopReason }),
   };
 }
 

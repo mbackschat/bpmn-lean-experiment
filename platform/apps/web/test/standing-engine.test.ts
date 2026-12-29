@@ -17,9 +17,9 @@ const { StandingEngineSection, tellsStandingEngine } = await loadSection();
 const part = (over: Partial<PublicStandingEnginePart> = {}): PublicStandingEnginePart =>
   ({ part: "ingress", reason: "failed", count: 1, since: "2026-12-28T00:00:00.000Z", ...over });
 type Ingress = PublicFailingInstances["engine"]["ingress"];
-const standing = (parts: readonly PublicStandingEnginePart[], more = false, ingress: Ingress = { known: true, stands: [] }): View =>
+const standing = (parts: readonly PublicStandingEnginePart[], more = false, ingress: Ingress = { known: true, stands: [], waiting: null, cutSignals: [] }): View =>
   ({ instances: [], unnamed: 0, more: false, engine: { parts, more, ingress } });
-const saying = (...stands: readonly PublicEngineStand[]): View => standing([], false, { known: true, stands });
+const saying = (...stands: readonly PublicEngineStand[]): View => standing([], false, { known: true, stands, waiting: null, cutSignals: [] });
 const render = (view: View): string => renderToStaticMarkup(createElement(StandingEngineSection, { view })).replaceAll("<!-- -->", "");
 
 test("a standing ingress is told in plain words, with the reason, since when, and what an operator can and must not do", () => {
@@ -65,7 +65,7 @@ test("an engine that fails at no step and stands all the same says why, since wh
 });
 
 test("an engine that did not answer is not said to go on, unless its failing entrance says why it cannot", () => {
-  const silent = { known: false, stands: [] };
+  const silent = { known: false, stands: [], waiting: null, cutSignals: [] };
   const html = render(standing([], false, silent));
   assert.match(html, /Whether Messages and new starts go on is not known.*none of its Workers runs.*release cannot continue what an earlier one began.*log of the engine Worker/su);
   assert.doesNotMatch(html, /stand still/u);

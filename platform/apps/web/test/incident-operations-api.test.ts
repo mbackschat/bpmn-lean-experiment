@@ -52,13 +52,14 @@ test("uses exact public routes and accepts only route-specific success statuses"
     incident,
     { state: "indeterminate", actionId: "action-1", interaction: retry },
     { events: [], nextCursor: null },
-    { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [] } } },
+    { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [] } } },
     { withGap: { count: 0, first: [] }, recovery: null, retentionMs: null },
+    { count: 4, named: [], everyInstance: true },
     { look: "absent", hasRegisteredVersion: false, known: null },
     { looking: true, searchedAt: null, versions: [], deployments: [], moreVersions: false, undecided: 3, takenUp: 0, foreign: 0 },
     { population: "same", olderSince: null, withoutEnd: 7, unknown: 0, tooEarly: 0, instances: [], unreadable: 0, releases: [], runningAgain: { count: 0, first: [] } },
   ];
-  const statuses = [200, 200, 202, 200, 200, 200, 200, 200, 200];
+  const statuses = [200, 200, 202, 200, 200, 200, 200, 200, 200, 200];
   const client = new IncidentOperationsApiClient("https://platform.example", async (input, init) => {
     const url = new URL(String(input));
     requests.push({
@@ -75,6 +76,7 @@ test("uses exact public routes and accepts only route-specific success statuses"
   await client.readAudit({ actorId: "operator-1", limit: 25 });
   assert.equal((await client.listFailingInstances()).unnamed, 1);
   assert.equal((await client.readHistoryLosses()).withGap.count, 0);
+  assert.equal((await client.listStoppedInstances()).count, 4);
   assert.equal((await client.readEnginePopulation()).look, "absent");
   assert.equal((await client.readInstanceSearch()).undecided, 3);
   assert.equal((await client.readUnknownInstances()).withoutEnd, 7);
@@ -102,6 +104,10 @@ test("uses exact public routes and accepts only route-specific success statuses"
   }, {
     method: "GET",
     path: "/api/v1/history-losses",
+    body: null,
+  }, {
+    method: "GET",
+    path: "/api/v1/stopped-instances",
     body: null,
   }, {
     method: "GET",

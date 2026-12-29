@@ -36,6 +36,7 @@ export * from "./publication-identity.js";
 export * from "./public-json-value.js";
 export * from "./flow-node-occurrence-publication-decoders.js";
 export * from "./failing-instances.js";
+export * from "./stopped-instances.js";
 export * from "./engine-population.js";
 export * from "./engine-value-bounds.js";
 export * from "./instance-search.js";

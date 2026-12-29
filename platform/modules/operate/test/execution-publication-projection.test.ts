@@ -7,7 +7,7 @@ import {
   applyExecutionPublicationPage,
   createEmptyExecutionPublicationProjection,
 } from "@bpmn-lean/platform-operate";
-import { ProcessStop } from "@bpmn-lean/platform-contracts";
+import { ProcessStop, ProcessStopReason } from "@bpmn-lean/platform-contracts";
 import type { ExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
 
 import {
@@ -94,6 +94,11 @@ test("learns at an accepted revision why the instance stopped, and neither forge
   assert.deepEqual([prior.current?.stopped, marked.current?.stopped], [undefined, "stoppedByEngine"]);
   assert.deepEqual(applyExecutionPublicationPage(marked, page), marked, "a reading that began before the stop");
   assert.throws(() => applyExecutionPublicationPage(marked, stopped(ProcessStop.EndedOutsideEngine)), /current state changed/u);
+  const because = (reason: ProcessStopReason) => ({ ...page, current: { ...stopped(ProcessStop.StoppedByEngine).current, stopReason: reason } });
+  const told = applyExecutionPublicationPage(marked, because(ProcessStopReason.WaitingInstancesFull));
+  assert.deepEqual(told.current, { ...marked.current, stopReason: "waitingInstancesFull" }, "a stop that was stored before its reason was told");
+  assert.deepEqual(applyExecutionPublicationPage(told, stopped(ProcessStop.StoppedByEngine)), told);
+  assert.throws(() => applyExecutionPublicationPage(told, because(ProcessStopReason.EarlierEntry)), /current state changed/u);
 });
 
 test("a Signal thrown at an accepted revision stays known although a later reading, after a rollover, names it no more", () => {

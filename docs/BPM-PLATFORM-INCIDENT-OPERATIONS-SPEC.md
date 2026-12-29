@@ -283,6 +283,28 @@ Migration 0028 brings a shared database there and keeps its records. The Operate
 
 The engine halts an instance it cannot go on with, and somebody can end one outside the engine. Such an instance keeps its last status, `running`, and the engine answers every action on it as closed with that status. The answer is final: a halt is never taken back and goes along when a chain continues as new, and a chain counts as closed only when its last Run closed without a successor. Only a Temporal Reset could revive such a chain, which the host [does not support](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md). So Retry, both Cancels and the release end as `rejected` with `processStopped`, or as `outcomeUnknown` after an earlier submission without a certain end. A closed instance whose status could not be read leaves the action `indeterminate`, since a later submission may be told it.
 
+Such an instance leaves every list: it has no open task and no incident. `GET /api/v1/stopped-instances` tells the operations group how many there are and names them, and the section on the Incidents page shows nothing while there is none.
+
+```ts
+type PublicStoppedInstances = DeepReadonly<{
+  /** Every instance the platform read as stopped, since it began. */
+  count: number;
+  /** The instance that began last first; at most 50. */
+  named: {
+    instance: PublicProcessInstanceIdentity;
+    stopped: "stoppedByEngine" | "endedOutsideEngine" | "stoppedUnknown";
+    /** Only for `stoppedByEngine`, and `null` where the engine gave none or the stop was stored before reasons were. */
+    stopReason: "waitingInstancesFull" | "waitedAddressesFull" | "recordPartFull" | "earlierEntry" | null;
+  }[];
+  /** Whether recovery Workers read each instance, so that no stop waits for somebody to look. */
+  everyInstance: boolean;
+}>;
+```
+
+Today the engine halts an instance for one cause alone: the instance came to wait for a Message or a Signal, and the engine could not take note of what it waits for, so nothing could ever reach it. The four reasons say why. The page says each in words, on the instance's own page too, and that nothing resumes such an instance: an operator sees how far it came and starts the work again, after making room where too many instances waited.
+
+`count` comes from the sums of the step statistics, so it lacks an instance whose steps are not read to its end yet. No index holds the stopped instances alone, so the names are searched among the newest 10,000 instances of the versions that have one, divided evenly between them, and `count` may tell of more than are named; the page says so. Local mode has no recovery Workers and learns of a stop when somebody opens the instance or the metrics of its version; `everyInstance` is `false` then and the page says it. The section does not hide the sentence that there are no incidents, since it stays for ever.
+
 ### Steps no Worker has taken
 
 A step whose handler no Worker serves waits without an error: nothing refuses it, and its instance shows it like a step in a Worker's hands. The snapshot therefore tells the steps that have waited for five minutes or longer ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#untaken-steps)). They are no incidents and no failures, there is no operation on them, and they go on by themselves once a Worker takes them. CIB Seven's counterpart and the reasons for this form are in the [UI preflight](BPM-PLATFORM-UI-DESIGN-SPEC.md#untaken-steps-preflight).
@@ -351,6 +373,10 @@ type PublicFailingInstances = DeepReadonly<{
     ingress: {
       known: boolean;
       stands: { cause: "gone" | "shardLost" | "actionFailed" | "stepWaits" | "deploymentWaits"; since: string | null }[];
+      /** How many instances wait for a Message or a Signal and at how many addresses, and how many the engine takes; null where it did not tell. */
+      waiting: { instances: { held: number; limit: number }; addresses: { held: number; limit: number } } | null;
+      /** The newest Signals that instances threw and that left somebody out who waited, the last one first; at most 8. */
+      cutSignals: { at: string; instance: PublicProcessInstanceIdentity | null; reached: number }[];
     };
   };
 }>;
@@ -365,6 +391,11 @@ The person who started it learns it too: the [open answer of a direct start](BPM
 The engine also runs [Workflows of its own](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#the-engines-own-workflows-that-stand) for an environment: one that takes Messages, Signals, Timer starts and new deployments, others that keep the waits, the versions and the programs, one for each planned Timer start that is due, and one for the dates of each version's own timer. When a step of one of them fails so, `engine` tells it. The page says it above the table of incidents, since it concerns the whole environment: that Messages and new starts stand still, what waits for each part, why, and since when. A release that breaks one part mostly breaks many, which nobody can tell apart, so those of one kind and reason are one line with their number and the earliest known time. The page says how to change the release, which is to stop every engine Worker of the present one before the first of the fitting one starts, and warns against ending or resetting a part in Temporal.
 
 The engine can stand without failing at a step, as where it waits for a part that no Worker can replay. So the same request [asks it for that](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#what-the-ingress-says-of-itself), and `ingress` tells its answer: what takes Messages ended or never was, a part was lost, a call fails for good, or a step or a new deployment has taken more than 15 minutes. The page says each in words, with what an operator can do and, for a lost part, the one Reset that is right. Where the engine gives no answer within five seconds, the page says that it is not known whether Messages and new starts go on, and tells the rest. An absent section is still no proof that they do: the first 15 minutes, a broken part that nothing has asked yet, and a direct start that waits for one stay [silent](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#what-the-ingress-says-of-itself).
+
+`ingress` also tells of two limits of the engine that nobody else hears of:
+
+- **Room for waiting instances.** The engine takes 8,192 instances that wait for a Message or a Signal, at 65,536 different addresses, and halts each further one [for good](#an-instance-that-stopped-without-an-end). From 80 percent of either on, the page warns above the incidents, with both numbers and how to make room, and does not say that there are no incidents. The limits are the engine's own, and no setting raises them. Whether 80 percent is early enough depends on how many instances begin to wait a day: at 200 it is about eight days.
+- **Signals that left somebody out.** A Signal that an instance throws reaches about 1,000 instances at most, and the thrower goes on without hearing of it. The page tells for 30 days how many it reached, which instance threw it, and that others were left out, whose number nobody knows, because the engine stops counting at the first one it cannot reach. Those still wait. Product 2 has no command that sends a Signal, so an instance has to throw it again. That reaches the next ones, but what the Signal starts begins once more too, and whoever goes on waiting for it after each one reacts again and takes a place among the 1,000. The Signal's name is not told, since one step can throw several.
 
 ### The engine of this environment
 
@@ -839,6 +870,7 @@ The public routes are:
 - `GET /api/v1/unknown-instances` for the [instances Temporal does not know](#instances-temporal-does-not-know), with the error codes of the audit route, and `PUT /api/v1/unknown-instances/releases/{releaseId}` for [their release](#releasing-them), which adds `unsupportedMediaType` (415), `payloadTooLarge` (413, above 262,144 bytes), `conflict` (409) and `engineUnanswered` (503).
 - `GET /api/v1/engine-population` for [the engine of this environment](#the-engine-of-this-environment), with the error codes of the audit route.
 - `GET /api/v1/instance-search` for the [instances without a record](#instances-without-a-record), with the error codes of the audit route.
+- `GET /api/v1/stopped-instances` for the [instances that stopped without an end](#an-instance-that-stopped-without-an-end), with the error codes of the audit route.
 - `GET /api/v1/failing-instances` for the [steps the engine fails to carry out](#steps-the-engine-fails-to-carry-out), with the error codes of the audit route.
 
 List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident that is [certainly gone](#one-entry-without-the-list) is 404, as is the cancellation of an instance the platform does not hold, changed action content or a requested interaction that its instance certainly does not publish is 409, and an unavailable snapshot, or an entry of which nobody can tell, is 503 `incidentSnapshotUnavailable`. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.

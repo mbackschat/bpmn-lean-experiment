@@ -11,6 +11,7 @@ import {
   ExecutionInputKind,
   ExecutionPublicationResultKind,
   ExecutionRoleKind,
+  ProcessStopReason,
 } from "@bpmn-lean/platform-contracts";
 
 import {
@@ -137,6 +138,19 @@ test("the platform alone tells that an instance was released, and only of one th
   assert.throws(() => decodePage(ofTheEngine), /public fields/u);
   for (const wrong of [current({ status: "completed" }), current({ status: "running" }, { released: true, stopped: "stoppedByEngine" }), current({ status: "running" }, { released: false })]) {
     assert.throws(() => decodePublicExecutionPublicationPage(wrong, context), TypeError);
+  }
+});
+
+test("an instance that the engine stopped may tell why, and no other one", () => {
+  const page = pageWithState(runningState);
+  const stopped = (over: object) => ({ ...page, gaps: [], current: { ...page.current, ...over } });
+  for (const reason of Object.values(ProcessStopReason)) {
+    const page = stopped({ stopped: "stoppedByEngine", stopReason: reason });
+    assert.deepEqual(decodePublicExecutionPublicationPage(page, context), page);
+  }
+  for (const wrong of [{ stopReason: "earlierEntry" }, { stopped: "stoppedUnknown", stopReason: "earlierEntry" }, { stopped: "stoppedByEngine", stopReason: "somethingElse" },
+    { stopped: "stoppedByEngine", stopReason: null }]) {
+    assert.throws(() => decodePublicExecutionPublicationPage(stopped(wrong), context), TypeError);
   }
 });
 

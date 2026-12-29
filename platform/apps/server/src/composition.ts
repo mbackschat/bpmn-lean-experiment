@@ -79,6 +79,7 @@ import {
   enginePopulationLines,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
+  StoppedInstancesHttpRoutes,
   IncidentHttpRoutes,
   IncidentMutationService,
   OperatorAuditExportHttpRoutes,
@@ -592,6 +593,13 @@ async function createLocalPlatformServer(
       read: async () => ({ withGap: await flowNodeOccurrenceRepository.listWithGap(), recovery: null }),
       reportInternalFailure,
     });
+    const stoppedInstanceRoutes = new StoppedInstancesHttpRoutes({
+      actors,
+      authorization: operationsAuthorization,
+      read: async () => await stepStatisticsRepository.stoppedInstances(),
+      everyInstance: false,
+      reportInternalFailure,
+    });
     const failingInstanceRoutes = new FailingInstancesHttpRoutes({
       actors,
       authorization: operationsAuthorization,
@@ -733,6 +741,7 @@ async function createLocalPlatformServer(
         (request) => incidentRoutes.handle(request),
         (request) => failingInstanceRoutes.handle(request),
         (request) => historyLossRoutes.handle(request),
+        (request) => stoppedInstanceRoutes.handle(request),
         (request) => enginePopulationRoutes.handle(request),
         (request) => instanceSearchRoutes.handle(request),
         (request) => instanceReleaseRoutes.handle(request),

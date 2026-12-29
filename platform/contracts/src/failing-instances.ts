@@ -1,6 +1,6 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
-import { compareStrings, readOwn, requireExactKeys, requireNonnegativeSafeInteger, requireObject } from "./decoder-primitives.js";
+import { compareStrings, readOwn, requireExactKeys, requireNonnegativeSafeInteger, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
 import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
@@ -53,6 +53,37 @@ export type EngineStandCause = typeof EngineStandCause[keyof typeof EngineStandC
 /** `since` is `null` where the engine keeps no time of it. */
 export type PublicEngineStand = DeepReadonly<{ cause: EngineStandCause; since: string | null }>;
 
+/** How many the engine holds of something of which it takes only `limit`. */
+export type PublicRoom = DeepReadonly<{ held: number; limit: number }>;
+
+/** The engine stops an instance that begins to wait for a Message or a Signal once either is full. */
+export type PublicWaitingRoom = DeepReadonly<{
+  /** The instances that wait. */
+  instances: PublicRoom;
+  /** The different addresses they wait at, a name with its correlation values. */
+  addresses: PublicRoom;
+}>;
+
+/** A Signal that an instance threw and that did not reach everybody who waited. How many were left out nobody knows, at least one. */
+export type PublicCutSignal = DeepReadonly<{
+  at: string;
+  /** The instance that threw it, `null` where the platform cannot name it. */
+  instance: PublicProcessInstanceIdentity | null;
+  /** How many instances it reached or began. */
+  reached: number;
+}>;
+
+/** What the engine says by itself; without its answer `known` is false and the rest empty. */
+export type PublicEngineIngress = DeepReadonly<{
+  known: boolean;
+  /** Why it goes on with nothing. */
+  stands: PublicEngineStand[];
+  /** `null` where the engine keeps no such record any more, or gave no answer. */
+  waiting: PublicWaitingRoom | null;
+  /** The newest ones it remembers, the last one first. */
+  cutSignals: PublicCutSignal[];
+}>;
+
 /** Parts of one kind that stand for one reason, since the engine itself fails at them, at least five times in a row. */
 export type PublicStandingEnginePart = DeepReadonly<{
   part: EnginePart;
@@ -77,13 +108,13 @@ export type PublicFailingInstance = DeepReadonly<{
  * The instances the engine fails to carry on, the longest waiting first and those without a time last. `unnamed` counts the
  * ones of which the platform knows no instance, as an unconfirmed Message start; `more` says that there are others beyond these.
  * `engine` tells of the engine's own parts that stand so, apart from the instances and with a `more` of its own, and in
- * `ingress` what the engine says by itself of why it goes on with nothing; without its answer `known` is false.
+ * `ingress` what the engine says by itself.
  */
 export type PublicFailingInstances = DeepReadonly<{
   instances: PublicFailingInstance[];
   unnamed: number;
   more: boolean;
-  engine: { parts: PublicStandingEnginePart[]; more: boolean; ingress: { known: boolean; stands: PublicEngineStand[] } };
+  engine: { parts: PublicStandingEnginePart[]; more: boolean; ingress: PublicEngineIngress };
 }>;
 
 export const FailingInstancesApiErrorCodes = [
@@ -160,9 +191,9 @@ function decodeStandingEngine(value: unknown, label: string): PublicFailingInsta
   return { parts, more: requireBoolean(readOwn(value, "more"), `${label}.more`), ingress: decodeIngress(readOwn(value, "ingress"), `${label}.ingress`) };
 }
 
-function decodeIngress(value: unknown, label: string): PublicFailingInstances["engine"]["ingress"] {
+function decodeIngress(value: unknown, label: string): PublicEngineIngress {
   requireObject(value, label);
-  requireExactKeys(value, label, ["known", "stands"]);
+  requireExactKeys(value, label, ["cutSignals", "known", "stands", "waiting"]);
   const known = requireBoolean(readOwn(value, "known"), `${label}.known`);
   const items = readOwn(value, "stands");
   if (!Array.isArray(items)) throw new TypeError(`${label}.stands must be an array`);
@@ -174,11 +205,42 @@ function decodeIngress(value: unknown, label: string): PublicFailingInstances["e
     if (cause === undefined) throw new TypeError(`${at}.cause is not public`);
     return { cause, since: decodeSince(readOwn(item, "since"), at) };
   });
-  if (!known && stands.length > 0) throw new TypeError(`${label} tells what it does not know`);
+  const waiting = readOwn(value, "waiting") === null ? null : decodeWaitingRoom(readOwn(value, "waiting"), `${label}.waiting`);
+  const cuts = readOwn(value, "cutSignals");
+  if (!Array.isArray(cuts)) throw new TypeError(`${label}.cutSignals must be an array`);
+  const cutSignals = Array.from(cuts, (item: unknown, index) => decodeCutSignal(item, `${label}.cutSignals[${index}]`));
+  if (cutSignals.some(({ at }, index) => index > 0 && cutSignals[index - 1]!.at < at)) throw new TypeError(`${label}.cutSignals must begin with the last one`);
+  if (!known && (stands.length > 0 || waiting !== null || cutSignals.length > 0)) throw new TypeError(`${label} tells what it does not know`);
   if (stands.some(({ cause }, index) => index > 0 && causeOrder.indexOf(stands[index - 1]!.cause) >= causeOrder.indexOf(cause))) {
     throw new TypeError(`${label}.stands must be in canonical strict order`);
   }
-  return { known, stands };
+  return { known, stands, waiting, cutSignals };
+}
+
+function decodeWaitingRoom(value: unknown, label: string): PublicWaitingRoom {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["addresses", "instances"]);
+  return { instances: decodeRoom(readOwn(value, "instances"), `${label}.instances`), addresses: decodeRoom(readOwn(value, "addresses"), `${label}.addresses`) };
+}
+
+function decodeRoom(value: unknown, label: string): PublicRoom {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["held", "limit"]);
+  return {
+    held: requireNonnegativeSafeInteger(readOwn(value, "held"), `${label}.held`),
+    limit: requirePositiveSafeInteger(readOwn(value, "limit"), `${label}.limit`),
+  };
+}
+
+function decodeCutSignal(value: unknown, label: string): PublicCutSignal {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["at", "instance", "reached"]);
+  const instance = readOwn(value, "instance");
+  return {
+    at: decodeCanonicalUtcInstant(readOwn(value, "at"), `${label}.at`),
+    instance: instance === null ? null : decodePublicProcessInstanceIdentity(instance, `${label}.instance`),
+    reached: requireNonnegativeSafeInteger(readOwn(value, "reached"), `${label}.reached`),
+  };
 }
 
 function decodeStandingPart(value: unknown, label: string): PublicStandingEnginePart {

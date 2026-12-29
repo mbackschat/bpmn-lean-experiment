@@ -74,6 +74,7 @@ import {
   enginePopulationLines,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
+  StoppedInstancesHttpRoutes,
   IncidentHttpRoutes,
   IncidentMutationDeliveryMode,
   IncidentMutationService,
@@ -85,6 +86,7 @@ import {
   PostgresqlExecutionProjectionReader,
   flowNodeMetricsAnswer,
   readPostgresqlHistoryLosses,
+  readPostgresqlStoppedInstances,
   PostgresqlFlowNodeMetricsReader,
   PostgresqlIncidentActionRepository,
   PostgresqlIncidentLookup,
@@ -605,6 +607,13 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     read: async (atRiskAfterMs) => await readPostgresqlHistoryLosses(database, atRiskAfterMs),
     reportInternalFailure,
   });
+  const stoppedInstanceRoutes = new StoppedInstancesHttpRoutes({
+    actors,
+    authorization: operationsAuthorization,
+    read: async () => await readPostgresqlStoppedInstances(database),
+    everyInstance: true,
+    reportInternalFailure,
+  });
   const failingInstanceRoutes = new FailingInstancesHttpRoutes({
     actors,
     authorization: operationsAuthorization,
@@ -674,6 +683,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     (request: Request) => incidentRoutes.handle(request),
     (request: Request) => failingInstanceRoutes.handle(request),
     (request: Request) => historyLossRoutes.handle(request),
+    (request: Request) => stoppedInstanceRoutes.handle(request),
     (request: Request) => enginePopulationRoutes.handle(request),
     (request: Request) => instanceSearchRoutes.handle(request),
     (request: Request) => instanceReleaseRoutes.handle(request),

@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate as nextTurn } from "node:timers/promises";
 
-import { decodeDeployedDefinitionVersion, ProcessStop } from "@bpmn-lean/platform-contracts";
+import { decodeDeployedDefinitionVersion, maximumNamedStoppedInstances, ProcessStop, searchedStoppedInstances } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
 import { ProcessInstanceStoredValueError } from "./contracts.js";
@@ -16,6 +16,8 @@ import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 import { decodeRegistrationRow } from "./sqlite-process-instance-repository.js";
 import { settleSqliteStepContribution, sqliteStepStatisticsTables } from "./sqlite-step-statistics.js";
 import { stoppedColumns } from "./step-contribution.js";
+import { storedStoppedInstance } from "./stopped-instance-row.js";
+import type { StoppedInstancesReading } from "./stopped-instances-http-routes.js";
 
 const { contributions, population, steps } = sqliteStepStatisticsTables;
 const uncountedPerCut = 100;
@@ -84,6 +86,30 @@ export class SqliteStepStatisticsRepository {
         return registration;
       }),
     }));
+  }
+
+  /** The stopped instances of all versions, as `readPostgresqlStoppedInstances` counts and names them. */
+  async stoppedInstances(): Promise<StoppedInstancesReading> {
+    const versions = this.#database.prepare(`
+      SELECT process_id, definition_version, source_sha256, stopped_by_engine + ended_outside_engine + stopped_unknown AS stopped
+      FROM ${population} WHERE stopped_by_engine + ended_outside_engine + stopped_unknown > 0
+    `).all();
+    const searched = this.#database.prepare(`
+      SELECT p.ordinal, p.public_identity_json,
+        coalesce(json_extract(execution.current_json, '$.stopped'), 'endedOutsideEngine') AS stopped,
+        json_extract(execution.current_json, '$.stopReason') AS stop_reason
+      FROM (SELECT * FROM process_instances AS p WHERE ${exactVersion} ORDER BY p.ordinal DESC LIMIT ?) AS p
+      JOIN execution_publications AS execution USING (process_instance_id)
+      WHERE json_extract(execution.current_json, '$.stopped') IS NOT NULL OR execution.status = 'endedOutside'
+      ORDER BY p.ordinal DESC LIMIT ?
+    `);
+    const share = Math.max(1, Math.floor(searchedStoppedInstances / Math.max(1, versions.length)));
+    const named = versions.flatMap((version) =>
+      searched.all(version.process_id!, version.definition_version!, version.source_sha256!, share, maximumNamedStoppedInstances))
+      .sort((left, right) => Number(right.ordinal) - Number(left.ordinal)).slice(0, maximumNamedStoppedInstances)
+      .map((row) => storedStoppedInstance(row.public_identity_json, row.stopped, row.stop_reason));
+    const count = versions.reduce((sum, { stopped }) => sum + requireNonnegative(stopped, "stopped"), 0);
+    return { count: Math.max(count, named.length), named };
   }
 
   #totals(exact: readonly [string, number, string]): StepTotals {

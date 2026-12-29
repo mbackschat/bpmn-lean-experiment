@@ -13,7 +13,7 @@ const instance = (processInstanceId: string) => ({
     source: { kind: "bpmnSource" as const, id: "process.bpmn", sha256: "a".repeat(64), byteLength: 42, declaredEncoding: null, decodedAs: "UTF-8" as const },
   },
 });
-const going = { known: true, stands: [] };
+const going = { known: true, stands: [], waiting: null, cutSignals: [] };
 const goesOn = { parts: [], more: false, ingress: going };
 const failing = (processInstanceId: string, sinceEpochMs: number | null) => ({ processInstanceId, reason: "failed" as const, sinceEpochMs });
 
@@ -58,15 +58,29 @@ test("the operations group reads the instances the longest waiting first, a star
 
 test("the engine's own parts are told by kind and reason, with their number and since when the first stands", async () => {
   const part = (kind: "ingress" | "keyShard" | "registryShard", sinceEpochMs: number | null, reason: "failed" | "otherRelease" = "failed") => ({ part: kind, reason, sinceEpochMs });
-  const { ask } = platform(async () => ({ instances: [], more: false, engine: { more: true, ingress: { known: true, stands: [{ cause: "stepWaits", sinceEpochMs: 5_000 }] }, parts: [
+  const { ask } = platform(async () => ({ instances: [], more: false, engine: { more: true, ingress: { ...going, stands: [{ cause: "stepWaits", sinceEpochMs: 5_000 }] }, parts: [
     part("keyShard", null), part("keyShard", 2_000), part("registryShard", null), part("keyShard", 1_000), part("keyShard", 3_000, "otherRelease"), part("ingress", 4_000),
   ] } }));
-  assert.deepEqual((await ask()).body, { instances: [], unnamed: 0, more: false, engine: { more: true, ingress: { known: true, stands: [{ cause: "stepWaits", since: "1970-01-01T00:00:05.000Z" }] }, parts: [
+  assert.deepEqual((await ask()).body, { instances: [], unnamed: 0, more: false, engine: { more: true, ingress: { ...going, stands: [{ cause: "stepWaits", since: "1970-01-01T00:00:05.000Z" }] }, parts: [
     { part: "ingress", reason: "failed", count: 1, since: "1970-01-01T00:00:04.000Z" },
     { part: "registryShard", reason: "failed", count: 1, since: null },
     { part: "keyShard", reason: "failed", count: 3, since: "1970-01-01T00:00:01.000Z" },
     { part: "keyShard", reason: "otherRelease", count: 1, since: "1970-01-01T00:00:03.000Z" },
   ] } });
+});
+
+test("a Signal that left waiting instances out is told the last one first, with its sender where the platform can name it", async () => {
+  const waiting = { instances: { held: 8_000, limit: 8_192 }, addresses: { held: 1, limit: 65_536 } };
+  const cut = (processInstanceId: string | null, atEpochMs: number, reached: number) => ({ processInstanceId, atEpochMs, reached });
+  const { ask, reports } = platform(async () => ({ instances: [], more: false, engine: { ...goesOn, ingress: { ...going, waiting, cutSignals: [
+    cut("thrower", 1_000, 1), cut("unheard-of", 3_000, 2), cut(null, 3_000, 3), cut("damaged", 2_000, 4), cut("start", 2_000, 5),
+  ] } } }), { thrower: true, damaged: "unreadable", start: false });
+  const { engine } = (await ask()).body as { engine: { ingress: object } };
+  const told = (seconds: number, sender: object | null, reached: number) => ({ at: `1970-01-01T00:00:0${seconds}.000Z`, instance: sender, reached });
+  assert.deepEqual(engine.ingress, { ...going, waiting, cutSignals: [
+    told(3, null, 3), told(3, null, 2), told(2, instance("start"), 5), told(2, null, 4), told(1, instance("thrower"), 1),
+  ] });
+  assert.equal(reports.length, 1, "the unreadable row is reported");
 });
 
 test("nobody else is told, and the engine is not asked for them", async () => {
