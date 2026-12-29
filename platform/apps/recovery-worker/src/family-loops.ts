@@ -101,15 +101,15 @@ const listFamilies: ReadonlySet<RecoveryWorkerFamily> = new Set([
 ]);
 
 /**
- * How many instances each list asks about at once, where the setting for all families is lower. The number follows from the
- * engine's Worker and not from an installation: its Workflows run in one thread, which eight questions at once fill, and that
- * is four for each of the two lists. More would let every command wait longer and make no round shorter (hosted
- * measurement, 2026-12-29).
+ * How many instances each list asks about at once in one recovery Worker, where the setting for all families is lower. It is
+ * meant for one recovery Worker beside one Worker of the engine: the Workflows of that one run in one thread, which eight
+ * questions at once fill, and that is four for each of the two lists. More would let every command wait longer and make no round
+ * shorter (hosted measurement, 2026-12-29). Nothing limits the questions of several recovery Workers together.
  */
 const listQuestionsAtOnce = 4;
 
 /**
- * A list takes its whole round as one batch. The loop rests after each batch and waits there for an instance that does not
+ * A list takes its whole round as one batch, up to the candidate limit. The loop rests after each batch and waits there for an instance that does not
  * answer; with several batches in a round both would come several times.
  */
 function pace(
