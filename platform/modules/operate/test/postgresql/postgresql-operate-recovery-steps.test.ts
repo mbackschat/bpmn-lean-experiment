@@ -603,6 +603,24 @@ if (baseUrl === undefined) {
     );
   });
 
+  test("occurrences are read up to the stored execution and stamped with the time that was seen", async () => {
+    await resetOperateDatabase(runtime);
+    const exactRegistration = await register(runtime);
+    await observeExecution(runtime, exactRegistration, firstPage());
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_execution_publications SET last_complete_observed_at_epoch_ms = 1000" });
+    const ahead = { ...occurrenceFirstPage(3), pageThroughRevision: 3, batches: [...occurrenceFirstPage().batches, ...occurrenceSecondPage().batches] };
+    await observeOccurrence(runtime, exactRegistration, ahead);
+    const stored = async () => (await runtime.query({
+      text: "SELECT status, head_revision::int AS head, producer_head_revision::int AS producer, last_complete_observed_at_epoch_ms::float8 AS seen FROM bpmn_platform.operate_flow_node_occurrence_publications",
+    })).rows;
+    assert.deepEqual(await stored(), [{ status: "healthy", head: 2, producer: 2, seen: 1_000 }]);
+    await observeExecution(runtime, exactRegistration, secondPage());
+    await observeOccurrence(runtime, exactRegistration, occurrenceSecondPage());
+    const [{ seen, ...reached }] = await stored() as unknown as [Readonly<{ seen: number; head: number }>];
+    assert.deepEqual(reached, { status: "healthy", head: 3, producer: 3 });
+    assert.ok(seen > 1_000, "seen now");
+  });
+
   test("occurrence recovery retries when Product 1 advances beyond retained E1 authority", async () => {
     await resetOperateDatabase(runtime);
     const exactRegistration = await register(runtime);
