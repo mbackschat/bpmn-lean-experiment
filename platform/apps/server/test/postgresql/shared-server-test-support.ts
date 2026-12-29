@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
 
 import type { PublicWorkTask } from "@bpmn-lean/platform-contracts";
 import {
@@ -14,6 +15,11 @@ import type {
   BpmnEngineGatewayRuntime,
   DefinitionTimerHost,
 } from "@bpmn-lean/platform-engine-gateway";
+import {
+  createPlatformServer,
+  createSharedPlatformServer,
+  PlatformStorageMode,
+} from "@bpmn-lean/platform-server";
 
 export const sharedDefinitionProcessId = "Process_ExpenseExceptionReview";
 export const sharedDefinitionProfile =
@@ -360,3 +366,76 @@ type SourceBoundRequest = Readonly<{
   bytes: Uint8Array;
   definition: Readonly<{ source: Readonly<{ id: string }> }>;
 }>;
+
+/** One shared API server over the real database; `reports` takes whatever it answered for or behind although something failed. */
+export async function createSharedReplica({ connectionString, engine, reports, actorId = "demo-user" }: Readonly<{
+  connectionString: string;
+  engine: BpmnEngineGatewayRuntime;
+  reports: unknown[];
+  actorId?: string;
+}>) {
+  const port = await allocatePort();
+  const config = {
+    storageMode: PlatformStorageMode.Shared,
+    postgresqlRuntimeUrl: connectionString,
+    projectionMaxAgeMs: 30_000,
+    host: "127.0.0.1",
+    port,
+    publicOrigin: `http://127.0.0.1:${port}`,
+    dataDirectory: ".data/ignored-shared-test",
+    maxSourceBytes: 1024 * 1024,
+    parserDeadlineMs: 1_000,
+    temporalAddress: "127.0.0.1:7233",
+    temporalTls: null,
+    temporalNamespace: "default",
+    temporalTaskQueue: "bpmn-semantic",
+    temporalConnectTimeoutMs: 5_000,
+    engineDeployment: { profiles: {}, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true } },
+    fakeActorId: actorId,
+    fakeActorGroups: ["reviewers", "operators"],
+    operationsGroupId: "operators",
+    maxWorkProcesses: 100,
+    maxWorkTasks: 1_000,
+  } as const;
+  return await createPlatformServer(config, {
+    createSharedServer: async (validated) => await createSharedPlatformServer(
+      validated,
+      {
+        createEngineRuntime: () => engine,
+        reportInternalFailure: (report) => { reports.push(report); },
+        reportServiceFailure: (family, error) => { reports.push([family, error]); },
+      },
+    ),
+  });
+}
+
+export async function requestJson(
+  origin: string,
+  path: string,
+  expectedStatus: number,
+  init: RequestInit = {},
+): Promise<unknown> {
+  const response = await fetch(`${origin}${path}`, {
+    ...init,
+    signal: AbortSignal.timeout(2_000),
+  });
+  const text = await response.text();
+  assert.equal(response.status, expectedStatus, `${init.method ?? "GET"} ${path} answered ${response.status}: ${text}`);
+  return JSON.parse(text);
+}
+
+async function allocatePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("temporary server did not receive a TCP port");
+  }
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => error === undefined ? resolve() : reject(error));
+  });
+  return address.port;
+}

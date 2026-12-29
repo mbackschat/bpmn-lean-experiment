@@ -49,6 +49,7 @@ import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDecisionFile, readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
 import { contentOf, deploymentsRunningOut, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
+import { formNotices, formRefusal } from "./form-notices.js";
 import { recoverPendingRegistrations } from "./definition-registration-recovery.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
@@ -161,6 +162,11 @@ export class DefinitionDeploymentService {
             definition: undefined,
           };
         }
+        // A version that the platform lost is taken up as it is: its instances run already.
+        const refusal = asVersion === null ? formRefusal(catalog.catalog) : null;
+        if (refusal !== null) {
+          return { status: DefinitionDeploymentStatus.Rejected, source, diagnostics: [refusal], definition: undefined };
+        }
         const metadata = {
           processId,
           source,
@@ -216,7 +222,7 @@ export class DefinitionDeploymentService {
           status: DefinitionDeploymentStatus.Deployed,
           source,
           diagnostics: [],
-          notices: [...compilation.notices.map(cloneNotice), ...numberNotices(processId, definition.version, plan, unreadable),
+          notices: [...compilation.notices.map(cloneNotice), ...formNotices(catalog.catalog), ...numberNotices(processId, definition.version, plan, unreadable),
             ...runningOut === null ? [] : [runningOut]],
           timerStart: followedTimer,
           definition: cloneDefinitionMetadata(definition),
@@ -379,6 +385,18 @@ export class DefinitionDeploymentService {
           `User Task ${projection.elementId} of process ${projection.processId} has a structured form. ` +
           `Structured forms work only in the deployed process, ${processId}, and not in another process of its file. ` +
           "Remove that form to deploy the file.",
+        );
+      case "hiddenFieldWithoutItem":
+        return catalogRejection(
+          `The form of User Task ${projection.elementId} hides the field ${projection.field} for some of its actions. ` +
+          "A hidden field keeps its stored value, which works only where its Data Output is copied to exactly one item and " +
+          "no other Data Output of the task is copied to that item. Give the field one item of its own, or show it for every action.",
+        );
+      case "formOnRepeatedTask":
+        return catalogRejection(
+          `User Task ${projection.elementId} is repeated and has a structured form. ` +
+          "One repetition gives back one value alone, but a form gives back its fields and the chosen action, so nobody could complete it. " +
+          "Remove the repetition: let a gateway lead back to the task, or give each person a task of their own.",
         );
     }
   }

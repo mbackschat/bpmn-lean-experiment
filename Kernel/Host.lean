@@ -374,11 +374,44 @@ def definitionsByRoot (state : State) : TreeMap ScopeOccurrenceId (Option Defini
 def publicJob (program : Program) (element : ElementId) (view : WaitView) : WaitView :=
   { view with job := view.job.map fun job => { job with phase := job.phase.mapFlows (publicFlow program element) } }
 
+/-- The published identity of the open item `item`. -/
+def waitRef (program : Program) (state : State) (item : OpenItem) : OccurrenceRef :=
+  publicRef program { processInstanceId := (state.instanceOf item.scope).text, element := item.element
+                      activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0
+                      role := ((state.occurrence? item.id.occurrence).map (·.role)).getD .element }
+
+/-- The item the Data Output `output` of `element` is copied to when one Data Association alone copies it; `none` where
+none does or several do, since no one value is then the output's. An admitted association with one source copies it
+unchanged: a transformation is refused (`mapping.expression`) and an assignment is no part of the IL. -/
+def outputItem? (program : Program) (element : ElementId) (output : String) : Option String :=
+  let outputs := (((program.element? element).bind (·.envelope?)).map (·.outputs)).getD []
+  match outputs.filter (·.sources.contains output) with
+  | [association] => some association.target
+  | _ => none
+
+/-- The variable or item that completing the open User Task `element` with `name` replaces, `none` where that is no
+single one. -/
+def replacedBy? (program : Program) (element : ElementId) (name : String) : Option String :=
+  match program.options.submission with
+  | .installsVariables => some name
+  | .outputSet => outputItem? program element name
+
+/-- What the open User Task `task` shows under each of `names` that has a value, in the order of `names`: what a
+completion submitting that name replaces (`Work.completeUserTask`). Under CIB-EXT-0005 that is the variable nearest to
+the task (`State.visible` from its own scope occurrence); under BPMN's OutputSet the item the Data Output of the name is
+copied to (`outputItem?`), whose binding `State.visible` shows from the occurrence of its declaring Scope alone, where
+the write lands too. `none` where no such task is open. -/
+def taskValues (program : Program) (state : State) (task : OccurrenceRef) (names : List String) :
+    Option (List (String × Value)) :=
+  ((itemList state.openItems).find? fun item =>
+      item.kind.view.userTask.isSome && waitRef program state item == task).map fun item =>
+    let seen := state.visible program (state.ownScope item.id.occurrence item.scope)
+    names.filterMap fun name =>
+      (replacedBy? program item.element name).bind fun held => (seen.find? (·.1 == held)).map fun binding => (name, binding.2)
+
 def openWait (program : Program) (state : State) (definitions : TreeMap ScopeOccurrenceId (Option DefinitionRef) compare)
     (item : OpenItem) : OpenWait :=
-  { id := publicRef program { processInstanceId := (state.instanceOf item.scope).text, element := item.element
-                              activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0
-                              role := ((state.occurrence? item.id.occurrence).map (·.role)).getD .element }
+  { id := waitRef program state item
     definition := (definitions.get? (state.instanceRoot item.scope)).join
     view := publicJob program item.element (currentInputs state item item.kind.view) }
 

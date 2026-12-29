@@ -1,4 +1,5 @@
 import type {
+  CompletionRefusalReason,
   PublicWorkTaskId,
   WorkAuditEvent,
   WorkCompletionResult,
@@ -14,6 +15,7 @@ import type {
   WorkCompletionOutcomeInput,
   WorkCompletionOutcomeResult,
   WorkCompletionSubmissionResult,
+  WorkKeptValue,
   WorkProcessRegistration,
 } from "./work-contracts.js";
 
@@ -44,6 +46,7 @@ export type WorkCompletionGateway = Readonly<{
       submittedValues: readonly Readonly<{
         name: string;
         value:
+          | WorkKeptValue
           | Readonly<{ kind: "null" }>
           | Readonly<{ kind: "string"; value: string }>
           | Readonly<{ kind: "boolean"; value: boolean }>
@@ -66,6 +69,8 @@ type EngineCompletionResult =
       kind: "semantic";
       commandId: string;
       outcome: "committed" | "rolledBack" | "rejected" | "semanticFailure" | "unsupported";
+      /** Why it was refused, `null` where no reason of the contract fits. */
+      reason?: CompletionRefusalReason | null;
     }>
   | Readonly<{
       kind: "processClosed";
@@ -301,7 +306,7 @@ function classifyEngineResult(
         case "rejected":
         case "semanticFailure":
         case "unsupported":
-          return { kind: "semanticRejected", outcome: result.outcome };
+          return { kind: "semanticRejected", outcome: result.outcome, ...(result.reason === undefined || result.reason === null ? {} : { reason: result.reason }) };
       }
     case "processClosed":
       return result.receipt.processInstanceId === binding.task.hostingProcessInstanceId

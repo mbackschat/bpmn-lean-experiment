@@ -14,6 +14,9 @@ import type {
   IncidentAuditPage,
   InternalFailureReporter,
   NormalizedIncidentAuditRequest,
+  ProjectionRead,
+  PublicEffectIncidentId,
+  PublicIncident,
   PublicIncidentSnapshot,
 } from "@bpmn-lean/platform-contracts";
 import {
@@ -296,15 +299,26 @@ test("reports the caught error, route, method and pathname without the query for
   }
 });
 
-test("an incident absent from a list that lacks instances is unavailable, one that is present is served", async () => {
+test("one incident is served without the list, and one nobody can tell of now is unavailable and not absent", async () => {
   const unread = { causes: [{ cause: "unanswered", processInstances: 1, sinceEpochMs: 1 }] } as const;
-  const routes = createRoutes({ calls: counters(), unread });
+  const calls = counters();
+  let known = true;
+  const routes = createRoutes({ calls, unread, findIncident: async (id) => {
+    if (id.effectId.elementId === incident.incident.id.effectId.elementId) return { value: incident, freshness: { observedAfterEpochMs: 7, maxAgeMs: 5_000 } };
+    if (known) return null;
+    throw new IncidentSnapshotUnavailableError();
+  } });
   assert.deepEqual(await (await routes.handle(request("/api/v1/incidents")))?.json(), { incidents: [incident], unread });
   const path = "/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1";
-  assert.equal((await routes.handle(request(path)))?.status, 200);
-  const absent = await routes.handle(request(path.replace("ServiceTask_Fail", "OtherTask")));
+  const found = await routes.handle(request(path));
+  assert.deepEqual([found?.status, found?.headers.get("Bpmn-Projection-Max-Age-Ms"), await found?.json()], [200, "5000", incident]);
+  const other = request(path.replace("ServiceTask_Fail", "OtherTask"));
+  assert.equal((await routes.handle(other.clone()))?.status, 404);
+  known = false;
+  const absent = await routes.handle(other);
   assert.equal(absent?.status, 503);
   await assertError(absent, "incidentSnapshotUnavailable", "The current incident snapshot is unavailable.");
+  assert.equal(calls.aggregations, 1, "only the list reads the list");
 });
 
 test("maps incomplete fresh snapshots to 503 while complete absence conflicts without reservation", async () => {
@@ -332,6 +346,12 @@ test("maps incomplete fresh snapshots to 503 while complete absence conflicts wi
     );
     assert.equal(reservations, 0);
   }
+});
+
+test("the cancellation of an instance the platform does not hold is answered as not found and not as a conflict", async () => {
+  const response = await createRoutes({ calls: counters(), mutationResult: { kind: "notFound" } }).handle(actionRequest("cancel-1", cancelInstance));
+  assert.equal(response?.status, 404);
+  await assertError(response, "notFound", "The platform knows no such Process instance.");
 });
 
 test("maps incomplete list and detail aggregates to only the canonical 503 error", async () => {
@@ -517,6 +537,8 @@ function createRoutes(options: Readonly<{
   freshness?: Readonly<{ observedAfterEpochMs: number; maxAgeMs: number }>;
   mutationResult?: IncidentMutationResult;
   unread?: PublicIncidentSnapshot["unread"];
+  /** Without it the one incident of the snapshot is found, and nothing else. */
+  findIncident?: (incidentId: PublicEffectIncidentId) => Promise<ProjectionRead<PublicIncident> | null>;
   heldSteps?: PublicIncidentSnapshot["heldSteps"];
   submit?: (
     actor: Readonly<{ actorId: string }>,
@@ -529,6 +551,7 @@ function createRoutes(options: Readonly<{
     ...options.heldSteps === undefined ? {} : { heldSteps: options.heldSteps },
     ...options.unread === undefined ? {} : { unread: options.unread },
   };
+  const freshness = options.freshness === undefined ? null : { ...options.freshness };
   return new IncidentHttpRoutes({
     actors: {
       resolveActor: () => {
@@ -547,11 +570,14 @@ function createRoutes(options: Readonly<{
         if (options.aggregateFailure !== undefined) throw options.aggregateFailure;
         return {
           value: structuredClone(snapshot),
-          freshness: options.freshness === undefined
-            ? null
-            : { ...options.freshness },
+          freshness,
         };
       },
+      findIncident: options.findIncident ?? (async (incidentId) => {
+        options.calls.aggregations += 1;
+        if (options.aggregateFailure !== undefined) throw options.aggregateFailure;
+        return JSON.stringify(incidentId) === JSON.stringify(incident.incident.id) ? { value: structuredClone(incident), freshness } : null;
+      }),
     },
     mutations: {
       submitAuthorized: async (actor, actionId, interaction) => {

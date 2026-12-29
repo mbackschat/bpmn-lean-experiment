@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
+import { FormValidationIssueCode } from "@bpmn-lean/platform-contracts";
 import type {
   FormValidationIssue,
+  PublicFormValue,
   PublicStructuredTaskFormV1,
 } from "@bpmn-lean/platform-contracts";
 import { createElement } from "react";
@@ -199,6 +201,51 @@ test("a current Integer below the field's minimum leaves the form open and the f
   assert.doesNotMatch(html, /unavailable/u);
 });
 
+test("a text field says how much still fits, by its own maximum or by what the engine stores, and never cuts a text silently", () => {
+  assert.match(reasonField(""), /<p[^>]*>Room for 1,024 more characters, fewer with letters such as ä or é and with symbols\.<\/p>/u);
+  assert.match(reasonField("a".repeat(1_023)), />Room for 1 more character, fewer/u);
+  assert.match(reasonField("", 200), />Room for 200 more characters\.</u, "a number no letter can lower stands alone");
+  assert.match(reasonField("a".repeat(1_024)), />Room for 0 more characters\.</u);
+  assert.doesNotMatch(reasonField(""), /maxlength/iu);
+  const [, described] = /<textarea[^>]*aria-describedby="([^"]+)"/u.exec(reasonField("")) ?? [];
+  assert.ok(described?.split(" ").some((id) => reasonField("").includes(`id="${id}">Room for`)), "the note belongs to its field");
+});
+
+test("a text above what the engine stores is told at the field while one types, is not submitted, and names what to do", () => {
+  for (const [value, excess] of [["a".repeat(1_025), "1 character"], ["ä".repeat(513), "1 character"], ["a".repeat(2_000), "976 characters"]] as const) {
+    const html = reasonField(value);
+    assert.match(html, new RegExp(`Too long by ${excess}\\. Shorten the text\\.`, "u"));
+    assert.match(html, /<textarea[^>]*aria-invalid="true"/u);
+    const prepared = module.prepareStructuredFormSubmission(form, "abort", {
+      ...module.initialStructuredFormDraft(form), requestReference: "EXP-17", expenseDate: "2026-08-16", resolutionReason: value,
+    });
+    assert.deepEqual(prepared, { kind: "rejected", issues: [{ code: "valueTooLarge", target: { kind: "field", key: "resolutionReason" } }] });
+    const refused = reasonField(value, 2_048, [{ code: "valueTooLarge", target: { kind: "field", key: "resolutionReason" } }]);
+    assert.equal(refused.match(new RegExp(`Too long by ${excess}`, "gu"))?.length, 2, "in the summary and at the field");
+  }
+  const fits = module.prepareStructuredFormSubmission(form, "abort", {
+    ...module.initialStructuredFormDraft(form), requestReference: "EXP-17", expenseDate: "2026-08-16", resolutionReason: "a".repeat(1_024),
+  });
+  assert.equal(fits.kind, "accepted");
+});
+
+test("a text outside its field's own bounds says by how much", () => {
+  const issues = [{ code: "valueOutOfRange", target: { kind: "field", key: "resolutionReason" } }] as const;
+  assert.match(reasonField("a".repeat(203), 200, issues), /Too long by 3 characters\. Shorten the text\./u);
+  assert.match(reasonField("", 200, issues), /Enter at least 1 character\./u);
+});
+
+test("an action whose own value the engine cannot store says that no entry helps", () => {
+  const { taskDefinition } = form;
+  const [approve, ...others] = taskDefinition.form.actions;
+  const broken = { ...form, taskDefinition: { ...taskDefinition, form: { ...taskDefinition.form, actions: [{ ...approve!, resolutionValue: "a".repeat(1_025) }, ...others] } } } as unknown as PublicStructuredTaskFormV1;
+  const result = module.prepareStructuredFormSubmission(broken, "approve", module.initialStructuredFormDraft(broken));
+  assert.deepEqual(result, { kind: "rejected", issues: [{ code: "valueTooLarge", target: { kind: "resolutionAction" } }] });
+  const issues: readonly FormValidationIssue[] = [{ code: FormValidationIssueCode.ValueTooLarge, target: { kind: "resolutionAction" } }];
+  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, { form: broken, issues, onSubmit: () => undefined }));
+  assert.match(html, /This choice cannot be submitted, whatever you enter: its own value in the process model is longer than the engine can store\./u);
+});
+
 test("renders every field kind and ordered action without leaking server details", () => {
   const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, {
     form,
@@ -236,29 +283,46 @@ test("keeps the server's field issues in sight while the form waits for the task
   assert.ok(buttons.length > 0 && buttons.every((button) => button.includes(' disabled=""')));
 });
 
-for (const [key, currentValue] of [
-  ["notifySubmitter", { kind: "string", value: "false" }], ["resolutionReason", { kind: "boolean", value: false }],
-  ["notifySubmitter", { kind: "unsupported" }], ["resolutionReason", { kind: "unsupported" }],
-] as const) {
-  test(`makes the complete form unavailable for ${key} with a ${currentValue.kind} value, including a hidden field`, () => {
-    const incompatible: PublicStructuredTaskFormV1 = {
-      ...form,
-      fields: form.fields.map((field) => field.key === key ? {
-        ...field,
-        compatibility: "incompatible",
-        currentValue,
-      } : field),
-    };
-    const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, {
-      form: incompatible, issues: [], onSubmit: () => assert.fail("Unavailable form must not submit"),
-    }));
-    assert.equal(/<(?:input|textarea|select|button)\b/u.test(html), false,
-      "Incompatible current values must not produce editable controls or resolution actions");
-    assert.ok(html.includes('role="alert"'));
-    assert.ok(html.includes("unavailable"));
-    assert.ok(html.includes(form.taskDefinition.form.fields.find((field) => field.key === key)!.label));
+/** The form with `currentValue`, which its field `key` cannot show. */
+function withIncompatible(key: string, currentValue: PublicFormValue): PublicStructuredTaskFormV1 {
+  return { ...form, fields: form.fields.map((field) => field.key === key ? { key, currentValue, compatibility: "incompatible" } : field) };
+}
+
+function rendered(of: PublicStructuredTaskFormV1): Readonly<{ html: string; disabled: readonly string[] }> {
+  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, { form: of, issues: [], onSubmit: () => undefined }));
+  const disabled = [...html.matchAll(/<button\b([^>]*)>([^<]*)/gu)].filter(([, attributes]) => attributes!.includes(' disabled=""')).map(([, , label]) => label!);
+  return { html, disabled };
+}
+
+for (const currentValue of [{ kind: "string", value: "false" }, { kind: "unsupported" }] as const) {
+  test(`a ${currentValue.kind} value that a field of every action cannot show makes the form unavailable`, () => {
+    const { html } = rendered(withIncompatible("notifySubmitter", currentValue));
+    assert.equal(/<(?:input|textarea|select|button)\b/u.test(html), false, "no control and no action is offered");
+    assert.match(html, /role="alert"[^]*unavailable[^]*Notify submitter/u);
   });
 }
+
+for (const currentValue of [{ kind: "boolean", value: false }, { kind: "unsupported" }] as const) {
+  test(`a ${currentValue.kind} value that a field cannot show leaves the actions that hide the field`, () => {
+    const reason = withIncompatible("resolutionReason", currentValue);
+    const { html, disabled } = rendered(reason);
+    assert.deepEqual(disabled, ["Request changes", "Abort"]);
+    assert.match(html, /role="note"[^]*Request changes[^]*Resolution reason[^]*Abort[^]*Resolution reason/u);
+    const draft = { ...module.initialStructuredFormDraft(reason), requestReference: "EXP-17", expenseDate: "2026-08-16", costCenter: "engineering" };
+    const approved = module.prepareStructuredFormSubmission(reason, "approve", draft);
+    assert.ok(approved.kind === "accepted" && !Object.hasOwn(approved.submission.fields, "resolutionReason"), JSON.stringify(approved));
+    assert.deepEqual(module.prepareStructuredFormSubmission(reason, "abort", { ...draft, resolutionReason: "Duplicate" }), {
+      kind: "rejected", issues: [{ code: "currentValueIncompatible", target: { kind: "field", key: "resolutionReason" } }],
+    });
+  });
+}
+
+test("the form opens with an action that can be taken, never with a field that cannot be shown", () => {
+  const { html, disabled } = rendered(withIncompatible("approvedAmount", { kind: "unsupported" }));
+  assert.deepEqual(disabled, ["Approve"]);
+  assert.doesNotMatch(html, /name="approvedAmount"/u);
+  assert.match(html, /name="resolutionReason"/u);
+});
 
 test("changes the state key when exact task or catalog identity changes", () => {
   const key = module.structuredFormStateKey(form);
@@ -271,6 +335,16 @@ test("changes the state key when exact task or catalog identity changes", () => 
     catalogIdentity: { ...form.catalogIdentity, sourceSha256: "b".repeat(64) },
   }));
 });
+
+/** The rendered form whose *Resolution reason*, shown for every action, starts with `value`. */
+function reasonField(value: string, maxLength = 2_048, issues: readonly FormValidationIssue[] = []): string {
+  const { taskDefinition } = form;
+  const fields = taskDefinition.form.fields.map((field) =>
+    field.kind === "text" && field.key === "resolutionReason" ? { ...field, visibleForActions: "all" as const, defaultValue: value, maxLength } : field);
+  const started = { ...form, taskDefinition: { ...taskDefinition, form: { ...taskDefinition.form, fields } } } as PublicStructuredTaskFormV1;
+  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, { form: started, issues, onSubmit: () => undefined }));
+  return html.slice(0, html.indexOf('data-validation-target="requestReference"')) + html.slice(html.indexOf('data-validation-target="resolutionReason"'));
+}
 
 /** The form with `bounds` on its *Approved amount* field and `value` as the field's current value. */
 function withAmount(bounds: Readonly<{ minimum?: number }>, value: number): PublicStructuredTaskFormV1 {

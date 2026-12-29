@@ -1,10 +1,9 @@
 import {
   BooleanChoice,
   Button,
-  TextField,
   WorkspaceTabs,
 } from "@bpmn-lean/platform-ui-kit";
-import { lazy, Suspense, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import type {
@@ -22,6 +21,7 @@ import type { WorkCompletionSubmission } from "./work-completion-operation";
 import { isCompletionUnresolved, WorkCompletionViewKind } from "./work-completion-operation";
 import { TaskDetailCurrentness } from "./task-detail-reading.ts";
 import { structuredFormStateKey } from "./structured-form-state-key.ts";
+import { WorkTextField } from "./work-text-field.tsx";
 import styles from "./work-inbox.module.css";
 
 const StructuredWorkForm = lazy(async () => {
@@ -229,10 +229,9 @@ export function WorkTaskForm({
       {outdatedNotice}
       <form className={styles.form} onSubmit={submit}>
         {field.type === "string" ? (
-          <TextField
-            label={field.key}
+          <GeneratedTextField
             name={field.key}
-            defaultValue={initial.kind === "string" ? initial.value : ""}
+            initial={initial.kind === "string" ? initial.value : ""}
             isDisabled={blocked}
           />
         ) : (
@@ -249,6 +248,12 @@ export function WorkTaskForm({
       </form>
     </>
   );
+}
+
+/** The one text of a generated form. A text that cannot fit keeps the browser from submitting, and the server refuses it alike. */
+function GeneratedTextField({ initial, isDisabled, name }: Readonly<{ initial: string; isDisabled: boolean; name: string }>) {
+  const [value, setValue] = useState(initial);
+  return <WorkTextField label={name} name={name} value={value} isDisabled={isDisabled} onChange={setValue} />;
 }
 
 function OutdatedNotice({

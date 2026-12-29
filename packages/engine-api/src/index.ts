@@ -229,12 +229,16 @@ export {
 export { FailingReason as EngineFailingReason, PopulationPart as EnginePart, PopulationSightingKind as EngineSightingKind, PopulationStandCause as EngineStandCause, type PopulationSighting as EngineSighting } from "@bpmn-lean/temporal-host/host";
 export { UntakenReason as EngineUntakenReason, type UntakenElement as EngineUntakenElement, type UntakenReading as EngineUntakenReading, type UntakenSteps as EngineUntakenSteps } from "@bpmn-lean/temporal-host/host";
 export {
+  engineComputedValueCodes, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineValueTooLargeCodes,
+} from "./completion-refusal.js";
+export {
   EngineOpenWorkStatus,
   EngineWorkDetailStatus,
   completeWork,
   observeOpenWork,
   readWorkDetail,
   type EngineCompleteWorkRequest,
+  type EngineCompletionValue,
   type EngineOpenWorkRequest,
   type EngineOpenWorkResult,
   type EngineWorkCompletion,

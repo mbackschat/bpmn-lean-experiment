@@ -3,8 +3,9 @@
  * arguments, the Updates that carry inputs, the queries, and the Activities. The data types live in
  * `host-contract.ts`, free of the SDK; this module adds the SDK definitions.
  *
- * Inputs travel as scenario stimuli, decoded by the kernel's own stimulus codec, so the host adds no input format of
- * its own. A rejected Update is refused by its validator and never enters Event History.
+ * Inputs travel as scenario stimuli, decoded by the kernel's own stimulus codec. The host adds one form of its own, which
+ * it replaces before the codec reads the stimulus: a User Task's completion may give a name the value `{"kind":"kept"}`,
+ * the value that name of the task has when the completion is applied (`host-machine.ts`, `withKeptValues`). A rejected Update is refused by its validator and never enters Event History.
  */
 import { defineQuery, defineSignal, defineUpdate } from "@temporalio/workflow";
 
@@ -12,7 +13,7 @@ import type { TextPage } from "./capacity.js";
 import type { CommandResult, HoldRelease, ReleaseReceipt } from "./host-contract.js";
 import type { EffectRequest, ScriptRequest } from "./host-machine.js";
 import type { PublicationPage } from "./publication.js";
-import type { EffectResult, JsonValue, ReachOutcome, Wire } from "./port.js";
+import type { EffectResult, JsonValue, OccurrenceId, ReachOutcome, Wire } from "./port.js";
 import type { PackedMessageScan } from "./population-scan.js";
 import type { DeploymentRequestRecord, KeyWrites, NewestVersion, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { DeploymentVersions } from "./population-registration.js";
@@ -80,6 +81,8 @@ export const releaseHoldUpdate = defineUpdate<ReleaseReceipt, [HoldRelease]>("re
  */
 /** The canonical state observation, `null` before a committed start. */
 export const observationQuery = defineQuery<TextPage, [from: number]>("observation");
+/** The `TaskObservation` of one task and names. */
+export const taskObservationQuery = defineQuery<TextPage, [task: OccurrenceId, names: readonly string[], from: number]>("taskObservation");
 /** The `HostSnapshot`. */
 export const hostViewQuery = defineQuery<TextPage, [from: number]>("hostView");
 /**

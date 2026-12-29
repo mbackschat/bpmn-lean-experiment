@@ -61,6 +61,7 @@ import {
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 import { TimerStartWish } from "@bpmn-lean/platform-contracts";
+import { writeFactLine } from "@bpmn-lean/platform-failure-log";
 import type { FailureReporter } from "@bpmn-lean/platform-failure-log";
 import {
   createPostgresqlRuntime,
@@ -220,6 +221,7 @@ function createEngineGatewayRuntime(
     temporalConnectTimeoutMs: config.temporalConnectTimeoutMs,
     ...engineDeploymentRuntimeOptions(config.engineDeployment),
     reportFailure: (error) => reportFailure("engine", error),
+    reportRefusedCompletion: (refused) => { writeFactLine({ event: "completionRefused", ...refused }); },
   });
 }
 
@@ -286,7 +288,7 @@ function createDomainRecoveryBindings(
     incidentAudit,
   );
   const recoveryOnlyAggregation = {
-    currentSnapshot: async () => {
+    publishedSubject: async () => {
       throw new Error("interactive incident aggregation is unavailable in recovery-worker");
     },
     registration: async () => {

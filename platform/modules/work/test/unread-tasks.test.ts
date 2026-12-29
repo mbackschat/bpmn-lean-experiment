@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { FakeActorResolver, OperationsAuthorizationPolicy, TaskAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
-import { PostgresqlWorkSnapshotRecoveryStep, PostgresqlWorkSnapshotService, WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
+import { PostgresqlWorkSnapshotRecoveryStep, PostgresqlWorkSnapshotService } from "@bpmn-lean/platform-work";
 import type { PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
 
 import { publication } from "./support/work-repository-contract.ts";
@@ -14,10 +14,12 @@ const hostingInstance = { ...publication.instance, processInstanceId: "damaged" 
 const unread = [{ hostingInstance, cause: "unreadable", sinceEpochMs: 1_000 }] as const;
 const causes = [{ cause: "unreadable", processInstances: 1, sinceEpochMs: 1_000 }];
 
-function service(value: SystemWorkSnapshot, group: string, read: () => SystemWorkSnapshot = () => value, registered: readonly string[] = []) {
+function service(value: SystemWorkSnapshot, group: string) {
   return new PostgresqlWorkSnapshotService({
-    reader: { read: async () => ({ value: read(), freshness: null }) },
-    registrations: { getProcessRegistration: async (id) => registered.includes(id) ? { ...publication, observation: "active" } : null },
+    reader: { read: async () => ({ value, freshness: null }) },
+    lookup: { find: async () => assert.fail("a list looks for no task"), isKnownAbsent: async () => assert.fail("a list looks for no task") },
+    registrations: { getProcessRegistration: async () => assert.fail("nor for its instance"), getClaim: async () => assert.fail("nor for its claim") },
+    hasUnrecordedInstances: async () => false,
     actors: new FakeActorResolver({ id: "demo-user", groups: [group] }),
     authorization: new TaskAuthorizationPolicy(),
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
@@ -57,24 +59,4 @@ test("recovery asks for the end of an instance the engine does not know, and an 
   assert.deepEqual(await attempt("unavailable", async () => true), ["undecided", 0, null]);
   const [kind, asked, cause] = await attempt("unknown", async () => await new Promise<never>(() => undefined));
   assert.deepEqual([kind, asked, cause instanceof Error], ["undecided", 1, true], "within the attempt");
-});
-
-test("a task absent from an incomplete list is not known to be absent", async () => {
-  const taskId = { processInstanceId: "damaged", elementId: "Review", activation: 1 };
-  const system = { tasks: [], unsupportedTasks: [], unread };
-  await assert.rejects(service(system, "reviewers").findTaskCandidate(taskId), WorkSnapshotUnavailableError);
-  assert.equal(await service({ ...system, unread: [] }, "reviewers").findTaskCandidate(taskId), null);
-});
-
-test("a task that is gone from an instance that was read is absent, whatever else was not read yet", async () => {
-  const read = { tasks: [], unsupportedTasks: [], unread: [{ hostingInstance, cause: "notReadYet", sinceEpochMs: 1_000 }] } as const;
-  const find = async (processInstanceId: string, registered: readonly string[], reads: readonly SystemWorkSnapshot[] = [read]) => {
-    let asked = 0;
-    return await service(read, "reviewers", () => reads[Math.min(asked++, reads.length - 1)]!, registered).findTaskCandidate({ processInstanceId, elementId: "Review", activation: 1 });
-  };
-  assert.equal(await find("read", ["read", "damaged"]), null);
-  await assert.rejects(find("damaged", ["read", "damaged"]), WorkSnapshotUnavailableError, "it was not read itself");
-  await assert.rejects(find("called", ["read", "damaged"]), WorkSnapshotUnavailableError, "nobody knows which instance hosts a called one");
-  const since = { ...read, unread: [{ ...read.unread[0], hostingInstance: { ...hostingInstance, processInstanceId: "registered since" } }] };
-  await assert.rejects(find("registered since", ["registered since"], [read, since]), WorkSnapshotUnavailableError, "the list was read before the registration");
 });

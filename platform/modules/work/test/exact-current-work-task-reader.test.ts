@@ -66,22 +66,22 @@ test("reads metadata-free candidates before applying the uniform hidden policy",
   assert.equal(calls, 1);
 });
 
-test("omits absent current tasks and fails unavailable on changed or uncertain facts", async () => {
+test("omits absent current tasks, shows changed ones as they are now and fails unavailable on uncertain facts", async () => {
   const projected = candidate("stale", "Review");
   assert.equal(
     await exactReader([projected], async () => ({ status: "notFound" }))
       .findVisibleTask(projected.task.id),
     null,
   );
-  await assert.rejects(
-    exactReader([projected], async () => ({
+  assert.equal(
+    (await exactReader([projected], async () => ({
       status: "found",
       detail: {
         task: { ...projected.task, name: "Changed" },
         inputVariables: [],
       },
-    })).findVisibleTask(projected.task.id),
-    WorkSnapshotUnavailableError,
+    })).findVisibleTask(projected.task.id))?.publicTask.task.name,
+    "Changed",
   );
   await assert.rejects(
     exactReader([projected], async () => ({ status: "unavailable" }))

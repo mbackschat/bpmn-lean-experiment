@@ -4,7 +4,13 @@
  */
 import {
   completeWork,
+  engineComputedValueCodes,
   engineProcessLocatorForCanonicalProcess,
+  engineTaskNotOpenCode,
+  engineTooManyStepsCodes,
+  engineTooManyTimersCode,
+  engineTooMuchDataCodes,
+  engineValueTooLargeCodes,
   observeOpenWork,
   parseEngineProcessLocator,
   readWorkDetail,
@@ -17,11 +23,12 @@ import {
   type EngineOccurrenceId,
   type EngineUserTaskWait,
 } from "@bpmn-lean/engine-api";
+import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 import type { PublicWorkTask, UnsupportedTask, VariableBinding as PlatformVariableBinding } from "@bpmn-lean/platform-contracts";
 
 import { unsupportedEntry, unsupportedTaskReason } from "./entry-facts.js";
 import { engineBindings, occurrenceId } from "./gateway-context.js";
-import { processCommandResult, type ProcessCommandResult } from "./process-command-result.js";
+import { processCommandResult, type ProcessCommandOutcome, type ProcessCommandResult } from "./process-command-result.js";
 
 export const ProcessWorkObservationStatus = EngineOpenWorkStatus;
 export const ProcessWorkDetailStatus = EngineWorkDetailStatus;
@@ -63,10 +70,11 @@ export type ProcessWorkDetailRequest = ProcessWorkObservationRequest & Readonly<
 }>;
 
 /**
- * The value arms Product 2 Work forms carry. The engine's Decimal, List and Map arms stay out until a Product 2 form
+ * What a Work completion gives a name: the engine's `kept` for a value it reads itself as it completes the task, or one of
+ * the value arms Product 2 Work forms carry. The engine's Decimal, List and Map arms stay out until a Product 2 form
  * journey selects them, so they cannot reach the engine through Work.
  */
-export type ProcessWorkCompletionValue = PlatformVariableBinding["value"];
+export type ProcessWorkCompletionValue = PlatformVariableBinding["value"] | Readonly<{ kind: "kept" }>;
 
 export type ProcessWorkCompletionRequest = ProcessWorkObservationRequest & Readonly<{
   stimulus: Readonly<{
@@ -76,6 +84,27 @@ export type ProcessWorkCompletionRequest = ProcessWorkObservationRequest & Reado
     submittedValues: ReadonlyArray<Readonly<{ name: string; value: ProcessWorkCompletionValue }>>;
   }>;
 }>;
+
+/** The engine's verdict on a completion, its refusal code told as the contract's reason, or `null` where none fits it. */
+export type ProcessWorkCompletionResult =
+  | Exclude<ProcessCommandResult, { kind: "semantic" }>
+  | (Omit<Extract<ProcessCommandResult, { kind: "semantic" }>, "code"> & Readonly<{ reason: CompletionRefusalReason | null }>);
+
+/** What an operator looks for when a person reports a refused completion. It holds no submitted value. */
+export type RefusedCompletion = Readonly<{
+  actionId: string;
+  hostingProcessInstanceId: string;
+  taskProcessInstanceId: string;
+  elementId: string;
+  activation: number;
+  outcome: Exclude<ProcessCommandOutcome, "committed">;
+  /** The engine's refusal code, without a text that follows it (`codeWord`); `null` where it gave none. */
+  code: string | null;
+  reason: CompletionRefusalReason | null;
+}>;
+
+/** How many refused actions are remembered as told: one whose earlier answer was lost is sent, and refused, again and again. */
+const toldRefusals = 1_000;
 
 /**
  * The Work task of one open User Task wait, or the notice of one whose assignment or form Work cannot present
@@ -101,9 +130,13 @@ export function processWorkTask(wait: EngineUserTaskWait): ProcessWorkTask | Uns
 
 export class BpmnProcessWorkGateway {
   readonly #host: EngineHost;
+  readonly #reportRefused: (refused: RefusedCompletion) => void;
+  readonly #told = new Set<string>();
 
-  constructor(host: EngineHost) {
+  /** `reportRefused` is told each refused completion once, since neither its answer nor the audit holds the engine's code. */
+  constructor(host: EngineHost, reportRefused: (refused: RefusedCompletion) => void = () => undefined) {
     this.#host = host;
+    this.#reportRefused = reportRefused;
   }
 
   canonicalLocator(processInstanceId: string): SerializedProcessWorkLocator {
@@ -143,16 +176,54 @@ export class BpmnProcessWorkGateway {
   }
 
   /** From `sendBeforeEpochMs` on nothing is sent any more; `Infinity` for a caller that never gives up (`submitCommand`). */
-  async completeWork(request: ProcessWorkCompletionRequest, sendBeforeEpochMs: number): Promise<ProcessCommandResult> {
-    return processCommandResult(await completeWork({
+  async completeWork(request: ProcessWorkCompletionRequest, sendBeforeEpochMs: number): Promise<ProcessWorkCompletionResult> {
+    const result = processCommandResult(await completeWork({
       host: this.#host,
       locator: parseEngineProcessLocator(request.locator),
       hostingProcessInstanceId: request.hostingProcessInstanceId,
       completion: {
         commandId: request.stimulus.commandId,
         taskId: request.stimulus.taskId,
-        values: engineBindings(request.stimulus.submittedValues),
+        values: request.stimulus.submittedValues.map(({ name, value }) =>
+          value.kind === "kept" ? { name, value } : engineBindings([{ name, value }])[0]!),
       },
     }, sendBeforeEpochMs));
+    if (result.kind !== "semantic") return result;
+    const { kind, commandId, outcome, code } = result;
+    const reason = refusalReason(code);
+    if (outcome !== "committed") this.#tell(request, outcome, code, reason);
+    return { kind, commandId, outcome, reason };
   }
+
+  #tell({ hostingProcessInstanceId, stimulus: { commandId: actionId, taskId } }: ProcessWorkCompletionRequest,
+    outcome: RefusedCompletion["outcome"], code: string | null, reason: CompletionRefusalReason | null): void {
+    if (this.#told.has(actionId)) return;
+    const [oldest] = this.#told;
+    if (this.#told.size >= toldRefusals && oldest !== undefined) this.#told.delete(oldest);
+    this.#told.add(actionId);
+    try {
+      this.#reportRefused({
+        actionId, hostingProcessInstanceId, taskProcessInstanceId: taskId.processInstanceId, elementId: taskId.elementId,
+        activation: taskId.activation, outcome, code: code === null ? null : codeWord(code), reason,
+      });
+    } catch {
+      // The answer must not depend on whether its report succeeds.
+    }
+  }
+}
+
+/** The word a code begins with, since what follows it, as in `malformed-stimulus: …`, can quote a submitted value. */
+function codeWord(code: string): string {
+  const word = /^[\w.-]{0,100}/u.exec(code)?.[0] ?? "";
+  return word === code ? code : `${word}…`;
+}
+
+function refusalReason(code: string | null): CompletionRefusalReason | null {
+  if (code === null) return null;
+  if (code === engineTaskNotOpenCode) return CompletionRefusalReason.TaskNotOpen;
+  if (engineValueTooLargeCodes.includes(code)) return CompletionRefusalReason.ValueTooLarge;
+  if (engineComputedValueCodes.includes(code)) return CompletionRefusalReason.ResultNotStorable;
+  if (engineTooMuchDataCodes.includes(code)) return CompletionRefusalReason.TooMuchData;
+  if (engineTooManyStepsCodes.includes(code)) return CompletionRefusalReason.TooManySteps;
+  return code === engineTooManyTimersCode ? CompletionRefusalReason.TooManyTimers : null;
 }

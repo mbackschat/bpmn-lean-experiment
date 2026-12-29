@@ -12,7 +12,11 @@ import {
   ProcessWorkDetailStatus,
   ProcessWorkObservationStatus,
   type DefinitionVersionStartRequest,
+  type ProcessWorkCompletionRequest,
 } from "@bpmn-lean/platform-engine-gateway";
+import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
+
+import { engineProcessWorkflowId } from "@bpmn-lean/engine-api";
 
 import { changedRelations, limits, profileRelations, register, scenarioBytes, sha256, standardProfile, testHost } from "./support.ts";
 
@@ -98,13 +102,42 @@ test("the started process's Work shows its task, reads its detail and completes 
     locator, hostingProcessInstanceId: processInstanceId, taskId, inputVariableNames: ["requester"] });
   assert.equal(detail.status, ProcessWorkDetailStatus.Found);
   if (detail.status === ProcessWorkDetailStatus.Found) {
-    assert.deepEqual(detail.detail.inputVariables, [{ name: "requester", value: { kind: "string", value: "ada" } }]);
+    assert.deepEqual(detail.detail.inputVariables, [], "the task has no Data Output of that name, so a form of it writes no such value");
   }
   const stimulus = { kind: "completeUserTaskInstance", commandId: "complete-1", taskId, submittedValues: [] } as const;
-  assert.deepEqual(await work.completeWork({ locator, hostingProcessInstanceId: processInstanceId, stimulus }, Infinity),
-    { kind: "semantic", commandId: "complete-1", outcome: "committed", code: null });
+  const complete = (commandId: string, changed: Partial<ProcessWorkCompletionRequest["stimulus"]> = {}) =>
+    work.completeWork({ locator, hostingProcessInstanceId: processInstanceId, stimulus: { ...stimulus, commandId, ...changed } }, Infinity);
+  const reason = { value: { kind: "string", value: "a".repeat(1_025) }, name: "reason" } as const;
+  assert.deepEqual(await complete("too-long", { submittedValues: [reason] }),
+    { kind: "semantic", commandId: "too-long", outcome: "rejected", reason: CompletionRefusalReason.ValueTooLarge });
+  assert.deepEqual(await complete("gone", { taskId: { ...taskId, activation: taskId.activation + 1 } }),
+    { kind: "semantic", commandId: "gone", outcome: "rejected", reason: CompletionRefusalReason.TaskNotOpen });
+  assert.deepEqual(await complete("complete-1"), { kind: "semantic", commandId: "complete-1", outcome: "committed", reason: null });
   assert.deepEqual(await work.observeOpenWork({ locator, hostingProcessInstanceId: processInstanceId }),
     { status: ProcessWorkObservationStatus.Closed });
+});
+
+test("a task's detail shows the value of the item its Data Output is copied to, and a completion can keep it", async () => {
+  const host = testHost();
+  const gateway = new BpmnEngineGateway({ ...limits, host, profileRelations });
+  const shipped = new TextDecoder().decode(await scenarioBytes("activity-data-output-user-task/process.bpmn"));
+  const bytes = new TextEncoder().encode(shipped.replace('targetRef="EndEvent_Recorded" />', 'targetRef="UserTask_After" />\n    <bpmn:userTask id="UserTask_After" />\n' +
+    '    <bpmn:sequenceFlow id="Flow_After_Recorded" sourceRef="UserTask_After" targetRef="EndEvent_Recorded" />').replace("<bpmn:incoming>Flow_Decide_Recorded</bpmn:incoming>", ""));
+  const outcome = { name: "Property_UnderwritingOutcome", value: { kind: "string", value: "approved" } } as const;
+  const underwriting = { ...await request(), bytes, sourceId: "underwriting", expectedSha256: await sha256(bytes),
+    expectedProcessId: "Process_ActivityDataOutputUnderwriting", initialVariables: [outcome] };
+  await register(gateway, underwriting);
+  assert.equal((await gateway.startDefinitionVersion(underwriting)).status, DefinitionStartStatus.Started);
+  const work = new BpmnProcessWorkGateway(host);
+  const at = { locator: work.canonicalLocator(processInstanceId), hostingProcessInstanceId: processInstanceId };
+  const decide = { processInstanceId, elementId: "UserTask_Decide", activation: 1 };
+  const detail = await work.readWorkDetail({ ...at, taskId: decide, inputVariableNames: ["DataOutput_Decision"] });
+  assert.ok(detail.status === ProcessWorkDetailStatus.Found, detail.status);
+  assert.deepEqual(detail.detail.inputVariables, [{ name: "DataOutput_Decision", value: outcome.value }]);
+  const stimulus = { kind: "completeUserTaskInstance", commandId: "decide", taskId: decide, submittedValues: [{ name: "DataOutput_Decision", value: { kind: "kept" } }] } as const;
+  assert.deepEqual(await work.completeWork({ ...at, stimulus }, Infinity), { kind: "semantic", commandId: "decide", outcome: "committed", reason: null });
+  const { variables } = await host.processes.observation(engineProcessWorkflowId(host.population.population, processInstanceId)) as unknown as Readonly<{ variables: readonly unknown[] }>;
+  assert.deepEqual(variables, [outcome]);
 });
 
 test("completing Work through a locator the host holds no instance for is processUnknown, not processClosed", async () => {

@@ -65,7 +65,7 @@ export const rolling = (host: EngineHost): EngineHost => {
     start: (request) => processes.start({ ...request, config: { ...request.config, historyEventBudget: 1 } }),
     command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
     release: (...given) => processes.release(...given), observation: (id) => processes.observation(id),
-    hostView: (id) => processes.hostView(id), publication: (...given) => processes.publication(...given),
+    taskObservation: (...given) => processes.taskObservation(...given), hostView: (id) => processes.hostView(id), publication: (...given) => processes.publication(...given),
     describe: (id) => processes.describe(id), failing: (queue) => processes.failing(queue), instancesSince: (...given) => processes.instancesSince(...given), retentionMs: () => processes.retentionMs(),
   };
   return { ...host, processes: bound };
@@ -101,6 +101,7 @@ export function heldStart(host: TestHost): Readonly<{
     deliver: (...given) => host.processes.deliver(...given),
     release: (...given) => host.processes.release(...given),
     observation: (workflowId) => host.processes.observation(workflowId),
+    taskObservation: (...given) => host.processes.taskObservation(...given),
     hostView: async (workflowId) => {
       const snapshot = await host.processes.hostView(workflowId);
       return hidden() ? { ...snapshot, view: null } : snapshot;

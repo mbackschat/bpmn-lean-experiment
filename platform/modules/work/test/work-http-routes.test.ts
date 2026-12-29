@@ -8,9 +8,9 @@ import {
 } from "@bpmn-lean/platform-contracts";
 
 import {
-  PostgresqlWorkSnapshotService,
   WorkHttpRoutes,
   WorkSnapshotUnavailableError,
+  WorkTaskNotKnownError,
 } from "@bpmn-lean/platform-work";
 import {
   recordingInternalFailures,
@@ -209,20 +209,21 @@ test("answers a list above its ceiling with a code and words of its own", async 
   }
 });
 
-test("a task that is not listed while new instances are read is no 404, and the answer says to try again", async () => {
-  const missing = (cause: string) => ({ hostingInstance: { processInstanceId: "new" }, cause, sinceEpochMs: 1 });
-  const later = "This task is not in the task list, and new Process instances have not been read into it yet. Try again in a moment.";
-  for (const [unread, status, message] of [
-    [[missing("notReadYet")], 503, later], [[missing("unanswered"), missing("notReadYet")], 503, later],
-    [[missing("unanswered")], 503, "The current Work snapshot is unavailable."], [[], 404, "The Work task was not found."],
-  ] as const) {
-    const snapshot = new PostgresqlWorkSnapshotService({ registrations: { getProcessRegistration: async () => null }, reader: { read: async () => ({ value: { tasks: [], unsupportedTasks: [], unread }, freshness: null }) } } as never);
+test("a task nobody can tell of now is no 404 to whoever opens it or acts on it, and the answer says to try again", async () => {
+  const caused = new WorkTaskNotKnownError(new TypeError("damaged"));
+  for (const [failure, reports] of [[new WorkTaskNotKnownError(), []], [caused, [caused]]] as const) {
     const recorded = recordingInternalFailures();
-    const routes = createRoutes({ getTaskDetail: async (id: PublicWorkTaskId) => await snapshot.findTaskCandidate(id) as never }, undefined, recorded.reporter);
-    const response = await routes.handle(new Request(taskUrl()));
-    assert.equal(response?.status, status);
-    assert.equal((await response?.json() as { error: { message: string } }).error.message, message);
-    assert.deepEqual(recorded.reports, []);
+    const fail = async () => { throw failure; };
+    const routes = createRoutes({ getTaskDetail: fail, claimTask: fail }, undefined, recorded.reporter);
+    for (const init of [null, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ actionId: "claim-1", expectedGeneration: 0 }) }]) {
+      const response = await routes.handle(init === null ? new Request(taskUrl()) : new Request(`${taskUrl()}/claim`, init));
+      assert.equal(response?.status, 503);
+      assert.deepEqual(await response?.json(), { error: {
+        code: "workSnapshotUnavailable",
+        message: "Whether this task is still open is not known at the moment. Try again in a moment.",
+      } });
+    }
+    assert.deepEqual(recorded.reports.map(({ error }) => error), [...reports, ...reports]);
   }
 });
 

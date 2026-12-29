@@ -167,7 +167,7 @@ One instance that cannot be read keeps neither the incident list nor the work li
 | `unknown` | the engine does not know the instance |
 | `unreadable` | the engine answered, and the answer does not follow its published schema |
 
-The note holds no message, no value and no damaged place; those stay in the operator's records. An incomplete list is no proof of absence: a detail, an action or a task lookup that does not find its entry in one answers 503 and never 404 or 409. The task lookup of shared mode makes one exception: a task whose own instance is registered and was read is gone, and answered 404. The page says above the entries that the list is incomplete, and never calls it empty while something is missing. If the engine answers for no instance at all, nothing is known, and the list is unavailable as a whole.
+The note holds no message, no value and no damaged place; those stay in the operator's records. The detail of one entry and the actions on it [need no list](#one-entry-without-the-list). The page says above the entries that the list is incomplete, and never calls it empty while something is missing. If the engine answers for no instance at all, nothing is known, and the list is unavailable as a whole.
 
 Instances that were not read yet are no failure, so the pages tell them apart from the others: one line behind the entries says how many new instances have not been read, and that what they have appears by itself. It names no instance and is not announced to assistive technology, because it can change with every reading. The inbox reads its tasks every 5 seconds as always. The Incidents page, which else reads its list when it is opened, reads it again every 5 seconds while that line stands, without another sign of loading.
 
@@ -180,6 +180,16 @@ The work list and the incident list count every registration that is not known t
 A local list learns of an end only by asking the engine. Above the ceiling it therefore asks the registrations in turn whether they have ended, in each request as many as the ceiling allows and going on where the last request stopped, and it answers as soon as enough have ended. An instance that does not answer ends the questions of that request, so that a silent engine costs one wait. The turn is kept in memory and begins at the front after a restart.
 
 A shared list counts at the moment of its one reading statement: the registrations that are not closed then, also those that were not read yet, and the entries and notices of the others. An instance that ended after the generation was built is neither delivered nor counted, so a list one registration above its ceiling returns with the first confirmed end and without a new generation. The reading fails, with a report, when an open registration stands as closed in the generation or [is missing from it](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#instances-without-an-item), or when a closed item of the generation holds an entry or a notice.
+
+### One entry without the list
+
+Whoever opens one task or one incident, claims, releases or completes the task, repeats or cancels the incident or releases a held step, names that entry with its whole identity. Product 2 looks it up by that identity alone, so none of this waits for a list: it works the same above the ceiling, with a list older than permitted, and while other instances cannot be read.
+
+- **Shared mode, stored.** The entry is found in the newest complete generation by its own key, whatever the generation's age. For a task that row only says which instance to ask: the engine is asked for the task before anything is shown or done, and its answer stands where the two differ. An action on an incident or a held step goes out from the stored entry, because the command names exactly that incident or hold and the engine judges it. An incident is shown from the stored entry within the permitted age; otherwise the engine is asked for its instance.
+- **Not stored, but the instance is registered.** The engine is asked once for that one instance. Local mode, which stores no entries, always does this.
+- **An instance of a Call Activity.** It has no registration, and a task or a held step may belong to it. In shared mode the stored entry tells which instance hosts it. Local mode has to ask every open instance, so there such an entry is still refused above the ceiling.
+
+**Gone is said only where it is certain**: the instance is over, the engine answered without the entry, or, for an instance nobody has registered, a generation within the permitted age holds a reading of every open instance without the entry and no [instance without a record](#instances-without-a-record) exists. Then a detail or a task action answers 404 and an incident action 409. In every other case, also when the engine is silent, the answer is 503 and says that it is not known at the moment and to try again.
 
 ### What a list above its ceiling says
 
@@ -631,7 +641,7 @@ Two cases have no remedy, and in both the step metrics of the version stay unava
 
 ### Cancelling an instance
 
-The operations group can end any running instance that Product 2 started, whether something is wrong with it or not. The page of the instance offers **Cancel Process** while its last read status is `running` and it has not stopped. While the instance cannot be read there is no button, but a dialog already open stays, and the engine decides what a confirmation then does.
+The operations group can end any running instance that Product 2 started, whether something is wrong with it or not. The page of the instance offers **Cancel Process** until the instance is known to be over: it was read as ended or stopped, a cancellation was answered so, or an operator released it. While nothing can be read of the instance, for a moment or for good because its history is damaged or was given up, the button stays, the page says that the state is not known, and the engine decides what a confirmation then does. The server needs the registration alone. A cancellation of an instance that ended meanwhile is told how it ended, one that the platform knows to be over is refused with 409 `conflict` and told as over, and one that the platform does not hold, as after its database was put back, is refused with 404 `notFound` and told as unknown, never as over.
 
 ```ts
 type PublicCancelInstanceInteraction = DeepReadonly<{
@@ -644,7 +654,7 @@ It ends the root instance with everything in it and every instance it called; th
 
 The two Cancels stay apart. That of an incident names the incident's generation and is refused when somebody repaired the step meanwhile; that of the instance names no step and ends a repaired instance too. No page offers both, both ask with the same dialog, and an incident without a Cancel of its own leads to the page of its instance.
 
-The action is stored, audited, sent and recovered like the others, under one action ID. Its subject is the confirmed registration and not a list of incidents, so an instance whose incidents cannot be read can be cancelled. A registration that is missing or closed receives 409 and stores nothing.
+The action is stored, audited, sent and recovered like the others, under one action ID. Its subject is the confirmed registration and not a list of incidents, so an instance whose incidents cannot be read can be cancelled. A closed registration receives 409 and a missing one 404, and both store nothing.
 
 | Answer of the engine | Stored | The page says |
 |---|---|---|
@@ -809,7 +819,7 @@ The public routes are:
 - `GET /api/v1/instance-search` for the [instances without a record](#instances-without-a-record), with the error codes of the audit route.
 - `GET /api/v1/failing-instances` for the [steps the engine fails to carry out](#steps-the-engine-fails-to-carry-out), with the error codes of the audit route.
 
-List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident absent from a complete snapshot is 404, changed action content or a requested interaction that a complete snapshot does not publish is 409, and an unavailable snapshot, or an incident absent from an incomplete one, is 503 `incidentSnapshotUnavailable`. A list [above its ceiling](#what-a-list-above-its-ceiling-says) is 503 `listCeilingExceeded`, for the detail and a new action too. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
+List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident that is [certainly gone](#one-entry-without-the-list) is 404, as is the cancellation of an instance the platform does not hold, changed action content or a requested interaction that its instance certainly does not publish is 409, and an unavailable snapshot, or an entry of which nobody can tell, is 503 `incidentSnapshotUnavailable`. A list [above its ceiling](#what-a-list-above-its-ceiling-says) is 503 `listCeilingExceeded`; the detail and an action answer so only in local mode, for an entry of a called instance. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
 
 The single public error catalog gains `incidentSnapshotUnavailable` and `listCeilingExceeded`; existing codes and envelopes stay byte-identical. The exact route-owned unions are:
 
@@ -833,6 +843,7 @@ type IncidentActionApiErrorCode =
   | "payloadTooLarge"
   | "conflict"
   | "forbidden"
+  | "notFound"
   | "incidentSnapshotUnavailable"
   | "listCeilingExceeded"
   | "internalFailure";
@@ -844,7 +855,7 @@ type IncidentAuditApiErrorCode =
   | "internalFailure";
 ```
 
-Snapshot list accepts only its list union, detail adds only `notFound`, action accepts only its action union, and audit accepts only its audit union. Error bodies use the existing generic `PublicApiErrorResponse<Code>`. The new `incidentSnapshotUnavailable` code has one route-owned canonical message, `The current incident snapshot is unavailable.` Existing codes retain their current canonical messages. GET routes have no request body and therefore do not claim unsupported-media or payload-too-large failures. Action bodies retain the 4,096-byte limit used by existing platform mutations. HTTP 404 is detail-only. An unseen action whose exact interaction is no longer published returns 409; if its required fresh snapshot is incomplete it returns 503 `incidentSnapshotUnavailable` and reserves nothing.
+Snapshot list accepts only its list union, detail adds only `notFound`, action accepts only its action union, and audit accepts only its audit union. Error bodies use the existing generic `PublicApiErrorResponse<Code>`. The new `incidentSnapshotUnavailable` code has one route-owned canonical message, `The current incident snapshot is unavailable.` Existing codes retain their current canonical messages. GET routes have no request body and therefore do not claim unsupported-media or payload-too-large failures. Action bodies retain the 4,096-byte limit used by existing platform mutations. HTTP 404 is of the detail and of the [cancellation of an instance](#cancelling-an-instance) alone. An unseen action whose exact interaction is no longer published returns 409; if its required fresh snapshot is incomplete it returns 503 `incidentSnapshotUnavailable` and reserves nothing.
 
 ## Operations workspace
 

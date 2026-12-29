@@ -85,7 +85,7 @@ export { populationPort } from "./population-port.js";
 export type { MemoryTimerHost } from "./timer-memory.js";
 import { Route, type DecodedStimulus, type HostView, type JsonValue, type KernelPort, type OccurrenceId, type PopulationPort, type WaitView } from "./port.js";
 import { PageKind, initialCursor, openLog, readPage, type PublicationLog } from "./publication.js";
-import { ChainState, PopulationSightingKind, listedChainsAtOnce, populationStartMemo, type ListedChains, type PopulationHost, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest } from "./process-port.js";
+import { ChainState, PopulationSightingKind, listedChainsAtOnce, populationStartMemo, type ListedChains, type PopulationHost, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest, type TaskObservation } from "./process-port.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
@@ -357,6 +357,13 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     return pagedAnswer(chain.instance === null ? null : this.port.observation(chain.program, chain.instance.state));
   }
 
+  async taskObservation(workflowId: string, task: OccurrenceId, names: readonly string[]): Promise<TaskObservation> {
+    const { program, instance } = this.#chain(workflowId);
+    return pagedAnswer(instance === null ? { state: null, values: null } : {
+      state: this.port.observation(program, instance.state), values: this.port.taskValues(program, instance.state, task, names),
+    });
+  }
+
   async state(workflowId: string): Promise<JsonValue> {
     const chain = this.#chain(workflowId);
     return pagedAnswer(chain.instance === null ? null : this.port.encodeState(chain.instance.state));
@@ -556,7 +563,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const clocked = chain.config.scheduling === Scheduling.Durable
       ? clockStimulus(stimulus, hostInstant(this.port, chain.instance?.state ?? null, this.now()))
       : stimulus;
-    return clocked === null ? { refused: hostOwnsLogicalTime } : decodeRouted(this.port, route, clocked);
+    return clocked === null ? { refused: hostOwnsLogicalTime } : decodeRouted(this.port, route, clocked,
+      chain.instance === null ? null : { program: chain.program, state: chain.instance.state });
   }
 
   /** A caller's input. One over a bound is the caller's rejection, as the Workflow's validator refuses it. */

@@ -32,7 +32,7 @@ async function started() {
   const answering: ProcessHost = {
     start: (request) => processes.start(request), command: (...given) => processes.command(...given), deliver: (...given) => processes.deliver(...given),
     release: (...given) => processes.release(...given),
-    observation: (id) => processes.observation(id), hostView: (id) => processes.hostView(id), describe: (id) => processes.describe(id),
+    observation: (id) => processes.observation(id), taskObservation: (...given) => processes.taskObservation(...given), hostView: (id) => processes.hostView(id), describe: (id) => processes.describe(id),
     publication: (...given) => processes.publication(...given),
     failing: (taskQueue) => processes.failing(taskQueue),
     instancesSince: (...given) => processes.instancesSince(...given),

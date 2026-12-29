@@ -18,7 +18,7 @@ import { countedExecution, countedOccurrences, countedText } from "../../../../m
 import { firstPage, registration, secondPage } from "../../../../modules/operate/test/execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage, startEventOccurrence } from "../../../../modules/operate/test/flow-node-occurrence-fixture.ts";
 import { candidateKey, observeExecution, observeOccurrence } from "../../../../modules/operate/test/postgresql/postgresql-projection-fixture.ts";
-import { snapshotDatabase } from "./support/snapshot-lists.ts";
+import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 
 const { mapOperateRecoveryStep } = await import(new URL("../../dist/family-loops.js", import.meta.url).href) as
   typeof import("../../src/family-loops.ts");
@@ -28,7 +28,7 @@ const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 if (baseUrl === undefined) {
   test("the keys of the stored steps require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  const { runtime, create, migrate, drop } = snapshotDatabase(baseUrl, "step-keys");
+  const { runtime, create, migrate, drop } = migratedDatabase(baseUrl, "step-keys");
   before(async () => {
     await create();
     await migrate();
@@ -114,7 +114,7 @@ if (baseUrl === undefined) {
   });
 
   test("migration 0046 changes nothing where a step is stored twice, and names it", async () => {
-    const earlier = snapshotDatabase(baseUrl, "step-keys-upgrade");
+    const earlier = migratedDatabase(baseUrl, "step-keys-upgrade");
     try {
       await earlier.create();
       await earlier.migrate(45);

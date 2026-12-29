@@ -217,6 +217,7 @@ const fakePort: KernelPort<null, FakeState, FakeInput> = {
   hostView: (_program, state) => state.view,
   logicalTimeMs: () => 2_000,
   observation: () => null,
+  taskValues: () => null,
   encodeState: () => null,
   decodeState: () => ({ view: views.completed }),
   scriptOf: () => null,

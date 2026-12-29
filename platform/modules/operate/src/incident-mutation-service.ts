@@ -14,15 +14,15 @@ import type {
   IncidentMutationResult,
   IncidentOperationStimulus,
   IncidentOperationsGateway,
-  IncidentSnapshot,
   StoredIncidentAction,
 } from "./incident-contracts.js";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { answerWithinAttempt, guardedFailureReport } from "@bpmn-lean/platform-recovery-runtime";
 import type { FailureReport, RecoveryCause, RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
-import { IncidentSnapshotUnavailableError, OperateIncidentIntegrityError } from "./incident-contracts.js";
+import { OperateIncidentIntegrityError } from "./incident-contracts.js";
 import type { IncidentAggregationService } from "./incident-aggregation-service.js";
 import type { IncidentActionAuditOutboxService } from "./incident-audit-outbox-service.js";
+import type { PublishedInteraction } from "./incident-subjects.js";
 import {
   auditSubject,
   requireNonemptyString,
@@ -33,7 +33,7 @@ import {
 
 export type IncidentMutationAggregation = Pick<
   IncidentAggregationService,
-  "currentSnapshot" | "registration"
+  "publishedSubject" | "registration"
 >;
 
 export const IncidentMutationDeliveryMode = Object.freeze({
@@ -88,6 +88,8 @@ type EarlierSubmission = typeof EarlierSubmission[keyof typeof EarlierSubmission
 
 type IncidentMutationSuccess = Extract<IncidentMutationResult, { kind: "result" }>;
 
+const unknownInstance = "unknownInstance";
+
 /** Coordinates durable exact binding, reserved-audit delivery, and Product 1 submission. */
 export class IncidentMutationService {
   readonly #options: IncidentMutationServiceOptions;
@@ -120,6 +122,7 @@ export class IncidentMutationService {
     const subject = interaction.kind === "cancelInstance"
       ? await this.#instanceSubject(interaction)
       : await this.#publishedSubject(interaction);
+    if (subject === unknownInstance) return { kind: "notFound" };
     if (subject === null) return { kind: "conflict" };
     const binding: IncidentActionBinding = { actionId, actorId, ...subject };
     const reservation = await this.#options.repository.reserve(
@@ -138,34 +141,21 @@ export class IncidentMutationService {
   }
 
   /** The incident or held step that `interaction` names, `null` where none such stands. */
-  async #publishedSubject(interaction: Exclude<IncidentActionRequest, CancelInstanceInteraction>) {
-    const snapshot = await this.#options.aggregation.currentSnapshot();
-    const matches = currentSubjects(snapshot, interaction);
-    if (matches.length === 0) {
-      // Its subject may belong to an instance that is missing from the snapshot, so that it is gone is not known.
-      if (snapshot.unread !== undefined) throw new IncidentSnapshotUnavailableError();
-      return null;
-    }
-    if (matches.length !== 1) {
-      throw new OperateIncidentIntegrityError("published interaction is not unique");
-    }
-    const current = matches[0]!;
-    const registration = await this.#options.aggregation.registration(
-      current.hostingInstance.processInstanceId,
-    );
-    if (registration === null || !sameJson(registration.instance, current.hostingInstance)) {
-      throw new OperateIncidentIntegrityError("the subject of the action has no exact registration");
-    }
-    return { hostingInstance: structuredClone(current.hostingInstance), locator: registration.locator, ...current.subject };
+  async #publishedSubject(interaction: PublishedInteraction) {
+    const published = await this.#options.aggregation.publishedSubject(interaction);
+    if (published === null) return null;
+    const { registration: { instance, locator }, subject } = published;
+    return { hostingInstance: structuredClone(instance), locator, ...subject };
   }
 
   /**
-   * The registered instance itself, `null` where it is known to be over. No snapshot is read, so an instance whose
+   * The registered instance itself, `null` where it is known to be over; one that is not registered may still run. No snapshot is read, so an instance whose
    * incidents cannot be read is cancelled too; one that ended unnoticed is answered by the engine.
    */
   async #instanceSubject(interaction: CancelInstanceInteraction) {
     const registration = await this.#options.aggregation.registration(interaction.processInstanceId);
-    if (registration === null || registration.observation === "closed") return null;
+    if (registration === null) return unknownInstance;
+    if (registration.observation === "closed") return null;
     return { hostingInstance: registration.instance, locator: registration.locator, interaction };
   }
 
@@ -443,19 +433,6 @@ function completeWithoutMutation(): IncidentActionRecoveryResult {
 }
 
 /** What of the snapshot `interaction` names exactly, with the instance that hosts it. */
-function currentSubjects(snapshot: IncidentSnapshot, interaction: Exclude<IncidentActionRequest, CancelInstanceInteraction>) {
-  if (interaction.kind === "releaseHeldStep") {
-    return (snapshot.heldSteps ?? [])
-      .filter(({ heldStep }) => sameJson(heldStep.id, interaction.heldStepId))
-      .map(({ hostingInstance }) => ({ hostingInstance, subject: { interaction } }));
-  }
-  return snapshot.incidents.flatMap(({ hostingInstance, incident, availableInteractions }) =>
-    availableInteractions
-      .filter((candidate) => sameJson(candidate, interaction))
-      .map(() => ({ hostingInstance, subject: { incident: structuredClone(incident), interaction } }))
-  );
-}
-
 function isCancellation(binding: BoundHeldStepRelease | BoundInstanceCancellation): binding is BoundInstanceCancellation {
   return binding.interaction.kind === "cancelInstance";
 }

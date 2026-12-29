@@ -138,6 +138,7 @@ async function createHarness(task: PublicWorkTask["task"]) {
   };
   const work = new WorkService({
     ends: { hasKnownEnd: async () => false },
+    hasUnrecordedInstances: async () => false,
     repository,
     gateway,
     actors,

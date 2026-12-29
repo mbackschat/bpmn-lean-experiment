@@ -59,7 +59,7 @@ test("current compatible values win, defaults fill absence, and every visible fi
   });
 });
 
-test("a field hidden for the chosen action submits null so the patch names the whole OutputSet", () => {
+test("a field hidden for the chosen action keeps its item's value, which the engine reads and not this patch", () => {
   const task = definition([
     { ...integerField("approvedAmount", 7), visibleForActions: ["approve"] },
     { ...textField("resolutionReason", "default text"), visibleForActions: ["abort"] },
@@ -83,7 +83,7 @@ test("a field hidden for the chosen action submits null so the patch names the w
       value: { kind: "string", value: "approved" },
     }, {
       key: "resolutionReason",
-      value: { kind: "null" },
+      value: { kind: "kept" },
     }],
   });
 });
@@ -216,6 +216,19 @@ test("incompatible current values reject even when the request supplies a replac
   });
 });
 
+test("a value that its field cannot show blocks only the actions that show the field", () => {
+  const amount = { ...integerField("amount", null), visibleForActions: ["approve"] };
+  const task = definition([amount]);
+  for (const current of [
+    { key: "amount", currentValue: { kind: "string", value: "5" }, compatibility: "incompatible" },
+    { key: "amount", currentValue: { kind: "unsupported" }, compatibility: "incompatible" },
+  ] as const) {
+    assert.equal(computeStructuredFormCompletion(task, [current], request("approve", { amount: 5 })).kind, "formValidationFailed");
+    const hidden = computeStructuredFormCompletion(task, [current], request("abort", {}));
+    assert.deepEqual(hidden.kind === "accepted" ? hidden.submittedValues[0] : hidden, { key: "amount", value: { kind: "kept" } });
+  }
+});
+
 test("a current Integer outside its field's range fails that field until the request supplies one inside it", () => {
   const task = definition([integerField("amount", null)]);
   for (const value of [101, -3]) {
@@ -243,15 +256,45 @@ test("a field whose minimum lies below zero takes a negative Integer, kept, subm
   assert.equal(computeStructuredFormCompletion(task, held, request("approve", { amount: -11 })).kind, "formValidationFailed");
 });
 
-test("reports every canonical value, binding, patch, and request overflow as a whole-form issue", () => {
-  const task = definition([{
-    ...textField("large", null),
-    maxLength: 8_192,
-  }]);
+test("a text takes what the engine stores and no byte more, though the form allows more characters", () => {
+  const task = definition([{ ...textField("reason", null), maxLength: 2_048 }]);
+  const submit = (reason: string) => computeStructuredFormCompletion(task, currentFields(task, {}), request("approve", { reason }));
+  for (const fitting of ["a".repeat(1_024), "ä".repeat(512), "😀".repeat(256)]) assert.equal(submit(fitting).kind, "accepted");
+  for (const tooLong of ["a".repeat(1_025), "ä".repeat(513), "😀".repeat(257), "a".repeat(2_000)]) {
+    assert.deepEqual(submit(tooLong), {
+      kind: "formValidationFailed",
+      issues: [{ code: "valueTooLarge", target: { kind: "field", key: "reason" } }],
+    });
+  }
+});
+
+test("a text longer than its field allows is out of range as long as the engine could store it", () => {
+  const task = definition([textField("reference", null)]);
+  assert.deepEqual(computeStructuredFormCompletion(task, currentFields(task, {}), request("approve", { reference: "a".repeat(101) })), {
+    kind: "formValidationFailed",
+    issues: [{ code: "valueOutOfRange", target: { kind: "field", key: "reference" } }],
+  });
+});
+
+test("an action whose own value the engine cannot store is refused at the action, before anything is sent", () => {
+  const task = definition([textField("reference", null)]);
+  const [approve, abort] = task.form.actions;
+  const long = { ...task, form: { ...task.form, actions: [{ ...approve!, resolutionValue: "a".repeat(1_025) }, abort!] } } as HumanTaskDefinitionV1;
+  assert.deepEqual(computeStructuredFormCompletion(long, currentFields(long, {}), request("approve", {})), {
+    kind: "formValidationFailed",
+    issues: [{ code: "valueTooLarge", target: { kind: "resolutionAction" } }],
+  });
+  assert.equal(computeStructuredFormCompletion(long, currentFields(long, {}), request("abort", {})).kind, "accepted");
+});
+
+test("reports an overflow of the canonical patch as a whole-form issue", () => {
+  // Each control character takes six bytes of canonical JSON, so twelve full fields pass 65,536.
+  const keys = Array.from({ length: 12 }, (_, index) => `large${String(index)}`);
+  const task = definition(keys.map((key) => ({ ...textField(key, null), maxLength: 1_024 })));
   const result = computeStructuredFormCompletion(
     task,
     currentFields(task, {}),
-    request("approve", { large: "\n".repeat(8_192) }),
+    request("approve", Object.fromEntries(keys.map((key) => [key, "\u0001".repeat(1_024)]))),
   );
   assert.deepEqual(result, {
     kind: "formValidationFailed",
