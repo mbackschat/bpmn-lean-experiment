@@ -120,7 +120,7 @@ If you can choose the time, as before a move of Temporal or an exercise, **hold 
 
 ### Before the users come back
 
-Do this under Operations, Timers, in this order. The page shows 100 timers at most: first those that the engine has not confirmed, then those with dates without an instance. It says when there are more, but not whether one of the others is in the wrong state. With more than 100 timers, ask for each version that the page does not show: `GET /api/v1/definitions/{processId}/versions/{version}/timer-start` answers with the same state to whoever belongs to the operations group.
+Do this under Operations, Timers, in this order. The page shows 100 timers at most: first those that the engine has not confirmed or whose version it has lost, then those with dates without an instance. It says when there are more, but not whether one of the others is in the wrong state. With more than 100 timers, ask for each version that the page does not show: `GET /api/v1/definitions/{processId}/versions/{version}/timer-start` answers with the same state to whoever belongs to the operations group.
 
 1. **Wait until the page tells the present state.** No row says “As it was on” with a date any more, and none says that the engine has not confirmed it, except a version that the engine has lost. That takes about five minutes after the recovery Workers were started. “Refresh timers” reads the list again.
 2. **Deploy each process again whose version the engine has lost.** The new version takes over what was wanted of the lost one, and its dates count from the new deployment. A fixed date that has passed starts one instance at once. Where that start has already happened, choose “Hold the timer”.
