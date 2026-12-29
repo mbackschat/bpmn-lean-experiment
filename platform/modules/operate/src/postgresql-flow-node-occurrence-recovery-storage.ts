@@ -249,7 +249,7 @@ async function insertBatches(
   }
 }
 
-/** The unique index of migration 0045 over the keys of an instance's occurrences. */
+/** The unique index of migration 0046 over the keys of an instance's occurrences. */
 const keyIndex = "operate_flow_node_occurrences_key_idx";
 
 /** Whether the database refused an occurrence because one with its key is stored. Any other unique index stands for something else. */

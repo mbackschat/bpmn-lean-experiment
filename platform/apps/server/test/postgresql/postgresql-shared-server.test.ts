@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { after, afterEach, before, test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 
 import {
   type PublicWorkTask,
@@ -178,6 +179,14 @@ if (connectionString === undefined) {
       await requestJson(firstOrigin, startPath, 409, {
         ...startRequest, body: '{"initialVariables":[{"name":"note","value":{"kind":"string","value":"other"}}]}',
       });
+      // No recovery Worker has read the instance yet, and its open page asks them to.
+      const wished = async () => (await preparation.query({
+        text: "SELECT convert_from(process_instance_id, 'UTF8') AS id FROM bpmn_platform.operate_reading_wishes",
+      })).rows;
+      await requestJson(secondOrigin, `/api/v1/process-instances/${encodeURIComponent(started.instance.processInstanceId)}/execution?afterRevision=0`, 503);
+      for (const from = performance.now(); (await wished()).length === 0 && performance.now() - from < 5_000;) await wait(20);
+      assert.deepEqual(await wished(), [{ id: started.instance.processInstanceId }]);
+
       await completeStructuredWorkSnapshot(
         preparation,
         started.instance.processInstanceId,
@@ -293,7 +302,7 @@ async function databaseFacts(runtime: PostgresqlRuntime): Promise<Readonly<{
       WHERE singleton = true
     `,
   });
-  assert.deepEqual(result.rows, [{ postgresql_major: 18, schema_epoch: 45 }]);
+  assert.deepEqual(result.rows, [{ postgresql_major: 18, schema_epoch: 46 }]);
   return {
     postgresqlMajor: result.rows[0]!.postgresql_major,
     schemaEpoch: result.rows[0]!.schema_epoch,

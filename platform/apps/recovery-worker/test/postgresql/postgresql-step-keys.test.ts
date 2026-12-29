@@ -1,4 +1,4 @@
-/** What the database does with the steps itself since migration 0045: it finds the open ones, refuses one that is stored twice, and counts them. */
+/** What the database does with the steps itself since migration 0046: it finds the open ones, refuses one that is stored twice, and counts them. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
@@ -113,11 +113,11 @@ if (baseUrl === undefined) {
     assert.match(JSON.stringify(plan), /operate_flow_node_occurrences_open_idx/u);
   });
 
-  test("migration 0045 changes nothing where a step is stored twice, and names it", async () => {
+  test("migration 0046 changes nothing where a step is stored twice, and names it", async () => {
     const earlier = snapshotDatabase(baseUrl, "step-keys-upgrade");
     try {
       await earlier.create();
-      await earlier.migrate(44);
+      await earlier.migrate(45);
       const row = (startRevision: number) => JSON.stringify({ occurrence: startEventOccurrence, startRevision, startIndex: 0, sourceType: "startEvent", terminal: "completed" });
       await earlier.runtime.transaction(async (session) => {
         await session.query({ text: "SET LOCAL session_replication_role = replica" });
@@ -131,11 +131,11 @@ if (baseUrl === undefined) {
         SELECT epoch::int AS epoch, to_regclass('bpmn_platform.operate_flow_node_occurrences_open_idx') IS NOT NULL AS open,
           to_regclass('bpmn_platform.operate_flow_node_occurrences_key_idx') IS NOT NULL AS key
         FROM bpmn_platform_meta.schema_epoch` })).rows[0];
-      await assert.rejects(earlier.migrate(45), /a step is stored twice.*: instance one, revisions 1 and 7$/u);
-      assert.deepEqual(await state(), { epoch: 44, open: false, key: false });
+      await assert.rejects(earlier.migrate(46), /a step is stored twice.*: instance one, revisions 1 and 7$/u);
+      assert.deepEqual(await state(), { epoch: 45, open: false, key: false });
       await earlier.runtime.query({ text: "DELETE FROM bpmn_platform.operate_flow_node_occurrences WHERE start_revision = 7" });
-      await earlier.migrate(45);
-      assert.deepEqual(await state(), { epoch: 45, open: true, key: true });
+      await earlier.migrate(46);
+      assert.deepEqual(await state(), { epoch: 46, open: true, key: true });
     } finally {
       await earlier.drop();
     }

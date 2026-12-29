@@ -65,10 +65,11 @@ export class RecoveryCandidatePager {
   }
 
   /**
-   * The members that `text` selects, in its order and always from its beginning, for `RecoveryLoopOptions.listNeverRead`:
-   * the loop gives them a share of its claims only, so they keep no other member from its turn. `text` has the limit `$1`.
+   * The members that `text` selects, in its order and always from its beginning, for `listNeverRead` and `listWished` of
+   * `RecoveryLoopOptions`: the loop gives them a share of its claims only, so they keep no other member from its turn. `text`
+   * has the limit `$1`.
    */
-  async neverRead(
+  async inOrder(
     session: Pick<PostgresqlSession, "query">,
     members: Omit<RecoveryCandidatePopulation, "family">,
     limit: number,

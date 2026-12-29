@@ -90,10 +90,41 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
   RecoveryWorkerFamily.WorkReplacedSnapshots,
 ]);
 
+/**
+ * The families that build a list by asking the engine about every open instance. Nobody sees a round of theirs before it is
+ * whole, so its length is what makes the list old.
+ */
+const listFamilies: ReadonlySet<RecoveryWorkerFamily> = new Set([
+  RecoveryWorkerFamily.OperateIncidentSnapshot,
+  RecoveryWorkerFamily.WorkSnapshot,
+]);
+
+/**
+ * How many instances each list asks about at once in one recovery Worker, where the setting for all families is lower. It is
+ * meant for one recovery Worker beside one Worker of the engine: the Workflows of that one run in one thread, which eight
+ * questions at once fill, and that is four for each of the two lists. More would let every command wait longer and make no round
+ * shorter (hosted measurement, 2026-12-29). Nothing limits the questions of several recovery Workers together.
+ */
+const listQuestionsAtOnce = 4;
+
+/**
+ * A list takes its whole round as one batch, up to the candidate limit. The loop rests after each batch and waits there for an instance that does not
+ * answer; with several batches in a round both would come several times.
+ */
+function pace(
+  family: RecoveryWorkerFamily,
+  { batchSize, candidateLimit, concurrency }: Pick<CreateRecoveryLoopsOptions, "batchSize" | "candidateLimit" | "concurrency">,
+): Pick<RecoveryLoopOptions, "batchSize" | "concurrency"> {
+  return listFamilies.has(family)
+    ? { batchSize: candidateLimit, concurrency: Math.max(concurrency, listQuestionsAtOnce) }
+    : { batchSize, concurrency };
+}
+
 export type RecoveryFamilyBinding = Readonly<{
   family: string;
   listCandidateKeys: RecoveryLoopOptions["listCandidateKeys"];
   listNeverRead?: NonNullable<RecoveryLoopOptions["listNeverRead"]>;
+  listWished?: NonNullable<RecoveryLoopOptions["listWished"]>;
   handle: (
     lease: RecoveryLease,
     context: RecoveryHandlerContext,
@@ -118,6 +149,8 @@ export type CreateRecoveryLoopsOptions = Readonly<{
   sendingBefore: <T>(epochMs: number, work: () => Promise<T>) => Promise<T>;
   confirmStore: NonNullable<RecoveryLoopOptions["confirmStore"]>;
   workerId: Uint8Array;
+  /** The most keys that a binding lists, and so the largest batch there can be. */
+  candidateLimit: number;
   batchSize: number;
   leaseDurationMs: number;
   itemDeadlineMs: number;
@@ -138,15 +171,15 @@ export function createRecoveryLoops(
     const loop = new RecoveryLoop(options.store, {
       family,
       workerId: Uint8Array.from(options.workerId),
-      batchSize: options.batchSize,
+      ...pace(family, options),
       leaseDurationMs: options.leaseDurationMs,
       itemDeadlineMs: options.itemDeadlineMs,
       retryDelayMs: options.retryDelayMs,
-      concurrency: options.concurrency,
       pollingDelayMs: options.pollingDelayMs,
       createLeaseToken: options.createLeaseToken,
       listCandidateKeys: binding.listCandidateKeys,
       ...(binding.listNeverRead === undefined ? {} : { listNeverRead: binding.listNeverRead }),
+      ...(binding.listWished === undefined ? {} : { listWished: binding.listWished }),
       handle: (lease, context) => options.sendingBefore(context.deadlineEpochMs, () => binding.handle(lease, context)),
       confirmStore: options.confirmStore,
       reportFailure: (error) => { options.reportFailure(family, error); },

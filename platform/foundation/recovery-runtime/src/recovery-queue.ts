@@ -55,16 +55,30 @@ export class RecoveryQueue {
     return new RecoveryQueue(store, options, await store.enqueueCandidates({ family: options.family, candidateKeys: keys }), neverRead);
   }
 
+  /** The items that somebody asks for, for `claimUntried`, in the order of `keys` and not in the one in which they became due. */
+  static async openAsked(store: RecoveryLeaseStore, options: RecoveryQueueOptions, keys: readonly Uint8Array[]): Promise<RecoveryQueue> {
+    const waiting = new Map((await store.enqueueCandidates({ family: options.family, candidateKeys: keys, sparesAbandoned: true })).map((each) => [keyText(each.itemKey), each]));
+    return new RecoveryQueue(store, options, keys.flatMap((key) => waiting.get(keyText(key)) ?? []), keys);
+  }
+
   /**
    * Leases the item that has been due longest, `null` where none is due. On their `turn` the first readings come before all others,
    * and otherwise after them. An item whose first attempt failed may take the whole deadline each time, so it waits like the others.
    */
   async claim(turn: boolean): Promise<ClaimedCandidate | null> {
-    for (const firstReading of turn ? [true, false] : [false, true]) {
-      const lease = await this.#claimFrom(firstReading ? this.#firstReadings : this.#others, firstReading);
-      if (lease !== null) return { lease, firstReading };
-    }
-    return null;
+    return (turn ? await this.claimUntried() : null) ?? await this.claimOther() ?? (turn ? null : await this.claimUntried());
+  }
+
+  /** Leases the first of the first readings that is due and still had no attempt. */
+  async claimUntried(): Promise<ClaimedCandidate | null> {
+    const lease = await this.#claimFrom(this.#firstReadings, true);
+    return lease === null ? null : { lease, firstReading: true };
+  }
+
+  /** Leases the first of all others that is due. */
+  async claimOther(): Promise<ClaimedCandidate | null> {
+    const lease = await this.#claimFrom(this.#others, false);
+    return lease === null ? null : { lease, firstReading: false };
   }
 
   async #claimFrom(waiting: WaitingCandidate[], firstAttempt: boolean): Promise<RecoveryLease | null> {

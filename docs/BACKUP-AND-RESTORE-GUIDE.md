@@ -18,8 +18,8 @@ Product 2's database only grows. Temporal deletes an instance some time after it
 
 | What runs | Space it takes, derived from the size of the rows (2026-12-29) |
 |---|---|
-| one input to an instance, such as a start, a completed task or a fired Timer, that passes two steps | about 2.4 KB; more with more steps or large variables |
-| 200 instances a day with 10 such inputs each | about 4.9 MB a day, 1.8 GB a year |
+| one input to an instance, such as a start, a completed task or a fired Timer, that passes two steps | about 2.5 KB; more with more steps or large variables |
+| 200 instances a day with 10 such inputs each | about 5 MB a day, 1.8 GB a year |
 | one instance with a Timer every minute | about 1.3 GB a year |
 
 - **Watch the size and plan the disk for years.** `SELECT pg_size_pretty(pg_database_size(current_database()));` tells it. Measure your own growth over a few weeks, since the numbers above are only a guide. Each backup and each restore takes longer with it.

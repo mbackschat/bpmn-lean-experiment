@@ -225,9 +225,6 @@ export type IncidentMutationResult =
   | Readonly<{ kind: "result"; result: IncidentActionResult }>
   | Readonly<{ kind: "forbidden" | "conflict" }>;
 
-/** The most open instances and the most entries of the incident list, in both storage modes. */
-export const incidentListLimits = { openInstances: 100, entries: 1_000 } as const;
-
 /**
  * `cause` is set only when a caught failure was met, which the HTTP boundary then reports, and `ceiling` only when the list
  * holds too much, so that the engine's state is not why there is none.

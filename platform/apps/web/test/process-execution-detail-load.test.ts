@@ -77,9 +77,9 @@ test("a published head that falls back between two reads is a lasting failure, a
   }
 });
 
-test("reads that keep failing come ever less often, at last once a minute, since the server does not say whether the failure will pass", async () => {
+test("reads that keep failing come ever less often, at last every eight seconds, so that none misses a reading for as long as it is current", async () => {
   const states = await shown(answering(...Array.from({ length: 8 }, () => new ProcessExecutionUnavailableError())), 8);
-  assert.deepEqual(states.slice(1).map((state) => rereadDelay(state, true)), [2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000]);
+  assert.deepEqual(states.slice(1).map((state) => rereadDelay(state, true)), [2_000, 4_000, 8_000, 8_000, 8_000, 8_000, 8_000, 8_000]);
   const recovered = await shown(answering(new ProcessExecutionUnavailableError(), publicationAt(1), new ProcessExecutionUnavailableError()), 3, true);
   assert.equal(rereadDelay(recovered.at(-1) ?? null, true), 2_000);
 });

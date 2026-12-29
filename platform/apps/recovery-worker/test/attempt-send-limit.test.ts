@@ -38,6 +38,7 @@ test("what a family still has under way when its attempt ends sends the engine n
     })),
     sendingBefore: (epochMs, work) => limits.run(epochMs, work),
     workerId: bytes("worker"),
+    candidateLimit: 1,
     batchSize: 1,
     leaseDurationMs: 1_000,
     itemDeadlineMs: 50,

@@ -90,6 +90,10 @@ test("abandoned rows are deleted last, so that this transaction waits for no oth
   assert.deepEqual(await store.enqueueCandidates({ family: "ordinary-test", candidateKeys: [key] }), [{ itemKey: key, attempts: 2, dueInMs: 30 }]);
   assert.deepEqual(statements.map(({ text }) => /INSERT INTO|waiting-candidates|DELETE FROM/u.exec(text)?.[0]), ["INSERT INTO", "waiting-candidates", "DELETE FROM"]);
   assert.deepEqual(statements.at(-1)?.values, ["ordinary-test", [Buffer.from(key)]], "the supplied candidates keep their rows");
+  statements.length = 0;
+  await RecoveryQueue.openAsked(store, loopOptions(), [key]);
+  assert.deepEqual(statements.map(({ text }) => /INSERT INTO|waiting-candidates|DELETE FROM/u.exec(text)?.[0]), ["INSERT INTO", "waiting-candidates"],
+    "who names only the items asked for spares the rows of the batch under way");
 });
 
 test("a batch orders its items once and offers each claim a few of them, however many wait", async () => {
@@ -776,6 +780,21 @@ test("reports every polling result before sleeping or starting another batch", a
   }]);
 });
 
+test("a loop that is stopped ends with the attempts under way and takes no further item of its batch", async () => {
+  const controller = new AbortController();
+  const observed: RecoveryLoopRun[] = [];
+  const loop = new RecoveryLoop(new FakeLeaseStore([lease(1), lease(2), lease(3), lease(4)]), loopOptions({
+    concurrency: 2,
+    handle: async ({ itemKey }) => {
+      if (itemKey[0] === 1) controller.abort();
+      await wait(1);
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  }));
+  await loop.runUntilAborted(controller.signal, (run) => { observed.push(run); });
+  assert.deepEqual(observed.map(({ claimed, completed }) => [claimed === completed, claimed <= 2]), [[true, true]]);
+});
+
 test("propagates an observer failure without starting another batch", async () => {
   let discoveryCalls = 0;
   const controller = new AbortController();
@@ -870,6 +889,155 @@ test("an item whose first reading failed waits in the round like the others, and
   unread.push(101);
   while (read.length < 4) await loop.runOnce();
   assert.deepEqual(read, [101, 1, 2, 3]);
+});
+
+/** Runs a family of ten known items, of which `wished` names the ones asked for, until `count` attempts were made. */
+async function readWithWishes(count: number, wished: () => readonly number[], overrides: Partial<RecoveryLoopOptions> = {}): Promise<number[]> {
+  const read: number[] = [];
+  const { handle } = loopOptions(overrides);
+  const loop = new RecoveryLoop(new QueueStore(), loopOptions({
+    listCandidateKeys: async () => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+    listWished: async () => wished().map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+    ...overrides,
+    handle: async (each, context) => { read.push(each.itemKey[0]!); return await handle(each, context); },
+  }));
+  while (read.length < count) await loop.runOnce();
+  return read.slice(0, count);
+}
+
+test("items asked for and items never read have one of four claims each, and the round keeps half of them however many there are", async () => {
+  for (const batchSize of [1, 3]) {
+    let next = 100;
+    // Each reading of either kind is followed by a new one of its kind.
+    const [unread, asked] = [[100], [200]];
+    const read = await readWithWishes(48, () => asked, {
+      batchSize,
+      listNeverRead: async () => unread.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+      handle: async ({ itemKey: [id] }) => {
+        if (id === unread[0]) unread[0] = next += 1;
+        if (id === asked[0]) asked[0] = id! + 1;
+        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+      },
+    });
+    const kinds = read.map((id) => id >= 200 ? "asked for" : id >= 100 ? "never read" : "round");
+    assert.deepEqual(kinds, kinds.map((_, index) => (["never read", "asked for", "round", "round"] as const)[index % 4]), String(batchSize));
+  }
+});
+
+test("without anything asked for the claims are the ones of the round", async () => {
+  const round = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  assert.deepEqual(await readWithWishes(20, () => []), [...round, ...round]);
+});
+
+test("the items asked for are read before the round in the order of the asking, also one that is not on the family's page, and go to the end of the round", async () => {
+  const asked = [77, 9];
+  const read = await readWithWishes(20, () => asked, {
+    handle: async ({ itemKey: [id] }) => {
+      if (asked.includes(id!)) asked.splice(asked.indexOf(id!), 1);
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  });
+  assert.deepEqual(read.slice(0, 11), [77, 1, 2, 3, 9, 4, 5, 6, 7, 8, 10]);
+  assert.equal(read.indexOf(9, 5) > 14, true, "the round does not read it at once again");
+});
+
+test("an item that is asked for and whose reading failed waits for its turn in the round, and the next one asked for takes the place", async () => {
+  const asked = [10, 9];
+  const read = await readWithWishes(14, () => asked, {
+    batchSize: 1,
+    handle: async ({ itemKey: [id] }) => {
+      if (id === 10) return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
+      if (id === 9) asked.pop();
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  });
+  assert.deepEqual(read, [10, 1, 2, 3, 9, 4, 5, 6, 7, 8, 10, 1, 2, 3]);
+});
+
+test("a look for the items asked for that fails is reported, keeps no claim of the round, and is made again only after a growing pause", async (context) => {
+  context.mock.timers.enable({ apis: ["Date"], now: 0 });
+  const failures: unknown[] = [];
+  const looks: number[] = [];
+  const failure = new Error("no answer");
+  const loop = new RecoveryLoop(new QueueStore(), loopOptions({
+    retryDelayMs: 1_000,
+    listCandidateKeys: async () => [1, 2, 3].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+    listWished: async () => { looks.push(Date.now()); throw failure; },
+    reportFailure: (error) => { failures.push(error); },
+  }));
+  for (let second = 0; second < 8; second += 1) {
+    assert.deepEqual(await loop.runOnce(), { claimed: 3, completed: 3, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 });
+    context.mock.timers.tick(1_000);
+  }
+  assert.deepEqual(looks, [0, 1_000, 3_000, 7_000]);
+  assert.deepEqual(failures, [failure, failure, failure, failure]);
+});
+
+test("an item asked for whose reading is under way elsewhere holds up no other one asked for, and is read once that has ended", async () => {
+  const store = new QueueStore();
+  await store.enqueueCandidates({ family: "ordinary-test", candidateKeys: [Uint8Array.of(9)] });
+  const elsewhere = await store.claimFirst({ ...terms, family: "ordinary-test", itemKeys: [Uint8Array.of(9)] });
+  const asked = [9, 8];
+  const read: number[] = [];
+  const loop = new RecoveryLoop(store, loopOptions({
+    batchSize: 1,
+    listCandidateKeys: async () => [1, 2, 3, 4, 5, 6, 7].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+    listWished: async () => asked.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+    handle: async ({ itemKey: [id] }) => {
+      read.push(id!);
+      if (asked.includes(id!)) asked.splice(asked.indexOf(id!), 1);
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  }));
+  while (read.length < 3) await loop.runOnce();
+  await store.complete(elsewhere!, async () => undefined);
+  while (read.length < 5) await loop.runOnce();
+  assert.deepEqual(read, [8, 1, 2, 3, 9]);
+});
+
+test("an item that is still asked for after its reading has its next turn after the others asked for, and never comes twice in a row", async () => {
+  const known = Array.from({ length: 60 }, (_, index) => index + 1);
+  const asked = [201, 3, 202, 203];
+  const read = await readWithWishes(60, () => asked, {
+    batchSize: 60,
+    listCandidateKeys: async () => known.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+    handle: async ({ itemKey: [id] }) => {
+      // Both 201 and 3 have more to read than one reading takes.
+      if (id === 202 || id === 203) asked.splice(asked.indexOf(id), 1);
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  });
+  // The round comes to 3 itself just before the turn of the wishes, which then passes it over.
+  assert.deepEqual(read.slice(0, 25), [201, 1, 2, 3, 202, 4, 5, 6, 3, 7, 8, 9, 203, 10, 11, 12, 201, 13, 14, 15, 3, 16, 17, 18, 201]);
+  assert.deepEqual(read.filter((id, index) => id === read[index - 1]), [], "no two readings of one item in a row");
+});
+
+test("where nothing else is due a batch ends once each item asked for was read, so that a pause comes before the next reading", async () => {
+  for (const listed of [[], [8, 9]]) {
+    const batches: number[] = [];
+    const read: number[] = [];
+    const asked = async () => [8, 9].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage;
+    const loop = new RecoveryLoop(new QueueStore(), loopOptions({
+      listWished: asked, listCandidateKeys: async () => listed.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+      handle: async ({ itemKey: [id] }) => { read.push(id!); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
+    }));
+    for (let batch = 0; batch < 6; batch += 1) {
+      await loop.runOnce();
+      assert.deepEqual([...new Set(read)].sort(), [8, 9]);
+      batches.push(read.splice(0).length);
+    }
+    // With readings of the round between them a turn of the wishes comes now and then, and it may be for one read before.
+    assert.ok(batches.every((count) => count <= (listed.length === 0 ? 2 : 3)), String(batches));
+  }
+});
+
+test("an item asked for is read out of its turn where nothing else is due", async () => {
+  const asked = [8, 9];
+  const read = await readWithWishes(2, () => asked, {
+    listCandidateKeys: async () => [],
+    handle: async () => { asked.shift(); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
+  });
+  assert.deepEqual(read, [8, 9]);
 });
 
 function loopOptions(
