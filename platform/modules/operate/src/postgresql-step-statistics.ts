@@ -41,7 +41,9 @@ type Instance = Readonly<{ processInstanceId: string; definition: DeployedDefini
 
 /**
  * Makes the stored contribution of an instance `next`, in the transaction that writes a projection, under the instance's lock.
- * The registration says whether the totals hold the instance, for an index of those they do not.
+ * The registration says whether the totals hold the instance for good, for an index of those they do not. Recovery's lists look at
+ * no closed instance that they hold and whose projections have a usual status, so a contribution is final only where neither
+ * projection needs another reading.
  */
 export async function settleStepContribution(
   session: PostgresqlSession,

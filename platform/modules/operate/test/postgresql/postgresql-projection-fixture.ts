@@ -4,6 +4,8 @@ import type { ExecutionPublicationPage, FlowNodeOccurrencePage } from "@bpmn-lea
 import {
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
+  PostgresqlOperateRecoveryCandidateSource,
+  OperatePostgresqlRecoveryFamily,
   readPostgresqlOccurrenceSnapshot,
   readStoredExecutionPublication,
 } from "@bpmn-lean/platform-operate";
@@ -75,6 +77,24 @@ export async function readOccurrences(
   processInstanceId: string,
 ): Promise<FlowNodeOccurrenceProjectionImage | null> {
   return (await readPostgresqlOccurrenceSnapshot(session, processInstanceId))?.occurrence ?? null;
+}
+
+/** That no instance the statistics hold for good is missing from recovery's lists: they stay as they are when all instances are looked at. */
+export async function assertListsAreWhole(runtime: PostgresqlRuntime): Promise<void> {
+  const undone = new Error("only looked");
+  await runtime.transaction(async (session) => {
+    const lists = async () => {
+      const source = new PostgresqlOperateRecoveryCandidateSource(session as PostgresqlRuntime);
+      return [
+        await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.CommittedExecution, 1_000),
+        await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 1_000),
+      ].map((keys) => keys.map((key) => Buffer.from(key).toString("utf8")));
+    };
+    const listed = await lists();
+    await session.query({ text: "UPDATE bpmn_platform.operate_process_instances SET counted = false WHERE counted" });
+    assert.deepEqual(listed, await lists());
+    throw undone;
+  }).catch((error: unknown) => { if (error !== undone) throw error; });
 }
 
 function completed(result: Readonly<{ kind: string; apply?: PreparedApply }>): PreparedApply {

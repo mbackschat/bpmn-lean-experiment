@@ -82,6 +82,8 @@ Migration 0042 stores [the timers that start instances by themselves](../../../d
 - The answer of `POST /api/v1/definitions` has the new required field `timerStart`, `null` for a version without a Timer start.
 - The two others keep [who is done with which dates without an instance](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#dates-without-an-instance) and [who started an instance by hand](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#starts-by-hand) of a version with a Timer start. Starts from before the update are not in the second one.
 
+Migration 0043 adds five small indexes, so that the recovery Workers find what is open without passing over everything that is finished. It changes no row and no answer. It reads five tables once, among them those of the stored executions and steps, and meanwhile holds up every write to them. On a GitHub computer the two indexes over 74,000 instances took 80 ms together (2026-12-29); the time grows with the number of instances.
+
 ### Versions that come back
 
 A version that the platform lost, as after a restore, [comes back under its number](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database), and no other file gets that number. No migration belongs to this, but the engine keeps something new with each deployment.

@@ -1,7 +1,7 @@
 /** The stored totals of the step statistics over PostgreSQL: many instances that finish at once, the ones stored before, and how long the first takes. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, before, beforeEach, test } from "node:test";
+import { after, afterEach, before, beforeEach, test } from "node:test";
 
 import {
   countStoredInstance,
@@ -17,6 +17,7 @@ import { PostgresqlRecoveryLeaseStore, RecoveryCandidatePager, RecoveryHandlerOu
 import { completedPage, firstPage, pageOf, registration } from "../../../../modules/operate/test/execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "../../../../modules/operate/test/flow-node-occurrence-fixture.ts";
 import {
+  assertListsAreWhole,
   observeExecution,
   observeOccurrence,
   prepareOccurrence,
@@ -53,6 +54,8 @@ if (baseUrl === undefined) {
       `,
     });
   });
+
+  afterEach(async () => { await assertListsAreWhole(runtime); });
 
   const start = async (processInstanceId: string, processId: string = definition.processId): Promise<OperateProcessRegistration> => {
     const instance = { processInstanceId, definition: { ...definition, processId } };

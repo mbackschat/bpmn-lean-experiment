@@ -1,0 +1,154 @@
+/** What recovery's lists read: every poll repeats them, so it follows the items that are open and never the ones that are finished. */
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+
+import { DefinitionsRecoveryFamily, PostgresqlDefinitionsRecoveryCandidateSource } from "@bpmn-lean/platform-definitions";
+import { OperatePostgresqlRecoveryFamily, PostgresqlOperateRecoveryCandidateSource, PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
+import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { PostgresqlWorkRecoveryCandidateSource, WorkPostgresqlRecoveryFamily } from "@bpmn-lean/platform-work";
+
+import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
+import { completedPage, firstPage, pageOf, registration } from "../../../../modules/operate/test/execution-publication-fixture.ts";
+import { occurrenceFirstPage, occurrenceSecondPage } from "../../../../modules/operate/test/flow-node-occurrence-fixture.ts";
+import { observeExecution, observeOccurrence } from "../../../../modules/operate/test/postgresql/postgresql-projection-fixture.ts";
+import { snapshotDatabase } from "./support/snapshot-lists.ts";
+
+const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
+const [running, few, many] = [20, 3_000, 12_000];
+
+if (baseUrl === undefined) {
+  test("what recovery's lists read requires the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
+} else {
+  const { runtime, create, migrate, drop } = snapshotDatabase(baseUrl, "lists-of-finished");
+  before(async () => {
+    await create();
+    await migrate();
+  });
+  after(drop);
+
+  const p = "bpmn_platform";
+  const bytes = (text: string) => `convert_to(${text}, 'UTF8')`;
+  const id = (prefix: string) => bytes(`'${prefix}' || md5(number::text)`);
+  const numbers = "generate_series($1::bigint, $2::bigint) AS number";
+
+  /** Writes the rows `first` to `last` without the checks between the tables. */
+  const fill = async (first: number, last: number, text: string) => {
+    await seedInPortions({ first, last }, async (from, to) => {
+      await runtime.transaction(async (session) => {
+        await session.query({ text: "SET LOCAL session_replication_role = replica" });
+        await session.query({ text, values: [from, to] });
+      });
+    });
+  };
+  const operateTables = ["process_instances", "execution_publications", "flow_node_occurrence_publications", "step_contributions", "flow_node_occurrences"]
+    .map((name) => `${p}.operate_${name}`);
+  /** One instance that ended and one that runs, as recovery's own steps store them. */
+  const observeSources = async () => {
+    const instances = new PostgresqlProcessInstanceRepository(runtime);
+    for (const [name, isEnded] of [["ended", true], ["running", false]] as const) {
+      const [instance, locator] = [{ processInstanceId: name, definition: registration.instance.definition }, `locator:${name}`];
+      const started = { ordinal: await instances.recordConfirmed({ instance, locator }), instance, locator, observation: "active" as const };
+      await observeExecution(runtime, started, pageOf(firstPage(), name));
+      await observeOccurrence(runtime, started, pageOf(occurrenceFirstPage(), name));
+      if (!isEnded) continue;
+      await observeExecution(runtime, started, pageOf(completedPage(), name));
+      await observeOccurrence(runtime, started, pageOf(occurrenceSecondPage(), name));
+    }
+  };
+  const copyInstances = async (source: "ended" | "running", first: number, last: number) => {
+    for (const table of operateTables) {
+      const key = table.endsWith("_occurrences") ? "hosting_process_instance_id" : "process_instance_id";
+      const [{ names } = {}] = (await runtime.query({
+        text: `SELECT string_agg(quote_ident(column_name), ', ') AS names FROM information_schema.columns
+          WHERE table_schema || '.' || table_name = $1 AND column_name <> ALL (ARRAY['ordinal', 'population_ordinal', 'process_instance_id', 'hosting_process_instance_id'])`,
+        values: [table],
+      })).rows;
+      const [ordinal, value] = table === operateTables[0] ? ["population_ordinal, ", "number, "] : ["", ""];
+      await fill(first, last, `
+        INSERT INTO ${table} (${key}, ${ordinal}${String(names)}) SELECT ${id("i-")}, ${value}${String(names)}
+        FROM ${table} CROSS JOIN ${numbers} WHERE ${key} = ${bytes(`'${source}'`)}`);
+    }
+  };
+  /** The finished items of the families that have a table of their own. */
+  const finished: Readonly<Record<string, string>> = {
+    confirmed_process_instances: `(process_instance_id, public_instance_json, work_locator, state, operate_pending, work_pending)
+      SELECT ${id("i-")}, 'x', ${bytes("'l'")}, 'confirmed', false, false`,
+    work_completions: `(action_id, actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation, claim_generation,
+        binding_json, state, result_json, submission_started_at)
+      SELECT ${id("a-")}, ${bytes("'actor'")}, ${id("i-")}, ${id("i-")}, ${bytes("'Task'")}, 1, 1, 'x', 'committed', 'x', clock_timestamp()`,
+    work_audit_outbox: `(ordinal, event_id, action_id, action_outcome, event_json, delivered)
+      SELECT number, ${id("e-")}, ${id("a-")}, 'committed', 'x', true`,
+    operate_incident_actions: `(action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
+        incident_activation, incident_generation, action_kind, binding_json, state, result_json)
+      SELECT ${id("a-")}, ${bytes("'actor'")}, ${id("i-")}, ${id("i-")}, ${bytes("'Task'")}, 1, 1, 'retryIncident', 'x', 'committed', 'x'`,
+    operate_incident_action_audit_outbox: `(ordinal, event_id, action_id, action_outcome, event_json, delivered)
+      SELECT number, ${id("e-")}, ${id("a-")}, 'committed', 'x', true`,
+  };
+  const finish = async (first: number, last: number) => {
+    await copyInstances("ended", first, last);
+    for (const [table, insert] of Object.entries(finished)) await fill(first, last, `INSERT INTO ${p}.${table} ${insert} FROM ${numbers}`);
+    for (const table of [...operateTables, ...Object.keys(finished).map((name) => `${p}.${name}`)]) await runtime.query({ text: `VACUUM (ANALYZE) ${table}` });
+  };
+
+  const operate = (family: OperatePostgresqlRecoveryFamily) => (over: PostgresqlRuntime) => {
+    const source = new PostgresqlOperateRecoveryCandidateSource(over);
+    return async () => await source.listCandidateKeys(family, 1_000);
+  };
+  const neverRead = (family: Parameters<PostgresqlOperateRecoveryCandidateSource["listNeverRead"]>[0]) => (over: PostgresqlRuntime) => {
+    const source = new PostgresqlOperateRecoveryCandidateSource(over);
+    return async () => await source.listNeverRead(family);
+  };
+  const work = (family: WorkPostgresqlRecoveryFamily) => (over: PostgresqlRuntime) => {
+    const source = new PostgresqlWorkRecoveryCandidateSource(over);
+    return async () => await source.listCandidateKeys(family, 1_000);
+  };
+  const definitions = (family: DefinitionsRecoveryFamily) => (over: PostgresqlRuntime) => {
+    const source = new PostgresqlDefinitionsRecoveryCandidateSource(over);
+    return async () => await source.listCandidateKeys(family, 1_000);
+  };
+  const { CommittedExecution, FlowNodeOccurrence, StepStatistics, IncidentAction, IncidentAudit } = OperatePostgresqlRecoveryFamily;
+  /** Each list with the number of items it finds beside the finished ones. */
+  const lists = {
+    executions: [running + 1, operate(CommittedExecution)],
+    "executions never read": [0, neverRead(CommittedExecution)],
+    steps: [running + 1, operate(FlowNodeOccurrence)],
+    "steps never read": [0, neverRead(FlowNodeOccurrence)],
+    "step statistics": [0, operate(StepStatistics)],
+    "incident actions": [0, operate(IncidentAction)],
+    "incident audit": [0, operate(IncidentAudit)],
+    completions: [0, work(WorkPostgresqlRecoveryFamily.WorkCompletion)],
+    "work audit": [0, work(WorkPostgresqlRecoveryFamily.WorkAudit)],
+    "confirmed registrations": [0, definitions(DefinitionsRecoveryFamily.ConfirmedRegistration)],
+    "direct starts": [0, definitions(DefinitionsRecoveryFamily.DirectStart)],
+  } as const;
+
+  /** How many pages of the database the statements of `list` read, of its first page and of the one that goes on after it. */
+  const pagesRead = async ([found, list]: (typeof lists)[keyof typeof lists]): Promise<number> => {
+    const asked: PostgresqlQuery[] = [];
+    const ask = list({ query: async (query: PostgresqlQuery) => { asked.push(query); return await runtime.query(query); } } as unknown as PostgresqlRuntime);
+    for (let turn = 0; turn < 2; turn += 1) assert.equal((await ask()).length, found);
+    let pages = 0;
+    for (const query of asked) {
+      const { rows: [row] } = await runtime.query({ ...query, text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${query.text}` });
+      const [{ Plan: plan }] = row!["QUERY PLAN"] as [{ Plan: Readonly<Record<string, unknown>> }];
+      pages += Number(plan["Shared Hit Blocks"]) + Number(plan["Shared Read Blocks"]);
+    }
+    return pages;
+  };
+
+  test("no list reads more once four times as many items are finished", async (context) => {
+    await observeSources();
+    await finish(3, few);
+    await copyInstances("running", many + 1, many + running);
+    const read = async () => Object.fromEntries(await Promise.all(Object.entries(lists).map(async ([name, list]) => [name, await pagesRead(list)] as const)));
+    // The running ones came after the statistics of the tables were taken.
+    for (const table of operateTables) await runtime.query({ text: `VACUUM (ANALYZE) ${table}` });
+    const before = await read();
+    await finish(few + 1, many);
+    const after = await read();
+    context.diagnostic(JSON.stringify({ evidence: "lists-of-finished-items", running, finished: [few, many], pagesRead: { before, after } }));
+    for (const [name, pages] of Object.entries(after)) {
+      assert.ok(pages <= before[name]! * 1.5 + 20, `${name} read ${String(before[name])} pages beside ${String(few)} finished items and ${String(pages)} beside ${String(many)}`);
+    }
+  });
+}

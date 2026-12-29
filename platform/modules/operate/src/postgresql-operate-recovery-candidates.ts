@@ -69,9 +69,9 @@ export class PostgresqlOperateRecoveryCandidateSource {
           WHERE delivered = false
         `);
       case OperatePostgresqlRecoveryFamily.CommittedExecution:
-        return await this.#pager.page(this.runtime, { family, text: executionCandidates(allInstances), key: columnKey("candidate_key") }, limit);
+        return await this.#pager.page(this.runtime, { family, text: executionCandidates(unsettledExecutions), key: columnKey("candidate_key") }, limit);
       case OperatePostgresqlRecoveryFamily.FlowNodeOccurrence:
-        return await this.#pager.page(this.runtime, { family, text: occurrenceCandidates(allInstances), key: columnKey("candidate_key") }, limit);
+        return await this.#pager.page(this.runtime, { family, text: occurrenceCandidates(unsettledOccurrences), key: columnKey("candidate_key") }, limit);
       case OperatePostgresqlRecoveryFamily.IncidentSnapshot:
         if (incidentSnapshotMaxAgeMs === undefined) {
           throw new TypeError("incident snapshot maximum age is required");
@@ -126,6 +126,36 @@ export class PostgresqlOperateRecoveryCandidateSource {
 const allInstances = "bpmn_platform.operate_process_instances";
 const newestInstances = 1_000;
 
+/**
+ * The instances of `allInstances` that the list of `table` could name: the open ones, the ones the step statistics do not hold for
+ * good, and those of which `table` has a status that asks for more. All others are finished, and the list never looks at one of
+ * them, since they grow without end and it is asked for again and again: each of the three is an index of its own, and the rest is
+ * looked up by key. Without the OFFSET the planner may read a whole table instead.
+ */
+function unsettled(table: "operate_execution_publications" | "operate_flow_node_occurrence_publications", settledStatuses: string): string {
+  return `(
+    SELECT unsettled.process_instance_id, stored.observation, stored.population_ordinal, stored.unknown_to_engine_since_epoch_ms
+    FROM (
+      SELECT process_instance_id FROM ${allInstances} WHERE observation IN ('active', 'indeterminate')
+      UNION SELECT process_instance_id FROM ${allInstances} WHERE NOT counted
+      UNION SELECT process_instance_id FROM bpmn_platform.${table} WHERE status NOT IN (${settledStatuses})
+    ) AS unsettled
+    CROSS JOIN LATERAL (
+      SELECT * FROM ${allInstances} AS instance WHERE instance.process_instance_id = unsettled.process_instance_id OFFSET 0
+    ) AS stored
+  )`;
+}
+
+const unsettledExecutions = unsettled("operate_execution_publications", "'healthy', 'released'");
+const unsettledOccurrences = unsettled("operate_flow_node_occurrence_publications", "'healthy', 'lost'");
+
+/** The one row of `table` about the instance of `process`, looked up by its key as `unsettled` explains. */
+function publicationOf(process: string, table: "operate_execution_publications" | "operate_flow_node_occurrence_publications"): string {
+  return `LATERAL (
+    SELECT * FROM bpmn_platform.${table} AS publication WHERE publication.process_instance_id = ${process}.process_instance_id OFFSET 0
+  )`;
+}
+
 /** The scalar subquery is asked for each of the newest instances by its key; a join could read all of `table` instead. */
 function newestWithout(table: "operate_execution_publications" | "operate_flow_node_occurrence_publications"): string {
   return `(
@@ -142,8 +172,7 @@ function executionCandidates(instances: string): string {
   return `
     SELECT process.process_instance_id AS candidate_key, process.population_ordinal
     FROM ${instances} AS process
-    LEFT JOIN bpmn_platform.operate_execution_publications AS execution
-      ON execution.process_instance_id = process.process_instance_id
+    LEFT JOIN ${publicationOf("process", "operate_execution_publications")} AS execution ON true
     WHERE execution.status IS DISTINCT FROM 'released' AND (
       process.observation <> 'closed'
        OR execution.process_instance_id IS NULL
@@ -160,11 +189,8 @@ function occurrenceCandidates(instances: string): string {
   return `
     SELECT process.process_instance_id AS candidate_key, process.population_ordinal
     FROM ${instances} AS process
-    INNER JOIN bpmn_platform.operate_execution_publications AS execution
-      ON execution.process_instance_id = process.process_instance_id
-     AND execution.status = 'healthy'
-    LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
-      ON occurrence.process_instance_id = process.process_instance_id
+    INNER JOIN ${publicationOf("process", "operate_execution_publications")} AS execution ON execution.status = 'healthy'
+    LEFT JOIN ${publicationOf("process", "operate_flow_node_occurrence_publications")} AS occurrence ON true
     WHERE process.unknown_to_engine_since_epoch_ms IS NULL AND occurrence.status IS DISTINCT FROM 'lost' AND (
       process.observation <> 'closed'
        OR (
