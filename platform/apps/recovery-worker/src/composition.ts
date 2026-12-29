@@ -110,6 +110,7 @@ import type {
 } from "./family-loops.js";
 import {
   checkRecoveryWorkerReadiness,
+  requireRecoveryWorkerStore,
 } from "./readiness.js";
 import type {
   RecoveryWorkerReadinessOptions,
@@ -232,6 +233,7 @@ function createDomainRecoveryLoops(
     concurrency: config.concurrencyPerFamily,
     pollingDelayMs: config.pollingDelayMs,
     createLeaseToken: randomUUID,
+    confirmStore: async () => { await requireRecoveryWorkerStore(database); },
     reportFailure,
   });
 }

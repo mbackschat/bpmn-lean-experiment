@@ -95,6 +95,10 @@ A version that the platform lost, as after a restore, [comes back under its numb
 
 The [backup and restore guide](../../../docs/BACKUP-AND-RESTORE-GUIDE.md) says what to back up and what to do after a restore. In local mode the page of an instance now says that a complete history is not guaranteed. The log names a damaged instance among the unknown ones once and not with every reading of the page, and says of missing steps when they are given up for good.
 
+### Long histories
+
+The time for one reading of a stored history grew with the square of its length: a Timer that fired 2,000 times took ten seconds of processor time (measured on 2026-12-29), and the recovery Worker reads the history again for each new page. It now grows with the length. A write that takes too long, or any other failed write, no longer ends the recovery Worker but only [has its item tried again](../recovery-worker/README.md#when-the-worker-ends), and a database connection that PostgreSQL cuts in the middle of a transaction no longer ends a server or a recovery Worker. No migration belongs to this.
+
 ## Tests
 
 The ordinary package loop is database-free:

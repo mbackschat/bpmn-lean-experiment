@@ -30,11 +30,15 @@ Standard output has one JSON line for each batch, with counts only, and [two lin
 
 | `event` | When | Fields |
 |---|---|---|
-| `recoveryFailure` | a step, or the write of its outcome, met an error; the item goes on as its outcome says | `family`, or `engine` for a read that the engine host failed for any family, `error`, and `repeated` or `others` where earlier ones were not told |
+| `recoveryFailure` | a step met an error, and the item goes on as its outcome says; or the write of its outcome failed, and the item is tried again | `family`, or `engine` for a read that the engine host failed for any family, `error`, and `repeated` or `others` where earlier ones were not told |
 | `recoveryFailure` with a `reason` | an item is [given up for good](#items-given-up-for-good) | `family`, `reason`, `processInstanceId` or `itemKeySha256`, and `error`, whose `cause` is the error behind it where there is one |
-| `recoveryWorkerFailure` | the worker ends, with exit status 1; a wrong setting of [the connection to Temporal](../../../docs/ARCHITECTURE.md#the-connection-to-temporal) is told as a plain sentence instead | `message`, `family` where one family ended it, `error` with its `cause` |
+| `recoveryWorkerFailure` | [the worker ends](#when-the-worker-ends), with exit status 1; a wrong setting of [the connection to Temporal](../../../docs/ARCHITECTURE.md#the-connection-to-temporal) is told as a plain sentence instead | `message`, `family` where one family ended it, `error` with its `cause` |
 
 The same `recoveryFailure` of a family has one line in five minutes, but one with a `reason` is never held back. A step that waits because the engine answered that it cannot tell has no line.
+
+### When the worker ends
+
+What fails in the work or the write of one item is that item's matter: PostgreSQL rolls the write back whole, the line above tells the cause, and the item is tried again, after pauses that grow. The worker ends only when what every item needs fails: the listing and the claiming of items, giving an item back, or the check that the database answers and has the version and the schema epoch this worker is made for. The worker makes that check at its start and after each failed write that was not merely a lost wait for a lock.
 
 ### Items given up for good
 

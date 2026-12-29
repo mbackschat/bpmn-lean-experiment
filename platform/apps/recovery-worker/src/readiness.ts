@@ -30,11 +30,9 @@ export type RecoveryWorkerReadinessOptions = Readonly<{
   leaseStore?: RecoveryLeaseStore;
 }>;
 
-/** Proves only bounded infrastructure health. It never discovers or counts domain work. */
-export async function checkRecoveryWorkerReadiness(
-  options: RecoveryWorkerReadinessOptions,
-): Promise<void> {
-  const result = await options.runtime.query<ReadinessRow>({
+/** Throws unless the database answers, with the version and the schema epoch that this Worker is made for. */
+export async function requireRecoveryWorkerStore(runtime: Pick<PostgresqlRuntime, "query">): Promise<void> {
+  const result = await runtime.query<ReadinessRow>({
     text: `
       SELECT
         current_setting('server_version_num')::integer / 10000 AS server_major,
@@ -51,7 +49,13 @@ export async function checkRecoveryWorkerReadiness(
   ) {
     throw new Error("recovery-worker PostgreSQL readiness contract is not satisfied");
   }
+}
 
+/** Proves only bounded infrastructure health. It never discovers or counts domain work. */
+export async function checkRecoveryWorkerReadiness(
+  options: RecoveryWorkerReadinessOptions,
+): Promise<void> {
+  await requireRecoveryWorkerStore(options.runtime);
   const store = options.leaseStore ?? new PostgresqlRecoveryLeaseStore(options.runtime);
   const itemKey = snapshotNonemptyBytes(options.createReadinessItemKey());
   const leases = await store.claimCandidates({

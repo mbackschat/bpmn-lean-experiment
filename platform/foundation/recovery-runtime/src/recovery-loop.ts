@@ -58,6 +58,10 @@ type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
  * An item is leased only when its attempt begins, and no attempt outlasts its lease: another Worker takes the item then,
  * and may settle it while a late attempt still sent something. An item that waits behind others is therefore free for
  * any Worker, and its attempts are counted only when they are made.
+ *
+ * Whatever fails in the work or the write of an item is that item's matter: it is reported and the item given back. Only what
+ * every item needs ends the loop: to list and to claim them, to find the store the program was made for (`confirmStore`), and to
+ * give an item back.
  */
 export class RecoveryLoop {
   readonly #store: RecoveryLeaseStore;
@@ -272,9 +276,9 @@ export class RecoveryLoop {
   }
 
   /**
-   * Writes what became of an item. A write that lost a wait for another transaction was rolled back whole, the item's domain
-   * work with it, so the item is only tried again: the same work may succeed next time, and no other family has to end for it.
-   * Says whether `write` itself was stored.
+   * Writes what became of an item. A write that failed was rolled back whole, the item's domain work with it, so the item is
+   * given back and tried again. After a lost wait for another transaction the same work may well succeed soon; any other failure
+   * may last as long as the item's data stay as they are, so its next attempts come ever later. Says whether `write` itself was stored.
    */
   async #settle(
     lease: RecoveryLease,
@@ -282,19 +286,19 @@ export class RecoveryLoop {
     write: () => Promise<LeaseMutationResult>,
     batch: Batch,
   ): Promise<boolean> {
+    let lostWait: boolean;
     try {
       const result = await write();
       recordMutation(result, batch.run, settledField);
       return result === LeaseMutationResult.Applied;
     } catch (error: unknown) {
-      if (!isLostWait(error)) {
-        this.#settlementFailed(error, batch);
-        return false;
-      }
       this.#options.reportFailure(error);
+      lostWait = isLostWait(error);
     }
     try {
-      recordMutation(await this.#store.retry(lease, { retryDelayMs: this.#options.retryDelayMs }), batch.run, "retried");
+      if (!lostWait) await this.#options.confirmStore?.();
+      const retryDelayMs = lostWait ? this.#options.retryDelayMs : recoveryBackoffMs(this.#options.retryDelayMs, lease.attempt);
+      recordMutation(await this.#store.retry(lease, { retryDelayMs }), batch.run, "retried");
     } catch (error: unknown) {
       if (!isLostWait(error)) {
         this.#settlementFailed(error, batch);
