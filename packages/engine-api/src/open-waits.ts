@@ -260,9 +260,22 @@ const otherWait = record({
   id: occurrence, definition: nullable(calledDefinition), input: nullable(anyText), detail: object,
 });
 
-/** The instance root's variables of the state observation `json`; only a task's detail shows any, so only it reads them. */
-export function engineVariables(json: unknown): readonly EngineBinding[] {
-  return bindings(object(json, "state")["variables"], "variables");
+const scopeName = record({ processInstanceId: name, role: name }, { elementId: name, activation: positive });
+
+/**
+ * The variables at the top level of one process instance in the state observation `json`: of the instance that was started,
+ * or of the one it called that `calledInstanceId` names. The engine publishes a scope only while it holds a variable, so a
+ * called instance without a scope has none. Only a task's detail shows any, so only it reads them.
+ */
+export function engineVariables(json: unknown, calledInstanceId: string | null): readonly EngineBinding[] {
+  const state = object(json, "state");
+  if (calledInstanceId === null) return bindings(state["variables"], "variables");
+  for (const [index, scope] of list(object)(state["scopes"], "scopes").entries()) {
+    const path = `scopes[${String(index)}]`;
+    const { processInstanceId, role } = scopeName(scope["scope"], `${path}.scope`);
+    if (role === "processInstance" && processInstanceId === calledInstanceId) return bindings(scope["variables"], `${path}.variables`);
+  }
+  return [];
 }
 
 /** The status and the open User Tasks and incidents of the state observation `json`. */
