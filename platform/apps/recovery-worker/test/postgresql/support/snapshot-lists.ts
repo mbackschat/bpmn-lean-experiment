@@ -113,7 +113,8 @@ export function snapshotLists(runtime: PostgresqlRuntime) {
   return { start, lists, turn, round, rounds };
 }
 
-function failedEffect(processInstanceId: string) {
+/** The incident that the engine tells of every instance. */
+export function failedEffect(processInstanceId: string) {
   const effectId = { processInstanceId, elementId: "Pay", activation: 1 } as const;
   const incidentId = { effectId, generation: 1 } as const;
   return {
