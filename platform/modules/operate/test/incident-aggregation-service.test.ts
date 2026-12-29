@@ -140,17 +140,18 @@ test("sorts by exact scalar identity, shows as many as the list may and counts t
   assert.throws(() => aggregation({ repository: {} as never, gateway: {} as never, shownEntries: 0 }), /positive safe integer/u);
 });
 
-test("one hundred and one open instances are told by two looks, and an entry of a called one is found and proved gone among them", async () => {
+test("one hundred and one open instances are told by two looks, and a held step of a called one is found and proved gone among them", async () => {
   await withRepository(async (repository) => {
     const ids = Array.from({ length: 101 }, (_, index) => `instance-${String(index).padStart(3, "0")}`);
     for (const id of ids) await repository.recordConfirmed(publication(id));
-    const called = operationsIncident("called", "Task");
-    const held = { id: { life: "life-1", number: 3, occurrence: called.incident.id.effectId }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer" } as const;
+    // The gateway tells a called instance's incident as one that cannot be presented, and its held step as any other.
+    const own = operationsIncident(ids[100]!, "Task");
+    const held = { id: { life: "life-1", number: 3, occurrence: { ...own.incident.id.effectId, processInstanceId: "called" } }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer" } as const;
     let isGone = false;
     const gateway = {
       observeIncidents: async ({ hostingProcessInstanceId: id }: { hostingProcessInstanceId: string }) => ({
         status: "observed", untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [],
-        ...(id === ids[100] && !isGone ? { incidents: [called], heldSteps: [held] } : { incidents: [], heldSteps: [] }),
+        ...(id === ids[100] && !isGone ? { incidents: [own], heldSteps: [held] } : { incidents: [], heldSteps: [] }),
       }),
     };
     const list = aggregation({ repository, gateway });
@@ -162,7 +163,7 @@ test("one hundred and one open instances are told by two looks, and an entry of 
     const service = aggregation({ repository, gateway });
     const release = { kind: "releaseHeldStep", heldStepId: held.id } as const;
     assert.equal((await service.publishedSubject(release))?.registration.instance.processInstanceId, ids[100]);
-    assert.equal((await service.findIncident(called.incident.id))?.hostingInstance.processInstanceId, ids[100]);
+    assert.equal((await service.findIncident(own.incident.id))?.hostingInstance.processInstanceId, ids[100]);
     assert.equal(await service.publishedSubject({ ...release, heldStepId: { ...held.id, number: 4 } }), null);
     isGone = true;
     assert.equal(await service.publishedSubject(release), null, "the last reading still has the step, and the instance itself has not");
@@ -172,12 +173,19 @@ test("one hundred and one open instances are told by two looks, and an entry of 
 test("an entry that the list only counts is found all the same", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("caller"));
-    const incidents = ["A", "B"].map((elementId) => operationsIncident("called", elementId));
+    const incidents = ["A", "B"].map((elementId) => operationsIncident("caller", elementId));
+    const heldSteps = [1, 2].map((number) => ({
+      id: { life: "life-1", number, occurrence: { processInstanceId: "called", elementId: "Held", activation: number } },
+      heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer",
+    } as const));
     const service = aggregation({ repository, shownEntries: 1, gateway: {
-      observeIncidents: async () => ({ status: "observed", incidents, heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] }),
+      observeIncidents: async () => ({ status: "observed", incidents, heldSteps, untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] }),
     } });
-    assert.equal((await service.currentSnapshot()).omittedIncidents, 1);
+    const { omittedIncidents, omittedHeldSteps } = await service.currentSnapshot();
+    assert.deepEqual([omittedIncidents, omittedHeldSteps], [1, 1]);
     assert.equal((await service.findIncident(incidents[1]!.incident.id))?.incident.id.effectId.elementId, "B");
+    const release = { kind: "releaseHeldStep", heldStepId: heldSteps[1]!.id } as const;
+    assert.deepEqual((await service.publishedSubject(release))?.subject, { interaction: release });
   });
 });
 

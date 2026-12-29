@@ -94,8 +94,9 @@ if (baseConnectionString === undefined) {
     await runtime.query({ text: "INSERT INTO bpmn_platform.work_completions (action_id, actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation, claim_generation, binding_json, state, result_json) VALUES (decode('04','hex'), decode('02','hex'), $1, $1, decode('03','hex'), 1, 1, '{\"retained\" : \"open completion\"}', 'submitting', NULL)", values: [Buffer.from(instance.processInstanceId)] });
     const completionBefore = (await runtime.query({ text: "SELECT * FROM bpmn_platform.work_completions" })).rows;
     await assert.rejects(definitions.get(definition));
-    assert.equal((await workReader.read()).value.unnamedSinceEpochMs?.length, 1);
-    assert.equal((await operateReader.read()).value.unread?.unnamed, 1);
+    // A server never reads this schema: it refuses to start before the epoch below.
+    await assert.rejects(workReader.read());
+    await assert.rejects(operateReader.read());
     for (const [mutated, code] of [
       [oldInstanceJson.replace('"processId":', '"processId":"duplicate","processId":'), "P0001"],
       [oldInstanceJson.replace('"processId":', '"\\u0070rocessId":'), "P0001"],

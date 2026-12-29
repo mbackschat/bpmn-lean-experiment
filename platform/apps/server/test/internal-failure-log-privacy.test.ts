@@ -113,7 +113,7 @@ test("a stored PostgreSQL value never reaches the log line of the instance that 
   const lines = await linesOf(async (reportInternalFailure) => {
     const reader = new PostgresqlIncidentSnapshotReader({
       runtime: { query: async () => ({ rows: [row] }) } as never,
-      maxAgeMs: 1_000, maxIncidentsPerProcess: 10, shownEntries: 10, reportUnread: reportInternalFailure,
+      maxAgeMs: 1_000, maxIncidentsPerProcess: 10, shownEntries: 10, reportUnread: (error) => reportInternalFailure({ ...report, error }),
     });
     const { value } = await reader.read();
     assert.deepEqual(value.unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["unreadable", 1]]);
