@@ -522,7 +522,7 @@ How far the search came stands in the same database. A restored database therefo
 
 ### Incomplete histories
 
-Temporal keeps a section (Run) of an instance that ended for a limited time, the retention period, and what Product 2 has not read by then is [lost](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#steps-that-can-no-longer-be-reached). `GET /api/v1/history-losses` tells the operations group how many histories lack steps, how many are not read on, and before that how many may come to lack some. The section on the Incidents page shows nothing while all of them are 0.
+Temporal keeps a section (Run) of an instance that ended for a limited time, the retention period, and what Product 2 has not read by then is [lost](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#steps-that-can-no-longer-be-reached). `GET /api/v1/history-losses` tells the operations group how many histories lack steps, how many are no longer read whole, and before that how many may come to lack some. The section on the Incidents page shows nothing while all of them are 0.
 
 ```ts
 /** How many instances there are, and the first 50 of them. */
