@@ -92,8 +92,32 @@ test("a completion sends which values the person was shown, and one refused beca
   assert.match(view.message, /nothing was sent: what it asks for or takes over has changed/u);
 });
 
+test("a task that waits for another step says what is missing and that it may still come, and offers no completion before", () => {
+  for (const detail of [claimed, unclaimed]) {
+    const html = render({ ...detail, emptyCompletion: { kind: "missing", names: ["Out", "Note"] } });
+    assert.match(html, /cannot be completed at the moment\..*does not hold it yet: Out and Note\. Another step of the instance may still store it\./u);
+    assert.doesNotMatch(html, />Complete task<|asks for no entries|nobody can complete/u);
+    assert.equal(/release the task/iu.test(html), detail === claimed);
+  }
+});
+
+test("a repeat of a lost completion without entries is released where what it takes over has changed, and may still come first", () => {
+  const operation = createRetainedCompletionOperation(takingOver({ from: "Out", value: text("a"), to: "Result", replaced: { kind: "absent" } }), { kind: "none" }, () => "action-1");
+  const changed = new WorkApiError(422, "formValueIncompatible", "changed");
+  const repeated = { ...operation, submittedBefore: true };
+  const released = resolveCompletionError(repeated, changed);
+  assert.deepEqual([released.operation, released.closeDetail, released.earlierMayComplete], [null, false, true]);
+  assert.ok(released.view.kind === WorkCompletionViewKind.NotAccepted && released.view.submitAgain);
+  assert.match(released.view.message, /has changed/u);
+  assert.doesNotMatch(released.view.message, /nothing was sent/u, "the first submission was sent");
+  assert.equal(resolveCompletionError({ ...repeated, isHeld: true }, changed).operation?.actionId, "action-1");
+  const withForm = { ...repeated, request: { taskId, expectedClaimGeneration: 3, submittedValues: [{ key: "approved", value: { kind: "boolean", value: true } }] } } as const;
+  assert.equal(resolveCompletionError(withForm, changed).view.kind, WorkCompletionViewKind.TransportFailed);
+});
+
 test("a task that nobody can complete here is not claimed, and any other is", async () => {
   const claims: unknown[] = [];
+  const told = new Set<string>();
   const unread = new Error("no detail now");
   const claiming = async (emptyCompletion: PublicTaskDetail["emptyCompletion"] | Error, task: object = {}) => await claimUnlessHopeless({
     getTask: async () => {
@@ -101,14 +125,18 @@ test("a task that nobody can complete here is not claimed, and any other is", as
       return { ...unclaimed, ...(emptyCompletion === undefined ? {} : { emptyCompletion }) } as PublicTaskDetail;
     },
     claim: async (id, request) => { claims.push(request); return { taskId: id, claim: { actorId: "demo-user", generation: 1 } }; },
-  }, { ...unclaimed.workTask, claimGeneration: 0, ...task } as PublicWorkTask, "claim-1");
+  }, { ...unclaimed.workTask, hostingInstance: { processInstanceId: "process-1" }, claimGeneration: 0, ...task } as PublicWorkTask, "claim-1", told);
   await assert.rejects(claiming({ kind: "refused" }), /^Error: Review was not claimed\. The process model expects a value from this task and names no form for it/u);
   assert.deepEqual(claims, []);
+  const waiting = { kind: "missing", names: ["Out"] } as const;
+  await assert.rejects(claiming(waiting), /^Error: Review is not claimed yet\. .*at the moment.*Out\. .*choose Claim again/u);
+  assert.deepEqual(claims, []);
+  await claiming(waiting);
   await claiming(undefined);
   await claiming({ kind: "notKnown" });
   await claiming(unread);
   await claiming({ kind: "refused" }, { catalogPresentation: { worklistPriority: 50 } });
-  assert.deepEqual(claims, Array.from({ length: 4 }, () => ({ actionId: "claim-1", expectedGeneration: 0 })));
+  assert.deepEqual(claims, Array.from({ length: 5 }, () => ({ actionId: "claim-1", expectedGeneration: 0 })));
 });
 
 test("its completion sends an empty list, and only for a task without a form", () => {

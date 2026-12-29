@@ -62,6 +62,16 @@ test("a task whose model expects entries says so and is not completed without th
   assert.deepEqual(sent, []);
 });
 
+test("a task that waits for a value of another step is not completed before the value is there and shown", async (t) => {
+  let meaning: PublicEmptyCompletion = { kind: "missing", names: ["Out"] };
+  const { service, sent, detail } = await claimed(t, { emptyCompletion: async () => meaning });
+  assert.deepEqual(await detail(), { form: null, emptyCompletion: meaning });
+  assert.deepEqual(await service.completeTask("complete-1", empty), { kind: "formValueIncompatible" });
+  assert.deepEqual(sent, []);
+  meaning = { kind: "takesOver", values: [{ from: "Out", value: { kind: "string", value: "a" }, to: "Result", replaced: { kind: "absent" } }], version: "there" };
+  assert.equal((await service.completeTask("complete-2", { ...empty, shownVersion: "there" })).kind, "result");
+});
+
 test("a completion ends nothing where the values it takes over are others than the person was shown", async (t) => {
   let version = "read";
   const taken = { from: "Out", value: { kind: "string", value: "a" }, to: "Result", replaced: { kind: "absent" } } as const;
@@ -142,7 +152,8 @@ test("what completing a task means: nothing, a refusal, values taken over, or wh
   assert.equal(await meaningOf(null), undefined);
   assert.deepEqual(await meaningOf({ names: ["Out"], standIns: null }, { Out: text("a") }), { kind: "refused" });
   const two = { names: ["Out", "Note"], standIns: [copy("Out", "Result"), copy("Note", "Memo", true)] };
-  assert.deepEqual(await meaningOf(two, { Out: text("a"), Result: text("b") }), { kind: "refused" });
+  assert.deepEqual(await meaningOf(two, { Out: text("a"), Result: text("b") }), { kind: "missing", names: ["Note"] });
+  assert.deepEqual(await meaningOf(two), { kind: "missing", names: ["Out", "Note"] });
   const said = await meaningOf(two, { Out: text("a"), Note: text("n"), Result: text("b"), Memo: text("its own") });
   assert.ok(said?.kind === "takesOver");
   assert.deepEqual(said.values, [

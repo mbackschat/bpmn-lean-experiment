@@ -33,7 +33,7 @@ import {
   ReplacementChoice,
   useStoredValues,
 } from "./stored-value.tsx";
-import { MissingForm, TaskWithoutEntries } from "./work-task-without-form.tsx";
+import { MissingForm, MissingValues, TaskWithoutEntries } from "./work-task-without-form.tsx";
 import { WorkTextField } from "./work-text-field.tsx";
 import styles from "./work-inbox.module.css";
 
@@ -186,7 +186,9 @@ export function WorkTaskForm({
   onComplete,
   onReadAgain,
 }: WorkTaskFormProps) {
-  if (detail.emptyCompletion?.kind === "refused") return <MissingForm isClaimed={detail.workTask.claim !== null} />;
+  const isClaimed = detail.workTask.claim !== null;
+  if (detail.emptyCompletion?.kind === "refused") return <MissingForm isClaimed={isClaimed} />;
+  if (detail.emptyCompletion?.kind === "missing") return <MissingValues names={detail.emptyCompletion.names} isClaimed={isClaimed} />;
   if (detail.workTask.claim === null) {
     return <p role="alert">Claim this task before completing it.</p>;
   }

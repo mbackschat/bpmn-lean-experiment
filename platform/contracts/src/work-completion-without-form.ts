@@ -3,7 +3,7 @@ import type { DeepReadonly } from "@bpmn-lean/contract-types";
 import { readOwn, requireExactKeys, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
 import { decodePublicFormValue } from "./work-task-form-decoders.js";
 import { decodePublicWorkTaskId, requireWireString } from "./work-task-snapshot-decoders.js";
-import type { PublicFormValue, PublicWorkTaskId, WorkCompletionRequest } from "./work-tasks.js";
+import type { PublicFormValue, PublicWorkTaskId } from "./work-tasks.js";
 
 /** Completes a task that has no form of either kind; the server refuses it for a task with one. */
 export type WorkCompletionRequestWithoutEntries = DeepReadonly<{
@@ -28,15 +28,13 @@ export type PublicTakenOverValue = DeepReadonly<{
 
 /** What a person must know of a task without a form before completing it. */
 export type PublicEmptyCompletion =
-  /** The process model expects values, as by a Data Output, and no variable stands in: the engine refuses the completion. */
+  /** The process model expects values, as by a Data Output, and nothing can stand in for them: the engine always refuses the completion. */
   | DeepReadonly<{ kind: "refused" }>
+  /** The variables of these names would stand in, and are not there: the engine refuses the completion until another step has stored them. */
+  | DeepReadonly<{ kind: "missing"; names: [string, ...string[]] }>
   | DeepReadonly<{ kind: "takesOver"; values: [PublicTakenOverValue, ...PublicTakenOverValue[]]; version: string }>
   /** Nobody can tell which of the others holds, or whether the task simply asks for nothing. */
   | DeepReadonly<{ kind: "notKnown" }>;
-
-export function completesWithoutEntries(request: WorkCompletionRequest): request is WorkCompletionRequestWithoutEntries {
-  return "submittedValues" in request && request.submittedValues.length === 0;
-}
 
 /** The request without entries that `value` is, `null` where it submits something. */
 export function decodeRequestWithoutEntries(value: object): WorkCompletionRequestWithoutEntries | null {
@@ -61,6 +59,14 @@ export function decodePublicEmptyCompletion(value: unknown): PublicEmptyCompleti
     case "notKnown":
       requireExactKeys(value, label, ["kind"]);
       return { kind };
+    case "missing": {
+      requireExactKeys(value, label, ["kind", "names"]);
+      const names = readOwn(value, "names");
+      if (!Array.isArray(names)) throw new TypeError(`${label}.names must be a list`);
+      const [first, ...others] = names.map((name, index) => requireWireString(name, `${label}.names[${String(index)}]`, false));
+      if (first === undefined) throw new TypeError(`${label}.names must not be empty`);
+      return { kind, names: [first, ...others] };
+    }
     case "takesOver": {
       requireExactKeys(value, label, ["kind", "values", "version"]);
       const values = readOwn(value, "values");

@@ -44,7 +44,8 @@ export function emptyCompletion({ userTask, gateway }: EmptyCompletionOptions): 
     if (result?.status === "unreadable") throw unreadableTasks(registration, result.cause);
     if (result?.status !== "found") throw new WorkTaskNeedsNotKnownError();
     const seen = new Map(result.detail.inputVariables.map(({ name, value }) => [name, value]));
-    if (!names.every((name) => seen.has(name))) return { kind: "refused" };
+    const [missing, ...alsoMissing] = names.filter((name) => !seen.has(name));
+    if (missing !== undefined) return { kind: "missing", names: [missing, ...alsoMissing] };
     const [first, ...others] = standIns.map((copy) => takenOver(copy, seen));
     return first === undefined ? undefined
       : { kind: "takesOver", values: [first, ...others], version: createHash("sha256").update(JSON.stringify([standIns, [...seen]])).digest("base64url").slice(0, 22) };

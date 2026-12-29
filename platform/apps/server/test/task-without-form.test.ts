@@ -53,7 +53,7 @@ for (const profile of ["cibseven-2.2.0", "bpmn-2.0.2"]) {
     await withSilenceableServer(async (server) => {
       await server.deploy("p.bpmn", profile, withOutput);
       const { detail, complete, left, outcomes } = await claimed(server);
-      assert.deepEqual([detail.form, detail.emptyCompletion], [null, { kind: "refused" }]);
+      assert.deepEqual([detail.form, detail.emptyCompletion], [null, profile === "bpmn-2.0.2" ? { kind: "refused" } : { kind: "missing", names: ["Out"] }]);
       assert.equal((await complete()).status, 422);
       assert.equal(await left(), 1);
       assert.deepEqual(await outcomes(), ["claimed"]);

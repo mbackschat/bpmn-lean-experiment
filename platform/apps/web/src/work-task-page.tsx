@@ -33,7 +33,7 @@ export function WorkTaskPage({ children, completionView, earlierMayComplete = fa
       <CompletionState view={completionView} onRetry={onRetry} />
       {earlierMayComplete ? (
         <p role="note">
-          Your first submission got no answer. It had not completed the task when you sent it again, but it may still do so, with what you had entered then. If the task turns out to be no longer open, that may be the reason.
+          Your first submission got no answer. It had not completed the task when you sent it again, but it may still do so, as you sent it then. If the task turns out to be no longer open, that may be the reason.
         </p>
       ) : null}
       {children}

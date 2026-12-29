@@ -35,11 +35,11 @@ test("only the detail of a task without a form says what its completion means", 
   assert.deepEqual(decodePublicTaskDetail(detail), detail);
   const taken = { from: "Out", value: { kind: "string", value: "old" }, to: "Result", replaced: { kind: "absent" } };
   const takesOver = { kind: "takesOver", values: [taken], version: "v" };
-  for (const emptyCompletion of [{ kind: "refused" }, { kind: "notKnown" }, takesOver]) {
+  for (const emptyCompletion of [{ kind: "refused" }, { kind: "missing", names: ["Out", "Note"] }, { kind: "notKnown" }, takesOver]) {
     assert.deepEqual(decodePublicTaskDetail({ ...detail, emptyCompletion }), { ...detail, emptyCompletion });
   }
   for (const emptyCompletion of [
-    undefined, true, {}, { kind: "other" }, { kind: "refused", values: [] }, { ...takesOver, values: [] }, { ...takesOver, version: "" },
+    undefined, true, {}, { kind: "other" }, { kind: "refused", values: [] }, { kind: "missing" }, { kind: "missing", names: [] }, { kind: "missing", names: [""] }, { ...takesOver, values: [] }, { ...takesOver, version: "" },
     { ...takesOver, values: [{ ...taken, to: "" }] }, { ...takesOver, values: [{ from: "Out", value: taken.value, to: "Result" }] },
   ]) assert.throws(() => decodePublicTaskDetail({ ...detail, emptyCompletion }), TypeError, JSON.stringify(emptyCompletion));
   assert.throws(() => decodePublicTaskDetail({

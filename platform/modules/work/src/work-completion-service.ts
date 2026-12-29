@@ -234,7 +234,7 @@ export class WorkCompletionService {
 
 /** Where nobody can tell what the completion does, the engine decides. A caller that was shown nothing compares nothing. */
 function mayCompleteEmpty(means: PublicEmptyCompletion | undefined, shownVersion: string | undefined): boolean {
-  if (means?.kind === "refused") return false;
+  if (means?.kind === "refused" || means?.kind === "missing") return false;
   return shownVersion === undefined || (means?.kind === "takesOver" && means.version === shownVersion);
 }
 

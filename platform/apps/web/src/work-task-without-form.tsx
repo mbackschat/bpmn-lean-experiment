@@ -1,12 +1,15 @@
 import type { PublicEmptyCompletion, PublicFormValue, PublicTakenOverValue, PublicWorkTask, WorkClaimResult } from "@bpmn-lean/platform-contracts";
 import { Button } from "@bpmn-lean/platform-ui-kit";
 
+import { workTaskRowId } from "./task-detail-reading.ts";
 import styles from "./work-inbox.module.css";
 import type { WorkApiClient } from "./work-tasks-api.ts";
 
+type CompletableMeaning = Exclude<PublicEmptyCompletion, { kind: "refused" | "missing" }>;
+
 /** Completes a task that has no form. It is one press, so nothing is sent before it, as by an Enter key in a field. */
 export function TaskWithoutEntries({ meaning, isDisabled, isPending, onComplete }: Readonly<{
-  meaning: Exclude<PublicEmptyCompletion, { kind: "refused" }> | undefined;
+  meaning: CompletableMeaning | undefined;
   isDisabled: boolean;
   isPending: boolean;
   onComplete: () => void;
@@ -19,7 +22,7 @@ export function TaskWithoutEntries({ meaning, isDisabled, isPending, onComplete 
   );
 }
 
-function Meaning({ meaning }: Readonly<{ meaning: Exclude<PublicEmptyCompletion, { kind: "refused" }> | undefined }>) {
+function Meaning({ meaning }: Readonly<{ meaning: CompletableMeaning | undefined }>) {
   switch (meaning?.kind) {
     case undefined:
       return <p>This task asks for no entries.</p>;
@@ -49,16 +52,43 @@ export function MissingForm({ isClaimed }: Readonly<{ isClaimed: boolean }>) {
 
 const missingFormText = "The process model expects a value from this task and names no form for it, so nobody can complete it here. Tell whoever maintains the process model: a form in a new version helps the instances started after it. This instance waits here until an operator cancels it under Operations, Process instances, or a program completes the task.";
 
+/** Stands in place of a completion that the engine refuses only until another step has stored the values of these `names`. */
+export function MissingValues({ names, isClaimed }: Readonly<{ names: readonly string[]; isClaimed: boolean }>) {
+  return (
+    <p role="status">
+      {missingValuesText(names)} This page offers the completion as soon as it is there. If no step stores it, the task waits here until an operator cancels the instance under Operations, Process instances, or a program completes the task; then tell whoever maintains the process model.
+      {isClaimed ? " If you do not want to wait, release the task." : null}
+    </p>
+  );
+}
+
+function missingValuesText(names: readonly string[]): string {
+  return `This task cannot be completed at the moment. The process model expects something from it that this page has no field for, and the Process instance does not hold it yet: ${new Intl.ListFormat("en").format(names)}. Another step of the instance may still store it.`;
+}
+
 /** Whether the list knows that the task has a form; only for one without is there something to learn before the claim. */
 function hasForm({ task: { metadata }, catalogPresentation }: PublicWorkTask): boolean {
   return catalogPresentation !== undefined || (metadata !== undefined && "form" in metadata);
 }
 
-/** Claims a task unless nobody can complete it here, which its detail tells and the list does not. A detail that cannot be read keeps nobody from the claim. */
-export async function claimUnlessHopeless(api: Pick<WorkApiClient, "getTask" | "claim">, task: PublicWorkTask, actionId: string): Promise<WorkClaimResult> {
-  const detail = hasForm(task) ? null : await api.getTask(task.task.id).catch(() => null);
-  if (detail?.emptyCompletion?.kind === "refused") {
-    throw new Error(`${task.task.name ?? task.task.id.elementId} was not claimed. ${missingFormText}`);
+/**
+ * Claims a task unless nobody can complete it here, which its detail tells and the list does not. Where that holds only for
+ * the moment, the first press says so and the next one claims; `told` keeps the rows of which it was said. A detail that
+ * cannot be read keeps nobody from the claim.
+ */
+export async function claimUnlessHopeless(api: Pick<WorkApiClient, "getTask" | "claim">, task: PublicWorkTask, actionId: string, told: Set<string>): Promise<WorkClaimResult> {
+  const row = workTaskRowId(task);
+  const detail = hasForm(task) || told.has(row) ? null : await api.getTask(task.task.id).catch(() => null);
+  const name = task.task.name ?? task.task.id.elementId;
+  switch (detail?.emptyCompletion?.kind) {
+    case "refused":
+      throw new Error(`${name} was not claimed. ${missingFormText}`);
+    case "missing":
+      told.add(row);
+      throw new Error(`${name} is not claimed yet. ${missingValuesText(detail.emptyCompletion.names)} If you want to wait for it under your name, choose Claim again.`);
+    case undefined:
+    case "takesOver":
+    case "notKnown":
   }
   return await api.claim(task.task.id, { actionId, expectedGeneration: task.claimGeneration });
 }

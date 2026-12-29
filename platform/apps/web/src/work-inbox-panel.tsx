@@ -35,7 +35,6 @@ import type {
 } from "./work-completion-operation";
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery, workTaskRowId } from "./task-detail-reading.ts";
 import { WorkTaskPage } from "./work-task-page.tsx";
-import { claimUnlessHopeless } from "./work-task-without-form.tsx";
 import styles from "./work-inbox.module.css";
 import { NewInstances, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
@@ -126,8 +125,15 @@ export function WorkInboxPanel({
       selected === null ? undefined : queryClient.invalidateQueries({ queryKey: ["work", "task", workTaskRowId(selected)] }),
     ]);
   };
+  const toldRef = useRef(new Set<string>());
   const claim = useMutation({
-    mutationFn: (task: PublicWorkTask) => claimUnlessHopeless(api, task, createActionId()),
+    mutationFn: async (task: PublicWorkTask) => {
+      const actionId = createActionId();
+      // A page older than the server's files cannot load this one, which is no reason to keep anybody from the claim.
+      const withoutForm = await import("./work-task-without-form.tsx").catch(() => null);
+      return await (withoutForm?.claimUnlessHopeless(api, task, actionId, toldRef.current) ??
+        api.claim(task.task.id, { actionId, expectedGeneration: task.claimGeneration }));
+    },
     onSuccess: refresh,
   });
   const release = useMutation({

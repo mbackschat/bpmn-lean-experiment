@@ -744,7 +744,7 @@ test("a page whose first submission may still come says so beside every later ou
     completionView: view, earlierMayComplete, onBack: () => undefined, onRetry: () => undefined, children: null,
   }));
   for (const view of Object.values(completionViews)) {
-    assert.match(page(view, true), /it may still do so, with what you had entered then/u);
+    assert.match(page(view, true), /it may still do so, as you sent it then/u);
     assert.doesNotMatch(page(view, false), /first submission/u);
   }
 });

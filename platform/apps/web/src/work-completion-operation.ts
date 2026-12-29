@@ -9,7 +9,7 @@ import type {
 import { completesWithoutEntries, FormValidationIssueCode, structuredWorkCompletionRequestSchemaVersion } from "@bpmn-lean/platform-contracts";
 
 import { refusesSubmission, submitOnce } from "./submission-refusal.ts";
-import { changedNeedsMessage } from "./work-refusal-without-entries.ts";
+import { changedNeedsMessage, repeatChangedNeedsMessage } from "./work-refusal-without-entries.ts";
 import { WorkApiError } from "./work-tasks-api.ts";
 
 export const WorkCompletionViewKind = {
@@ -220,13 +220,13 @@ export function resolveCompletionError(
   operation: RetainedCompletionOperation,
   error: unknown,
 ): WorkCompletionResolution {
-  if (error instanceof WorkApiError && operation.submittedBefore && !operation.isHeld && stopsForChanges(error)) {
-    return {
-      operation: null,
-      closeDetail: false,
-      view: { kind: WorkCompletionViewKind.ValidationFailed, issues: error.issues },
-      earlierMayComplete: true,
-    };
+  if (error instanceof WorkApiError && operation.submittedBefore && !operation.isHeld) {
+    const view: WorkCompletionView | null = stopsForChanges(error)
+      ? { kind: WorkCompletionViewKind.ValidationFailed, issues: error.issues }
+      : needsChanged(operation, error)
+      ? { kind: WorkCompletionViewKind.NotAccepted, message: repeatChangedNeedsMessage, submitAgain: true }
+      : null;
+    if (view !== null) return { operation: null, closeDetail: false, view, earlierMayComplete: true };
   }
   if (!(error instanceof WorkApiError) || !refusesSubmission(error, operation.submittedBefore)) {
     return {
@@ -240,10 +240,15 @@ export function resolveCompletionError(
     closeDetail: false,
     view: error.code === "formValidationFailed"
       ? { kind: WorkCompletionViewKind.ValidationFailed, issues: error.issues }
-      : error.status === 422 && completesWithoutEntries(operation.request)
+      : needsChanged(operation, error)
       ? { kind: WorkCompletionViewKind.NotAccepted, message: changedNeedsMessage, submitAgain: true }
       : { kind: WorkCompletionViewKind.NotAccepted, message: completionRefusalMessage(error), submitAgain: error.status === 503 || error.status === 413 },
   };
+}
+
+/** The server's word for a completion without entries whose task needs or takes over something else than was shown. */
+function needsChanged({ request }: RetainedCompletionOperation, { status, code }: WorkApiError): boolean {
+  return status === 422 && code === "formValueIncompatible" && completesWithoutEntries(request);
 }
 
 function stopsForChanges({ status, code, issues }: WorkApiError): boolean {
