@@ -37,6 +37,7 @@ export type IncidentActionApiErrorCode =
   | typeof PublicApiErrorCode.PayloadTooLarge
   | typeof PublicApiErrorCode.Conflict
   | typeof PublicApiErrorCode.Forbidden
+  | typeof PublicApiErrorCode.NotFound
   | typeof PublicApiErrorCode.IncidentSnapshotUnavailable
   | typeof PublicApiErrorCode.ListCeilingExceeded
   | typeof PublicApiErrorCode.InternalFailure;
@@ -48,6 +49,7 @@ export const IncidentActionApiErrorCodes = [
   PublicApiErrorCode.PayloadTooLarge,
   PublicApiErrorCode.Conflict,
   PublicApiErrorCode.Forbidden,
+  PublicApiErrorCode.NotFound,
   PublicApiErrorCode.IncidentSnapshotUnavailable,
   PublicApiErrorCode.ListCeilingExceeded,
   PublicApiErrorCode.InternalFailure,

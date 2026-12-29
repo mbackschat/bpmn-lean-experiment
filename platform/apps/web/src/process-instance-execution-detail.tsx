@@ -21,7 +21,7 @@ import { CancelProcessDialog } from "./cancel-process-dialog.tsx";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { retainedIncidentActionLabel } from "./incident-action-operation.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
-import { isCancellable } from "./instance-cancellation.ts";
+import { isKnownOver } from "./instance-cancellation.ts";
 import { MuePreviewAlphaProgress } from "./mue-preview-alpha-progress.tsx";
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
 import type { ProcessExecutionApi } from "./process-execution-api.ts";
@@ -231,7 +231,7 @@ function ProcessInstanceExecutionDetail({
         </div>
         <div className={styles.headerActions}>
           <Button variant={ButtonVariant.Secondary} onPress={onBack}>Back to Process instances</Button>
-          <CancelInstance cancellation={cancellation} current={current} isActive={isActive} onDialogLost={regainFocus} />
+          <CancelInstance cancellation={cancellation} current={current} isActive={isActive} onDialogLost={regainFocus} released={released !== null} />
         </div>
       </div>
       <CancellationNotice cancellation={cancellation} onNoticeLost={regainFocus} />
@@ -248,6 +248,9 @@ function ProcessInstanceExecutionDetail({
         </div>
       ) : null}
       <ExecutionAvailability state={state} focusOwed={focusOwed} />
+      {state.kind === ProcessExecutionDetailLoadKind.Failed
+        ? <UnknownStateNote cancellation={cancellation} current={current} released={released !== null} />
+        : null}
       <WorkspaceTabs
         aria-label="Process instance detail"
         selectedKey={selectedTab}
@@ -285,21 +288,23 @@ export function TakenUpNote() {
 }
 
 /**
- * Offers the cancellation of a running instance; what was read of it may be older than its end, which the answer then tells.
- * Without a status (`null`) nothing is offered, but the button stays in the page, hidden: a dialog opened before stands, and
- * gives the focus back to that same button. The end of the instance closes the dialog for good, and with it the button that
- * would get the focus back, so `onDialogLost` is told. A dialog also closes when the browser leads to another tab, over
- * which it would else stand.
+ * Offers the cancellation of an instance until it is known to be over, also while nothing can be read of it (`null`): an
+ * instance whose history is damaged or given up is the one somebody wants to end, and the server needs none of it. What was
+ * read may be older than the end, which the answer then tells. It is one button through all readings, so a dialog opened
+ * before gives the focus back to it. The end of the instance closes the dialog for good, and with it the button that would
+ * get the focus back, so `onDialogLost` is told. A dialog also closes when the browser leads to another tab, over which it
+ * would else stand.
  */
-export function CancelInstance({ cancellation, current, isActive, onDialogLost }: Readonly<{
+export function CancelInstance({ cancellation, current, isActive, onDialogLost, released }: Readonly<{
   cancellation: InstanceCancellation;
   current: PublicCommittedExecution | null;
   isActive: boolean;
   onDialogLost: () => void;
+  released: boolean;
 }>) {
   const [asked, setAsked] = useState(false);
   const { busy, notice } = cancellation;
-  const over = (current !== null && !isCancellable(current)) || notice?.end === "known";
+  const over = isKnownOver(current, notice, released);
   const isDialogLost = over && asked;
   useEffect(() => {
     if (!isDialogLost) return;
@@ -310,9 +315,7 @@ export function CancelInstance({ cancellation, current, isActive, onDialogLost }
   if (over) return null;
   return (
     <>
-      <span hidden={current === null}>
-        <Button isDisabled={busy || notice?.resubmit === true} variant={ButtonVariant.Danger} onPress={() => { setAsked(true); }}>Cancel Process</Button>
-      </span>
+      <Button isDisabled={busy || notice?.resubmit === true} variant={ButtonVariant.Danger} onPress={() => { setAsked(true); }}>Cancel Process</Button>
       <CancelProcessDialog
         isOpen={asked}
         onCancel={() => { setAsked(false); }}
@@ -323,6 +326,16 @@ export function CancelInstance({ cancellation, current, isActive, onDialogLost }
       />
     </>
   );
+}
+
+/** Stands beside a failed reading, unless the end is known or an open cancellation already says that it is not. */
+export function UnknownStateNote({ cancellation: { notice }, current, released }: Readonly<{
+  cancellation: InstanceCancellation;
+  current: PublicCommittedExecution | null;
+  released: boolean;
+}>) {
+  if (current !== null || notice?.end === "open" || isKnownOver(current, notice, released)) return null;
+  return <p className={styles.status}>Whether this instance still runs is not known here. You can cancel it all the same: if it is over already, nothing changes and you are told so.</p>;
 }
 
 /**
