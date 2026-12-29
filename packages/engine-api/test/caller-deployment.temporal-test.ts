@@ -81,7 +81,7 @@ test("a caller deployed from its own file runs the newest version of the process
   assert.deepEqual(await start(), started);
   const waits = async () => (await host.processes.hostView(workflowId)).view!.openWaits;
   const [own] = await waits();
-  const command = { kind: "command", commandId: "complete", occurrence: own!.id, action: { kind: "completeUserTask", values: [] } };
+  const command = { kind: "command", commandId: "complete", occurrence: { ...own!.id }, action: { kind: "completeUserTask", values: [] } };
   assert.equal((await host.processes.command(workflowId, command, "complete")).outcome, "committed");
   assert.deepEqual((await waits()).map(({ id, definition }) => [id.elementId, definition]),
     [["T2", { key: "Check", namespace: "urn:test", deployment: 2, version: 2, versionTag: null, tenant: null, sourceSha256 }]]);

@@ -11,6 +11,7 @@ import {
   EnginePopulationResolutionKind, engineProcessLocatorForCanonicalProcess, engineProcessWorkflowId, observeEngineProcessIncidents, publishEngineMessage, registerEngineDeployment,
   startBpmnDefinitionVersion, submitEngineIncidentOperation, type EngineProfile,
 } from "@bpmn-lean/engine-api";
+import type { JsonValue } from "@bpmn-lean/temporal-host/host";
 
 import { carried, version } from "./caller-models.ts";
 import { cibProfile, deployed, standardProfile, testHost, testPopulation, type TestHost } from "./support.ts";
@@ -75,7 +76,7 @@ test("a Message by its name reaches the wait inside a copy, and one to the calle
 test("a Timer inside a copy fires at its date and the caller goes on", async () => {
   const host = await inside(hour);
   const { id } = await wait(host, "Hour");
-  const fired = await host.processes.arrive(workflowId, { kind: "timerFire", commandId: "fire", occurrence: id, logicalTimeMs: 3_601_000 });
+  const fired = await host.processes.arrive(workflowId, { kind: "timerFire", commandId: "fire", occurrence: { ...id }, logicalTimeMs: 3_601_000 });
   assert.equal(fired.outcome, "committed", JSON.stringify(fired));
   await wait(host, "After");
 });
@@ -83,8 +84,8 @@ test("a Timer inside a copy fires at its date and the caller goes on", async () 
 test("an incident inside a copy names the called process's element, and its retry goes on there", async () => {
   const host = await inside(record);
   const { id } = await wait(host, "Record");
-  const result = async (commandId: string, outcome: object) => {
-    const arrived = await host.processes.arrive(workflowId, { kind: "effectResult", commandId, occurrence: id, outcome } as never);
+  const result = async (commandId: string, outcome: JsonValue) => {
+    const arrived = await host.processes.arrive(workflowId, { kind: "effectResult", commandId, occurrence: { ...id }, outcome });
     assert.equal(arrived.outcome, "committed", JSON.stringify(arrived));
   };
   // CIB's three default retries: the third failed run raises the incident.

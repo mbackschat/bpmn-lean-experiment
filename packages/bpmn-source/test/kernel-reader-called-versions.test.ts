@@ -126,7 +126,7 @@ test("a Call bound by version, tag or deployment is unbound, whatever is registe
 test("the newest process of a key in another namespace is no substitute for an older one in the Call's", async () => {
   const newer = registered(3, await read(definitions(task("Check"), "urn:b"), []), ["Check", 2]);
   const answer = programWithCalled(await read(definitions(calling("Order", "a:Check")), []), { deploymentId: 4, versions: [["Order", 1]] }, [newer]);
-  assert.ok("unbound" in answer);
+  assert.ok("found" in answer);
   assert.deepEqual([answer.unbound, answer.found], [UnboundCause.Namespace, { deploymentId: 3, version: 2 }]);
 });
 
@@ -134,7 +134,7 @@ test("a called process registered under other options is unbound, though its pro
   const order = await read(definitions(calling("Order", "Check")));
   const answer = programWithCalled(order, { deploymentId: 2, versions: [["Order", 1]] },
     [registered(1, await read(definitions(task("Check")), [...cibKey, "CIB-LIM-0022"]), ["Check", 1])]);
-  assert.ok("unbound" in answer);
+  assert.ok("found" in answer);
   assert.deepEqual([answer.unbound, answer.found], [UnboundCause.Options, { deploymentId: 1, version: 1 }]);
 });
 

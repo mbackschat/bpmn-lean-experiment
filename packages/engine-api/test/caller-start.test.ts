@@ -31,7 +31,7 @@ async function waits(host: EngineHost, workflowId: string): Promise<unknown[]> {
 /** Completes the caller's own User Task of the instance under `workflowId`, after which the instance makes its Call. */
 async function complete(host: EngineHost, workflowId: string): Promise<void> {
   const [own] = (await host.processes.hostView(workflowId)).view!.openWaits;
-  const result = await host.processes.command(workflowId, { kind: "command", commandId: "complete", occurrence: own!.id, action: { kind: "completeUserTask", values: [] } });
+  const result = await host.processes.command(workflowId, { kind: "command", commandId: "complete", occurrence: { ...own!.id }, action: { kind: "completeUserTask", values: [] } });
   assert.equal(result.outcome, "committed", JSON.stringify(result));
 }
 
