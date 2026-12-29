@@ -7,6 +7,9 @@ import { CapacityBound, capacityCode } from "@bpmn-lean/temporal-host/host";
 /** No such task is open in the instance, or no longer. */
 export const engineTaskNotOpenCode = "unknown-user-task";
 
+/** A Data Output, or the output data item of a loop's instance, got no value. */
+export const engineEntriesExpectedCode = "output-unavailable";
+
 /** A submitted value lies outside what the engine stores, or all of them together are more than one command carries. */
 export const engineValueTooLargeCodes: readonly string[] = ["value-outside-domain", capacityCode(CapacityBound.Stimulus)];
 

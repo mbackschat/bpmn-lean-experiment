@@ -69,6 +69,7 @@ import {
 } from "./process-publication-gateway.js";
 import { BpmnProcessWorkGateway, type RefusedCompletion } from "./process-work-gateway.js";
 import { BpmnTimerStartGateway } from "./timer-start-gateway.js";
+import { BpmnDefinitionUserTaskGateway, type DefinitionUserTask } from "./user-task-gateway.js";
 
 export const DefinitionCompilationStatus = EngineDefinitionCompilationStatus;
 export const DefinitionStartStatus = EngineDefinitionStartStatus;
@@ -104,6 +105,7 @@ export type DefinitionCompilationResult =
       timerStartSchedule: TimerStartSchedule | null;
       /** In the order of their names; `definition` does not tell them, so Product 2 stores them with the version. */
       resources: readonly DefinitionDecisionFile[];
+      userTasks: readonly DefinitionUserTask[];
     }>
   | Readonly<{
       status: EngineDefinitionCompilationStatus.Rejected;
@@ -399,6 +401,7 @@ export class BpmnEngineGatewayRuntime {
   readonly timerStarts: BpmnTimerStartGateway;
   readonly messageStartHost: BpmnDefinitionMessageStartGateway;
   readonly correlatedMessageHost: BpmnDefinitionCorrelatedMessageGateway;
+  readonly userTasks: BpmnDefinitionUserTaskGateway;
   readonly processWork: BpmnProcessWorkGateway;
   readonly processOperations: BpmnProcessOperationsGateway;
   readonly processExecution: BpmnProcessExecutionPublicationGateway;
@@ -426,6 +429,7 @@ export class BpmnEngineGatewayRuntime {
     this.timerStarts = new BpmnTimerStartGateway(host);
     this.messageStartHost = new BpmnDefinitionMessageStartGateway(context);
     this.correlatedMessageHost = new BpmnDefinitionCorrelatedMessageGateway(context);
+    this.userTasks = new BpmnDefinitionUserTaskGateway(context);
     this.processWork = new BpmnProcessWorkGateway(host, options.reportRefusedCompletion);
     this.processOperations = new BpmnProcessOperationsGateway(host);
     this.processExecution = new BpmnProcessExecutionPublicationGateway(host);
@@ -497,6 +501,7 @@ export {
   type DefinitionScheduleValidationRequest,
   type DefinitionScheduleValidationResult,
 } from "./definition-schedule-gateway.js";
+export { BpmnDefinitionUserTaskGateway, type DefinitionUserTask, type DefinitionUserTasksRequest } from "./user-task-gateway.js";
 export {
   BpmnTimerStartGateway,
   type DefinitionTimer,

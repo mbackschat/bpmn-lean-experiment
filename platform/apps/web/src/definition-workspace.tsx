@@ -345,6 +345,8 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
       return <>Step <code>{element}</code>: the data arrow drawn to <code>{detail}</code> is ignored, by CIB Seven and by this engine: the arrow writes nothing to this data.</>;
     case "platform.formTextLimited":
       return <>Task <code>{element}</code>: its form field <code>{detail}</code> allows more text than the engine stores, which is {engineTextMaximumBytes.toLocaleString("en-US")} plain letters and fewer with letters such as ä or é. The form says while one types how much still fits, and takes no more. For longer texts, spread them over several fields.</>;
+    case "platform.taskWithoutGroup":
+      return <>Task <code>{element}</code>: no group is named for it, so nobody can claim it in Tasks. An instance that reaches it waits there until somebody cancels it or a program completes the task. Name a candidate group and deploy the file again if people are to do it here.</>;
     case "reader.valueListIgnored":
       return <>Task <code>{element}</code>: its decision has a list of allowed values, first at <code>{detail}</code>. The list is not checked, by CIB Seven or by this engine: a value outside it is compared with the rules like any other.</>;
     default:

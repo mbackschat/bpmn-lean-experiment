@@ -209,6 +209,11 @@ test("a form field that allows more text than the engine stores is told with the
   assert.match(html, /<li>Task <code>ReviewException<\/code>: its form field <code>resolutionReason<\/code> allows more text than the engine stores, which is 1,024 plain letters and fewer with letters such as ä or é\. The form says while one types how much still fits, and takes no more\. For longer texts, spread them over several fields\.<\/li>/u);
 });
 
+test("a task without a group is told with what becomes of an instance there and what to do", () => {
+  const html = deployedWorkspace([{ code: "platform.taskWithoutGroup", element: "Review", detail: "candidateGroups" }]);
+  assert.match(html, /<li>Task <code>Review<\/code>: no group is named for it, so nobody can claim it in Tasks\. An instance that reaches it waits there until somebody cancels it or a program completes the task\. Name a candidate group and deploy the file again[^<]*<\/li>/u);
+});
+
 test("an explicit start that was not followed after a loss is told so, and only then", () => {
   const at = "2026-12-29T02:00:00.000Z";
   const timer: PublicTimerStart = {

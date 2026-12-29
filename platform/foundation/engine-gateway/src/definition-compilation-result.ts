@@ -28,6 +28,7 @@ export function platformCompilationResult(result: EngineDefinitionCompilationRes
         startCapabilities: mapped.capabilities,
         timerStartSchedule: timerStartSchedule(result.capabilities),
         resources: result.resources,
+        userTasks: result.userTasks,
       };
     }
     case EngineDefinitionCompilationStatus.Rejected:

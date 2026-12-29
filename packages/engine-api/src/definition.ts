@@ -35,6 +35,7 @@ import {
   type JsonValue,
 } from "./common.js";
 import { engineDefinitionCapabilitiesFromJson, type EngineDefinitionCapabilities } from "./definition-capabilities.js";
+import { definitionUserTasks, type EngineDefinitionUserTask } from "./definition-user-tasks.js";
 import { decisionRefusals, firstPlaces, resourcesRefusal, taskRemedy, type RefusedPlaces } from "./definition-resources.js";
 
 /** `Kernel.Host.Requirements`: what a program needs from its host. */
@@ -81,6 +82,7 @@ export type EngineAcceptedDefinitionCompilation = Readonly<{
   resources: readonly EngineDecisionFile[];
   hostRequirements: EngineHostRequirements;
   capabilities: EngineDefinitionCapabilities;
+  userTasks: readonly EngineDefinitionUserTask[];
   /** Empty when the engine executes everything it accepted. */
   notices: readonly EngineDefinitionNotice[];
 }>;
@@ -270,6 +272,7 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
         .sort((left, right) => ordinal(left.name, right.name)),
       hostRequirements: hostRequirements(decoded),
       capabilities: engineDefinitionCapabilitiesFromJson(capabilitiesJson(definitionCapabilities(decoded))),
+      userTasks: definitionUserTasks(decoded),
       notices,
     },
   };

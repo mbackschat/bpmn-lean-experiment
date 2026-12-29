@@ -44,7 +44,7 @@ export {
 } from "./il/codec/stimulus.js";
 export { hooks } from "./registry.js";
 export { integerBound, publishedNameCharacters } from "./hooks.js";
-export { defaultBounds, type Bounds } from "./il/types/options.js";
+export { defaultBounds, OutputContext, type Bounds } from "./il/types/options.js";
 export { step } from "./step.js";
 export {
   definitionCapabilities, hostRequirements, hostView, nameWithinBound, publishedNames, publishedReferences, recorded, refusesSignalVariables, rootStarts,
@@ -59,7 +59,7 @@ export type {
   Element, Envelope, EventPayload, GatewayKind, Header, Mapping, MultiInstance, Program, ScopeKind, Subscription, Throw,
   Value, Work,
 } from "./il/types.js";
-export { workReader } from "./il/types/work.js";
+export { workReader, workUser } from "./il/types/work.js";
 export { DecisionLogicTag, type Decision, type DecisionResource, type DecisionRule, type DecisionTable } from "./il/types/decision.js";
 export {
   DeliveryTriggerTag, EffectOutcomeTag, FailureCauseTag, FailureTag, HaltTag, HostAnswerTag, HostRequestTag, InputTag, LeaveTag, SignalAddressTag, SignalReach, StartTriggerTag,
