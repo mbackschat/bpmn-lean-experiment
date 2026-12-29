@@ -329,10 +329,13 @@ theorem same_text (text : String) : Alike (.string text) (.string text) :=
   .inr (.inr (.inr ⟨text, rfl, rfl⟩))
 
 theorem order_held : Binds waiting root "order" (.int 7 .unknown) :=
-  ⟨_, waiting_root, _, by simp [rootVariables, Std.ExtTreeMap.getElem?_insert], other_class_accepted .unknown .unknown⟩
+  ⟨_, waiting_root, .int 7 .unknown, by
+    simp only [rootVariables, Std.ExtTreeMap.getElem?_insert, Std.LawfulEqCmp.compare_eq_iff_eq] <;> simp,
+    other_class_accepted .unknown .unknown⟩
 
 theorem step_held : Binds waiting inner "step" (.string "a") :=
-  ⟨_, waiting_inner, _, by simp [innerVariables, Std.ExtTreeMap.getElem?_insert], same_text "a"⟩
+  ⟨_, waiting_inner, .string "a", by
+    simp only [innerVariables, Std.ExtTreeMap.getElem?_insert, Std.LawfulEqCmp.compare_eq_iff_eq] <;> simp, same_text "a"⟩
 
 theorem conjunction_accepts (kind : OpenKind) :
     Accepts waiting (startWait kind) root "p" [orderIs (.int 7 .unknown), stepIs (.string "a"), keyIs "k"] true := by
@@ -368,7 +371,7 @@ theorem outer_local_rejected (kind : OpenKind) : ¬ CriterionHolds waiting (star
   obtain ⟨held, bound, _⟩ := bound
   rcases holds with ⟨_, rfl⟩ | ⟨passive, _⟩
   · obtain rfl := Option.some.inj (waiting_inner.symm.trans found)
-    simp [innerVariables, Std.ExtTreeMap.getElem?_insert] at bound
+    simp [innerVariables] at bound
   · simp [startWait] at passive
 
 theorem one_failing_rejects (kind : OpenKind) :
