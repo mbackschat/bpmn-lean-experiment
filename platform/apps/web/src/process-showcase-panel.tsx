@@ -9,7 +9,7 @@ import type { ProcessShowcaseEntry } from "../../../../model-corpus/rc-showcases
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { findProcessShowcase, processShowcaseCatalog } from "./process-showcase-catalog.ts";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
-import { adviseUnlessRefused, lookBeforeDeployingAgain } from "./submission-refusal.ts";
+import { adviseUnlessRefused, lookBeforeDeployingAgain } from "./definition-submission-advice.ts";
 import styles from "./process-showcase-panel.module.css";
 
 export type ProcessShowcasePanelProps = Readonly<{

@@ -92,6 +92,7 @@ test("refuses Boolean stringification in strict task detail", async () => {
         currentValue: { kind: "string", value: "false" },
         compatibility: "compatible",
       }],
+      valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"],
     },
   });
 
@@ -180,6 +181,7 @@ function structuredDetail(amount: Readonly<{ minimum: number; maximum: number; d
         },
       },
       fields: [{ key: "amount", currentValue: { kind: "integer", value: -3 }, compatibility: "compatible" }],
+      valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"],
     },
   };
 }

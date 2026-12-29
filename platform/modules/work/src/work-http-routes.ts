@@ -1,6 +1,7 @@
 import {
   InvalidAuditCursorError,
   PublicApiErrorCode,
+  LegacyWorkCompletionRequestBodyByteLimit,
   StructuredWorkCompletionRequestBodyByteLimit,
   WorkMutationBodyByteLimit,
   decodePublicTaskDetail,
@@ -43,6 +44,7 @@ import type {
 
 import {
   WorkSnapshotUnavailableError,
+  WorkTaskNeedsNotKnownError,
   WorkTaskNotKnownError,
 } from "./work-service.js";
 import { WorkAuditForbiddenError } from "./work-audit-service.js";
@@ -141,7 +143,7 @@ export class WorkHttpRoutes {
       }
       if (error instanceof WorkSnapshotUnavailableError) {
         if (error.cause !== undefined) this.#report(request, error);
-        return error.ceiling === null ? snapshotUnavailable(error instanceof WorkTaskNotKnownError) : ceilingExceeded(error.ceiling);
+        return error.ceiling === null ? snapshotUnavailable(error) : ceilingExceeded(error.ceiling);
       }
       if (error instanceof WorkAuditForbiddenError) return forbidden();
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
@@ -297,8 +299,8 @@ async function readCompletionJson(request: Request): Promise<WorkCompletionReque
   } catch {
     throw invalidTransport();
   }
-  if (!("schemaVersion" in decoded) && bytes.byteLength > WorkMutationBodyByteLimit) {
-    throw payloadTooLarge(WorkMutationBodyByteLimit);
+  if (!("schemaVersion" in decoded) && bytes.byteLength > LegacyWorkCompletionRequestBodyByteLimit) {
+    throw payloadTooLarge(LegacyWorkCompletionRequestBodyByteLimit);
   }
   return decoded;
 }
@@ -378,7 +380,7 @@ function conflict(): Response {
 }
 
 function formValueIncompatible(): Response {
-  return errorResponse(422, PublicApiErrorCode.FormValueIncompatible, "The current form value is incompatible with its declared type.");
+  return errorResponse(422, PublicApiErrorCode.FormValueIncompatible, "What was submitted does not fit what the task asks for now.");
 }
 
 function formValidationFailed(
@@ -397,8 +399,10 @@ function forbidden(): Response {
   return errorResponse(403, PublicApiErrorCode.Forbidden, "The requested Work audit actor is forbidden.");
 }
 
-function snapshotUnavailable(ofOneTask: boolean): Response {
-  return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, ofOneTask
+function snapshotUnavailable(error: WorkSnapshotUnavailableError): Response {
+  return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, error instanceof WorkTaskNeedsNotKnownError
+    ? "What this task asks for cannot be read at the moment. Open it again in a moment; if that does not help, tell whoever runs the platform."
+    : error instanceof WorkTaskNotKnownError
     ? "Whether this task is still open is not known at the moment. Try again in a moment."
     : "The current Work snapshot is unavailable.");
 }

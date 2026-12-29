@@ -75,6 +75,8 @@ export function WorkInboxPanel({
   const [completionView, setCompletionView] = useState<WorkCompletionView>({
     kind: WorkCompletionViewKind.Idle,
   });
+  // The task that a released submission may still complete, for as long as this page can show it.
+  const [uncertainTaskId, setUncertainTaskId] = useState<string | null>(null);
   const tasks = useQuery({
     queryKey: tasksQueryKey,
     queryFn: () => api.listTasks(),
@@ -123,11 +125,15 @@ export function WorkInboxPanel({
       selected === null ? undefined : queryClient.invalidateQueries({ queryKey: ["work", "task", workTaskRowId(selected)] }),
     ]);
   };
+  const toldRef = useRef(new Set<string>());
   const claim = useMutation({
-    mutationFn: (task: PublicWorkTask) => api.claim(task.task.id, {
-      actionId: createActionId(),
-      expectedGeneration: task.claimGeneration,
-    }),
+    mutationFn: async (task: PublicWorkTask) => {
+      const actionId = createActionId();
+      // A page older than the server's files cannot load this one, which is no reason to keep anybody from the claim.
+      const withoutForm = await import("./work-task-without-form.tsx").catch(() => null);
+      return await (withoutForm?.claimUnlessHopeless(api, task, actionId, toldRef.current) ??
+        api.claim(task.task.id, { actionId, expectedGeneration: task.claimGeneration }));
+    },
     onSuccess: refresh,
   });
   const release = useMutation({
@@ -142,6 +148,7 @@ export function WorkInboxPanel({
     if (resolution.operation === null) navigation?.retainSelection(null);
     setCompletionOperation(resolution.operation);
     setCompletionView(resolution.view);
+    if (resolution.earlierMayComplete === true && selected !== null) setUncertainTaskId(workTaskRowId(selected));
     if (!outdatesTaskDetail(resolution)) return;
     if (selected !== null) outdateTaskDetail(queryClient, selected);
     void refresh();
@@ -256,9 +263,11 @@ export function WorkInboxPanel({
     }
     complete.mutate(operation);
   };
+  const shownTaskId = selected === null ? routeTask : workTaskRowId(selected);
+  const earlierMayComplete = shownTaskId !== undefined && shownTaskId === uncertainTaskId;
   if (routeTask !== undefined && selected === null) {
     return (
-      <WorkTaskPage completionView={completionView} onBack={backToTasks} onRetry={retryCompletion}>
+      <WorkTaskPage completionView={completionView} earlierMayComplete={earlierMayComplete} onBack={backToTasks} onRetry={retryCompletion}>
         <p role="status">{tasks.isPending ? "Loading current tasks…" : "This task is unavailable. Return to tasks to see current claimed work."}</p>
         {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
       </WorkTaskPage>
@@ -266,7 +275,7 @@ export function WorkInboxPanel({
   }
   if (selected !== null) {
     return (
-      <WorkTaskPage completionView={completionView} onBack={backToTasks} onRetry={retryCompletion}>
+      <WorkTaskPage completionView={completionView} earlierMayComplete={earlierMayComplete} onBack={backToTasks} onRetry={retryCompletion}>
         {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
         {reading.isPending ? <p role="status">Loading task detail…</p> : null}
         {detailMismatch ? <p role="status">This task detail is unavailable because its published identity changed.</p> : null}
@@ -303,7 +312,7 @@ export function WorkInboxPanel({
       <div className={styles.heading}>
         <div>
           <h2 id="human-work-heading" ref={collectionHeadingRef} tabIndex={-1}>Tasks</h2>
-          <p>Claim a task, then choose Edit task to open its form. Nothing is submitted until you complete the form.</p>
+          <p>Claim a task, then choose Edit task to open it. Nothing is submitted until you complete the task.</p>
         </div>
         <Button onPress={() => { void tasks.refetch(); }} isPending={tasks.isFetching}>
           Refresh

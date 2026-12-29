@@ -20,7 +20,7 @@ import {
 import { MessageStartPublicationApiClient } from "./message-start-publication-api.ts";
 import { ProcessShowcasePanel } from "./process-showcase-panel.tsx";
 import { LatestRequest } from "./latest-request.ts";
-import { adviseUnlessRefused, lookBeforeDeployingAgain } from "./submission-refusal.ts";
+import { adviseUnlessRefused, lookBeforeDeployingAgain } from "./definition-submission-advice.ts";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import styles from "./definition-workspace.module.css";
 

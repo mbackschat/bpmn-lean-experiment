@@ -336,19 +336,32 @@ test("a retained submitting action reconciles through the same host command", as
   }
 });
 
-test("incompatible form and mismatched retained content never call the engine", async () => {
-  const harness = await createHarness({
-    detailVariables: [{ name: "approved", value: { kind: "string", value: "false" } }],
-  });
+test("a stored value that the generated field cannot show is kept, removed or replaced, and one it can show is only replaced", async () => {
+  const request = (value: unknown) => ({ ...completionRequest(), submittedValues: [{ key: "approved", value }] }) as ReturnType<typeof completionRequest>;
+  for (const value of [{ kind: "kept" }, { kind: "null" }, { kind: "boolean", value: true }]) {
+    const harness = await createHarness({ detailVariables: [{ name: "approved", value: { kind: "string", value: "false" } }] });
+    try {
+      await claim(harness);
+      const before = harness.audit.length;
+      assert.deepEqual(await harness.service.completeTask("other", request({ kind: "string", value: "yes" })), { kind: "formValueIncompatible" });
+      assert.deepEqual([harness.completionCalls, harness.audit.length], [0, before]);
+      const first = await harness.service.completeTask("complete-1", request(value));
+      assert.ok(first.kind === "result" && first.result.state === "committed", JSON.stringify(first));
+      const binding = (await harness.repository.getCompletionAction("complete-1"))?.binding;
+      assert.deepEqual(binding !== undefined && "submittedField" in binding && binding.submittedField, { key: "approved", declaredType: "boolean", value });
+      assert.deepEqual(await harness.service.completeTask("complete-1", request(value)), first);
+      assert.deepEqual(await harness.service.completeTask("complete-1", request({ kind: "boolean", value: false })), { kind: "conflict" });
+      assert.equal(harness.completionCalls, 1);
+    } finally {
+      await harness.close();
+    }
+  }
+  const harness = await createHarness();
   try {
     await claim(harness);
-    const before = harness.audit.length;
-    assert.deepEqual(
-      await harness.service.completeTask("complete-1", completionRequest()),
-      { kind: "formValueIncompatible" },
-    );
-    assert.equal(harness.completionCalls, 0);
-    assert.equal(harness.audit.length, before);
+    for (const kind of ["kept", "null"]) {
+      assert.deepEqual(await harness.service.completeTask("complete-1", request({ kind })), { kind: "formValueIncompatible" });
+    }
   } finally {
     await harness.close();
   }

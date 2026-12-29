@@ -59,6 +59,7 @@ export type {
   DefinitionCorrelatedMessagePublishResult,
   DefinitionCorrelatedMessageServiceDependencies,
 } from "./definition-correlated-message-contracts.js";
+export { DefinitionUserTaskService } from "./definition-user-task-service.js";
 export {
   DefinitionCorrelatedMessageService,
 } from "./definition-correlated-message-service.js";

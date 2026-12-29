@@ -253,6 +253,7 @@ if (baseUrl === undefined) {
         diagnostics: [],
         notices: [],
         timerStartSchedule: null,
+        userTasks: [],
         resources: [],
         definition: { processId: sourceId, semanticProfile, sourceOverlay: null },
         startCapabilities: { messageStarts: [], timerStarts: [] },

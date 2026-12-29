@@ -290,6 +290,7 @@ function taskDetail(
           ? "incompatible"
           : "compatible",
       }],
+      valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"],
     },
   };
 }

@@ -10,12 +10,15 @@ const taskReasons: Readonly<Record<UnsupportedTaskReason, string>> = {
   [UnsupportedTaskReason.CandidateUsers]: "It names candidate users",
   [UnsupportedTaskReason.FormFieldKey]: "The name of its form field is not supported",
   [UnsupportedTaskReason.FormFieldType]: "The type of its form field is not supported",
-  [UnsupportedTaskReason.FormKey]: "It uses a form key",
+  [UnsupportedTaskReason.FormKey]: "It uses a form key, so its form and the entries it needs belong to another application",
   [UnsupportedTaskReason.FormWithoutGroup]: "It has a form but no candidate group",
   [UnsupportedTaskReason.GroupName]: "The name of its candidate group is not supported",
   [UnsupportedTaskReason.SeveralFormFields]: "Its form has several fields",
   [UnsupportedTaskReason.SeveralGroups]: "It has several candidate groups",
 };
+
+/** Whoever reads the list may operate instances, since nobody else is told these tasks. */
+const taskRemedy = "Nobody can claim or complete them here. A program that knows the task can complete it, or you can cancel its Process instance under Operations, Process instances. For the instances to come, tell whoever maintains the process model what stands under Reason.";
 
 const incidentReasons: Readonly<Record<UnsupportedIncidentReason, string>> = {
   [UnsupportedIncidentReason.CalledProcess]: "It is in a called Process",
@@ -26,20 +29,21 @@ const incidentReasons: Readonly<Record<UnsupportedIncidentReason, string>> = {
 };
 
 export function UnsupportedTasks({ entries }: Readonly<{ entries: readonly PublicUnsupportedTask[] }>) {
-  return <UnsupportedEntries entries={entries} reasons={taskReasons} heading="Open tasks that cannot be shown here" />;
+  return <UnsupportedEntries entries={entries} reasons={taskReasons} heading="Open tasks that cannot be shown here" remedy={taskRemedy} />;
 }
 
 export function UnsupportedIncidents({ entries }: Readonly<{ entries: readonly PublicUnsupportedIncident[] }>) {
-  return <UnsupportedEntries entries={entries} reasons={incidentReasons} heading="Open incidents that cannot be shown here" />;
+  return <UnsupportedEntries entries={entries} reasons={incidentReasons} heading="Open incidents that cannot be shown here" remedy="This application cannot act on them." />;
 }
 
 type Row<Reason extends string> = Readonly<{ id: string; notice: PublicUnsupportedEntry<Reason> }>;
 
 /** Two equal notices are two open entries of one step, so a row is named by its place. */
-function UnsupportedEntries<Reason extends string>({ entries, reasons, heading }: Readonly<{
+function UnsupportedEntries<Reason extends string>({ entries, reasons, heading, remedy }: Readonly<{
   entries: readonly PublicUnsupportedEntry<Reason>[];
   reasons: Readonly<Record<Reason, string>>;
   heading: string;
+  remedy: string;
 }>) {
   const columns: readonly DataTableColumn<Row<Reason>>[] = [{
     id: "processId", header: "Process ID", responsiveLabel: "Process ID",
@@ -62,7 +66,7 @@ function UnsupportedEntries<Reason extends string>({ entries, reasons, heading }
   return (
     <section className={styles.notices} aria-label={heading}>
       <h3>{heading}</h3>
-      <p>They are open in the engine and wait there. This application cannot act on them.</p>
+      <p>They are open in the engine and wait there. {remedy}</p>
       <DataTable
         aria-label={heading}
         columns={columns}

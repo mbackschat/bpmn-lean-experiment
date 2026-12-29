@@ -6,6 +6,7 @@ import { mapDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { platformIdentity, platformSource } from "./gateway-context.js";
 import type { DefinitionCompilationResult, DefinitionDiagnostic } from "./index.js";
 import { timerStartSchedule } from "./timer-start-gateway.js";
+import { definitionUserTask } from "./user-task-gateway.js";
 
 /**
  * An accepted answer keeps the engine's notices unchanged; one whose start capabilities Product 2 cannot publish
@@ -28,6 +29,7 @@ export function platformCompilationResult(result: EngineDefinitionCompilationRes
         startCapabilities: mapped.capabilities,
         timerStartSchedule: timerStartSchedule(result.capabilities),
         resources: result.resources,
+        userTasks: result.userTasks.map(definitionUserTask),
       };
     }
     case EngineDefinitionCompilationStatus.Rejected:

@@ -186,7 +186,10 @@ test("runs the complete durable Human Work slice", async () => {
     ]);
     const task = requireMetadataTask(initialTasks.value.tasks[0], direct);
     const detail = capture(publicCaptures, await readTaskDetail(origin, task.task.id));
+    const valueVersions = detail.value.form?.valueVersions;
+    assert.equal(valueVersions?.length, 1);
     assert.deepEqual(detail.value.form, {
+      valueVersions,
       fields: [{
         key: "approved",
         type: "boolean",

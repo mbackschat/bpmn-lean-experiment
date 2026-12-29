@@ -544,6 +544,7 @@ function createFixture(
         diagnostics: [],
         notices: [ignoredArrow],
         timerStartSchedule: null,
+        userTasks: [],
         resources: [],
         definition: { sourceOverlay: null, processId, semanticProfile: request.semanticProfile },
         startCapabilities: { messageStarts: [], timerStarts: [] },

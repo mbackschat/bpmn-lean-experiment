@@ -100,6 +100,82 @@ test("Work draft survives primary navigation away and back @responsive", async (
   await expect(page.getByRole("textbox", { name: "Reason", exact: true })).toHaveValue("Keep the selected action");
 });
 
+test("half a date is refused at its field and never sent as a blank one @responsive", async ({ page }) => {
+  const detail = structuredDetail(1);
+  const form = detail.form as PublicStructuredTaskFormV1;
+  const { form: definition } = form.taskDefinition;
+  const fields = definition.fields.map((field) => field.key === "attachments"
+    ? { key: "due", label: "Due", kind: "date" as const, defaultValue: null, helpText: null, visibleForActions: "all" as const, requiredForActions: [] } : field);
+  const requests = await installWorkFixtures(page, [{ ...detail, form: {
+    ...form, taskDefinition: { ...form.taskDefinition, form: { ...definition, fields } },
+    fields: form.fields.map((field) => field.key === "attachments" ? { ...field, key: "due" } : field),
+  } }]);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit task: Review 1", exact: true }).click();
+  await page.getByRole("textbox", { name: "Reference", exact: true }).fill("Draft-4711");
+  await page.locator('input[name="due"]').pressSequentially("12");
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Enter a valid calendar date.");
+  expect(requests).toHaveLength(0);
+  await page.locator('input[name="due"]').fill("2026-12-30");
+  await page.locator('input[name="due"]').fill("");
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]!.body).toMatchObject({ fields: { due: null } });
+});
+
+test("a value that changes under an open form is shown before anything is submitted, also when the first submission was lost @responsive", async ({ page }) => {
+  const shown = structuredDetail(1);
+  const holding = (reference: string, version: string): PublicTaskDetail => {
+    const form = shown.form as PublicStructuredTaskFormV1;
+    return { ...shown, form: { ...form,
+      fields: form.fields.map((field) => field.key === "reference" ? { ...field, currentValue: { kind: "string", value: reference } } : field),
+      valueVersions: [version, ...form.valueVersions.slice(1)],
+    } } as PublicTaskDetail;
+  };
+  let detail = holding("Offer 500", "A".repeat(22));
+  const requests: { path: string; body: Readonly<{ taskId: unknown; shownVersions: readonly string[]; fields: unknown }> }[] = [];
+  await page.route("**/api/v1/**", (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (request.method() === "GET" && path === "/api/v1/work-tasks") return json({ tasks: [detail.workTask] });
+    if (request.method() === "GET" && path.startsWith("/api/v1/work-tasks/")) return json(detail);
+    if (request.method() !== "PUT") return json({ error: { code: "notFound", message: "Not in this fixture." } }, 404);
+    const body = request.postDataJSON() as typeof requests[number]["body"];
+    requests.push({ path, body });
+    if (requests.length === 1) return route.abort("connectionfailed");
+    return body.shownVersions[0] === detail.form?.valueVersions[0]
+      ? json({ state: "committed", actionId: decodeURIComponent(path.split("/").at(-1)!), taskId: body.taskId })
+      : json({ error: { code: "formValidationFailed", message: "The form was not accepted.", issues: [{ code: "currentValueChanged", target: { kind: "field", key: "reference" } }] } }, 422);
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Edit task: Review 1", exact: true }).click();
+  const reference = page.getByRole("textbox", { name: "Reference", exact: true });
+  await expect(reference).toHaveValue("Offer 500");
+  await page.getByRole("radio", { name: "False", exact: true }).press("Space");
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Retry completion" })).toBeVisible();
+
+  detail = holding("Offer 5000", "B".repeat(22));
+  await page.getByRole("button", { name: "Retry completion" }).click();
+  await expect(page.getByRole("alert")).toContainText("Reference was changed while you had this form open. Compare the values, then submit again.");
+  await expect(page.getByText("When you opened it: “Offer 500”. Stored now: “Offer 5000”.")).toBeVisible();
+  await expect(page.getByText("Your first submission got no answer.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Back to tasks" })).toBeEnabled();
+  await expect(reference).toHaveValue("Offer 5000");
+  await expect(page.getByRole("radio", { name: "False", exact: true })).toBeChecked();
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toEqual(requests[0]);
+
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByRole("table", { name: "Current tasks" })).toBeVisible();
+  expect(requests).toHaveLength(3);
+  expect(requests[2]!.path).not.toBe(requests[0]!.path);
+  expect(requests[2]!.body).toMatchObject({ fields: { reference: "Offer 5000", notify: false } });
+  expect(requests[2]!.body.shownVersions[0]).toBe("B".repeat(22));
+});
+
 test("retained completion makes radio and checkbox choices visibly unavailable @responsive", async ({ page }) => {
   await installWorkFixtures(page, [structuredDetail(1)]);
   await page.goto("/");
@@ -152,18 +228,22 @@ test("structured input and selected resolution survive tabs, including exact com
   await expect(page.getByRole("textbox", { name: "Reason", exact: true })).toHaveCount(0);
 });
 
-test("an incompatible structured Boolean is unavailable, never an empty editable choice @responsive", async ({ page }) => {
+test("a stored value that does not fit a structured Boolean is told beside the empty choice, which its actions require @responsive", async ({ page }) => {
   const requests = await installWorkFixtures(page, [structuredDetail(1, true)]);
   await page.goto("/");
   await page.getByRole("button", { name: "Edit task: Review 1", exact: true }).click();
   const panel = page.getByRole("tabpanel", { name: "Form", exact: true });
-  await expect(panel.getByRole("alert")).toContainText(/unavailable/i);
-  await expect(panel.getByRole("alert")).toContainText("Notify submitter");
-  await expect(panel.getByRole("alert")).toContainText(/incompatible/i);
-  await expect(panel.locator("input, textarea, select, button")).toHaveCount(0);
-  await visitDiagramAndReturn(page);
-  await expect(panel.locator("input, textarea, select, button")).toHaveCount(0);
+  await expect(panel.getByRole("note")).toContainText("Stored here: “false”, which is neither true nor false. Enter a value.");
+  await expect(panel.getByRole("radio", { name: "False", exact: true })).not.toBeChecked();
+  await expect(panel.getByRole("radio", { name: "True", exact: true })).not.toBeChecked();
+  await panel.getByRole("textbox", { name: "Reference", exact: true }).fill("Draft-4711");
+  await panel.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(panel.getByRole("alert")).toContainText("Enter a value for this required field.");
   expect(requests).toHaveLength(0);
+  await panel.getByRole("radio", { name: "False", exact: true }).press("Space");
+  await panel.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Retry completion" })).toBeVisible();
+  expect(requests[0]!.body).toMatchObject({ resolutionActionId: "approve", fields: { reference: "Draft-4711", notify: false } });
 });
 
 async function visitDiagramAndReturn(page: Page): Promise<void> {
@@ -202,7 +282,7 @@ function legacyDetail(type: "boolean" | "string", activation: number): PublicTas
       assignment: { candidates: [{ kind: "group", id: "reviewers" }] },
       form: { fields: [{ key: "decision", type }] },
     } } },
-    form: { fields: [{ key: "decision", type, currentValue: { kind: "absent" }, compatibility: "compatible" }] },
+    form: { fields: [{ key: "decision", type, currentValue: { kind: "absent" }, compatibility: "compatible" }], valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"] },
   };
 }
 
@@ -236,6 +316,7 @@ function structuredDetail(activation: number, incompatible = false): PublicTaskD
       { key: "attachments", currentValue: { kind: "absent" }, compatibility: "compatible" },
       { key: "reason", currentValue: { kind: "absent" }, compatibility: "compatible" },
     ],
+    valueVersions: Array<string>(4).fill("RBNvo1WzZ4oRRq0W9-hkng"),
   };
   return { workTask: { ...workTask, catalogPresentation: { worklistPriority: 50 } }, form };
 }

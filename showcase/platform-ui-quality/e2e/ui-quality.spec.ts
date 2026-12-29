@@ -353,14 +353,17 @@ test("a task list above its ceiling says which limit it met", async ({ page }) =
   await expect(page.getByRole("alert")).toHaveText(workCeilingMessage);
 });
 
-test("incompatible form data remains non-editable", async ({ page }) => {
+test("a stored value that the generated form cannot show is told beside an empty choice and can be left", async ({ page }) => {
   await openFixture(page, { taskDetail: FixtureTaskDetailState.Incompatible });
   await page.getByRole("button", { name: `Edit task: ${fixtureLabels.task}` }).click();
-  await expect(page.getByRole("alert")).toHaveText(
-    "The current value does not match the declared field type.",
-  );
-  await expect(page.getByRole("button", { name: "Complete task" })).toHaveCount(0);
-  await expect(page.getByRole("radio")).toHaveCount(0);
+  await expect(page.getByRole("note")).toContainText("Stored here: “false”, which is neither true nor false. If you enter nothing, it stays.");
+  await expect(page.getByRole("radio", { name: "True", exact: true })).not.toBeChecked();
+  await expect(page.getByRole("radio", { name: "False", exact: true })).not.toBeChecked();
+  await page.getByRole("button", { name: "Remove the stored value" }).click();
+  await expect(page.getByRole("note")).toContainText("It is removed if you submit.");
+  await page.getByRole("button", { name: "Keep the stored value" }).click();
+  await expect(page.getByRole("note")).toContainText("it stays.");
+  await expect(page.getByRole("button", { name: "Complete task" })).toBeEnabled();
 });
 
 test("source diagram provenance remains truthful", async ({ page }) => {
