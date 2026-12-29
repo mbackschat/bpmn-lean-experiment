@@ -45,6 +45,7 @@ test("recovery stamps exactly a whole execution", async () => {
     registration_identity_json: JSON.stringify(instance), registration_locator: Buffer.from(registration.locator), registration_observation: "active", registration_unknown_since: null,
     identity_json: null, status: null, head_revision: null, producer_head_revision: null, current_json: null, from_revision: null,
     through_revision: null, command_id: null, batch_json: null, revision: null, batch_from_revision: null, record_json: null,
+    last_batch_revision: null, last_gap_revision: null,
   };
   const stamped = async (page: ReturnType<typeof firstPage>) =>
     (await headerOf("operate_execution_publications", registered, async (runtime) => {
@@ -69,10 +70,10 @@ test("recovery marks, once, that an instance was ended outside and can be read n
   const rows = (status: string, state: object = current!) => batch!.transitions.map((record) => ({
     ...registered, identity_json: canonical(identity), status, head_revision: 2, producer_head_revision: 2, current_json: canonical(state),
     from_revision: 0, through_revision: 2, command_id: Buffer.from(batch!.commandId), batch_json: canonical(batch),
-    revision: record.revision, batch_from_revision: 0, record_json: canonical(record),
+    revision: record.revision, batch_from_revision: 0, record_json: canonical(record), last_batch_revision: "2", last_gap_revision: null,
   }));
   const nothing = [{ ...registered, identity_json: null, status: null, head_revision: null, producer_head_revision: null, current_json: null, from_revision: null,
-    through_revision: null, command_id: null, batch_json: null, revision: null, batch_from_revision: null, record_json: null }];
+    through_revision: null, command_id: null, batch_json: null, revision: null, batch_from_revision: null, record_json: null, last_batch_revision: null, last_gap_revision: null }];
   const attempt = async (stored: readonly Row[], answer: object) => {
     const step = await new PostgresqlExecutionRecoveryStep({
       runtime: { query: async () => ({ rows: stored }) } as never, gateway: { observe: async () => answer },

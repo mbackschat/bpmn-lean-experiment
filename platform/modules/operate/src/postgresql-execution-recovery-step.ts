@@ -14,23 +14,23 @@ import type {
 
 import type {
   ExecutionPublicationGateway,
-  ExecutionPublicationProjectionImage,
+  ExecutionPublicationHead,
 } from "./execution-publication-contracts.js";
 import {
   ExecutionPublicationProjectionStatus,
   ExecutionPublicationStoredValueError,
 } from "./execution-publication-contracts.js";
 import {
-  applyExecutionPublicationPage,
+  continueExecutionPublication,
   createEmptyExecutionPublicationProjection,
   isFinal,
   markedExecutionPublication,
   projectionIdentityFromRegistration,
 } from "./execution-publication-projection.js";
 import {
-  readStoredExecutionPublication,
+  readStoredExecutionEnd,
 } from "./execution-publication-storage.js";
-import type { StoredExecutionPublication } from "./execution-publication-storage.js";
+import type { StoredExecutionHead } from "./execution-publication-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { decodeOperateRecoveryCandidateKey } from "./postgresql-operate-recovery-candidates.js";
 import {
@@ -39,7 +39,7 @@ import {
   applyPreparedExecutionPublicationPage,
   applyPreparedKnownToEngine,
   applyPreparedUnknownToEngine,
-  pastPreparedGap,
+  gapAfterHead,
 } from "./postgresql-execution-recovery-storage.js";
 import type { PreparedExecutionGap } from "./postgresql-execution-recovery-storage.js";
 import { prepareSteps } from "./postgresql-step-statistics.js";
@@ -66,10 +66,11 @@ export type PostgresqlExecutionRecoveryStepOptions = Readonly<{
 /**
  * Prepares at most one committed-execution page without changing durable state.
  *
- * Preparation reads the exact retained image, observes Product 1 outside any database transaction,
+ * Preparation reads the stored head and not the history behind it, so that a step costs the same however long the instance
+ * runs, observes Product 1 outside any database transaction,
  * and returns a closed Complete, Retry, or Fail result. A Complete result carries the only mutation;
  * the recovery loop must invoke that callback inside its current-token lease fence. The callback
- * revalidates the prepared image before applying the suffix, so a stale lease or competing writer
+ * revalidates the prepared head before applying the suffix, so a stale lease or competing writer
  * cannot commit an obsolete page. Where the engine can no longer reach what follows the retained head, the gap is stored with
  * the first page after it, or not at all. Changed overlap and an engine integrity failure are permanent failures, while
  * gateway availability and a head page whose committed state the engine could not read at a moving head are retryable.
@@ -91,7 +92,7 @@ export class PostgresqlExecutionRecoveryStep {
     const processInstanceId = decodeOperateRecoveryCandidateKey(candidateKey);
     let stored;
     try {
-      stored = await readStoredExecutionPublication(
+      stored = await readStoredExecutionEnd(
         this.#options.runtime,
         processInstanceId,
       );
@@ -105,10 +106,10 @@ export class PostgresqlExecutionRecoveryStep {
       }
       throw error;
     }
-    if (stored === null || stored.image?.status === ExecutionPublicationProjectionStatus.Released) {
+    if (stored === null || stored.head?.status === ExecutionPublicationProjectionStatus.Released) {
       return completeWithoutDatabaseChange();
     }
-    if (stored.image?.status === ExecutionPublicationProjectionStatus.Gap) {
+    if (stored.head?.status === ExecutionPublicationProjectionStatus.Gap) {
       return fail(
         PostgresqlOperateRecoveryFailureCode.ProducerGap,
         PostgresqlOperateRecoveryFailureEvidence.RegistrationAndProjection,
@@ -118,28 +119,28 @@ export class PostgresqlExecutionRecoveryStep {
     return await this.#preparePage(stored);
   }
 
-  async #preparePage(stored: StoredExecutionPublication): Promise<PostgresqlOperateRecoveryStepResult> {
-    const { registration, image, unknownToEngine } = structuredClone(stored);
-    const first = await this.#observe(registration, image?.headRevision ?? 0);
+  async #preparePage(stored: StoredExecutionHead): Promise<PostgresqlOperateRecoveryStepResult> {
+    const { registration, head, unknownToEngine } = structuredClone(stored);
+    const first = await this.#observe(registration, head?.headRevision ?? 0);
     if ("step" in first) return first.step;
     const { result } = first;
     switch (result.kind) {
       case ExecutionPublicationResultKind.Available:
-        return await prepareAvailable(this.#options.runtime, registration, image, structuredClone(result.page), null);
+        return await prepareAvailable(this.#options.runtime, registration, head, structuredClone(result.page), null);
       case ExecutionPublicationResultKind.Unavailable:
-        if (result.stopped !== undefined) return await prepareEndedOutside(this.#options.runtime, registration, image);
+        if (result.stopped !== undefined) return await prepareEndedOutside(this.#options.runtime, registration, head);
         if (result.paused === undefined) return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, null);
         // The engine answers so of an instance it knows alone.
-        return undecided(null, unknownToEngine ? async (session) => { await applyPreparedKnownToEngine(session, registration, image); } : undefined);
+        return undecided(null, unknownToEngine ? async (session) => { await applyPreparedKnownToEngine(session, registration, head); } : undefined);
       case ExecutionPublicationResultKind.Gap:
-        return await this.#prepareGap(registration, image, { throughRevision: result.retainedAfterRevision, early: result.early });
+        return await this.#prepareGap(registration, head, { throughRevision: result.retainedAfterRevision, early: result.early });
       case ExecutionPublicationResultKind.NotFound:
         // Temporal deletes an instance some time after its end, which is known of an ended one and of one retained to its end.
-        if (image !== null && isFinal(image)) return finished(registration, image);
-        if (unknownToEngine || image?.status === ExecutionPublicationProjectionStatus.EndedOutside) return undecided(null);
+        if (head !== null && isFinal(head)) return finished(registration, head);
+        if (unknownToEngine || head?.status === ExecutionPublicationProjectionStatus.EndedOutside) return undecided(null);
         return undecided(
           { error: new DiagnosedFailure(FailureDiagnosis.ExecutionHistoryUnknown, { processInstanceId: registration.instance.processInstanceId }) },
-          async (session) => { await applyPreparedUnknownToEngine(session, registration, image); },
+          async (session) => { await applyPreparedUnknownToEngine(session, registration, head); },
         );
       case ExecutionPublicationResultKind.IntegrityFailure:
         return fail(
@@ -156,13 +157,13 @@ export class PostgresqlExecutionRecoveryStep {
    */
   async #prepareGap(
     registration: OperateProcessRegistration,
-    image: ExecutionPublicationProjectionImage | null,
+    head: ExecutionPublicationHead | null,
     gap: PreparedExecutionGap,
   ): Promise<PostgresqlOperateRecoveryStepResult> {
     const after = await this.#observe(registration, gap.throughRevision);
     if ("step" in after) return after.step;
     const { result } = after;
-    if (result.kind === ExecutionPublicationResultKind.Available) return await prepareAvailable(this.#options.runtime, registration, image, structuredClone(result.page), gap);
+    if (result.kind === ExecutionPublicationResultKind.Available) return await prepareAvailable(this.#options.runtime, registration, head, structuredClone(result.page), gap);
     return result.kind === ExecutionPublicationResultKind.Unavailable && result.stopped === undefined && result.paused === undefined
       ? retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, null) : undecided(null);
   }
@@ -202,11 +203,11 @@ export class PostgresqlExecutionRecoveryStep {
  * The engine can tell no more of an instance retained to its end. Its registration may be open still, because the engine
  * tells of an end only while it knows the instance, so the retained end closes it and with that ends the asking.
  */
-function finished(registration: OperateProcessRegistration, image: ExecutionPublicationProjectionImage): PostgresqlOperateRecoveryStepResult {
+function finished(registration: OperateProcessRegistration, head: ExecutionPublicationHead): PostgresqlOperateRecoveryStepResult {
   return {
     kind: PostgresqlOperateRecoveryStepKind.Complete,
     cause: null,
-    apply: async (session) => { await applyPreparedExecutionPublicationEnd(session, registration, image); },
+    apply: async (session) => { await applyPreparedExecutionPublicationEnd(session, registration, head); },
   };
 }
 
@@ -214,37 +215,37 @@ function finished(registration: OperateProcessRegistration, image: ExecutionPubl
 async function prepareEndedOutside(
   runtime: PostgresqlRuntime,
   registration: OperateProcessRegistration,
-  image: ExecutionPublicationProjectionImage | null,
+  head: ExecutionPublicationHead | null,
 ): Promise<PostgresqlOperateRecoveryStepResult> {
-  if (image !== null && isFinal(image)) return finished(registration, image);
-  const prior = image ?? createEmptyExecutionPublicationProjection(projectionIdentityFromRegistration(registration));
+  if (head !== null && isFinal(head)) return finished(registration, head);
+  const prior = head ?? createEmptyExecutionPublicationProjection(projectionIdentityFromRegistration(registration));
   const marked = markedExecutionPublication(prior, ExecutionPublicationProjectionStatus.EndedOutside);
   if (marked.status === prior.status) return undecided(null);
-  const steps = await prepareSteps(runtime, registration, image, marked);
-  return undecided(null, async (session) => { await applyPreparedExecutionPublicationMark(session, registration, image, marked, steps); });
+  const steps = await prepareSteps(runtime, registration, head, marked);
+  return undecided(null, async (session) => { await applyPreparedExecutionPublicationMark(session, registration, head, marked, steps); });
 }
 
 async function prepareAvailable(
   runtime: PostgresqlRuntime,
   registration: OperateProcessRegistration,
-  image: ExecutionPublicationProjectionImage | null,
+  head: ExecutionPublicationHead | null,
   page: ExecutionPublicationPage,
   gap: PreparedExecutionGap | null,
 ): Promise<PostgresqlOperateRecoveryStepResult> {
   if (
     page.batches.length === 0 &&
     page.current === null &&
-    (gap !== null || (image?.current ?? null) === null)
+    (gap !== null || (head?.current ?? null) === null)
   ) {
     // The head moved while the engine read its state and this page adds nothing to apply.
     return retry(PostgresqlOperateRecoveryRetryReason.ProducerNotReady, null);
   }
-  const prior = image ?? createEmptyExecutionPublicationProjection(
+  const prior = head ?? createEmptyExecutionPublicationProjection(
     projectionIdentityFromRegistration(registration),
   );
-  let next: ExecutionPublicationProjectionImage;
+  let next: ExecutionPublicationHead;
   try {
-    next = applyExecutionPublicationPage(pastPreparedGap(prior, gap, 0), page);
+    next = continueExecutionPublication(prior, gap === null ? null : gapAfterHead(prior, gap, 0), page).head;
   } catch (error: unknown) {
     return fail(
       PostgresqlOperateRecoveryFailureCode.ChangedOverlap,
@@ -253,7 +254,7 @@ async function prepareAvailable(
     );
   }
   // The steps of an instance with a gap are given up, so that none has to be read.
-  const steps = gap === null ? await prepareSteps(runtime, registration, image, next) : null;
+  const steps = gap === null ? await prepareSteps(runtime, registration, head, next) : null;
   return {
     kind: PostgresqlOperateRecoveryStepKind.Complete,
     cause: null,
@@ -261,7 +262,7 @@ async function prepareAvailable(
       await applyPreparedExecutionPublicationPage(
         session,
         registration,
-        image,
+        head,
         page,
         gap,
         steps,

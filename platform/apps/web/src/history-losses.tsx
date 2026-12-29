@@ -57,11 +57,11 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
       {givenUp.count === 0 ? null : (
         <>
           <p>
-            The platform no longer reads the history of {instances(givenUp.count)}, because it contradicts what is stored or cannot be read.
-            Their history and the step metrics of their definition versions are not available. The instances themselves are not affected. There is no
+            The platform no longer reads the whole history of {instances(givenUp.count)}, because it contradicts what is stored or cannot be read.
+            Their history and the step metrics of their definition versions may not be available. The instances themselves are not affected. There is no
             command to read them again. The log of the recovery Worker names the reason, for a report to the maintainers.
           </p>
-          <InstanceList title="the instances that are no longer read" listed={givenUp} openInstance={openInstance} />
+          <InstanceList title="the instances that are no longer read whole" listed={givenUp} openInstance={openInstance} />
         </>
       )}
       {withGap.count === 0 ? null : (

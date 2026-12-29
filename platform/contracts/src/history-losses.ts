@@ -26,7 +26,7 @@ export type PublicHistoryInstances = DeepReadonly<{
 export type PublicHistoryLosses = DeepReadonly<{
   /** Instances of which the platform can no longer reach some steps, the gap noticed last first; ended ones count too. */
   withGap: PublicHistoryInstances;
-  /** What only recovery Workers have, so `null` in local mode. An instance is in one of the two at most. */
+  /** What only recovery Workers have, so `null` in local mode. An instance is in both only where its steps alone were given up. */
   recovery: {
     /** A number alone, since a long outage puts every running instance here. */
     atRisk: {
@@ -35,7 +35,7 @@ export type PublicHistoryLosses = DeepReadonly<{
       /** When the one of them that waits longest was last read whole, `null` for none and where nobody knows it. */
       oldestReadAt: string | null;
     };
-    /** Instances whose history the platform reads no further, because it contradicts what is stored; the newest instance first. */
+    /** Instances whose execution or steps the platform reads no further, because they contradict what is stored or cannot be read; the newest instance first. */
     givenUp: PublicHistoryInstances;
   } | null;
   /** For how long Temporal keeps an ended Run, `null` where it did not tell it and `assumedRetentionMs` was taken. */

@@ -73,9 +73,7 @@ export function isFinal(image: ExecutionPublicationHead): boolean {
  * moment, or none any more, says nothing against an instance known to have ended outside it. That an instance can be read no
  * more settles no contradiction. A released instance stays released.
  */
-export function markedExecutionPublication(
-  image: ExecutionPublicationProjectionImage, status: ExecutionPublicationMark,
-): ExecutionPublicationProjectionImage {
+export function markedExecutionPublication<Head extends ExecutionPublicationHead>(image: Head, status: ExecutionPublicationMark): Head {
   const { EndedOutside, Gap, Released, Unavailable } = ExecutionPublicationProjectionStatus;
   const stays = isFinal(image) || image.status === Released || (image.status === EndedOutside ? status === Unavailable
     : status === EndedOutside && image.status === Gap);
@@ -184,6 +182,29 @@ export function applyExecutionPublicationPage(
 ): ExecutionPublicationProjectionImage {
   const fold = foldOf(prior);
   return foldExecutionPublicationPage(fold, structuredClone(page)) ? fold : prior;
+}
+
+/** What is added to a stored execution. It lacks what came before, so it is never an image, which holds a whole history. */
+export type ExecutionPublicationAddition = Readonly<{
+  head: ExecutionPublicationHead;
+  gaps: readonly ExecutionHistoryGap[];
+  batches: readonly CommittedTransitionBatch[];
+}>;
+
+/**
+ * What `gap`, `null` for none, and the `page` after it add to a stored execution, as `applyExecutionPublicationPage` judges them
+ * over the whole history. That is needed only for what a page repeats, so one that does not begin where the stored part ends
+ * is refused.
+ */
+export function continueExecutionPublication(
+  prior: ExecutionPublicationHead, gap: ExecutionHistoryGap | null, page: ExecutionPublicationPage,
+): ExecutionPublicationAddition {
+  const fold: ExecutionFold = { ...prior, batches: [], gaps: [] };
+  if (gap !== null) passExecutionHistoryGap(fold, gap);
+  if (page.requestedAfterRevision !== fold.headRevision) throw integrity("publication page does not begin at the stored head");
+  foldExecutionPublicationPage(fold, structuredClone(page));
+  const { batches, gaps, ...head } = fold;
+  return { head, gaps, batches };
 }
 
 /** What `applyExecutionPublicationPage` makes of `pages`, one after the other, from nothing. */

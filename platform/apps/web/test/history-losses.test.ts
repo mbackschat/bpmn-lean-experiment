@@ -46,12 +46,12 @@ test("a retention period nobody knows is said to be assumed, and no deadline is 
 
 test("a history that is no longer read is told apart from one that lacks steps, with what it means and that no command helps", () => {
   const html = render(losses({ givenUp: listed(1) }));
-  assert.match(html, /no longer reads the history of 1 Process instance, because it contradicts what is stored or cannot be read\.[\s\S]*step metrics of their definition versions are not available\. The instances themselves are not affected\. There is no\s+command to read them again\. The log of the recovery Worker names the reason/u);
+  assert.match(html, /no longer reads the whole history of 1 Process instance, because it contradicts what is stored or cannot be read\.\s+Their history and the step metrics of their definition versions may not be available\. The instances themselves are not affected\. There is no\s+command to read them again\. The log of the recovery Worker names the reason/u);
   assert.doesNotMatch(html, /can no longer reach/u);
 });
 
 test("each number names its first fifty instances, opens them, and says how many more there are", () => {
-  for (const [view, title] of [[losses({ givenUp: listed(51) }), "the instances that are no longer read"],
+  for (const [view, title] of [[losses({ givenUp: listed(51) }), "the instances that are no longer read whole"],
     [losses({}, { withGap: listed(51) }), "the instances that lack steps"]] as const) {
     const html = render(view, () => undefined);
     assert.ok(html.includes(`Show ${title}`), title);
