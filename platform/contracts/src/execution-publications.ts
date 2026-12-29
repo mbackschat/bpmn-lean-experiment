@@ -198,6 +198,12 @@ export type ExecutionHistoryGap = Readonly<{
 }>;
 
 /**
+ * The state as the platform answers it. `released` is set where an operator released the instance, because the engine did not know
+ * it: `state` is then only the last one that was read, and nobody knows how the instance went on.
+ */
+export type PublicCommittedExecution = CurrentCommittedExecution & Readonly<{ released?: true }>;
+
+/**
  * A page as the engine answers it: `batches` follow on one another without a break, and `current` is present exactly on the
  * page that reaches the head, as the state committed there.
  */
@@ -210,7 +216,10 @@ export type ExecutionPublicationPage = PublicationIdentity & Readonly<{
 }>;
 
 /** A page as the platform answers it: `batches` and `gaps`, which is always there, follow on one another without a break. */
-export type PublicExecutionPublicationPage = ExecutionPublicationPage & Readonly<{ gaps: readonly ExecutionHistoryGap[] }>;
+export type PublicExecutionPublicationPage = Omit<ExecutionPublicationPage, "current"> & Readonly<{
+  gaps: readonly ExecutionHistoryGap[];
+  current: PublicCommittedExecution | null;
+}>;
 
 export const ExecutionPublicationResultKind = {
   Available: "available",
@@ -241,5 +250,5 @@ export type ExecutionPublicationExport = PublicationIdentity & Readonly<{
   /** Empty only where a gap reaches to the head. */
   batches: readonly CommittedTransitionBatch[];
   gaps: readonly ExecutionHistoryGap[];
-  current: CurrentCommittedExecution;
+  current: PublicCommittedExecution;
 }>;

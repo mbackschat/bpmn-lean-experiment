@@ -137,7 +137,7 @@ export async function installFailedProcessFixtures(
     if (request.method() !== "GET") return route.fallback();
     switch (path) {
       case "/api/v1/process-instances":
-        return json(route, { instances: [instance], takenUp: [], nextCursor: null });
+        return json(route, { instances: [instance], takenUp: [], released: [], nextCursor: null });
       case executionPath:
         return json(route, failedProcessExecutionPage(message, status));
       case `${executionPath}/export`:
@@ -148,6 +148,7 @@ export async function installFailedProcessFixtures(
           instance,
           work: { headEventId: null, events: [] },
           incidentActions: { headEventId: null, events: [] },
+          release: null,
         })), `operator-audit-${instance.processInstanceId.replace(/[^A-Za-z0-9._-]+/gu, "_").slice(0, 80)}.json`);
       case `/api/v1/definitions/${definition.processId}/versions/${definition.version}/presentation`:
         return json(route, {

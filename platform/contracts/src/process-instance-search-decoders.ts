@@ -4,10 +4,12 @@ import {
   requireNonemptyString,
   requireObject,
 } from "./decoder-primitives.js";
+import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type {
   ProcessInstanceSearchPage,
   ProcessInstanceSearchRequest,
+  ReleasedProcessInstance,
 } from "./process-instance-search.js";
 
 const requestFields = new Set([
@@ -67,6 +69,7 @@ export function decodeProcessInstanceSearchPage(
   requireExactKeys(value, "process instance search page", [
     "instances",
     "nextCursor",
+    "released",
     "takenUp",
   ]);
   const instances = readOwn(value, "instances");
@@ -81,12 +84,31 @@ export function decodeProcessInstanceSearchPage(
   if (!Array.isArray(takenUp) || new Set(takenUp).size !== takenUp.length || !takenUp.every((id) => listed.has(id))) {
     throw new TypeError("process instance search page.takenUp must name instances of the page, each once");
   }
+  const releasedValue = readOwn(value, "released");
+  if (!Array.isArray(releasedValue)) throw new TypeError("process instance search page.released must be an array");
+  const released = Array.from(releasedValue, (entry, index) => decodeReleased(entry, `process instance search page.released[${index}]`));
+  const releasedIds = released.map(({ processInstanceId }) => processInstanceId);
+  if (new Set(releasedIds).size !== releasedIds.length || !releasedIds.every((id) => listed.has(id))) {
+    throw new TypeError("process instance search page.released must name instances of the page, each once");
+  }
   return {
     instances: decoded,
     takenUp: [...takenUp],
+    released,
     nextCursor: nextCursor === null
       ? null
       : decodeOpaqueCursor(nextCursor, "process instance search page.nextCursor"),
+  };
+}
+
+function decodeReleased(value: unknown, label: string): ReleasedProcessInstance {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["lastReadAt", "processInstanceId", "releasedAt"]);
+  const lastReadAt = readOwn(value, "lastReadAt");
+  return {
+    processInstanceId: requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`),
+    releasedAt: decodeCanonicalUtcInstant(readOwn(value, "releasedAt"), `${label}.releasedAt`),
+    lastReadAt: lastReadAt === null ? null : decodeCanonicalUtcInstant(lastReadAt, `${label}.lastReadAt`),
   };
 }
 

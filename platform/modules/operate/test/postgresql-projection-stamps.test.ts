@@ -237,7 +237,7 @@ test("the metrics leave out an instance with a gap and say so, however long nobo
   assert.equal(await read({ ...running, contribution_json: '{"headRevision":2,"final":false,"stopped":null,"steps":null}' }), "unavailable", "no writer leaves it");
 });
 
-const noTotals = { instances: "0", stopped_by_engine: "0", ended_outside_engine: "0", stopped_unknown: "0", without_steps: "0", with_gap: "0" };
+const noTotals = { instances: "0", stopped_by_engine: "0", ended_outside_engine: "0", stopped_unknown: "0", without_steps: "0", with_gap: "0", released: "0" };
 
 test("the metrics add the running instances to the totals of the finished ones, of which there may be any number", async () => {
   const count = (elementId: string, open: number, completed: number, cancelled: number) => ({
@@ -260,7 +260,7 @@ test("the metrics add the running instances to the totals of the finished ones, 
   const nothing = await read(0);
   if (typeof nothing === "string") return assert.fail(nothing);
   assert.deepEqual(nothing.population, {
-    processInstances: 5_000, label: "allRetainedEvidence", stopped: { stoppedByEngine: 2, endedOutsideEngine: 1, stoppedUnknown: 0 }, withoutSteps: 1, notYetCounted: 0, withGap: 0 });
+    processInstances: 5_000, label: "allRetainedEvidence", stopped: { stoppedByEngine: 2, endedOutsideEngine: 1, stoppedUnknown: 0 }, withoutSteps: 1, notYetCounted: 0, withGap: 0, released: 0 });
   assert.deepEqual(nothing.flowNodes.map(({ elementId, frequency, running, stopped }) => [elementId, frequency, running, stopped]),
     [["\u0000 odd", 1, 0, 0], ["Task_1", 4_999, 0, 2]]);
   const full = await read(1_000);

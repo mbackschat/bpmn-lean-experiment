@@ -54,6 +54,14 @@ type OperatorAuditExport = DeepReadonly<{
   instance: PublicProcessInstanceIdentity;
   work: OperatorAuditStream<WorkAuditEvent>;
   incidentActions: OperatorAuditStream<IncidentAuditEvent>;
+  /** Who released the instance because Temporal did not know it, `null` where nobody did. */
+  release: {
+    releaseId: string;
+    actorId: string;
+    recordedAt: string;
+    cause: "expected" | "tooEarly";
+    temporalPutBack: boolean;
+  } | null;
 }>;
 ```
 
@@ -62,6 +70,8 @@ type OperatorAuditExport = DeepReadonly<{
 Within each stream, `events` contains every decoded matching event through that stream's captured private insertion head in strict ascending insertion order. Event IDs are unique within and across the two arrays. `headEventId` is null exactly when `events` is empty; otherwise it equals the last event's ID. The head publishes a stable content identity for that independently captured stream without exposing its private ordinal.
 
 There is no relation between `work.headEventId` and `incidentActions.headEventId`. Array position, `recordedAt`, event ID, action ID, Process identity, and occurrence identity establish no cross-stream order. Equal or regressing timestamps across the arrays are valid. Clients must not merge the arrays into one chronology.
+
+`release` belongs to neither stream. An instance is [released](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them) once and for good, so there is one at most. It is read after the two streams, and an action in them can have been recorded later than the release.
 
 The exact format discriminator is `bpmn-lean.operator-audit.v1`. Unknown, missing, duplicate, or extra object fields fail. Existing event decoders continue to reject malformed timestamps, occurrence identities, action variants, outcomes, and unknown fields. The export decoder additionally rejects instance mismatch, duplicate event identity, a non-last head, and any private-host field recursively introduced through an extra key.
 

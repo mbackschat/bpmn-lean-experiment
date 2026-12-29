@@ -4,6 +4,7 @@ import type {
   ExecutionHistoryGap,
   ExecutionPublicationPage,
   PublicationIdentity,
+  PublicCommittedExecution,
 } from "@bpmn-lean/platform-contracts";
 import {
   decodeExecutionPublicationPage,
@@ -41,6 +42,11 @@ export function isOver({ state, stopped }: CurrentCommittedExecution): boolean {
   return state.status !== ProcessStatus.Running || stopped !== undefined;
 }
 
+/** What is told of the last state that is retained of an instance. */
+export function withRelease(current: CurrentCommittedExecution, isReleased: boolean): PublicCommittedExecution {
+  return isReleased && !isOver(current) ? { ...current, released: true } : current;
+}
+
 /** Whether `image` holds all of an instance that is over, so that no later reading of the engine adds to it. */
 export function isFinal(image: ExecutionPublicationProjectionImage): boolean {
   return image.status === ExecutionPublicationProjectionStatus.Healthy && image.current !== null &&
@@ -51,13 +57,13 @@ export function isFinal(image: ExecutionPublicationProjectionImage): boolean {
  * `image` after a reading without a page. No such reading says anything against an instance that is retained to its end:
  * the engine forgets it some time later, and then nothing could take the mark away. That the engine has no answer at the
  * moment, or none any more, says nothing against an instance known to have ended outside it. That an instance can be read no
- * more settles no contradiction.
+ * more settles no contradiction. A released instance stays released.
  */
 export function markedExecutionPublication(
   image: ExecutionPublicationProjectionImage, status: ExecutionPublicationMark,
 ): ExecutionPublicationProjectionImage {
-  const { EndedOutside, Gap, Unavailable } = ExecutionPublicationProjectionStatus;
-  const stays = isFinal(image) || (image.status === EndedOutside ? status === Unavailable
+  const { EndedOutside, Gap, Released, Unavailable } = ExecutionPublicationProjectionStatus;
+  const stays = isFinal(image) || image.status === Released || (image.status === EndedOutside ? status === Unavailable
     : status === EndedOutside && image.status === Gap);
   return stays ? image : { ...image, status };
 }

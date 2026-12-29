@@ -61,8 +61,10 @@ export enum EngineInstanceStart {
   NotCommitted = "notCommitted",
   /** The start is not through, its step fails again and again, or its chain gave no answer. */
   Undecided = "undecided",
-  /** The server holds no such instance any more. */
+  /** The server holds no chain at the address of the instance, by its own word. */
   Missing = "missing",
+  /** A chain is there that is not this instance's, which does not say what became of it. */
+  OtherInstance = "otherInstance",
 }
 
 /** `Committed` tells what a caller without a record of the instance needs to make one. */
@@ -85,7 +87,8 @@ export async function engineInstanceStart(host: EngineHost, processInstanceId: s
   try {
     return await sendingBefore(sendBeforeEpochMs, async () => {
       const described = await host.processes.describe(workflowId);
-      if (described === null || retainedInstanceId(described.memo) !== processInstanceId) return { status: EngineInstanceStart.Missing };
+      if (described === null) return { status: EngineInstanceStart.Missing };
+      if (retainedInstanceId(described.memo) !== processInstanceId) return { status: EngineInstanceStart.OtherInstance };
       const intent = retainedMemo(described.memo)?.intent;
       const answer = {
         status: EngineInstanceStart.Committed, directIntent: intent?.protocol === engineDirectStartProtocol ? intent : null,

@@ -8,9 +8,9 @@ import {
 import type { InternalFailureReporter, PublicApiErrorResponse, PublicHistoryLosses, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
-import { silenceLimitMs } from "@bpmn-lean/platform-recovery-runtime";
 
 import { requireBodylessGet } from "./bodyless-get.js";
+import { EngineRetention } from "./engine-retention.js";
 
 /** How many instances the store counted, and the ones it names of them. */
 export type HistoryInstancesReading = Readonly<{ count: number; first: readonly PublicProcessInstanceIdentity[] }>;
@@ -20,7 +20,6 @@ export type HistoryLossesReading = Readonly<{
   withGap: HistoryInstancesReading;
   recovery: Readonly<{
     atRisk: Readonly<{ instances: number; oldestReadAtEpochMs: number | null }>;
-    unknown: HistoryInstancesReading & Readonly<{ sinceEpochMs: number | null }>;
     givenUp: HistoryInstancesReading;
   }> | null;
 }>;
@@ -36,13 +35,15 @@ type HistoryLossesHttpRoutesOptions = Readonly<{
 
 /**
  * Tells the operations group how many histories lack steps and how many may come to, from half the retention period on: then
- * there is as much time left as has passed. An engine that does not tell the period within `silenceLimitMs` hides nothing: the
- * period it told last is taken, and the shortest one where it told none since this process began.
+ * there is as much time left as has passed. An engine that does not tell the period hides nothing: the shortest one is taken
+ * where `EngineRetention` has none.
  */
 export class HistoryLossesHttpRoutes {
-  #lastRetentionMs: number | null = null;
+  readonly #retention: EngineRetention;
 
-  constructor(private readonly options: HistoryLossesHttpRoutesOptions) {}
+  constructor(private readonly options: HistoryLossesHttpRoutesOptions) {
+    this.#retention = new EngineRetention(options.engine);
+  }
 
   async handle(request: Request): Promise<Response | null> {
     const url = new URL(request.url);
@@ -75,7 +76,8 @@ export class HistoryLossesHttpRoutes {
   }
 
   async #losses(request: Request): Promise<PublicHistoryLosses> {
-    const retentionMs = await this.#retentionMs(request);
+    const { retentionMs, failure } = await this.#retention.read();
+    if (failure !== null) this.#report(request, failure.error);
     const { withGap, recovery } = await this.options.read(Math.floor((retentionMs ?? assumedRetentionMs) / 2));
     return decodePublicHistoryLosses({
       withGap,
@@ -84,27 +86,9 @@ export class HistoryLossesHttpRoutes {
         ? null
         : {
             atRisk: { instances: recovery.atRisk.instances, oldestReadAt: instant(recovery.atRisk.oldestReadAtEpochMs) },
-            unknown: { count: recovery.unknown.count, first: recovery.unknown.first, since: instant(recovery.unknown.sinceEpochMs) },
             givenUp: recovery.givenUp,
           },
     });
-  }
-
-  async #retentionMs(request: Request): Promise<number | null> {
-    // The client sets no deadline of its own, and the numbers of the store wait for this answer.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const silence = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => { reject(new Error("the engine did not tell in time for how long Temporal keeps an ended Run")); }, silenceLimitMs);
-    });
-    try {
-      const asked = this.options.engine.historyRetentionMs().then((retentionMs) => { this.#lastRetentionMs = retentionMs ?? this.#lastRetentionMs; });
-      await Promise.race([asked, silence]);
-    } catch (error: unknown) {
-      this.#report(request, error);
-    } finally {
-      clearTimeout(timer);
-    }
-    return this.#lastRetentionMs;
   }
 
   #internalFailure(request: Request, error: unknown): Response {

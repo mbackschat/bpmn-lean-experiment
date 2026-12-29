@@ -18,7 +18,7 @@ const fired = {
   transitions: [{ revision: 7, role: { kind: "input", input: "timerFire" }, element: "BoundaryTimer_Review", sourceType: "boundaryEvent" }],
 } as const satisfies CommittedTransitionBatch;
 const gap = { afterRevision: 2, throughRevision: 6, noticedAtEpochMs: 1_000 };
-const { ExecutionOverview, TakenUpNote } = await loadOverview();
+const { ExecutionOverview, ReleasedNote, TakenUpNote } = await loadOverview();
 
 const render = (gaps: readonly ExecutionHistoryGap[], batches: readonly CommittedTransitionBatch[]): string => renderToStaticMarkup(createElement(ExecutionOverview, {
   busy: false, instance: { processInstanceId: "order-1", definition }, onDownload: () => undefined,
@@ -45,8 +45,21 @@ test("the page of an instance that was taken up says that the platform did not s
   assert.doesNotMatch(html, /DMN/u, "what is nearly always right gets no doubt");
 });
 
+test("the page of a released instance says since when nothing is known, and names a last status as no present one", () => {
+  const note = (lastReadAt: string | null) => renderToStaticMarkup(createElement(ReleasedNote, { release: { processInstanceId: "order-1", releasedAt: "2026-12-28T15:31:00.000Z", lastReadAt } })).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");
+  const read = note("2026-12-12T09:14:00.000Z");
+  assert.match(read, /Temporal did not know this instance, so an operator released it at <time dateTime="2026-12-28T15:31:00\.000Z">[^<]+<\/time>, and the platform follows it no more\. What became of it was not known\./u);
+  assert.match(read, /It was last read at <time dateTime="2026-12-12T09:14:00\.000Z">[^<]+<\/time>: what happened after that is missing\. The Operator history names who released it\./u);
+  assert.match(note(null), /Steps may be missing, and nobody knows since when\./u);
+  const overview = renderToStaticMarkup(createElement(ExecutionOverview, {
+    busy: false, instance: { processInstanceId: "order-1", definition }, onDownload: () => undefined,
+    publication: { headRevision: 7, batches: [fired], gaps: [], current: { revision: 7, released: true, state: { status: "running", logicalTimeMs: 0, variables: [] } } },
+  }));
+  assert.match(overview, /Unknown to Temporal, released, last status running/u);
+});
+
 /** Builds the page without the tabs, whose diagram and links need a browser. */
-async function loadOverview(): Promise<Readonly<{ ExecutionOverview: ComponentType<Record<string, unknown>>; TakenUpNote: ComponentType }>> {
+async function loadOverview(): Promise<Readonly<{ ExecutionOverview: ComponentType<Record<string, unknown>>; TakenUpNote: ComponentType; ReleasedNote: ComponentType<Record<string, unknown>> }>> {
   const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
   const tabs = /process-instance-execution-diagram|process-operator-history|process-description-link/u;
   const built = await build({

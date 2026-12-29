@@ -25,6 +25,7 @@ import {
   sameJson,
   snapshotConfirmedPublication,
 } from "./incident-values.js";
+import { readReleasedAt } from "./instance-release-storage.js";
 import {
   decodeStoredProcessInstanceIdentity,
   encodeProcessInstanceIdentity,
@@ -175,12 +176,17 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
         definition_version,
         source_sha256,
         public_identity_json,
-        EXISTS (SELECT 1 FROM taken_up_instances AS taken WHERE taken.process_instance_id = process_instances.process_instance_id) AS taken_up
+        EXISTS (SELECT 1 FROM taken_up_instances AS taken WHERE taken.process_instance_id = process_instances.process_instance_id) AS taken_up,
+        (
+          SELECT json_array(release.recorded_at_epoch_ms, released.last_read_at_epoch_ms)
+          FROM released_instances AS released JOIN instance_releases AS release USING (release_id)
+          WHERE released.process_instance_id = process_instances.process_instance_id
+        ) AS released_at
       FROM process_instances
       ${where}
       ORDER BY ordinal DESC
       LIMIT ?
-    `).all(...parameters).map((row) => ({ ...decodeIdentityRow(row), takenUp: row.taken_up === 1 }));
+    `).all(...parameters).map((row) => ({ ...decodeIdentityRow(row), takenUp: row.taken_up === 1, released: readReleasedAt(row.released_at) }));
   }
 
   close(): void {

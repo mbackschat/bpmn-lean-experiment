@@ -18,6 +18,7 @@ export const FailureDiagnosis = {
   ExecutionHistoryRefused: "The engine cannot continue the retained execution history",
   ExecutionHistoryUnknown: "The engine does not know a Process instance whose history the platform has not read whole, so it is not read further; check first that PLATFORM_TEMPORAL_ADDRESS and PLATFORM_TEMPORAL_NAMESPACE name the same server and Namespace as before; otherwise the server deleted the instance some time after its end, or somebody did, or the server lost its data; the platform asks again, at the latest every five minutes, and goes on once the engine knows the instance again",
   IncidentsUnreadable: "The Process instance has incidents that cannot be read",
+  InstanceIdentityUnreadable: "The stored identity of the Process instance cannot be read, so it is counted among the unknown instances and not named there, and cannot be released on the page",
   LocalDefinitionsSchema: "The local definitions database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together",
   LocalIncidentAuditSchema: "The local incident audit database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together",
   LocalOperateSchema: "The local Operate database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together",

@@ -61,9 +61,19 @@ Migration 0040 brings the instances that [the engine began by itself](../../../d
 
 - After the update every such instance that Temporal still keeps is recorded, ended ones included, up to 100 a step. The lists of instances and tasks and the step metrics of its version therefore grow at once, by what was missing in them before. Where there are many, start the recovery Workers at a quiet time; how long it takes was not measured.
 - These instances count from now on toward the number of open instances that the shared lists can hold. Before the update, compare the number of running instances in Temporal's list with `PLATFORM_MAX_WORK_PROCESSES` of the servers, which is 100 unless it is set. Above it the inbox answers everybody with 503 `listCeilingExceeded` and says that this is a limit of the installation, until fewer run or the setting is raised. The incident list does the same above 100, and no setting raises that.
-- The step metrics of a version can be unavailable until the histories of its instances that were recorded now are read. An ended one that Temporal removes before its turn keeps them unavailable, and there is no remedy for that yet.
+- The step metrics of a version can be unavailable until the histories of its instances that were recorded now are read. An ended one that Temporal removes before its turn keeps them unavailable until an operator [releases it](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them), which migration 0041 brings.
 - The recovery Workers, or the local server, ask Temporal for its list every half minute and no longer only every ten minutes.
 - The answer of `GET /api/v1/instance-search` has the new required field `deployments` and no longer has `startedByEngine`. It names what the engine began by itself in versions that the platform does not have; those it has are in no number any more.
+
+Migration 0041 lets an operator [release](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-temporal-does-not-know) the instances that Temporal does not know. It adds three empty tables and a column with the value 0 to the sums of the step metrics, and reads the table of the execution histories once to check their status; meanwhile it holds up everyone who reads or writes that table. Nothing is released by the update itself. A server or recovery Worker of the version before does not know the status of a released instance, so stop all of them first. The migration refuses to begin while a recovery Worker holds a history item, and says so; it can be started again once the leases of the stopped Workers have expired. Callers of the API meet these changes with it:
+
+- `GET /api/v1/unknown-instances` and `PUT /api/v1/unknown-instances/releases/{releaseId}` are new.
+- The answer of `GET /api/v1/history-losses` no longer has `recovery.unknown`. The new route tells those instances, also in local mode.
+- A page of `GET /api/v1/process-instances` has the new required field `released`.
+- The population of the step metrics has the new required field `released`, whose instances `withGap` counts too.
+- The last state of an instance in `GET /api/v1/process-instances/{id}/execution` and its export has the new optional field `released`, always `true`. Its `status` can still be `running`, though the platform follows the instance no more.
+- The operator audit export has the new required field `release`.
+- An incident action can end as `outcomeUnknown` because its instance was released.
 
 ### Versions that come back
 

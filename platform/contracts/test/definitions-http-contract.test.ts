@@ -253,6 +253,7 @@ test("preserves legacy public API error order and appends route-specific codes",
     "startFailing",
     "versionNotRestorable",
     "engineVersionsUnavailable",
+    "engineUnanswered",
   ]);
 });
 

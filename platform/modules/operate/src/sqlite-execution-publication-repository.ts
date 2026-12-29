@@ -39,9 +39,11 @@ import {
   readOnWithGaps,
   replayStoredExecutionPublication,
   withExecutionHistoryGap,
+  withRelease,
 } from "./execution-publication-projection.js";
 import { FlowNodeOccurrenceIntegrityError, FlowNodeOccurrenceProjectionStatus, occurrenceIdentityText } from "./flow-node-occurrence-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
+import { readingNotedWithinMs } from "./instance-release.js";
 import { readSqliteOccurrences } from "./sqlite-flow-node-occurrence-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 import { settleSqliteStepContribution } from "./sqlite-step-statistics.js";
@@ -53,8 +55,10 @@ export class SqliteExecutionPublicationRepository
   implements ExecutionPublicationRepository
 {
   readonly #database: DatabaseSync;
+  readonly #now: () => number;
 
-  constructor(databaseFile: string, busyTimeoutMs: number = defaultBusyTimeoutMs) {
+  constructor(databaseFile: string, busyTimeoutMs: number = defaultBusyTimeoutMs, now: () => number = Date.now) {
+    this.#now = now;
     requirePositive(busyTimeoutMs, "busyTimeoutMs");
     this.#database = new DatabaseSync(databaseFile);
     this.#database.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
@@ -96,7 +100,7 @@ export class SqliteExecutionPublicationRepository
       const identity = projectionIdentityFromRegistration(registration);
       const prior = SqliteExecutionPublicationRepository.#read(this.#database, registration.instance.processInstanceId) ??
         createEmptyExecutionPublicationProjection(identity);
-      if (gap !== undefined && gap.afterRevision !== prior.headRevision) return prior;
+      if (prior.status === ExecutionPublicationProjectionStatus.Released || (gap !== undefined && gap.afterRevision !== prior.headRevision)) return prior;
       const next = applyExecutionPublicationPage(gap === undefined ? prior : withExecutionHistoryGap(prior, gap), page);
       if (!sameJson(prior, next)) {
         this.#writeHeader(next);
@@ -107,6 +111,7 @@ export class SqliteExecutionPublicationRepository
         );
       }
       this.#closeFinished(next);
+      this.#noteRead(next);
       if (isFinal(prior) || isFinal(next)) this.#settle(registration, next);
       return structuredClone(next);
     });
@@ -133,8 +138,11 @@ export class SqliteExecutionPublicationRepository
     }
     return this.#transaction(() => {
       this.#requireRegistration(registration);
+      const prior = SqliteExecutionPublicationRepository.#read(this.#database, registration.instance.processInstanceId);
+      if (prior?.status === ExecutionPublicationProjectionStatus.Released) return prior;
       this.#replace(candidate);
       this.#closeFinished(candidate);
+      this.#noteRead(candidate);
       this.#settle(registration, candidate);
       return structuredClone(candidate);
     });
@@ -150,11 +158,19 @@ export class SqliteExecutionPublicationRepository
       const identity = projectionIdentityFromRegistration(registration);
       const prior = SqliteExecutionPublicationRepository.#read(this.#database, registration.instance.processInstanceId) ??
         createEmptyExecutionPublicationProjection(identity);
-      if (isFinal(prior) || (askedFrom !== undefined && askedFrom !== prior.headRevision)) return false;
+      if (isFinal(prior) || prior.status === ExecutionPublicationProjectionStatus.Released || (askedFrom !== undefined && askedFrom !== prior.headRevision)) return false;
       const marked = markedExecutionPublication(prior, status);
       if (marked !== prior) this.#writeHeader(marked);
       return true;
     });
+  }
+
+  /** Notes since when the engine does not know the instance. */
+  async noteUnknown(processInstanceId: string): Promise<void> {
+    this.#database.prepare(`
+      INSERT INTO engine_readings (process_instance_id, unknown_since_epoch_ms) VALUES (?, ?)
+      ON CONFLICT (process_instance_id) DO UPDATE SET unknown_since_epoch_ms = COALESCE(unknown_since_epoch_ms, excluded.unknown_since_epoch_ms)
+    `).run(processInstanceId, this.#now());
   }
 
   async page(
@@ -177,7 +193,7 @@ export class SqliteExecutionPublicationRepository
       headRevision: image.headRevision,
       batches,
       gaps,
-      current: pageThroughRevision === image.headRevision ? image.current : null,
+      current: pageThroughRevision === image.headRevision ? withRelease(image.current, image.status === ExecutionPublicationProjectionStatus.Released) : null,
     }, {
       ...image.identity,
       afterRevision: request.afterRevision,
@@ -196,7 +212,7 @@ export class SqliteExecutionPublicationRepository
       headRevision: image.headRevision,
       batches: image.batches,
       gaps: image.gaps,
-      current: image.current,
+      current: withRelease(image.current, image.status === ExecutionPublicationProjectionStatus.Released),
     }, image.identity);
   }
 
@@ -327,6 +343,21 @@ export class SqliteExecutionPublicationRepository
       .run(image.identity.processInstanceId);
   }
 
+  /** The engine knows the instance, and nothing is left to read of a finished one. A note of the last ten minutes stays, as in the shared store. */
+  #noteRead(image: ExecutionPublicationProjectionImage): void {
+    const id = image.identity.processInstanceId;
+    if (isFinal(image)) {
+      this.#database.prepare("DELETE FROM engine_readings WHERE process_instance_id = ?").run(id);
+      return;
+    }
+    const readAt = image.current === null ? null : this.#now();
+    this.#database.prepare(`
+      INSERT INTO engine_readings (process_instance_id, read_at_epoch_ms) VALUES (?, ?)
+      ON CONFLICT (process_instance_id) DO UPDATE SET read_at_epoch_ms = COALESCE(excluded.read_at_epoch_ms, read_at_epoch_ms), unknown_since_epoch_ms = NULL
+      WHERE unknown_since_epoch_ms IS NOT NULL OR excluded.read_at_epoch_ms - COALESCE(read_at_epoch_ms, 0) > ${String(readingNotedWithinMs)}
+    `).run(id, readAt);
+  }
+
   /** Damaged occurrences add nothing: whoever reads them reports the damage, and the execution is not at fault for it. */
   #settle({ instance }: OperateProcessRegistration, image: ExecutionPublicationProjectionImage): void {
     let occurrences = null;
@@ -443,7 +474,7 @@ function isReadable(
   current: CurrentCommittedExecution;
 }> {
   return image !== null &&
-    image.status === ExecutionPublicationProjectionStatus.Healthy &&
+    (image.status === ExecutionPublicationProjectionStatus.Healthy || image.status === ExecutionPublicationProjectionStatus.Released) &&
     image.headRevision > 0 &&
     image.producerHeadRevision === image.headRevision &&
     image.current !== null;
@@ -503,6 +534,7 @@ function requireStatus(value: SQLOutputValue | undefined): ExecutionPublicationP
     case ExecutionPublicationProjectionStatus.Gap:
     case ExecutionPublicationProjectionStatus.Unavailable:
     case ExecutionPublicationProjectionStatus.EndedOutside:
+    case ExecutionPublicationProjectionStatus.Released:
       return value;
     default:
       throw new TypeError("stored publication status is invalid");

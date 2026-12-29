@@ -1,4 +1,4 @@
-import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { EnginePopulationRepository, KnownEnginePopulation } from "./engine-population.js";
 import { enginePopulationColumns, readEnginePopulationRow, replacedEnginePopulationSql, storedEnginePopulation } from "./engine-population-storage.js";
@@ -16,6 +16,14 @@ export const enginePopulationDueSql = `
       AND floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint
   )
 `;
+
+/** The engine as the last look left it, and the time. Until the transaction ends no look can write another finding. */
+export async function lockEnginePopulation(session: Pick<PostgresqlSession, "query">): Promise<Readonly<{ known: KnownEnginePopulation | null; nowEpochMs: number }>> {
+  const { rows: [row] } = await session.query({
+    text: `SELECT revision, ${enginePopulationColumns}, floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint::text AS now_epoch_ms FROM ${table} FOR SHARE`,
+  });
+  return { known: readEnginePopulationRow(row).known, nowEpochMs: Number(row?.now_epoch_ms ?? 0) };
+}
 
 /** The shared store's row of the engine it belongs to, in the time of the database. */
 export class PostgresqlEnginePopulationRepository implements EnginePopulationRepository {

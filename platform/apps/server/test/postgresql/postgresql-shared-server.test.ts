@@ -102,7 +102,7 @@ if (connectionString === undefined) {
         await expectJson(origin, "/api/v1/definitions", 200, { definitions: [] });
         await expectJson(origin, "/api/v1/process-instances", 200, {
           instances: [],
-          takenUp: [], nextCursor: null,
+          takenUp: [], released: [], nextCursor: null,
         });
         const work = await expectJson(origin, "/api/v1/work-tasks", 200, {
           tasks: [],
@@ -288,7 +288,7 @@ async function databaseFacts(runtime: PostgresqlRuntime): Promise<Readonly<{
       WHERE singleton = true
     `,
   });
-  assert.deepEqual(result.rows, [{ postgresql_major: 18, schema_epoch: 40 }]);
+  assert.deepEqual(result.rows, [{ postgresql_major: 18, schema_epoch: 41 }]);
   return {
     postgresqlMajor: result.rows[0]!.postgresql_major,
     schemaEpoch: result.rows[0]!.schema_epoch,

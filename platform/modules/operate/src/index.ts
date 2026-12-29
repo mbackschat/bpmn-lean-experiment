@@ -182,6 +182,16 @@ export { takingUp } from "./taking-up.js";
 export { InstanceSearchHttpRoutes } from "./instance-search-http-routes.js";
 export { PostgresqlInstanceSearchRepository } from "./postgresql-instance-search-repository.js";
 export { SqliteInstanceSearchRepository } from "./sqlite-instance-search-repository.js";
+export {
+  InstanceReleaseService,
+  type InstanceReleaseAnswer,
+  type InstanceReleaseRepository,
+  type InstanceReleaseWrite,
+  type InstanceReleaseWritten,
+} from "./instance-release.js";
+export { InstanceReleaseHttpRoutes } from "./instance-release-http-routes.js";
+export { PostgresqlInstanceReleaseRepository } from "./postgresql-instance-release-repository.js";
+export { SqliteInstanceReleaseRepository } from "./sqlite-instance-release-repository.js";
 export { HistoryLossesHttpRoutes, type HistoryInstancesReading, type HistoryLossesReading } from "./history-losses-http-routes.js";
 export { readPostgresqlHistoryLosses } from "./postgresql-history-losses.js";
 export { IncidentHttpRoutes } from "./incident-http-routes.js";

@@ -31,10 +31,10 @@ const executionOf = (status: string, stopped?: string) =>
 const running = executionOf("running");
 const page = await loadPage();
 
-test("a cancellation is offered while the instance runs, and not once it has ended or stopped", () => {
+test("a cancellation is offered while the instance runs, and not once it has ended, stopped or been released", () => {
   assert.match(offered(running), />Cancel Process<\/button>/u);
   for (const over of [...["completed", "cancelled", "failed", "terminated"].map((status) => executionOf(status)),
-    executionOf("running", "stoppedByEngine"), executionOf("running", "endedOutsideEngine"), executionOf("running", "stoppedUnknown")]) {
+    executionOf("running", "stoppedByEngine"), executionOf("running", "endedOutsideEngine"), executionOf("running", "stoppedUnknown"), { ...running, released: true } as const]) {
     assert.equal(isCancellable(over), false);
     assert.equal(offered(over), "");
   }

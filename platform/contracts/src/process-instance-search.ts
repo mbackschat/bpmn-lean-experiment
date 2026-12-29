@@ -10,6 +10,9 @@ export type ProcessInstanceSearchRequest = Readonly<{
   limit?: number;
 }>;
 
+/** When an instance was released, and when its history was last read whole, `null` where that is not known. */
+export type ReleasedProcessInstance = Readonly<{ processInstanceId: string; releasedAt: string; lastReadAt: string | null }>;
+
 /** One newest-first page of exact public Process-instance identities. */
 export type ProcessInstanceSearchPage = Readonly<{
   instances: ReadonlyArray<PublicProcessInstanceIdentity>;
@@ -18,5 +21,7 @@ export type ProcessInstanceSearchPage = Readonly<{
    * started one of them and when, and its history may lack steps, which the execution's `gaps` name.
    */
   takenUp: ReadonlyArray<string>;
+  /** Which of `instances` an operator released, because the engine did not know them. How such an instance ended is not known. */
+  released: ReadonlyArray<ReleasedProcessInstance>;
   nextCursor: string | null;
 }>;

@@ -99,6 +99,7 @@ export class SqliteStepStatisticsRepository {
       },
       withoutSteps: count("without_steps"),
       withGap: count("with_gap"),
+      released: count("released"),
       steps: this.#database.prepare(`SELECT element_id, open_count, completed_count, cancelled_count FROM ${steps} AS p WHERE ${exactVersion}`)
         .all(...exact).map((row) => [
           new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(row.element_id as Uint8Array),

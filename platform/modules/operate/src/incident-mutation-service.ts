@@ -54,6 +54,8 @@ export type IncidentMutationServiceOptions = Readonly<{
   deliveryMode?: IncidentMutationDeliveryMode;
   /** Told why the engine gave no answer to a request, which the action records only as `indeterminate`. */
   reportFailure: FailureReport;
+  /** Whether an operator released the instance, which the engine did not know: it is asked for no more, and nobody learns what became of the action. */
+  isReleased?(processInstanceId: string): Promise<boolean>;
 }>;
 
 /** The part of a recovery attempt that bounds how long the engine is asked. */
@@ -372,6 +374,9 @@ export class IncidentMutationService {
       return isCancellation(binding) ? this.#cancel(binding, sendBeforeEpochMs) : this.#release(binding, sendBeforeEpochMs);
     };
     try {
+      if (await this.#options.isReleased?.(binding.hostingInstance.processInstanceId) === true) {
+        return { result: { state: "outcomeUnknown", actionId: binding.actionId, interaction: structuredClone(binding.interaction) }, cause: null };
+      }
       // No limit: a user's request has the action for no stated time, and whoever takes it over expects a late one (`EarlierSubmission`).
       const result = attempt === undefined ? await ask(Infinity) : await answerWithinAttempt(ask, attempt);
       return {

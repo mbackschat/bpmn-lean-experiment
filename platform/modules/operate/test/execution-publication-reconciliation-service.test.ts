@@ -551,7 +551,7 @@ test("a finished history stored before its registration was closed closes it wit
         getRegistration: async () => registration,
         recordObservation: async (_id: string, observation: string) => { recorded.push(observation); },
       } as never,
-      publications: { get: async () => image, mark: async () => true } as never,
+      publications: { get: async () => image, mark: async () => true, noteUnknown: async () => {} } as never,
       gateway: { observe: async () => { asked += 1; return { kind: "notFound" }; } },
     });
     await service.reconcile("Instance_1");
@@ -615,6 +615,7 @@ async function withService(
       registrations: instances,
       publications: {
         get: (processInstanceId) => publications.get(processInstanceId),
+        noteUnknown: (processInstanceId) => publications.noteUnknown(processInstanceId),
         applyPage: (value, page) => {
           applyCalls.push(structuredClone(page));
           return publications.applyPage(value, page);

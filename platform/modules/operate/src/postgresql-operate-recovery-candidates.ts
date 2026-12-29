@@ -144,12 +144,14 @@ function executionCandidates(instances: string): string {
     FROM ${instances} AS process
     LEFT JOIN bpmn_platform.operate_execution_publications AS execution
       ON execution.process_instance_id = process.process_instance_id
-    WHERE process.observation <> 'closed'
+    WHERE execution.status IS DISTINCT FROM 'released' AND (
+      process.observation <> 'closed'
        OR execution.process_instance_id IS NULL
        OR execution.status <> 'healthy'
        OR execution.current_json IS NULL
        OR execution.head_revision <> execution.producer_head_revision
        OR (execution.current_process_status = 'running' AND execution.current_stopped IS NULL)
+    )
   `;
 }
 

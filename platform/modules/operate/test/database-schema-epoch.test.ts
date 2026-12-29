@@ -23,7 +23,7 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
 
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 14);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 15);
       assert.deepEqual(
         database.prepare(`
           SELECT name FROM sqlite_schema
@@ -32,6 +32,7 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
         `).all().map((row) => ({ name: row.name })),
         [
           { name: "engine_population" },
+          { name: "engine_readings" },
           { name: "execution_history_gaps" },
           { name: "execution_publication_batches" },
           { name: "execution_publication_records" },
@@ -41,8 +42,10 @@ test("sets an independent epoch on a fresh Process-instance database", async () 
           { name: "flow_node_occurrences" },
           { name: "incident_action_audit_outbox" },
           { name: "incident_actions" },
+          { name: "instance_releases" },
           { name: "instance_search" },
           { name: "process_instances" },
+          { name: "released_instances" },
           { name: "short_instance_search" },
           { name: "step_contributions" },
           { name: "step_population_totals" },
@@ -153,7 +156,7 @@ test("opens a store of each epoch with narrower actions, keeps each of them, and
     new SqliteProcessInstanceRepository(databaseFile).close();
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 14);
+      assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 15);
     } finally {
       database.close();
     }
@@ -182,7 +185,7 @@ test("adds empty statistics to a store of the epoch before them, and leaves one 
       database.exec(sql);
       database.close();
     };
-    change(`${withoutStatistics}; ${withoutGaps}; PRAGMA user_version = 8`);
+    change(`${withoutGaps}; ${withoutStatistics}; PRAGMA user_version = 8`);
     const opened = new SqliteProcessInstanceRepository(databaseFile);
     assert.equal((await opened.getRegistration("kept"))?.locator, "locator:kept");
     opened.close();
@@ -220,8 +223,8 @@ test("opens a store of the epoch before gaps with every row, and asks once more 
     new SqliteProcessInstanceRepository(databaseFile).close();
     const opened = new DatabaseSync(databaseFile);
     try {
-      assert.equal(opened.prepare("PRAGMA user_version").get()?.user_version, 14);
-      assert.deepEqual(Object.values(opened.prepare("SELECT * FROM step_population_totals").get()!), ["P", 1, "s", 7, 1, 0, 0, 1, 0]);
+      assert.equal(opened.prepare("PRAGMA user_version").get()?.user_version, 15);
+      assert.deepEqual(Object.values(opened.prepare("SELECT * FROM step_population_totals").get()!), ["P", 1, "s", 7, 1, 0, 0, 1, 0, 0]);
       assert.deepEqual(opened.prepare("SELECT process_instance_id, status, head_revision FROM flow_node_occurrence_publications ORDER BY 1").all()
         .map((row) => Object.values(row)), [["a", "unavailable", 2], ["b", "healthy", 4]]);
     } finally {
@@ -316,6 +319,32 @@ test("opens a store of the epoch that took up callers' starts alone, with every 
   });
 });
 
+test("opens a store of the epoch that released no instance with every row", async () => {
+  await withDatabaseFile(async (databaseFile) => {
+    const change = (sql: string) => {
+      const database = new DatabaseSync(databaseFile);
+      database.exec(sql);
+      database.close();
+    };
+    new SqliteProcessInstanceRepository(databaseFile).close();
+    change("PRAGMA user_version = 14");
+    assert.throws(() => new SqliteProcessInstanceRepository(databaseFile), OperateSchemaResetRequiredError, "it has the tables already");
+    change(`
+      ${withoutReleases};
+      INSERT INTO execution_publications VALUES ('a', 'i', 'endedOutside', 2, 3, NULL);
+      INSERT INTO step_population_totals VALUES ('P', 1, 's', 7, 1, 0, 0, 1, 2);
+    `);
+    new SqliteProcessInstanceRepository(databaseFile).close();
+    const opened = new DatabaseSync(databaseFile);
+    try {
+      assert.deepEqual(Object.values(opened.prepare("SELECT * FROM execution_publications").get()!), ["a", "i", "endedOutside", 2, 3, null]);
+      assert.deepEqual(Object.values(opened.prepare("SELECT * FROM step_population_totals").get()!), ["P", 1, "s", 7, 1, 0, 0, 1, 2, 0]);
+    } finally {
+      opened.close();
+    }
+  });
+});
+
 /** The action tables that the releases of epochs 6 and 7 wrote. */
 const earlierActionTables = {
   6: `CREATE TABLE incident_actions (
@@ -372,15 +401,47 @@ function narrowActions(databaseFile: string, epoch: keyof typeof earlierActionTa
       DROP TABLE later_incident_actions;
       PRAGMA user_version = ${epoch};
     `);
-    database.exec(withoutStatistics);
     database.exec(withoutGaps);
+    database.exec(withoutStatistics);
   } finally {
     database.close();
   }
 }
 
+/** Takes the release of instances out. */
+const withoutReleases = `
+  DROP TABLE engine_readings;
+  DROP TABLE instance_releases;
+  DROP TABLE released_instances;
+  DROP TABLE execution_publications;
+  CREATE TABLE execution_publications (
+    process_instance_id TEXT PRIMARY KEY NOT NULL,
+    identity_json TEXT NOT NULL CHECK (length(identity_json) > 0),
+    status TEXT NOT NULL CHECK (status IN ('healthy','gap','unavailable','endedOutside')),
+    head_revision INTEGER NOT NULL CHECK (
+      head_revision >= 0 AND head_revision <= 9007199254740991
+    ),
+    producer_head_revision INTEGER CHECK (
+      producer_head_revision >= head_revision
+      AND producer_head_revision <= 9007199254740991
+    ),
+    current_json TEXT
+  ) STRICT;
+  DROP TABLE step_population_totals;
+  CREATE TABLE step_population_totals (
+    process_id TEXT NOT NULL,
+    definition_version INTEGER NOT NULL CHECK (definition_version > 0),
+    source_sha256 TEXT NOT NULL,
+    instances INTEGER NOT NULL,
+    stopped_by_engine INTEGER NOT NULL,
+    ended_outside_engine INTEGER NOT NULL,
+    stopped_unknown INTEGER NOT NULL,
+    without_steps INTEGER NOT NULL, with_gap INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (process_id, definition_version, source_sha256)
+  ) STRICT`;
+
 /** Takes the search for instances without a record out, and what it took up. */
-const withoutEngineStarts = "DROP TABLE short_instance_search; DROP TABLE unrecorded_deployments";
+const withoutEngineStarts = `DROP TABLE short_instance_search; DROP TABLE unrecorded_deployments; ${withoutReleases}`;
 const withoutSearch = `DROP TABLE instance_search; DROP TABLE unrecorded_instances; DROP TABLE taken_up_instances; ${withoutEngineStarts}`;
 
 /** The tables of the epochs without gaps. */

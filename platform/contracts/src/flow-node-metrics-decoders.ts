@@ -78,6 +78,7 @@ function requireSnapshot(
     "withoutSteps",
     "notYetCounted",
     "withGap",
+    "released",
   ]);
   const processInstances = requireNonnegativeSafeInteger(
     readOwn(population, "processInstances"),
@@ -104,6 +105,11 @@ function requireSnapshot(
     readOwn(population, "withGap"), "flow-node metrics snapshot.population.withGap");
   if (withGap > processInstances - withoutSteps - notYetCounted) {
     throw new TypeError("flow-node metrics snapshot.population.withGap counts more than the other instances");
+  }
+  const released = requireNonnegativeSafeInteger(
+    readOwn(population, "released"), "flow-node metrics snapshot.population.released");
+  if (released > withGap || released > processInstances - stoppedInstances) {
+    throw new TypeError("flow-node metrics snapshot.population.released counts more than the instances with a gap that did not stop");
   }
   const flowNodes = readOwn(value, "flowNodes");
   if (!isDenseFlowNodeArray(flowNodes)) {

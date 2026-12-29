@@ -8,16 +8,21 @@ import {
   decodeEnginePopulationApiResponse,
   decodeInstanceSearchApiResponse,
   decodeHistoryLossesApiResponse,
+  decodeInstanceReleaseApiResponse,
+  decodeInstanceReleaseRequest,
+  decodeUnknownInstancesApiResponse,
   decodeIncidentListApiResponse,
   failingInstancesPath,
   enginePopulationPath,
   instanceSearchPath,
   historyLossesPath,
+  instanceReleasePath,
   incidentActionPath,
   incidentAuditPath,
   incidentDetailPath,
   incidentsPath,
   parseWireJson,
+  unknownInstancesPath,
 } from "@bpmn-lean/platform-contracts";
 import type {
   IncidentActionApiErrorCode,
@@ -28,6 +33,10 @@ import type {
   IncidentAuditRequest,
   IncidentDetailApiErrorCode,
   IncidentListApiErrorCode,
+  InstanceReleaseApiErrorCodes,
+  InstanceReleaseRefusalResponse,
+  InstanceReleaseRequest,
+  InstanceReleaseResult,
   PublicEffectIncidentId,
   PublicFailingInstances,
   PublicEnginePopulation,
@@ -35,6 +44,7 @@ import type {
   PublicHistoryLosses,
   PublicIncident,
   PublicIncidentSnapshot,
+  PublicUnknownInstances,
 } from "@bpmn-lean/platform-contracts";
 
 export type IncidentOperationsApi = Readonly<{
@@ -45,6 +55,9 @@ export type IncidentOperationsApi = Readonly<{
   readHistoryLosses(): Promise<PublicHistoryLosses>;
   readEnginePopulation(): Promise<PublicEnginePopulation>;
   readInstanceSearch(): Promise<PublicInstanceSearch>;
+  readUnknownInstances(): Promise<PublicUnknownInstances>;
+  /** Releases every instance of the request or none; the same ID with the same request takes place once. */
+  releaseInstances(releaseId: string, request: InstanceReleaseRequest): Promise<InstanceReleaseResult | InstanceReleaseRefusalResponse>;
   getIncident(incidentId: PublicEffectIncidentId): Promise<PublicIncident>;
   submitAction(
     actionId: string,
@@ -59,7 +72,8 @@ export class IncidentOperationsApiError extends Error {
     | IncidentActionApiErrorCode
     | IncidentAuditApiErrorCode
     | IncidentDetailApiErrorCode
-    | IncidentListApiErrorCode;
+    | IncidentListApiErrorCode
+    | typeof InstanceReleaseApiErrorCodes[number];
 
   constructor(status: number, code: IncidentOperationsApiError["code"], message: string) {
     super(message);
@@ -133,6 +147,34 @@ export class IncidentOperationsApiClient implements IncidentOperationsApi {
     const decoded = await decodeJson(response, decodeInstanceSearchApiResponse, "Instance search response");
     if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, auditErrorStatus);
     requireStatus(response.status, 200, "Instance search");
+    return decoded;
+  }
+
+  async readUnknownInstances(): Promise<PublicUnknownInstances> {
+    const response = await this.#get(unknownInstancesPath());
+    const decoded = await decodeJson(response, decodeUnknownInstancesApiResponse, "Unknown instances response");
+    if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, auditErrorStatus);
+    requireStatus(response.status, 200, "Unknown instances");
+    return decoded;
+  }
+
+  async releaseInstances(releaseId: string, request: InstanceReleaseRequest): Promise<InstanceReleaseResult | InstanceReleaseRefusalResponse> {
+    const exact = decodeInstanceReleaseRequest(structuredClone(request));
+    const response = await this.#fetch(this.#url(instanceReleasePath(releaseId)), {
+      method: "PUT",
+      headers: { accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify(exact),
+    });
+    const decoded = await decodeJson(response, decodeInstanceReleaseApiResponse, "Instance release response");
+    if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, releaseErrorStatus);
+    if ("refused" in decoded) {
+      requireStatus(response.status, 409, "Refused instance release");
+      return decoded;
+    }
+    requireStatus(response.status, 200, "Instance release");
+    if (decoded.releaseId !== releaseId || decoded.released !== exact.processInstanceIds.length) {
+      throw new IncidentOperationsProtocolError("Instance release response names another release");
+    }
     return decoded;
   }
 
@@ -237,6 +279,8 @@ const auditErrorStatus: ErrorStatus = {
   forbidden: 403,
   internalFailure: 500,
 };
+
+const releaseErrorStatus: ErrorStatus = { ...auditErrorStatus, unsupportedMediaType: 415, payloadTooLarge: 413, conflict: 409, engineUnanswered: 503 };
 
 function hasError(value: unknown): value is Readonly<{ error: ApiError }> {
   return value !== null && typeof value === "object" && Object.hasOwn(value, "error");

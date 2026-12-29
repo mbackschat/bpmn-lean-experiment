@@ -116,6 +116,7 @@ const value = {
       outcome: "rejected",
     }],
   },
+  release: null,
 } as const satisfies OperatorAuditExport;
 
 test("renders two labelled source-local collections without a merged chronology", () => {
@@ -147,6 +148,14 @@ test("renders complete work and incident identities, actions, actors, and outcom
     "rejected",
     "operator-b",
   ]) assert.match(html, new RegExp(expected, "u"));
+});
+
+test("names who released the instance, when, and what was confirmed", () => {
+  const render = (release: OperatorAuditExport["release"]) => renderToStaticMarkup(createElement(module.OperatorAuditCollections, { value: { ...value, release } }));
+  const release = { releaseId: "0d9f6b54-6f0e-4a5b-9a53-0c1d2e3f4a5b", actorId: "A. Example", recordedAt: "2026-12-28T15:31:00.000Z", cause: "tooEarly", temporalPutBack: true } as const;
+  assert.match(render(release), /Released at 2026-12-28T15:31:00\.000Z by A\. Example, because Temporal did not know this instance\. It was missing earlier than Temporal deletes an ended instance, as far as the platform could tell\. It was confirmed that Temporal had been put back on purpose\./u);
+  assert.doesNotMatch(render({ ...release, cause: "expected", temporalPutBack: false }), /earlier than|on purpose/u);
+  assert.doesNotMatch(render(null), /Released at/u);
 });
 
 test("states an independent empty stream and its null head exactly", () => {

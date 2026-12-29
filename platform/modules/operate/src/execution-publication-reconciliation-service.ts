@@ -126,6 +126,7 @@ export class ExecutionPublicationReconciliationService {
     while (pageCount === 0 || (pageCount === 1 && missing !== undefined) ||
         (pageCount < this.#options.maxPagesPerReconciliation && this.#options.now() - beganAtMs < this.#options.reconciliationMs)) {
       const prior = await this.#options.publications.get(processInstanceId);
+      if (prior?.status === ExecutionPublicationProjectionStatus.Released) return { kind: ExecutionPublicationReconciliationKind.Available, projection: prior };
       // The engine forgets an instance some time after its end and then has no answer, though everything is retained here.
       if (prior !== null && isFinal(prior)) {
         // An end stored before it closed the registration, or read by another call since this one began.
@@ -202,6 +203,9 @@ export class ExecutionPublicationReconciliationService {
         case ExecutionPublicationResultKind.Unavailable: {
           const ending = result.kind === ExecutionPublicationResultKind.Unavailable ? result : {};
           const answer = await this.#withoutPage(registration, afterRevision, ending);
+          if (answer?.kind === ExecutionPublicationReconciliationKind.Unavailable && result.kind === ExecutionPublicationResultKind.NotFound) {
+            await this.#options.publications.noteUnknown(processInstanceId);
+          }
           if (answer !== null) return answer;
           pageCount += 1;
           break;
@@ -233,6 +237,8 @@ export class ExecutionPublicationReconciliationService {
     if (registration === null) {
       return { kind: ExecutionPublicationReconciliationKind.NotFound };
     }
+    const retained = await this.#options.publications.get(processInstanceId);
+    if (retained?.status === ExecutionPublicationProjectionStatus.Released) return { kind: ExecutionPublicationReconciliationKind.Available, projection: retained };
     const pages: ExecutionPublicationPage[] = [];
     let afterRevision = 0;
     let currentReads = 0;

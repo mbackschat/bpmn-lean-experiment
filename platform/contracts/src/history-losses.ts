@@ -26,17 +26,15 @@ export type PublicHistoryInstances = DeepReadonly<{
 export type PublicHistoryLosses = DeepReadonly<{
   /** Instances of which the platform can no longer reach some steps, the gap noticed last first; ended ones count too. */
   withGap: PublicHistoryInstances;
-  /** What only recovery Workers have, so `null` in local mode. An instance is in one of the three at most. */
+  /** What only recovery Workers have, so `null` in local mode. An instance is in one of the two at most. */
   recovery: {
     /** A number alone, since a long outage puts every running instance here. */
     atRisk: {
-      /** Instances not known to have ended whose history was last read whole longer ago than half the retention period. */
+      /** Instances that the engine knows, as far as anybody asked, and whose history was last read whole longer ago than half the retention period. */
       instances: number;
       /** When the one of them that waits longest was last read whole, `null` for none and where nobody knows it. */
       oldestReadAt: string | null;
     };
-    /** Instances the engine does not know, the one missed last first, and `since` when the first of all, `null` for none. They are asked for again and again. */
-    unknown: { count: number; first: PublicProcessInstanceIdentity[]; since: string | null };
     /** Instances whose history the platform reads no further, because it contradicts what is stored; the newest instance first. */
     givenUp: PublicHistoryInstances;
   } | null;
@@ -85,15 +83,6 @@ export function decodeHistoryLossesApiResponse(
     : decodePublicHistoryLosses(value);
 }
 
-function decodeUnknown(value: unknown, label: string): NonNullable<PublicHistoryLosses["recovery"]>["unknown"] {
-  requireObject(value, label);
-  requireExactKeys(value, label, ["count", "first", "since"]);
-  const listed = decodeInstances({ count: readOwn(value, "count"), first: readOwn(value, "first") }, label);
-  const since = readOwn(value, "since");
-  if ((listed.count === 0) !== (since === null)) throw new TypeError(`${label}.since belongs to the instances`);
-  return { ...listed, since: since === null ? null : decodeCanonicalUtcInstant(since, `${label}.since`) };
-}
-
 function decodeInstances(value: unknown, label: string): PublicHistoryInstances {
   requireObject(value, label);
   requireExactKeys(value, label, ["count", "first"]);
@@ -106,10 +95,9 @@ function decodeInstances(value: unknown, label: string): PublicHistoryInstances 
 function decodeRecovery(value: unknown, label: string): PublicHistoryLosses["recovery"] {
   if (value === null) return null;
   requireObject(value, label);
-  requireExactKeys(value, label, ["atRisk", "givenUp", "unknown"]);
+  requireExactKeys(value, label, ["atRisk", "givenUp"]);
   return {
     atRisk: decodeAtRisk(readOwn(value, "atRisk"), `${label}.atRisk`),
-    unknown: decodeUnknown(readOwn(value, "unknown"), `${label}.unknown`),
     givenUp: decodeInstances(readOwn(value, "givenUp"), `${label}.givenUp`),
   };
 }

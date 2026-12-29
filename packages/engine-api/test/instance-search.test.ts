@@ -68,7 +68,8 @@ test("a start is committed, not committed, undecided or gone by what its chain s
   const describedAs = (differing: object): ProcessHost["describe"] => async (id) => ({ ...(await processes.describe(id))!, ...differing });
   assert.equal(await ask(host), EngineInstanceStart.Committed);
   assert.equal(await ask(host, "never there"), EngineInstanceStart.Missing);
-  assert.equal(await ask(at({ describe: describedAs({ memo: started("another") }) })), EngineInstanceStart.Missing);
+  assert.equal(await ask(at({ describe: describedAs({ memo: started("another") }) })), EngineInstanceStart.OtherInstance);
+  assert.equal(await ask(at({ describe: describedAs({ memo: started("another") }) }), "direct", true), EngineInstanceStart.OtherInstance, "which is no word that this one is gone");
   assert.equal(await ask(at({ hostView: hidden, describe: describedAs({ chain: ChainState.Running }) })), EngineInstanceStart.Undecided);
   assert.equal(await ask(at({ hostView: hidden, describe: describedAs({ chain: ChainState.Ended }) })), EngineInstanceStart.NotCommitted);
   const silent = () => Promise.reject(new Error("no Worker answers"));

@@ -439,6 +439,30 @@ test("recovery sends an open cancellation again as the same, and proves its comm
   });
 });
 
+test("an action that waits while an operator releases its instance ends without a question to the engine, its outcome unknown", async () => {
+  await withStore(async ({ processes, incidents }) => {
+    for (const [id, began] of [["never sent", false], ["sent before", true]] as const) {
+      await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+      const binding = incidentBinding(id);
+      await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      await incidents.acknowledgeAuditEvent(incidentAudit(binding, "reserved").eventId);
+      if (began) await incidents.beginSubmission(binding.actionId, binding);
+      const asked: string[] = [];
+      const fixture = recoveryFixture(processes, incidents, undefined, async (processInstanceId) => { asked.push(processInstanceId); return true; });
+      let step = await fixture.reconciliation.reconcileAction(binding.actionId, attempt);
+      while (step.kind === "submission") {
+        await step.apply(unusedSession);
+        step = await step.continue();
+      }
+      assert.equal(step.kind, "complete");
+      if (step.kind === "complete") await step.apply(unusedSession);
+      assert.deepEqual([(await incidents.get(id))?.state, fixture.gatewayCalls, asked], ["outcomeUnknown", [], ["incident-instance"]]);
+      assert.deepEqual((await incidents.listUndeliveredAuditEvents()).map(({ event }) => event.outcome), ["outcomeUnknown"]);
+      await incidents.acknowledgeAuditEvent(`event-${id}-outcomeUnknown`);
+    }
+  });
+});
+
 test("a Worker that sends a cancellation first knows whose end it met", async () => {
   const closed = (status: string) => async (commandId: string) =>
     ({ kind: "processClosed", commandId, receipt: { processInstanceId: "incident-instance", status } });
@@ -491,6 +515,7 @@ function recoveryFixture(
   processes: SqliteProcessInstanceRepository,
   incidents: SqliteIncidentActionRepository,
   answer?: (commandId: string, sendBeforeEpochMs: number) => Promise<unknown>,
+  isReleased = async (_processInstanceId: string) => false,
 ) {
   const delivered: IncidentAuditOutboxItem[] = [];
   const gatewayCalls: unknown[] = [];
@@ -519,6 +544,7 @@ function recoveryFixture(
   };
   const mutations = new IncidentMutationService({
     reportFailure: () => undefined,
+    isReleased,
     aggregation: new IncidentAggregationService({ repository: processes, gateway, reportUnread: (failure) => assert.fail(failure) }),
     repository: incidents,
     gateway,

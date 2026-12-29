@@ -22,6 +22,7 @@ import {
 
 test("reconciles and snapshots both audit streams in the fixed source-local sequence", async () => {
   const calls: string[] = [];
+  const release = { releaseId: "0d9f6b54-6f0e-4a5b-9a53-0c1d2e3f4a5b", actorId: "operator", recordedAt: "2026-12-28T10:00:00.000Z", cause: "tooEarly", temporalPutBack: true } as const;
   const service = new OperatorAuditExportService({
     workOutbox: { reconcileAll: async () => { calls.push("work-reconcile"); } },
     incidentOutbox: { reconcileAll: async () => { calls.push("incident-reconcile"); } },
@@ -45,6 +46,12 @@ test("reconciles and snapshots both audit streams in the fixed source-local sequ
         return { headEventId: "incident-1", events: [operatorAuditIncidentEvent] };
       },
     },
+    releases: {
+      audit: async (processInstanceId) => {
+        calls.push(`release:${processInstanceId}`);
+        return release;
+      },
+    },
   });
 
   const bytes = await service.create(operatorAuditInstance);
@@ -58,6 +65,7 @@ test("reconciles and snapshots both audit streams in the fixed source-local sequ
         headEventId: "incident-1",
         events: [operatorAuditIncidentEvent],
       },
+      release,
     },
   );
   assert.deepEqual(calls, [
@@ -65,6 +73,7 @@ test("reconciles and snapshots both audit streams in the fixed source-local sequ
     "incident-reconcile",
     "work-snapshot:Instance/1",
     "incident-snapshot:Instance/1",
+    "release:Instance/1",
   ]);
 });
 
@@ -102,6 +111,7 @@ test("stops before later audit work when an earlier completeness step fails", as
           return { headEventId: null, events: [] };
         },
       },
+      releases: { audit: async () => null },
     });
     await assert.rejects(() => service.create(operatorAuditInstance), /unavailable/u);
     assert.deepEqual(calls, expectedCalls);
@@ -131,6 +141,7 @@ test("keeps the two snapshots independent when incident audit advances after Wor
         events: incidentEvents,
       }),
     },
+    releases: { audit: async () => null },
   });
 
   const value = decodeCanonicalOperatorAuditExport(
@@ -232,5 +243,6 @@ function filteredService(
         return { headEventId: events.at(-1)?.eventId ?? null, events };
       },
     },
+    releases: { audit: async () => null },
   });
 }

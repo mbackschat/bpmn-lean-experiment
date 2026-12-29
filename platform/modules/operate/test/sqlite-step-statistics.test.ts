@@ -169,7 +169,7 @@ test("instances from before the statistics are counted 100 at a time, and anothe
     assert.deepEqual(await metrics(), [201, 0], "200 are counted, and the last one is read as before");
     assert.deepEqual(await cut(), [201, { StartEvent_1: [0, 201, 0], Task_1: [0, 201, 0] }, []]);
     assert.deepEqual(await statistics.cut({ ...definition, version: 2 }), {
-      totals: { instances: 0, stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, withGap: 0, steps: [] }, open: [] });
+      totals: { instances: 0, stopped: { stoppedByEngine: 0, endedOutsideEngine: 0, stoppedUnknown: 0 }, withoutSteps: 0, withGap: 0, released: 0, steps: [] }, open: [] });
   });
 });
 

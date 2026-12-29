@@ -19,7 +19,7 @@ test("proves only PostgreSQL 18, epoch 40, and engine connectivity", async () =>
     runtime: {
       query: readinessQuery((text) => {
         statements.push(text);
-        return { server_major: 18, epoch_rows: 1, schema_epoch: 40 };
+        return { server_major: 18, epoch_rows: 1, schema_epoch: 41 };
       }),
     },
     engineRuntime: {
@@ -37,10 +37,10 @@ test("proves only PostgreSQL 18, epoch 40, and engine connectivity", async () =>
 
 test("refuses the wrong PostgreSQL major or schema epoch before engine readiness, and says which", async () => {
   for (const [row, diagnosis] of [
-    [{ server_major: 17, epoch_rows: 1, schema_epoch: 40 }, FailureDiagnosis.SharedDatabaseVersion],
+    [{ server_major: 17, epoch_rows: 1, schema_epoch: 41 }, FailureDiagnosis.SharedDatabaseVersion],
     [{ server_major: 17, epoch_rows: 1, schema_epoch: 18 }, FailureDiagnosis.SharedDatabaseVersion],
     [{ server_major: 18, epoch_rows: 0, schema_epoch: null }, FailureDiagnosis.SharedDatabaseSchema],
-    [{ server_major: 18, epoch_rows: 2, schema_epoch: 40 }, FailureDiagnosis.SharedDatabaseSchema],
+    [{ server_major: 18, epoch_rows: 2, schema_epoch: 41 }, FailureDiagnosis.SharedDatabaseSchema],
     [{ server_major: 18, epoch_rows: 1, schema_epoch: 18 }, FailureDiagnosis.SharedDatabaseSchema],
     [{ server_major: 18, epoch_rows: 1, schema_epoch: 24 }, FailureDiagnosis.SharedDatabaseSchema],
   ] as const) {
@@ -61,7 +61,7 @@ test("refuses the wrong PostgreSQL major or schema epoch before engine readiness
 
 test("says whether the database or the engine did not answer, and keeps the cause", async () => {
   const cause = Object.assign(new Error("no relation"), { code: "42P01" });
-  const ready = readinessQuery(() => ({ server_major: 18, epoch_rows: 1, schema_epoch: 40 }));
+  const ready = readinessQuery(() => ({ server_major: 18, epoch_rows: 1, schema_epoch: 41 }));
   const refuse = async (): Promise<never> => { throw cause; };
   await assert.rejects(checkSharedPlatformServerReadiness({
     runtime: { query: refuse },

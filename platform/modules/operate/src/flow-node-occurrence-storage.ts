@@ -336,6 +336,7 @@ function requireExecutionStatus(row: PostgresqlRow): ExecutionPublicationProject
     case ExecutionPublicationProjectionStatus.Gap:
     case ExecutionPublicationProjectionStatus.Unavailable:
     case ExecutionPublicationProjectionStatus.EndedOutside:
+    case ExecutionPublicationProjectionStatus.Released:
       return row.execution_status;
     default:
       throw new TypeError("stored E1 status is invalid");

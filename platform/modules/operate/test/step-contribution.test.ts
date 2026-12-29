@@ -16,7 +16,7 @@ function store() {
   database.exec(`
     CREATE TABLE contributions (process_instance_id BLOB PRIMARY KEY, contribution_json TEXT);
     CREATE TABLE population (process_id BLOB, definition_version INTEGER, source_sha256 TEXT, instances INTEGER, stopped_by_engine INTEGER,
-      ended_outside_engine INTEGER, stopped_unknown INTEGER, without_steps INTEGER, with_gap INTEGER, PRIMARY KEY (process_id, definition_version, source_sha256));
+      ended_outside_engine INTEGER, stopped_unknown INTEGER, without_steps INTEGER, with_gap INTEGER, released INTEGER, PRIMARY KEY (process_id, definition_version, source_sha256));
     CREATE TABLE steps (process_id BLOB, definition_version INTEGER, source_sha256 TEXT, element_id BLOB, open_count INTEGER,
       completed_count INTEGER, cancelled_count INTEGER, PRIMARY KEY (process_id, definition_version, source_sha256, element_id));
   `);

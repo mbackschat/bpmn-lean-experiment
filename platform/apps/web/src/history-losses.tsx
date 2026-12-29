@@ -19,11 +19,6 @@ export function mayLoseSteps(view: HistoryLossesView): boolean {
   return view !== null && view !== "unknown" && view.recovery !== null && view.recovery.atRisk.instances > 0;
 }
 
-/** Whether the view asks for something to be done. What is lost for good asks for nothing, and it stays for ever. */
-export function asksForAction(view: HistoryLossesView): boolean {
-  return mayLoseSteps(view) || (view !== null && view !== "unknown" && view.recovery !== null && view.recovery.unknown.count > 0);
-}
-
 /** Reads the losses beside the incidents: neither reading waits for the other or fails with it. */
 export function useHistoryLosses(api: Pick<IncidentOperationsApi, "readHistoryLosses">) {
   const [view, setView] = useState<HistoryLossesView>(null);
@@ -53,28 +48,12 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
   }
   if (view === null) return null;
   const { withGap, recovery, retentionMs } = view;
-  const { unknown, givenUp } = recovery ?? withoutRecovery;
-  if (!mayLoseSteps(view) && unknown.count + givenUp.count + withGap.count === 0) return null;
+  const { givenUp } = recovery ?? withoutRecovery;
+  if (!mayLoseSteps(view) && givenUp.count + withGap.count === 0) return null;
   return (
     <section className={styles.losses} data-ui="history-losses" aria-label={heading}>
       <h3>{heading}</h3>
       {recovery === null || recovery.atRisk.instances === 0 ? null : <AtRisk atRisk={recovery.atRisk} retentionMs={retentionMs} />}
-      {unknown.count === 0 ? null : (
-        <>
-          <p role="status">
-            The engine does not know {instances(unknown.count)} whose end the platform has not read
-            {unknown.since === null ? null : <>, the first since <time dateTime={unknown.since}>{moment(new Date(unknown.since))}</time></>}.
-            Either such an instance ended while the platform did not read it, and Temporal deleted it after its retention period, or somebody
-            deleted it there, or Temporal lost data, or the platform reaches another Temporal server or Namespace than before.
-          </p>
-          <p>
-            Check that address first: while it is wrong, steps can be lost. Once the engine knows an instance again, the platform reads on by itself,
-            at the latest after five minutes. Until then, their history and the step metrics of their definition versions are not available. If the
-            address is right, nothing brings the end of these instances back.
-          </p>
-          <InstanceList title="the instances the engine does not know" listed={unknown} openInstance={openInstance} />
-        </>
-      )}
       {givenUp.count === 0 ? null : (
         <>
           <p>
@@ -101,7 +80,7 @@ export function HistoryLossesSection({ view, openInstance }: Readonly<{ view: Hi
 
 type Recovery = NonNullable<PublicHistoryLosses["recovery"]>;
 
-const withoutRecovery: Pick<Recovery, "unknown" | "givenUp"> = { unknown: { count: 0, first: [], since: null }, givenUp: { count: 0, first: [] } };
+const withoutRecovery: Pick<Recovery, "givenUp"> = { givenUp: { count: 0, first: [] } };
 
 type AtRiskProps = Readonly<{ atRisk: Recovery["atRisk"]; retentionMs: number | null }>;
 
@@ -129,7 +108,8 @@ function AtRisk({ atRisk: { instances: count, oldestReadAt }, retentionMs }: AtR
   );
 }
 
-function InstanceList({ title, listed: { count, first }, openInstance }: Readonly<{
+/** The named ones of `listed`, which open their pages, and how many more there are. */
+export function InstanceList({ title, listed: { count, first }, openInstance }: Readonly<{
   title: string;
   listed: PublicHistoryInstances;
   openInstance: ((processInstanceId: string) => void) | undefined;

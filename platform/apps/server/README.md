@@ -4,7 +4,7 @@
 
 ## What you can do
 
-Run the local API used by the web application for definition deployment and start, source and diagram retrieval, schedules, Message Start, target-free correlated Message publication, Process search and execution, human work, incidents, Work and incident audit, per-instance operator-audit export, and metrics.
+Run the local API used by the web application for definition deployment and start, source and diagram retrieval, schedules, Message Start, target-free correlated Message publication, Process search and execution, human work, incidents, Work and incident audit, per-instance operator-audit export, metrics, and the release of instances that Temporal does not know.
 
 ## Quick start
 
