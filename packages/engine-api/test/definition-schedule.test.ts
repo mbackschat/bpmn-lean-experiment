@@ -14,6 +14,10 @@ import {
   EngineDefinitionScheduleStatus,
   EngineOpenWorkStatus,
   EngineTimerStartOccurrencesStatus,
+  EngineTimerState,
+  EngineTimerStatus,
+  changeEngineTimer,
+  readEngineTimer,
   compileBpmnDefinition,
   createBpmnDefinitionSchedule,
   deleteBpmnDefinitionSchedule,
@@ -135,6 +139,29 @@ test("a fired occurrence reports the instance the kernel started under its deriv
   });
   assert.equal(other.status, EngineOpenWorkStatus.Unknown, "a chain hosting another instance is unknown");
 });
+
+for (const first of ["the timer", "the Schedule"]) {
+  test(`a Schedule and the version's active timer start one instance for the same date, whose first asker is ${first}`, async () => {
+    let now = 1_000;
+    const host = testHost(undefined, () => now);
+    const selected = await request(host);
+    await createBpmnDefinitionSchedule(selected);
+    const { expectedSha256, expectedProcessId, version, profile } = selected;
+    const timer = { host, startEventId: startEvent, definition: { ref: { definitionKey: expectedProcessId, version, sha256: expectedSha256 }, profile: profile.id, sourceOverlay: null } };
+    await changeEngineTimer({ ...timer, state: EngineTimerState.Active, revision: 0 });
+    await host.timers.run();
+    now = due;
+    if (first === "the timer") await host.timers.run();
+    await host.schedules.fire(selected.scheduleId);
+    await host.timers.run();
+    const processInstanceId = timerInstanceId(1, startEvent, due);
+    const fired = await inspectBpmnDefinitionSchedule(selected);
+    assert.deepEqual([fired.status, "processInstanceId" in fired && fired.processInstanceId], [EngineDefinitionScheduleStatus.Started, processInstanceId]);
+    const read = await readEngineTimer(timer);
+    assert.ok(read.status === EngineTimerStatus.Known);
+    assert.deepEqual([read.timer.state, read.timer.lastStart?.processInstanceId, read.timer.notMade], ["finished", processInstanceId, []]);
+  });
+}
 
 test("a Schedule of a version a later registration superseded fires and is refused", async () => {
   let now = 1_000;
