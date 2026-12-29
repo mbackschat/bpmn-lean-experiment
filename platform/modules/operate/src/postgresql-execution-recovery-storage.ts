@@ -32,7 +32,6 @@ import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { loseFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
 import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
 import { isOverForGood, settleExecutionContribution } from "./postgresql-step-statistics.js";
-import type { PreparedSteps } from "./postgresql-step-statistics.js";
 
 /** What the engine can no longer reach of an instance after the retained head, which `page` then follows. */
 export type PreparedExecutionGap = Readonly<{ throughRevision: number; early: boolean }>;
@@ -52,7 +51,6 @@ export async function applyPreparedExecutionPublicationPage(
   expectedHead: ExecutionPublicationHead | null,
   page: ExecutionPublicationPage,
   gap: PreparedExecutionGap | null,
-  steps: PreparedSteps,
 ): Promise<void> {
   const { unknownToEngine } = await requirePreparedExecution(session, expectedRegistration, expectedHead);
   const prior = expectedHead ?? createEmptyExecutionPublicationProjection(
@@ -67,7 +65,7 @@ export async function applyPreparedExecutionPublicationPage(
   if (unknownToEngine) await noteKnownToEngine(session, next.identity.processInstanceId);
   // The reason of a stop, or an end without a new step, can arrive after the last occurrences, which nothing writes again then.
   if (gap !== null || isOverForGood(prior) || isOverForGood(next)) {
-    await settleExecutionContribution(session, expectedRegistration, prior, next, steps);
+    await settleExecutionContribution(session, expectedRegistration, prior, next);
   }
 }
 
@@ -92,13 +90,12 @@ export async function applyPreparedExecutionPublicationMark(
   expectedRegistration: OperateProcessRegistration,
   expectedHead: ExecutionPublicationHead | null,
   marked: ExecutionPublicationHead,
-  steps: PreparedSteps,
 ): Promise<void> {
   const { unknownToEngine } = await requirePreparedExecution(session, expectedRegistration, expectedHead);
   await writeExecutionPublicationHeader(session, marked);
   await noteHistoryRead(session, marked);
   if (unknownToEngine) await noteKnownToEngine(session, marked.identity.processInstanceId);
-  await settleExecutionContribution(session, expectedRegistration, expectedHead, marked, steps);
+  await settleExecutionContribution(session, expectedRegistration, expectedHead, marked);
 }
 
 /** Notes that the engine did not know the instance when it was asked for what follows the retained head. */

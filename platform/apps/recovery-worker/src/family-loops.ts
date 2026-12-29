@@ -9,14 +9,13 @@ import type {
   PostgresqlOperateRecoveryStepResult,
 } from "@bpmn-lean/platform-operate";
 import {
+  countStoredSteps,
   decodeOperateRecoveryCandidateKey,
   FlowNodeOccurrenceStoredValueError,
   PostgresqlOperateRecoveryFailureCode,
   PostgresqlOperateRecoveryFailureEvidence,
   PostgresqlOperateRecoveryStepKind,
-  prepareStoredCount,
 } from "@bpmn-lean/platform-operate";
-import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import {
   deleteReplacedSnapshots,
   LeaseMutationResult,
@@ -224,15 +223,15 @@ export async function handleReplacedSnapshots(tables: SnapshotTables, context: R
 }
 
 /**
- * Counts one instance that was stored before the step statistics were, within the attempt as `handleReplacedSnapshots` does.
+ * Counts the steps of one instance that nobody has counted, within the attempt as `handleReplacedSnapshots` does.
  * Damage in what is stored of it fails this instance alone.
  */
 export async function handleStepStatistics(
-  runtime: PostgresqlSession, itemKey: Uint8Array, context: RecoveryHandlerContext,
+  itemKey: Uint8Array, context: RecoveryHandlerContext,
 ): Promise<RecoveryHandlerOutcome> {
   const processInstanceId = decodeOperateRecoveryCandidateKey(itemKey);
   try {
-    await context.applyWhileOwned(await prepareStoredCount(runtime, processInstanceId));
+    await context.applyWhileOwned(async (session) => { await countStoredSteps(session, processInstanceId); });
   } catch (error: unknown) {
     if (!(error instanceof FlowNodeOccurrenceStoredValueError)) throw error;
     return failure({

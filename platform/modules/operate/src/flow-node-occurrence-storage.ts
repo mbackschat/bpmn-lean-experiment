@@ -41,6 +41,26 @@ import type {
   ProjectedFlowNodeOccurrence,
 } from "./flow-node-occurrence-projection.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
+import { countsAt, decodeStepContribution, stepCounts } from "./step-contribution.js";
+import type { StepContribution, StepCounts } from "./step-contribution.js";
+
+/** What the step of the occurrences goes on from: the ends of both histories, and nothing of what lies before. */
+export type StoredOccurrenceEnd = Readonly<{
+  registration: OperateProcessRegistration;
+  execution: ExecutionPublicationHead | null;
+  /** The batches of the execution after the head of the occurrences, at most `followingBatches`. */
+  following: readonly CommittedTransitionBatch[];
+  occurrence: FlowNodeOccurrenceHead | null;
+  open: readonly ProjectedFlowNodeOccurrence[];
+  /** The stored contribution to the statistics, which the page must find unchanged when it is written. */
+  contribution: StoredContribution | null;
+  executionSeenAtEpochMs: number | null;
+}>;
+
+export type StoredContribution = Readonly<{ text: string; value: StepContribution }>;
+
+/** As many as a page of occurrences can have. */
+const followingBatches = 100;
 
 export type PostgresqlOccurrenceSnapshot = Readonly<{
   registration: OperateProcessRegistration;
@@ -52,11 +72,9 @@ export type PostgresqlOccurrenceSnapshot = Readonly<{
 
 /** Whether the execution of a coherent read can admit a page now; until then occurrence recovery waits. */
 export function hasReadyExecutionAuthority(
-  snapshot: PostgresqlOccurrenceSnapshot,
-): snapshot is PostgresqlOccurrenceSnapshot & Readonly<{
-  execution: ExecutionPublicationProjectionImage;
-}> {
-  return admitsOccurrences(snapshot.execution, snapshot.occurrence);
+  end: StoredOccurrenceEnd,
+): end is StoredOccurrenceEnd & Readonly<{ execution: ExecutionPublicationHead }> {
+  return admitsOccurrences(end.execution, end.occurrence);
 }
 
 /** `hasReadyExecutionAuthority` of two heads. */
@@ -110,6 +128,165 @@ function decodeOccurrenceHead(row: PostgresqlRow, registration: OperateProcessRe
   };
 }
 
+/**
+ * Reads, in one statement snapshot, what the step of the occurrences goes on from. What it costs grows with the open occurrences and
+ * not with the length of the history. The parts are judged where they meet, and damage before that is found by whoever reads it.
+ */
+export async function readStoredOccurrenceEnd(session: PostgresqlSession, processInstanceId: string): Promise<StoredOccurrenceEnd | null> {
+  const { rows: [row] } = await session.query({ text: endReadSql, values: [encodePostgresqlText(processInstanceId)] });
+  try {
+    return row === undefined ? null : decodeOccurrenceEnd(row);
+  } catch (error: unknown) {
+    throw new FlowNodeOccurrenceStoredValueError(error);
+  }
+}
+
+const publicationHeadsSql = `
+  p.ordinal::text AS registration_ordinal,
+  p.public_identity_json,
+  p.process_locator,
+  p.observation,
+  o.identity_json AS occurrence_identity_json,
+  o.status AS occurrence_status,
+  o.head_revision::text AS occurrence_head_revision,
+  o.producer_head_revision::text AS occurrence_producer_head_revision,
+  e.identity_json AS execution_identity_json,
+  e.status AS execution_status,
+  e.head_revision::text AS execution_head_revision,
+  e.producer_head_revision::text AS execution_producer_head_revision,
+  e.current_json AS execution_current_json,
+  e.last_complete_observed_at_epoch_ms::text AS execution_observed_at_epoch_ms`;
+
+const publicationsSql = `
+  bpmn_platform.operate_process_instances p
+  LEFT JOIN bpmn_platform.operate_execution_publications e
+    ON e.process_instance_id = p.process_instance_id
+  LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications o
+    ON o.process_instance_id = p.process_instance_id`;
+
+const endReadSql = `
+  SELECT ${publicationHeadsSql},
+    (
+      SELECT b.through_revision::text
+      FROM bpmn_platform.operate_flow_node_occurrence_batches b
+      WHERE b.process_instance_id = p.process_instance_id
+      ORDER BY b.from_revision DESC
+      LIMIT 1
+    ) AS last_occurrence_revision,
+    COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'from_revision', b.from_revision::text,
+        'through_revision', b.through_revision::text,
+        'command_id_hex', encode(b.command_id, 'hex'),
+        'batch_json', b.batch_json
+      ) ORDER BY b.from_revision)
+      FROM (
+        SELECT * FROM bpmn_platform.operate_execution_publication_batches AS stored
+        WHERE stored.process_instance_id = p.process_instance_id AND stored.from_revision >= COALESCE(o.head_revision, 0)
+        ORDER BY stored.from_revision
+        LIMIT ${String(followingBatches)}
+      ) AS b
+    ), '[]'::jsonb) AS execution_batches,
+    COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'revision', r.revision::text,
+        'batch_from_revision', r.batch_from_revision::text,
+        'record_json', r.record_json
+      ) ORDER BY r.revision)
+      FROM bpmn_platform.operate_execution_publication_records r
+      WHERE r.process_instance_id = p.process_instance_id
+        AND r.revision > COALESCE(o.head_revision, 0)
+        AND r.revision <= (
+          SELECT next.through_revision
+          FROM bpmn_platform.operate_execution_publication_batches AS next
+          WHERE next.process_instance_id = p.process_instance_id AND next.from_revision = COALESCE(o.head_revision, 0)
+        )
+    ), '[]'::jsonb) AS execution_records,
+    COALESCE((
+      SELECT jsonb_agg(jsonb_build_object(
+        'start_revision', n.start_revision::text,
+        'start_index', n.start_index::text,
+        'occurrence_json', n.occurrence_json
+      ) ORDER BY n.start_revision, n.start_index)
+      FROM bpmn_platform.operate_flow_node_occurrences n
+      WHERE n.hosting_process_instance_id = p.process_instance_id AND ${isOpenOccurrenceSql("n")}
+    ), '[]'::jsonb) AS open_occurrence_rows,
+    (
+      SELECT c.contribution_json
+      FROM bpmn_platform.operate_step_contributions c
+      WHERE c.process_instance_id = p.process_instance_id
+    ) AS contribution_json
+  FROM ${publicationsSql}
+  WHERE p.process_instance_id = $1
+`;
+
+function decodeOccurrenceEnd(row: PostgresqlRow): StoredOccurrenceEnd {
+  const registration = decodeRegistration(row);
+  const execution = decodeExecutionHead(row, registration);
+  const occurrence = row.occurrence_identity_json === null ? null : decodeOccurrenceHead(row, registration);
+  const contribution = decodeStoredContribution(row);
+  const executionSeenAtEpochMs = requireNullablePositive(row, "execution_observed_at_epoch_ms");
+  // Lost occurrences stop before a gap, where the two histories no longer meet, and nothing goes on from them.
+  if (occurrence?.status === FlowNodeOccurrenceProjectionStatus.Lost) {
+    return { registration, execution, following: [], occurrence, open: [], contribution, executionSeenAtEpochMs };
+  }
+  const headRevision = occurrence?.headRevision ?? 0;
+  requireOccurrenceEnd(row, execution, occurrence);
+  const following = decodeExecutionBatches(row);
+  requireFollowing(following, headRevision, execution?.headRevision ?? 0);
+  requireExactExecutionRecords(following.slice(0, 1), requireObjectArray(row, "execution_records"));
+  const open = decodeOccurrenceRows(row, "open_occurrence_rows");
+  if (open.some(({ startRevision, terminal }) => startRevision > headRevision || terminal !== null)) {
+    throw new TypeError("stored open occurrences do not belong to the head");
+  }
+  requireCountedOpenSteps(registration.instance.processInstanceId, open, countsAt(contribution?.value ?? null, headRevision));
+  return { registration, execution, following, occurrence, open, contribution, executionSeenAtEpochMs };
+}
+
+function requireOccurrenceEnd(row: PostgresqlRow, execution: ExecutionPublicationHead | null, occurrence: FlowNodeOccurrenceHead | null): void {
+  const { headRevision, producerHeadRevision } = occurrence ?? { headRevision: 0, producerHeadRevision: null };
+  if ((requireNullablePositive(row, "last_occurrence_revision") ?? 0) !== headRevision) throw new TypeError("the stored occurrences do not end at their head");
+  if (headRevision === 0 ? producerHeadRevision !== null
+    : producerHeadRevision === null || producerHeadRevision < headRevision || execution === null || execution.headRevision < producerHeadRevision) {
+    throw new TypeError("the stored occurrence head has no E1 authority");
+  }
+}
+
+/** The batches follow each other from the occurrences' head on, to the end of the execution or as far as they were read. */
+function requireFollowing(following: readonly CommittedTransitionBatch[], occurrenceHead: number, executionHead: number): void {
+  let revision = occurrenceHead;
+  for (const { fromRevision, throughRevision } of following) {
+    if (fromRevision !== revision) throw new TypeError("stored E1 batches do not follow the occurrences");
+    revision = throughRevision;
+  }
+  if (revision > executionHead || (following.length < followingBatches && revision !== executionHead)) throw new TypeError("stored E1 batches do not end at its head");
+}
+
+/** The count of the open steps is compared, since they are at hand. That of the ended ones is what the pages made of it. */
+function requireCountedOpenSteps(processInstanceId: string, open: readonly ProjectedFlowNodeOccurrence[], counts: readonly StepCounts[] | null): void {
+  if (counts === null) return;
+  const counted = counts.filter(([, amount]) => amount > 0).map(([elementId, amount]) => [elementId, amount]);
+  const stored = stepCounts(processInstanceId, open).map(([elementId, amount]) => [elementId, amount]);
+  if (JSON.stringify(counted) !== JSON.stringify(stored)) throw new TypeError("stored open occurrences disagree with their count");
+}
+
+/** The stored contribution of the instance to the statistics. */
+export async function readStoredContribution(session: PostgresqlSession, processInstanceId: string): Promise<StoredContribution | null> {
+  const { rows: [row] } = await session.query({
+    text: "SELECT contribution_json FROM bpmn_platform.operate_step_contributions WHERE process_instance_id = $1",
+    values: [encodePostgresqlText(processInstanceId)],
+  });
+  try {
+    return row === undefined ? null : decodeStoredContribution(row);
+  } catch (error: unknown) {
+    throw new FlowNodeOccurrenceStoredValueError(error);
+  }
+}
+
+function decodeStoredContribution({ contribution_json: text }: PostgresqlRow): StoredContribution | null {
+  return text === null ? null : { text: String(text), value: decodeStepContribution(text) };
+}
+
 /** Reads registration, occurrence state, and the retained E1, complete or not, in one statement snapshot. */
 export async function readPostgresqlOccurrenceSnapshot(
   session: PostgresqlSession,
@@ -117,21 +294,7 @@ export async function readPostgresqlOccurrenceSnapshot(
 ): Promise<PostgresqlOccurrenceSnapshot | null> {
   const result = await session.query({
     text: `
-      SELECT
-        p.ordinal::text AS registration_ordinal,
-        p.public_identity_json,
-        p.process_locator,
-        p.observation,
-        o.identity_json AS occurrence_identity_json,
-        o.status AS occurrence_status,
-        o.head_revision::text AS occurrence_head_revision,
-        o.producer_head_revision::text AS occurrence_producer_head_revision,
-        e.identity_json AS execution_identity_json,
-        e.status AS execution_status,
-        e.head_revision::text AS execution_head_revision,
-        e.producer_head_revision::text AS execution_producer_head_revision,
-        e.current_json AS execution_current_json,
-        e.last_complete_observed_at_epoch_ms::text AS execution_observed_at_epoch_ms,
+      SELECT ${publicationHeadsSql},
         COALESCE((
           SELECT jsonb_agg(jsonb_build_object(
             'from_revision', b.from_revision::text,
@@ -171,11 +334,7 @@ export async function readPostgresqlOccurrenceSnapshot(
           FROM bpmn_platform.operate_flow_node_occurrences n
           WHERE n.hosting_process_instance_id = p.process_instance_id
         ), '[]'::jsonb) AS occurrence_rows
-      FROM bpmn_platform.operate_process_instances p
-      LEFT JOIN bpmn_platform.operate_execution_publications e
-        ON e.process_instance_id = p.process_instance_id
-      LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications o
-        ON o.process_instance_id = p.process_instance_id
+      FROM ${publicationsSql}
       WHERE p.process_instance_id = $1
     `,
     values: [encodePostgresqlText(processInstanceId)],
@@ -190,10 +349,7 @@ export async function readPostgresqlOccurrenceSnapshot(
   }
 }
 
-/** Decodes one aggregate row selected by a caller-owned coherent PostgreSQL statement. */
-export function decodePostgresqlOccurrenceSnapshotRow(
-  row: PostgresqlRow,
-): PostgresqlOccurrenceSnapshot {
+function decodePostgresqlOccurrenceSnapshotRow(row: PostgresqlRow): PostgresqlOccurrenceSnapshot {
   const registration = decodeRegistration(row);
   const execution = decodeExecution(row, registration);
   return {
@@ -218,7 +374,7 @@ export function encodePostgresqlText(value: string): Buffer {
   return Buffer.from(exact, "utf8");
 }
 
-/** The registration alone of a row as `decodePostgresqlOccurrenceSnapshotRow` takes it. */
+/** The registration alone of a row with the columns of `publicationHeadsSql`. */
 export function decodeRegistration(row: PostgresqlRow): OperateProcessRegistration {
   const encoded = requireString(row, "public_identity_json");
   const instance = decodePublicProcessInstanceIdentity(JSON.parse(encoded));
@@ -241,10 +397,7 @@ export function decodeRegistration(row: PostgresqlRow): OperateProcessRegistrati
   };
 }
 
-function decodeExecution(
-  row: PostgresqlRow,
-  registration: OperateProcessRegistration,
-): ExecutionPublicationProjectionImage | null {
+function decodeExecutionHead(row: PostgresqlRow, registration: OperateProcessRegistration): ExecutionPublicationHead | null {
   if (row.execution_identity_json === null) return null;
   const identity = projectionIdentityFromRegistration(registration);
   const storedIdentity = decodeExactJson(
@@ -261,11 +414,18 @@ function decodeExecution(
     row,
     "execution_producer_head_revision",
   );
-  const storedCurrent = decodeRetainedCurrent(identity, { headRevision, producerHeadRevision }, row.execution_current_json);
+  return { identity, status, headRevision, producerHeadRevision, current: decodeRetainedCurrent(identity, { headRevision, producerHeadRevision }, row.execution_current_json) };
+}
+
+function decodeExecution(
+  row: PostgresqlRow,
+  registration: OperateProcessRegistration,
+): ExecutionPublicationProjectionImage | null {
+  const head = decodeExecutionHead(row, registration);
+  if (head === null) return null;
   const batches = decodeExecutionBatches(row);
   requireExactExecutionRecords(batches, requireObjectArray(row, "execution_records"));
-  return replayStoredExecutionPublication(
-    identity, { status, headRevision, producerHeadRevision, current: storedCurrent }, batches, decodeExecutionGaps(row.execution_gaps));
+  return replayStoredExecutionPublication(head.identity, head, batches, decodeExecutionGaps(row.execution_gaps));
 }
 
 function decodeExecutionBatches(row: PostgresqlRow): CommittedTransitionBatch[] {
@@ -329,7 +489,7 @@ function decodeOccurrence(
   } else if (batches.length > 0 || producerHeadRevision !== null) {
     throw new TypeError("revision-zero occurrence projection retained content");
   }
-  const storedOccurrences = decodeOccurrenceRows(row);
+  const storedOccurrences = decodeOccurrenceRows(row, "occurrence_rows");
   if (
     image.headRevision !== headRevision ||
     storedOccurrences.length !== image.occurrences.length ||
@@ -359,8 +519,8 @@ function decodeOccurrenceBatches(row: PostgresqlRow): FlowNodeOccurrenceBatch[] 
   });
 }
 
-function decodeOccurrenceRows(row: PostgresqlRow): ProjectedFlowNodeOccurrence[] {
-  return requireObjectArray(row, "occurrence_rows").map((stored) => {
+function decodeOccurrenceRows(row: PostgresqlRow, field: "occurrence_rows" | "open_occurrence_rows"): ProjectedFlowNodeOccurrence[] {
+  return requireObjectArray(row, field).map((stored) => {
     const encoded = requireString(stored, "occurrence_json");
     const occurrence = JSON.parse(encoded) as ProjectedFlowNodeOccurrence;
     if (

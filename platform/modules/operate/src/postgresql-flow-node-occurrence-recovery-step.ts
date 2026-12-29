@@ -16,26 +16,26 @@ import { tellsWhatIsGone } from "./engine-population.js";
 import type { EnginePopulationService } from "./engine-population.js";
 import { isFinal } from "./execution-publication-projection.js";
 import {
-  applyFlowNodeOccurrencePage,
-  createEmptyFlowNodeOccurrenceProjection,
+  continueFlowNodeOccurrences,
   FlowNodeOccurrenceProjectionStatus,
   FlowNodeOccurrenceStoredValueError,
   isFinalWith,
   occurrenceIdentityFromRegistration,
 } from "./flow-node-occurrence-projection.js";
 import type {
+  FlowNodeOccurrenceAddition,
   FlowNodeOccurrenceGateway,
 } from "./flow-node-occurrence-projection.js";
 import {
   hasReadyExecutionAuthority,
-  readPostgresqlOccurrenceSnapshot,
+  readStoredOccurrenceEnd,
 } from "./flow-node-occurrence-storage.js";
 import type {
-  PostgresqlOccurrenceSnapshot,
+  StoredOccurrenceEnd,
 } from "./flow-node-occurrence-storage.js";
 import { lockEnginePopulation } from "./postgresql-engine-population-repository.js";
 import { decodeOperateRecoveryCandidateKey } from "./postgresql-operate-recovery-candidates.js";
-import { applyPreparedFlowNodeOccurrencePage, markFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
+import { applyPreparedFlowNodeOccurrences, headOf, markFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
 import type { PreparedOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
 import {
   completeWithoutDatabaseChange,
@@ -60,7 +60,8 @@ export type PostgresqlFlowNodeOccurrenceRecoveryStepOptions = Readonly<{
 }>;
 
 /**
- * Prepares one occurrence page only after reading its retained E1 authority coherently.
+ * Prepares one occurrence page only after reading its retained E1 authority coherently. Of both histories it reads the ends alone
+ * (`readStoredOccurrenceEnd`), so that a step costs the same however long they are.
  *
  * E1 is the authority for which semantic revisions may exist. A page that is ahead of it is taken up to it, and while
  * retained E1 is not complete, or has nothing that the occurrences lack, the step retries until E1 recovery catches up. Neither
@@ -79,9 +80,9 @@ export class PostgresqlFlowNodeOccurrenceRecoveryStep {
     candidateKey: Uint8Array,
   ): Promise<PostgresqlOperateRecoveryStepResult> {
     const processInstanceId = decodeOperateRecoveryCandidateKey(candidateKey);
-    let snapshot: PostgresqlOccurrenceSnapshot | null;
+    let snapshot: StoredOccurrenceEnd | null;
     try {
-      snapshot = await readPostgresqlOccurrenceSnapshot(
+      snapshot = await readStoredOccurrenceEnd(
         this.#options.runtime,
         processInstanceId,
       );
@@ -207,16 +208,14 @@ function prepareAvailable(
   prepared: PreparedOccurrences,
   page: FlowNodeOccurrencePage,
 ): PostgresqlOperateRecoveryStepResult {
-  const { registration, execution, occurrence } = prepared;
+  const { execution, following, occurrence, open } = prepared;
   if (page.headRevision > execution.headRevision && execution.headRevision === (occurrence?.headRevision ?? 0)) {
     // The occurrences are as far as the stored execution, which has to go on first.
     return retry(PostgresqlOperateRecoveryRetryReason.ExecutionAuthorityNotReady, null);
   }
-  const prior = occurrence ?? createEmptyFlowNodeOccurrenceProjection(
-    occurrenceIdentityFromRegistration(registration),
-  );
+  let added: FlowNodeOccurrenceAddition;
   try {
-    applyFlowNodeOccurrencePage(prior, page, execution, "mayDiffer");
+    added = continueFlowNodeOccurrences({ head: headOf(prepared), open }, page, { head: execution, following });
   } catch (error: unknown) {
     return fail(
       PostgresqlOperateRecoveryFailureCode.ChangedOverlap,
@@ -228,7 +227,7 @@ function prepareAvailable(
     kind: PostgresqlOperateRecoveryStepKind.Complete,
     cause: null,
     apply: async (session) => {
-      await applyPreparedFlowNodeOccurrencePage(session, prepared, page);
+      await applyPreparedFlowNodeOccurrences(session, prepared, added, page.headRevision > execution.headRevision ? { atEpochMs: prepared.executionSeenAtEpochMs } : "now");
     },
   };
 }

@@ -18,7 +18,6 @@ import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-te
 import {
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
-import { executionGapsSql } from "./execution-publication-storage.js";
 import { unavailableFlowNodeMetrics } from "./flow-node-metrics-aggregation-service.js";
 import type { FlowNodeMetricsAnswer } from "./flow-node-metrics-aggregation-service.js";
 import { FlowNodeMetricsTally, noStepTotals } from "./flow-node-metrics-tally.js";
@@ -27,7 +26,6 @@ import {
   FlowNodeOccurrenceProjectionStatus,
 } from "./flow-node-occurrence-projection.js";
 import {
-  decodePostgresqlOccurrenceSnapshotRow,
   decodeRegistration,
 } from "./flow-node-occurrence-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
@@ -38,18 +36,12 @@ import {
   unavailableProjectionRead,
 } from "./postgresql-projection-read.js";
 import type { PostgresqlProjectionRead } from "./postgresql-projection-read.js";
-import { countableHeadersSql, postgresqlStepStatisticsTables } from "./postgresql-step-statistics.js";
-import { decodeStepContribution, stepContribution, stoppedColumns } from "./step-contribution.js";
+import { postgresqlStepStatisticsTables } from "./postgresql-step-statistics.js";
+import { decodeStepContribution, stoppedColumns } from "./step-contribution.js";
 import type { StepContribution } from "./step-contribution.js";
 
 /** How many instances that the totals do not hold one statistics answer takes. */
 export const maximumOpenStoredInstances = 1_000;
-
-/**
- * How many instances stored before the statistics were are counted from their histories while recovery has not counted them
- * yet: a history takes several milliseconds, a stored contribution next to nothing.
- */
-const maximumUncountedInstances = 100;
 
 /** Configuration for one exact-definition PostgreSQL metrics reader. */
 export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
@@ -63,8 +55,8 @@ export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
  * Answers the statistics of one exact definition version from one SQL statement, and so from one PostgreSQL snapshot.
  *
  * The final instances come as stored totals, so that how many there are does not matter. Every other one, at most 1,000,
- * comes with its stored contribution, whose steps must be whole at its revision and seen there within the maximum age, or,
- * where it was stored before the statistics were, with its history. So each counts at one moment of its own. An instance
+ * comes with its stored contribution, whose steps must be whole at its revision and seen there within the maximum age. So each
+ * counts at one moment of its own. No history is read: while recovery has not counted an instance, there is no answer. An instance
  * that was ended outside the engine and can be read no more counts with what is retained of it, however old. One whose
  * steps were never read adds nothing and is only told of, until the maximum age has passed since its registration. One of
  * whose steps some can no longer be reached is only told of too, however long ago that was. An
@@ -121,7 +113,7 @@ const exactVersion = "process_id = $1 AND definition_version = $2 AND source_sha
 /**
  * One more row than the limit tells that there are too many. Keeping the population cut, the totals and every other
  * instance's facts in this statement prevents an instance that is registered or finishes meanwhile from being left out or
- * counted twice. The totals stand in the first row alone, and a history is read only where nothing was counted yet.
+ * counted twice. The totals stand in the first row alone.
  */
 const metricsReadSql = `
   WITH statement_clock AS MATERIALIZED (
@@ -149,16 +141,10 @@ const metricsReadSql = `
       p.*,
       row_number() OVER (ORDER BY p.population_ordinal) AS place,
       contribution.contribution_json,
-      (contribution.process_instance_id IS NULL AND ${countableHeadersSql}) IS TRUE AS uncounted,
-      execution.identity_json AS execution_identity_json,
       execution.status AS execution_status,
       execution.head_revision AS execution_head_revision,
       execution.producer_head_revision AS execution_producer_head_revision,
-      execution.current_json AS execution_current_json,
       execution.last_complete_observed_at_epoch_ms AS execution_observed_at_epoch_ms,
-      execution.current_process_status,
-      execution.current_stopped,
-      occurrence.identity_json AS occurrence_identity_json,
       occurrence.status AS occurrence_status,
       occurrence.head_revision AS occurrence_head_revision,
       occurrence.producer_head_revision AS occurrence_producer_head_revision,
@@ -170,11 +156,6 @@ const metricsReadSql = `
       ON execution.process_instance_id = p.process_instance_id
     LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
       ON occurrence.process_instance_id = p.process_instance_id
-  ),
-  histories AS MATERIALIZED (
-    SELECT p.process_instance_id
-    FROM members AS p
-    WHERE p.uncounted AND (SELECT count(*) FROM members WHERE uncounted) <= ${String(maximumUncountedInstances)}
   )
   SELECT
     clock.now_epoch_ms::text,
@@ -219,63 +200,17 @@ const metricsReadSql = `
     p.observation,
     p.registered_at_epoch_ms::text,
     p.contribution_json,
-    CASE WHEN history.process_instance_id IS NOT NULL THEN p.execution_identity_json END AS execution_identity_json,
     p.execution_status,
     p.execution_head_revision::text,
     p.execution_producer_head_revision::text,
-    CASE WHEN history.process_instance_id IS NOT NULL THEN p.execution_current_json END AS execution_current_json,
     p.execution_observed_at_epoch_ms::text,
-    p.current_process_status,
-    p.current_stopped,
-    CASE WHEN history.process_instance_id IS NOT NULL THEN p.occurrence_identity_json END AS occurrence_identity_json,
     p.occurrence_status,
     p.occurrence_head_revision::text,
     p.occurrence_producer_head_revision::text,
-    p.occurrence_observed_at_epoch_ms::text,
-    history.process_instance_id IS NOT NULL AS with_history,
-    CASE WHEN history.process_instance_id IS NOT NULL THEN ${executionGapsSql("p.process_instance_id")} END AS execution_gaps,
-    CASE WHEN history.process_instance_id IS NOT NULL THEN COALESCE((
-      SELECT jsonb_agg(jsonb_build_object(
-        'from_revision', b.from_revision::text,
-        'through_revision', b.through_revision::text,
-        'command_id_hex', encode(b.command_id, 'hex'),
-        'batch_json', b.batch_json
-      ) ORDER BY b.from_revision)
-      FROM bpmn_platform.operate_execution_publication_batches AS b
-      WHERE b.process_instance_id = p.process_instance_id
-    ), '[]'::jsonb) END AS execution_batches,
-    CASE WHEN history.process_instance_id IS NOT NULL THEN COALESCE((
-      SELECT jsonb_agg(jsonb_build_object(
-        'revision', r.revision::text,
-        'batch_from_revision', r.batch_from_revision::text,
-        'record_json', r.record_json
-      ) ORDER BY r.revision)
-      FROM bpmn_platform.operate_execution_publication_records AS r
-      WHERE r.process_instance_id = p.process_instance_id
-    ), '[]'::jsonb) END AS execution_records,
-    CASE WHEN history.process_instance_id IS NOT NULL THEN COALESCE((
-      SELECT jsonb_agg(jsonb_build_object(
-        'from_revision', b.from_revision::text,
-        'through_revision', b.through_revision::text,
-        'command_id_hex', encode(b.command_id, 'hex'),
-        'batch_json', b.batch_json
-      ) ORDER BY b.from_revision)
-      FROM bpmn_platform.operate_flow_node_occurrence_batches AS b
-      WHERE b.process_instance_id = p.process_instance_id
-    ), '[]'::jsonb) END AS occurrence_batches,
-    CASE WHEN history.process_instance_id IS NOT NULL THEN COALESCE((
-      SELECT jsonb_agg(jsonb_build_object(
-        'start_revision', n.start_revision::text,
-        'start_index', n.start_index::text,
-        'occurrence_json', n.occurrence_json
-      ) ORDER BY n.start_revision, n.start_index)
-      FROM bpmn_platform.operate_flow_node_occurrences AS n
-      WHERE n.hosting_process_instance_id = p.process_instance_id
-    ), '[]'::jsonb) END AS occurrence_rows
+    p.occurrence_observed_at_epoch_ms::text
   FROM statement_clock AS clock
   LEFT JOIN population_control AS control ON true
   LEFT JOIN members AS p ON true
-  LEFT JOIN histories AS history ON history.process_instance_id = p.process_instance_id
   ORDER BY p.population_ordinal ASC NULLS LAST
 `;
 
@@ -353,20 +288,12 @@ function decodeTotals(row: MetricsReadRow): StepTotals {
   };
 }
 
-/** One instance beside the totals: what it adds, stored or from its history, or `null` where nothing can be counted now. */
+/** One instance beside the totals: what it adds, or `null` where nothing is counted of it. */
 function decodeMember(row: MetricsReadRow): Readonly<{ registration: OperateProcessRegistration; contribution: StepContribution | null }> {
-  if (row.with_history !== true) {
-    return {
-      registration: decodeRegistration(row),
-      contribution: row.contribution_json === null ? null : decodeStepContribution(row.contribution_json),
-    };
-  }
-  const { registration, execution, occurrence } = decodePostgresqlOccurrenceSnapshotRow(row);
-  const current = execution?.current ?? null;
-  if ((current?.state.status ?? null) !== row.current_process_status || (current?.stopped ?? null) !== row.current_stopped) {
-    throw new TypeError("metrics execution state drifted from redundant columns");
-  }
-  return { registration, contribution: stepContribution(registration.instance.processInstanceId, execution, occurrence) };
+  return {
+    registration: decodeRegistration(row),
+    contribution: row.contribution_json === null ? null : decodeStepContribution(row.contribution_json),
+  };
 }
 
 /** An execution that was read and has a fault, or steps that were read in part, are not the same as nothing read yet. */
@@ -512,7 +439,6 @@ type MetricsReadRow = PostgresqlRow & Readonly<{
   source_sha256: unknown;
   registered_at_epoch_ms: unknown;
   contribution_json: unknown;
-  with_history: unknown;
   execution_status: unknown;
   execution_head_revision: unknown;
   execution_producer_head_revision: unknown;
@@ -521,6 +447,4 @@ type MetricsReadRow = PostgresqlRow & Readonly<{
   occurrence_head_revision: unknown;
   occurrence_producer_head_revision: unknown;
   occurrence_observed_at_epoch_ms: unknown;
-  current_process_status: unknown;
-  current_stopped: unknown;
 }>;

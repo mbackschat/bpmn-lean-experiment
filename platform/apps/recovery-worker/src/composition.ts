@@ -543,7 +543,7 @@ function createDomainRecoveryBindings(
         OperatePostgresqlRecoveryFamily.StepStatistics,
         config.candidateLimit,
       ),
-      handle: async (lease, context) => await handleStepStatistics(database, lease.itemKey, context),
+      handle: async (lease, context) => await handleStepStatistics(lease.itemKey, context),
     },
     {
       family: RecoveryWorkerFamily.WorkAudit,

@@ -18,7 +18,7 @@ import type { ExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
 
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { completedPage, current, firstPage, headOnlyPage, identity, registration, secondPage } from "../execution-publication-fixture.ts";
-import { occurrenceFirstPage } from "../flow-node-occurrence-fixture.ts";
+import { occurrenceFirstPage, occurrenceSecondPage } from "../flow-node-occurrence-fixture.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
 import { assertListsAreWhole, candidateKey, observeExecution, observeOccurrence, prepareExecution, readExecution, readOccurrences } from "./postgresql-projection-fixture.ts";
 
@@ -210,12 +210,24 @@ if (baseUrl === undefined) {
     assert.deepEqual(await losses(), lossesWith({ givenUp: listed }));
   });
 
-  test("damage in an old part leaves the execution to go on and gives the steps up, and the instance is told as given up, once, also after a gap", async () => {
+  test("damage in an old part leaves both histories to go on and is told by whoever reads that part", async () => {
+    const exact = await start();
+    await observeExecution(runtime, exact, firstPage());
+    await observeOccurrence(runtime, exact, occurrenceFirstPage());
+    await runtime.query({ text: "DELETE FROM bpmn_platform.operate_execution_publication_records WHERE revision = 1" });
+    await observeExecution(runtime, exact, secondPage());
+    await observeOccurrence(runtime, exact, occurrenceSecondPage());
+    await assert.rejects(readOccurrences(runtime, id), { name: "FlowNodeOccurrenceStoredValueError" });
+    const { rows } = await runtime.query({ text: "SELECT head_revision::int AS head, status FROM bpmn_platform.operate_flow_node_occurrence_publications" });
+    assert.deepEqual([rows, await metrics(), await losses()], [[{ head: 3, status: "healthy" }], [1, 0, 0, 0, 2], lossesWith({})]);
+  });
+
+  test("damage where the steps go on leaves the execution to go on and gives the steps up, and the instance is told as given up, once, also after a gap", async () => {
     const exact = await start();
     await observeExecution(runtime, exact, firstPage());
     await observeOccurrence(runtime, exact, occurrenceFirstPage());
     await observeExecution(runtime, exact, secondPage());
-    await runtime.query({ text: "DELETE FROM bpmn_platform.operate_execution_publication_records WHERE revision = 1" });
+    await runtime.query({ text: "DELETE FROM bpmn_platform.operate_flow_node_occurrence_batches" });
     await runtime.transaction(await complete(available(headOnlyPage(3, true))));
     const steps = await new PostgresqlFlowNodeOccurrenceRecoveryStep({ runtime, gateway: { observe: async () => assert.fail("the engine was asked") } }).prepare(candidateKey(exact));
     assert.deepEqual([steps.kind, "code" in steps && steps.code], ["fail", "storedCorruption"]);

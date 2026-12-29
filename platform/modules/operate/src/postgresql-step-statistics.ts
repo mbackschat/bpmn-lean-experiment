@@ -1,18 +1,18 @@
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { ExecutionPublicationProjectionStatus } from "./execution-publication-contracts.js";
+import { ExecutionPublicationProjectionStatus, ExecutionPublicationStoredValueError } from "./execution-publication-contracts.js";
 import type { ExecutionPublicationHead } from "./execution-publication-contracts.js";
 import { isFinal } from "./execution-publication-projection.js";
-import { lockProjectedInstance, readStoredExecutionHead, sameExecutionHead } from "./execution-publication-storage.js";
-import { FlowNodeOccurrenceStoredValueError } from "./flow-node-occurrence-projection.js";
-import type { FlowNodeOccurrenceHead, FlowNodeOccurrenceProjectionImage, ProjectedFlowNodeOccurrence } from "./flow-node-occurrence-projection.js";
-import { readPostgresqlOccurrenceSnapshot, readStoredOccurrenceHead, sameOccurrenceHead } from "./flow-node-occurrence-storage.js";
+import { lockProjectedInstance, readStoredExecutionHead } from "./execution-publication-storage.js";
+import { FlowNodeOccurrenceProjectionStatus, FlowNodeOccurrenceStoredValueError } from "./flow-node-occurrence-projection.js";
+import type { FlowNodeOccurrenceHead } from "./flow-node-occurrence-projection.js";
+import { isOpenOccurrenceSql, readStoredContribution, readStoredOccurrenceHead } from "./flow-node-occurrence-storage.js";
+import type { StoredContribution } from "./flow-node-occurrence-storage.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
-import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
 import { encodePostgresqlByteText } from "./process-instance-values.js";
-import { decodeStepContribution, isBehind, replaceStepContribution, stepContribution, stepContributionOfHeads } from "./step-contribution.js";
-import type { StepContribution, StepStatisticsTables } from "./step-contribution.js";
+import { carriedContribution, countsAt, inOrder, replaceStepContribution } from "./step-contribution.js";
+import type { CountedSteps, StepContribution, StepCounts, StepStatisticsTables } from "./step-contribution.js";
 
 export const postgresqlStepStatisticsTables: StepStatisticsTables = {
   contributions: "bpmn_platform.operate_step_contributions",
@@ -21,31 +21,40 @@ export const postgresqlStepStatisticsTables: StepStatisticsTables = {
   id: encodePostgresqlByteText,
 };
 
-/** Where `stepContribution` of the stored headers `execution` and `occurrence`, the aliases of a statement, is not `null`. */
-export const countableHeadersSql = `(
-  execution.status = 'endedOutside'
-  OR occurrence.status = 'lost'
-  OR (
-    execution.status = 'healthy' AND occurrence.status IN ('healthy', 'unavailable')
-    AND occurrence.head_revision < execution.head_revision
-    AND occurrence.producer_head_revision = occurrence.head_revision
-  )
-  OR (
-    execution.status = 'healthy' AND execution.current_json IS NOT NULL
-    AND execution.head_revision = execution.producer_head_revision
-    AND (
-      (occurrence.status IN ('healthy', 'unavailable')
-        AND occurrence.head_revision = execution.head_revision
-        AND occurrence.producer_head_revision = execution.head_revision)
-      OR (occurrence.status = 'endedOutside' AND execution.current_stopped IS NOT NULL)
-    )
-  )
-)`;
+/**
+ * The instances that `countStoredSteps` has something to store for: those whose steps nobody has counted up to their head, however far
+ * the engine is, and those that count without steps and have no contribution at all. What it stores takes an instance off this
+ * list. Steps that contradict the engine are left out, and so is an instance that the totals hold.
+ */
+export const uncountedInstancesSql = `
+  SELECT process.process_instance_id AS candidate_key
+  FROM bpmn_platform.operate_process_instances AS process
+  INNER JOIN bpmn_platform.operate_execution_publications AS execution
+    ON execution.process_instance_id = process.process_instance_id
+  LEFT JOIN bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
+    ON occurrence.process_instance_id = process.process_instance_id
+  LEFT JOIN ${postgresqlStepStatisticsTables.contributions} AS contribution
+    ON contribution.process_instance_id = process.process_instance_id
+  WHERE NOT process.counted AND CASE
+    WHEN occurrence.status = 'lost' OR (
+      (execution.status = 'endedOutside' OR (execution.current_stopped IS NOT NULL AND occurrence.status = 'endedOutside'))
+      AND (
+        execution.current_json IS NOT NULL AND execution.head_revision = execution.producer_head_revision
+        AND occurrence.status <> 'gap'
+        AND occurrence.head_revision = execution.head_revision AND occurrence.producer_head_revision = execution.head_revision
+      ) IS NOT TRUE
+    ) THEN contribution.contribution_json IS NULL
+    ELSE occurrence.status <> 'gap' AND occurrence.head_revision > 0 AND (
+      starts_with(contribution.contribution_json, '{"headRevision":' || occurrence.head_revision::text || ',')
+      AND position('"steps":[' in contribution.contribution_json) > 0
+    ) IS NOT TRUE
+  END
+`;
 
 type Instance = Readonly<{ processInstanceId: string; definition: DeployedDefinitionVersion }>;
 
 /**
- * Makes the stored contribution of an instance `next`, in the transaction that writes a projection, under the instance's lock.
+ * Makes the stored contribution of an instance, which is `prior`, to `next`, in the transaction that writes a projection, under the instance's lock.
  * The registration says whether the totals hold the instance for good, for an index of those they do not. Recovery's lists look at
  * no closed instance that they hold and whose projections have a usual status, so a contribution is final only where neither
  * projection needs another reading.
@@ -53,85 +62,51 @@ type Instance = Readonly<{ processInstanceId: string; definition: DeployedDefini
 export async function settleStepContribution(
   session: PostgresqlSession,
   instance: Instance,
+  prior: StoredContribution | null,
   next: StepContribution | null,
 ): Promise<void> {
-  const { rows: [stored] } = await session.query({
-    text: `SELECT contribution_json FROM ${postgresqlStepStatisticsTables.contributions} WHERE process_instance_id = $1`,
-    values: [encodePostgresqlByteText(instance.processInstanceId)],
-  });
-  const prior = stored === undefined ? null : String(stored.contribution_json);
-  if (next?.final !== (prior === null ? undefined : decodeStepContribution(prior).final)) {
+  if (next?.final !== prior?.value.final) {
     await session.query({
       text: "UPDATE bpmn_platform.operate_process_instances SET counted = $2 WHERE process_instance_id = $1 AND counted <> $2",
       values: [encodePostgresqlByteText(instance.processInstanceId), next?.final === true],
     });
   }
-  for (const statement of replaceStepContribution(postgresqlStepStatisticsTables, instance, prior, next)) {
+  for (const statement of replaceStepContribution(postgresqlStepStatisticsTables, instance, prior?.text ?? null, next)) {
     await session.query(statement);
   }
 }
 
-/** The steps of an instance, read before the transaction that counts it anew: PostgreSQL limits the time for which one may stand idle, and a history has no limit. */
-export type PreparedSteps = FlowNodeOccurrenceProjectionImage | typeof damagedSteps | null;
-
-/** Steps that cannot be decoded contribute nothing: whoever reads them reports the damage, and the execution is not at fault for it. */
-const damagedSteps = "damaged";
-
-/** Reads the steps that `settleExecutionContribution` will ask for once the stored execution goes from `prior` to `next`, `null` where it needs none. */
-export async function prepareSteps(
-  session: PostgresqlSession, registration: OperateProcessRegistration, prior: ExecutionPublicationHead | null, next: ExecutionPublicationHead,
-): Promise<PreparedSteps> {
-  if (!isOverForGood(prior) && !isOverForGood(next)) return null;
-  const { processInstanceId } = registration.instance;
-  try {
-    let isNeeded = false;
-    contributionAfter(processInstanceId, prior, next, await readStoredOccurrenceHead(session, registration), () => {
-      isNeeded = true;
-      return [];
-    });
-    return isNeeded ? (await readPostgresqlOccurrenceSnapshot(session, processInstanceId))?.occurrence ?? null : null;
-  } catch (error: unknown) {
-    if (!(error instanceof FlowNodeOccurrenceStoredValueError)) throw error;
-    return damagedSteps;
-  }
-}
-
 /**
- * Settles the contribution in the transaction that brings the stored execution from `prior` to `next`. The steps' head is read
- * there, and the steps themselves are those `prepared` before, as long as that head is still theirs (`FlowNodeOccurrenceHead`).
+ * Settles the contribution in the transaction that brings the stored execution from `prior` to `next`. The steps are not read: what
+ * they count stands in the stored contribution, and where nobody has counted them the family of the statistics does.
  */
 export async function settleExecutionContribution(
-  session: PostgresqlSession, registration: OperateProcessRegistration,
-  prior: ExecutionPublicationHead | null, next: ExecutionPublicationHead, prepared: PreparedSteps,
+  session: PostgresqlSession, registration: OperateProcessRegistration, prior: ExecutionPublicationHead | null, next: ExecutionPublicationHead,
 ): Promise<void> {
   const { instance } = registration;
-  let contribution: StepContribution | null | typeof unchanged = null;
-  if (prepared !== damagedSteps) {
-    try {
-      const head = await readStoredOccurrenceHead(session, registration);
-      contribution = contributionAfter(instance.processInstanceId, prior, next, head, () => {
-        if (prepared === null || !sameOccurrenceHead(prepared, head)) throw new PostgresqlOperateRecoveryFenceError();
-        return prepared.occurrences;
-      });
-    } catch (error: unknown) {
-      if (!(error instanceof FlowNodeOccurrenceStoredValueError)) throw error;
-    }
+  const stored = await readStoredContribution(session, instance.processInstanceId);
+  let contribution: StepContribution | null = null;
+  try {
+    const steps = await readStoredOccurrenceHead(session, registration);
+    if (steps !== null && !isOverForGood(prior) && goesOnBehind(steps, next)) return;
+    contribution = carriedContribution(next, steps, {
+      counts: steps === null ? null : countsAt(stored?.value ?? null, steps.headRevision),
+      anyOpen: isFinal(next) && await hasOpenSteps(session, instance.processInstanceId),
+    });
+  } catch (error: unknown) {
+    // Whoever reads the steps reports the damage, and the execution is not at fault for it: they contribute nothing.
+    if (!(error instanceof FlowNodeOccurrenceStoredValueError)) throw error;
   }
-  if (contribution !== unchanged) await settleStepContribution(session, instance, contribution);
+  await settleStepContribution(session, instance, stored, contribution);
 }
 
-const unchanged = "unchanged";
-
 /**
- * What the instance contributes once its execution went from `prior` to `next`. A running instance whose steps stay behind goes on
- * counting as it did when they were stored, which is the ordinary end too: its last steps are read after it.
+ * Whether the steps stay behind the execution and are still read. Their count then stands as it is, whole at the engine's head or not,
+ * and their own pages carry it on. That is the ordinary end too: the last steps are read after it.
  */
-function contributionAfter(
-  processInstanceId: string, prior: ExecutionPublicationHead | null, next: ExecutionPublicationHead,
-  steps: FlowNodeOccurrenceHead | null, read: () => readonly ProjectedFlowNodeOccurrence[],
-): StepContribution | null | typeof unchanged {
-  if (steps !== null && !isOverForGood(prior) && isBehind(steps, next)) return unchanged;
-  return stepContributionOfHeads(processInstanceId, next, steps, read);
+function goesOnBehind(steps: FlowNodeOccurrenceHead, execution: ExecutionPublicationHead): boolean {
+  return execution.status === ExecutionPublicationProjectionStatus.Healthy && steps.headRevision < execution.headRevision &&
+    (steps.status === FlowNodeOccurrenceProjectionStatus.Healthy || steps.status === FlowNodeOccurrenceProjectionStatus.Unavailable);
 }
 
 /** Whether the instance can have a final contribution. That of a running one follows its occurrences alone. */
@@ -139,23 +114,72 @@ export function isOverForGood(execution: ExecutionPublicationHead | null): boole
   return execution !== null && (isFinal(execution) || execution.status === ExecutionPublicationProjectionStatus.EndedOutside);
 }
 
+async function hasOpenSteps(session: PostgresqlSession, processInstanceId: string): Promise<boolean> {
+  const { rows } = await session.query({
+    text: `
+      SELECT 1 AS open
+      FROM bpmn_platform.operate_flow_node_occurrences AS step
+      WHERE step.hosting_process_instance_id = $1 AND ${isOpenOccurrenceSql("step")}
+      LIMIT 1
+    `,
+    values: [encodePostgresqlByteText(processInstanceId)],
+  });
+  return rows.length > 0;
+}
+
 /**
- * Prepares the count of an instance whose projections were stored before the statistics were; what it returns belongs in a
- * transaction of its own: one that held a version's totals and waited for another instance could block the writer of that
- * instance for good. Damaged projections throw `FlowNodeOccurrenceStoredValueError`, and an instance that another writer
- * changed or counted meanwhile `PostgresqlOperateRecoveryFenceError`.
+ * Counts the steps of one instance up to their head, in a transaction of its own, and stores its contribution. The instance's
+ * lock is held meanwhile, so that a busy instance cannot be faster again and again; the totals of its version are taken only
+ * after it. Damaged projections throw `FlowNodeOccurrenceStoredValueError`.
  */
-export async function prepareStoredCount(reader: PostgresqlSession, processInstanceId: string): Promise<(session: PostgresqlSession) => Promise<void>> {
-  const stored = await readPostgresqlOccurrenceSnapshot(reader, processInstanceId);
-  if (stored === null) return async () => undefined;
-  const { registration, execution, occurrence } = stored;
-  const contribution = stepContribution(processInstanceId, execution, occurrence);
-  return async (session) => {
-    await lockProjectedInstance(session, processInstanceId);
-    const head = (await readStoredExecutionHead(session, processInstanceId))?.head ?? null;
-    if (!sameExecutionHead(head, execution) || !sameOccurrenceHead(await readStoredOccurrenceHead(session, registration), occurrence)) {
-      throw new PostgresqlOperateRecoveryFenceError();
-    }
-    await settleStepContribution(session, registration.instance, contribution);
-  };
+export async function countStoredSteps(session: PostgresqlSession, processInstanceId: string): Promise<void> {
+  await lockProjectedInstance(session, processInstanceId);
+  let stored;
+  try {
+    stored = await readStoredExecutionHead(session, processInstanceId);
+  } catch (error: unknown) {
+    if (error instanceof ExecutionPublicationStoredValueError) throw new FlowNodeOccurrenceStoredValueError(error);
+    throw error;
+  }
+  if (stored === null) return;
+  const { registration, head } = stored;
+  const steps = await readStoredOccurrenceHead(session, registration);
+  const counted = steps === null || steps.status === FlowNodeOccurrenceProjectionStatus.Lost
+    ? { counts: null, anyOpen: false } : await countedSteps(session, processInstanceId);
+  await settleStepContribution(
+    session, registration.instance, await readStoredContribution(session, processInstanceId), carriedContribution(head, steps, counted));
+}
+
+/**
+ * `stepCounts` of all steps of the instance `$1`, made by the database from the canonical text, in which a quotation mark within an id is
+ * escaped, so that nothing else in it reads like these members. `$2` is that text up to the element's id. What is not of the
+ * instance's own diagram comes as one group without an element, and a text that is none of a step is found by the sum.
+ */
+export const postgresqlStepCountSql = `
+  SELECT
+    CASE WHEN starts_with(step.occurrence_json, $2::text) AND position('"role":"element"}' in step.occurrence_json) > 0
+      THEN split_part(split_part(step.occurrence_json, '"elementId":', 2), ',"activation":', 1) END AS element_json,
+    count(*)::text AS steps,
+    count(*) FILTER (WHERE right(step.occurrence_json, 16) = '"terminal":null}')::text AS open,
+    count(*) FILTER (WHERE right(step.occurrence_json, 23) = '"terminal":"completed"}')::text AS completed,
+    count(*) FILTER (WHERE right(step.occurrence_json, 23) = '"terminal":"cancelled"}')::text AS cancelled
+  FROM bpmn_platform.operate_flow_node_occurrences AS step
+  WHERE step.hosting_process_instance_id = $1
+  GROUP BY element_json
+`;
+
+async function countedSteps(session: PostgresqlSession, processInstanceId: string): Promise<CountedSteps> {
+  const { rows } = await session.query({
+    text: postgresqlStepCountSql,
+    values: [encodePostgresqlByteText(processInstanceId), `{"occurrence":{"processInstanceId":${JSON.stringify(processInstanceId)},"elementId":`],
+  });
+  const counts: StepCounts[] = [];
+  let anyOpen = false;
+  for (const { element_json: element, steps, ...ends } of rows) {
+    const [open, completed, cancelled] = [Number(ends.open), Number(ends.completed), Number(ends.cancelled)] as const;
+    if (open + completed + cancelled !== Number(steps)) throw new FlowNodeOccurrenceStoredValueError(new TypeError("a stored occurrence says neither that it is open nor how it ended"));
+    anyOpen ||= open > 0;
+    if (element !== null) counts.push([JSON.parse(String(element)) as string, open, completed, cancelled]);
+  }
+  return { counts: inOrder(counts), anyOpen };
 }

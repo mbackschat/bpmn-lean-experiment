@@ -1,14 +1,9 @@
-import { flowNodeOccurrenceKeyText } from "@bpmn-lean/platform-contracts";
-import type {
-  FlowNodeOccurrenceBatch,
-  FlowNodeOccurrencePage,
-} from "@bpmn-lean/platform-contracts";
+import type { FlowNodeOccurrenceBatch } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
 import {
-  applyFlowNodeOccurrencePage,
   canonicalBatchText,
   canonicalOccurrenceText,
   createEmptyFlowNodeOccurrenceProjection,
@@ -19,41 +14,46 @@ import {
   occurrenceIdentityText,
 } from "./flow-node-occurrence-projection.js";
 import type {
-  FlowNodeOccurrenceProjectionImage,
+  FlowNodeOccurrenceAddition,
+  FlowNodeOccurrenceHead,
   ProjectedFlowNodeOccurrence,
 } from "./flow-node-occurrence-projection.js";
 import {
   encodePostgresqlText,
   admitsOccurrences,
+  readStoredContribution,
   readStoredOccurrenceHead,
   sameOccurrenceHead,
 } from "./flow-node-occurrence-storage.js";
-import type { PostgresqlOccurrenceSnapshot } from "./flow-node-occurrence-storage.js";
-import type { ExecutionPublicationHead, ExecutionPublicationProjectionImage } from "./execution-publication-contracts.js";
+import type { StoredOccurrenceEnd } from "./flow-node-occurrence-storage.js";
+import type { ExecutionPublicationHead } from "./execution-publication-contracts.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { lockProjectedInstance, readStoredExecutionHead, sameRegistration } from "./execution-publication-storage.js";
-import { PostgresqlOperateRecoveryFenceError } from "./postgresql-operate-recovery-step.js";
+import { PostgresqlOperateRecoveryFailureCode, PostgresqlOperateRecoveryFailureEvidence, PostgresqlOperateRecoveryFenceError, refused } from "./postgresql-operate-recovery-step.js";
 import { settleStepContribution } from "./postgresql-step-statistics.js";
-import { stepContribution } from "./step-contribution.js";
+import { carriedContribution, countsAt, stepCountsAfter } from "./step-contribution.js";
+import type { CountedSteps } from "./step-contribution.js";
 
-/** What an occurrence step was prepared from: the occurrences, and the execution that admits them. */
-export type PreparedOccurrences = PostgresqlOccurrenceSnapshot & Readonly<{ execution: ExecutionPublicationProjectionImage }>;
+/** What an occurrence step was prepared from: the ends of both histories, the execution's admitting the occurrences. */
+export type PreparedOccurrences = StoredOccurrenceEnd & Readonly<{ execution: ExecutionPublicationHead }>;
 
 /**
- * Applies one prepared occurrence suffix under the caller's lease transaction. Nothing else but a mark writes occurrences. The
- * execution may have gone on meanwhile: that adds to the batches the page is judged against and changes none of them. Where the
- * page is further than the prepared execution, its steps are whole as of the time at which that was seen, not as of now.
+ * Applies what one prepared page added, under the caller's lease transaction. Nothing else but a mark writes occurrences. The
+ * execution may have gone on meanwhile: that adds to the batches the page was judged against and changes none of them. Where the
+ * page is further than the prepared execution, its steps are whole as of the time at which that was `seen`, not as of now.
  */
-export async function applyPreparedFlowNodeOccurrencePage(
+export async function applyPreparedFlowNodeOccurrences(
   session: PostgresqlSession,
   prepared: PreparedOccurrences,
-  page: FlowNodeOccurrencePage,
+  added: FlowNodeOccurrenceAddition,
+  seen: SeenWhole,
 ): Promise<void> {
-  const { execution, prior } = await requirePreparedOccurrences(session, prepared);
-  const next = applyFlowNodeOccurrencePage(prior, page, prepared.execution, "mayDiffer");
-  const seen = page.headRevision > prepared.execution.headRevision ? { atEpochMs: prepared.executionSeenAtEpochMs } : "now";
-  await writeAppliedPostgresqlOccurrences(session, prior, next, seen);
-  await settle(session, prepared.registration, execution, next);
+  const execution = await requirePreparedOccurrences(session, prepared);
+  await writeAppliedPostgresqlOccurrences(session, headOf(prepared), added, seen);
+  const { counts } = countedSteps(prepared);
+  await settle(session, prepared, execution, added.head, {
+    counts: counts === null ? null : stepCountsAfter(prepared.registration.instance.processInstanceId, counts, added), anyOpen: added.anyOpen,
+  });
 }
 
 /**
@@ -66,11 +66,23 @@ export async function markFlowNodeOccurrences(
   prepared: PreparedOccurrences,
   status: FlowNodeOccurrenceProjectionStatus.EndedOutside | FlowNodeOccurrenceProjectionStatus.Lost,
 ): Promise<void> {
-  const { execution, prior } = await requirePreparedOccurrences(session, prepared);
+  const execution = await requirePreparedOccurrences(session, prepared);
+  const prior = headOf(prepared);
   if (isFinalWith(prior, execution)) return;
   const next = { ...prior, status };
   await writePostgresqlOccurrenceHeader(session, next, "now");
-  await settle(session, prepared.registration, execution, next);
+  await settle(session, prepared, execution, next, countedSteps(prepared));
+}
+
+/** The head from which the occurrences go on, that of none where nothing is stored of them. */
+export function headOf({ registration, occurrence }: StoredOccurrenceEnd): FlowNodeOccurrenceHead {
+  if (occurrence !== null) return occurrence;
+  const { batches: _batches, occurrences: _occurrences, ...head } = createEmptyFlowNodeOccurrenceProjection(occurrenceIdentityFromRegistration(registration));
+  return head;
+}
+
+function countedSteps(prepared: StoredOccurrenceEnd): CountedSteps {
+  return { counts: countsAt(prepared.contribution?.value ?? null, headOf(prepared).headRevision), anyOpen: prepared.open.length > 0 };
 }
 
 /**
@@ -91,60 +103,70 @@ export async function loseFlowNodeOccurrences(session: PostgresqlSession, regist
   });
 }
 
+/** A page never waits for a count: where nobody has counted the steps before it, none is stored, and the family of the statistics makes it. */
 async function settle(
   session: PostgresqlSession,
-  { instance }: OperateProcessRegistration,
+  { registration, contribution }: PreparedOccurrences,
   execution: ExecutionPublicationHead,
-  occurrences: FlowNodeOccurrenceProjectionImage,
+  occurrences: FlowNodeOccurrenceHead,
+  steps: CountedSteps,
 ): Promise<void> {
-  await settleStepContribution(session, instance, stepContribution(instance.processInstanceId, execution, occurrences));
+  await settleStepContribution(session, registration.instance, contribution, carriedContribution(execution, occurrences, steps));
 }
 
-/** Locks the instance's projections and requires the occurrences to be what was prepared from, the execution ready for a page. No history is read again. */
+/**
+ * Locks the instance's projections and requires the occurrences and their count to be what was prepared from, the execution ready for
+ * a page, whose head it answers. The count may have been made meanwhile, and a page prepared without it would throw it away.
+ */
 async function requirePreparedOccurrences(
   session: PostgresqlSession,
-  { registration, occurrence }: PreparedOccurrences,
-): Promise<Readonly<{ execution: ExecutionPublicationHead; prior: FlowNodeOccurrenceProjectionImage }>> {
+  { registration, occurrence, contribution }: PreparedOccurrences,
+): Promise<ExecutionPublicationHead> {
   const { processInstanceId } = registration.instance;
   await lockProjectedInstance(session, processInstanceId);
   const stored = await readStoredExecutionHead(session, processInstanceId);
   const steps = await readStoredOccurrenceHead(session, registration);
+  const counted = await readStoredContribution(session, processInstanceId);
   if (
     stored === null ||
     !sameRegistration(stored.registration, registration) ||
     !sameOccurrenceHead(steps, occurrence) ||
+    counted?.text !== contribution?.text ||
     !admitsOccurrences(stored.head, steps)
   ) {
     throw new PostgresqlOperateRecoveryFenceError();
   }
-  return { execution: stored.head, prior: occurrence ?? createEmptyFlowNodeOccurrenceProjection(occurrenceIdentityFromRegistration(registration)) };
+  return stored.head;
 }
 
 /** Whether whoever wrote `image` saw the instance's occurrences whole: up to their producer's head. */
-function isWhole(image: FlowNodeOccurrenceProjectionImage): boolean {
+function isWhole(image: FlowNodeOccurrenceHead): boolean {
   return image.status === FlowNodeOccurrenceProjectionStatus.Healthy &&
     image.headRevision === image.producerHeadRevision;
 }
 
-/** Writes what one page made of `prior`. A whole image is written even where nothing changed, for the time it was seen at. */
+/** Writes what one page added to `prior`. A whole image is written even where nothing changed, for the time it was seen at. */
 async function writeAppliedPostgresqlOccurrences(
   session: PostgresqlSession,
-  prior: FlowNodeOccurrenceProjectionImage,
-  next: FlowNodeOccurrenceProjectionImage,
+  prior: FlowNodeOccurrenceHead,
+  { head, batches, started, ended }: FlowNodeOccurrenceAddition,
   seen: SeenWhole,
 ): Promise<void> {
-  if (sameOccurrenceHead(prior, next) && !isWhole(next)) return;
-  await writePostgresqlOccurrenceHeader(session, next, seen);
-  await appendPostgresqlOccurrenceSuffix(session, prior, next);
+  if (sameOccurrenceHead(prior, head) && !isWhole(head)) return;
+  const { processInstanceId } = head.identity;
+  await writePostgresqlOccurrenceHeader(session, head, seen);
+  await insertBatches(session, processInstanceId, batches);
+  for (const { before, after } of ended) await endOccurrence(session, processInstanceId, before, after);
+  await insertOccurrences(session, processInstanceId, started);
 }
 
 /** The time as of which occurrences are whole: that of the database now, or an earlier one, `null` where nobody knows it. */
-type SeenWhole = "now" | Readonly<{ atEpochMs: number | null }>;
+export type SeenWhole = "now" | Readonly<{ atEpochMs: number | null }>;
 
 /** Writes the header, stamped with `seen` exactly where `image` is whole. */
 async function writePostgresqlOccurrenceHeader(
   session: PostgresqlSession,
-  image: FlowNodeOccurrenceProjectionImage,
+  image: FlowNodeOccurrenceHead,
   seen: SeenWhole,
 ): Promise<void> {
   await session.query({
@@ -177,61 +199,31 @@ async function writePostgresqlOccurrenceHeader(
   });
 }
 
-async function appendPostgresqlOccurrenceSuffix(
+/** Writes that the stored occurrence `before` ended. It has changed in nothing else, and nobody else has written it since. */
+async function endOccurrence(
   session: PostgresqlSession,
-  prior: FlowNodeOccurrenceProjectionImage,
-  next: FlowNodeOccurrenceProjectionImage,
+  processInstanceId: string,
+  before: ProjectedFlowNodeOccurrence,
+  after: ProjectedFlowNodeOccurrence,
 ): Promise<void> {
-  const processInstanceId = next.identity.processInstanceId;
-  await insertBatches(
-    session,
-    processInstanceId,
-    next.batches.slice(prior.batches.length),
-  );
-  const retained = new Map(prior.occurrences.map((occurrence) => [
-    occurrenceKey(occurrence),
-    occurrence,
-  ]));
-  const inserted: ProjectedFlowNodeOccurrence[] = [];
-  for (const occurrence of next.occurrences) {
-    const previous = retained.get(occurrenceKey(occurrence));
-    if (previous === undefined) {
-      inserted.push(occurrence);
-    } else if (
-      previous !== occurrence && canonicalOccurrenceText(previous) !== canonicalOccurrenceText(occurrence)
-    ) {
-      requireTerminalSuccessor(previous, occurrence);
-      const result = await session.query({
-        text: `
-          UPDATE bpmn_platform.operate_flow_node_occurrences
-          SET occurrence_json = $1
-          WHERE hosting_process_instance_id = $2
-            AND start_revision = $3
-            AND start_index = $4
-            AND occurrence_json = $5
-        `,
-        values: [
-          canonicalOccurrenceText(occurrence),
-          encodePostgresqlText(processInstanceId),
-          occurrence.startRevision,
-          occurrence.startIndex,
-          canonicalOccurrenceText(previous),
-        ],
-      });
-      if (result.rowCount !== 1) {
-        throw new FlowNodeOccurrenceIntegrityError(
-          "occurrence terminal update lost its exact retained prefix",
-        );
-      }
-    }
-    retained.delete(occurrenceKey(occurrence));
-  }
-  if (retained.size > 0) {
-    throw new FlowNodeOccurrenceIntegrityError(
-      "occurrence suffix removed a retained occurrence",
-    );
-  }
-  await insertOccurrences(session, processInstanceId, inserted);
+  const { rowCount } = await session.query({
+    text: `
+      UPDATE bpmn_platform.operate_flow_node_occurrences
+      SET occurrence_json = $1
+      WHERE hosting_process_instance_id = $2
+        AND start_revision = $3
+        AND start_index = $4
+        AND occurrence_json = $5
+    `,
+    values: [
+      canonicalOccurrenceText(after),
+      encodePostgresqlText(processInstanceId),
+      before.startRevision,
+      before.startIndex,
+      canonicalOccurrenceText(before),
+    ],
+  });
+  if (rowCount !== 1) throw new FlowNodeOccurrenceIntegrityError("occurrence terminal update lost its exact retained prefix");
 }
 
 async function insertBatches(
@@ -257,46 +249,38 @@ async function insertBatches(
   }
 }
 
+/** The unique index of migration 0045 over the keys of an instance's occurrences. */
+const keyIndex = "operate_flow_node_occurrences_key_idx";
+
+/** Whether the database refused an occurrence because one with its key is stored. Any other unique index stands for something else. */
+function isStoredKey(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "23505" && "constraint" in error && error.constraint === keyIndex;
+}
+
 async function insertOccurrences(
   session: PostgresqlSession,
   processInstanceId: string,
   occurrences: readonly ProjectedFlowNodeOccurrence[],
 ): Promise<void> {
-  for (const occurrence of occurrences) {
-    await session.query({
-      text: `
-        INSERT INTO bpmn_platform.operate_flow_node_occurrences (
-          hosting_process_instance_id, start_revision, start_index, occurrence_json
-        ) VALUES ($1, $2, $3, $4)
-      `,
-      values: [
-        encodePostgresqlText(processInstanceId),
-        occurrence.startRevision,
-        occurrence.startIndex,
-        canonicalOccurrenceText(occurrence),
-      ],
-    });
-  }
-}
-
-function occurrenceKey(occurrence: ProjectedFlowNodeOccurrence): string {
-  return flowNodeOccurrenceKeyText(occurrence.occurrence);
-}
-
-function requireTerminalSuccessor(
-  prior: ProjectedFlowNodeOccurrence,
-  next: ProjectedFlowNodeOccurrence,
-): void {
-  if (
-    prior.terminal !== null ||
-    next.terminal === null ||
-    canonicalOccurrenceText(next) !== canonicalOccurrenceText({
-      ...prior,
-      terminal: next.terminal,
-    })
-  ) {
-    throw new FlowNodeOccurrenceIntegrityError(
-      "occurrence suffix changed an accepted occurrence outside terminal closure",
-    );
+  try {
+    for (const occurrence of occurrences) {
+      await session.query({
+        text: `
+          INSERT INTO bpmn_platform.operate_flow_node_occurrences (
+            hosting_process_instance_id, start_revision, start_index, occurrence_json
+          ) VALUES ($1, $2, $3, $4)
+        `,
+        values: [
+          encodePostgresqlText(processInstanceId),
+          occurrence.startRevision,
+          occurrence.startIndex,
+          canonicalOccurrenceText(occurrence),
+        ],
+      });
+    }
+  } catch (error: unknown) {
+    // The open occurrences do not show that one started again whose key ended before.
+    if (isStoredKey(error)) throw refused(PostgresqlOperateRecoveryFailureCode.ChangedOverlap, PostgresqlOperateRecoveryFailureEvidence.PreparedPage, error);
+    throw error;
   }
 }

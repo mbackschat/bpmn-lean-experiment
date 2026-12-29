@@ -42,7 +42,6 @@ import {
   gapAfterHead,
 } from "./postgresql-execution-recovery-storage.js";
 import type { PreparedExecutionGap } from "./postgresql-execution-recovery-storage.js";
-import { prepareSteps } from "./postgresql-step-statistics.js";
 import {
   completeWithoutDatabaseChange,
   fail,
@@ -126,9 +125,9 @@ export class PostgresqlExecutionRecoveryStep {
     const { result } = first;
     switch (result.kind) {
       case ExecutionPublicationResultKind.Available:
-        return await prepareAvailable(this.#options.runtime, registration, head, structuredClone(result.page), null);
+        return prepareAvailable(registration, head, structuredClone(result.page), null);
       case ExecutionPublicationResultKind.Unavailable:
-        if (result.stopped !== undefined) return await prepareEndedOutside(this.#options.runtime, registration, head);
+        if (result.stopped !== undefined) return prepareEndedOutside(registration, head);
         if (result.paused === undefined) return retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, null);
         // The engine answers so of an instance it knows alone.
         return undecided(null, unknownToEngine ? async (session) => { await applyPreparedKnownToEngine(session, registration, head); } : undefined);
@@ -163,7 +162,7 @@ export class PostgresqlExecutionRecoveryStep {
     const after = await this.#observe(registration, gap.throughRevision);
     if ("step" in after) return after.step;
     const { result } = after;
-    if (result.kind === ExecutionPublicationResultKind.Available) return await prepareAvailable(this.#options.runtime, registration, head, structuredClone(result.page), gap);
+    if (result.kind === ExecutionPublicationResultKind.Available) return prepareAvailable(registration, head, structuredClone(result.page), gap);
     return result.kind === ExecutionPublicationResultKind.Unavailable && result.stopped === undefined && result.paused === undefined
       ? retry(PostgresqlOperateRecoveryRetryReason.GatewayUnavailable, null) : undecided(null);
   }
@@ -212,26 +211,23 @@ function finished(registration: OperateProcessRegistration, head: ExecutionPubli
 }
 
 /** Marks, once, that the instance was ended outside the engine and can be read no more. */
-async function prepareEndedOutside(
-  runtime: PostgresqlRuntime,
+function prepareEndedOutside(
   registration: OperateProcessRegistration,
   head: ExecutionPublicationHead | null,
-): Promise<PostgresqlOperateRecoveryStepResult> {
+): PostgresqlOperateRecoveryStepResult {
   if (head !== null && isFinal(head)) return finished(registration, head);
   const prior = head ?? createEmptyExecutionPublicationProjection(projectionIdentityFromRegistration(registration));
   const marked = markedExecutionPublication(prior, ExecutionPublicationProjectionStatus.EndedOutside);
   if (marked.status === prior.status) return undecided(null);
-  const steps = await prepareSteps(runtime, registration, head, marked);
-  return undecided(null, async (session) => { await applyPreparedExecutionPublicationMark(session, registration, head, marked, steps); });
+  return undecided(null, async (session) => { await applyPreparedExecutionPublicationMark(session, registration, head, marked); });
 }
 
-async function prepareAvailable(
-  runtime: PostgresqlRuntime,
+function prepareAvailable(
   registration: OperateProcessRegistration,
   head: ExecutionPublicationHead | null,
   page: ExecutionPublicationPage,
   gap: PreparedExecutionGap | null,
-): Promise<PostgresqlOperateRecoveryStepResult> {
+): PostgresqlOperateRecoveryStepResult {
   if (
     page.batches.length === 0 &&
     page.current === null &&
@@ -243,9 +239,8 @@ async function prepareAvailable(
   const prior = head ?? createEmptyExecutionPublicationProjection(
     projectionIdentityFromRegistration(registration),
   );
-  let next: ExecutionPublicationHead;
   try {
-    next = continueExecutionPublication(prior, gap === null ? null : gapAfterHead(prior, gap, 0), page).head;
+    continueExecutionPublication(prior, gap === null ? null : gapAfterHead(prior, gap, 0), page);
   } catch (error: unknown) {
     return fail(
       PostgresqlOperateRecoveryFailureCode.ChangedOverlap,
@@ -253,8 +248,6 @@ async function prepareAvailable(
       { error },
     );
   }
-  // The steps of an instance with a gap are given up, so that none has to be read.
-  const steps = gap === null ? await prepareSteps(runtime, registration, head, next) : null;
   return {
     kind: PostgresqlOperateRecoveryStepKind.Complete,
     cause: null,
@@ -265,7 +258,6 @@ async function prepareAvailable(
         head,
         page,
         gap,
-        steps,
       );
     },
   };

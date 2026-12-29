@@ -10,7 +10,7 @@ import {
   isCompleteExecution,
   reachesRetainedState,
 } from "./flow-node-occurrence-projection.js";
-import type { FlowNodeOccurrenceHead, FlowNodeOccurrenceProjectionImage, ProjectedFlowNodeOccurrence } from "./flow-node-occurrence-projection.js";
+import type { FlowNodeOccurrenceAddition, FlowNodeOccurrenceHead, FlowNodeOccurrenceProjectionImage, ProjectedFlowNodeOccurrence } from "./flow-node-occurrence-projection.js";
 
 /** How often one step of a diagram was reached and has not ended, was completed, and was cancelled. */
 export type StepCounts = readonly [elementId: string, open: number, completed: number, cancelled: number];
@@ -40,21 +40,50 @@ export function releasedContribution(headRevision: number): StepContribution {
  * together. While the steps are behind the execution, the instance counts as it was at the steps' own revision, where it had
  * not ended. An instance that was ended outside the engine and can be read no more counts as final with what is retained of
  * it; a page that the engine answers later all the same makes another contribution.
+ *
+ * Whoever changes what is counted, here or in `stepCounts`, changes `postgresqlStepCountSql` too and deletes, in a migration, the stored
+ * contributions that are not final: recovery carries them on and would mix both ways of counting. It then counts them anew.
  */
 export function stepContribution(
   processInstanceId: string,
   execution: ExecutionPublicationHead | null,
   occurrences: FlowNodeOccurrenceProjectionImage | null,
 ): StepContribution | null {
-  return stepContributionOfHeads(processInstanceId, execution, occurrences, () => occurrences?.occurrences ?? []);
+  const steps = occurrences?.occurrences ?? [];
+  return stepContributionOfHeads(execution, occurrences, {
+    counts: stepCounts(processInstanceId, steps), anyOpen: steps.some(({ terminal }) => terminal === null),
+  });
 }
 
-/** `stepContribution` from the two heads. It asks for the `steps` behind `occurrences` only where the contribution depends on them. */
-export function stepContributionOfHeads(
-  processInstanceId: string,
-  execution: ExecutionPublicationHead | null,
-  occurrences: FlowNodeOccurrenceHead | null,
-  steps: () => readonly ProjectedFlowNodeOccurrence[],
+/** What the contribution needs to know of the steps up to their head. `counts` is `null` where nobody has counted them. */
+export type CountedSteps = Readonly<{
+  counts: readonly StepCounts[] | null;
+  /** Whether a step is open, also one that `counts` leaves out: that of a called process or the body of a Multi-Instance. */
+  anyOpen: boolean;
+}>;
+
+/**
+ * What recovery stores of an instance: `stepContribution`, or, where that is `null`, the count of the steps up to their head, so that it need
+ * not be made again. Such a one is not final, and the statistics take it for current only where the heads say so. It is `null`
+ * where the steps are not counted, and where they contradict the engine.
+ */
+export function carriedContribution(
+  execution: ExecutionPublicationHead | null, occurrences: FlowNodeOccurrenceHead | null, steps: CountedSteps,
+): StepContribution | null {
+  const contribution = stepContributionOfHeads(execution, occurrences, steps);
+  if (contribution !== null || execution === null || steps.counts === null) return contribution;
+  if (occurrences === null || occurrences.headRevision === 0 || occurrences.status === FlowNodeOccurrenceProjectionStatus.Gap) return null;
+  return { headRevision: occurrences.headRevision, final: false, stopped: null, steps: steps.counts };
+}
+
+/** The counts of all steps up to `headRevision`, which a stored contribution need not hold. */
+export function countsAt(contribution: StepContribution | null, headRevision: number): readonly StepCounts[] | null {
+  if (headRevision === 0) return [];
+  return contribution?.headRevision === headRevision ? contribution.steps : null;
+}
+
+function stepContributionOfHeads(
+  execution: ExecutionPublicationHead | null, occurrences: FlowNodeOccurrenceHead | null, { counts, anyOpen }: CountedSteps,
 ): StepContribution | null {
   if (execution === null) return null;
   if (execution.status === ExecutionPublicationProjectionStatus.Released) return releasedContribution(execution.headRevision);
@@ -69,25 +98,26 @@ export function stepContributionOfHeads(
     };
   }
   const { headRevision } = execution;
-  const retained = reachesRetainedState(occurrences, execution) ? stepCounts(processInstanceId, steps()) : null;
+  const reaches = reachesRetainedState(occurrences, execution);
+  const behind = occurrences !== null && isBehind(occurrences, execution);
+  if ((reaches || behind) && counts === null) return null;
+  const retained = reaches ? counts : null;
   if (execution.status === ExecutionPublicationProjectionStatus.EndedOutside) {
     return { headRevision, final: true, stopped: ProcessStop.EndedOutsideEngine, steps: retained };
   }
-  if (occurrences !== null && isBehind(occurrences, execution)) {
-    return { headRevision: occurrences.headRevision, final: false, stopped: null, steps: stepCounts(processInstanceId, steps()) };
-  }
+  if (behind) return { headRevision: occurrences.headRevision, final: false, stopped: null, steps: counts };
   if (!isCompleteExecution(execution)) return null;
   const stopped = execution.current?.stopped ?? null;
   if (stopped !== null && occurrences?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside) {
     return { headRevision, final: true, stopped, steps: retained };
   }
   if (occurrences?.status === FlowNodeOccurrenceProjectionStatus.EndedOutside || !areWholeAt(occurrences, headRevision)) return null;
-  const final = isFinal(execution) && (stopped !== null || steps().every(({ terminal }) => terminal !== null));
+  const final = isFinal(execution) && (stopped !== null || !anyOpen);
   return { headRevision, final, stopped, steps: retained };
 }
 
 /** Whether `occurrences` are whole at a revision after which `execution` retains more. */
-export function isBehind(occurrences: FlowNodeOccurrenceHead, execution: ExecutionPublicationHead): boolean {
+function isBehind(occurrences: FlowNodeOccurrenceHead, execution: ExecutionPublicationHead): boolean {
   return execution.status === ExecutionPublicationProjectionStatus.Healthy &&
     occurrences.status !== FlowNodeOccurrenceProjectionStatus.EndedOutside &&
     occurrences.headRevision < execution.headRevision && areWholeAt(occurrences, occurrences.headRevision);
@@ -99,24 +129,45 @@ export function isBehind(occurrences: FlowNodeOccurrenceHead, execution: Executi
  * instances count as that element's executions.
  */
 export function stepCounts(hostingProcessInstanceId: string, occurrences: readonly ProjectedFlowNodeOccurrence[]): StepCounts[] {
-  const steps = new Map<string, [open: number, completed: number, cancelled: number]>();
-  for (const { occurrence, terminal } of occurrences) {
-    if (occurrence.processInstanceId !== hostingProcessInstanceId || occurrence.role !== FlowNodeOccurrenceRole.Element) continue;
-    const counts = steps.get(occurrence.elementId) ?? [0, 0, 0];
-    switch (terminal) {
-      case null:
-        counts[0] += 1;
-        break;
-      case FlowNodeOccurrenceTerminalKind.Completed:
-        counts[1] += 1;
-        break;
-      case FlowNodeOccurrenceTerminalKind.Cancelled:
-        counts[2] += 1;
-        break;
+  return tallied(hostingProcessInstanceId, [], [[occurrences, 1]]);
+}
+
+/** `stepCounts` after a page, from the counts before it. */
+export function stepCountsAfter(
+  hostingProcessInstanceId: string, counts: readonly StepCounts[], { started, ended }: Pick<FlowNodeOccurrenceAddition, "started" | "ended">,
+): StepCounts[] {
+  return tallied(hostingProcessInstanceId, counts, [[ended.map(({ before }) => before), -1], [ended.map(({ after }) => after), 1], [started, 1]]);
+}
+
+function tallied(
+  hostingProcessInstanceId: string, prior: readonly StepCounts[],
+  changes: readonly (readonly [occurrences: readonly ProjectedFlowNodeOccurrence[], amount: number])[],
+): StepCounts[] {
+  const steps = new Map(prior.map(([elementId, ...counts]) => [elementId, counts]));
+  for (const [occurrences, amount] of changes) {
+    for (const { occurrence, terminal } of occurrences) {
+      if (occurrence.processInstanceId !== hostingProcessInstanceId || occurrence.role !== FlowNodeOccurrenceRole.Element) continue;
+      const counts = steps.get(occurrence.elementId) ?? [0, 0, 0];
+      switch (terminal) {
+        case null:
+          counts[0] += amount;
+          break;
+        case FlowNodeOccurrenceTerminalKind.Completed:
+          counts[1] += amount;
+          break;
+        case FlowNodeOccurrenceTerminalKind.Cancelled:
+          counts[2] += amount;
+          break;
+      }
+      steps.set(occurrence.elementId, counts);
     }
-    steps.set(occurrence.elementId, counts);
   }
-  return [...steps].map(([elementId, counts]): StepCounts => [elementId, ...counts]).sort(([left], [right]) => left < right ? -1 : 1);
+  return inOrder([...steps].map(([elementId, counts]): StepCounts => [elementId, ...counts]));
+}
+
+/** In the order in which the stored text has them. A database's collation may have another one. */
+export function inOrder(counts: readonly StepCounts[]): StepCounts[] {
+  return counts.toSorted(([left], [right]) => left < right ? -1 : 1);
 }
 
 /** The stored form. Every control character is escaped, so that a store without U+0000 in its text takes any id. */
