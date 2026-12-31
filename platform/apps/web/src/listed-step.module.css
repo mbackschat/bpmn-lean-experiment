@@ -1,0 +1,10 @@
+.line {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.key {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

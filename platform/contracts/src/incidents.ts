@@ -11,6 +11,7 @@ import type {
   IncidentListApiErrorResponse,
 } from "./incident-errors.js";
 import type { LaterActionMark } from "./later-action-mark.js";
+import type { ListedStepTexts } from "./listed-step-texts.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import type { ScriptFailure } from "./script-failures.js";
 import type { PublicUnreadInstances } from "./unread-instances.js";
@@ -81,6 +82,8 @@ export type PublicIncident = DeepReadonly<{
     | [PublicRetryIncidentInteraction, PublicCancelIncidentProcessInteraction];
 }>;
 
+export type PublicListedIncident = PublicIncident & LaterActionMark & ListedStepTexts;
+
 /**
  * `unsupportedIncidents` is present exactly when an open incident cannot be presented; `incidents` never holds it.
  * `heldSteps` is present exactly when an open instance has a held step.
@@ -94,10 +97,11 @@ export type PublicIncident = DeepReadonly<{
  * `omittedIncidents` and `omittedHeldSteps` count those not shown, and are present exactly when there are any. Shown are those
  * of the instances registered first.
  * In the answer to a search the incidents, `unsupportedIncidents` and held steps are the matches, `omittedIncidents` and
- * `omittedHeldSteps` count further ones, and the rest is as without it.
+ * `omittedHeldSteps` count further ones, and the rest is as without it. `unsearchedBusinessKeys` and `unsearchedStepNames` are there only,
+ * exactly when a key or the name of a step could not be read, so that a match by it may be missing.
  */
 export type PublicIncidentSnapshot = DeepReadonly<{
-  incidents: (PublicIncident & LaterActionMark)[];
+  incidents: PublicListedIncident[];
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
   heldSteps?: [PublicListedHeldStep, ...PublicListedHeldStep[]];
   untakenSteps?: PublicUntakenSteps;
@@ -107,6 +111,8 @@ export type PublicIncidentSnapshot = DeepReadonly<{
   aged?: PublicAgedReadings;
   omittedIncidents?: number;
   omittedHeldSteps?: number;
+  unsearchedBusinessKeys?: true;
+  unsearchedStepNames?: true;
 }>;
 
 /**

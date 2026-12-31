@@ -10,8 +10,8 @@ import type {
 } from "./incident-contracts.js";
 import { IncidentEntryNotFoundError, IncidentSnapshotUnavailableError } from "./incident-contracts.js";
 import type { ProcessInstanceRepository } from "./contracts.js";
-import { currentIncidentList } from "./incident-list.js";
-import type { IncidentListParts, ReadInstance } from "./incident-list.js";
+import { currentIncidentList, searchedParts } from "./incident-list.js";
+import type { IncidentListParts, IncidentSearch, ReadInstance } from "./incident-list.js";
 import { incidentIdsEqual, incidentIn, namedInstanceId, observedOperations, subjectIn } from "./incident-subjects.js";
 import type { HostedSubject, PublishedInteraction } from "./incident-subjects.js";
 import {
@@ -68,9 +68,9 @@ export class IncidentAggregationService {
     }
   }
 
-  /** The list, or with `find` its matching incidents and held steps. */
-  async currentSnapshot(find?: string): Promise<IncidentSnapshot> {
-    return currentIncidentList(await this.#parts(), this.#shownEntries, find);
+  /** The list, or with `search` its matching incidents and held steps. */
+  async currentSnapshot(search?: IncidentSearch): Promise<IncidentSnapshot> {
+    return currentIncidentList(await searchedParts(await this.#parts(), search), this.#shownEntries);
   }
 
   async #parts(): Promise<IncidentListParts> {

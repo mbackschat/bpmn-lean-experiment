@@ -119,6 +119,8 @@ function silenceable() {
     },
     /** Whether the engine has a Workflow of this ID. */
     hasWorkflow: async (workflowId: string) => await processes.describe(workflowId) !== null,
+    /** Brings what the engine's own work would, such as the attempt of an asynchronous step, which nothing starts by itself here. */
+    arrive: async (workflowId: string, stimulus: Parameters<typeof processes.arrive>[1]) => await processes.arrive(workflowId, stimulus),
     /** How long the server lets the engine read an earlier part of a publication back within one call. */
     earlierPublicationWaitMs: () => waitMs,
     /** From now on a page of a publication holds one input and takes `ms` on the clock `now`, which nothing else moves. */

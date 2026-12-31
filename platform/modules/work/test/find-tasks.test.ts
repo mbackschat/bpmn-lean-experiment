@@ -48,7 +48,7 @@ function listOf(tasks: readonly SystemWorkTask[], { keys = {}, callers = {}, dam
     authorization: new TaskAuthorizationPolicy(), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
   });
   const answer = async (find: string) => {
-    const { value } = await service.listTasks(taskKeys.searchFor(find));
+    const value = await taskKeys.addTo((await service.listTasks(taskKeys.searchFor(find))).value, find);
     return decodeWorkTaskSnapshot(JSON.parse(JSON.stringify(value)));
   };
   return { state, answer, found: async (find: string) => (await answer(find)).tasks.map(({ task: { id } }) => id.elementId) };
@@ -82,15 +82,29 @@ test("a task is found by the key of every process that it was reached through, a
     callers: { credit: ["payment", "order"], payment: ["order"], delivery: ["order"] },
   });
   assert.deepEqual(await found("pay-22"), ["Check", "Book"]);
-  assert.equal(new Set(state.asked).size, state.asked.length, "each instance once");
+  assert.equal(new Set(state.asked).size, 4, "no other instance");
   assert.deepEqual([await found("order-1 pay-22 credit-333"), await found("ship-4"), await found("ship-4 pay-22")], [["Check"], ["Ship"], []]);
+});
+
+test("a match by the key of a process in between is explained in its row, and any other match shows no such key", async () => {
+  const { answer } = listOf([task({ elementId: "Check", host: "order", own: "credit" })], {
+    keys: { "order/order": "ORDER-1", "order/payment": "PAY-22", "order/batch": "BATCH-22", "order/credit": "CREDIT-333" }, callers: { credit: ["payment", "batch", "order"] },
+  });
+  const key = (businessKey: string) => ({ processId: "Credit", businessKey });
+  const shown = { thisProcess: key("CREDIT-333"), originalProcess: key("ORDER-1") };
+  const keysFor = async (find: string) => (await answer(find)).tasks[0]?.businessKeys;
+  assert.deepEqual(await keysFor("check"), shown);
+  assert.deepEqual(await keysFor("order-1"), shown);
+  assert.deepEqual(await keysFor("pay-22 check"), { ...shown, between: [key("PAY-22")] });
+  assert.deepEqual(await keysFor("batch-22 pay"), { ...shown, between: [key("PAY-22"), key("BATCH-22")] });
+  assert.deepEqual(await keysFor("-22"), { ...shown, between: [key("PAY-22")] }, "one reason is enough");
 });
 
 test("keys that cannot be read are said to be unsearched, and keep nobody from the matches by anything else", async () => {
   const { state, answer } = listOf([task({ elementId: "Pack" }), task({ elementId: "Check" })], { keys: { "host/host": "4711" } });
   state.isAway = true;
   const { tasks, unsearchedBusinessKeys } = await answer("pack");
-  assert.deepEqual([tasks.length, unsearchedBusinessKeys, state.reported], [1, true, 1]);
+  assert.deepEqual([tasks.length, tasks[0]?.businessKeys, unsearchedBusinessKeys, state.reported], [1, undefined, true, 1]);
   await answer("4711");
   assert.equal(state.reported, 1, "one outage is told once");
   Object.assign(state, { isAway: false, damaged: 1 });

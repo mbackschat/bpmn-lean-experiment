@@ -134,6 +134,8 @@ type PublicIncident = DeepReadonly<{
     | [PublicRetryIncidentInteraction, PublicCancelIncidentProcessInteraction];
 }>;
 
+type ListedStepTexts = Readonly<{ stepName?: string; businessKeys?: PublicWorkTask["businessKeys"] }>;
+
 type PublicIncidentSnapshot = DeepReadonly<{
   incidents: PublicIncident[];
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
@@ -145,10 +147,14 @@ type PublicIncidentSnapshot = DeepReadonly<{
   aged?: PublicAgedReadings;
   omittedIncidents?: number;
   omittedHeldSteps?: number;
+  unsearchedBusinessKeys?: true;
+  unsearchedStepNames?: true;
 }>;
 ```
 
-`unread`, `lostRecords` and `lostTaskRecords` say [what the lists lack](#instances-a-list-could-not-read), `aged` [how old it is](#how-old-a-list-is), and the last two [how many entries it does not show](#how-much-a-list-covers).
+In the list each incident, notice and held step also has the `ListedStepTexts` that are known; [finding an entry](#finding-an-incident-or-a-held-step) says which. A single incident has none.
+
+`unread`, `lostRecords` and `lostTaskRecords` say [what the lists lack](#instances-a-list-could-not-read), `aged` [how old it is](#how-old-a-list-is), `omittedIncidents` and `omittedHeldSteps` [how many entries it does not show](#how-much-a-list-covers). The last two are only in the answer to a search.
 
 The incident ID, nested effect ID, effect ID, hosting public Process identity, and Cancel Process identity must all agree exactly for these root-hosted profiles. The complete interaction is copied from the engine publication. The client chooses one published interaction but never constructs an occurrence or broad cancellation request.
 
@@ -229,11 +235,13 @@ So an instance registered later never takes the place of an entry that waits wit
 
 ### Finding an incident or a held step
 
-Decided 2026-12-31. The field "Find an incident or held step" works as [the one above the tasks](BPM-PLATFORM-HUMAN-WORK-SPEC.md#finding-a-task) does, on the server, among all entries before the cut to 500, and in the address of the page. Every word must occur in the step's element ID, the process ID, or the ID of the started instance or the called one the step belongs to.
+Decided 2026-12-31. The field "Find an incident or held step" works as [the one above the tasks](BPM-PLATFORM-HUMAN-WORK-SPEC.md#finding-a-task) does, on the server, among all entries before the cut to 500, and in the address of the page. Every word must occur in the step's name or element ID, the process ID, the ID of the started instance or the called one the step belongs to, or a [business key](BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys) of one of these instances or of one between them, with the ID of the process that key belongs to.
 
 - It finds incidents, held steps and the incidents that cannot be shown. The result counts the last apart: "Found: 1 incident. 1 more match stands under “Open incidents that cannot be shown here”." The other parts of the page, untaken steps included, stay as they are, and the field says that they are not searched.
-- The name of a step finds nothing here, because the engine publishes an incident with the step's ID alone. An answer without a match says so: "Names of steps are not searched here. Use the step ID from the BPMN model."
-- A business key finds nothing here, because this list shows none. An answer without a match says so and names the way: find the instance by its key under Process instances, then search here by its ID.
+- **The name of a step** stands above its ID in every row, searched or not (`stepName`). The engine publishes the ID alone, so the platform reads the name from the BPMN file that the step's process came with: the version that the instance runs, not the newest one, and for a step of a called process the file of the version that was called. A step without a name shows its ID alone, and so does one whose file is not known any more, as may be of a called process whose caller was deployed before the platform kept the calls. A row shows the first 255 characters and "…", and the search compares the whole name.
+- **Business keys** stand in a row only in the answer to a search, and only those without which it would not match: "This process", "Process in between" and "Original process", as in the [task list](BPM-PLATFORM-HUMAN-WORK-SPEC.md#finding-a-task). An operator can see all of them under Process instances anyway.
+- **The ID of a called process** finds nothing unless its instance has a business key, since the engine names such an instance by its call alone. The step's name or ID finds it.
+- **What could not be searched is said.** The names wait at most two seconds for the files, which matters only in the first look after a start, when none has been read; the reading goes on, so that a later look has them all. Until then, and where a file or the keys cannot be read, the answer has `unsearchedStepNames` or `unsearchedBusinessKeys`, always `true`, and the page says so beside the matches, or "No matches found so far." The server's log names each damaged file once.
 - An incident is published without a message or any text of its failure, so there is none to search.
 - A release of a held step that was refused, or whose outcome is unknown, looks at the whole list afterwards. That the hold is not among the matches would not prove that it is over.
 

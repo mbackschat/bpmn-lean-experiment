@@ -12,6 +12,8 @@ import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
 import type { PublicEffectOccurrenceId } from "./incidents.js";
 import { decodeListEntry } from "./later-action-mark.js";
 import type { LaterActionMark } from "./later-action-mark.js";
+import { decodeListedStep } from "./listed-step-texts.js";
+import type { ListedStepTexts } from "./listed-step-texts.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { ScriptFailure } from "./script-failures.js";
@@ -79,7 +81,7 @@ export type HeldStep = DeepReadonly<{
 
 export type PublicHeldStep = Readonly<{ hostingInstance: PublicProcessInstanceIdentity; heldStep: HeldStep }>;
 
-export type PublicListedHeldStep = PublicHeldStep & LaterActionMark;
+export type PublicListedHeldStep = PublicHeldStep & LaterActionMark & ListedStepTexts;
 
 /** Allows the step of exactly this hold one more attempt. */
 export type PublicReleaseHeldStepInteraction = DeepReadonly<{ kind: "releaseHeldStep"; heldStepId: PublicHeldStepId }>;
@@ -128,7 +130,9 @@ export function comparePublicHeldSteps(left: PublicHeldStep, right: PublicHeldSt
 /** Decodes a snapshot's held steps, which the snapshot carries only when it has some. */
 export function decodePublicHeldSteps(value: unknown, label: string): readonly [PublicListedHeldStep, ...PublicListedHeldStep[]] {
   if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
-  const [first, ...rest] = Array.from(value, (item: unknown, index) => decodeListEntry(item, `${label}[${index}]`, decodePublicHeldStep));
+  const [first, ...rest] = Array.from(value, (item: unknown, index) => decodeListedStep(item, `${label}[${index}]`,
+    (entry, own) => decodeListEntry(entry, own, decodePublicHeldStep),
+    ({ hostingInstance, heldStep }) => heldStep.id.occurrence.processInstanceId !== hostingInstance.processInstanceId));
   if (first === undefined) throw new TypeError(`${label} must not be empty`);
   let previous = first;
   for (const current of rest) {

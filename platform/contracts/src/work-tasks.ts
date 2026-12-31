@@ -7,8 +7,8 @@ import type {
   PublicApiErrorCode as LegacyPublicApiErrorCode,
   PublicApiErrorResponse,
 } from "./definitions.js";
-import type { PublicInstanceBusinessKey } from "./instance-business-keys.js";
 import type { LaterActionMark } from "./later-action-mark.js";
+import type { PublicEntryBusinessKeys } from "./listed-step-texts.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import type { PublicUnreadInstances } from "./unread-instances.js";
 import type { PublicUnsupportedTask } from "./unsupported-entries.js";
@@ -83,8 +83,9 @@ export type PublicCalledProcess = DeepReadonly<{ processId: string; version: num
 
 /**
  * One current actor-visible task with its distinct semantic and hosting identities. The list of tasks names the business keys
- * that are known: `thisProcess` is that of the instance the task belongs to, `originalProcess` that of the started one, only
- * where that is another. An instance has no key unless its start or its Call Activity gave it one, and a called one does not inherit any.
+ * that are known: that of the task's own process and that of the original one, and in the answer to a search also `between`, those of the
+ * processes in between without which the two would not explain the match. An instance has no key unless its start or its Call Activity
+ * gave it one, and a called one does not inherit any.
  */
 export type PublicWorkTask = DeepReadonly<{
   task: {
@@ -98,7 +99,7 @@ export type PublicWorkTask = DeepReadonly<{
   claimGeneration: number;
   claim: null | { actorId: string; generation: number };
   claimableByCurrentActor: boolean;
-  businessKeys?: { thisProcess?: PublicInstanceBusinessKey; originalProcess?: PublicInstanceBusinessKey };
+  businessKeys?: PublicEntryBusinessKeys;
   catalogPresentation?: PublicWorkTaskCatalogPresentation;
 }>;
 

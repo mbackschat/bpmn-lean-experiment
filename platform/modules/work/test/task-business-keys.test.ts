@@ -9,7 +9,7 @@ import type { BusinessKeyReader } from "@bpmn-lean/platform-work";
 type Key = Awaited<ReturnType<BusinessKeyReader["readBusinessKeys"]>>["keys"][number];
 
 const task = (hosting: string, own = hosting) =>
-  ({ task: { id: { processInstanceId: own, elementId: "Review", activation: 1 } }, hostingInstance: { processInstanceId: hosting } }) as unknown as PublicWorkTask;
+  ({ task: { id: { processInstanceId: own, elementId: "Review", activation: 1 } }, hostingInstance: { processInstanceId: hosting, definition: { processId: "Order" } } }) as unknown as PublicWorkTask;
 const key = (hostingProcessInstanceId: string, processInstanceId: string, processId: string, businessKey: string): Key =>
   ({ hostingProcessInstanceId, processInstanceId, processId, businessKey });
 

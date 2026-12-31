@@ -1,9 +1,10 @@
 import { UnsupportedIncidentReason, UnsupportedTaskReason } from "@bpmn-lean/platform-contracts";
-import type { PublicUnsupportedEntry, PublicUnsupportedIncident, PublicUnsupportedTask, UnsupportedEntry, UnsupportedIncident } from "@bpmn-lean/platform-contracts";
+import type { ListedStepTexts, PublicUnsupportedEntry, PublicUnsupportedIncident, PublicUnsupportedTask, UnsupportedEntry, UnsupportedIncident } from "@bpmn-lean/platform-contracts";
 import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import { unshownHeadings } from "./list-search.ts";
+import { BusinessKeyLines, ListedStep } from "./listed-step.tsx";
 import { scriptEndText, scriptWithoutAttemptText } from "./script-end-texts.ts";
 import styles from "./unsupported-entries.module.css";
 
@@ -41,11 +42,12 @@ export function UnsupportedIncidents({ entries }: Readonly<{ entries: readonly P
   return <UnsupportedEntries entries={entries} reasonOf={incidentReason} heading={unshownHeadings.incidents} remedy="There is no action here for one of them alone." />;
 }
 
-type Row<Entry extends UnsupportedEntry<string>> = Readonly<{ id: string; notice: PublicUnsupportedEntry<Entry> }>;
+type Notice<Entry extends UnsupportedEntry<string>> = PublicUnsupportedEntry<Entry> & ListedStepTexts;
+type Row<Entry extends UnsupportedEntry<string>> = Readonly<{ id: string; notice: Notice<Entry> }>;
 
 /** Two equal notices are two open entries of one step, so a row is named by its place. */
 function UnsupportedEntries<Entry extends UnsupportedEntry<string>>({ entries, reasonOf, heading, remedy }: Readonly<{
-  entries: readonly PublicUnsupportedEntry<Entry>[];
+  entries: readonly Notice<Entry>[];
   reasonOf: (entry: Entry) => string;
   heading: string;
   remedy: string;
@@ -55,12 +57,12 @@ function UnsupportedEntries<Entry extends UnsupportedEntry<string>>({ entries, r
     cell: ({ notice }) => <code>{notice.hostingInstance.definition.processId}</code>,
   }, {
     id: "hostingInstance", header: "Hosting Process instance", responsiveLabel: "Hosting Process instance",
-    cell: ({ notice }) => <code>{notice.hostingInstance.processInstanceId}</code>,
+    cell: ({ notice }) => <><code>{notice.hostingInstance.processInstanceId}</code><BusinessKeyLines keys={notice.businessKeys} /></>,
   }, {
     id: "element", header: "Step", responsiveLabel: "Step",
-    cell: ({ notice: { hostingInstance, entry } }) => (
+    cell: ({ notice: { hostingInstance, entry, stepName } }) => (
       <>
-        <code>{entry.elementId}</code>
+        <ListedStep elementId={entry.elementId} stepName={stepName} />
         {entry.processInstanceId === hostingInstance.processInstanceId ? null : <> in called instance <code>{entry.processInstanceId}</code></>}
       </>
     ),

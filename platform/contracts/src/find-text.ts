@@ -18,13 +18,24 @@ export function decodeFindText(value: unknown): string {
   return value;
 }
 
+/** The texts of one entry; one that it does not have is `null` or `undefined`. */
+export type FoundTexts = readonly (string | null | undefined)[];
+
 /** Tells of the texts of one entry whether each word of `find` occurs in one of them, in whatever case. There is no language of criteria. */
-export function findTextMatcher(find: string): (texts: readonly (string | null | undefined)[]) => boolean {
-  const words = comparable(find.trim()).split(/\s+/u);
-  return (texts) => {
-    const searched = texts.flatMap((text) => text === null || text === undefined ? [] : [comparable(text)]);
-    return words.every((word) => searched.some((text) => text.includes(word)));
-  };
+export function findTextMatcher(find: string): (texts: FoundTexts) => boolean {
+  const words = findTextWords(find);
+  return (texts) => missingWords(words, texts).length === 0;
+}
+
+/** The words of a search in the form in which `missingWords` compares them. */
+export function findTextWords(find: string): readonly string[] {
+  return comparable(find.trim()).split(/\s+/u);
+}
+
+/** Those of `words` that occur in none of `texts`. */
+export function missingWords(words: readonly string[], texts: FoundTexts): readonly string[] {
+  const searched = texts.flatMap((text) => text === null || text === undefined ? [] : [comparable(text)]);
+  return words.filter((word) => !searched.some((text) => text.includes(word)));
 }
 
 function comparable(text: string): string {

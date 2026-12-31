@@ -138,6 +138,22 @@ test("the list tells why a Script stopped, and of one in a called process what i
   assert.doesNotMatch(told, /called Process|Retry/u);
 });
 
+test("a step stands by its name and its ID, and a key is named below its instance where it is why the search found it", () => {
+  const texts = { stepName: "Charge the <card>", businessKeys: { thisProcess: { processId: "Order", businessKey: "4711" } } };
+  const between = { stepName: "Book", businessKeys: { between: [{ processId: "Payment", businessKey: "PAY-22" }] } };
+  const html = render({
+    incidents: [{ ...incident, ...texts }],
+    held: [{ hostingInstance: instance, heldStep: { id: { life: "life-1", number: 1, occurrence: { processInstanceId: "called-1", elementId: "Ship", activation: 1 } }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer" }, ...between }],
+    unsupported: [{ hostingInstance: instance, entry: { processInstanceId: "called-1", elementId: "Sum", reason: "calledProcess" }, ...between, stepName: "Add up" }],
+  });
+  assert.match(html, />Charge the &lt;card&gt;<\/span><code>Charge<\/code>/u);
+  assert.match(html, /<code>order-1<\/code><span[^>]*>This process · Order · 4711<\/span>/u);
+  assert.match(html, />Book<\/span><code>Ship<\/code> in called instance/u);
+  assert.match(html, />Add up<\/span><code>Sum<\/code> in called instance/u);
+  assert.equal(html.split("Process in between · Payment · PAY-22").length, 3);
+  assert.doesNotMatch(render({ incidents: [incident] }), /This process|<span[^>]*><\/span><code>Charge/u);
+});
+
 test("a list that could not be read again says since when, and shows what it had", () => {
   const html = render({ incidents: [incident], notReadSinceMs: Date.UTC(2026, 11, 28, 12) });
   assert.match(html, /role="status">This list could not be read again since <time dateTime="2026-12-28T12:00:00\.000Z">[^<]*<\/time>\. It is shown as it was then\.</iu);

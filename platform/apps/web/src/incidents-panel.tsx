@@ -405,7 +405,7 @@ export function IncidentsOverview({
       </div>
       <FindEntries
         label="Find an incident or held step"
-        help="Enter words from the step ID, Process ID or instance ID. A part of a word is enough, and all words must match. The other parts of this page are not searched."
+        help="Enter words from the step name, step ID, Process ID, instance ID or business key. A part of a word is enough, and all words must match. The other parts of this page are not searched."
         find={find}
         onFind={onFind}
       />

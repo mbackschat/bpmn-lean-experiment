@@ -1,0 +1,125 @@
+/** The names of steps, by the file that each process of an instance came with. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { DefinitionStepNameService } from "@bpmn-lean/platform-definitions";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { CallerGateway } from "@bpmn-lean/platform-engine-gateway/testing";
+
+import { callingFile } from "./support/calling-files.ts";
+import type { CallingProcess } from "./support/calling-files.ts";
+import { decisionPlatform, profile, text } from "./support/decision-file-platform.ts";
+
+/** The identity that the kernel gives an instance which `call` started in `caller`. */
+const called = (caller: string, call: string): string => `call:${String(Buffer.byteLength(caller))}:${caller}:${String(Buffer.byteLength(call))}:${call}:1`;
+
+/** A file whose processes all begin with the step `Begin_<process>`, named as given, so that a test can spell one of them like another file's. */
+function file(names: Readonly<Record<string, string>>, ...processes: readonly CallingProcess[]): Uint8Array {
+  let xml = new TextDecoder().decode(callingFile(...processes));
+  for (const [id, name] of Object.entries(names)) xml = xml.replace(`id="${id}"`, `id="${id}" name="${name}"`);
+  return text(xml);
+}
+
+/** `Order` calls `Check` of another file, which calls `Inner` of its own file and `Score` of a third one. */
+async function platform() {
+  const { deployment, artifacts, definitions } = decisionPlatform(undefined, CallerGateway);
+  const deploy = async (bytes: Uint8Array) => {
+    const result = await deployment.deploy({ bytes, decisionFiles: [], sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined, asVersion: null });
+    assert.equal(result.status, "deployed", JSON.stringify(result.diagnostics));
+  };
+  await deploy(file({ Score_S: "Score begins" }, { id: "Score" }));
+  await deploy(file({ Check_S: "Check begins", Inner_S: "Inner &amp; begins" }, { id: "Check", calls: ["Inner", "Score"] }, { id: "Inner" }));
+  await deploy(file({ Order_S: "Order begins", Order_C0: "Check the credit" }, { id: "Order", calls: ["Check"] }));
+  await deploy(file({ Check_S: "A newer name" }, { id: "Check" }));
+  const [order, check, score] = await Promise.all(["Order", "Check", "Score"].map(async (processId) => (await definitions.get({ processId, version: 1 }))!));
+  const told: DiagnosedFailure[] = [];
+  const state = { reads: 0, isAway: false, nowMs: 0 };
+  const store = { ...artifacts, get: async (digest: string) => {
+    state.reads += 1;
+    if (state.isAway) throw new Error("the store is away");
+    return await artifacts.get(digest);
+  } };
+  const made = (over: Readonly<{ artifacts?: typeof store; waitMs?: number }> = {}) =>
+    new DefinitionStepNameService({ repository: definitions, artifacts: store, nowMs: () => state.nowMs, reportFailure: (failure) => { told.push(failure); }, ...over });
+  const step = (processInstanceId: string, elementId: string, definition = order!) => ({ definition, hostingProcessInstanceId: "o", processInstanceId, elementId });
+  return { definitions, artifacts, state, told, made, step, store, order: order!, check: check!, score: score! };
+}
+
+const inCheck = called("o", "Order_C0");
+const inInner = called(inCheck, "Check_C0");
+const inScore = called(inCheck, "Check_C1");
+
+test("a step has the name of the file that its process came with, through every call, and a file is read once", async () => {
+  const { made, step, state, told } = await platform();
+  const service = made();
+  const steps = [step("o", "Order_S"), step("o", "Order_C0"), step("o", "Order_E"), step("o", "Gone"), step(inCheck, "Check_S"), step(inInner, "Inner_S"), step(inScore, "Score_S")];
+  const names = ["Order begins", "Check the credit", null, null, "Check begins", "Inner & begins", "Score begins"];
+  assert.deepEqual(await service.stepNames(steps), names);
+  assert.deepEqual(await service.stepNames(steps.toReversed()), names.toReversed());
+  assert.deepEqual([state.reads, told], [3, []]);
+});
+
+test("a called step never gets the name that its caller's file has for the same identifier", async () => {
+  const { made, step } = await platform();
+  assert.deepEqual(await made().stepNames([step(inCheck, "Order_S"), step(called("other", "Order_C0"), "Check_S"), step(called("o", "Order_C9"), "Order_S")]), [null, undefined, undefined]);
+});
+
+test("of a version stored before its calls were, only the steps of its own file can be told", async () => {
+  const { made, step, definitions, check } = await platform();
+  const registered = definitions.registeredProcesses.bind(definitions);
+  definitions.registeredProcesses = async (reference) => ({ ...(await registered(reference))!, calls: null });
+  const inOwnFile = called("o", "Check_C0");
+  assert.deepEqual(await made().stepNames([step(inOwnFile, "Inner_S", check), step(called("o", "Check_C1"), "Score_S", check), step(inCheck, "Check_S"), step("o", "Order_S")]),
+    ["Inner & begins", undefined, undefined, "Order begins"]);
+});
+
+test("another file under the number of a version gives no name, and the file is found where it was stored again", async () => {
+  const { made, step, definitions, order } = await platform();
+  const elsewhere = { ...order, source: { ...order.source, sha256: "f".repeat(64) } };
+  assert.deepEqual(await made().stepNames([step("o", "Order_S", elsewhere), step(inCheck, "Check_S", elsewhere)]), [undefined, undefined]);
+  await definitions.allocateNext(order, null, [], 2);
+  const get = definitions.get.bind(definitions);
+  definitions.get = async (reference) => reference.processId === "Order" && reference.version === 1 ? null : await get(reference);
+  assert.deepEqual(await made().stepNames([step("o", "Order_S"), step(inCheck, "Check_S")]), ["Order begins", undefined]);
+});
+
+test("a damaged file is told once and takes no other name away, and it is not read again for ten minutes", async () => {
+  const { made, step, state, told, artifacts, store, check } = await platform();
+  const service = made({ artifacts: { ...store, get: async (digest: string) => {
+    state.reads += 1;
+    return digest === check.source.sha256 ? null : await artifacts.get(digest);
+  } } });
+  const look = async () => await service.stepNames([step(inCheck, "Check_S"), step("o", "Order_S")]);
+  assert.deepEqual([await look(), await look()], [[undefined, "Order begins"], [undefined, "Order begins"]]);
+  assert.deepEqual([state.reads, told.map(({ diagnosis }) => diagnosis)], [2, [FailureDiagnosis.StepNamesUnreadable]]);
+  state.nowMs = 10 * 60_000;
+  await look();
+  assert.deepEqual([state.reads, told.length], [3, 1]);
+});
+
+test("a store that is away is told once for each time, and the next look has the names again", async () => {
+  const { made, step, state, told } = await platform();
+  const service = made();
+  const look = async () => await service.stepNames([step("o", "Order_S"), step(inCheck, "Check_S")]);
+  state.isAway = true;
+  assert.deepEqual([await look(), await look()], [[undefined, undefined], [undefined, undefined]]);
+  assert.equal(told.length, 1);
+  state.isAway = false;
+  assert.deepEqual(await look(), ["Order begins", "Check begins"]);
+  state.isAway = true;
+  assert.deepEqual([await service.stepNames([step(inScore, "Score_S")]), told.length], [[undefined], 2]);
+});
+
+test("a list waits no longer than its time, and what was read meanwhile is there for the next look", async () => {
+  const { made, step, store, check } = await platform();
+  const { promise: slow, resolve } = Promise.withResolvers<void>();
+  const service = made({ waitMs: 20, artifacts: { ...store, get: async (digest: string) => {
+    if (digest === check.source.sha256) await slow;
+    return await store.get(digest);
+  } } });
+  const look = async () => await service.stepNames([step("o", "Order_S"), step(inCheck, "Check_S"), step(inScore, "Score_S")]);
+  assert.deepEqual(await look(), ["Order begins", undefined, undefined]);
+  resolve();
+  await new Promise((done) => { setTimeout(done, 20); });
+  assert.deepEqual(await look(), ["Order begins", "Check begins", "Score begins"]);
+});

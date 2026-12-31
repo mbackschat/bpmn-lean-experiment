@@ -142,6 +142,7 @@ type PublicWorkTask = DeepReadonly<{
   claimableByCurrentActor: boolean;
   businessKeys?: {
     thisProcess?: { processId: string; businessKey: string };
+    between?: readonly [{ processId: string; businessKey: string }, ...{ processId: string; businessKey: string }[]];
     originalProcess?: { processId: string; businessKey: string };
   };
   catalogPresentation?: { worklistPriority: number };
@@ -163,7 +164,7 @@ type WorkTaskSnapshot = DeepReadonly<{
 
 `unread`, `lostRecords` and `unrecordedInstances` say that the list lacks tasks or may lack some: those of [instances it could not read, that somebody just acted on or whose record is lost](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) and of [instances not taken up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-that-are-in-no-list-yet). `aged` says [how old it is](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is).
 
-`businessKeys` is only in the list and only where a key is known: `thisProcess` is that of the instance the task belongs to, `originalProcess` that of the started one where that is another, at any depth. The instances between them are in no list, but [the search](#finding-a-task) goes by their keys too.
+`businessKeys` is only in the list and only where a key is known: `thisProcess` is that of the instance the task belongs to, `originalProcess` that of the started one where that is another, at any depth. `between` has keys of the instances between them, the nearest first, and is only in the answer to [a search](#finding-a-task) that found the task by them.
 
 ### Business keys
 
@@ -184,8 +185,8 @@ Decided 2026-12-31. The field "Find a task" above the list takes words. A task m
 
 - **All tasks, not only the shown ones.** The server looks through every task that the reader may see, before it cuts the list to 500. So this is the way to a task that the list only counts. The answer is a list like the other one: its `tasks` are the matches in the usual order, `omittedTasks` counts those beyond 500, and the page then asks for one more word.
 - **The whole key.** A key is compared as it is stored, not as the row shows it, so also the part behind "…" finds the task.
-- **A key between the two.** Where Order calls Payment and Payment calls Credit, a task in Credit is found by the key of all three. The row shows the first and the last alone, so of a match by Payment's key it does not say why. A key of another branch, such as that of a delivery that Order calls as well, does not find it.
-- **What the reader may not see** is neither found nor counted, and no key is read for it. The operations group also finds the tasks that the list cannot show; the result counts them apart and names the section where they stand.
+- **A key between the two.** Where Order calls Payment and Payment calls Credit, a task in Credit is found by the key of all three. The row of a match that needs Payment's key shows it between the two others, "Process in between · Payment · PAY-22" (`businessKeys.between`); without a search, or where the match does not need it, the row shows the two alone. A key of another branch, such as that of a delivery that Order calls as well, does not find it.
+- **What the reader may not see** is neither found nor counted, and no key is read for it. Whoever may read a task can learn by a search whether a process between has a certain key, and then sees that key. That is accepted: they see the key of the started instance already. The operations group also finds the tasks that the list cannot show; the result counts them apart and names the section where they stand.
 - **Nothing found.** The page gives the result first and then the reasons why a match might be missing. "No matches found in the open tasks that you can see." stands there only when every instance and every stored key was read. A key that is not stored yet does not change it: the key of a called instance comes [after its task](#business-keys), and the page names that among the reasons. Where instances are unread, not taken up or lost, where a part of the list is old, or where the keys could not be read (`unsearchedBusinessKeys`, always `true`), it is "No matches found so far." It never says that a task does not exist, and does not hint at one that is hidden.
 - **While the page is open** it goes on reading the matches by itself, like the list. What is being typed stays, and so does the focus.
 - **How long.** 1 to 200 characters. The page and the API refuse more in words, and the page keeps what was typed.
