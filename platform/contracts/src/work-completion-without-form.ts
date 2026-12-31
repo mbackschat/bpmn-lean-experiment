@@ -32,7 +32,11 @@ export type PublicEmptyCompletion =
   | DeepReadonly<{ kind: "refused" }>
   /** The variables of these names would stand in, and are not there: the engine refuses the completion until another step has stored them. */
   | DeepReadonly<{ kind: "missing"; names: [string, ...string[]] }>
-  | DeepReadonly<{ kind: "takesOver"; values: [PublicTakenOverValue, ...PublicTakenOverValue[]]; version: string }>
+  /**
+   * `copiedNowhere` names the variables that the engine needs as well and copies nowhere, since another output of the task writes
+   * their targets. One of the two lists may be empty, never both.
+   */
+  | DeepReadonly<{ kind: "takesOver"; values: PublicTakenOverValue[]; copiedNowhere: string[]; version: string }>
   /** The platform does not have the file of the called process that the task names, which may give the task a form. */
   | DeepReadonly<{ kind: "calledVersionUnknown" }>
   /** Nobody can tell which of the others holds, or whether the task simply asks for nothing. */
@@ -64,23 +68,26 @@ export function decodePublicEmptyCompletion(value: unknown): PublicEmptyCompleti
       return { kind };
     case "missing": {
       requireExactKeys(value, label, ["kind", "names"]);
-      const names = readOwn(value, "names");
-      if (!Array.isArray(names)) throw new TypeError(`${label}.names must be a list`);
-      const [first, ...others] = names.map((name, index) => requireWireString(name, `${label}.names[${String(index)}]`, false));
+      const [first, ...others] = decodeNames(readOwn(value, "names"), `${label}.names`);
       if (first === undefined) throw new TypeError(`${label}.names must not be empty`);
       return { kind, names: [first, ...others] };
     }
     case "takesOver": {
-      requireExactKeys(value, label, ["kind", "values", "version"]);
+      requireExactKeys(value, label, ["copiedNowhere", "kind", "values", "version"]);
       const values = readOwn(value, "values");
       if (!Array.isArray(values)) throw new TypeError(`${label}.values must be a list`);
-      const [first, ...others] = values.map(decodeTakenOverValue);
-      if (first === undefined) throw new TypeError(`${label}.values must not be empty`);
-      return { kind, values: [first, ...others], version: requireWireString(readOwn(value, "version"), `${label}.version`, false) };
+      const copiedNowhere = decodeNames(readOwn(value, "copiedNowhere"), `${label}.copiedNowhere`);
+      if (values.length + copiedNowhere.length === 0) throw new TypeError(`${label} must name a value`);
+      return { kind, values: values.map(decodeTakenOverValue), copiedNowhere, version: requireWireString(readOwn(value, "version"), `${label}.version`, false) };
     }
     default:
       throw new TypeError(`${label}.kind is not known`);
   }
+}
+
+function decodeNames(value: unknown, label: string): string[] {
+  if (!Array.isArray(value)) throw new TypeError(`${label} must be a list`);
+  return value.map((name, index) => requireWireString(name, `${label}[${String(index)}]`, false));
 }
 
 function decodeTakenOverValue(value: unknown, index: number): PublicTakenOverValue {

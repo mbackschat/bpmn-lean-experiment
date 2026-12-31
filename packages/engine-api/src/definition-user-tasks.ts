@@ -3,7 +3,10 @@ import { MultiInstanceOutputs, OutputContext, candidateSplit, elementActivity, e
 
 import type { EngineUserTaskDetail } from "./open-waits.js";
 
-/** What a completion copies: the value under the name `from`, into `to`, whatever `to` holds. */
+/**
+ * What a completion copies: the value under the name `from`, into `to`, whatever `to` holds. What a `camunda:outputParameter` writes
+ * is the model's own computation and is announced nowhere, also where its expression only reads an entry.
+ */
 export type EngineOutputCopy = Readonly<{
   from: string;
   to: string;
@@ -14,7 +17,8 @@ export type EngineOutputCopy = Readonly<{
 /**
  * What the engine refuses a completion without values for (`engineEntriesExpectedCode`), `null` where it needs none: a value
  * for each of the `names`. Where `standIns` is no `null`, a variable of that name which the task sees stands in for the
- * value, and these copies are made from it.
+ * value, and these copies are made from it. A name that none of them comes `from` is needed all the same: another output of the
+ * task writes the same target behind it, so its value is copied nowhere.
  */
 export type EngineExpectedEntries = Readonly<{ names: readonly string[]; standIns: readonly EngineOutputCopy[] | null }>;
 
@@ -42,9 +46,12 @@ export function definitionUserTasks(program: Program): readonly EngineDefinition
     // An instance of a loop with an output data item submits exactly that one, whatever the scope holds, but only where the
     // profile reads it (`submittedItem` in the kernel's `feature/work.ts`, CIB-LIM-0001).
     const item = program.options.multiInstanceOutputs === MultiInstanceOutputs.Aggregates ? multiInstance?.outputDataItem ?? null : null;
-    const copies = outputs.flatMap(({ sources, target }) =>
-      sources.map((from) => ({ from, to: target, isCovered: inputs.some((input) => input.target === target) })));
-    const names = item === null ? [...new Set(copies.map(({ from }) => from))] : [item];
+    // Of several outputs with one target the last stays, whatever the instance holds (`lastWrites` in the kernel's `hooks.ts`): one
+    // whose value cannot be computed fails the completion as a whole, and a null is written like any value.
+    const lastInto = new Map(outputs.map(({ target }, index) => [target, index]));
+    const copies = outputs.flatMap(({ sources, target }, index) => lastInto.get(target) !== index ? []
+      : sources.map((from) => ({ from, to: target, isCovered: inputs.some((input) => input.target === target) })));
+    const names = item === null ? [...new Set(outputs.flatMap(({ sources }) => sources))] : [item];
     tasks.set(elementId, {
       elementId,
       ...assignmentOf(user),

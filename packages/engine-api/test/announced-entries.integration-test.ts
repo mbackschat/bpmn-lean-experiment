@@ -8,8 +8,7 @@
  * A completion with every entry is refused only by the task itself (`FailureTag.Rejected`), and every such refusal is a difference. A step
  * behind the task may fail with these entries, which are no real values; that rolls the completion back and says nothing of the task.
  *
- * Left out: several outputs of a task into one item, output parameters among them, of which the engine keeps the last while the announcement
- * names each association; population scenarios, whose instances run beside others; the types of the entries.
+ * Left out: population scenarios, whose instances run beside others; the types of the entries.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";

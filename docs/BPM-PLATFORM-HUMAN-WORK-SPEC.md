@@ -260,7 +260,7 @@ type PublicTaskDetail = DeepReadonly<{
 type PublicEmptyCompletion =
   | DeepReadonly<{ kind: "refused" }>
   | DeepReadonly<{ kind: "missing"; names: readonly [string, ...string[]] }>
-  | DeepReadonly<{ kind: "takesOver"; values: readonly [PublicTakenOverValue, ...PublicTakenOverValue[]]; version: string }>
+  | DeepReadonly<{ kind: "takesOver"; values: readonly PublicTakenOverValue[]; copiedNowhere: readonly string[]; version: string }>
   | DeepReadonly<{ kind: "notKnown" }>;
 
 type PublicTakenOverValue = DeepReadonly<{ from: string; value: PublicFormValue; to: string; replaced: PublicFormValue }>;
@@ -282,7 +282,7 @@ A User Task with a Data Output has no form here either, and the engine refuses i
 
 - `refused`: a value is missing and nothing can ever stand in for it. The page offers no completion and says whom to tell, a claim from the list is not sent, and the server refuses a completion with `formValueIncompatible`.
 - `missing`: the variables of these `names` would stand in and are not there, which can change, since another step of the instance may store them. The server refuses a completion as for `refused`. The page says that the task cannot be completed at the moment, reads the detail again every five seconds and offers the completion once the values are there. The first press on Claim says the same and claims nothing; the next one claims, for a person who wants to wait.
-- `takesOver`: each value with the variable it comes from, the one it goes to and what it replaces there. The completion sends the `version` it was shown as `shownVersion`; where the values are others by now, nothing is completed and the page shows the new ones.
+- `takesOver`: each value with the variable it comes from, the one it goes to and what it replaces there. Of several outputs of the task with one target, a `camunda:outputParameter` included, the engine keeps the last, so only that one is told; `copiedNowhere` names the variables that the engine needs as well and that go nowhere for that reason, and the page says so. What an output parameter writes is the model's own computation and is not told. The completion sends the `version` it was shown as `shownVersion`; where the values are others by now, nothing is completed and the page shows the new ones.
 - `calledVersionUnknown`: the task belongs to a process that came with another file, and the platform does not have that version of it, nor the same file under another number. The page names process and version and says that the file may hold a form. The completion stays possible, and the engine refuses it where a value is missing.
 - `notKnown`: the task belongs to a called Process of the caller's own file, which nothing here names, or the version cannot be compiled. The page says that it cannot tell, and leaves the decision to the engine, which refuses a missing value with the reason `entriesExpected`. A failed compilation is reported once and not tried again for ten minutes.
 

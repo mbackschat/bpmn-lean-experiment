@@ -30,9 +30,10 @@ function Meaning({ meaning, called }: Readonly<{ meaning: CompletableMeaning | u
     case "takesOver":
       return (
         <>
-          <p>This task asks for no entries. Completing it takes over what the Process instance holds already:</p>
-          <ul>{meaning.values.map((value, index) => <li key={index}>{takenOverText(value)}</li>)}</ul>
-          <p>If a value is not right, do not complete the task: release it and tell whoever maintains the process model.</p>
+          <p>This task asks for no entries.{meaning.values.length === 0 ? null : " Completing it takes over what the Process instance holds already:"}</p>
+          {meaning.values.length === 0 ? null : <ul>{meaning.values.map((value, index) => <li key={index}>{takenOverText(value)}</li>)}</ul>}
+          {meaning.copiedNowhere.length === 0 ? null : <p>{copiedNowhereText(meaning.copiedNowhere)}</p>}
+          {meaning.values.length === 0 ? null : <p>If a value is not right, do not complete the task: release it and tell whoever maintains the process model.</p>}
         </>
       );
     case "calledVersionUnknown":
@@ -101,6 +102,11 @@ export async function claimUnlessHopeless(api: Pick<WorkApiClient, "getTask" | "
     case "notKnown":
   }
   return await api.claim(task.task.id, { actionId, expectedGeneration: task.claimGeneration });
+}
+
+function copiedNowhereText(names: readonly string[]): string {
+  const [value, it, its] = names.length === 1 ? ["a value", "it", "its"] : ["values", "them", "their"];
+  return `The process model also expects ${value} for ${new Intl.ListFormat("en").format(names)}, which the Process instance holds already. Completing the task copies ${it} nowhere, because the model writes something else in ${its} place.`;
 }
 
 function takenOverText({ from, value, to, replaced }: PublicTakenOverValue): string {

@@ -14,7 +14,8 @@ import type { WorkDetailGatewayPort } from "./work-task-detail-service.js";
 export type EmptyCompletionOptions = Readonly<{
   /**
    * What the model says of a task: the values without which the engine refuses its completion, and, where variables that
-   * the task sees stand in for them, what is then copied. `null` where nobody can tell, which this reports itself.
+   * the task sees stand in for them, what is then copied, which need not name each of them. `null` where nobody can tell, which
+   * this reports itself.
    */
   userTask(definition: Readonly<{ processId: string; version: number }>, elementId: string): Promise<Readonly<{
     expectedEntries: Readonly<{
@@ -52,9 +53,13 @@ export function emptyCompletion({ userTask, gateway, catalogs }: EmptyCompletion
     const seen = new Map(result.detail.inputVariables.map(({ name, value }) => [name, value]));
     const [missing, ...alsoMissing] = names.filter((name) => !seen.has(name));
     if (missing !== undefined) return { kind: "missing", names: [missing, ...alsoMissing] };
-    const [first, ...others] = standIns.map((copy) => takenOver(copy, seen));
-    return first === undefined ? undefined
-      : { kind: "takesOver", values: [first, ...others], version: createHash("sha256").update(JSON.stringify([standIns, [...seen]])).digest("base64url").slice(0, 22) };
+    const copiedNowhere = names.filter((name) => !standIns.some(({ from }) => from === name));
+    // The person is told no value of these, so another one there changes nothing of what was told.
+    const told = [...seen].filter(([name]) => standIns.some(({ from, to }) => name === from || name === to));
+    return {
+      kind: "takesOver", values: standIns.map((copy) => takenOver(copy, seen)), copiedNowhere,
+      version: createHash("sha256").update(JSON.stringify([standIns, told])).digest("base64url").slice(0, 22),
+    };
   };
 }
 

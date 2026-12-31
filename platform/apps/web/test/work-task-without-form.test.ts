@@ -63,7 +63,7 @@ test("a task whose model expects entries says before the claim that nobody can c
 
 const text = (value: string) => ({ kind: "string", value }) as const;
 const takingOver = (...values: PublicTakenOverValue[]): PublicTaskDetail =>
-  ({ ...claimed, emptyCompletion: { kind: "takesOver", values: values as [PublicTakenOverValue], version: "v1" } });
+  ({ ...claimed, emptyCompletion: { kind: "takesOver", values, copiedNowhere: [], version: "v1" } });
 
 test("a completion that takes over a value names it, the variable it goes to and what it replaces there", () => {
   const taken = { from: "Out", value: text("old value"), to: "Result" };
@@ -75,6 +75,18 @@ test("a completion that takes over a value names it, the variable it goes to and
   assert.match(html({ kind: "absent" }), />Complete task</u);
   const long = render(takingOver({ ...taken, value: text(`${"a".repeat(300)}b`), replaced: { kind: "stringList", value: ["x", "y"] } }));
   assert.match(long, /…” \(301 characters\)\. This replaces what Result holds now, “x” and “y”\./u);
+});
+
+test("a value that the model expects and copies nowhere is named, and nothing is said to get it", () => {
+  const html = (values: readonly PublicTakenOverValue[], ...copiedNowhere: string[]) =>
+    render({ ...claimed, emptyCompletion: { kind: "takesOver", values, copiedNowhere, version: "v1" } });
+  const alone = html([], "Out");
+  assert.match(alone, /<p>This task asks for no entries\.<\/p><p>The process model also expects a value for Out, which the Process instance holds already\. Completing the task copies it nowhere, because the model writes something else in its place\.<\/p>/u);
+  assert.doesNotMatch(alone, /gets the value|takes over|If a value is not right|<ul>/u);
+  assert.match(alone, />Complete task</u);
+  const beside = html([{ from: "Note", value: text("n"), to: "Result", replaced: { kind: "absent" } }], "Out", "Memo");
+  assert.match(beside, /<li>Result gets the value of Note, “n”\.<\/li>/u);
+  assert.match(beside, /The process model also expects values for Out and Memo, which the Process instance holds already\. Completing the task copies them nowhere, because the model writes something else in their place\./u);
 });
 
 test("where nobody can tell what the model expects, the page says so and not that the task asks for no entries", () => {

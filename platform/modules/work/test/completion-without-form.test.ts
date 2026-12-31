@@ -68,14 +68,14 @@ test("a task that waits for a value of another step is not completed before the 
   assert.deepEqual(await detail(), { form: null, emptyCompletion: meaning });
   assert.deepEqual(await service.completeTask("complete-1", empty), { kind: "formValueIncompatible" });
   assert.deepEqual(sent, []);
-  meaning = { kind: "takesOver", values: [{ from: "Out", value: { kind: "string", value: "a" }, to: "Result", replaced: { kind: "absent" } }], version: "there" };
+  meaning = { kind: "takesOver", values: [{ from: "Out", value: { kind: "string", value: "a" }, to: "Result", replaced: { kind: "absent" } }], copiedNowhere: [], version: "there" };
   assert.equal((await service.completeTask("complete-2", { ...empty, shownVersion: "there" })).kind, "result");
 });
 
 test("a completion ends nothing where the values it takes over are others than the person was shown", async (t) => {
   let version = "read";
   const taken = { from: "Out", value: { kind: "string", value: "a" }, to: "Result", replaced: { kind: "absent" } } as const;
-  const { service, sent } = await claimed(t, { emptyCompletion: async () => ({ kind: "takesOver", values: [taken], version }) });
+  const { service, sent } = await claimed(t, { emptyCompletion: async () => ({ kind: "takesOver", values: [taken], copiedNowhere: [], version }) });
   version = "changed";
   const shown = { ...empty, shownVersion: "read" };
   assert.deepEqual(await service.completeTask("complete-1", shown), { kind: "formValueIncompatible" });
@@ -163,12 +163,25 @@ test("what completing a task means: nothing, a refusal, values taken over, or wh
   const one = { names: ["Out"], standIns: [copy("Out", "Result")] };
   const versionOf = async (variables: Record<string, ReturnType<typeof text>>) => {
     const meaning = await meaningOf(one, variables);
-    return meaning?.kind === "takesOver" ? [meaning.version, meaning.values[0].replaced.kind] : meaning;
+    return meaning?.kind === "takesOver" ? [meaning.version, meaning.values[0]?.replaced.kind] : meaning;
   };
   const versions = [await versionOf({ Out: text("a") }), await versionOf({ Out: text("a"), Result: text("b") }), await versionOf({ Out: text("b"), Result: text("b") })];
   assert.deepEqual(versions.map((version) => (version as string[])[1]), ["absent", "string", "string"]);
   assert.equal(new Set(versions.map((version) => (version as string[])[0])).size, 3);
   assert.deepEqual(await versionOf({ Out: text("a") }), versions[0]);
+  const second = { names: ["Out", "Note"], standIns: [copy("Note", "Result")] };
+  assert.deepEqual(await meaningOf(second, { Note: text("n") }), { kind: "missing", names: ["Out"] });
+  const versionOfSecond = async (out: string, note: string) => {
+    const meaning = await meaningOf(second, { Out: text(out), Note: text(note) });
+    assert.ok(meaning?.kind === "takesOver");
+    assert.deepEqual([meaning.values.map(({ from }) => from), meaning.copiedNowhere], [["Note"], ["Out"]]);
+    return meaning.version;
+  };
+  assert.equal(await versionOfSecond("a", "n"), await versionOfSecond("b", "n"), "the person was told nothing of what Out holds");
+  assert.notEqual(await versionOfSecond("a", "n"), await versionOfSecond("a", "m"));
+  const none = await meaningOf({ names: ["Out"], standIns: [] }, { Out: text("a") });
+  assert.ok(none?.kind === "takesOver");
+  assert.deepEqual([none.values, none.copiedNowhere], [[], ["Out"]]);
   assert.deepEqual(await meaningOf("unreadable"), { kind: "notKnown" });
   assert.deepEqual(await meaningOf(null, {}, "called-1"), { kind: "notKnown" });
 });

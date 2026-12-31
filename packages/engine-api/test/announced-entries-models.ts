@@ -27,8 +27,9 @@ export type AnnouncedModel = Readonly<{
 const holdings = ["nothing", "variable", "null", "covered"] as const;
 type Held = typeof holdings[number];
 
-const parameters = (names: readonly string[], text: (name: string) => string): string => names.length === 0 ? ""
-  : `<camunda:inputOutput>${names.map((name) => `<camunda:inputParameter name="${name}">${text(name)}</camunda:inputParameter>`).join("")}</camunda:inputOutput>`;
+const parameters = (names: readonly string[], text: (name: string) => string, written: Shape["written"] = {}): string => names.length + Object.keys(written).length === 0 ? ""
+  : `<camunda:inputOutput>${names.map((name) => `<camunda:inputParameter name="${name}">${text(name)}</camunda:inputParameter>`).join("")}${
+    Object.entries(written).map(([name, value]) => `<camunda:outputParameter name="${name}">${value}</camunda:outputParameter>`).join("")}</camunda:inputOutput>`;
 const extended = (inside: string): string => inside === "" ? "" : `<extensionElements>${inside}</extensionElements>`;
 
 type Shape = Readonly<{
@@ -38,6 +39,8 @@ type Shape = Readonly<{
   fields: readonly string[];
   /** The names of inputs of `T` that are none of its entries. */
   inputs?: readonly string[];
+  /** What output parameters of `T` write, by the name each writes. */
+  written?: Readonly<Record<string, string>>;
   profiles?: readonly AnnouncedModel["profile"][];
 }>;
 
@@ -48,6 +51,11 @@ const shapes: readonly Shape[] = [
   { name: "two entries, the form lacking one", copies: [["A", "Far"], ["B", "Near"]], fields: ["A"] },
   { name: "one entry copied to two places beside another", copies: [["A", "Far"], ["B", "Beside"], ["A", "Near"]], fields: [] },
   { name: "an input over the target", copies: [["A", "Near"]], fields: [], inputs: ["Near"], profiles: [cib] },
+  { name: "two entries copied to one place", copies: [["A", "Far"], ["B", "Far"]], fields: [] },
+  { name: "two entries copied to one place, the first to another too", copies: [["A", "Near"], ["A", "Far"], ["B", "Far"]], fields: ["B"] },
+  { name: "an output parameter over the target", copies: [["A", "Far"]], fields: [], written: { Far: "the parameter" }, profiles: [cib] },
+  { name: "an output parameter without a value over one of two targets", copies: [["A", "Far"], ["A", "Near"]], fields: ["A"], written: { Far: "${null}" }, profiles: [cib] },
+  { name: "an output parameter under the name of the entry", copies: [["A", "Near"]], fields: [], written: { A: "the parameter" }, profiles: [cib] },
 ];
 
 const flows = (...ids: readonly string[]): string => ids.slice(1).map((target, index) =>
@@ -58,10 +66,10 @@ const association = (kind: "Input" | "Output", from: string, to: string): string
   `<data${kind}Association><sourceRef>${from}</sourceRef><targetRef>${to}</targetRef></data${kind}Association>`;
 
 /** `T` with what `shape` copies and the inputs that `own` names. */
-function userTask({ copies, fields, inputs = [] }: Shape, own: readonly string[]): string {
+function userTask({ copies, fields, inputs = [], written }: Shape, own: readonly string[]): string {
   const outputs = [...new Set(copies.map(([from]) => from))];
   const form = fields.length === 0 ? "" : `<camunda:formData>${fields.map((id) => `<camunda:formField id="${id}" type="string"/>`).join("")}</camunda:formData>`;
-  return `<userTask id="T">${extended(form + parameters([...own, ...inputs], (name) => `the input ${name}`))}${outputs.length === 0 ? "" : `<ioSpecification>${
+  return `<userTask id="T">${extended(form + parameters([...own, ...inputs], (name) => `the input ${name}`, written))}${outputs.length === 0 ? "" : `<ioSpecification>${
     outputs.map((id) => `<dataOutput id="${id}"/>`).join("")}${dataSet("Input", [])}${dataSet("Output", outputs)}</ioSpecification>${
     copies.map(([from, to]) => association("Output", from, to)).join("")}`}</userTask>`;
 }

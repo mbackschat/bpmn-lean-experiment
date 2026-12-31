@@ -69,6 +69,7 @@ test("a task whose expected value the instance has already tells what it takes o
     const { emptyCompletion } = detail;
     assert.ok(emptyCompletion?.kind === "takesOver");
     assert.deepEqual(emptyCompletion.values, [{ from: "Out", value: { kind: "string", value: "old value" }, to: "Result", replaced: { kind: "string", value: "entered by Anna" } }]);
+    assert.deepEqual(emptyCompletion.copiedNowhere, []);
     assert.equal((await complete({ shownVersion: "another" })).status, 422);
     assert.equal(await left(), 1);
     assert.equal(((await complete({ shownVersion: emptyCompletion.version })).body as { state: string }).state, "committed");
