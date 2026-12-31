@@ -7,7 +7,7 @@ import type {
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { DiagnosedFailure, FailureDiagnosis, PublicApiErrorCode, RequestBrokenOffError, isRequestBrokenOff, webBuildHeaderName } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, PublicApiErrorCode, RequestBrokenOffError, isReadGivenUp, isRequestBrokenOff, webBuildHeaderName } from "@bpmn-lean/platform-contracts";
 import type {
   InternalFailureReporter,
   PublicApiErrorCode as PublicApiErrorCodeValue,
@@ -139,7 +139,7 @@ async function serveIncomingRequest(
 ): Promise<void> {
   // Read from the raw message: the Fetch request may be the thing that failed to exist.
   const report = (error: unknown): void => {
-    if (isRequestBrokenOff(error)) return;
+    if (isRequestBrokenOff(error) || isReadGivenUp(error, signal)) return;
     reportInternalFailure({
       route: "PlatformHttpServer",
       method: incoming.method ?? "GET",

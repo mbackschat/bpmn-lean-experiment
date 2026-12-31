@@ -37,6 +37,11 @@ export function isRequestBrokenOff(error: unknown): boolean {
   return causesOf(error).some((each) => each instanceof RequestBrokenOffError);
 }
 
+/** Whether `error` says no more than that a read was given up because nobody waits for its answer any more. */
+export function isReadGivenUp(error: unknown, signal: AbortSignal | null | undefined): boolean {
+  return signal?.aborted === true && causesOf(error).includes(signal.reason);
+}
+
 /**
  * Reports one caught failure, building the report from the request so no caller can leak its query string. Two are none: a
  * request that broke off, and a read given up because nobody waits for its answer any more, whose error then has the
@@ -48,7 +53,7 @@ export function reportInternalFailure(
   request: Readonly<{ method: string; url: string; signal?: AbortSignal }>,
   error: unknown,
 ): void {
-  if (isRequestBrokenOff(error) || (request.signal?.aborted === true && causesOf(error).includes(request.signal.reason))) return;
+  if (isRequestBrokenOff(error) || isReadGivenUp(error, request.signal)) return;
   reporter({
     route,
     method: request.method,
