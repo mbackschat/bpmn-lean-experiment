@@ -37,3 +37,16 @@ test("never carries the query string or fragment, which may hold business data",
   assert.equal(reports[0]!.error, "not an error");
   assert.doesNotMatch(JSON.stringify(reports[0]), /alice|secret|frag/u);
 });
+
+test("a read that was given up because nobody waits for its answer is no failure, and one that failed while its client left is one", () => {
+  const reports: InternalFailureReport[] = [];
+  const client = new AbortController();
+  const request = new Request("http://platform.test/api/v1/example", { signal: client.signal });
+  const report = (error: unknown) => { reportInternalFailure((each) => reports.push(each), "ExampleHttpRoutes", request, error); };
+  const failed = new Error("store unavailable");
+  report(failed);
+  client.abort();
+  report(new Error("the read was given up", { cause: request.signal.reason }));
+  report(failed);
+  assert.deepEqual(reports.map(({ error }) => error), [failed, failed]);
+});

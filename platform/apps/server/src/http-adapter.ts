@@ -278,6 +278,11 @@ async function writeFetchResponse(
   response: Response,
   outgoing: ServerResponse,
 ): Promise<void> {
+  if (outgoing.destroyed) {
+    // The client hung up before.
+    await response.body?.cancel();
+    return;
+  }
   outgoing.statusCode = response.status;
   for (const [name, value] of response.headers) {
     if (name !== "set-cookie") {
@@ -299,7 +304,16 @@ async function writeFetchResponse(
     outgoing.end();
     return;
   }
-  await pipeline(Readable.fromWeb(response.body), outgoing);
+  try {
+    await pipeline(Readable.fromWeb(response.body), outgoing);
+  } catch (error: unknown) {
+    if (!isHangUp(error)) throw error;
+  }
+}
+
+/** Whether the client hung up within the answer. A body that fails has an error of its own. */
+function isHangUp(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ERR_STREAM_PREMATURE_CLOSE";
 }
 
 function errorResponse(

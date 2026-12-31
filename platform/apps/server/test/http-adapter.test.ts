@@ -395,3 +395,35 @@ test("a read learns that nobody waits for its answer and that the server stops, 
   assert.deepEqual(whileStopping, [true, false]);
   assert.deepEqual((await Promise.all(answers)).map(({ status }) => status), [200, 200]);
 });
+
+test("a client that hangs up is no failure of the server, before its answer or within it, and an answer that breaks off is one", { timeout: 10_000 }, async () => {
+  const { reports, reporter } = recordingInternalFailures();
+  const { promise: left, resolve: leave } = Promise.withResolvers<void>();
+  const answered: string[] = [];
+  const server = createPlatformHttpServer({
+    publicOrigin: "http://public.example",
+    reportInternalFailure: reporter,
+    routes: [async (request) => {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/before") await left;
+      answered.push(pathname);
+      if (pathname !== "/broken") return new Response("x".repeat(20_000_000));
+      return new Response(new ReadableStream({ start: (controller) => { controller.error(new Error("the body broke off")); } }));
+    }],
+  });
+  await withListeningServer(server, async (port) => {
+    const before = sendNodeRequest({ host: "127.0.0.1", port, path: "/before" }).on("error", () => undefined);
+    before.end();
+    const within = sendNodeRequest({ host: "127.0.0.1", port, path: "/within" }, (response) => { response.once("data", () => { response.destroy(); }); }).on("error", () => undefined);
+    within.end();
+    await new Promise((resolve) => { within.once("close", resolve); });
+    before.destroy();
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    leave();
+    const broken = sendNodeRequest({ host: "127.0.0.1", port, path: "/broken" }, (response) => { response.on("error", () => undefined).resume(); }).on("error", () => undefined);
+    broken.end();
+    await new Promise((resolve) => { broken.once("close", resolve); });
+  });
+  assert.deepEqual(answered.toSorted(), ["/before", "/broken", "/within"]);
+  assert.deepEqual(reports.map(({ path, error }) => [path, (error as Error).message]), [["/broken", "the body broke off"]]);
+});

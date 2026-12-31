@@ -57,7 +57,7 @@ for (const [name, look, rows] of looks) {
     const { database: other, asked: askedOther } = databaseWith(rows, [{ source: 2, sink: 1 }], () => {
       if (askedOther.length === 2) request.abort();
     });
-    await assert.rejects(look(other, request.signal), /unavailable/u);
+    await assert.rejects(look(other, request.signal), (error: Error) => /unavailable/u.test(error.message) && error.cause === request.signal.reason);
     assert.equal(askedOther.length, 2);
   });
 

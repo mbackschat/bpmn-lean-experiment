@@ -23,17 +23,26 @@ export type InternalFailureReport = Readonly<{
  */
 export type InternalFailureReporter = (report: InternalFailureReport) => void;
 
-/** Reports one caught failure, building the report from the request so no caller can leak its query string. */
+/**
+ * Reports one caught failure, building the report from the request so no caller can leak its query string. A read given up
+ * because nobody waits for its answer any more is none: its error then has the reason of the request's signal as its cause.
+ */
 export function reportInternalFailure(
   reporter: InternalFailureReporter,
   route: string,
-  request: Readonly<{ method: string; url: string }>,
+  request: Readonly<{ method: string; url: string; signal?: AbortSignal }>,
   error: unknown,
 ): void {
+  if (request.signal?.aborted === true && isCausedBy(error, request.signal.reason)) return;
   reporter({
     route,
     method: request.method,
     path: new URL(request.url).pathname,
     error,
   });
+}
+
+function isCausedBy(error: unknown, cause: unknown): boolean {
+  for (let at = error; at !== undefined; at = at instanceof Error ? at.cause : undefined) if (at === cause) return true;
+  return false;
 }

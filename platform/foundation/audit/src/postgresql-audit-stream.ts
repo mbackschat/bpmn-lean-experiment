@@ -86,7 +86,7 @@ export async function readPostgresqlAuditStream<Row extends PostgresqlRow>(
     }
     const leftMs = endsAtMs - performance.now();
     if (leftMs <= 0) throw stream.unavailable(new DiagnosedFailure(FailureDiagnosis.ActionHistoryUndelivered));
-    if (!await pausedFor(Math.min(leftMs, wait.intervalMs), signal)) throw stream.unavailable(new TypeError(`nobody waits for the ${stream.name} any more`));
+    if (!await pausedFor(Math.min(leftMs, wait.intervalMs), signal)) throw stream.unavailable(signal?.reason);
   }
 }
 
