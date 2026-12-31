@@ -1,13 +1,14 @@
 /**
  * A prototype for a measurement, no part of the product: how many places the queue that all engine Workers share gets. It begins
- * with `floor` places and doubles them up to eight each time a Task of that queue ends within half a second. While any Task runs
- * longer than two seconds, and until short ones followed it, the queue has `floor` places again. A place that only waits with a
+ * with `floor` places and doubles them up to `most` each time a Task of that queue ends within half a second. While any Task runs
+ * longer than two seconds, and until short ones followed it, the queue has `floor` places again. With `most` as large as `floor`
+ * the number is fixed. A place that only waits with a
  * poll counts. The Worker's own queue, which brings the instances in memory, is never held up,
  * also not by today's 40 for both queues together, which nothing measured here reaches.
  */
 import type { CustomSlotSupplier, SlotPermit, TunerHolder, WorkflowSlotInfo } from "@temporalio/worker";
 
-const rule = { most: 8, shortMs: 500, longMs: 2_000 } as const;
+const rule = { shortMs: 500, longMs: 2_000 } as const;
 
 interface Place extends SlotPermit { readonly shared: boolean; usedAt: number | null }
 interface Waiting { readonly take: (place: Place) => void }
@@ -15,6 +16,7 @@ interface Waiting { readonly take: (place: Place) => void }
 export class Places implements CustomSlotSupplier<WorkflowSlotInfo> {
   readonly type = "custom" as const;
   readonly #floor: number;
+  readonly #most: number;
   readonly #held = new Set<Place>();
   readonly #waiting = new Set<Waiting>();
   #places: number;
@@ -22,8 +24,9 @@ export class Places implements CustomSlotSupplier<WorkflowSlotInfo> {
   #mostRunning = 0;
   #longest = 0;
 
-  constructor(floor: number) {
+  constructor(floor: number, most = 8) {
     this.#floor = floor;
+    this.#most = most;
     this.#places = floor;
   }
 
@@ -53,7 +56,7 @@ export class Places implements CustomSlotSupplier<WorkflowSlotInfo> {
     const took = place.usedAt === null ? null : performance.now() - place.usedAt;
     if (took !== null) this.#longest = Math.max(this.#longest, took);
     if (took !== null && took > rule.longMs) this.#places = this.#floor;
-    else if (took !== null && took <= rule.shortMs && place.shared) this.#places = Math.min(rule.most, this.#places * 2);
+    else if (took !== null && took <= rule.shortMs && place.shared) this.#places = Math.min(this.#most, this.#places * 2);
     this.#serve();
   }
 

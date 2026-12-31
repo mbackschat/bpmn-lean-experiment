@@ -1,9 +1,13 @@
 /**
  * A measurement that is never merged: how long instances take that one new Worker has to rebuild at once, on a real server, with
- * today's places for Workflow Tasks and with a prototype that hands out few while a rebuild runs long (`probe/places.ts`, with one
- * and with two places as its least). `REBUILD_PART` names the part: `twelve` or `six` ordinary Runs just before they would
- * continue as new; `beside`, sixty starts and commands to instances in memory beside three cold Runs and beside one; `starts`,
- * 500 starts at once at a warm Worker, and the rebuild of one Run of tiny steps with a large state.
+ * today's places for Workflow Tasks, with a prototype that hands out few while a rebuild runs long (`probe/places.ts`, with one and
+ * with two places as its least), and with two places for good. `REBUILD_PART` names the part:
+ * - `twelve-today`, `twelve-new`, `twelve-warm`, `six`: so many ordinary Runs, just before they would continue as new, wake while no
+ *   Worker runs and a new one finds them, or they wake at once at a Worker that served short instances and has its polls open.
+ * - `beside`: sixty starts, and commands to instances in memory, beside three cold Runs and beside one.
+ * - `starts`: 500 starts at once at a warm Worker.
+ * - `single`: 300 small cold instances asked one after the other, the measurement behind `workflowPolls` (29 December 2026: 3.2 s with
+ *   eight polls, 16 s with one); and one Run of tiny steps with a large state.
  *
  * Every figure ends green, a Run that was not rebuilt in time included. Red is only a fault of the measurement. The Service Task
  * `Hold` keeps each Run from continuing as new, but none is longer than an ordinary one at its end. A Run is woken by a Signal
@@ -47,7 +51,14 @@ const queue = `rebuilds-${randomUUID()}`;
 const processor = `${String(cpus().length)} x ${cpus()[0]?.model ?? "?"}`;
 const part = process.env["REBUILD_PART"] ?? assert.fail("REBUILD_PART names what is measured");
 
-type Variant = "today" | "least one" | "least two";
+const suppliers = {
+  "today": () => null,
+  "rule from one": () => new Places(1),
+  "rule from two": () => new Places(2),
+  "always two": () => new Places(2, 2),
+} as const;
+type Variant = keyof typeof suppliers;
+const others = ["rule from one", "rule from two", "always two"] as const;
 const say = (line: string): void => { process.stdout.write(`MEASURE ${line} | ${processor}\n`); };
 const inSeconds = (ms: number): string => (ms / 1_000).toFixed(2);
 const inMiB = (bytes: number): string => (bytes / MiB).toFixed(2);
@@ -80,7 +91,7 @@ const activities = () => createHostActivities({ scriptTimeoutMs: 1_000, handlerT
 /** A Worker with an empty cache in place of the one before. */
 async function begin(variant: Variant): Promise<void> {
   assert.equal(engine, undefined);
-  places = variant === "today" ? null : new Places(variant === "least one" ? 1 : 2);
+  places = suppliers[variant]();
   engine = serve(await openEngineWorker({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(),
     activities: activities(), ...workflowPolls, ...(places === null ? {} : { tuner: tunerOf(places) }) }), "the engine's Worker");
 }
@@ -224,6 +235,34 @@ async function restart(label: string, variant: Variant, chains: readonly Chain[]
   say(`restart: ${label}, ${variant}: ${words(rebuilt, until - from)}${seen()}`);
 }
 
+/** `chains` wake at a Worker that has none of them in memory and as many polls open as it lets itself have. */
+async function crowd(label: string, variant: Variant, chains: readonly Chain[], short: JsonValue, withinMs: number): Promise<void> {
+  await end();
+  await sleep(leftAloneMs);
+  await warm(variant, short);
+  const stands = await Promise.all(chains.map(describe));
+  const from = Date.now();
+  await wake(chains);
+  const until = Math.min(from + withinMs, from + lastWordMs - process.uptime() * 1_000);
+  const rebuilt = await watched(chains, stands, from, until);
+  say(`warm Worker: ${label}, ${variant}: ${words(rebuilt, until - from)}${seen()}`);
+}
+
+/** `ids` are each asked once, one after the other, of a new Worker that has none of them. */
+async function asked(variant: Variant, ids: readonly string[]): Promise<void> {
+  await end();
+  await sleep(leftAloneMs);
+  await begin(variant);
+  const from = performance.now();
+  const tookMs: number[] = [];
+  for (const id of ids) {
+    const at = performance.now();
+    await client.hostView(id);
+    tookMs.push(performance.now() - at);
+  }
+  say(`asked: ${String(ids.length)} small cold instances one after the other, ${variant}: ${inSeconds(performance.now() - from)} s in all, each ${spread(tookMs)}${seen()}`);
+}
+
 /** `count` short instances at once; the time each start took to be answered. */
 async function starts(program: JsonValue, count: number): Promise<Readonly<{ ids: readonly string[]; tookMs: readonly number[]; failed: readonly string[] }>> {
   const ids = Array.from({ length: count }, () => `short-${randomUUID()}`);
@@ -286,15 +325,18 @@ const run = (name: string, work: () => Promise<void>): void => {
 };
 const ordinary = () => smallStepsBeside(0, 0);
 
-if (part === "twelve" || part === "six") {
-  run(`${part} Runs at once`, async () => {
+const [many, warmOnly] = [part.startsWith("twelve") ? 12 : 6, part === "twelve-warm"];
+if (["twelve-today", "twelve-new", "twelve-warm", "six"].includes(part)) {
+  run(`${String(many)} Runs at once`, async () => {
     await begin("today");
-    const chains = await filled(part === "twelve" ? 12 : 6, await ordinary(), ordinaryEvents, 400_000);
+    const [chains, short] = [await filled(many, await ordinary(), ordinaryEvents, 400_000), await shortInstance()];
     await restart("one Run alone", "today", chains.slice(0, 1), 120_000);
-    await restart(`${part} at once`, "least one", chains, 200_000);
-    await restart(`${part} at once`, "least two", chains, 200_000);
+    const label = `${String(many)} at once`;
+    if (part === "twelve-new" || part === "six") for (const variant of others) await restart(label, variant, chains, 200_000);
+    if (warmOnly || part === "six") for (const variant of others) await crowd(label, variant, chains, short, 240_000);
     // Last, since it may take longer than there is time, and its Worker then still works on what nobody waits for.
-    await restart(`${part} at once`, "today", chains, 700_000);
+    if (part === "twelve-today" || part === "six") await restart(label, "today", chains, 800_000);
+    if (warmOnly) await crowd(label, "today", chains, short, 300_000);
   });
 } else if (part === "beside") {
   run("starts and commands beside cold Runs", async () => {
@@ -302,19 +344,30 @@ if (part === "twelve" || part === "six") {
     const cold = await filled(3, await ordinary(), ordinaryEvents, 300_000);
     const short = await shortInstance();
     await restart("one Run alone", "today", cold.slice(0, 1), 120_000);
-    for (const count of [1, 3]) for (const variant of ["today", "least one", "least two"] as const) await besides(variant, cold.slice(0, count), short);
+    for (const count of [1, 3]) for (const variant of ["today", ...others] as const) await besides(variant, cold.slice(0, count), short);
   });
 } else if (part === "starts") {
   run("500 starts at once", async () => {
     const short = await shortInstance();
     // Forth and back, so that a server which slows down with what it holds is not taken for a slower supplier.
-    for (const variant of ["today", "least one", "least two", "least two", "least one", "today"] as const) {
+    for (const variant of ["today", ...others, ...others.toReversed(), "today"] as const) {
       await end();
       await warm(variant, short);
       const at = performance.now();
       const { tookMs, failed } = await starts(short, 500);
       say(`500 starts, ${variant}: all answered after ${inSeconds(performance.now() - at)} s, ${spread(tookMs)}${failures(failed)}${seen()}`);
     }
+  });
+} else if (part === "single") {
+  run("small cold instances one after the other", async () => {
+    await begin("today");
+    const ids: string[] = [];
+    for (let turn = 0; turn < 10; turn += 1) {
+      const { ids: more, failed } = await starts(await shortInstance(), 30);
+      if (failed.length > 0) throw new Error(`a start before the measurement failed: ${failed[0]!}`);
+      ids.push(...more);
+    }
+    for (const variant of ["today", ...others] as const) await asked(variant, ids);
   });
   for (const [groups, perGroup] of [[2, 35], [4, 50]] as const) {
     run(`a large state of ${String(groups * perGroup)} open tasks`, async () => {
