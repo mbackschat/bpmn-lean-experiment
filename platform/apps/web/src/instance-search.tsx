@@ -16,7 +16,7 @@ type UnrecordedDeployment = PublicInstanceSearch["deployments"][number];
 
 /** Whether instances run that the platform cannot show, or may run while it has not looked everywhere. */
 export function tellsUnrecordedInstance(view: InstanceSearchView): boolean {
-  return view !== null && view !== "unknown" && (view.looking || view.undecided > 0 || view.versions.length > 0 || view.deployments.length > 0);
+  return view !== null && view !== "unknown" && (view.looking || view.undecided > 0 || view.versions.length > 0 || view.deployments.length > 0 || view.moreVersions);
 }
 
 /** Asks for the search beside the incidents: neither reading waits for the other or fails with it. */
@@ -62,13 +62,15 @@ function Found({ view }: Readonly<{ view: PublicInstanceSearch }>) {
       )}
       {versions.length === 0 ? null : <ul>{versions.map((version) => <li key={`${String(version.version)} ${version.sourceSha256} ${version.processId} ${version.state}`}><Version version={version} /></li>)}</ul>}
       {deployments.length === 0 ? null : <ul>{deployments.map((deployment) => <li key={deployment.number}><Deployment deployment={deployment} /></li>)}</ul>}
-      {moreVersions ? <p>There are more versions than are listed here.</p> : null}
+      {!moreVersions ? null : found > 0
+        ? <p>There are more versions than are listed here.</p>
+        : <p role="alert">The platform found instances that it has no record of, and cannot read which version they run. The lists, the tasks and the histories do not show them. Tell whoever runs the platform: its log names them within a day.</p>}
       {versions.some(({ state }) => state === "missing") || deployments.some(({ processId }) => processId !== null)
         ? <p>“Add BPMN definition” under Definitions names every version that the platform lost. There the file with the highest number of its process comes back by itself, and an older one once you choose the version to restore, in any order. Bring the versions back before you deploy anything new of the same process: a new version ends what the current one has scheduled.</p> : null}
       {undecided === 0 ? null : <p role="status">{found === 0 ? `${instances(undecided)} without a record` : undecided === 1 ? "One more instance" : `${String(undecided)} more instances`} could not be asked yet whether {undecided === 1 ? "it" : "they"} really began.</p>}
       {foreign === 0 ? null : <p>{foreign === 1 ? "One entry" : `${String(foreign)} entries`} in the engine's list {foreign === 1 ? "is" : "are"} no instance of this platform, or cannot be read by it.</p>}
       {searchedAt === null
-        ? null : <p>{found === 0 && undecided === 0 && !looking ? "The platform has a record of every instance that the engine holds and that began" : "The platform has searched for everything that began"} before <time dateTime={searchedAt}>{new Date(searchedAt).toLocaleString()}</time>.</p>}
+        ? null : <p>{found === 0 && undecided === 0 && !looking && !moreVersions ? "The platform has a record of every instance that the engine holds and that began" : "The platform has searched for everything that began"} before <time dateTime={searchedAt}>{new Date(searchedAt).toLocaleString()}</time>.</p>}
     </>
   );
 }

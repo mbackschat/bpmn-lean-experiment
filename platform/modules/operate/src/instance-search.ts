@@ -132,8 +132,8 @@ export interface InstanceSearchRepository {
   waiting(nowEpochMs: number): Promise<Readonly<{ definitions: readonly PublicationDefinitionIdentity[]; deploymentIds: readonly number[] }>>;
   /** Whether an instance is there that `tell` tells of, other than one whose start is undecided. */
   hasUnrecorded(): Promise<boolean>;
-  /** The instances found, without those that Operate holds by now other than from a taking up, which ends only with the start's record. */
-  tell(unaskedSinceEpochMs: number, versions: number): Promise<UnrecordedInstancesReading>;
+  /** The instances found, without those that Operate holds by now other than from a taking up, which ends only with the start's record. A version or deployment that cannot be read goes to `passOver`; without it all fail. */
+  tell(unaskedSinceEpochMs: number, versions: number, passOver?: (damaged: DiagnosedFailure) => void): Promise<UnrecordedInstancesReading>;
 }
 
 /** What the search asks of the engine; both are given up at `sendBeforeEpochMs`, a time of this process. */
@@ -328,14 +328,19 @@ export class InstanceSearchService {
     }
     const { searchedToEpochMs, away, foreign, restsUntilEpochMs } = state;
     // One that was young at a round is due a round later, so what the engine begins by itself is asked before it is missed here.
-    const { firstUnaskedAtEpochMs, unasked, undecided, takenUp, versions, deployments } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, maximumUnrecordedVersions + 1);
+    let lacksOne = false;
+    const { firstUnaskedAtEpochMs, unasked, undecided, takenUp, versions, deployments } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, maximumUnrecordedVersions + 1, (damaged) => {
+      lacksOne = true;
+      this.options.reportDamaged(damaged);
+    });
+    const told = await this.#versionsAndDeployments(state.firstRunId, versions, deployments);
     // While the search rests, those not asked were left out because nobody runs the instances.
     const leftOut = nowEpochMs < restsUntilEpochMs ? unasked : 0;
     const behind = searchedToEpochMs === null || nowEpochMs - searchedToEpochMs > behindMs;
     return {
       looking: away || behind || unasked > leftOut,
       searchedAt: searchedToEpochMs === null ? null : new Date(Math.max(0, Math.min(searchedToEpochMs, firstUnaskedAtEpochMs ?? Infinity) - certainAfterMs)).toISOString(),
-      ...await this.#versionsAndDeployments(state.firstRunId, versions, deployments), undecided: undecided + leftOut, takenUp, foreign,
+      ...told, moreVersions: told.moreVersions || lacksOne, undecided: undecided + leftOut, takenUp, foreign,
     };
   }
 

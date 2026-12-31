@@ -31,7 +31,7 @@ export type PublicInstanceSearch = DeepReadonly<{
   searchedAt: string | null;
   /** The versions they run, one entry each in the order of process and number, at most `maximumUnrecordedVersions` of them. */
   versions: { processId: string; version: number; sourceSha256: string; state: UnrecordedVersionState; instances: number }[];
-  /** Whether there are more versions or deployments than are named. */
+  /** Whether there are more versions or deployments than are named, as where the record of one cannot be read. */
   moreVersions: boolean;
   /**
    * What the engine began by itself in versions the platform does not have, or that nobody can match with one of its own. It tells only

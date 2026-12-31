@@ -638,7 +638,7 @@ type PublicInstanceSearch = DeepReadonly<{
   looking: boolean;
   /** Everything that began before this moment was searched for, null before the first search came through. It lies at least 20 minutes before the last round. */
   searchedAt: string | null;
-  /** The versions they run, in the order of process and number, at most 50; `moreVersions` tells that there are others. */
+  /** The versions they run, in the order of process and number, at most 50; `moreVersions` tells that there are others, or one that cannot be read. */
   versions: {
     processId: string;
     version: number;
