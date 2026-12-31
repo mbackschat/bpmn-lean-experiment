@@ -9,6 +9,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { defaultBounds } from "@bpmn-lean/kernel";
+
 const { evaluateScript, UnsupportedScriptFormat } = await import(
   new URL("../dist/script-handler.js", import.meta.url).href
 ) as typeof import("../src/script-handler.ts");
@@ -22,7 +24,7 @@ const options = { timeoutMs: 200 };
 const price: Binding = { name: "price", value: { kind: "integer", value: 3 } };
 
 function run(source: string, resultVariable: string | null = "result", context: readonly Binding[] = [price], format = "javascript") {
-  return evaluateScript({ key: "effect:k", occurrence, script: { format, source, resultVariable }, context: context as never }, options);
+  return evaluateScript({ key: "effect:k", occurrence, script: { format, source, resultVariable, resultBounds: defaultBounds }, context: context as never }, options);
 }
 
 const written = (value: unknown, name = "result") => ({ kind: EffectResultKind.Success, outputs: [{ name, value }] });
@@ -41,7 +43,7 @@ test("undefined and null write nothing", () => {
   for (const source of ["undefined", "null", "void 0"]) assert.deepEqual(run(source), { kind: EffectResultKind.Success, outputs: [] }, source);
 });
 
-test("a result inside the portable domain: a boolean, an integer of Java's int range and a well-formed String of at most 1,024 UTF-8 bytes", () => {
+test("a result inside the portable domain: a boolean, an integer of Java's int range and a well-formed String of at most as many UTF-8 bytes as the program stores", () => {
   assert.deepEqual(run("true"), written({ kind: "boolean", value: true }));
   assert.deepEqual(run("2147483647"), written({ kind: "integer", value: 2147483647 }));
   assert.deepEqual(run("0"), written({ kind: "integer", value: 0 }));
@@ -49,8 +51,8 @@ test("a result inside the portable domain: a boolean, an integer of Java's int r
     assert.deepEqual(run(source), written({ kind: "integer", value }), source);
   }
   assert.deepEqual(run("-0"), written({ kind: "integer", value: 0 }), "negative zero is the Integer 0");
-  assert.deepEqual(run("'x'.repeat(1024)"), written({ kind: "string", value: "x".repeat(1024) }));
-  assert.deepEqual(run("'\\u00e9'.repeat(512)"), written({ kind: "string", value: "é".repeat(512) }));
+  assert.deepEqual(run("'x'.repeat(8192)"), written({ kind: "string", value: "x".repeat(8192) }));
+  assert.deepEqual(run("'\\u00e9'.repeat(4096)"), written({ kind: "string", value: "é".repeat(4096) }));
 });
 
 const double = (value: number): Record<string, unknown> => {
@@ -83,7 +85,7 @@ test("a Script reads a Double as the number it is, at any depth", () => {
 
 test("any other result is unsupported, never a technical failure", () => {
   for (const source of [
-    "NaN", "1 / 0", "-1 / 0", "'a\\uD800b'", "'x'.repeat(1025)", "'\\u00e9'.repeat(513)", "({})", "[1]",
+    "NaN", "1 / 0", "-1 / 0", "'a\\uD800b'", "'x'.repeat(8193)", "'\\u00e9'.repeat(4097)", "'\"'.repeat(8192)", "({})", "[1]",
     "(function () {})", "Symbol('s')", "10n", "Promise.resolve(1)",
   ]) assert.deepEqual(run(source), unsupported("script-result-unrepresentable"), source);
 });

@@ -175,6 +175,8 @@ export interface ScriptSource {
   readonly format: string;
   readonly source: string;
   readonly resultVariable: string | null;
+  /** What the program stores of a text the Script completes with (`ProfileOptions.bounds`). */
+  readonly resultBounds: { readonly textBytes: number; readonly canonicalBytes: number };
 }
 
 /** The update an input travels on, one per kernel input kind; `start` travels as the Workflow start. */

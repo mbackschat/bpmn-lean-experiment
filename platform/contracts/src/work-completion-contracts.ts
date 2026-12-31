@@ -1,5 +1,6 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
+import { singleTextBodyByteLimit } from "./engine-value-bounds.js";
 import type {
   PublicFormValue,
   PublicWorkTaskId,
@@ -10,11 +11,14 @@ import type {
 export const structuredWorkCompletionRequestSchemaVersion =
   "bpmn-lean-structured-work-completion/v1" as const;
 
-/** 4,096 bytes for what a person enters, and 64 beside them for the version of the one field. */
-export const LegacyWorkCompletionRequestBodyByteLimit = 4_160;
+/** A completion with the one text a person enters, and 64 bytes beside it for the version of its field. */
+export const LegacyWorkCompletionRequestBodyByteLimit = singleTextBodyByteLimit + 64;
 
-/** 32,768 bytes for what a person enters, and 1,024 beside them for the versions of 32 fields. */
-export const StructuredWorkCompletionRequestBodyByteLimit = 33_792;
+/** The canonical JSON of everything that one completion writes, in bytes at most. */
+export const workCompletionPatchByteLimit = 65_536;
+
+/** Twice what a completion can write, so that entries too long together are told by the form and not by the transport. */
+export const StructuredWorkCompletionRequestBodyByteLimit = 2 * workCompletionPatchByteLimit;
 
 /** The exact untagged M3 completion request arm. */
 export type LegacyWorkCompletionRequest = DeepReadonly<{

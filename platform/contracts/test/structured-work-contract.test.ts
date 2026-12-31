@@ -149,9 +149,9 @@ test("decodes detached integer and string-list values with generic wire bounds",
     () => decodePublicFormValue({ kind: "stringList", value: Array(33).fill("x") }),
     /at most 32/u,
   );
-  assert.throws(() => decodePublicFormValue({ kind: "stringList", value: ["ä".repeat(513)] }), /at most 1024/u);
+  assert.throws(() => decodePublicFormValue({ kind: "stringList", value: ["ä".repeat(4_097)] }), /at most 8192/u);
   assert.throws(
-    () => decodePublicFormValue({ kind: "stringList", value: Array(32).fill("x".repeat(1_024)) }),
+    () => decodePublicFormValue({ kind: "stringList", value: Array(2).fill("x".repeat(8_192)) }),
     /16384 canonical bytes/u,
   );
   assert.throws(() => decodePublicFormValue({ kind: "unsupported", value: "125" }), /exactly/u);

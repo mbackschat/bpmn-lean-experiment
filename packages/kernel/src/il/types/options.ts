@@ -742,7 +742,7 @@ export interface Bounds {
 
 /** Lean's `Bounds` defaults, the one place TypeScript writes their figures. */
 export const defaultBounds: Bounds = {
-  containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, keyBytes: 1024,
+  containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 8192, keyBytes: 1024,
   instanceIdentityBytes: 1024, scriptAnswers: 64, listenerAnswers: 64, scriptOperations: 64, closureSteps: 100000, closureWork: 10000000,
 };
 

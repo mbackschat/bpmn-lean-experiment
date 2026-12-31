@@ -121,7 +121,7 @@ export function decodePublicFormValue(
       if (!Array.isArray(items)) throw new TypeError(`${label}.value must be a list of strings`);
       const decoded = items.map((item, index) => requireWireString(item, `${label}.value[${index}]`, true));
       if (!isPublicStringList(decoded)) {
-        throw new TypeError(`${label} must have at most 32 strings of at most 1024 UTF-8 bytes and 16384 canonical bytes`);
+        throw new TypeError(`${label} must have at most ${engineListMaximumMembers} strings of at most ${engineTextMaximumBytes} UTF-8 bytes and ${engineValueMaximumBytes} canonical bytes`);
       }
       return { kind, value: decoded };
     }

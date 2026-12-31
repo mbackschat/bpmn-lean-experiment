@@ -306,8 +306,8 @@ test("a Timer that fires while the clock has not reached its deadline still fire
 });
 
 test("a result the kernel rejects while its wait is open holds its step, never silently, and calls its handler no more", async () => {
-  // The value domain takes Strings of up to 1,024 bytes (`Bounds.textBytes`).
-  const tooLong = { kind: "success", outputs: [text("report", "x".repeat(2_000))] } as unknown as EffectResult;
+  // The value domain takes Strings of up to 8,192 bytes (`Bounds.textBytes`).
+  const tooLong = { kind: "success", outputs: [text("report", "x".repeat(9_000))] } as unknown as EffectResult;
   const run = await chain(await model(service("S"), user("V"), flows(["Start", "S"], ["S", "V"], ["V", "End"])), () => tooLong);
   await run.pass(hour);
   assert.deepEqual([run.result(), run.waits(), run.begun.length, run.snapshot()!.halt], [null, ["S"], 1, null]);
@@ -420,7 +420,7 @@ const jobThatFails = async (): Promise<JsonValue> => wireProgram("message", [], 
 
 for (const [what, made, answer] of [
   ["an unreadable answer", null, unreadable],
-  ["an answer outside the value domain", null, sized(2_000)],
+  ["an answer outside the value domain", null, sized(9_000)],
   ["an answer over the bound", null, sized(70_000)],
   ["a job whose run fails", jobThatFails, success],
 ] as const) {
@@ -465,7 +465,7 @@ test("a hold is logged once, with the refusal's code where it is the host's or t
   const secret = "the handler's own words";
   for (const [run, element, reason, received, code] of [
     [await chain(await jobThatFails(), () => success), "Check", "stepFailed", "none", /^[a-z-]+$/u],
-    [await chain(program, () => sized(2_000)), "S", "answerRefused", "answer", /^value-outside-domain$/u],
+    [await chain(program, () => sized(9_000)), "S", "answerRefused", "answer", /^value-outside-domain$/u],
     [await chain(program, () => answersOf("unsupported", { code: secret })), "S", "answerRefused", "answer", null],
     [await chain(program, () => { throw ApplicationFailure.nonRetryable(secret, secret); }), "S", "stepFailed", "failure", null],
   ] as const) {

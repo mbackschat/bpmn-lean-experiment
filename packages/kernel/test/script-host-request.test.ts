@@ -128,6 +128,16 @@ test("a run that needs more answers than Bounds.scriptAnswers ends unsupported a
   assert.equal(first.ok ? null : first.failure.tag, "request");
 });
 
+test("an answered text over the program's text bytes ends the run unsupported, and one of exactly as many is taken", () => {
+  const keyed = program({ inputs: [structuredMapping("x", [script()])] });
+  const answered = (value: Json) => step(keyed, null, stimulus(startJson([answer(seen, { kind: "value", value })])));
+  assert.equal(answered({ kind: "string", value: "é".repeat(4096) }).ok, true);
+  // Every quotation mark takes two bytes of the canonical JSON, which `canonicalBytes` bounds.
+  for (const text of [`${"é".repeat(4096)}x`, '"'.repeat(8192)]) {
+    assert.deepEqual(answered({ kind: "string", value: text }), { ok: false, failure: { tag: "unsupported", code: "script-result-unrepresentable" } });
+  }
+});
+
 test("a request that reaches the runner's recorder is a harness failure, never a recorded outcome", () => {
   const keyed = program({ inputs: [structuredMapping("x", [script()])] });
   assert.throws(() => runStimuli(keyed, [startJson()]), { message: "host-request-unanswered" });
@@ -142,7 +152,7 @@ test("the stimulus codec refuses an answered value outside the Script value doma
   for (const value of [integer(-1), integer(-2147483648), integer(2147483647), { kind: "double", bits: "4609434218613702656" }]) {
     assert.equal(stimulusFromJson(startJson([answer(seen, { kind: "value", value })])).ok, true, JSON.stringify(value));
   }
-  for (const value of [integer(-2147483649), integer(2147483648), { kind: "double", bits: "9218868437227405312" }, { kind: "list", value: [] }, { kind: "string", value: "x".repeat(1025) }]) {
+  for (const value of [integer(-2147483649), integer(2147483648), { kind: "double", bits: "9218868437227405312" }, { kind: "list", value: [] }]) {
     assert.deepEqual(stimulusFromJson(startJson([answer(seen, { kind: "value", value })])),
       { ok: false, refusal: "codec.malformed: script answer outside the Script value domain" }, JSON.stringify(value));
   }

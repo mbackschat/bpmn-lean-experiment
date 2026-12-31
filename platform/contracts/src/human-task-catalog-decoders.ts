@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { serializeCanonicalJsonValue } from "./canonical-json.js";
-import { engineListMaximumMembers } from "./engine-value-bounds.js";
+import { engineListMaximumMembers, engineTextMaximumBytes } from "./engine-value-bounds.js";
 import {
   humanTaskCatalogSchemaVersion,
   ResolutionActionIntent,
@@ -21,7 +21,8 @@ export const StructuredFormMaximumOptions = 256;
 
 const identifierMaximumBytes = 256;
 const displayTextMaximumBytes = 4_096;
-const processStringMaximumBytes = 8_192;
+/** A form declares no text that the engine could not store: its lengths count characters, of which each takes a byte or more. */
+const processStringMaximumBytes = engineTextMaximumBytes;
 const maximumChoiceOptions = 64;
 const lowercaseSha256 = /^[0-9a-f]{64}$/u;
 const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/u;

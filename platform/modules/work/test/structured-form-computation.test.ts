@@ -248,10 +248,10 @@ test("a field whose minimum lies below zero takes a negative Integer, kept, subm
 });
 
 test("a text takes what the engine stores and no byte more, though the form allows more characters", () => {
-  const task = definition([{ ...textField("reason", null), maxLength: 2_048 }]);
+  const task = definition([{ ...textField("reason", null), maxLength: 8_192 }]);
   const submit = (reason: string) => computeStructuredFormCompletion(task, currentFields(task, {}), request("approve", { reason }));
-  for (const fitting of ["a".repeat(1_024), "ä".repeat(512), "😀".repeat(256)]) assert.equal(submit(fitting).kind, "accepted");
-  for (const tooLong of ["a".repeat(1_025), "ä".repeat(513), "😀".repeat(257), "a".repeat(2_000)]) {
+  for (const fitting of ["a".repeat(8_192), "ä".repeat(4_096), "😀".repeat(2_048)]) assert.equal(submit(fitting).kind, "accepted");
+  for (const tooLong of ["a".repeat(8_193), "ä".repeat(4_097), "😀".repeat(2_049), "a".repeat(20_000)]) {
     assert.deepEqual(submit(tooLong), {
       kind: "formValidationFailed",
       issues: [{ code: "valueTooLarge", target: { kind: "field", key: "reason" } }],
@@ -267,27 +267,14 @@ test("a text longer than its field allows is out of range as long as the engine 
   });
 });
 
-test("an action whose own value the engine cannot store is refused at the action, before anything is sent", () => {
-  const task = definition([textField("reference", null)]);
-  const [approve, abort] = task.form.actions;
-  const long = { ...task, form: { ...task.form, actions: [{ ...approve!, resolutionValue: "a".repeat(1_025) }, abort!] } } as HumanTaskDefinitionV1;
-  assert.deepEqual(computeStructuredFormCompletion(long, currentFields(long, {}), request("approve", {})), {
-    kind: "formValidationFailed",
-    issues: [{ code: "valueTooLarge", target: { kind: "resolutionAction" } }],
-  });
-  assert.equal(computeStructuredFormCompletion(long, currentFields(long, {}), request("abort", {})).kind, "accepted");
-});
-
 test("reports an overflow of the canonical patch as a whole-form issue", () => {
-  // Each control character takes six bytes of canonical JSON, so twelve full fields pass 65,536.
-  const keys = Array.from({ length: 12 }, (_, index) => `large${String(index)}`);
-  const task = definition(keys.map((key) => ({ ...textField(key, null), maxLength: 1_024 })));
-  const result = computeStructuredFormCompletion(
-    task,
-    currentFields(task, {}),
-    request("approve", Object.fromEntries(keys.map((key) => [key, "\u0001".repeat(1_024)]))),
-  );
-  assert.deepEqual(result, {
+  // Eight full fields pass the 65,536 bytes, while seven are taken.
+  const keys = Array.from({ length: 8 }, (_, index) => `large${String(index)}`);
+  const task = definition(keys.map((key) => ({ ...textField(key, null), maxLength: 8_192 })));
+  const submit = (filled: number) => computeStructuredFormCompletion(task, currentFields(task, {}),
+    request("approve", Object.fromEntries(keys.slice(0, filled).map((key) => [key, "a".repeat(8_192)]))));
+  assert.equal(submit(7).kind, "accepted");
+  assert.deepEqual(submit(8), {
     kind: "formValidationFailed",
     issues: [{ code: "computedPatchTooLarge", target: { kind: "form" } }],
   });

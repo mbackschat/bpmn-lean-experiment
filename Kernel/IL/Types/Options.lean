@@ -592,10 +592,12 @@ structure Bounds where
   valueNodes : Nat := 256
   /-- UTF-8 bytes of a value's canonical JSON at most. -/
   canonicalBytes : Nat := 16384
-  /-- UTF-8 bytes of a String at most: a value's text, alone or as a member. -/
-  textBytes : Nat := 1024
+  /-- UTF-8 bytes of a String at most: a value's text, alone or as a member (owner decision 2026-12-29). Its canonical JSON
+  counts against `canonicalBytes` too, so a List or a Map holds one text of this length and not two. -/
+  textBytes : Nat := 8192
   /-- UTF-8 bytes of a name, a key or an identifier at most: a Map key, a handler's text, a thrown code, an opaque
-  value's digest and an issuing user's identifiers. Its own figure, so a longer text lengthens none of them. -/
+  value's digest, an issuing user's identifiers, a task's users and groups and a business key. Its own figure, so a longer text
+  lengthens none of them. -/
   keyBytes : Nat := 1024
   /-- UTF-8 bytes of a process instance's identifier at most (OD14): the host reserves room for an instance's identity
   across instances, so a shared bound, unlike the others, may be lowered only when no registered identity is longer

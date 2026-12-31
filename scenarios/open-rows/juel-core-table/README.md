@@ -37,7 +37,7 @@ Answer-free schedules for [PC-DATA-07](../../../docs/PRACTICAL-CIB7-COVERAGE-TAR
 | [integer-class-equals](integer-class-equals.scenario.json) | [kernel-limits](kernel-limits.bpmn) | `equals` of an Integer variable given an Integer literal. | PC-DATA-07 |
 | [decimal-noncanonical-result](decimal-noncanonical-result.scenario.json) | [held-decimal](held-decimal.bpmn) | A Decimal product whose result scale is not the canonical one. | PC-DATA-07 |
 | [text-double-operand](text-double-operand.scenario.json) | [kernel-limits](kernel-limits.bpmn) | Numeric text with a fraction as an arithmetic operand, so that the sum is a Double. | PC-DATA-07 |
-| [string-over-limit](string-over-limit.scenario.json) | [kernel-limits](kernel-limits.bpmn) | A String result longer than 1,000 characters, from two 600-character operands. | PC-DATA-07 |
+| [string-over-limit](string-over-limit.scenario.json) | [kernel-limits](kernel-limits.bpmn) | A String result of 1,200 characters, from two 600-character operands: longer than a value could be until 2026-12-29. | PC-DATA-07 |
 | [string-bean-property](string-bean-property.scenario.json) | [kernel-limits](kernel-limits.bpmn) | A bean-style property of a String value, `word['empty']`; `word.empty` is a syntax error, since `empty` is a keyword. | PC-DATA-07 |
 | [text-exponent-failure](text-exponent-failure.scenario.json) | [failure-probes](failure-probes.bpmn) | Non-numeric text in arithmetic with an Integer. | PC-DATA-07, PC-DATA-09 |
 | [boolean-against-list](boolean-against-list.scenario.json) | [failure-probes](failure-probes.bpmn) | A relational comparison of a Boolean with a List. | PC-DATA-07, PC-DATA-09 |

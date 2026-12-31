@@ -4,12 +4,12 @@
  * budget (O-T65).
  *
  * - Agreement: every copy a package that may not import the kernel keeps (the reader's wire form, the scenario schema,
- *   the platform decoders, the CIB runner) and TypeScript's `defaultBounds` equal those defaults, so changing a default
+ *   the engine API's reader of open waits, the platform decoders, the CIB runner) and TypeScript's `defaultBounds` equal those defaults, so changing a default
  *   fails here until every copy follows.
  * - Stray literal: no kernel module, Lean or TypeScript and its laws and proofs included, writes the figure of a bound
  *   as a numeric literal outside the two `Bounds` definitions; it reads the bound from the program's options instead.
- *   Only the three figures that are distinctive in kernel code (256, 1,024 and 16,384) are scanned: 4 and 32 are
- *   ordinary numbers there.
+ *   Only the figures of 100 and more, which are distinctive in kernel code, are scanned: 4 and 32 are ordinary numbers
+ *   there.
  */
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -35,6 +35,8 @@ const constant = (file: string, bound: BoundName, name: string): Copy =>
 const schemaLimit = (pointer: string, bound: BoundName): Copy =>
   ({ file: "contracts/schemas/scenario.schema.json", bound, pattern: new RegExp(pointer, "u") });
 
+const cibRunner = "runners/cibseven/src/main/java/org/bpmnlean/cibseven/ScenarioVariableValueProjection.java";
+
 /** The copies outside the kernel, by the bound each restates. A wire-form record names every bound in one object. */
 export const boundCopies: readonly Copy[] = [
   ...boundNames.map((bound) => ({ file: "packages/bpmn-source/src/kernel-reader/wire.ts", bound,
@@ -48,8 +50,13 @@ export const boundCopies: readonly Copy[] = [
   constant("platform/contracts/src/engine-value-bounds.ts", "containerMembers", "engineListMaximumMembers"),
   constant("platform/contracts/src/engine-value-bounds.ts", "textBytes", "engineTextMaximumBytes"),
   constant("platform/contracts/src/engine-value-bounds.ts", "canonicalBytes", "engineValueMaximumBytes"),
-  constant("runners/cibseven/src/main/java/org/bpmnlean/cibseven/ScenarioVariableValueProjection.java", "canonicalBytes",
-    "MAX_VALUE_BYTES"),
+  constant("packages/engine-api/src/open-waits.ts", "textBytes", "longestText"),
+  constant("packages/engine-api/src/open-waits.ts", "keyBytes", "longestKey"),
+  constant("packages/engine-api/src/open-waits.ts", "containerMembers", "most"),
+  constant(cibRunner, "containerMembers", "MAX_LIST_ITEMS"),
+  constant(cibRunner, "textBytes", "MAX_TEXT_BYTES"),
+  constant(cibRunner, "keyBytes", "MAX_NAME_BYTES"),
+  constant(cibRunner, "canonicalBytes", "MAX_VALUE_BYTES"),
 ];
 
 const figure = (text: string): number => Number(text.replaceAll("_", ""));

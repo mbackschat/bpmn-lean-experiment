@@ -5,6 +5,7 @@ import {
   DefinitionCorrelatedMessageResolutionKind,
   DefinitionCorrelatedMessageSemanticOutcomeKind,
   PublicApiErrorCode,
+  singleTextBodyByteLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
   InternalFailureReporter,
@@ -125,11 +126,11 @@ test("rejects target smuggling and malformed bodies before service entry", async
   }
 });
 
-test("enforces the 4096-byte request ceiling before service entry", async () => {
+test("enforces the request ceiling of a single text before service entry", async () => {
   const fixture = createFixture();
   const response = await fixture.routes.handle(new Request(publicationUrl(), {
     method: "PUT",
-    headers: { "content-type": "application/json", "content-length": "4097" },
+    headers: { "content-type": "application/json", "content-length": String(singleTextBodyByteLimit + 1) },
     body: "{}",
   }));
 

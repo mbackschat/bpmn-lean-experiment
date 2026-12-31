@@ -147,7 +147,8 @@ const positive = integer(1);
 const canonicalInteger = /^(?:0|-?[1-9][0-9]*)$/u;
 
 /** The published forms of a value by kind (`scenario.schema.json#/$defs/variableValue`), and inside a List or Map. */
-const longest = 1_024;
+const longestText = 8_192;
+const longestKey = 1_024;
 const most = 32;
 const carrier = oneOf(["integer", "long", "short"]);
 const kind = anyText;
@@ -161,7 +162,7 @@ const nestedValues: Readers = {
     carrierRanges.get(read.carrier)?.(read.value, `${path}.value`);
     return read;
   },
-  string: record({ kind, value: text(/^/u, longest) }),
+  string: record({ kind, value: text(/^/u, longestText) }),
   null: (json, path) => {
     const read = record({ kind }, { type: oneOf(["boolean", "integer", "double", "string", "date"]), carrier })(json, path);
     return read.carrier !== undefined && read.type !== "integer" ? damage(`${path}.type`, "the type its carrier belongs to") : read;
@@ -173,13 +174,13 @@ const nestedValues: Readers = {
   double: record({ kind, bits: text(/^(?:0|[1-9][0-9]*)$/u, 20) }),
   date: record({ kind, epochMs: text(canonicalInteger, 20) }),
   list: record({ kind, value: list((json, path) => valueOf(nestedValues)(json, path), most) }),
-  map: record({ kind, value: list(record({ name: text(/^/u, longest), value: (json, path) => valueOf(nestedValues)(json, path) }), most) }),
+  map: record({ kind, value: list(record({ name: text(/^/u, longestKey), value: (json, path) => valueOf(nestedValues)(json, path) }), most) }),
   opaque: record({ kind, type: oneOf(["file", "bytes", "json", "xml"]), digest: anyText, size: count }),
 };
 const values: Readers = {
   ...nestedValues,
   string: record({ kind, value: anyText }),
-  stringList: record({ kind, value: list(text(/^/u, longest), most) }),
+  stringList: record({ kind, value: list(text(/^/u, longestText), most) }),
 };
 
 function valueOf(forms: Readers): Reader<EngineValue> {

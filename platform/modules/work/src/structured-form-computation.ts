@@ -5,6 +5,7 @@ import {
   FormValidationIssueCode,
   textFieldRoom,
   workCompletionCanonicalJsonByteLength,
+  workCompletionPatchByteLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
   FormValidationIssue,
@@ -42,7 +43,6 @@ export type StructuredFormComputationResult =
     }>;
 
 const bindingByteLimit = 20_480;
-const patchByteLimit = 65_536;
 const requestCandidateByteLimit = 131_072;
 const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/u;
 
@@ -63,9 +63,6 @@ export function computeStructuredFormCompletion(
       FormValidationIssueCode.UnknownResolutionAction,
       { kind: "resolutionAction" },
     )]);
-  }
-  if (textFieldRoom(action.resolutionValue) < 0) {
-    return rejected([issue(FormValidationIssueCode.ValueTooLarge, { kind: "resolutionAction" })]);
   }
   const fieldsByKey = new Map(taskDefinition.form.fields.map((field) => [field.key, field]));
   const currentByKey = new Map(currentFields.map((field) => [field.key, field]));
@@ -345,7 +342,7 @@ function exceedsCanonicalCeiling(
     if (submittedValues.some((binding) =>
       workCompletionCanonicalJsonByteLength(binding) > bindingByteLimit
     )) return true;
-    if (workCompletionCanonicalJsonByteLength(submittedValues) > patchByteLimit) return true;
+    if (workCompletionCanonicalJsonByteLength(submittedValues) > workCompletionPatchByteLimit) return true;
     return workCompletionCanonicalJsonByteLength({
       taskId: request.taskId,
       expectedClaimGeneration: request.expectedClaimGeneration,

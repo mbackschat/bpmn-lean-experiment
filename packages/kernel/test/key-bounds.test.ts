@@ -1,9 +1,9 @@
 /**
  * A program's bounds hold a text (`Bounds.textBytes`) and a name, key or identifier (`Bounds.keyBytes`) each to its own
  * figure. Both are 1,024 bytes by default, so only a program that gives them two figures shows which one a check reads.
- * Map keys, digests, handler texts, thrown codes, an issuing user's identifiers, and the users, groups, business keys and
- * modeled correlation keys a model states or computes are names; a String is a text wherever it stands, an Error's message
- * and a comma-separated list of names included.
+ * Map keys, digests, handler texts, thrown codes, an issuing user's identifiers, and the users, groups and business keys a
+ * model states or computes are names; a String is a text wherever it stands, an Error's message and a comma-separated list
+ * of names included.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 
 import {
-  activity, append, base, callWork, catchEvent, channel, computed, criterion, definitionRef, end, flow, juel, literalValue, message, qName,
+  activity, append, base, callWork, computed, definitionRef, end, flow, juel, literalValue, qName,
   replace, serviceWork, start, structuredMapping, task, text, userWork, variable, wired, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";

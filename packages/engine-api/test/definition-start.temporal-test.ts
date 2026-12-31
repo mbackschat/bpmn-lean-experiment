@@ -85,10 +85,10 @@ test("a committed start is described matching", async () => {
 });
 
 test("a start the kernel refuses is described notCommitted and its retry answers that refusal", async () => {
-  // A text over 1,024 bytes is outside the value domain, which the kernel judges at the start and the preparation does not.
+  // A text over 8,192 bytes is outside the value domain, which the kernel judges at the start and the preparation does not.
   const { started, description, retried } = await startAndDescribe({
     ...await request("user-task-preserved-notation/process.bpmn", "Process_SequentialUserTask", `refused-${randomUUID()}`),
-    initialVariables: [{ name: "requester", value: { kind: "string", value: "x".repeat(1_025) } }] });
+    initialVariables: [{ name: "requester", value: { kind: "string", value: "x".repeat(8_193) } }] });
   assert.equal(started.status, EngineDefinitionStartStatus.Rejected);
   if (started.status === EngineDefinitionStartStatus.Rejected) assert.equal(started.failure.code, "value-outside-domain");
   assert.equal(description, EngineStartDescriptionStatus.NotCommitted);

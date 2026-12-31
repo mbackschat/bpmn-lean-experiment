@@ -2495,13 +2495,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/juel-core-table/string-over-limit.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-LIM-0010"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/juel-core-table/substring-text-argument.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [
@@ -3808,20 +3801,6 @@
     "firstDifference": "trace[1].outcome",
     "owners": [
       "CIB-LIM-0200"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/scalar-types-in-multi-instance/string-over-bytes-human-completion.cibseven-evidence.json",
-    "firstDifference": "trace[5].outcome",
-    "owners": [
-      "CIB-LIM-0014"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/scalar-types-in-multi-instance/string-over-bytes-service-result.cibseven-evidence.json",
-    "firstDifference": "trace[3].outcome",
-    "owners": [
-      "CIB-LIM-0014"
     ]
   },
   {

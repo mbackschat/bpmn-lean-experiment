@@ -56,16 +56,16 @@ function requireStringList(
   label: string,
 ): void {
   if (!isDenseArray(value) || value.length > engineListMaximumMembers) {
-    throw new TypeError(`${label}.value must be a dense list of at most 32 strings`);
+    throw new TypeError(`${label}.value must be a dense list of at most ${engineListMaximumMembers} strings`);
   }
   value.forEach((member, index) => {
     const decoded = requireWireString(member, `${label}.value[${index}]`);
     if (utf8ByteLength(decoded) > engineTextMaximumBytes) {
-      throw new TypeError(`${label}.value[${index}] exceeds 1024 UTF-8 bytes`);
+      throw new TypeError(`${label}.value[${index}] exceeds ${engineTextMaximumBytes} UTF-8 bytes`);
     }
   });
   if (serializeCanonicalJsonValue(taggedValue).byteLength > engineValueMaximumBytes) {
-    throw new TypeError(`${label} exceeds 16384 canonical UTF-8 bytes`);
+    throw new TypeError(`${label} exceeds ${engineValueMaximumBytes} canonical UTF-8 bytes`);
   }
 }
 

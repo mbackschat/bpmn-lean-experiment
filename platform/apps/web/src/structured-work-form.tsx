@@ -375,7 +375,6 @@ export function prepareStructuredFormSubmission(
   | Readonly<{ kind: "rejected"; issues: readonly FormValidationIssue[] }> {
   const action = form.taskDefinition.form.actions.find(({ id }) => id === resolutionActionId);
   if (action === undefined) return rejected([issue(FormValidationIssueCode.UnknownResolutionAction, { kind: "resolutionAction" })]);
-  if (textFieldRoom(action.resolutionValue) < 0) return rejected([issue(FormValidationIssueCode.ValueTooLarge, { kind: "resolutionAction" })]);
   const initial = initialStructuredFormDraft(form);
   const issues: FormValidationIssue[] = [];
   const fields: (readonly [string, unknown])[] = [];
@@ -608,9 +607,6 @@ function issueMessage(
   isRead: boolean,
 ): string {
   const { code, target } = issue;
-  if (target.kind === "resolutionAction" && code === FormValidationIssueCode.ValueTooLarge) {
-    return "This choice cannot be submitted, whatever you enter: its own value in the process model is longer than the engine can store. Tell whoever maintains the model.";
-  }
   const field = target.kind === "field" ? form.taskDefinition.form.fields.find(({ key }) => key === target.key) : undefined;
   if (field !== undefined && code === FormValidationIssueCode.CurrentValueChanged) return changedValueMessage(field.label, changeOf(field.key), isRead);
   const isRange = code === FormValidationIssueCode.ValueOutOfRange;

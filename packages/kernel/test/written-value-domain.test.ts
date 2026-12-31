@@ -68,8 +68,8 @@ const failure = (message: string): Json => ({
 
 test("a caught Error's message past the bounds' text bytes is unsupported, not written to its message variable", () => {
   const program = caught();
-  assert.deepEqual(rootValue(driveFrom(program, [], failure("m".repeat(1024))), "reason"), { tag: "string", value: "m".repeat(1024) });
-  assert.deepEqual(refusal(driveFrom(program, [], failure("m".repeat(1025)))),
+  assert.deepEqual(rootValue(driveFrom(program, [], failure("m".repeat(8192))), "reason"), { tag: "string", value: "m".repeat(8192) });
+  assert.deepEqual(refusal(driveFrom(program, [], failure("m".repeat(8193)))),
     { tag: "unsupported", code: "write.valueOutsideDomain" });
 });
 
@@ -109,9 +109,11 @@ const literalSites: ReadonlyArray<readonly [string, (value: Json) => Json]> = [
 ];
 const list = (...items: Json[]): Json => ({ kind: "list", value: items });
 const decimal = (coefficient: string, scale: number): Json => ({ kind: "decimal", coefficient, scale });
-/** Each bound a literal can pass, beside the nearest value within it. */
+/** A text one byte over `bytes`, beside the longest within it. */
+const textBytes = (bytes: number): readonly [string, Json, Json] =>
+  ["text bytes", { kind: "string", value: "t".repeat(bytes + 1) }, { kind: "string", value: "t".repeat(bytes) }];
+/** The other bounds a literal can pass, each beside the nearest value within it. */
 const literals: ReadonlyArray<readonly [string, Json, Json]> = [
-  ["text bytes", { kind: "string", value: "t".repeat(1025) }, { kind: "string", value: "t".repeat(1024) }],
   ["a Decimal's canonical form", list(decimal("10", 1)), list(decimal("1", 0))],
   ["a List's members", list(...Array.from({ length: 33 }, () => decimal("1", 0))), list(...Array.from({ length: 32 }, () => decimal("1", 0)))],
 ];
@@ -122,7 +124,7 @@ test("a literal outside the value domain is refused at admission wherever a mode
     assert.ok(read.ok, read.ok ? "" : read.refusal);
     return admit(read.value);
   };
-  const cases = literalSites.flatMap(([site, at]) => literals.map((literal) => [site, at, literal] as const));
+  const cases = literalSites.flatMap(([site, at]) => [textBytes(site.endsWith("business key") ? 1024 : 8192), ...literals].map((literal) => [site, at, literal] as const));
   assert.deepEqual(
     cases.map(([site, at, [bound, outside, inside]]) => [site, bound, admission(at(literalValue(inside))), admission(at(literalValue(outside)))]),
     cases.map(([site, , [bound]]) => [site, bound, null, "value.outsideDomain"]),

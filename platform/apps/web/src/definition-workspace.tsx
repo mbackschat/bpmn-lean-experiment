@@ -399,8 +399,6 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
       return <>Step <code>{element}</code>: the data arrow drawn from <code>{detail}</code> is ignored, by CIB Seven and by this engine: the arrow itself passes nothing to the step and does not make it wait.</>;
     case "reader.outputArrowIgnored":
       return <>Step <code>{element}</code>: the data arrow drawn to <code>{detail}</code> is ignored, by CIB Seven and by this engine: the arrow writes nothing to this data.</>;
-    case "platform.formTextLimited":
-      return <>Task <code>{element}</code>: its form field <code>{detail}</code> allows more text than the engine stores, which is {engineTextMaximumBytes.toLocaleString("en-US")} plain letters and fewer with letters such as ä or é. The form says while one types how much still fits, and takes no more. For longer texts, spread them over several fields.</>;
     case "platform.taskWithoutGroup":
       return <>Task <code>{element}</code>: no group is named for it, so nobody can claim it in Tasks. {unclaimedTaskText}</>;
     case "platform.taskNotClaimable":

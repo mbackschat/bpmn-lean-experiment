@@ -114,9 +114,9 @@ test("a start whose step fails again and again is described as failing, and one 
 
 test("a direct start the kernel refuses is retained yet described notCommitted, and its retry answers that refusal", async () => {
   const host = testHost();
-  // A text over 1,024 bytes is outside the value domain, which the kernel judges at the start and the preparation does not.
+  // A text over 8,192 bytes is outside the value domain, which the kernel judges at the start and the preparation does not.
   const refusedRequest = { ...await request(host, "refused-instance"),
-    initialVariables: [{ name: "requester", value: { kind: "string", value: "x".repeat(1_025) } }] } as const;
+    initialVariables: [{ name: "requester", value: { kind: "string", value: "x".repeat(8_193) } }] } as const;
   const prepared = await prepareBpmnDefinitionVersionStart(refusedRequest);
   if (prepared.status !== EngineDefinitionStartStatus.Admitted) throw new Error("not admitted");
   const refused = await startPreparedBpmnDefinitionVersion({ ...refusedRequest, expectedIntent: prepared.intent, deployment: prepared.deployment });

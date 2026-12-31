@@ -376,13 +376,13 @@ test("a text of a generated form that the engine cannot store is refused at its 
       const { taskId, expectedClaimGeneration } = completionRequest();
       return harness.service.completeTask(actionId, { taskId, expectedClaimGeneration, submittedValues: [{ key: "approved", value: { kind: "string", value } }] });
     };
-    for (const [actionId, value] of [["letters", "a".repeat(1_025)], ["umlauts", "ä".repeat(513)]] as const) {
+    for (const [actionId, value] of [["letters", "a".repeat(8_193)], ["umlauts", "ä".repeat(4_097)]] as const) {
       assert.deepEqual(await submit(actionId, value), {
         kind: "formValidationFailed", issues: [{ code: "valueTooLarge", target: { kind: "field", key: "approved" } }],
       });
     }
     assert.deepEqual([harness.completionCalls, harness.audit.length], [0, before]);
-    const fitting = await submit("complete-1", "a".repeat(1_024));
+    const fitting = await submit("complete-1", "a".repeat(8_192));
     assert.equal(fitting.kind === "result" ? fitting.result.state : fitting.kind, "committed");
   } finally {
     await harness.close();

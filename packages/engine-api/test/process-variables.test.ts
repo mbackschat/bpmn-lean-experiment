@@ -188,7 +188,7 @@ test("a refused command writes nothing, and says why by a code", async () => {
   const refused: readonly (readonly [string, RegExp, ReturnType<typeof set>])[] = [
     ["a step that is not open", /^rejected unknown-occurrence$/u, set(host, at("Announce"), [good])],
     ["a later visit of an open step", /^rejected unknown-occurrence$/u, remove(host, at("Check", 2), ["amount"])],
-    ["a text beyond the bound", /^rejected value-outside-domain$/u, set(host, at("Pack"), [good, text("remark", "x".repeat(1_025))])],
+    ["a text beyond the bound", /^rejected value-outside-domain$/u, set(host, at("Pack"), [good, text("remark", "x".repeat(8_193))])],
     ["negative zero", /^rejected malformed-stimulus: stimulus: codec\.valueOutsideDomain: /u, set(host, at("Pack"), [good, { name: "zero", value: { kind: "double", bits: "9223372036854775808" } }])],
     ["an integer beyond the range", /^rejected malformed-stimulus: stimulus: codec\.valueOutsideDomain: /u, set(host, at("Pack"), [integer("amount", 2 ** 53)])],
     ["a name given twice", /^rejected malformed-stimulus: stimulus: codec\.bindingOrder: /u, set(host, at("Pack"), [good, good])],

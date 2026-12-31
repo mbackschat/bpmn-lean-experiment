@@ -6,6 +6,7 @@ import {
   parseWireJson,
   PublicApiErrorCode,
   reportInternalFailure,
+  singleTextBodyByteLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
   InternalFailureReporter,
@@ -31,8 +32,6 @@ import {
   readBoundedBody,
   requireEmptyRequestBody,
 } from "./http-request.js";
-
-const publicationRequestBodyLimit = 4_096;
 
 /** Fetch-compatible boundary for definition-scoped target-free Message publication. */
 export class DefinitionCorrelatedMessageHttpRoutes {
@@ -140,9 +139,9 @@ async function readPublicationRequest(
       "Correlated Message publication requires application/json.",
     );
   }
-  const bytes = await readBoundedBody(request, publicationRequestBodyLimit, {
+  const bytes = await readBoundedBody(request, singleTextBodyByteLimit, {
     empty: "The correlated Message publication body must not be empty.",
-    tooLarge: "The correlated Message publication exceeds 4096 bytes.",
+    tooLarge: `The correlated Message publication exceeds ${singleTextBodyByteLimit} bytes.`,
   });
   let value: unknown;
   try {
