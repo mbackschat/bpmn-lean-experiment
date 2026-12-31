@@ -25,6 +25,7 @@ import type {
   WorkTaskReference,
 } from "@bpmn-lean/platform-work";
 
+import { emptyWork } from "../support/stored-open-tasks.ts";
 import {
   claimInput,
   completionAudit,
@@ -63,7 +64,7 @@ if (baseUrl === undefined) {
   });
 
   registerWorkRepositoryContract("PostgreSQL Work repository", async () => {
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     return {
       first: new PostgresqlWorkRepository(runtime),
       second: new PostgresqlWorkRepository(runtime),
@@ -72,7 +73,7 @@ if (baseUrl === undefined) {
   });
 
   test("rolled-back Work action consumes no audit ordinal and no state", async () => {
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     const repository = new PostgresqlWorkRepository(runtime);
     await repository.recordConfirmedProcessInstance(publication);
     await runtime.query({
@@ -118,7 +119,7 @@ if (baseUrl === undefined) {
   });
 
   test("duplicate and rolled-back registrations consume no population ordinal", async () => {
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     const repository = new PostgresqlWorkRepository(runtime);
     await repository.recordConfirmedProcessInstance(publication);
     await repository.recordConfirmedProcessInstance(structuredClone(publication));
@@ -141,7 +142,7 @@ if (baseUrl === undefined) {
   });
 
   test("concurrent distinct registrations allocate one gap-free population", async () => {
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     const publications = Array.from({ length: 12 }, (_, index) =>
       withProcessInstanceId(`population-${index}`));
     await Promise.all(publications.map(async (item) =>
@@ -153,7 +154,7 @@ if (baseUrl === undefined) {
   });
 
   test("concurrent committed actions append one exact audit prefix", async () => {
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     const repository = new PostgresqlWorkRepository(runtime);
     await repository.recordConfirmedProcessInstance(publication);
     const inputs = Array.from({ length: 12 }, (_, index) =>
@@ -171,7 +172,7 @@ if (baseUrl === undefined) {
   });
 
   test("concurrent exact action retries classify from the retained winner", async () => {
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     const claimRuntime = missingReadBarrier(runtime, "work_actions");
     const first = new PostgresqlWorkRepository(claimRuntime);
     const second = new PostgresqlWorkRepository(claimRuntime);
@@ -193,7 +194,7 @@ if (baseUrl === undefined) {
       ["idempotent", "released"],
     );
 
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     await first.recordConfirmedProcessInstance(publication);
     await first.claimTask(claimInput("completion-claim", "actor\u0000a", 0, "completion-claim"));
     const binding = completionBinding("exact-completion");
@@ -212,7 +213,7 @@ if (baseUrl === undefined) {
   });
 
   test("identical claims that meet on the claim and its action do not deadlock", { timeout: 20_000 }, async () => {
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     const repository = new PostgresqlWorkRepository(runtime);
     await repository.recordConfirmedProcessInstance(publication);
     const claim = claimInput("claim", "actor", 0, "claim");
@@ -237,7 +238,7 @@ if (baseUrl === undefined) {
   test("a submission racing a release, and final outcomes racing each other, have one winner", async () => {
     const repositories = [new PostgresqlWorkRepository(runtime), new PostgresqlWorkRepository(runtime)] as const;
     const reserved = async (actionId: string) => {
-      await resetDatabase(runtime);
+      await runtime.query({ text: emptyWork });
       await repositories[0].recordConfirmedProcessInstance(publication);
       await repositories[0].claimTask(claimInput("claim", "actor\u0000a", 0, "claim"));
       const binding = completionBinding(actionId);
@@ -280,7 +281,7 @@ if (baseUrl === undefined) {
   });
 
   test("privileged canonical JSON and redundant-column corruption fail closed", async () => {
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     const repository = new PostgresqlWorkRepository(runtime);
     await repository.recordConfirmedProcessInstance(publication);
     await runtime.query({
@@ -296,7 +297,7 @@ if (baseUrl === undefined) {
       WorkRepositoryStoredValueError,
     );
 
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     await repository.recordConfirmedProcessInstance(publication);
     await repository.claimTask(claimInput("corrupt-action", "actor", 0, "corrupt"));
     await runtime.query({
@@ -312,7 +313,7 @@ if (baseUrl === undefined) {
       WorkRepositoryStoredValueError,
     );
 
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     await repository.recordConfirmedProcessInstance(publication);
     await repository.claimTask(claimInput("completion-claim", "actor\u0000a", 0, "completion-claim"));
     const binding = completionBinding("corrupt-completion");
@@ -333,7 +334,7 @@ if (baseUrl === undefined) {
       WorkRepositoryStoredValueError,
     );
 
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     await repository.recordConfirmedProcessInstance(publication);
     await repository.claimTask(claimInput("corrupt-outbox", "actor", 0, "corrupt-outbox"));
     await runtime.query({
@@ -348,7 +349,7 @@ if (baseUrl === undefined) {
       WorkRepositoryStoredValueError,
     );
 
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     await repository.recordConfirmedProcessInstance(publication);
     await repository.claimTask(claimInput("redundant-action", "actor", 0, "redundant"));
     await runtime.query({
@@ -450,39 +451,6 @@ function createTestRuntime(
     statementTimeoutMs: 5_000,
     lockTimeoutMs: 3_000,
     idleInTransactionSessionTimeoutMs: 5_000,
-  });
-}
-
-async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
-  await runtime.transaction(async (session) => {
-    await session.query({
-      text: `
-        TRUNCATE
-          bpmn_platform.work_snapshot_control,
-          bpmn_platform.work_snapshot_tasks,
-          bpmn_platform.work_snapshot_generation_items,
-          bpmn_platform.work_audit_outbox,
-          bpmn_platform.work_completions,
-          bpmn_platform.work_actions,
-          bpmn_platform.work_claims,
-          bpmn_platform.work_processes,
-          bpmn_platform.work_snapshot_generations
-      `,
-    });
-    await session.query({
-      text: `
-        UPDATE bpmn_platform.work_audit_source_head
-        SET head = 0 WHERE singleton = true
-      `,
-    });
-    await session.query({
-      text: `
-        INSERT INTO bpmn_platform.work_snapshot_control (
-          singleton, population_head, next_generation,
-          building_generation, completed_generation
-        ) VALUES (true, 0, 1, NULL, NULL)
-      `,
-    });
   });
 }
 

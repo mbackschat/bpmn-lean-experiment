@@ -13,10 +13,6 @@ import { encodePostgresqlByteText } from "./process-instance-values.js";
 
 export type FinishedIncident = Readonly<{ hostingProcessInstanceId: string; incidentId: PublicIncident["incident"]["id"] }>;
 
-/** The number of the newest audit event, as the statement sees it. */
-export const incidentAuditHeadSql =
-  "COALESCE((SELECT head FROM bpmn_platform.operate_incident_action_audit_source_head WHERE singleton = true), 0)";
-
 /** The events of the actions committed after the number `head`. */
 export const incidentsFinishedSinceSql = (head: string) => `
   SELECT event_json FROM bpmn_platform.operate_incident_action_audit_outbox
@@ -66,7 +62,7 @@ export async function lockHostOfFinishedIncident(session: PostgresqlSession, eve
 }
 
 /**
- * Takes the incident out of both generations, under `lockHostOfFinishedIncident`. A reading of the instance is stored under the
+ * Takes the incident out of the stored list, under `lockHostOfFinishedIncident`. A reading of the instance is stored under the
  * same lock, so it is either stored before, and loses the incident here, or finds the event of this transaction afterwards.
  */
 export async function removeFinishedIncident(session: PostgresqlSession, { hostingProcessInstanceId, incidentId }: FinishedIncident): Promise<void> {
@@ -74,12 +70,8 @@ export async function removeFinishedIncident(session: PostgresqlSession, { hosti
   const { effectId, generation } = incidentId;
   await session.query({
     text: `
-      DELETE FROM bpmn_platform.operate_incident_snapshot_incidents
-      WHERE generation = ANY (ARRAY(
-          SELECT unnest(ARRAY[completed_generation, building_generation])
-          FROM bpmn_platform.operate_incident_snapshot_control WHERE singleton = true
-        ))
-        AND process_instance_id = $1 AND incident_process_instance_id = $2 AND incident_element_id = $3
+      DELETE FROM bpmn_platform.operate_open_incidents
+      WHERE process_instance_id = $1 AND incident_process_instance_id = $2 AND incident_element_id = $3
         AND incident_activation = $4 AND incident_generation = $5
     `,
     values: [hosting, encodePostgresqlByteText(effectId.processInstanceId), encodePostgresqlByteText(effectId.elementId), effectId.activation, generation],

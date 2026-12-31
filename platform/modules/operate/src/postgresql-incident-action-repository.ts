@@ -457,8 +457,8 @@ async function recordOutbox(
   await session.query({
     text: `
       INSERT INTO bpmn_platform.operate_incident_action_audit_outbox (
-        ordinal, event_id, action_id, action_outcome, event_json, delivered
-      ) VALUES ($1, $2, $3, $4, $5, false)
+        ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id
+      ) VALUES ($1, $2, $3, $4, $5, false, $6)
     `,
     values: [
       ordinal,
@@ -466,6 +466,7 @@ async function recordOutbox(
       encodePostgresqlByteText(event.actionId),
       event.outcome,
       JSON.stringify(event),
+      encodePostgresqlByteText(event.hostingProcessInstanceId),
     ],
   });
 }

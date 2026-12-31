@@ -97,8 +97,8 @@ async function publishWork(
         await session.query({
           text: `
             INSERT INTO bpmn_platform.work_audit_outbox (
-              ordinal, event_id, action_id, action_outcome, event_json, delivered
-            ) VALUES ($1, $2, $3, $4, $5, false)
+              ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id
+            ) VALUES ($1, $2, $3, $4, $5, false, $6)
           `,
           values: [
             item.ordinal,
@@ -106,6 +106,7 @@ async function publishWork(
             Buffer.from(item.event.action.actionId),
             item.event.action.outcome,
             JSON.stringify(item.event),
+            Buffer.from(item.event.hostingProcessInstanceId),
           ],
         });
       },
@@ -191,8 +192,8 @@ async function publishIncident(
         await session.query({
           text: `
             INSERT INTO bpmn_platform.operate_incident_action_audit_outbox (
-              ordinal, event_id, action_id, action_outcome, event_json, delivered
-            ) VALUES ($1, $2, $3, $4, $5, false)
+              ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id
+            ) VALUES ($1, $2, $3, $4, $5, false, $6)
           `,
           values: [
             item.ordinal,
@@ -200,6 +201,7 @@ async function publishIncident(
             Buffer.from(event.actionId),
             event.outcome,
             JSON.stringify(event),
+            Buffer.from(event.hostingProcessInstanceId),
           ],
         });
       },

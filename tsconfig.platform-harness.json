@@ -117,6 +117,7 @@
     "platform/foundation/engine-gateway/test/*.ts",
     "platform/foundation/failure-log/test/*.ts",
     "platform/foundation/identity-policy/test/*.ts",
+    "platform/apps/recovery-worker/test/open-lists.test.ts",
     "platform/foundation/recovery-runtime/test/instance-look.test.ts",
     "platform/foundation/recovery-runtime/test/instance-readings.test.ts",
     "platform/foundation/recovery-runtime/test/recovery-candidate-pager.test.ts",

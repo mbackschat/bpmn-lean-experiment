@@ -6,7 +6,7 @@
 
 This specification supersedes only the bounded first-form exclusions in [the platform proposal](BPM-PLATFORM-PROPOSAL.md#task-interaction) and [the existing Human Work specification](BPM-PLATFORM-HUMAN-WORK-SPEC.md#required-optional-and-excluded-functionality); that specification remains authoritative for claim, release, exact completion transport, authorization, and Work audit. [PLAN.md](PLAN.md) owns sequencing, the [`implementation-status-owner:BPM-PLATFORM`](BPM-PLATFORM-IMPLEMENTATION-MAP.md) owns the implemented boundary, [the Human Tasks and forms research](research/HUMAN-TASKS-AND-FORMS-RESEARCH.md) owns source-grounded findings, and [the diagram presentation decision](BPMN-DIAGRAM-PRESENTATION-DECISION.md) owns the Product 2 BPMN parser exception generalized here.
 
-The implemented [shared-persistence addendum](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md) stores the same canonical exact-source-bound Human Task catalog in Definitions-owned PostgreSQL rows. Shared Work generation recovery joins that catalog through the exact deployed source identity, and the instance-scoped current-task read still precedes structured validation and completion. No form, value, action, or Product 1 contract changes.
+The implemented [shared-persistence addendum](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md) stores the same canonical exact-source-bound Human Task catalog in Definitions-owned PostgreSQL rows. The shared reading of an instance joins that catalog through the exact deployed source identity, and the instance-scoped current-task read still precedes structured validation and completion. No form, value, action, or Product 1 contract changes.
 
 ## Decision
 

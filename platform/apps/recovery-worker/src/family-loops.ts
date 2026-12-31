@@ -17,7 +17,6 @@ import {
   PostgresqlOperateRecoveryStepKind,
 } from "@bpmn-lean/platform-operate";
 import {
-  deleteReplacedSnapshots,
   LeaseMutationResult,
   RecoveryHandlerOutcomeKind,
   RecoveryLoop,
@@ -31,17 +30,10 @@ import type {
   RecoveryLeaseStore,
   RecoveryLoopObserver,
   RecoveryLoopOptions,
-  SnapshotTables,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   PostgresqlDefinitionsRecoveryStepResult,
 } from "@bpmn-lean/platform-definitions";
-import type {
-  PostgresqlWorkSnapshotStepResult,
-} from "@bpmn-lean/platform-work";
-import {
-  PostgresqlWorkSnapshotStepKind,
-} from "@bpmn-lean/platform-work";
 
 export const RecoveryWorkerFamily = Object.freeze({
   DefinitionsEngineRegistration: "definitions.engine-registration",
@@ -54,16 +46,13 @@ export const RecoveryWorkerFamily = Object.freeze({
   OperateIncidentAudit: "operate.incident-audit",
   OperateCommittedExecution: "operate.committed-execution",
   OperateFlowNodeOccurrence: "operate.flow-node-occurrence",
-  OperateIncidentSnapshot: "operate.incident-snapshot",
-  OperateReplacedSnapshots: "operate.replaced-snapshots",
   OperateStepStatistics: "operate.step-statistics",
   OperateEnginePopulation: "operate.engine-population",
   OperateInstanceSearch: "operate.instance-search",
   WorkAudit: "work.audit",
   WorkCompletion: "work.completion",
-  WorkSnapshot: "work.snapshot",
-  WorkReplacedSnapshots: "work.replaced-snapshots",
   InstancesLook: "instances.look",
+  InstancesReading: "instances.reading",
 } as const);
 
 export type RecoveryWorkerFamily = typeof RecoveryWorkerFamily[
@@ -81,45 +70,33 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
   RecoveryWorkerFamily.OperateIncidentAudit,
   RecoveryWorkerFamily.OperateCommittedExecution,
   RecoveryWorkerFamily.OperateFlowNodeOccurrence,
-  RecoveryWorkerFamily.OperateIncidentSnapshot,
-  RecoveryWorkerFamily.OperateReplacedSnapshots,
   RecoveryWorkerFamily.OperateStepStatistics,
   RecoveryWorkerFamily.OperateEnginePopulation,
   RecoveryWorkerFamily.OperateInstanceSearch,
   RecoveryWorkerFamily.WorkAudit,
   RecoveryWorkerFamily.WorkCompletion,
-  RecoveryWorkerFamily.WorkSnapshot,
-  RecoveryWorkerFamily.WorkReplacedSnapshots,
   RecoveryWorkerFamily.InstancesLook,
+  RecoveryWorkerFamily.InstancesReading,
 ]);
 
 /**
- * The families that build a list by asking the engine about every open instance. Nobody sees a round of theirs before it is
- * whole, so its length is what makes the list old.
+ * How many instances one recovery Worker reads at once, where the setting for all families is lower. It is meant for one recovery Worker
+ * beside one Worker of the engine: the Workflows of that one run in one thread, which eight questions at once filled, two of them for each
+ * instance (hosted measurement, 2026-12-29). More would let every command wait longer and make no list younger. Nothing limits the
+ * questions of several recovery Workers together.
  */
-const listFamilies: ReadonlySet<RecoveryWorkerFamily> = new Set([
-  RecoveryWorkerFamily.OperateIncidentSnapshot,
-  RecoveryWorkerFamily.WorkSnapshot,
-]);
+const readingsAtOnce = 4;
 
 /**
- * How many instances each list asks about at once in one recovery Worker, where the setting for all families is lower. It is
- * meant for one recovery Worker beside one Worker of the engine: the Workflows of that one run in one thread, which eight
- * questions at once fill, and that is four for each of the two lists. More would let every command wait longer and make no round
- * shorter (hosted measurement, 2026-12-29). Nothing limits the questions of several recovery Workers together.
- */
-const listQuestionsAtOnce = 4;
-
-/**
- * A list takes its whole round as one batch, up to the candidate limit. The loop rests after each batch and waits there for an instance that does not
- * answer; with several batches in a round both would come several times.
+ * The readings take all that is due as one batch, up to the candidate limit. The loop rests after each batch and waits there for an
+ * instance that does not answer, and after an update or an outage every open instance is due.
  */
 function pace(
   family: RecoveryWorkerFamily,
   { batchSize, candidateLimit, concurrency }: Pick<CreateRecoveryLoopsOptions, "batchSize" | "candidateLimit" | "concurrency">,
 ): Pick<RecoveryLoopOptions, "batchSize" | "concurrency"> {
-  return listFamilies.has(family)
-    ? { batchSize: candidateLimit, concurrency: Math.max(concurrency, listQuestionsAtOnce) }
+  return family === RecoveryWorkerFamily.InstancesReading
+    ? { batchSize: candidateLimit, concurrency: Math.max(concurrency, readingsAtOnce) }
     : { batchSize, concurrency };
 }
 
@@ -250,16 +227,7 @@ export async function handleIncidentActionRecovery(
 }
 
 /**
- * Deletes one portion of a list's replaced snapshots; the family's next poll goes on. It is done within the attempt, whose
- * deadline then holds for it, as it does not for the write of an outcome.
- */
-export async function handleReplacedSnapshots(tables: SnapshotTables, context: RecoveryHandlerContext): Promise<RecoveryHandlerOutcome> {
-  await context.applyWhileOwned(async (session) => { await deleteReplacedSnapshots(session, tables); });
-  return completeWithoutChange();
-}
-
-/**
- * Counts the steps of one instance that nobody has counted, within the attempt as `handleReplacedSnapshots` does.
+ * Counts the steps of one instance that nobody has counted, within the attempt, whose deadline then holds for it, as it does not for the write of an outcome.
  * Damage in what is stored of it fails this instance alone.
  */
 export async function handleStepStatistics(
@@ -313,17 +281,6 @@ export function mapOperateRecoveryStep(
       return { kind: RecoveryHandlerOutcomeKind.Retry, cause: result.cause };
     case PostgresqlOperateRecoveryStepKind.Fail:
       return failure(result);
-  }
-}
-
-export function mapWorkSnapshotRecoveryStep(
-  result: PostgresqlWorkSnapshotStepResult,
-): RecoveryHandlerOutcome {
-  switch (result.kind) {
-    case PostgresqlWorkSnapshotStepKind.Complete:
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
-    case PostgresqlWorkSnapshotStepKind.Undecided:
-      return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: result.cause, ...(result.apply === undefined ? {} : { apply: result.apply }) };
   }
 }
 

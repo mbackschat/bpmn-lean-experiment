@@ -23,10 +23,8 @@ import {
   handleInstanceLook,
   handleInstanceSearch,
   handleIncidentActionRecovery,
-  handleReplacedSnapshots,
   handleStepStatistics,
   mapOperateRecoveryStep,
-  mapWorkSnapshotRecoveryStep,
   RecoveryWorkerFamily,
   recoveryWorkerFamilies,
 } from "../dist/family-loops.js";
@@ -48,30 +46,27 @@ test("declares exactly the closed recovery families", () => {
     RecoveryWorkerFamily.OperateIncidentAudit,
     RecoveryWorkerFamily.OperateCommittedExecution,
     RecoveryWorkerFamily.OperateFlowNodeOccurrence,
-    RecoveryWorkerFamily.OperateIncidentSnapshot,
-    RecoveryWorkerFamily.OperateReplacedSnapshots,
     RecoveryWorkerFamily.OperateStepStatistics,
     RecoveryWorkerFamily.OperateEnginePopulation,
     RecoveryWorkerFamily.OperateInstanceSearch,
     RecoveryWorkerFamily.WorkAudit,
     RecoveryWorkerFamily.WorkCompletion,
-    RecoveryWorkerFamily.WorkSnapshot,
-    RecoveryWorkerFamily.WorkReplacedSnapshots,
     RecoveryWorkerFamily.InstancesLook,
+    RecoveryWorkerFamily.InstancesReading,
   ]);
 });
 
 test("refuses missing, duplicate, and additional bindings", () => {
   const bindings = recoveryWorkerFamilies.map((family) => binding(family));
   const options = loopOptions();
-  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 20);
+  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 17);
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: bindings.slice(1) }),
-    /exactly 20 family bindings/u,
+    /exactly 17 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [...bindings, binding("extra")] }),
-    /exactly 20 family bindings/u,
+    /exactly 17 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [bindings[0]!, ...bindings.slice(0, -1)] }),
@@ -207,27 +202,6 @@ test("an incident action goes to the engine only under its lease, and an undecid
   assert.deepEqual(applied, []);
 });
 
-test("replaced snapshots are deleted within the attempt, where a failure is only retried, and never without the lease", async () => {
-  const tables = { control: "control", generations: "generations", items: "items", contents: "contents" };
-  const deletedFrom: string[] = [];
-  const deleting = await handleReplacedSnapshots(tables, handlerContext(async (apply) => {
-    await apply({
-      query: async ({ text }) => {
-        const table = /DELETE FROM (\w+)/u.exec(text)?.[1];
-        if (table !== undefined) deletedFrom.push(table);
-        return { rows: [{ completed_generation: "3" }], rowCount: table === "contents" ? 0 : 1 } as never;
-      },
-    });
-    return LeaseMutationResult.Applied;
-  }));
-  assert.deepEqual([deleting.kind, deletedFrom], [RecoveryHandlerOutcomeKind.Complete, ["contents", "items"]]);
-
-  const lost = await handleReplacedSnapshots(tables, handlerContext(async () => LeaseMutationResult.LeaseLost));
-  assert.equal(lost.kind, RecoveryHandlerOutcomeKind.Complete);
-  const timeout = new Error("canceling statement due to statement timeout");
-  await assert.rejects(handleReplacedSnapshots(tables, handlerContext(async () => { throw timeout; })), (error) => error === timeout);
-});
-
 test("one instance is counted within the attempt, and only damage in what is stored of it fails it for good", async () => {
   const damage = new FlowNodeOccurrenceStoredValueError(new TypeError("unreadable"));
   const failed = await handleStepStatistics(encoder.encode("one"), handlerContext(async (apply) => {
@@ -265,8 +239,6 @@ test("every outcome of a family's step reaches the loop as the same outcome with
     ["Operate", mapOperateRecoveryStep(undecided), "undecided"],
     ["Operate", mapOperateRecoveryStep({ kind: "retry", reason: "gatewayUnavailable", cause }), "retry"],
     ["Operate", mapOperateRecoveryStep({ kind: "fail", code: "storedCorruption", evidence: "registrationAndProjection", cause }), "fail"],
-    ["Work snapshot", mapWorkSnapshotRecoveryStep(complete), "complete"],
-    ["Work snapshot", mapWorkSnapshotRecoveryStep(undecided), "undecided"],
   ] as const) {
     assert.equal(outcome.kind, expected, family);
     assert.equal(outcome.cause, cause, `${family} ${expected}`);
@@ -281,7 +253,7 @@ test("a step whose engine call throws is retried, and one line in five minutes n
   let nowMs = 0;
   let retries = 0;
   const askEngine = async () => { throw new TypeError(text); };
-  const failing = RecoveryWorkerFamily.WorkSnapshot;
+  const failing = RecoveryWorkerFamily.InstancesReading;
   const options = loopOptions();
   const loops = createRecoveryLoops({
     ...options,
@@ -326,9 +298,8 @@ test("every family tells each item it gives up for good in one line, with the re
     [RecoveryWorkerFamily.DefinitionsDirectStart]: ofDefinitions,
     [RecoveryWorkerFamily.OperateCommittedExecution]: plain,
     [RecoveryWorkerFamily.OperateFlowNodeOccurrence]: plain,
-    [RecoveryWorkerFamily.OperateIncidentSnapshot]: plain,
     [RecoveryWorkerFamily.OperateStepStatistics]: plain,
-    [RecoveryWorkerFamily.WorkSnapshot]: plain,
+    [RecoveryWorkerFamily.InstancesReading]: plain,
   };
   const options = loopOptions();
   for (const family of recoveryWorkerFamilies) {
@@ -388,10 +359,9 @@ test("a family's items never read, and those asked for, reach the claims of its 
     "the first claim is for the item never read, or for the one asked for");
 });
 
-test("each list asks about four instances at once and takes its whole round as one batch, and every other family keeps the settings", async () => {
+test("four instances are read at once and all that are due as one batch, and every other family keeps the settings", async () => {
   const keys = Array.from({ length: 40 }, (_, index) => encoder.encode(`instance ${String(index)}`));
   const options = loopOptions();
-  const lists: readonly string[] = [RecoveryWorkerFamily.OperateIncidentSnapshot, RecoveryWorkerFamily.WorkSnapshot];
   const paces = new Map<string, readonly number[]>();
   for (const family of recoveryWorkerFamilies) {
     const waiting = [...keys];
@@ -411,7 +381,7 @@ test("each list asks about four instances at once and takes its whole round as o
         handle: async ({ itemKey }: { itemKey: Uint8Array }) => {
           most = Math.max(most, underWay += 1);
           const is = (key: Uint8Array) => Buffer.compare(itemKey, key) === 0;
-          await wait(is(silent) && lists.includes(family) ? 200 : 1);
+          await wait(is(silent) && family === RecoveryWorkerFamily.InstancesReading ? 200 : 1);
           underWay -= 1;
           if (is(silent)) answeredBesideTheSilent = answered;
           if (is(broken)) throw new Error("no answer");
@@ -426,14 +396,14 @@ test("each list asks about four instances at once and takes its whole round as o
       paces.set(family, [most, claimed, completed, retried, answeredBesideTheSilent]);
     });
   }
-  assert.deepEqual([...paces], recoveryWorkerFamilies.map((family) => [family, lists.includes(family) ? [4, 40, 39, 1, 38] : [1, 10, 9, 1, 0]]));
+  assert.deepEqual([...paces], recoveryWorkerFamilies.map((family) => [family, family === RecoveryWorkerFamily.InstancesReading ? [4, 40, 39, 1, 38] : [1, 10, 9, 1, 0]]));
 });
 
 test("a given-up item's line keeps the class of the error behind it, and neither its message nor a reason nobody listed", () => {
   const lines: string[] = [];
   const text = "customer 4711 owes 12.50";
   createRecoveryFailureReporter({ writeLine: (line) => lines.push(line) })(
-    RecoveryWorkerFamily.WorkSnapshot, new RecoveryItemGivenUpError(encoder.encode("instance"), text, { error: new TypeError(text) }));
+    RecoveryWorkerFamily.InstancesReading, new RecoveryItemGivenUpError(encoder.encode("instance"), text, { error: new TypeError(text) }));
   assert.equal(lines.length, 1);
   assert.equal(lines[0]!.includes("4711"), false);
   const { reason, processInstanceId, error } = JSON.parse(lines[0]!);

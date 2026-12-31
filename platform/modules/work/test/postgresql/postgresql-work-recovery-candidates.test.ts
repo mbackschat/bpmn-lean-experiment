@@ -19,6 +19,8 @@ import {
   WorkPostgresqlRecoveryFamily,
 } from "@bpmn-lean/platform-work";
 
+import { emptyWork } from "../support/stored-open-tasks.ts";
+
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
 if (baseUrl === undefined) {
@@ -56,38 +58,8 @@ if (baseUrl === undefined) {
     await runtime.close();
   });
 
-  test("discovers bounded nonclosed Work projection candidates in exact byte order", async () => {
-    await resetDatabase(runtime);
-    await insertProcess(runtime, "é😀\u0000z", "active");
-    await insertProcess(runtime, "a\u0000z", "indeterminate");
-    await insertProcess(runtime, "a", "active");
-    await insertProcess(runtime, "closed", "closed");
-
-    const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
-    assert.deepEqual(
-      textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 2, 5_000)),
-      ["a\u0000z", "é😀\u0000z"],
-    );
-    assert.deepEqual(
-      textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 5_000)),
-      ["a", "a\u0000z", "é😀\u0000z"],
-    );
-  });
-
-  test("a page smaller than the pending snapshot items reaches each of them in turn", async () => {
-    await resetDatabase(runtime);
-    for (const processInstanceId of ["a", "b", "c"]) await insertProcess(runtime, processInstanceId, "active");
-    const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
-    await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 5_000);
-    const pages = [];
-    for (let round = 0; round < 3; round += 1) {
-      pages.push(textKeys(await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 2, 5_000)));
-    }
-    assert.deepEqual(pages, [["a", "b"], ["a", "c"], ["b", "c"]]);
-  });
-
   test("leases one fixed Work-audit stream key instead of individual ordinals", async () => {
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     await insertAudit(runtime, 1, "event-1", "action-1");
     await insertAudit(runtime, 2, "event-2", "action-2");
 
@@ -111,7 +83,7 @@ if (baseUrl === undefined) {
   });
 
   test("offers the open completions whose own submission nobody waits for any more", async () => {
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     const old = 3_600;
     await insertCompletion(runtime, "a-lost", { state: "indeterminate", marked: true, startedSecondsAgo: 0 });
     await insertCompletion(runtime, "b-taken-over", { state: "submitting", marked: true, startedSecondsAgo: 0 });
@@ -161,98 +133,10 @@ if (baseUrl === undefined) {
       source.listCandidateKeys("future-family" as WorkPostgresqlRecoveryFamily, 1),
       /unknown Work PostgreSQL recovery family/u,
     );
-    await assert.rejects(
-      source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 1),
-      /maximum age is required/u,
-    );
     assert.equal(queryCount, 0);
     await source.listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkAudit, 1);
     assert.equal(queryCount, 1);
   });
-}
-
-async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
-  await runtime.query({
-    text: `
-      TRUNCATE
-        bpmn_platform.work_snapshot_control,
-        bpmn_platform.work_snapshot_tasks,
-        bpmn_platform.work_snapshot_generation_items,
-        bpmn_platform.work_audit_outbox,
-        bpmn_platform.work_completions,
-        bpmn_platform.work_actions,
-        bpmn_platform.work_claims,
-        bpmn_platform.work_processes,
-        bpmn_platform.work_snapshot_generations
-    `,
-  });
-  await runtime.query({
-    text: `
-      UPDATE bpmn_platform.work_audit_source_head
-      SET head = 0 WHERE singleton = true
-    `,
-  });
-  await runtime.query({
-    text: `
-      INSERT INTO bpmn_platform.work_snapshot_control (
-        singleton, population_head, next_generation,
-        building_generation, completed_generation
-      ) VALUES (true, 0, 1, NULL, NULL)
-    `,
-  });
-}
-
-async function insertProcess(
-  runtime: PostgresqlRuntime,
-  processInstanceId: string,
-  observation: "active" | "closed" | "indeterminate",
-): Promise<void> {
-  await runtime.transaction(async (session) => {
-    const allocation = await session.query({
-      text: `
-        UPDATE bpmn_platform.work_snapshot_control
-        SET population_head = population_head + 1
-        WHERE singleton = true
-        RETURNING population_head
-      `,
-    });
-    await session.query({
-      text: `
-        INSERT INTO bpmn_platform.work_processes (
-          process_instance_id, public_instance_json, work_locator,
-          observation, population_ordinal
-        ) VALUES ($1, $2, $3, $4, $5)
-      `,
-      values: [
-        Buffer.from(processInstanceId, "utf8"),
-        JSON.stringify(processIdentity(processInstanceId)),
-        Buffer.from(`locator-${processInstanceId}`, "utf8"),
-        observation,
-        allocation.rows[0]?.population_head,
-      ],
-    });
-  });
-}
-
-function processIdentity(processInstanceId: string) {
-  return {
-    processInstanceId,
-    definition: {
-      processId: "Process",
-      version: 1,
-      source: {
-        kind: "bpmnSource",
-        id: "source.bpmn",
-        sha256: "a".repeat(64),
-        byteLength: 1,
-        declaredEncoding: null,
-        decodedAs: "UTF-8",
-      },
-      semanticProfile: "profile",
-      startCapabilities: { messageStarts: [], timerStarts: [] },
-      sourceOverlay: null,
-    },
-  };
 }
 
 async function insertAudit(

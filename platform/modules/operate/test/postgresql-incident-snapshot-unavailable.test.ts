@@ -13,7 +13,7 @@ test("tells a snapshot the database does not offer from one that cannot be read"
       maxAgeMs: 1_000,
       maxIncidentsPerProcess: 10, shownEntries: 10, reportUnread: () => assert.fail("no instance is told of"),
     }).read();
-  for (const [rows, caused] of [[[], false], [[{ served_generation: null }], false], [[{ served_generation: "1" }], true]] as const) {
+  for (const [rows, caused] of [[[], false], [[{ has_begun: false }], false], [[{ has_begun: true }], true]] as const) {
     await assert.rejects(read(rows), (error: unknown) => {
       assert.ok(error instanceof IncidentSnapshotUnavailableError);
       assert.equal(error.cause !== undefined, caused);

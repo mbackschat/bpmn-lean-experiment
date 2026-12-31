@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { foundInstance, recordLook, recordReading } from "@bpmn-lean/platform-recovery-runtime";
+import { foundInstance, recordLook, recordReading, recordUnanswered } from "@bpmn-lean/platform-recovery-runtime";
 
 export type InstanceReadingsStore = Readonly<{
   session: Pick<PostgresqlSession, "query">;
@@ -14,15 +14,25 @@ export type InstanceReadingsStore = Readonly<{
   act: (source: "work" | "operate", processInstanceId: string, ordinal: number) => Promise<void>;
   /** Since when Temporal shows an older state, `null` while it does not. */
   putBack: (sinceEpochMs: number | null) => Promise<void>;
+  /** The instance is over. */
+  close: (processInstanceId: string) => Promise<void>;
+  /** Whom the safety net asks at `nowEpochMs`, `null` for nobody. */
+  unread: (nowEpochMs: number) => Promise<string | null>;
+  /** Its question waits for the next attempt. */
+  putOff: (processInstanceId: string) => Promise<void>;
 }>;
 
-type Reading = Readonly<{ lookAgainAt?: number; work?: number; operate?: number; /** What the reading found before it asked the engine. */ found?: Awaited<ReturnType<typeof foundInstance>> }>;
+type Reading = Readonly<{ lookAgainAt?: number; work?: number; operate?: number; incomplete?: boolean; /** What the reading found before it asked the engine. */ found?: Awaited<ReturnType<typeof foundInstance>> }>;
 
 const second = 1_000;
 
-function driver({ session, register, due }: InstanceReadingsStore) {
+function driver({ session, register, due, unread }: InstanceReadingsStore) {
   let began: number | null = null;
-  const found = async (processInstanceId: string) => await foundInstance(session, processInstanceId);
+  const found = async (processInstanceId: string) => await foundInstance(session, processInstanceId, "0");
+  const one = async (text: string, processInstanceId?: string): Promise<number | null> => {
+    const { rows: [row] } = await session.query({ text, values: processInstanceId === undefined ? [] : [Buffer.from(processInstanceId)] });
+    return row === undefined || row.value === null ? null : Number(row.value);
+  };
   return {
     found,
     register: async (...ids: readonly string[]) => { for (const id of ids) await register(id); },
@@ -34,17 +44,30 @@ function driver({ session, register, due }: InstanceReadingsStore) {
       if (written) began = at * second;
       return written;
     },
-    read: async (processInstanceId: string, at: number, mark: string | null, { lookAgainAt, work = 0, operate = 0, found: before }: Reading = {}) => {
-      await recordReading(session, {
+    read: async (processInstanceId: string, at: number, mark: string | null, { lookAgainAt, work = 0, operate = 0, incomplete = false, found: before }: Reading = {}) => {
+      return await recordReading(session, {
         processInstanceId, readAtEpochMs: at * second, mark, listedMark: (before ?? await found(processInstanceId)).listedMark,
-        lookAgainAtEpochMs: lookAgainAt === undefined ? null : lookAgainAt * second, actionHeads: { work, operate },
+        lookAgainAtEpochMs: lookAgainAt === undefined ? null : lookAgainAt * second, incomplete, actionHeads: { work, operate },
       });
     },
     /** Since when the stored reading is behind, in seconds. */
     behindSince: async (processInstanceId: string) => {
-      const { behindSinceEpochMs } = await found(processInstanceId);
-      return behindSinceEpochMs === null ? null : behindSinceEpochMs / second;
+      const since = await one("SELECT behind_since_epoch_ms AS value FROM bpmn_platform.instance_readings WHERE process_instance_id = $1", processInstanceId);
+      return since === null ? null : since / second;
     },
+    /** Up to when the stored reading is known to be right, in seconds, `null` where the instance was never read. */
+    freshAt: async (processInstanceId: string) => {
+      const at = await one("SELECT fresh_at_epoch_ms AS value FROM bpmn_platform.fresh_readings WHERE process_instance_id = $1", processInstanceId);
+      return at === null ? null : at / second;
+    },
+    unanswered: async (processInstanceId: string, at: number) => {
+      await recordUnanswered(session, processInstanceId, { nowEpochMs: at * second, listedMark: null, actionHeads: { work: 0, operate: 0 } });
+    },
+    answered: async () => { await session.query({ text: "DELETE FROM bpmn_platform.engine_silence" }); },
+    unreadAt: async (atSeconds: number) => await unread(atSeconds * second),
+    readings: async () => (await session.query({ text: "SELECT process_instance_id FROM bpmn_platform.instance_readings ORDER BY process_instance_id" })).rows
+      .map(({ process_instance_id: id }) => Buffer.from(id as Uint8Array).toString()),
+    deleted: async () => await one("SELECT deleted_readings AS value FROM bpmn_platform.instance_look"),
   };
 }
 
@@ -130,8 +153,7 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     assert.equal(await look(10, { a: "run:1" }), true);
     assert.equal(await look(11, { a: "run:0" }, { after: null }), false);
     assert.equal(await look(12, { a: "run:0" }, { after: 9 * second }), false);
-    await read("a", 4, "run:0");
-    assert.deepEqual(await dueAt(13), []);
+    assert.equal(await read("a", 4, "run:0"), false);
   },
 
   "a reading answers what the list showed before it, and not what a look finds meanwhile": async (store) => {
@@ -154,6 +176,8 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     assert.deepEqual(await dueAt(12), ["a"]);
     await read("a", 12, null);
     assert.deepEqual([await dueAt(16), await dueAt(17)], [[], ["a"]]);
+    await look(14, {});
+    assert.deepEqual(await dueAt(15), ["a"], "that the list lacks it now is news");
   },
 
   "beside its mark an instance is read for an action, a time, an older state of Temporal and another release": async (store) => {
@@ -179,5 +203,94 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     assert.deepEqual(await dueAt(22), []);
     await store.session.query({ text: "UPDATE bpmn_platform.instance_readings SET schema_epoch = schema_epoch - 1 WHERE process_instance_id = $1", values: [Buffer.from("d")] });
     assert.deepEqual(await dueAt(22), ["d"]);
+  },
+
+  "an answer of which a part could not be used keeps the instance due": async (store) => {
+    const { register, dueAt, look, read } = driver(store);
+    await register("a");
+    await read("a", 0, "run:1", { incomplete: true });
+    await look(10, { a: "run:1" });
+    assert.deepEqual(await dueAt(12), ["a"]);
+    await read("a", 12, "run:1");
+  },
+
+  "a question without an answer takes nothing from what was read, and an instance that was never read stays due": async (store) => {
+    const { register, dueAt, look, read, freshAt, unanswered, answered } = driver(store);
+    await register("a", "b");
+    await read("a", 0, "run:1");
+    await look(10, { a: "run:1", b: "run:1" });
+    for (const id of ["a", "b"]) await unanswered(id, 12);
+    assert.deepEqual([await dueAt(13), await freshAt("a"), await freshAt("b")], [["b"], 10, null]);
+    await read("b", 14, "run:1");
+    await answered();
+    assert.equal(await read("b", 13, "run:0"), false);
+    assert.equal(await freshAt("b"), 14);
+  },
+
+  "one that the list shows as unchanged is as fresh as the look, and while the engine is silent nobody is fresher than its silence": async (store) => {
+    const { register, look, read, freshAt, unanswered } = driver(store);
+    await register("a", "b", "c");
+    for (const id of ["a", "b"]) await read(id, 0, "run:1");
+    await look(10, { a: "run:1", b: "run:1", c: "run:1" });
+    await look(20, { a: "run:1", b: "run:2", c: "run:1" });
+    assert.deepEqual([await freshAt("a"), await freshAt("b"), await freshAt("c")], [20, 10, null]);
+    await unanswered("b", 22);
+    for (const at of [30, 40]) await look(at, { a: "run:1", b: "run:2", c: "run:1" });
+    assert.deepEqual([await freshAt("a"), await freshAt("b")], [22, 10], "Temporal's list goes on without any Worker of the engine");
+    await unanswered("a", 35);
+    assert.equal(await freshAt("a"), 22, "since the first question");
+  },
+
+  "one instance that never answers makes no silence while another one was read since": async (store) => {
+    const { register, look, read, freshAt, unanswered } = driver(store);
+    await register("a", "b");
+    await read("a", 5, "run:1");
+    await look(10, { a: "run:1", b: "run:1" });
+    await unanswered("b", 4);
+    await look(20, { a: "run:1", b: "run:1" });
+    assert.equal(await freshAt("a"), 20);
+  },
+
+  "the readings of ended instances go with a later look, which counts them": async (store) => {
+    const { register, look, read, readings, deleted } = driver(store);
+    await register("a", "b");
+    for (const id of ["a", "b"]) await read(id, 0, "run:1");
+    await look(10, { a: "run:1", b: "run:1" });
+    await store.close("a");
+    assert.deepEqual([await readings(), await deleted()], [["a", "b"], 0]);
+    await look(20, { b: "run:1" });
+    assert.deepEqual([await readings(), await deleted()], [["b"], 1]);
+    await look(30, { b: "run:1" });
+    assert.equal(await deleted(), 1);
+  },
+
+  "the safety net asks one instance a minute, each once an hour, and goes on without a pause where nothing else tells how things are": async (store) => {
+    const { register, look, read, unanswered, answered, unreadAt } = driver(store);
+    await register("a", "b", "c");
+    await read("a", 0, "run:1");
+    await read("b", 10, "run:1");
+    await read("c", 20, "run:1");
+    const listed = { a: "run:1", b: "run:1", c: "run:1" };
+    await look(60, listed);
+    assert.deepEqual([await unreadAt(79), await unreadAt(80)], [null, "a"], "nobody was read for a minute");
+    await read("a", 80, "run:1");
+    assert.equal(await unreadAt(81), null);
+    assert.equal(await unreadAt(90), "b", "the look is late");
+    await look(100, listed);
+    assert.equal(await unreadAt(101), null);
+
+    await unanswered("c", 101);
+    assert.equal(await unreadAt(102), "b", "the engine is silent");
+    await store.putOff("b");
+    assert.equal(await unreadAt(103), "c", "one whose question waits is passed over");
+    await answered();
+    await store.close("c");
+
+    await look(3_670, listed);
+    await read("a", 3_670, "run:1");
+    assert.equal(await unreadAt(3_671), null);
+    await store.register("d");
+    await read("d", 70, "run:1");
+    assert.deepEqual([await unreadAt(3_669), await unreadAt(3_670)], [null, "d"], "an hour has passed");
   },
 };

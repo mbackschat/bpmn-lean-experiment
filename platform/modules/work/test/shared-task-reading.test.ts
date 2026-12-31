@@ -12,7 +12,8 @@ type Claim = Readonly<{ generation: number; actor: string | null }>;
 /** A store with one task for each of `groups`, in the instances `task-1`, `task-2` and so on, and how often its tasks were read whole. */
 function store(...groups: readonly string[]) {
   const state = {
-    generation: "7", readings: 0, isAway: false,
+    /** How many readings of ended instances were deleted so far. */
+    deleted: 7, readings: 0, isAway: false,
     /** How many tasks a parallel review left open in an instance besides its first one, which alone is ever claimed or completed here. */
     siblings: new Map<string, number>(),
     /** The stored events of committed completions, each under its place as its number, and whose tasks they took from the store. */
@@ -33,16 +34,13 @@ function store(...groups: readonly string[]) {
   const tasks = () => {
     const open = ids.filter((id) => !state.ended.has(id));
     const context = {
-      audit_head: String(state.committed.length), sound: true, now_epoch_ms: "1000", population_head: String(ids.length), served_generation: state.generation, target_population_head: String(ids.length),
-      completed_at: new Date(999), registration_count: String(ids.length), lost_records: "0", open_item_count: String(open.length), not_read_yet_count: "0", task_count: String(open.flatMap(openTasks).length),
-      observed_after_at: new Date(999), last_reading_at: new Date(999), not_read_yet: false, told_population_ordinal: null, task_json: null,
+      now_epoch_ms: "1000", has_begun: true, last_answer_at_epoch_ms: "999", deleted_readings: String(state.deleted), work_action_head: String(state.committed.length), operate_action_head: "0",
+      population_head: String(ids.length), registration_count: String(ids.length), lost_records: "0", population_ordinal: null, fresh_at_epoch_ms: null, task_json: null,
     };
     return open.length === 0 ? [context] : open.flatMap((id) => (openTasks(id).length === 0 ? [null] : openTasks(id)).map((activation) => {
       const [ordinal, instance] = [String(ids.indexOf(id) + 1), JSON.stringify({ ...publication.instance, processInstanceId: id })];
       return {
-        ...context, told_population_ordinal: ordinal, current_population_ordinal: ordinal, item_population_ordinal: ordinal,
-        item_process_instance_id: Buffer.from(id), expected_public_instance_json: instance, expected_work_locator: Buffer.from("private"), expected_observation: "active",
-        item_state: "succeeded", item_observed_at: new Date(999), unsupported_tasks_json: "[]", unread_cause: null, unread_since_at: null,
+        ...context, population_ordinal: ordinal, read_at_epoch_ms: "999", unanswered_since_epoch_ms: null, fresh_at_epoch_ms: "999", unsupported_tasks_json: "[]", unread_cause: null, unread_since_epoch_ms: null,
         later_actions: state.later.get(id)?.map((kind) => ({ kind, event: null })) ?? null,
         process_instance_id: Buffer.from(id), public_instance_json: instance, work_locator: Buffer.from("private"), observation: "active",
         task_json: JSON.stringify({ id: { processInstanceId: id, elementId: "Review", activation }, name: "Review", state: "active",
@@ -63,7 +61,7 @@ function store(...groups: readonly string[]) {
       ...[...state.claims.keys()].map((id) => ({ ...none, process_instance_id: Buffer.from(id), ...taskColumns(id), ...claimOf(id) })),
       ...state.committed.slice(auditHead).map((event) => ({ ...none, event_json: event })),
     ];
-    return rows.map((row) => ({ served_generation: state.generation, ...row }));
+    return rows.map((row) => ({ deleted_readings: String(state.deleted), ...row }));
   };
   const reader = new PostgresqlWorkSnapshotReader({
     runtime: { query: async ({ text, values }: { text: string; values?: readonly unknown[] }) => {
@@ -157,7 +155,7 @@ test("a completed task is gone at the next look, for whoever joins a reading fro
   state.committed.push("{");
   assert.deepEqual(await bob(), other, "a damaged event takes the list from nobody");
   assert.equal(state.readings, 1);
-  state.generation = "8";
+  state.deleted += 1;
   state.finished.clear();
   assert.equal((await bob()).length, 2, "a restored engine has it open again, and a newer reading says so");
 });
@@ -178,10 +176,11 @@ test("an instance is told as not read yet from an operator's action on until it 
     const outdated = [open, [["task-1", cause, 999]]];
     assert.deepEqual(await told(), outdated, `${kinds.join()} is seen in a reading from before it`);
     assert.equal(state.readings, 1);
-    state.generation = "8";
+    state.deleted += 1;
     assert.deepEqual(await told(), outdated, `${kinds.join()} is seen in a new reading of the list that has the old one of the instance`);
     state.later.clear();
-    assert.deepEqual(await told(), whole, "its next reading is the newest again");
+    state.deleted += 1;
+    assert.deepEqual(await told(), whole, "the first reading of the list after the next one of the instance");
     state.later.set("task-1", kinds);
     state.ended.add("task-1");
     assert.deepEqual(await told(), [["task-2"], []], "whatever was done with it, it has ended");
@@ -197,19 +196,20 @@ test("the other tasks of a parallel review say that they may be over once one of
   const siblings = [["task-1/2", true], ["task-1/3", true], ["task-2/1", false]];
   assert.deepEqual(await marks(), siblings, "in a reading from before the answer");
   assert.equal(state.readings, 1);
-  state.generation = "8";
+  state.deleted += 1;
   assert.deepEqual(await marks(), siblings, "in a new reading of the list that has the old one of the instance");
   assert.deepEqual((await listedBy("ada", "reviewers")()).map((task) => "mayBeOver" in task), [true, true, false], "none is taken away, since only the engine knows whether the review goes on");
   state.later.clear();
+  state.deleted += 1;
   assert.deepEqual(await marks(), siblings.map(([task]) => [task, false]), "the engine was asked after the answer and still has them");
 });
 
-test("reads again where another generation is served or a claim is damaged", async () => {
+test("reads again where the readings of ended instances were deleted or a claim is damaged", async () => {
   const { state, seenBy } = store("reviewers", "reviewers");
   const ada = seenBy("ada", "reviewers");
   await ada();
-  for (const [generation, readings] of [["8", 2], ["9", 3], ["10", 4]] as const) {
-    state.generation = generation;
+  for (const readings of [2, 3, 4]) {
+    state.deleted += 1;
     await ada();
     await ada();
     assert.equal(state.readings, readings);

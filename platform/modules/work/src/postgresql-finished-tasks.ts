@@ -15,9 +15,6 @@ import type { WorkTaskReference } from "./work-contracts.js";
 import { encodePostgresqlWorkText, taskSqlValues } from "./postgresql-work-values.js";
 import { decodeStoredAuditEvent, sameJson } from "./work-repository-values.js";
 
-/** The number of the newest audit event, as the statement sees it. */
-export const auditHeadSql = "COALESCE((SELECT head FROM bpmn_platform.work_audit_source_head WHERE singleton = true), 0)";
-
 /** The events of the completions committed after the number `head`. */
 export const finishedSinceSql = (head: string) => `
   SELECT event_json FROM bpmn_platform.work_audit_outbox
@@ -35,7 +32,7 @@ export function finishedTask(eventJson: unknown): WorkTaskReference | null {
 }
 
 /**
- * Takes the task out of both generations. The lock is the one a reading of the instance is stored under, so the reading is
+ * Takes the task out of the stored list. The lock is the one a reading of the instance is stored under, so the reading is
  * either stored before, and loses the task here, or finds the event of this transaction afterwards.
  */
 export async function removeFinishedTask(session: PostgresqlSession, task: WorkTaskReference): Promise<void> {
@@ -45,12 +42,8 @@ export async function removeFinishedTask(session: PostgresqlSession, task: WorkT
   });
   await session.query({
     text: `
-      DELETE FROM bpmn_platform.work_snapshot_tasks
-      WHERE generation = ANY (ARRAY(
-          SELECT unnest(ARRAY[completed_generation, building_generation])
-          FROM bpmn_platform.work_snapshot_control WHERE singleton = true
-        ))
-        AND process_instance_id = $1 AND task_process_instance_id = $2 AND element_id = $3 AND activation = $4
+      DELETE FROM bpmn_platform.work_open_tasks
+      WHERE process_instance_id = $1 AND task_process_instance_id = $2 AND element_id = $3 AND activation = $4
     `,
     values: taskSqlValues(task),
   });

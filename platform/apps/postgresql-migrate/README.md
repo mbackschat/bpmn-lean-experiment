@@ -51,7 +51,7 @@ Across migration 0029 all of them must stop too: an earlier recovery Worker cann
 
 After migration 0030 the incident list says for every open instance that it is not known whether a Worker has taken its steps, until the recovery Workers have read the instance again. That is no failure and passes with the next generation.
 
-Migration 0031 takes longer the more instances an installation has ever started, because it builds an index over them. Across it all servers must stop too: an earlier one takes the new, shorter generations for incomplete, so both lists stay unavailable there. The replaced generations of the time before are not deleted by the migration but [by the recovery Workers after it](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#generations-that-are-kept).
+Migration 0031 takes longer the more instances an installation has ever started, because it builds an index over them. Across it all servers must stop too: an earlier one takes the new, shorter generations for incomplete, so both lists stay unavailable there. The replaced generations of the time before are not deleted by it but by migration 0052, which drops their tables.
 
 Migration 0032 also builds an index over the instances. Across it all servers and all recovery Workers must stop first: an earlier Worker stores pages without counting them for the [step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics), so an instance that a new Worker has counted while it ran, and whose end an earlier one stores, keeps the metrics of its version unavailable for good. No wrong number is shown.
 
@@ -286,12 +286,15 @@ For every update:
 
 - A held step can have the new reasons `scriptVarUnnamed` and `tooMuchForScript`, and a refused completion and a failed Signal the second one. A strict reader of the former answers refuses them, so replace all servers and recovery Workers together.
 
-### Looks at Temporal's list
+### Lists read by what changed
 
-Migration 0052 adds two empty tables and a view: when the recovery Workers last looked at [Temporal's list of running instances](../recovery-worker/README.md), what each open instance was last read with, and which instances are open. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch.
+The recovery Workers no longer ask the engine about every open instance again and again for the lists of tasks and incidents. They read [Temporal's list of running instances](../recovery-worker/README.md) and ask only for those that changed. Migration 0052 adds the tables for it and drops those of the former rounds, with everything the lists had. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch.
 
-- `PLATFORM_PROJECTION_REFRESH_AFTER_MS` below 5000 is refused, and the recovery Worker does not start. Raise it before the update.
-- A recovery Worker has the new family `instances.look`, which its lines in the log can name. It asks Temporal for the list at most a fifth of the time, one page for 500 running instances. For each look it reads one row and writes one, and one row more for each instance of which the list tells something new.
+- **The lists fill anew after the update.** They are unavailable until the first look of a recovery Worker, a moment after its start. From then on they show what has been read and [tell the others as not read yet](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read). A search says meanwhile that instances are missing. Claims, completions and the history are kept, and an entry that is not in the list yet can be opened by its link.
+- `PLATFORM_PROJECTION_REFRESH_AFTER_MS` is now the shortest pause between two looks. A value below 5000 is refused, and the recovery Worker does not start. Raise it before the update.
+- In the log of a recovery Worker the families `instances.look` and `instances.reading` take the place of `operate.incident-snapshot`, `operate.replaced-snapshots`, `work.snapshot` and `work.replaced-snapshots`. An alarm on one of these names has to be changed.
+- The migration also writes the instance into every stored audit event of a committed action and builds two indexes over them. Both tables are read once for it.
+- Rows of instances that an earlier version gave up for the lists are deleted, so those instances are read again.
 
 ## Tests
 

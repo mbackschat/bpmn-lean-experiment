@@ -2,9 +2,14 @@ import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-p
 import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { InstanceLookRepository, WholeLook } from "./instance-look.js";
+import { actionHeadsSql, isActedOnSinceSql } from "./later-actions.js";
+import type { ActionHeads } from "./later-actions.js";
+import type { RecoveryCause } from "./recovery-contracts.js";
 
 const lookTable = "bpmn_platform.instance_look";
 const readingsTable = "bpmn_platform.instance_readings";
+const silenceTable = "bpmn_platform.engine_silence";
+const openInstances = "bpmn_platform.open_instances";
 
 /** What stands for a mark in `listed_mark` where there is none. Every mark of an instance has a colon in it. */
 const Listed = { WithoutMark: "none", Missing: "missing" } as const;
@@ -13,6 +18,15 @@ const Listed = { WithoutMark: "none", Missing: "missing" } as const;
 const firstPauseMs = 5_000;
 const longestPauseMs = 300_000;
 const pausesUntilLongest = 7;
+
+/** An instance that nothing is told of is read again after this long all the same, one after the other. */
+const uncheckedForAtMostMs = 3_600_000;
+/** Some instance is asked at least this often, or nobody would notice that no Worker of the engine runs while nothing happens. */
+const engineUnaskedForAtMostMs = 60_000;
+/** A look that began this long ago is late: Temporal refuses its pages, or something else keeps it. */
+const lookLateAfterMs = 30_000;
+/** A silence that was this long was an outage and not one instance that never answers, whose question another one refutes sooner. */
+const outageFromMs = 30_000;
 
 const nowSql = "(SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint)";
 
@@ -39,8 +53,10 @@ export class PostgresqlInstanceLookRepository implements InstanceLookRepository 
 }
 
 /**
- * Stores what a whole look at the engine's list tells of the stored readings, in the caller's transaction: two statements, however
- * many instances there are, and one row for each instance of which the list shows something new.
+ * Stores what a whole look at the engine's list tells of the stored readings, in the caller's transaction: three statements, however
+ * many instances there are, and one row for each instance of which the list shows something new. The last one deletes the readings of the
+ * instances that ended, with all that was stored of them. They stay until then, so that whoever holds a copy of the readings can ask which
+ * of them have ended.
  *
  * What was read shows only what the engine had at the look before, so from then on it is behind. A page that was asked for before
  * the instance was read may show less than the reading, so only the mark that was read is news in it, and the next look tells the rest.
@@ -83,19 +99,36 @@ export async function recordLook(session: Pick<PostgresqlSession, "query">, afte
       look.listed.map(({ listedAtEpochMs }) => listedAtEpochMs), look.beganAtEpochMs, look.endedAtEpochMs, after,
     ],
   });
+  const { rowCount: deleted } = await session.query({
+    text: `DELETE FROM ${readingsTable} AS stored WHERE NOT EXISTS (SELECT 1 FROM ${openInstances} AS open WHERE open.process_instance_id = stored.process_instance_id)`,
+  });
+  if (deleted !== null && deleted > 0) {
+    await session.query({ text: `UPDATE ${lookTable} SET deleted_readings = deleted_readings + CAST($1 AS bigint)`, values: [deleted] });
+  }
   return true;
 }
 
-/** What is known of an instance before the engine is asked: what the list shows of it, and since when the stored reading is behind. */
-export async function foundInstance(session: Pick<PostgresqlSession, "query">, processInstanceId: string,
-): Promise<Readonly<{ listedMark: string | null; behindSinceEpochMs: number | null }>> {
+/** What is known before the engine is asked about an instance, all of it from one statement. */
+export type InstanceBeforeReading = Readonly<{
+  /** When the reading begins, by the clock of the database. */
+  nowEpochMs: number;
+  /** What the engine's list showed of the instance last. */
+  listedMark: string | null;
+  actionHeads: ActionHeads;
+}>;
+
+export async function foundInstance(
+  session: Pick<PostgresqlSession, "query">, processInstanceId: string, now: string = nowSql,
+): Promise<InstanceBeforeReading> {
   const { rows: [row] } = await session.query({
-    text: `SELECT listed_mark, behind_since_epoch_ms FROM ${readingsTable} WHERE process_instance_id = $1`,
+    text: `
+      SELECT ${now} AS now_epoch_ms, (SELECT listed_mark FROM ${readingsTable} WHERE process_instance_id = $1) AS listed_mark, ${actionHeadsSql}
+    `,
     values: [Buffer.from(processInstanceId, "utf8")],
   });
   const listed = row?.listed_mark ?? null;
   if (listed !== null && typeof listed !== "string") throw new TypeError("the listed mark of an instance is damaged");
-  return { listedMark: listed, behindSinceEpochMs: timeOrNull(row?.behind_since_epoch_ms) };
+  return { nowEpochMs: time(row?.now_epoch_ms), listedMark: listed, actionHeads: { work: time(row?.work_action_head), operate: time(row?.operate_action_head) } };
 }
 
 export type InstanceReadingRecord = Readonly<{
@@ -107,7 +140,9 @@ export type InstanceReadingRecord = Readonly<{
   listedMark: string | null;
   /** When the instance has to be read again without a step of it. */
   lookAgainAtEpochMs: number | null;
-  actionHeads: Readonly<{ work: number; operate: number }>;
+  /** Whether a part of the answer could not be used. The instance then stays due, and the pauses of its lease grow. */
+  incomplete: boolean;
+  actionHeads: ActionHeads;
 }>;
 
 /** How many readings in a row the list did not catch up with, this one included. */
@@ -115,25 +150,25 @@ const readingsInVain = `CASE WHEN stored.listed_mark = excluded.read_mark THEN 0
   WHEN stored.answered_mark IS NOT DISTINCT FROM excluded.answered_mark THEN stored.readings_in_vain + 1 ELSE 1 END`;
 
 /**
- * Stores that an instance was read, in the transaction that stores what was read of it. One read later stays.
+ * Stores that an instance was read, in the transaction that stores what was read of it, and says whether it did: one read later stays.
  *
  * The engine's list is written behind the engine, mostly within milliseconds, but after 4,500 starts in 68 seconds it was complete only
  * 91 seconds later (measured on SQLite visibility, 2026-12-31). Until then it shows a mark that is not the one that was read. So an
  * instance that was read for what the list shows is not read for it a second time at once, but after pauses that grow; anything else in
  * the list has it read at the next poll.
  */
-export async function recordReading(session: Pick<PostgresqlSession, "query">, reading: InstanceReadingRecord): Promise<void> {
-  await session.query({
+export async function recordReading(session: Pick<PostgresqlSession, "query">, reading: InstanceReadingRecord): Promise<boolean> {
+  const { rowCount } = await session.query({
     text: `
       INSERT INTO ${readingsTable} AS stored (
         process_instance_id, read_at_epoch_ms, read_mark, answered_mark, behind_since_epoch_ms, readings_in_vain, read_again_at_epoch_ms,
-        look_again_at_epoch_ms, work_action_head, operate_action_head, schema_epoch
+        look_again_at_epoch_ms, work_action_head, operate_action_head, incomplete, schema_epoch
       ) VALUES (
         $1, CAST($2 AS bigint), $3, $4, CAST($2 AS bigint), 1, CAST($2 AS bigint) + ${String(firstPauseMs)},
-        $5, $6, $7, ${String(platformSchemaEpoch)}
+        $5, $6, $7, $8, ${String(platformSchemaEpoch)}
       )
       ON CONFLICT (process_instance_id) DO UPDATE
-      SET read_at_epoch_ms = excluded.read_at_epoch_ms, read_mark = excluded.read_mark, answered_mark = excluded.answered_mark,
+      SET read_at_epoch_ms = excluded.read_at_epoch_ms, unanswered_since_epoch_ms = NULL, incomplete = excluded.incomplete, read_mark = excluded.read_mark, answered_mark = excluded.answered_mark,
           behind_since_epoch_ms = CASE WHEN stored.listed_mark = excluded.read_mark THEN NULL ELSE excluded.read_at_epoch_ms END,
           readings_in_vain = ${readingsInVain},
           read_again_at_epoch_ms = CASE
@@ -143,26 +178,68 @@ export async function recordReading(session: Pick<PostgresqlSession, "query">, r
           END,
           look_again_at_epoch_ms = excluded.look_again_at_epoch_ms, work_action_head = excluded.work_action_head,
           operate_action_head = excluded.operate_action_head, schema_epoch = excluded.schema_epoch
-      WHERE stored.read_at_epoch_ms <= excluded.read_at_epoch_ms
+      WHERE stored.read_at_epoch_ms IS NULL OR stored.read_at_epoch_ms <= excluded.read_at_epoch_ms
     `,
     values: [
       Buffer.from(reading.processInstanceId, "utf8"), reading.readAtEpochMs, reading.mark, reading.listedMark, reading.lookAgainAtEpochMs,
-      reading.actionHeads.work, reading.actionHeads.operate,
+      reading.actionHeads.work, reading.actionHeads.operate, reading.incomplete,
     ],
+  });
+  return rowCount === 1;
+}
+
+/**
+ * Stores that a question about an instance got no answer. What was read of it before stays, with its age; one that was never read is
+ * told as one without an answer. `asked` is what `foundInstance` told before the question.
+ *
+ * Where the answer took a Worker of the engine, the engine itself counts as silent since the question, unless another instance was read
+ * meanwhile. The first answer ends the silence (`endSilence`).
+ */
+export async function recordUnanswered(
+  session: Pick<PostgresqlSession, "query">, processInstanceId: string, { nowEpochMs, actionHeads }: InstanceBeforeReading,
+): Promise<void> {
+  await session.query({
+    text: `
+      INSERT INTO ${readingsTable} (process_instance_id, unanswered_since_epoch_ms, work_action_head, operate_action_head, schema_epoch)
+      VALUES ($1, CAST($2 AS bigint), $3, $4, ${String(platformSchemaEpoch)})
+      ON CONFLICT (process_instance_id) DO NOTHING
+    `,
+    values: [Buffer.from(processInstanceId, "utf8"), nowEpochMs, actionHeads.work, actionHeads.operate],
+  });
+  await session.query({
+    text: `
+      INSERT INTO ${silenceTable} (since_epoch_ms)
+      SELECT CAST($1 AS bigint) WHERE NOT EXISTS (SELECT 1 FROM ${readingsTable} WHERE read_at_epoch_ms >= CAST($1 AS bigint))
+      ON CONFLICT (singleton) DO NOTHING
+    `,
+    values: [nowEpochMs],
   });
 }
 
 /**
- * The open instances to be read now, as `candidate_key`: one that was never read, one of which the list shows another mark than was read
- * and answered, or the same for longer than its pause, one whose time to look again has come, one that an action was committed for since,
- * one that was read before Temporal was put back, and one that another release read.
+ * Notes that a Worker of the engine answered. The items of `family` that an outage made wait for longer and longer are due at once then, or
+ * a list with few instances would stay as old as the outage for minutes after it.
+ */
+export async function endSilence(session: Pick<PostgresqlSession, "query">, family: string): Promise<void> {
+  const { rows: [silence] } = await session.query({ text: `DELETE FROM ${silenceTable} RETURNING since_epoch_ms <= ${nowSql} - ${String(outageFromMs)} AS outage` });
+  if (silence?.outage !== true) return;
+  await session.query({
+    text: "UPDATE bpmn_platform.recovery_leases SET next_attempt_at = statement_timestamp() WHERE family = $1 AND state = 'ready' AND next_attempt_at > statement_timestamp()",
+    values: [family],
+  });
+}
+
+/**
+ * The open instances to be read now, as `candidate_key`: one that was never read, or not whole, one of which the list shows another mark
+ * than was read and answered, or the same for longer than its pause, one whose time to look again has come, one that an action was
+ * committed for since, one that was read before Temporal was put back, and one that another release read.
  */
 export function dueReadingsSql(now: string = nowSql): string {
   return `
     SELECT open.process_instance_id AS candidate_key
-    FROM bpmn_platform.open_instances AS open
+    FROM ${openInstances} AS open
     LEFT JOIN ${readingsTable} AS reading ON reading.process_instance_id = open.process_instance_id
-    WHERE reading.process_instance_id IS NULL
+    WHERE reading.read_at_epoch_ms IS NULL OR reading.incomplete
       OR ((reading.listed_mark = reading.read_mark) IS NOT TRUE AND (
         reading.listed_mark IS DISTINCT FROM reading.answered_mark
         OR reading.read_again_at_epoch_ms <= ${now} OR reading.read_again_at_epoch_ms > ${now} + ${String(longestPauseMs)}
@@ -170,18 +247,85 @@ export function dueReadingsSql(now: string = nowSql): string {
       OR reading.look_again_at_epoch_ms <= ${now}
       OR reading.schema_epoch <> ${String(platformSchemaEpoch)}
       OR reading.read_at_epoch_ms < (SELECT older_since_epoch_ms FROM bpmn_platform.operate_engine_population)
-      OR reading.process_instance_id IN (${actedOnSince("work", "work_action_head")} UNION ALL ${actedOnSince("operate", "operate_action_head")})
+      OR ${isActedOnSinceSql("reading")}
   `;
 }
 
-/** The oldest number bounds what is read of the events, as in `laterActionsSql`. */
-function actedOnSince(source: string, head: "work_action_head" | "operate_action_head"): string {
+/**
+ * The safety net, as `candidate_key`: the open instance that was read longest ago, although nothing is told of it, where its turn has come.
+ * That is once an hour for each. It is also at once while nothing else shows how things are: while the engine is silent, while the look at
+ * its list is late, and where nobody was read for a minute. An instance whose question waits for its next attempt is passed over, so that a
+ * silent engine is asked about another one. The limit is `$1`.
+ */
+export function longestUnreadSql(family: string, now: string = nowSql): string {
   return `
-    SELECT acted.process_instance_id
-    FROM bpmn_platform.committed_instance_actions AS later
-    JOIN ${readingsTable} AS acted ON acted.process_instance_id = later.hosting_process_instance_id AND acted.${head} < later.ordinal
-    WHERE later.source = '${source}' AND later.ordinal > (SELECT min(oldest.${head}) FROM ${readingsTable} AS oldest)
+    SELECT reading.process_instance_id AS candidate_key
+    FROM ${readingsTable} AS reading
+    WHERE EXISTS (SELECT 1 FROM ${openInstances} AS open WHERE open.process_instance_id = reading.process_instance_id)
+      AND NOT EXISTS (SELECT 1 FROM bpmn_platform.recovery_leases AS lease WHERE lease.family = '${family}' AND lease.item_key = reading.process_instance_id)
+      AND (
+        reading.read_at_epoch_ms <= ${now} - ${String(uncheckedForAtMostMs)}
+        OR EXISTS (SELECT 1 FROM ${silenceTable})
+        OR NOT EXISTS (SELECT 1 FROM ${lookTable} WHERE began_at_epoch_ms > ${now} - ${String(lookLateAfterMs)})
+        OR NOT EXISTS (SELECT 1 FROM ${readingsTable} AS recent WHERE recent.read_at_epoch_ms > ${now} - ${String(engineUnaskedForAtMostMs)})
+      )
+    ORDER BY reading.read_at_epoch_ms LIMIT $1
   `;
+}
+
+/**
+ * What a list has to know of all readings together, as one row: `has_begun` is whether any Worker ever read anything, and
+ * `last_answer_at_epoch_ms` when the engine is known to have told something last, which is the last look while it answers.
+ */
+export const readingsContextSql = `
+  SELECT
+    clock.now_epoch_ms,
+    look.began_at_epoch_ms IS NOT NULL OR last.read_at_epoch_ms IS NOT NULL AS has_begun,
+    COALESCE(silence.since_epoch_ms, GREATEST(look.began_at_epoch_ms, last.read_at_epoch_ms), clock.now_epoch_ms) AS last_answer_at_epoch_ms,
+    COALESCE(look.deleted_readings, 0) AS deleted_readings,
+    ${actionHeadsSql}
+  FROM (SELECT ${nowSql} AS now_epoch_ms) AS clock
+  CROSS JOIN (SELECT max(read_at_epoch_ms) AS read_at_epoch_ms FROM ${readingsTable}) AS last
+  LEFT JOIN ${lookTable} AS look ON look.singleton
+  LEFT JOIN ${silenceTable} AS silence ON silence.singleton
+`;
+
+/**
+ * A condition that holds where every open instance of `registrations` was read within `maxAgeMs`, with a part in `parts` that could be
+ * used, and nothing was done with it since. Then what no stored part has, no open instance has.
+ */
+export function allReadSinceSql({ registrations, parts, maxAgeMs }: Readonly<{ registrations: string; parts: string; maxAgeMs: string }>): string {
+  return `EXISTS (SELECT 1 FROM ${lookTable}) AND NOT EXISTS (
+    SELECT 1 FROM ${registrations} AS process
+    LEFT JOIN ${readingsTable} AS reading ON reading.process_instance_id = process.process_instance_id
+    LEFT JOIN bpmn_platform.fresh_readings AS fresh ON fresh.process_instance_id = process.process_instance_id
+    LEFT JOIN ${parts} AS part ON part.process_instance_id = process.process_instance_id
+    WHERE process.observation IN ('active', 'indeterminate') AND (
+      fresh.fresh_at_epoch_ms IS NULL OR fresh.fresh_at_epoch_ms < ${nowSql} - ${maxAgeMs}::bigint
+      OR part.process_instance_id IS NULL OR part.unread_cause IS NOT NULL OR ${isActedOnSinceSql("reading")}
+    )
+  )`;
+}
+
+/** What one module makes of the answer about an instance, prepared before the reading's transaction begins. */
+export type InstancePart = Readonly<{
+  /** What there is to report of it. */
+  cause: RecoveryCause;
+  /** Whether the answer could be used. */
+  isWhole: boolean;
+  /** Locks the module's registration and says whether the answer may still be stored; one from before a commit may not. */
+  lock(session: PostgresqlSession, actionHeads: ActionHeads): Promise<boolean>;
+  store(session: PostgresqlSession, readAtEpochMs: number): Promise<void>;
+}>;
+
+/**
+ * Stores a reading with all its parts in the caller's transaction, or nothing of it where one of them is out of date or the instance was
+ * read later: it then stays due. The registrations are locked first and in the order of `parts`, as whoever commits an action locks them.
+ */
+export async function storeReading(session: PostgresqlSession, reading: Omit<InstanceReadingRecord, "incomplete">, parts: readonly InstancePart[], isWhole: boolean): Promise<void> {
+  for (const part of parts) if (!await part.lock(session, reading.actionHeads)) return;
+  if (!await recordReading(session, { ...reading, incomplete: !isWhole })) return;
+  for (const part of parts) await part.store(session, reading.readAtEpochMs);
 }
 
 function timeOrNull(value: unknown): number | null {

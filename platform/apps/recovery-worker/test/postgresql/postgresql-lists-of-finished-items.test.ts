@@ -5,6 +5,7 @@ import { after, before, test } from "node:test";
 import { DefinitionsRecoveryFamily, PostgresqlDefinitionsRecoveryCandidateSource } from "@bpmn-lean/platform-definitions";
 import { OperatePostgresqlRecoveryFamily, PostgresqlOperateRecoveryCandidateSource, PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { dueReadingsSql, longestUnreadSql } from "@bpmn-lean/platform-recovery-runtime";
 import { PostgresqlWorkRecoveryCandidateSource, WorkPostgresqlRecoveryFamily } from "@bpmn-lean/platform-work";
 
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
@@ -79,16 +80,18 @@ if (baseUrl === undefined) {
         command_id, workflow_id, intent_protocol, intent_sha256, state, confirmation_stored)
       SELECT ${id("p-")}, ${bytes("'process'")}, 1, 'bpmnSource', ${bytes("'source'")}, ${digest}, 1, ${bytes("'profile'")}, 'x', ${bytes("'Start'")},
         ${bytes("'Interface'")}, ${bytes("'Operation'")}, ${bytes("'Message'")}, ${id("i-")}, ${id("c-")}, ${id("w-")}, ${bytes("'protocol'")}, ${digest}, 'accepted', true`,
+    work_processes: `(process_instance_id, public_instance_json, work_locator, observation, population_ordinal)
+      SELECT ${id("i-")}, 'x', ${bytes("'l'")}, 'closed', number`,
     work_completions: `(action_id, actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation, claim_generation,
         binding_json, state, result_json, submission_started_at)
       SELECT ${id("a-")}, ${bytes("'actor'")}, ${id("i-")}, ${id("i-")}, ${bytes("'Task'")}, 1, 1, 'x', 'committed', 'x', clock_timestamp()`,
-    work_audit_outbox: `(ordinal, event_id, action_id, action_outcome, event_json, delivered)
-      SELECT number, ${id("e-")}, ${id("a-")}, 'committed', 'x', true`,
+    work_audit_outbox: `(ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
+      SELECT number, ${id("e-")}, ${id("a-")}, 'committed', 'x', true, ${id("i-")}`,
     operate_incident_actions: `(action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
         incident_activation, incident_generation, action_kind, binding_json, state, result_json)
       SELECT ${id("a-")}, ${bytes("'actor'")}, ${id("i-")}, ${id("i-")}, ${bytes("'Task'")}, 1, 1, 'retryIncident', 'x', 'committed', 'x'`,
-    operate_incident_action_audit_outbox: `(ordinal, event_id, action_id, action_outcome, event_json, delivered)
-      SELECT number, ${id("e-")}, ${id("a-")}, 'committed', 'x', true`,
+    operate_incident_action_audit_outbox: `(ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id)
+      SELECT number, ${id("e-")}, ${id("a-")}, 'committed', 'x', true, ${id("i-")}`,
   };
   const finish = async (first: number, last: number) => {
     await copyInstances("ended", first, last);
@@ -125,6 +128,8 @@ if (baseUrl === undefined) {
     steps: [running + 1, operate(FlowNodeOccurrence)],
     "steps never read": [0, neverRead(FlowNodeOccurrence)],
     "step statistics": [0, operate(StepStatistics)],
+    "instances to be read": [running + 1, (over: PostgresqlRuntime) => async () => (await over.query({ text: dueReadingsSql() })).rows],
+    "instances unread for longest": [0, (over: PostgresqlRuntime) => async () => (await over.query({ text: longestUnreadSql("instances.reading"), values: [1] })).rows],
     "incident actions": [0, operate(IncidentAction)],
     "incident audit": [0, operate(IncidentAudit)],
     completions: [0, work(WorkPostgresqlRecoveryFamily.WorkCompletion)],

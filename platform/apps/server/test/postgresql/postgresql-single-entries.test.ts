@@ -12,17 +12,12 @@ import { incidentActionPath, incidentDetailPath, incidentsPath, workTaskClaimPat
 import type { IncidentActionRequest, PublicIncidentSnapshot, PublicWorkTask, WorkClaimResult, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
 import { PostgresqlDefinitionRepository } from "@bpmn-lean/platform-definitions";
 import type { BpmnEngineGatewayRuntime } from "@bpmn-lean/platform-engine-gateway";
-import {
-  decodeOperateRecoveryCandidateKey,
-  OperatePostgresqlRecoveryFamily,
-  PostgresqlIncidentSnapshotRecoveryStep,
-  PostgresqlOperateRecoveryCandidateSource,
-  PostgresqlProcessInstanceRepository,
-} from "@bpmn-lean/platform-operate";
-import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { PostgresqlWorkRecoveryCandidateSource, PostgresqlWorkRepository, PostgresqlWorkSnapshotRecoveryStep, WorkPostgresqlRecoveryFamily } from "@bpmn-lean/platform-work";
+import { PostgresqlOpenIncidents, PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
+import { PostgresqlOpenTasks, PostgresqlWorkRepository } from "@bpmn-lean/platform-work";
 
+import { beginReading, emptyReadings, lookAtList } from "../../../../foundation/recovery-runtime/test/support/stored-reading.ts";
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
+import { noForms } from "../../../../modules/work/test/support/stored-open-tasks.ts";
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { createSharedReplica, engineAnswering, requestJson } from "./shared-server-test-support.ts";
 
@@ -82,10 +77,10 @@ if (baseUrl === undefined) {
         await operate.recordObservation(id, "closed");
         await work.recordObservation(id, "closed");
       }
-      await runtime.query({ text: ["bpmn_platform.work_snapshot_generation", "bpmn_platform.operate_incident_snapshot_generation"].map((name) => `
-        UPDATE ${name}_items SET observed_at = clock_timestamp() - interval '31 seconds' WHERE observed_at IS NOT NULL;
-        UPDATE ${name}s SET observed_after_at = clock_timestamp() - interval '31 seconds' WHERE state = 'completed';
-      `).join("") });
+      await runtime.query({ text: `
+        UPDATE bpmn_platform.instance_look SET began_at_epoch_ms = began_at_epoch_ms - 31000;
+        UPDATE bpmn_platform.instance_readings SET read_at_epoch_ms = read_at_epoch_ms - 31000;
+      ` });
       assert.equal(await openInstances(), withEntries.length);
       // A server shares a reading for two seconds, and the statements above changed the times of what it read.
       await wait(2_100);
@@ -103,7 +98,8 @@ if (baseUrl === undefined) {
   });
 
   test("one damaged instance and more entries than a list shows take neither list from anybody, and are told", async () => {
-    await runtime.query({ text: "TRUNCATE bpmn_platform.operate_process_instances, bpmn_platform.operate_incident_snapshot_generations, bpmn_platform.work_processes, bpmn_platform.work_snapshot_generations CASCADE; INSERT INTO bpmn_platform.operate_incident_snapshot_control (singleton, population_head, next_generation) VALUES (true, 0, 1); INSERT INTO bpmn_platform.work_snapshot_control (singleton, population_head, next_generation) VALUES (true, 0, 1)" });
+    await runtime.query({ text: "TRUNCATE bpmn_platform.operate_process_instances, bpmn_platform.work_processes CASCADE; UPDATE bpmn_platform.operate_incident_snapshot_control SET population_head = 0; UPDATE bpmn_platform.work_snapshot_control SET population_head = 0" });
+    await runtime.query({ text: emptyReadings });
     for (const entries of [tasks, incidents, holds]) entries.clear();
     const ids = Array.from({ length: 502 }, (_, index) => `many-${String(index).padStart(3, "0")}`);
     for (const id of ids) {
@@ -112,10 +108,10 @@ if (baseUrl === undefined) {
       await operate.recordConfirmed({ ...publication(id), ...(id === "many-500" ? { businessKey: "Order 4711" } : {}) });
       await work.recordConfirmedProcessInstance(publication(id));
     }
-    await readBothLists(ids.length);
+    await readBothLists();
     await runtime.query({ text: `
-      UPDATE bpmn_platform.work_snapshot_tasks SET task_json = '{}' WHERE process_instance_id = convert_to('many-007', 'UTF8');
-      UPDATE bpmn_platform.operate_incident_snapshot_incidents SET incident_json = '{}' WHERE process_instance_id = convert_to('many-007', 'UTF8');
+      UPDATE bpmn_platform.work_open_tasks SET task_json = '{}' WHERE process_instance_id = convert_to('many-007', 'UTF8');
+      UPDATE bpmn_platform.operate_open_incidents SET incident_json = '{}' WHERE process_instance_id = convert_to('many-007', 'UTF8');
     ` });
     const told: unknown[] = [];
     const servers = await Promise.all(["ann", "otto"].map(async (actorId) =>
@@ -214,28 +210,23 @@ if (baseUrl === undefined) {
     };
   }
 
-  /** One round of each list, as the recovery Workers read it. */
-  async function readBothLists(instances = 101): Promise<void> {
-    const attempt = { deadlineEpochMs: Date.now() + 30_000 };
-    const incidentStep = new PostgresqlIncidentSnapshotRecoveryStep({ runtime, maxIncidentsPerProcess: 10, gateway: { observeIncidents: observedIncidents } });
-    const workStep = new PostgresqlWorkSnapshotRecoveryStep({
-      runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
-      gateway: {
-        observeOpenWork: async ({ hostingProcessInstanceId: id }) => {
-          const task = tasks.get(id);
-          return { status: "open", unsupportedTasks: [], openUserTasks: task === undefined ? [] : [structuredClone(task)] };
-        },
-      },
-    });
-    const apply = async (prepared: object) => {
-      assert.ok("apply" in prepared);
-      await runtime.transaction(prepared.apply as (session: PostgresqlSession) => Promise<void>);
-    };
-    const incidentKeys = await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 1_000, 30_000);
-    const workKeys = await new PostgresqlWorkRecoveryCandidateSource(runtime).listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 1_000, 30_000);
-    assert.deepEqual([new Set(incidentKeys.map(decodeOperateRecoveryCandidateKey)).size, workKeys.length], [instances, instances]);
-    for (const key of incidentKeys) await apply(await incidentStep.prepare(key, attempt));
-    for (const key of workKeys) await apply(await workStep.prepare(key, attempt));
+  /** Reads every open instance once, as the recovery Workers do. */
+  async function readBothLists(): Promise<void> {
+    const [openIncidents, openTasks] = [new PostgresqlOpenIncidents({ maxIncidentsPerProcess: 10 }), new PostgresqlOpenTasks({ maxTasks: 10, catalogs: noForms })];
+    const { rows } = await runtime.query({ text: "SELECT process_instance_id FROM bpmn_platform.open_instances" });
+    for (const { process_instance_id: key } of rows) {
+      const id = Buffer.from(key as Uint8Array).toString();
+      await (await beginReading(runtime, id, async () => {
+        const [hosting, workRegistration] = [await openIncidents.registered(runtime, id), await openTasks.registered(runtime, id)];
+        if (hosting === null || "damage" in hosting || workRegistration === null || "damage" in workRegistration) return assert.fail(`${id} is not registered`);
+        const task = tasks.get(id);
+        return [
+          openIncidents.prepare(hosting, await observedIncidents({ hostingProcessInstanceId: id })),
+          await openTasks.prepare(workRegistration, { status: "open", unsupportedTasks: [], openUserTasks: task === undefined ? [] : [task] }, false),
+        ];
+      }))();
+    }
+    await lookAtList(runtime);
   }
 
   async function openInstances(): Promise<number> {

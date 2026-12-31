@@ -10,9 +10,12 @@ import { createPostgresqlRuntime, platformSchemaEpoch } from "@bpmn-lean/platfor
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
 import { PostgresqlDefinitionRepository, PostgresqlConfirmedProcessInstanceRepository, ConfirmedProcessInstancePublicationService, DefinitionStartService } from "@bpmn-lean/platform-definitions";
-import { PostgresqlWorkRepository, PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
-import { PostgresqlProcessInstanceRepository, PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
+import { PostgresqlWorkRepository, PostgresqlWorkSnapshotReader, WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
+import { IncidentSnapshotUnavailableError, PostgresqlProcessInstanceRepository, PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
 import type { DefinitionVersionStarter } from "@bpmn-lean/platform-engine-gateway";
+
+import { storeIncidents } from "../../../../modules/operate/test/support/stored-open-incidents.ts";
+import { storeOpenTasks } from "../../../../modules/work/test/support/stored-open-tasks.ts";
 
 const baseConnectionString = process.env.BPMN_TEST_POSTGRES_URL;
 const migrationDirectories = ["foundation/artifact-store", "modules/definitions", "modules/operate", "modules/work", "foundation/audit", "foundation/recovery-runtime"].map((owner) => fileURLToPath(new URL(`../../../../${owner}/migrations`, import.meta.url)));
@@ -44,7 +47,7 @@ if (baseConnectionString === undefined) {
     }
   });
 
-  test("upgrades populated epoch 12 and reads retained definitions, starts and completed Work/Operations generations", async () => {
+  test("upgrades populated epoch 12 and reads retained definitions and starts, and both lists once their instances are read anew", async () => {
     const bytes = new TextEncoder().encode("prior public deployment");
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const source = { kind: "bpmnSource", id: 'source-🚀\u0000\\literal\\u0000"', sha256, byteLength: bytes.length, declaredEncoding: null, decodedAs: "UTF-8" } as const;
@@ -126,9 +129,13 @@ if (baseConnectionString === undefined) {
     }
     assert.equal((await work.getProcessRegistration(instance.processInstanceId))?.instance.definition.sourceOverlay, null);
     assert.equal((await operate.getRegistration(instance.processInstanceId))?.instance.definition.sourceOverlay, null);
-    assert.deepEqual((await workReader.read()).value, { tasks: [], unsupportedTasks: [], unread: [] });
-    // Whether a step waits for its Worker was never asked before the column, so the instance counts as not known.
-    assert.deepEqual((await operateReader.read()).value, { incidents: [], untakenSteps: { handlers: [], moreHandlers: 0, unknownInstances: 1 } });
+    // Nothing of the lists from before is taken over.
+    await assert.rejects(workReader.read(), WorkSnapshotUnavailableError);
+    await assert.rejects(operateReader.read(), IncidentSnapshotUnavailableError);
+    await storeOpenTasks(runtime, instance.processInstanceId, []);
+    await storeIncidents(runtime, instance.processInstanceId, {});
+    assert.deepEqual((await workReader.read()).value.tasks, []);
+    assert.deepEqual((await operateReader.read()).value, { incidents: [] });
     assert.deepEqual((await runtime.query({ text: "SELECT direct_intent_json, direct_start_command FROM bpmn_platform.confirmed_process_instances ORDER BY process_instance_id" })).rows, privateBefore);
     assert.deepEqual((await runtime.query({ text: "SELECT * FROM bpmn_platform.work_actions" })).rows, historyBefore);
     // An open completion from before the column counts as begun during the upgrade, so its own process keeps the minute.
@@ -149,10 +156,5 @@ if (baseConnectionString === undefined) {
     const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: confirmed, operate: { recordConfirmedProcessInstance: async () => {} }, work: { recordConfirmedProcessInstance: async () => {} } });
     await new DefinitionStartService(starter, artifacts, definitions, () => { throw new Error("recovery cannot allocate identity"); }, publication).reconcileAll({ reportFailure: (error) => assert.fail(String(error)) });
     assert.deepEqual(dispatched, ["reserved-🚀\u0000"]); assert.deepEqual(described, ["uncertain-🚀\u0000"]);
-    const retainedExpected = (await runtime.query({ text: "SELECT expected_public_instance_json FROM bpmn_platform.work_snapshot_generation_items" })).rows;
-    await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_generation_items SET expected_public_instance_json = regexp_replace(expected_public_instance_json, ',\"sourceOverlay\":null}}$', '}}')" });
-    assert.deepEqual((await workReader.read()).value.unread.map(({ hostingInstance, cause }) => [hostingInstance.processInstanceId, cause]), [[instance.processInstanceId, "unreadable"]]);
-    await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_generation_items SET expected_public_instance_json = $1", values: [retainedExpected[0]?.expected_public_instance_json] });
-    assert.deepEqual((await workReader.read()).value, { tasks: [], unsupportedTasks: [], unread: [] });
   });
 }

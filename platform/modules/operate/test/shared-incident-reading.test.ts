@@ -24,7 +24,7 @@ const held = [1, 2].map((number) => ({ id: hold(number), heldAt: "2026-12-28T00:
 
 /** Two open instances: one was read and has an incident, two held steps and a step that no Worker took, the other one did not answer. */
 function store() {
-  const state = { generation: "7", readings: 0, isAway: false, ended: new Set<string>(), committed: [] as string[], later: [] as Readonly<{ kind: string; event: string | null }>[] };
+  const state = { /** How many readings of ended instances were deleted so far. */ deleted: 7, readings: 0, isAway: false, ended: new Set<string>(), committed: [] as string[], later: [] as Readonly<{ kind: string; event: string | null }>[] };
   const row = (id: string, ordinal: number, over: object) => {
     const { instance } = processPublication(id);
     const columns = {
@@ -32,20 +32,16 @@ function store() {
       source_sha256: instance.definition.source.sha256, public_identity_json: JSON.stringify(instance), process_locator: Buffer.from("locator"), observation: "active",
     };
     return {
-      ...columns, ...Object.fromEntries(Object.entries(columns).map(([name, value]) => [`expected_${name}`, value])),
-      sound: true, now_epoch_ms: 1_000, population_head: 2, served_generation: state.generation, audit_head: String(state.committed.length), completed_at: new Date(999),
-      target_population_head: 2, registration_count: 2, lost_records: 0, lost_task_records: 0, later_actions: null, not_read_yet_count: 0, not_read_yet: false, observed_after_at: new Date(999), last_reading_at: new Date(999),
-      told_population_ordinal: ordinal, current_population_ordinal: ordinal, item_process_instance_id: columns.process_instance_id,
-      unsupported_incidents_json: "[]", held_steps_json: "[]", incident_json: null, ...over,
+      ...columns, now_epoch_ms: 1_000, has_begun: true, last_answer_at_epoch_ms: 999, deleted_readings: state.deleted, work_action_head: 0, operate_action_head: String(state.committed.length),
+      population_head: 2, registration_count: 2, lost_records: 0, lost_task_records: 0, population_ordinal: ordinal, later_actions: null, unread_cause: null, unread_since_epoch_ms: null, incident_json: null, ...over,
     };
   };
   const untaken = { handler: null, reason: "nextAttemptNotTaken", steps: 1, since: "2026-12-28T00:00:00.000Z", elements: [{ elementId: "Sum", calledProcessId: "Totals" }], among: false };
   const rows = () => {
-    const open = [
-      row("read", 1, { ...storedIncident, item_state: "succeeded", item_observed_at: new Date(999), unread_cause: null, unread_since_at: null, held_steps_json: JSON.stringify(held), later_actions: state.later.length === 0 ? null : state.later, untaken_steps_json: JSON.stringify({ known: true, untaken: [untaken] }) }),
-      row("silent", 2, { item_state: "unread", item_observed_at: null, unread_cause: "unanswered", unread_since_at: new Date(500), untaken_steps_json: null }),
+    return [
+      row("read", 1, { ...storedIncident, read_at_epoch_ms: 999, unanswered_since_epoch_ms: null, fresh_at_epoch_ms: 999, unsupported_incidents_json: "[]", held_steps_json: JSON.stringify(held), later_actions: state.later.length === 0 ? null : state.later, untaken_steps_json: JSON.stringify({ known: true, untaken: [untaken] }) }),
+      row("silent", 2, { read_at_epoch_ms: null, unanswered_since_epoch_ms: 500, fresh_at_epoch_ms: null, unsupported_incidents_json: null, held_steps_json: null, untaken_steps_json: null }),
     ].filter(({ process_instance_id: id }) => !state.ended.has(id.toString()));
-    return open.map((each) => ({ ...each, open_item_count: open.length, incident_count: open.filter(({ incident_json: json }) => json !== null).length }));
   };
   const reader = new PostgresqlIncidentSnapshotReader({
     runtime: { query: async ({ text, values }: { text: string; values?: readonly unknown[] }) => {
@@ -54,9 +50,9 @@ function store() {
         const ended = [null, Buffer.of(0xff), ...[...state.ended].map((id) => Buffer.from(id))];
         const none = { process_instance_id: null, event_json: null, action_kind: null, action_event_json: null };
         return { rows: [
-          ...ended.map((id) => ({ served_generation: state.generation, ...none, process_instance_id: id })),
-          ...state.committed.slice(values![0] as number).map((event) => ({ served_generation: state.generation, ...none, event_json: event })),
-          ...state.later.map(({ kind, event }) => ({ served_generation: state.generation, ...none, process_instance_id: Buffer.from("read"), action_kind: kind, action_event_json: event })),
+          ...ended.map((id) => ({ deleted_readings: state.deleted, ...none, process_instance_id: id })),
+          ...state.committed.slice(values![1] as number).map((event) => ({ deleted_readings: state.deleted, ...none, event_json: event })),
+          ...state.later.map(({ kind, event }) => ({ deleted_readings: state.deleted, ...none, process_instance_id: Buffer.from("read"), action_kind: kind, action_event_json: event })),
         ] };
       }
       state.readings += 1;
@@ -82,7 +78,7 @@ test("all who look at once or soon after share one reading, and none can change 
   assert.equal(state.readings, 1);
 });
 
-test("an instance that ended since is gone from the next look, and another generation is read anew", async () => {
+test("an instance that ended since is gone from the next look, and the list is read anew once readings of ended ones were deleted", async () => {
   const { state, look } = store();
   await look();
   state.ended.add("silent");
@@ -91,8 +87,8 @@ test("an instance that ended since is gone from the next look, and another gener
   state.ended.delete("silent");
   assert.deepEqual(await look(), [[], ["silent"]]);
   assert.equal(state.readings, 1);
-  for (const [generation, readings] of [["8", 2], ["9", 3], ["10", 4]] as const) {
-    state.generation = generation;
+  for (const readings of [2, 3, 4]) {
+    state.deleted += 1;
     assert.deepEqual(await look(), [[], ["silent"]]);
     assert.deepEqual(await look(), [[], ["silent"]]);
     assert.equal(state.readings, readings);
@@ -109,7 +105,7 @@ test("an incident whose Retry was committed is gone from the next look, whatever
   assert.equal(await incidents(), 0);
   assert.deepEqual(await look(), [["read"], ["silent"]]);
   assert.equal(state.readings, 1);
-  state.generation = "8";
+  state.deleted += 1;
   assert.equal(await incidents(), 1, "a restored engine has it open again, and a newer reading says so");
 });
 
@@ -135,7 +131,7 @@ test("a released hold is gone from the next look and an instance after a Cancel 
     state.later.push(...later);
     assert.deepEqual(await told(), [incidents, holds, untaken, causes], `an earlier reading: ${JSON.stringify(later)}`);
     assert.equal(state.readings, 1);
-    state.generation = "8";
+    state.deleted += 1;
     assert.deepEqual(await told(), [incidents, holds, untaken, causes], `a new reading: ${JSON.stringify(later)}`);
     assert.equal(state.readings, 2);
   }
@@ -154,9 +150,10 @@ test("whatever stays of an instance after an action says that it may be over, un
     const marked = [[true], [true, true], [1]];
     assert.deepEqual(await marks(), marked, `${kind}: an earlier reading`);
     assert.equal(state.readings, 1);
-    state.generation = "8";
+    state.deleted += 1;
     assert.deepEqual(await marks(), marked, `${kind}: a new reading`);
     state.later.length = 0;
+    state.deleted += 1;
     assert.deepEqual(await marks(), none);
   }
 });

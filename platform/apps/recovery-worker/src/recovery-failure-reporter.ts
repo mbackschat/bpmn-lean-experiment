@@ -5,7 +5,7 @@ import { createFailureReporter, writeFailureLine, writeToStderr } from "@bpmn-le
 import type { FailureReporter, FailureReporterOptions } from "@bpmn-lean/platform-failure-log";
 import { decodeOperateRecoveryCandidateKey, PostgresqlOperateRecoveryFailureCode } from "@bpmn-lean/platform-operate";
 import { isUnrecoverableKey, RecoveryItemGivenUpError, unrecoverableKeyReason } from "@bpmn-lean/platform-recovery-runtime";
-import { decodeWorkSnapshotCandidateKey, workCompletionIntegrityReason } from "@bpmn-lean/platform-work";
+import { workCompletionIntegrityReason } from "@bpmn-lean/platform-work";
 
 import { RecoveryWorkerFamily } from "./family-loops.js";
 
@@ -58,23 +58,19 @@ function processInstanceIdOf(family: RecoveryWorkerFamily, itemKey: Uint8Array):
       return definitionsInstance(DefinitionsRecoveryFamily.DirectStart, itemKey);
     case RecoveryWorkerFamily.OperateCommittedExecution:
     case RecoveryWorkerFamily.OperateFlowNodeOccurrence:
-    case RecoveryWorkerFamily.OperateIncidentSnapshot:
     case RecoveryWorkerFamily.OperateStepStatistics:
+    case RecoveryWorkerFamily.InstancesReading:
       return decodeOperateRecoveryCandidateKey(itemKey);
-    case RecoveryWorkerFamily.WorkSnapshot:
-      return decodeWorkSnapshotCandidateKey(itemKey);
     case RecoveryWorkerFamily.DefinitionsEngineRegistration:
     case RecoveryWorkerFamily.DefinitionsSchedule:
     case RecoveryWorkerFamily.DefinitionsMessageStart:
     case RecoveryWorkerFamily.DefinitionsTimerStart:
     case RecoveryWorkerFamily.OperateIncidentAction:
     case RecoveryWorkerFamily.OperateIncidentAudit:
-    case RecoveryWorkerFamily.OperateReplacedSnapshots:
     case RecoveryWorkerFamily.OperateEnginePopulation:
     case RecoveryWorkerFamily.OperateInstanceSearch:
     case RecoveryWorkerFamily.WorkAudit:
     case RecoveryWorkerFamily.WorkCompletion:
-    case RecoveryWorkerFamily.WorkReplacedSnapshots:
     case RecoveryWorkerFamily.InstancesLook:
       return null;
   }

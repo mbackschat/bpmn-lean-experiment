@@ -401,25 +401,20 @@ async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
       TRUNCATE
         bpmn_platform.recovery_leases,
         bpmn_platform.audit_work_events,
-        bpmn_platform.work_snapshot_control,
-        bpmn_platform.work_snapshot_tasks,
-        bpmn_platform.work_snapshot_generation_items,
+        bpmn_platform.work_open_tasks,
+        bpmn_platform.work_instance_readings,
         bpmn_platform.work_audit_outbox,
         bpmn_platform.work_completions,
         bpmn_platform.work_actions,
         bpmn_platform.work_claims,
-        bpmn_platform.work_processes,
-        bpmn_platform.work_snapshot_generations
+        bpmn_platform.work_processes
     `,
   });
   await runtime.query({
     text: `
       UPDATE bpmn_platform.audit_work_sink_head SET head = 0 WHERE singleton = true;
       UPDATE bpmn_platform.work_audit_source_head SET head = 0 WHERE singleton = true;
-      INSERT INTO bpmn_platform.work_snapshot_control (
-        singleton, population_head, next_generation,
-        building_generation, completed_generation
-      ) VALUES (true, 0, 1, NULL, NULL)
+      UPDATE bpmn_platform.work_snapshot_control SET population_head = 0 WHERE singleton = true
     `,
   });
 }

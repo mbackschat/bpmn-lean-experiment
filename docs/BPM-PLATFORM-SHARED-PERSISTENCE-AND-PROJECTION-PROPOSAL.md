@@ -115,7 +115,7 @@ This same-database ordering is the cross-store publication decision: Horizon 1 d
 
 ### Transactions and concurrency
 
-PostgreSQL `READ COMMITTED` is the default. Each business invariant is enforced through unique or foreign-key constraints, compare-and-set updates, and the narrowest row lock needed by its repository. Definition version allocation locks only the row owning one Process ID; it does not serialize unrelated Processes. Serialization and deadlock failures are retried only by the owning bounded transaction wrapper and never across a Temporal call. A projection-backed response that depends on multiple tables must obtain its population head, generation coverage, freshness inputs, and selected result rows from one SQL statement and therefore one `READ COMMITTED` statement snapshot. Merely issuing several `SELECT` statements inside one default-isolation transaction is not a coherent read.
+PostgreSQL `READ COMMITTED` is the default. Each business invariant is enforced through unique or foreign-key constraints, compare-and-set updates, and the narrowest row lock needed by its repository. Definition version allocation locks only the row owning one Process ID; it does not serialize unrelated Processes. Serialization and deadlock failures are retried only by the owning bounded transaction wrapper and never across a Temporal call. A projection-backed response that depends on multiple tables must obtain its population head, coverage, freshness inputs, and selected result rows from one SQL statement and therefore one `READ COMMITTED` statement snapshot. Merely issuing several `SELECT` statements inside one default-isolation transaction is not a coherent read.
 
 One transaction may atomically update domain state and its domain-owned outbox in the same database. Audit delivery remains at-least-once with sink-side unique identities and byte-equality checks, so a lost acknowledgement is harmless. The Work and incident audit streams keep independent source-local order and never acquire a fabricated merged chronology.
 
@@ -167,10 +167,9 @@ The recovery-worker composition must own all current autonomous repair rather th
 | Incident audit | deliver pending incident-action audit events to the incident audit store |
 | Committed execution | pull and apply strict contiguous revision suffixes from each confirmed Process |
 | Flow-node occurrence | pull and apply strict contiguous occurrence suffixes after the corresponding execution head exists |
-| Work snapshot | replace one Process's current open-task snapshot from one exact Product 1 observation |
-| Incident snapshot | replace one Process's current incident snapshot from one exact Product 1 observation |
+| Look at the engine's list | read Temporal's list of running instances whole and note which of them changed ([contract](#readings-of-the-open-instances)) |
+| Reading of an instance | replace what is stored of one Process's open tasks and incidents by one Product 1 observation ([contract](#readings-of-the-open-instances)) |
 | Step metrics | count the instances that were stored before the sums were ([contract](#stored-sums-of-the-step-metrics)) |
-| Replaced snapshots of Work, and of incidents | delete the generations nobody needs any more ([contract](#generations-that-are-kept)) |
 
 API readiness checks only configuration, database connectivity, exact schema epoch, and required dependency health. It never scans the Process population. Recovery-worker readiness likewise proves it can claim work and reach required gateways, not that the backlog is empty.
 
@@ -199,11 +198,11 @@ Bpmn-Projection-Observed-After-Epoch-Ms: <non-negative safe integer>
 Bpmn-Projection-Max-Age-Ms: <positive safe integer>
 ```
 
-`observed-after` is the minimum database-clock completion time among all Product 1 observations needed for that result. An instance that the step metrics count as [not read yet](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#platform-consumption) has no such observation and enters with the time of its registration, so the answer is never called newer than what is known of any instance. When no Product 1 observation contributes to a result, including a nonempty all-terminal population, it is the database time captured by the same result statement, and from the first registration that such a list [lacks](#instances-registered-after-a-list-was-read) on it is the time of that registration. For a population result, that one SQL statement also verifies that the completed projection generation covers every registration up to its target, that every included nonclosed registration is settled, that is read or [told as unread](#instances-a-snapshot-could-not-read), that each open registration without an item is told as not read yet, that the instances whose registrations are gone are told by their number, and that the other returned rows belong to that generation. The private population head is not returned. Except for the two lists below, a success is legal only when the statement's database time minus `observed-after` is no greater than the configured maximum age.
+`observed-after` is the minimum database-clock completion time among all Product 1 observations needed for that result. An instance that the step metrics count as [not read yet](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#platform-consumption) has no such observation and enters with the time of its registration, so the answer is never called newer than what is known of any instance. When no Product 1 observation contributes to a result, including a nonempty all-terminal population, it is the database time captured by the same result statement, and from the first registration that such a list [lacks](#instances-registered-after-a-list-was-read) on it is the time of that registration. For the two lists below, that one SQL statement starts from the open registrations, so each of them is either read or [told as missing](#instances-that-could-not-be-read), and it counts the registrations that are gone. The private population head is not returned. Except for the two lists below, a success is legal only when the statement's database time minus `observed-after` is no greater than the configured maximum age.
 
-The Work list and the incident list are never all or nothing, as [PD6](REWRITE-2-PROPOSAL.md#operating-product-2-at-scale-t27t33-t36-t38-t40) demands. Above the maximum age they are answered with their age ([rule](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is)), before the first complete generation with what the one being built has read, and with damaged rows without the instances these belong to, which are told as unreadable. The two headers stay as they are, so a caller sees by them alone that the age is above the bound. Only where no generation exists at all, or rows of the generation itself are gone, is such a list unavailable, the latter until the next one is complete.
+The Work list and the incident list are never all or nothing, as [PD6](REWRITE-2-PROPOSAL.md#operating-product-2-at-scale-t27t33-t36-t38-t40) demands. Above the maximum age they are answered with their age ([rule](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is)), after an update with what has been read by then, and with damaged rows without the instances these belong to, which are told as unreadable. The two headers stay as they are, so a caller sees by them alone that the age is above the bound. Only where no recovery Worker has read anything yet, neither an instance nor Temporal's list, is such a list unavailable.
 
-For every other endpoint: if no complete generation exists, one required projection is unavailable or corrupt, or the age bound is exceeded, the endpoint retains its current fail-closed unavailable result. It may enqueue or raise the priority of background work, but the HTTP request never waits for or directly performs a population Query sweep.
+For every other endpoint: if one required projection is missing, unavailable or corrupt, or the age bound is exceeded, the endpoint retains its current fail-closed unavailable result. It may enqueue or raise the priority of background work, but the HTTP request never waits for or directly performs a population Query sweep.
 
 ### Instances somebody looks at
 
@@ -220,64 +219,48 @@ A round over all open instances can take longer than the maximum age, and the ex
 
 Local mode needs none of this: there the request itself reads the opened instance from the engine.
 
-### Instances a snapshot could not read
+### Readings of the open instances
 
-One instance that cannot be read fails neither the Work nor the incident list. Its item of the generation settles as unread, with a cause (`unanswered`, `unknown` or `unreadable`) and the time of the first failed reading, and the list delivers it as missing, never as an instance without tasks or incidents.
+The recovery Workers read an open instance again when something new is told of it, and not in turn with all others. One question to the engine brings its tasks, incidents, held and untaken steps at once, and one transaction stores them. Each instance therefore has an age of its own, and none waits for another.
 
-| What the engine does | Item of this generation | Asked again |
+| The instance is read | Because |
+|---|---|
+| as soon as it is registered | nothing is stored of it |
+| when Temporal's list shows another [mark](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#the-mark-of-each-step) than the last reading had | it made a step |
+| when a whole look at the list does not find it | it may have ended; only the engine's own answer says so, and until then the instance stays |
+| after an action that the engine committed for it | [the reading is out of date](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers) |
+| a minute after a reading that found an Activity under way or waiting for its Worker | such a change makes no step |
+| when a part of its last answer could not be used | the part may be readable by now |
+| once an hour, and one instance a minute where nothing else is read | nothing is told of it, and nobody would notice an engine without a Worker |
+| after another release read it, or Temporal was restored from a backup | what is stored may be in another form, or newer than the engine |
+
+**The look** at Temporal's list asks no Worker of the engine: 500 instances a page, all pages, then a pause of four times as long and of `PLATFORM_PROJECTION_REFRESH_AFTER_MS` at least. An instance whose mark did not change is as fresh as the last look, without a question to the engine. The list is written after the instance, mostly within milliseconds and after many starts at once much later. So an instance whose reading the list has not caught up with is not read again at once but after 5 seconds, then after twice as long each time, up to 5 minutes; every other mark has it read at the next poll. Proven is this on Temporal's SQLite visibility store only.
+
+**The age of a reading** is the time of the last look that found it unchanged, or of the reading itself where that is later. From a changed mark on it stands still until the instance is read. While the engine answers nobody, no reading is younger than the first question that stayed without an answer, however many looks Temporal's list allows. The row `engine_silence` keeps that time, and one instance after the other is asked until one answers. The Work list and the incident list are as old as their oldest reading.
+
+**A reading is stored whole or not at all.** Its transaction locks the two registrations and stores nothing where somebody completed a task or repaired an incident that the answer still has, or where a later reading is stored already. The instance then stays due. Two Workers never read one instance at the same time, since it is leased.
+
+**Nothing has to be cleared.** A reading replaces the one before it, and the next look deletes those of the instances that ended.
+
+### Instances that could not be read
+
+One instance that cannot be read fails neither the Work nor the incident list. Each list delivers it as missing, with a cause and the time of the first failed reading, never as an instance without tasks or incidents.
+
+| What the engine does | The lists | Asked again |
 |---|---|---|
-| Its answer cannot be read | settled at once as `unreadable` | with the next generation |
-| It gives no answer, or does not know the instance | pending with the cause; settled once it has stayed so for more than 10 seconds, every other item is settled or has waited as long too, and the engine has answered for some instance of this generation | in every generation, less and less often, up to every 5 minutes; an answer changes the generation being built, or else the complete one |
-| It answers for no instance at all | pending; the generation does not complete | as above; the last complete list is served and says how old it is |
-| It may answer, but what is stored of the instance is damaged, or its result cannot be stored, or one Worker after another ends while it reads the instance | pending as `unreadable` from the first attempt that settled nothing, where a Worker ended from the second one; settled like one without an answer | as above, so that it comes back by itself once the rows are repaired; the recovery log names the cause |
+| It gives no answer | keep what was read before, with its age; an instance that was never read is `unanswered` | after pauses that double up to 5 minutes; at once when the engine answers for another instance after an outage of more than 30 seconds |
+| It does not know the instance | `unknown`, until an operator [releases it](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-temporal-does-not-know) or the engine answers for it | after pauses that double up to 5 minutes |
+| The answer for one list cannot be read or stored under its rules | `unreadable` in that list; the other one has its part | as above |
 
-The next generation takes over cause and time but starts the item as pending, because an earlier mark is no answer: an outage beside one damaged instance would otherwise mark every instance. A cause the engine told replaces silence. Silence does not replace `unknown`, nor an `unreadable` that the engine's answer gave in the last complete generation; it does replace the `unreadable` of an attempt that settled nothing, because the attempt that met the silence came as far as the engine. While the engine has answered nothing, a generation takes in the instances started since; its first answer fixes its population, so starts that come as fast as they are read cannot keep it open.
+What is stored can be damaged as well. Such an instance is `unreadable` too, from the moment the damage is there, and its other list goes on. The next reading heals damage in the entries. Damage in the registration stays until somebody repairs the row, and the recovery log names it. An instance whose result the database refuses each time, or whose reading ends its Worker each time, keeps its last reading with its age, or stays `notReadYet`. The recovery log names the refused write, and nothing names the other case.
 
 ### Instances registered after a list was read
 
-A generation asks for the registrations up to its target, the population head at that time. An instance that is registered later, by a start, an accepted Message or a [taking up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#taking-an-instance-up), is not in it. It does not take the list away; the list says that it lacks the instance.
+An instance that is registered by a start, an accepted Message or a [taking up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#taking-an-instance-up) does not take the lists away. Until its first reading they tell it as missing, with the cause `notReadYet` and the time the list is from. So they do with every open instance after an update that sets the readings aside, and an instance that ended meanwhile is not told.
 
-| Registration above the target | In the list |
-|---|---|
-| open at the read | told as missing, with the cause `notReadYet` and the time the list is from |
-| closed by now | not told, as every ended instance |
+An instance that somebody acted on after its reading is told as `notReadYet` or `taskCompleted` as well, [beside what is left of that reading](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers). Each reading keeps the audit heads of both modules from before the engine was asked. The view `committed_instance_actions` of the recovery runtime has the committed actions of both, and a reader compares the two in its own statement, so an action writes nothing into either list for it. It asks for the later actions of each open instance over an index, so neither the actions of the past nor those of other instances cost anything, also where one reading is very old. The reader also marks [each entry that is left of such an instance](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers).
 
-An open registration below the target that has no item, as one whose row was lost and put back, is told in the same way until the next generation asks for it. The age counts from the oldest observation, however many registrations came since. While a generation does not complete, the list is the last complete one and says from the age bound on how old it is. Before the first complete generation the list has what the one being built has read, and its other items are told as `notReadYet` too.
-
-An instance that somebody acted on after its observation is told as `notReadYet` or `taskCompleted` as well, [beside what is left of that observation](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers). Each item keeps the audit heads of both modules from before the engine was asked. The view `committed_instance_actions` of the recovery runtime has the committed actions of both, and a reader compares the two in its own statement, so an action writes nothing into either list for it. The reader also marks [each entry that is left of such an instance](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers).
-
-A generation for which nobody had to be asked has no observation. It holds ended instances only, which stay ended, so it does not age by itself. The registration that is the first one it lacks notes its own time as the completion of that generation, and the age counts from there.
-
-A task or an incident that is not in a list which lacks somebody may belong to the missing instance, so looking for it is answered with 503 and not with 404. The answer says to try again in a moment. What the list holds can be claimed, released, completed and opened as ever. Local mode has no generations, and nothing here concerns it.
-
-### Generations that are kept
-
-A Worker builds a generation of the Work list and one of the incident list whenever the last complete one is older than `PLATFORM_PROJECTION_REFRESH_AFTER_MS` or an instance was started. Only two generations of a list are of use, and every older one is deleted.
-
-| Who | Uses |
-|---|---|
-| A reader of a list | the complete generation, in one statement; if a deletion commits meanwhile, the statement still sees all it began with |
-| A Worker that writes an answer down | the generation being built, or else the complete one; it compares the number under the control lock and writes nothing when its own was replaced |
-| A Worker that notes that no answer came | the same one; its statement compares the number without a lock |
-| The [mark](#instances-a-snapshot-could-not-read) of an instance that could not be read | the complete generation, from which the next one takes cause and time |
-| The control row's foreign keys | the same two |
-| Leases, actions and audit | none; they name instances and never a generation |
-
-So a generation goes once its number is below that of the complete one. That number only grows, so a stale reading of it deletes too little and never too much. The families `operate.replaced-snapshots` and `work.replaced-snapshots` delete at most 5,000 rows of one table in one transaction and go on at the next poll: entries first, then items, then the generation's own row, as the foreign keys demand. They do not lock the control row, so neither a list nor a start waits for them. One Worker of several cleans a list; if it dies, its portion was not deleted, and another goes on after the lease. A failed deletion is reported and tried again, and one that takes longer than its attempt is only taken up again after its lease; neither ends the Worker or stops a list. A generation can still be replaced while a silence is being noted in it. The deletion then waits for that short statement and leaves the item to a later portion.
-
-An installation from before migration 0031 may hold millions of replaced rows. The migration deletes none of them. The Workers clear them afterwards while the lists are served. PostgreSQL reuses the freed space, but its files do not shrink by themselves.
-
-### Instances without an item
-
-A generation has an item for each instance that was not known as closed when the generation came to it, so its rows follow the open instances and not all that ever ran. An instance passed over as closed is only counted, in `closed_count`, and so is a population ordinal whose registration is gone. That none is left out without a word is proved at three places:
-
-| Where | Condition |
-|---|---|
-| Each step that builds a generation | every open registration among the step's population ordinals gets an item, and the other ordinals are counted as passed over; a registration that is lost stops no generation |
-| Completion | the steps reached the target, and every item is settled |
-| Each read | items and `closed_count` together make the target, each registration that is open now has an item or is [told](#instances-registered-after-a-list-was-read), and the registrations that the population head counts and that are gone are [told by their number](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) |
-
-A generation from before migration 0031 has an item for each closed instance too and a `closed_count` of 0, which meets the same conditions. Counting still reads an index entry for every registration in a read, but writes nothing for the closed ones.
+A task or an incident that is not in a list which lacks somebody may belong to the missing instance, so looking for it is answered with 503 and not with 404. The answer says to try again in a moment. What the list holds can be claimed, released, completed and opened as ever. Local mode asks the engine itself, and nothing here concerns it.
 
 The age budget is a correctness configuration, not a measured service level. Shared mode refuses to start without an explicit value. An implementation may not silently omit the headers, return an older generation, or convert unavailability into stale success: the two lists return an older one and say so, every other endpoint returns none.
 
@@ -318,7 +301,7 @@ Workers before epoch 22 failed the snapshot item of an instance for good over on
 
 The earlier diagnoses stay in `bpmn_platform.recovery_leases` under the two family names with the suffix `.before-epoch-22` or `.before-epoch-26`, as failure code and evidence for each instance. No page shows them and no worker reads or deletes them.
 
-Migration 0026 fails, and the epoch stays 25, while a worker still holds an item of the two families. The command prints only that the migration failed; the reason is in the PostgreSQL server log. Stop the worker, wait until its leases have expired, by default 30 seconds, and run the command again. An earlier worker that holds no item at that moment is not noticed. If it goes on running, it can fail an item by its earlier rules after the migration, and that item stays failed. The operator sees this by a list that stays unavailable, by `permanentlyFailed` in the run reports of the earlier worker, and by a row in state `failed` under `work.snapshot` or `operate.incident-snapshot` itself. Such a row does not tell which worker wrote it, and there is no supported way yet to have it read again.
+Migration 0052 removes the two families with all their rows but those of the earlier diagnoses. Migration 0026 fails, and the epoch stays 25, while a worker still holds an item of the two families. The command prints only that the migration failed; the reason is in the PostgreSQL server log. Stop the worker, wait until its leases have expired, by default 30 seconds, and run the command again. An earlier worker that holds no item at that moment is not noticed. If it goes on running, it can fail an item by its earlier rules after the migration, and that item stays failed. The operator sees this by a list that stays unavailable, by `permanentlyFailed` in the run reports of the earlier worker, and by a row in state `failed` under `work.snapshot` or `operate.incident-snapshot` itself. Such a row does not tell which worker wrote it, and there is no supported way yet to have it read again.
 
 The implementation may select a maintained MIT-compatible PostgreSQL driver and migration runner only after the repository's ordinary dependency and licence approval. No ORM or generated domain model is needed for this decision.
 

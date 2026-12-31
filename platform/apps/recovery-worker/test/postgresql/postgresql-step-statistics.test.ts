@@ -51,7 +51,7 @@ if (baseUrl === undefined) {
       text: `
         TRUNCATE bpmn_platform.operate_process_instances, bpmn_platform.operate_incident_snapshot_control,
           bpmn_platform.operate_step_population_totals, bpmn_platform.operate_step_totals, bpmn_platform.recovery_leases CASCADE;
-        INSERT INTO bpmn_platform.operate_incident_snapshot_control (singleton, population_head, next_generation) VALUES (true, 0, 1)
+        INSERT INTO bpmn_platform.operate_incident_snapshot_control (singleton, population_head) VALUES (true, 0)
       `,
     });
   });

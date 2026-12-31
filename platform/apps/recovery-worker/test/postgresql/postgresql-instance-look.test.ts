@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 
 import { PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
-import { dueReadingsSql, instanceLookDueSql, PostgresqlInstanceLookRepository, recordLook, recordReading } from "@bpmn-lean/platform-recovery-runtime";
+import { dueReadingsSql, endSilence, instanceLookDueSql, longestUnreadSql, PostgresqlInstanceLookRepository, recordLook, recordReading } from "@bpmn-lean/platform-recovery-runtime";
 import type { PostgresqlQuery } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
@@ -33,19 +33,31 @@ if (baseUrl === undefined) {
     await runtime.query({
       text: `
         TRUNCATE bpmn_platform.operate_process_instances, bpmn_platform.operate_incident_snapshot_control, bpmn_platform.operate_engine_population,
-          bpmn_platform.instance_look, bpmn_platform.instance_readings, bpmn_platform.given_actions CASCADE;
-        INSERT INTO bpmn_platform.operate_incident_snapshot_control (singleton, population_head, next_generation) VALUES (true, 0, 1)
+          bpmn_platform.instance_look, bpmn_platform.instance_readings, bpmn_platform.engine_silence, bpmn_platform.recovery_leases, bpmn_platform.given_actions CASCADE;
+        INSERT INTO bpmn_platform.operate_incident_snapshot_control (singleton, population_head) VALUES (true, 0)
       `,
     });
   });
 
   const due = async (now?: number) => (await runtime.query({ text: `${dueReadingsSql(now === undefined ? undefined : `${String(now)}::bigint`)} ORDER BY candidate_key` })).rows
     .map(({ candidate_key: key }) => Buffer.from(key as Uint8Array).toString());
-  const register = async (id: string) => { await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed(processPublication(id)); };
+  const instances = new PostgresqlProcessInstanceRepository(runtime);
+  const register = async (id: string) => { await instances.recordConfirmed(processPublication(id)); };
   const store: InstanceReadingsStore = {
     session: runtime,
     register,
     due,
+    close: async (id) => { await instances.recordObservation(id, "closed"); },
+    unread: async (now) => {
+      const { rows: [row] } = await runtime.query({ text: longestUnreadSql("net", `${String(now)}::bigint`), values: [1] });
+      return row === undefined ? null : Buffer.from(row.candidate_key as Uint8Array).toString();
+    },
+    putOff: async (id) => {
+      await runtime.query({
+        text: "INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, attempt_count, next_attempt_at) VALUES ('net', $1, 'ready', 1, clock_timestamp() + interval '1 hour')",
+        values: [Buffer.from(id)],
+      });
+    },
     act: async (source, id, ordinal) => {
       await runtime.query({ text: "INSERT INTO bpmn_platform.given_actions VALUES ($1, $2, $3, 'completeTask', '{}')", values: [source, ordinal, Buffer.from(id)] });
     },
@@ -78,8 +90,18 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("a look at five thousand instances takes two statements and writes the rows of those alone that moved", async () => {
+  test("a look at five thousand instances takes three statements and writes the rows of those alone that moved", async () => {
     const ids = Array.from({ length: 5_000 }, (_, index) => `instance-${String(index)}`);
+    await register(ids[0]!);
+    await runtime.query({
+      text: `
+        INSERT INTO bpmn_platform.operate_process_instances (
+          process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, population_ordinal
+        ) SELECT given.id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, population_ordinal + given.number
+        FROM bpmn_platform.operate_process_instances CROSS JOIN unnest($1::bytea[]) WITH ORDINALITY AS given (id, number)
+      `,
+      values: [ids.slice(1).map((id) => Buffer.from(id))],
+    });
     await runtime.query({
       text: `
         INSERT INTO bpmn_platform.instance_readings (process_instance_id, read_at_epoch_ms, read_mark, listed_mark, readings_in_vain, work_action_head, operate_action_head, schema_epoch)
@@ -95,12 +117,12 @@ if (baseUrl === undefined) {
     } } as typeof runtime;
     const listed = ids.map((processInstanceId, index) => ({ processInstanceId, mark: index % 100 === 0 ? "run:2" : "run:1", listedAtEpochMs: 5_000 }));
     assert.equal(await recordLook(counting, null, { beganAtEpochMs: 5_000, endedAtEpochMs: 6_000, restsUntilEpochMs: 11_000, listed }), true);
-    assert.deepEqual(changed, [1, 50]);
+    assert.deepEqual(changed, [1, 50, 0]);
   });
 
   test("a look that waits for a reading under way judges by what that reading stored", async () => {
     await register("a");
-    const read = { processInstanceId: "a", listedMark: null, lookAgainAtEpochMs: null, actionHeads: { work: 0, operate: 0 } };
+    const read = { processInstanceId: "a", listedMark: null, lookAgainAtEpochMs: null, incomplete: false, actionHeads: { work: 0, operate: 0 } };
     await recordReading(runtime, { ...read, readAtEpochMs: 1_000, mark: "run:1" });
     const stored = Promise.withResolvers<void>();
     const reading = runtime.transaction(async (session) => {
@@ -112,5 +134,19 @@ if (baseUrl === undefined) {
     await recordLook(runtime, null, { beganAtEpochMs: 5_000, endedAtEpochMs: 6_000, restsUntilEpochMs: 11_000, listed: [{ processInstanceId: "a", mark: "run:2", listedAtEpochMs: 5_000 }] });
     await reading;
     assert.deepEqual((await runtime.query({ text: "SELECT listed_mark, behind_since_epoch_ms FROM bpmn_platform.instance_readings" })).rows, [{ listed_mark: "run:2", behind_since_epoch_ms: null }]);
+  });
+
+  test("the first answer after an outage makes the items due that it had put off, and one after a short silence leaves them", async () => {
+    for (const [silentForMs, isDue] of [[60_000, true], [1_000, false]] as const) {
+      await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases" });
+      await store.putOff("a");
+      await runtime.query({ text: "INSERT INTO bpmn_platform.engine_silence (since_epoch_ms) SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1::bigint", values: [silentForMs] });
+      await endSilence(runtime, "other");
+      await runtime.query({ text: "INSERT INTO bpmn_platform.engine_silence (since_epoch_ms) SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1::bigint", values: [silentForMs] });
+      const due = async () => (await runtime.query({ text: "SELECT next_attempt_at <= clock_timestamp() AS due FROM bpmn_platform.recovery_leases" })).rows;
+      assert.deepEqual(await due(), [{ due: false }], "another family's items are its own");
+      await endSilence(runtime, "net");
+      assert.deepEqual([await due(), (await runtime.query({ text: "SELECT 1 FROM bpmn_platform.engine_silence" })).rows], [[{ due: isDue }], []]);
+    }
   });
 }

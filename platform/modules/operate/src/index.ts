@@ -242,24 +242,13 @@ export {
   OperatePostgresqlRecoveryFamily,
   PostgresqlOperateRecoveryCandidateSource,
 } from "./postgresql-operate-recovery-candidates.js";
-export {
-  incidentSnapshotTables,
-  PostgresqlIncidentSnapshotGeneration,
-  PostgresqlIncidentSnapshotStoredValueError,
-  unansweredGraceMs,
-} from "./postgresql-incident-snapshot-generation.js";
+export { PostgresqlOpenIncidents } from "./postgresql-open-incidents.js";
 export {
   PostgresqlIncidentSnapshotReader,
 } from "./postgresql-incident-snapshot-reader.js";
 export type {
   PostgresqlIncidentSnapshotReaderOptions,
 } from "./postgresql-incident-snapshot-reader.js";
-export {
-  PostgresqlIncidentSnapshotRecoveryStep,
-} from "./postgresql-incident-snapshot-recovery-step.js";
-export type {
-  PostgresqlIncidentSnapshotRecoveryStepOptions,
-} from "./postgresql-incident-snapshot-recovery-step.js";
 export {
   PostgresqlIncidentSnapshotService,
 } from "./postgresql-incident-snapshot-service.js";

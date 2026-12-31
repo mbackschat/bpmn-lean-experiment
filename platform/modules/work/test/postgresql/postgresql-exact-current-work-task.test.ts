@@ -24,21 +24,14 @@ import type {
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 
 import { ExactCurrentWorkTaskReader } from "@bpmn-lean/platform-work";
-import {
-  PostgresqlWorkRecoveryCandidateSource,
-  WorkPostgresqlRecoveryFamily,
-} from "@bpmn-lean/platform-work";
 import { PostgresqlWorkRepository } from "@bpmn-lean/platform-work";
 import { PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
-import {
-  decodeWorkSnapshotCandidateKey,
-  PostgresqlWorkSnapshotRecoveryStep,
-  PostgresqlWorkSnapshotStepKind,
-} from "@bpmn-lean/platform-work";
 import { PostgresqlWorkSnapshotService } from "@bpmn-lean/platform-work";
 import { WorkAuditOutboxService } from "@bpmn-lean/platform-work";
 import { PostgresqlWorkTaskLookup, WorkMutationService, WorkTaskNotKnownError } from "@bpmn-lean/platform-work";
 import { WorkTaskDetailService } from "@bpmn-lean/platform-work";
+
+import { emptyWork, storeOpenTasks } from "../support/stored-open-tasks.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -61,37 +54,12 @@ if (baseUrl === undefined) {
   });
 
   test("targets one locator, blocks stale unseen mutations, and skips current reads for retained actions", async () => {
-    await resetDatabase(runtime);
+    await runtime.query({ text: emptyWork });
     const repository = new PostgresqlWorkRepository(runtime);
     for (const processInstanceId of ["other-host", "own\u0000host"]) {
       await repository.recordConfirmedProcessInstance(publication(processInstanceId));
     }
-    const source = new PostgresqlWorkRecoveryCandidateSource(runtime);
-    const candidates = await source.listCandidateKeys(
-      WorkPostgresqlRecoveryFamily.WorkSnapshot,
-      10,
-      5_000,
-    );
-    for (const candidateKey of candidates) {
-      const processInstanceId = decodeWorkSnapshotCandidateKey(candidateKey);
-      const task = openTask(processInstanceId);
-      const prepared = await new PostgresqlWorkSnapshotRecoveryStep({
-        ends: { hasKnownEnd: async () => false },
-        runtime,
-        gateway: {
-          observeOpenWork: async () => ({
-            status: "open",
-            openUserTasks: [structuredClone(task)],
-            unsupportedTasks: [],
-          }),
-        },
-        catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
-        maxTasks: 10,
-      }).prepare(candidateKey, { deadlineEpochMs: Date.now() + 10_000 });
-      assert.equal(prepared.kind, PostgresqlWorkSnapshotStepKind.Complete);
-      if (prepared.kind !== PostgresqlWorkSnapshotStepKind.Complete) assert.fail("unreachable");
-      await runtime.transaction(prepared.apply);
-    }
+    for (const id of ["other-host", "own\u0000host"]) await storeOpenTasks(runtime, id, [openTask(id)]);
 
     const counted = countingRuntime(runtime);
     const actors = new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] });
@@ -269,69 +237,17 @@ if (baseUrl === undefined) {
     assert.equal((await mutations.releaseTask(otherTask.id, { actionId: "release-2", generation: 1 })).kind, "released");
   });
 
-  test("a called instance's task that the first round lists is found before that round is complete, and no other is known to be absent", async () => {
-    await resetDatabase(runtime);
+  test("a stored task is found by its own key, whichever instance called the one that has it", async () => {
+    await runtime.query({ text: emptyWork });
     const repository = new PostgresqlWorkRepository(runtime);
-    for (const id of ["caller", "waiting"]) await repository.recordConfirmedProcessInstance(publication(id));
-    const step = new PostgresqlWorkSnapshotRecoveryStep({
-      runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
-      gateway: { observeOpenWork: async () => ({ status: "open", unsupportedTasks: [], openUserTasks: [openTask("called")] }) },
-    });
-    const keys = await new PostgresqlWorkRecoveryCandidateSource(runtime).listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 60_000);
-    const prepared = await step.prepare(keys.find((key) => decodeWorkSnapshotCandidateKey(key) === "caller")!, { deadlineEpochMs: Date.now() + 10_000 });
-    assert.equal(prepared.kind, PostgresqlWorkSnapshotStepKind.Complete);
-    if (prepared.kind === PostgresqlWorkSnapshotStepKind.Complete) await runtime.transaction(prepared.apply);
-
-    const { value } = await new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs: 30_000, reportUnread: () => assert.fail("no stored row is damaged") }).read();
-    assert.deepEqual([value.tasks.map(({ task }) => task.id.processInstanceId), value.unread.map(({ cause }) => cause)], [["called"], ["notReadYet"]]);
-    const lookup = new PostgresqlWorkTaskLookup({ runtime, maxAgeMs: 30_000 });
-    assert.equal((await lookup.find(openTask("called").id))?.registration.instance.processInstanceId, "caller");
-    assert.equal(await lookup.isKnownAbsent(openTask("absent").id), false);
-  });
-
-  test("a stored task is found by its key alone, and an absent one is known to be only from a whole list within the permitted age", async () => {
-    await resetDatabase(runtime);
-    const repository = new PostgresqlWorkRepository(runtime);
-    const silent = new Set<string>();
-    const round = async (...ids: readonly string[]) => {
-      for (const id of ids) await repository.recordConfirmedProcessInstance(publication(id));
-      await runtime.query({ text: "SELECT pg_sleep(0.003)" });
-      const step = new PostgresqlWorkSnapshotRecoveryStep({
-        runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
-        gateway: {
-          observeOpenWork: async ({ hostingProcessInstanceId: id }) => silent.has(id) ? { status: "unavailable" } : {
-            status: "open", unsupportedTasks: [], openUserTasks: [openTask(id === "caller" ? "called" : id)],
-          },
-        },
-      });
-      for (const key of await new PostgresqlWorkRecoveryCandidateSource(runtime).listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 200, 1)) {
-        const prepared = await step.prepare(key, { deadlineEpochMs: Date.now() + 10_000 });
-        if ("apply" in prepared && prepared.apply !== undefined) await runtime.transaction(prepared.apply);
-      }
-    };
+    const ids = ["caller", ...Array.from({ length: 100 }, (_, index) => `host-${String(index)}`)];
     const lookup = new PostgresqlWorkTaskLookup({ runtime, maxAgeMs: 30_000 });
     const hosting = async (id: string) => (await lookup.find(openTask(id).id))?.registration.instance.processInstanceId ?? null;
-    const absent = openTask("absent").id;
-    assert.deepEqual([await hosting("caller"), await lookup.isKnownAbsent(absent)], [null, false], "no list was ever read");
-
-    await round("caller", ...Array.from({ length: 100 }, (_, index) => `host-${index}`));
+    for (const id of ids) {
+      await repository.recordConfirmedProcessInstance(publication(id));
+      await storeOpenTasks(runtime, id, [openTask(id === "caller" ? "called" : id)]);
+    }
     assert.deepEqual([await hosting("host-50"), await hosting("called"), await hosting("caller"), await hosting("absent")], ["host-50", "caller", null, null]);
-    assert.deepEqual([await lookup.isKnownAbsent(absent), await lookup.isKnownAbsent(openTask("called").id)], [true, false]);
-    await repository.recordConfirmedProcessInstance(publication("since"));
-    assert.equal(await lookup.isKnownAbsent(absent), false, "an instance registered since was not read");
-    silent.add("host-7");
-    await round();
-    // The list waits for the silent instance until its grace is over, and only then goes on without it.
-    await runtime.query({ text: "UPDATE bpmn_platform.work_snapshot_generation_items SET unread_since_at = clock_timestamp() - interval '11 seconds' WHERE state = 'pending'" });
-    await round();
-    assert.equal(await lookup.isKnownAbsent(absent), false, "an instance could not be read");
-    await repository.recordObservation("host-7", "closed");
-    assert.equal(await lookup.isKnownAbsent(absent), true);
-    await runtime.query({ text: `
-      UPDATE bpmn_platform.work_snapshot_generation_items SET observed_at = clock_timestamp() - interval '31 seconds' WHERE observed_at IS NOT NULL;
-      UPDATE bpmn_platform.work_snapshot_generations SET observed_after_at = clock_timestamp() - interval '31 seconds' WHERE state = 'completed'
-    ` });
-    assert.deepEqual([await hosting("host-50"), await hosting("called"), await lookup.isKnownAbsent(absent)], ["host-50", "caller", false]);
   });
 }
 
@@ -397,32 +313,6 @@ function countingRuntime(runtime: PostgresqlRuntime) {
 async function scalar(runtime: PostgresqlRuntime, text: string): Promise<string> {
   const result = await runtime.query({ text });
   return String(result.rows[0]?.value);
-}
-
-async function resetDatabase(runtime: PostgresqlRuntime): Promise<void> {
-  await runtime.query({
-    text: `
-      TRUNCATE
-        bpmn_platform.work_snapshot_control,
-        bpmn_platform.work_snapshot_tasks,
-        bpmn_platform.work_snapshot_generation_items,
-        bpmn_platform.work_audit_outbox,
-        bpmn_platform.work_completions,
-        bpmn_platform.work_actions,
-        bpmn_platform.work_claims,
-        bpmn_platform.work_processes,
-        bpmn_platform.work_snapshot_generations
-    `,
-  });
-  await runtime.query({
-    text: `
-      INSERT INTO bpmn_platform.work_snapshot_control (
-        singleton, population_head, next_generation,
-        building_generation, completed_generation
-      ) VALUES (true, 0, 1, NULL, NULL);
-      UPDATE bpmn_platform.work_audit_source_head SET head = 0 WHERE singleton = true
-    `,
-  });
 }
 
 function migrationDirectories(): readonly string[] {

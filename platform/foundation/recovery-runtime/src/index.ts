@@ -12,7 +12,6 @@ export * from "./recovery-contracts.js";
 export * from "./recovery-loop.js";
 export * from "./recovery-queue.js";
 export * from "./removed-item.js";
-export * from "./replaced-snapshots.js";
 export * from "./start-recovery.js";
 export * from "./stored-text.js";
 export { isUnrecoverableKey, unrecoverableKeyReason } from "./unrecoverable-key.js";

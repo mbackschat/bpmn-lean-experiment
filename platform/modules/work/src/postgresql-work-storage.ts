@@ -291,8 +291,8 @@ export async function writeOutbox(
   await session.query({
     text: `
       INSERT INTO bpmn_platform.work_audit_outbox (
-        ordinal, event_id, action_id, action_outcome, event_json, delivered
-      ) VALUES ($1, $2, $3, $4, $5, false)
+        ordinal, event_id, action_id, action_outcome, event_json, delivered, hosting_process_instance_id
+      ) VALUES ($1, $2, $3, $4, $5, false, $6)
     `,
     values: [
       ordinal,
@@ -300,6 +300,7 @@ export async function writeOutbox(
       text(exact.action.actionId, "actionId"),
       exact.action.outcome,
       encoded,
+      text(exact.hostingProcessInstanceId, "hostingProcessInstanceId"),
     ],
   });
 }

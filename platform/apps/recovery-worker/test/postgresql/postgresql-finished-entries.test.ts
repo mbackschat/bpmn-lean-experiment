@@ -5,18 +5,13 @@ import { setTimeout } from "node:timers/promises";
 
 import type { IncidentAuditActionKind } from "@bpmn-lean/platform-contracts";
 import { PostgresqlIncidentActionRepository } from "@bpmn-lean/platform-operate";
-import type { BoundIncidentAction, IncidentActionBinding, IncidentActionResult } from "@bpmn-lean/platform-operate";
+import type { IncidentActionBinding } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { PostgresqlWorkRepository } from "@bpmn-lean/platform-work";
-import type { WorkCompletionBinding, WorkTaskReference } from "@bpmn-lean/platform-work";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { incidentAudit } from "../../../../modules/operate/test/support/incident-action-repository-contract.ts";
-import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
-import { claimInput, completionAudit, completionBinding } from "../../../../modules/work/test/support/work-repository-contract.ts";
-import { failedEffect, heldStep, snapshotLists } from "./support/snapshot-lists.ts";
-
-type Outcome = "committed" | "rejected" | "indeterminate";
+import { completeReview, emptyTables, failedEffect, heldStep, openLists, operateOn, retryOf } from "../support/open-lists.ts";
+import type { OpenList, Outcome } from "../support/open-lists.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -24,7 +19,7 @@ if (baseUrl === undefined) {
   test("finished entries require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
   const { runtime, create, migrate, drop } = migratedDatabase(baseUrl, "finished-entries");
-  const { start, lists, reviewed, turn, round } = snapshotLists(runtime);
+  const { start, lists, engine, due, prepare, store, turn, look, round } = openLists(runtime);
 
   before(async () => {
     await create();
@@ -32,56 +27,22 @@ if (baseUrl === undefined) {
   });
   after(drop);
   beforeEach(async () => {
-    await runtime.query({
-      text: `
-        TRUNCATE bpmn_platform.operate_process_instances, bpmn_platform.operate_incident_snapshot_control,
-          bpmn_platform.operate_incident_snapshot_generations, bpmn_platform.operate_incident_actions,
-          bpmn_platform.work_processes, bpmn_platform.work_snapshot_control, bpmn_platform.work_snapshot_generations,
-          bpmn_platform.work_claims, bpmn_platform.work_actions, bpmn_platform.work_completions, bpmn_platform.work_audit_outbox CASCADE;
-        INSERT INTO bpmn_platform.operate_incident_snapshot_control (singleton, population_head, next_generation) VALUES (true, 0, 1);
-        INSERT INTO bpmn_platform.work_snapshot_control (singleton, population_head, next_generation) VALUES (true, 0, 1)
-      `,
-    });
+    await runtime.query({ text: emptyTables });
+    engine.states.clear();
   });
-
-  function retryOf(id: string): BoundIncidentAction {
-    const { instance: hostingInstance, locator } = processPublication(id);
-    const { incident: { effect: { id: effectId, descriptor }, ...failure } } = failedEffect(id);
-    const incident = { ...failure, effect: { id: effectId, descriptor, arguments: [] } } as const;
-    return { actionId: `retry-${id}`, actorId: "otto", hostingInstance, locator, incident, interaction: { kind: "retryIncident", incidentId: incident.id } };
-  }
 
   /** Sends Retry for the instance's incident and records what the engine answered. */
   async function retry(id: string, outcome: Outcome, over: PostgresqlRuntime = runtime): Promise<void> {
-    await operate(retryOf(id), outcome, over);
+    await operateOn(over, retryOf(id), outcome);
   }
 
-  async function operate(binding: IncidentActionBinding, outcome: Outcome, over: PostgresqlRuntime = runtime): Promise<void> {
-    const repository = new PostgresqlIncidentActionRepository(over);
-    const { actionId, interaction } = binding;
-    await repository.reserve(binding, incidentAudit(binding, "reserved"));
-    await repository.beginSubmission(actionId, binding);
-    const result: IncidentActionResult = outcome === "rejected"
-      ? { state: outcome, actionId, interaction, engineResult: { kind: "semantic", outcome: "rejected" } }
-      : { state: outcome, actionId, interaction };
-    assert.equal((await repository.recordOutcome(binding, result, incidentAudit(binding, outcome))).kind, "recorded");
-  }
-
-  /** Claims the instance's task, completes it and records what the engine answered. */
-  async function complete(id: string, outcome: Outcome, over: PostgresqlRuntime = runtime): Promise<void> {
-    const repository = new PostgresqlWorkRepository(over);
-    const task: WorkTaskReference = { hostingProcessInstanceId: id, taskId: { processInstanceId: id, elementId: "Review", activation: 1 } };
-    const own = <Event extends object>(event: Event) => ({ ...event, ...task });
-    const { audit: { claimed, idempotent, conflict }, ...claim } = claimInput(`claim-${id}`, "ada", 0, `claim-${id}`);
-    await repository.claimTask({ ...claim, task, audit: { claimed: own(claimed), idempotent: own(idempotent), conflict: own(conflict) } });
-    const binding: WorkCompletionBinding = { ...completionBinding(`complete-${id}`), actorId: "ada", task };
-    assert.equal((await repository.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") })).kind, "reserved");
-    await repository.beginCompletionSubmission(binding.actionId, binding);
-    assert.equal((await repository.recordCompletionOutcome({
-      binding, audit: completionAudit(binding, outcome),
-      outcome: outcome === "rejected" ? { kind: "semanticRejected", outcome } : { kind: outcome },
-    })).kind, "recorded");
-  }
+  const complete = async (id: string, outcome: Outcome, over: PostgresqlRuntime = runtime): Promise<void> => { await completeReview(over, id, outcome); };
+  /** Every one of `ids` makes a step that the list shows, so that all of them are due. */
+  const moved = async (...ids: readonly string[]): Promise<readonly Uint8Array[]> => {
+    engine.step(...ids);
+    await look();
+    return await due();
+  };
 
   /** A database whose transaction stops after the first statement that has `text` in it, and `value` among its values if one is named. */
   function pausedAfter(text: string, value?: string): Readonly<{ database: PostgresqlRuntime; reached: Promise<void>; goOn: () => void }> {
@@ -116,12 +77,12 @@ if (baseUrl === undefined) {
 
   for (const [index, finish, outbox] of [[0, retry, "operate_incident_action_audit_outbox"], [1, complete, "work_audit_outbox"]] as const) {
     const list = lists()[index];
-    const told = async (of: Pick<typeof list, "read"> = list) => (await of.read()).told.toSorted();
+    const told = async (of: OpenList = list) => (await of.read()).told.toSorted();
 
     test(`${list.name}: what somebody finished is gone at the next look, at every server and while a reading is shared`, async () => {
       const servers = [list, lists({ sharedForMs: 60_000 })[index], lists({ sharedForMs: 60_000 })[index]];
       await start("done", "open");
-      await turn(list);
+      await turn();
       for (const server of servers) assert.deepEqual(await told(server), ["done", "open"]);
       await finish("done", "committed");
       for (const server of servers) assert.deepEqual(await told(server), ["open"]);
@@ -130,24 +91,23 @@ if (baseUrl === undefined) {
     test(`${list.name}: a reading that was under way does not bring it back, and one that began afterwards shows what the engine then has`, async () => {
       await start("done", "open");
       const answers = [];
-      for (const key of await list.list()) answers.push(await list.prepare(key));
+      for (const key of await due()) answers.push(await prepare(key));
       await finish("done", "committed");
-      for (const answer of answers) if ("apply" in answer && answer.apply !== undefined) await runtime.transaction(answer.apply);
+      for (const answer of answers) await store(answer);
       assert.deepEqual(await told(), ["open"]);
       // The engine here still has it open, as one does that was restored from a backup.
-      await turn(list);
+      await turn();
       assert.deepEqual(await told(), ["done", "open"]);
     });
 
     test(`${list.name}: whichever of the reading and the outcome is stored first, it is gone`, async () => {
       const ids = Array.from({ length: 12 }, (_, number) => `done-${String(number).padStart(2, "0")}`);
       await start(...ids);
-      const keys = await list.list();
+      const keys = await due();
       assert.equal(keys.length, ids.length);
       for (const [number, key] of keys.entries()) {
-        const answer = await list.prepare(key);
-        assert.ok("apply" in answer && answer.apply !== undefined);
-        await Promise.all([runtime.transaction(answer.apply), finish(ids[number]!, "committed")]);
+        const answer = await prepare(key);
+        await Promise.all([store(answer), finish(ids[number]!, "committed")]);
       }
       assert.deepEqual(await told(), []);
     });
@@ -155,9 +115,8 @@ if (baseUrl === undefined) {
     test(`${list.name}: a commit that has its number but is not visible yet is missed by no reading, although another one follows`, { timeout: 20_000 }, async () => {
       const shared = lists({ sharedForMs: 60_000 })[index];
       await start("first", "open", "second");
-      await turn(list);
-      await setTimeout(3);
-      const nextRound = await list.list(1);
+      await turn();
+      const nextRound = await moved("first", "open", "second");
       assert.equal(nextRound.length, 3);
       const { database, reached, goOn } = pausedAfter(`INSERT INTO bpmn_platform.${outbox}`, "committed");
       const first = finish("first", "committed", database);
@@ -167,18 +126,18 @@ if (baseUrl === undefined) {
       await Promise.race([second, somebodyWaitsForALock()]);
       assert.ok((await told(shared)).includes("first"));
       const answers = [];
-      for (const key of nextRound) answers.push(await list.prepare(key));
+      for (const key of nextRound) answers.push(await prepare(key));
       goOn();
       await Promise.all([first, second]);
       assert.deepEqual(await told(shared), ["open"]);
-      for (const answer of answers) if ("apply" in answer && answer.apply !== undefined) await runtime.transaction(answer.apply);
+      for (const answer of answers) await store(answer);
       assert.deepEqual(await told(), ["open"]);
     });
 
     test(`${list.name}: what the engine refused, or gave no answer to, stays`, async () => {
       const shared = lists({ sharedForMs: 60_000 })[index];
       await start("refused", "unknown");
-      await turn(list);
+      await turn();
       assert.deepEqual(await told(shared), ["refused", "unknown"]);
       await finish("refused", "rejected");
       await finish("unknown", "indeterminate");
@@ -188,7 +147,7 @@ if (baseUrl === undefined) {
 
   const act = async (id: string, interaction: Exclude<IncidentActionBinding["interaction"], { kind: "retryIncident" }>) => {
     const { incident, interaction: _retry, ...common } = retryOf(id);
-    await operate((interaction.kind === "cancelIncidentProcess" ? { ...common, incident, interaction } : { ...common, interaction }) as IncidentActionBinding, "committed");
+    await operateOn(runtime, (interaction.kind === "cancelIncidentProcess" ? { ...common, incident, interaction } : { ...common, interaction }) as IncidentActionBinding, "committed");
   };
   const [both, held] = [["held-1", "held-2"], ["held-2"]];
   type Family = readonly [commit: (id: string) => Promise<void>, cause: string, incidents: readonly string[], heldSteps: readonly string[], tasks: readonly string[]];
@@ -204,7 +163,7 @@ if (baseUrl === undefined) {
     test(`${kind}: both lists lack at the next look what it ended, and say of the rest of its instance that it may be over, until a reading that began afterwards`, async () => {
       const [own, shared] = [lists(), lists({ sharedForMs: 60_000 })];
       await start("held-1", "held-2");
-      for (const list of own) await turn(list);
+      await turn();
       const seen = async ([incidentList, workList]: typeof own) => {
         const [first, second] = [await incidentList.read(), await workList.read()];
         const causes = [first, second].map(({ unread }) => unread.map(({ cause, processInstances }) => [cause, processInstances]));
@@ -215,17 +174,15 @@ if (baseUrl === undefined) {
       const outdated = [incidents, steps, tasks, ofIt([...incidents, ...steps]), ofIt(tasks), [[cause, 1]], [[cause, 1]]];
       assert.deepEqual(await seen(shared), whole);
       // Their readings begin before the action and are stored after it.
-      await runtime.query({ text: "SELECT pg_sleep(0.003)" });
       const early = [];
-      for (const list of own) for (const key of await list.list(1)) early.push(await list.prepare(key));
+      for (const key of await moved("held-1", "held-2")) early.push(await prepare(key));
       await commit("held-1");
       for (const each of [own, shared]) assert.deepEqual(await seen(each), outdated);
-      for (const answer of early) if ("apply" in answer && answer.apply !== undefined) await runtime.transaction(answer.apply);
+      for (const answer of early) await store(answer);
       for (const each of [own, shared]) assert.deepEqual(await seen(each), outdated, "a reading from before the action does not end it");
-      await runtime.query({ text: "SELECT pg_sleep(0.003)" });
-      for (const list of own) await turn(list, 1);
-      // The engine of this test still has everything open.
-      for (const each of [own, shared]) assert.deepEqual(await seen(each), whole);
+      assert.deepEqual(await turn(), ["held-1"]);
+      // The engine of this test still has everything open. Whoever shares a reading from before it sees that a little later.
+      for (const each of [own, lists({ sharedForMs: 60_000 })]) assert.deepEqual(await seen(each), whole);
     });
   }
 
@@ -233,10 +190,10 @@ if (baseUrl === undefined) {
     const [, own] = lists();
     const [, shared] = lists({ sharedForMs: 60_000 });
     await start("parallel", "open");
-    await turn(own);
-    const told = async () => {
+    await turn();
+    const told = async (servers: readonly OpenList[] = [own, shared]) => {
       const seen = [];
-      for (const list of [own, shared]) {
+      for (const list of servers) {
         const { told: open, mayBeOver, unread } = await list.read();
         seen.push([open.toSorted(), mayBeOver, unread.map(({ cause }) => cause)]);
       }
@@ -245,11 +202,11 @@ if (baseUrl === undefined) {
     const whole = [["open", "parallel", "parallel", "parallel"], [], []];
     assert.deepEqual(await told(), [whole, whole]);
     await complete("parallel", "committed");
-    reviewed.add("parallel");
+    engine.states.set("parallel", "reviewed");
     const outdated = [["open", "parallel", "parallel"], ["parallel", "parallel"], ["taskCompleted"]];
     assert.deepEqual(await told(), [outdated, outdated], "nothing but the next reading tells whether the review goes on");
-    await round(own);
-    assert.deepEqual(await told(), [[["open"], [], []], [["open"], [], []]]);
+    await round();
+    assert.deepEqual(await told([own]), [[["open"], [], []]]);
   });
 
   test("a late repeat of a Retry and the engine's commit of it never wait for each other", { timeout: 20_000 }, async () => {

@@ -15,27 +15,14 @@ export type {
   PostgresqlWorkAuditRecoverySink,
   PostgresqlWorkAuditRecoverySource,
 } from "./postgresql-work-audit-recovery-step.js";
-export {
-  PostgresqlWorkSnapshotGeneration,
-  PostgresqlWorkSnapshotStoredValueError,
-  unansweredTasksGraceMs,
-  workSnapshotTables,
-} from "./postgresql-work-snapshot-generation.js";
+export { PostgresqlOpenTasks } from "./postgresql-open-tasks.js";
+export type { OpenWorkAnswer, PostgresqlOpenTasksOptions } from "./postgresql-open-tasks.js";
 export {
   PostgresqlWorkSnapshotReader,
 } from "./postgresql-work-snapshot-reader.js";
 export type {
   PostgresqlWorkSnapshotReaderOptions,
 } from "./postgresql-work-snapshot-reader.js";
-export {
-  decodeWorkSnapshotCandidateKey,
-  PostgresqlWorkSnapshotRecoveryStep,
-  PostgresqlWorkSnapshotStepKind,
-} from "./postgresql-work-snapshot-recovery-step.js";
-export type {
-  PostgresqlWorkSnapshotRecoveryStepOptions,
-  PostgresqlWorkSnapshotStepResult,
-} from "./postgresql-work-snapshot-recovery-step.js";
 export {
   PostgresqlWorkSnapshotService,
 } from "./postgresql-work-snapshot-service.js";

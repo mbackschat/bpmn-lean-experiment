@@ -1,12 +1,11 @@
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
-import { columnKey, RecoveryCandidatePager, replacedSnapshotsPending } from "@bpmn-lean/platform-recovery-runtime";
+import { columnKey, RecoveryCandidatePager } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryCandidatePage } from "@bpmn-lean/platform-recovery-runtime";
 
 import { enginePopulationDueSql } from "./postgresql-engine-population-repository.js";
 import { instanceSearchDueSql } from "./postgresql-instance-search-repository.js";
 import { isOpenOccurrenceSql } from "./flow-node-occurrence-storage.js";
-import { incidentSnapshotTables, PostgresqlIncidentSnapshotGeneration } from "./postgresql-incident-snapshot-generation.js";
 import { countingWishSql, readingWishesTable } from "./postgresql-reading-wishes.js";
 import { uncountedInstancesSql } from "./postgresql-step-statistics.js";
 
@@ -18,7 +17,6 @@ const maximumCandidateLimit = 1_000;
  */
 const maximumWishes = 100;
 const auditStreamKey = new TextEncoder().encode("stream");
-const replacedSnapshotsKey = new TextEncoder().encode("replaced");
 const enginePopulationKey = new TextEncoder().encode("population");
 const instanceSearchKey = new TextEncoder().encode("search");
 
@@ -27,8 +25,6 @@ export enum OperatePostgresqlRecoveryFamily {
   IncidentAudit = "operate.incident-audit",
   CommittedExecution = "operate.committed-execution",
   FlowNodeOccurrence = "operate.flow-node-occurrence",
-  IncidentSnapshot = "operate.incident-snapshot",
-  ReplacedSnapshots = "operate.replaced-snapshots",
   StepStatistics = "operate.step-statistics",
   EnginePopulation = "operate.engine-population",
   InstanceSearch = "operate.instance-search",
@@ -39,23 +35,18 @@ export enum OperatePostgresqlRecoveryFamily {
  *
  * Limits are validated before SQL and capped at 1,000. A population family walks its bytea identity
  * keys bytewise with the shared pager, whose place lives with this source. The audit family returns the
- * exact `stream` singleton at cardinality zero or one, the clean-up of replaced snapshots likewise `replaced`, the look at the engine `population` where none was answered for ten minutes, the search for instances without a record `search` where its next step is due, and incident snapshots additionally require an
- * explicit positive freshness threshold. The step statistics list the instances whose steps are not counted up to their head, which are
+ * exact `stream` singleton at cardinality zero or one, the look at the engine `population` where none was answered for ten minutes, and the search for instances without a record `search` where its next step is due. The step statistics list the instances whose steps are not counted up to their head, which are
  * those stored before the statistics were and those of which a migration deleted the count. Every key is returned as a detached byte array. The source does not claim leases, mutate domain state, scan
  * Product 1, or close the supplied runtime; database and retained-value failures propagate.
  */
 export class PostgresqlOperateRecoveryCandidateSource {
   readonly #pager = new RecoveryCandidatePager();
-  readonly #incidentSnapshots: PostgresqlIncidentSnapshotGeneration;
 
-  constructor(private readonly runtime: PostgresqlRuntime) {
-    this.#incidentSnapshots = new PostgresqlIncidentSnapshotGeneration(runtime);
-  }
+  constructor(private readonly runtime: PostgresqlRuntime) {}
 
   async listCandidateKeys(
     family: OperatePostgresqlRecoveryFamily,
     limitValue: number,
-    incidentSnapshotMaxAgeMs?: number,
   ): Promise<RecoveryCandidatePage> {
     const limit = requirePositiveSafeInteger(limitValue);
     switch (family) {
@@ -79,13 +70,6 @@ export class PostgresqlOperateRecoveryCandidateSource {
         return await this.#pager.page(this.runtime, { family, text: executionCandidates(unsettledExecutions), key: columnKey("candidate_key") }, limit);
       case OperatePostgresqlRecoveryFamily.FlowNodeOccurrence:
         return await this.#pager.page(this.runtime, { family, text: occurrenceCandidates(unsettledOccurrences), key: columnKey("candidate_key") }, limit);
-      case OperatePostgresqlRecoveryFamily.IncidentSnapshot:
-        if (incidentSnapshotMaxAgeMs === undefined) {
-          throw new TypeError("incident snapshot maximum age is required");
-        }
-        return await this.#incidentSnapshots.listCandidateKeys(limit, incidentSnapshotMaxAgeMs);
-      case OperatePostgresqlRecoveryFamily.ReplacedSnapshots:
-        return await this.#pager.singleton(this.runtime, replacedSnapshotsKey, replacedSnapshotsPending(incidentSnapshotTables));
       case OperatePostgresqlRecoveryFamily.StepStatistics:
         return await this.#pager.page(this.runtime, {
           family,

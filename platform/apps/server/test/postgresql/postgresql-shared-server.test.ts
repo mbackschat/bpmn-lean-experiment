@@ -11,9 +11,6 @@ import {
 import {
   PostgresqlDefinitionRepository,
 } from "@bpmn-lean/platform-definitions";
-import {
-  PostgresqlIncidentSnapshotGeneration,
-} from "@bpmn-lean/platform-operate";
 import type {
   BpmnEngineGatewayRuntime,
 } from "@bpmn-lean/platform-engine-gateway";
@@ -31,13 +28,9 @@ import {
 import {
   checkSharedPlatformServerReadiness,
 } from "@bpmn-lean/platform-server";
-import {
-  decodeWorkSnapshotCandidateKey,
-  PostgresqlWorkSnapshotRecoveryStep,
-  PostgresqlWorkSnapshotStepKind,
-  PostgresqlWorkSnapshotGeneration,
-} from "@bpmn-lean/platform-work";
 
+import { lookAtList } from "../../../../foundation/recovery-runtime/test/support/stored-reading.ts";
+import { storeOpenTasks } from "../../../../modules/work/test/support/stored-open-tasks.ts";
 import {
   createCrossReplicaEngineEvidence,
   createCrossReplicaEngineRuntime,
@@ -75,16 +68,7 @@ if (connectionString === undefined) {
       connectionString,
       migrationDirectories: migrationDirectories(),
     });
-    assert.deepEqual(
-      await new PostgresqlWorkSnapshotGeneration(preparation)
-        .listCandidateKeys(100, 5_000),
-      [],
-    );
-    assert.deepEqual(
-      await new PostgresqlIncidentSnapshotGeneration(preparation)
-        .listCandidateKeys(100, 5_000),
-      [],
-    );
+    await lookAtList(preparation);
   });
 
   after(async () => {
@@ -180,12 +164,11 @@ if (connectionString === undefined) {
       for (const from = performance.now(); (await wished()).length === 0 && performance.now() - from < 5_000;) await wait(20);
       assert.deepEqual(await wished(), [{ id: started.instance.processInstanceId }]);
 
-      await completeStructuredWorkSnapshot(
-        preparation,
-        started.instance.processInstanceId,
-        evidence.taskFor(started.instance.processInstanceId),
-      );
       const task = evidence.taskFor(started.instance.processInstanceId);
+      const definitions = new PostgresqlDefinitionRepository(preparation);
+      await storeOpenTasks(preparation, started.instance.processInstanceId, [task], {
+        catalogs: { readHumanTaskCatalog: async (identity) => await definitions.getHumanTaskCatalog(identity), readCalledDefinition: async () => null },
+      });
       const inbox = await requestJson(secondOrigin, "/api/v1/work-tasks", 200) as {
         tasks: readonly unknown[];
       };
@@ -417,39 +400,6 @@ async function deploySharedDefinition(
   }>;
   assert.equal(response.status, "deployed");
   return response.definition;
-}
-
-async function completeStructuredWorkSnapshot(
-  runtime: PostgresqlRuntime,
-  processInstanceId: string,
-  task: PublicWorkTask["task"],
-): Promise<void> {
-  const generation = new PostgresqlWorkSnapshotGeneration(runtime);
-  const keys = await generation.listCandidateKeys(10, 5_000);
-  assert.deepEqual(keys.map(decodeWorkSnapshotCandidateKey), [processInstanceId]);
-  const definitions = new PostgresqlDefinitionRepository(runtime);
-  const prepared = await new PostgresqlWorkSnapshotRecoveryStep({
-    ends: { hasKnownEnd: async () => false },
-    runtime,
-    gateway: {
-      observeOpenWork: async () => ({
-        status: "open",
-        openUserTasks: [structuredClone(task)],
-        unsupportedTasks: [],
-      }),
-    },
-    catalogs: {
-      readHumanTaskCatalog: async (identity) =>
-        await definitions.getHumanTaskCatalog(identity),
-      readCalledDefinition: async () => null,
-    },
-    maxTasks: 10,
-  }).prepare(keys[0]!, { deadlineEpochMs: Date.now() + 10_000 });
-  assert.equal(prepared.kind, PostgresqlWorkSnapshotStepKind.Complete);
-  if (prepared.kind !== PostgresqlWorkSnapshotStepKind.Complete) {
-    assert.fail("structured Work snapshot was not prepared");
-  }
-  await runtime.transaction(prepared.apply);
 }
 
 async function requestBytes(origin: string, path: string): Promise<Uint8Array> {

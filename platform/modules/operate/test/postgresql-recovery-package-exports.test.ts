@@ -7,10 +7,9 @@ import {
   PostgresqlFlowNodeOccurrenceRecoveryStep,
   PostgresqlIncidentAuditRecoveryStep,
   PostgresqlIncidentMutationAggregation,
-  PostgresqlIncidentSnapshotGeneration,
   PostgresqlIncidentSnapshotReader,
-  PostgresqlIncidentSnapshotRecoveryStep,
   PostgresqlIncidentSnapshotService,
+  PostgresqlOpenIncidents,
   PostgresqlOperateRecoveryStepKind,
 } from "@bpmn-lean/platform-operate";
 
@@ -19,9 +18,8 @@ test("exports every standalone Operate PostgreSQL recovery step from the package
   assert.equal(typeof PostgresqlFlowNodeOccurrenceRecoveryStep, "function");
   assert.equal(typeof PostgresqlIncidentAuditRecoveryStep, "function");
   assert.equal(typeof PostgresqlIncidentMutationAggregation, "function");
-  assert.equal(typeof PostgresqlIncidentSnapshotGeneration, "function");
   assert.equal(typeof PostgresqlIncidentSnapshotReader, "function");
-  assert.equal(typeof PostgresqlIncidentSnapshotRecoveryStep, "function");
+  assert.equal(typeof PostgresqlOpenIncidents, "function");
   assert.equal(typeof PostgresqlIncidentSnapshotService, "function");
   assert.equal(decodeOperateRecoveryCandidateKey(new TextEncoder().encode("id\u0000")), "id\u0000");
   assert.equal(PostgresqlOperateRecoveryStepKind.Complete, "complete");

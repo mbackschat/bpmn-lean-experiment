@@ -10,6 +10,8 @@ import {
   runPostgresqlMigrations,
 } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 
+import { emptyReadings } from "../../../../foundation/recovery-runtime/test/support/stored-reading.ts";
+
 export function createOperateTestRuntime(
   connectionString: string,
   applicationName: string,
@@ -52,13 +54,11 @@ export async function migrateOperateDatabase(connectionString: string): Promise<
 export async function resetOperateDatabase(
   runtime: PostgresqlRuntime,
 ): Promise<void> {
+  await runtime.query({ text: emptyReadings });
   await runtime.query({
     text: `
       TRUNCATE
-        bpmn_platform.operate_incident_snapshot_incidents,
-        bpmn_platform.operate_incident_snapshot_generation_items,
         bpmn_platform.operate_incident_snapshot_control,
-        bpmn_platform.operate_incident_snapshot_generations,
         bpmn_platform.operate_step_contributions,
         bpmn_platform.operate_step_population_totals,
         bpmn_platform.operate_step_totals,
@@ -89,8 +89,8 @@ export async function resetOperateDatabase(
   await runtime.query({
     text: `
       INSERT INTO bpmn_platform.operate_incident_snapshot_control (
-        singleton, population_head, next_generation, building_generation, completed_generation
-      ) VALUES (true, 0, 1, NULL, NULL);
+        singleton, population_head
+      ) VALUES (true, 0);
 
       UPDATE bpmn_platform.operate_incident_action_audit_source_head
       SET head = 0

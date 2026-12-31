@@ -79,14 +79,6 @@ if (baseUrl === undefined) {
       textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 10)),
       ["a\u0000z", "é😀\u0000z"],
     );
-    assert.deepEqual(
-      textKeys(await source.listCandidateKeys(
-        OperatePostgresqlRecoveryFamily.IncidentSnapshot,
-        2,
-        5_000,
-      )),
-      ["a\u0000z", "é😀\u0000z"],
-    );
   });
 
   test("a page smaller than the open instances reaches each of them in turn", async () => {
@@ -104,12 +96,6 @@ if (baseUrl === undefined) {
       for (let round = 0; round < 3; round += 1) pages.push(textKeys(await source.listCandidateKeys(family, 2)));
       assert.deepEqual(pages, [["a", "b"], ["a", "c"], ["b", "c"]], family);
     }
-    await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 10, 5_000);
-    const snapshots = [];
-    for (let round = 0; round < 3; round += 1) {
-      snapshots.push(textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 2, 5_000)));
-    }
-    assert.deepEqual(snapshots, [["a", "b"], ["a", "c"], ["b", "c"]]);
   });
 
   test("the instances a family never read are listed apart, the oldest first, and only among the 1,000 newest", async () => {
@@ -251,12 +237,8 @@ if (baseUrl === undefined) {
       close: async () => await runtime.close(),
     });
     await assert.rejects(
-      source.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 0),
+      source.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentAction, 0),
       /positive safe integer/u,
-    );
-    await assert.rejects(
-      source.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentSnapshot, 1),
-      /maximum age is required/u,
     );
     await assert.rejects(
       source.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentAction, 1_001),

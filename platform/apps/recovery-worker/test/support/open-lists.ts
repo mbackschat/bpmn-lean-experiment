@@ -1,0 +1,248 @@
+/** The incident and the Work list over one database, as a recovery Worker fills them and the servers read them, with an engine that the test makes answer. */
+import assert from "node:assert/strict";
+
+import { publicUnreadInstances } from "@bpmn-lean/platform-contracts";
+import type { BpmnProcessReadingGateway } from "@bpmn-lean/platform-engine-gateway";
+import {
+  PostgresqlIncidentActionRepository, PostgresqlIncidentLookup, PostgresqlIncidentSnapshotReader, PostgresqlOpenIncidents, PostgresqlProcessInstanceRepository,
+} from "@bpmn-lean/platform-operate";
+import type { BoundIncidentAction, IncidentActionBinding, IncidentActionResult } from "@bpmn-lean/platform-operate";
+import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { InstanceLookService, PostgresqlInstanceLookRepository } from "@bpmn-lean/platform-recovery-runtime";
+import type { RecoveryHandlerOutcome } from "@bpmn-lean/platform-recovery-runtime";
+import { PostgresqlOpenTasks, PostgresqlWorkRepository, PostgresqlWorkSnapshotReader, PostgresqlWorkTaskLookup } from "@bpmn-lean/platform-work";
+import type { WorkCompletionBinding, WorkTaskReference } from "@bpmn-lean/platform-work";
+
+import { incidentAudit } from "../../../../modules/operate/test/support/incident-action-repository-contract.ts";
+import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
+import { claimInput, completionAudit, completionBinding } from "../../../../modules/work/test/support/work-repository-contract.ts";
+
+const { InstanceReading } = await import(new URL("../../dist/instance-reading.js", import.meta.url).href) as typeof import("../../src/instance-reading.ts");
+
+export const maxAgeMs = 60_000;
+export const readingFamily = "instances.reading";
+const maxEntries = 10;
+
+type Reading = Awaited<ReturnType<BpmnProcessReadingGateway["read"]>>;
+
+/**
+ * What the engine has of an instance. Its list shows a running one, `silent` and `unreadable` ones too, and neither an ended nor an unknown
+ * one. `crowded` is one with more open than a list takes, and in `reviewed` its tasks are done.
+ */
+export type EngineState = "running" | "silent" | "unreadable" | "unreadableTasks" | "crowded" | "reviewed" | "closed" | "unknown";
+export type Outcome = "committed" | "rejected" | "indeterminate";
+
+/** Empties every table that these lists use. */
+export const emptyTables = `
+  TRUNCATE bpmn_platform.operate_process_instances, bpmn_platform.operate_incident_snapshot_control, bpmn_platform.operate_incident_actions,
+    bpmn_platform.operate_incident_action_audit_outbox, bpmn_platform.work_processes, bpmn_platform.work_snapshot_control, bpmn_platform.work_claims, bpmn_platform.work_actions,
+    bpmn_platform.work_completions, bpmn_platform.work_audit_outbox, bpmn_platform.instance_look, bpmn_platform.instance_readings, bpmn_platform.engine_silence,
+    bpmn_platform.recovery_leases CASCADE;
+  INSERT INTO bpmn_platform.operate_incident_snapshot_control (singleton, population_head) VALUES (true, 0);
+  INSERT INTO bpmn_platform.work_snapshot_control (singleton, population_head) VALUES (true, 0)
+`;
+
+/**
+ * Both lists over `runtime`. Every instance has one incident and one task, those named `held…` a held step too, and those named `parallel…`
+ * the three tasks of a review. The state of one named `silent…`, `past…` or `unknown…` is what its name says until the test gives it another.
+ */
+export function openLists(runtime: PostgresqlRuntime) {
+  const operate = new PostgresqlProcessInstanceRepository(runtime);
+  const work = new PostgresqlWorkRepository(runtime);
+  const states = new Map<string, EngineState>();
+  const steps = new Map<string, number>();
+  const asked: string[] = [];
+  /** `isListed` is whether Temporal gives its list, and `answersIn` holds each answer back until it is through. */
+  const engine = {
+    states, asked, isListed: true, isWorking: true, hasForms: true, activities: false, answersIn: async (_id: string): Promise<void> => undefined,
+    state: (id: string): EngineState => states.get(id) ?? (id.startsWith("silent") ? "silent" : id.startsWith("past") ? "closed" : id.startsWith("unknown") ? "unknown" : "running"),
+    /** The instance made a step, so the list shows another mark of it. */
+    step: (...ids: readonly string[]) => { for (const id of ids) steps.set(id, (steps.get(id) ?? 1) + 1); },
+  };
+  const markOf = (id: string) => `run:${String(steps.get(id) ?? 1)}`;
+
+  async function read({ processInstanceId: id }: Readonly<{ processInstanceId: string }>): Promise<Reading> {
+    asked.push(id);
+    const [state, mark] = [engine.state(id), markOf(id)];
+    const isSilent = state === "silent" || !engine.isWorking && state !== "closed" && state !== "unknown";
+    const answer = isSilent ? { work: { status: "unavailable" }, incidents: { status: "unavailable" } }
+      : state === "closed" || state === "unknown" ? { work: { status: state }, incidents: { status: state } }
+      : state === "unreadable" ? { work: { status: "unreadable", cause: new TypeError("secret") }, incidents: { status: "unreadable", cause: new TypeError("secret") } }
+      : {
+          work: state === "unreadableTasks" ? { status: "unreadable", cause: new TypeError("secret") } : {
+            status: "open", unsupportedTasks: [],
+            openUserTasks: (state === "reviewed" ? [] : state === "crowded" ? Array.from({ length: maxEntries + 1 }, (_, index) => index + 1) : id.startsWith("parallel") ? [1, 2, 3] : [1]).map((activation) => ({
+              id: { processInstanceId: id, elementId: "Review", activation }, name: "Review", state: "active", metadata: { assignment: { candidates: [{ kind: "group", id: "reviewers" }] } },
+            })),
+          },
+          incidents: {
+            status: "observed", incidents: [failedEffect(id)], heldSteps: id.startsWith("held") ? [heldStep(id)] : [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [],
+          },
+        };
+    await engine.answersIn(id);
+    return { ...answer, mark: state === "unknown" ? null : mark, revision: 1, activities: engine.activities, execution: { status: "unavailable" }, occurrences: { status: "unavailable" } } as unknown as Reading;
+  }
+
+  const reading = new InstanceReading({
+    database: runtime, family: readingFamily, engine: { read }, candidateLimit: 1_000,
+    incidents: new PostgresqlOpenIncidents({ maxIncidentsPerProcess: maxEntries }),
+    tasks: new PostgresqlOpenTasks({
+      maxTasks: maxEntries,
+      catalogs: {
+        readHumanTaskCatalog: async () => {
+          if (engine.hasForms) return null;
+          throw new Error("the stored file is damaged");
+        },
+        readCalledDefinition: async () => null,
+      },
+    }),
+    // Every test asks the safety net as often as it wants.
+    monotonicMs: (() => { let now = 0; return () => now += 10_000; })(),
+  });
+  const lookService = new InstanceLookService({
+    repository: new PostgresqlInstanceLookRepository(runtime), everyMs: 5_000,
+    listRunning: async () => {
+      if (!engine.isListed) throw new Error("Temporal refuses the list");
+      const { rows } = await runtime.query({ text: "SELECT process_instance_id FROM bpmn_platform.operate_process_instances ORDER BY process_instance_id" });
+      const ids = rows.map(({ process_instance_id: id }) => Buffer.from(id as Uint8Array).toString());
+      return { instances: ids.filter((id) => !["closed", "unknown"].includes(engine.state(id))).map((id) => ({ processInstanceId: id, mark: markOf(id) })), next: null };
+    },
+  });
+
+  const due = async () => await reading.listDue();
+  const prepare = async (key: Uint8Array, withinMs = 10_000): Promise<RecoveryHandlerOutcome> => await reading.handle(key, { deadlineEpochMs: Date.now() + withinMs });
+  const store = async (outcome: RecoveryHandlerOutcome): Promise<void> => {
+    if ("apply" in outcome && outcome.apply !== undefined) await runtime.transaction(async (session) => { await outcome.apply!(session); });
+  };
+  /** Reads every instance that is due once, and says which the engine was asked about. */
+  async function turn(): Promise<readonly string[]> {
+    asked.length = 0;
+    for (const key of await due()) await store(await prepare(key));
+    return asked.toSorted();
+  }
+  /** Looks at the engine's list and returns why it could not. */
+  const look = async (): Promise<unknown> => (await lookService.step(Date.now() + 10_000))?.error ?? null;
+
+  return {
+    operate, work, engine, due, prepare, store, turn, look,
+    start: async (...ids: readonly string[]) => {
+      for (const id of ids) {
+        await operate.recordConfirmed(processPublication(id));
+        await work.recordConfirmedProcessInstance(processPublication(id));
+      }
+    },
+    /** Every instance makes a step, and all of them are read again. */
+    round: async () => {
+      const { rows } = await runtime.query({ text: "SELECT process_instance_id FROM bpmn_platform.instance_readings" });
+      engine.step(...rows.map(({ process_instance_id: id }) => Buffer.from(id as Uint8Array).toString()));
+      assert.equal(await look(), null);
+      return await turn();
+    },
+    /** Whom the safety net would ask. */
+    longestUnread: async (): Promise<string | null> => {
+      const [key] = await reading.listLongestUnread();
+      return key === undefined ? null : Buffer.from(key).toString();
+    },
+    /** Moves every stored time back, which is what the statements see when time passes. */
+    pass: async (milliseconds: number) => {
+      for (const [table, columns] of Object.entries({
+        instance_look: ["began_at_epoch_ms", "rests_until_epoch_ms"], engine_silence: ["since_epoch_ms"],
+        instance_readings: ["read_at_epoch_ms", "unanswered_since_epoch_ms", "behind_since_epoch_ms", "read_again_at_epoch_ms", "look_again_at_epoch_ms"],
+        work_instance_readings: ["unread_since_epoch_ms"], operate_instance_readings: ["unread_since_epoch_ms"],
+      })) {
+        const moved = columns.map((column) => `${column} = ${column} - ${String(milliseconds)}`).toString();
+        await runtime.query({ text: `UPDATE bpmn_platform.${table} SET ${moved}` });
+      }
+    },
+    lists: (sharing: Readonly<{ sharedForMs?: number }> = {}) => listsOver(runtime, operate, work, sharing),
+    taskLookup: new PostgresqlWorkTaskLookup({ runtime, maxAgeMs }),
+    incidentLookup: new PostgresqlIncidentLookup({ runtime, maxAgeMs }),
+  };
+}
+
+function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanceRepository, work: PostgresqlWorkRepository, sharing: Readonly<{ sharedForMs?: number }>) {
+  const reported: unknown[] = [];
+  const reportUnread = (failure: unknown) => { reported.push(failure); };
+  const incidentReader = new PostgresqlIncidentSnapshotReader({ runtime, maxAgeMs, maxIncidentsPerProcess: maxEntries, shownEntries: 1_000, reportUnread, ...sharing });
+  const workReader = new PostgresqlWorkSnapshotReader({ runtime, maxAgeMs, reportUnread, ...sharing });
+  return [{
+    name: "incidents", registrations: "bpmn_platform.operate_process_instances", part: "bpmn_platform.operate_instance_readings", reported,
+    end: async (id: string) => { await operate.recordObservation(id, "closed"); },
+    read: async () => {
+      const { value, freshness } = await incidentReader.read();
+      return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.causes ?? [], lost: value.lostRecords ?? 0, lostTasks: value.lostTaskRecords ?? 0,
+        mayBeOver: [...value.incidents, ...value.heldSteps ?? []].filter(({ mayBeOver }) => mayBeOver).map(({ hostingInstance }) => hostingInstance.processInstanceId),
+        held: (value.heldSteps ?? []).map(({ hostingInstance }) => hostingInstance.processInstanceId), aged: value.aged, from: freshness!.observedAfterEpochMs };
+    },
+  }, {
+    name: "work", registrations: "bpmn_platform.work_processes", part: "bpmn_platform.work_instance_readings", reported,
+    end: async (id: string) => { await work.recordObservation(id, "closed"); },
+    read: async () => {
+      const { value, freshness } = await workReader.read();
+      return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId),
+        mayBeOver: value.tasks.filter(({ mayBeOver }) => mayBeOver).map(({ registration }) => registration.instance.processInstanceId),
+        claims: value.tasks.map(({ claim }) => [claim.claim?.actorId ?? null, claim.claimGeneration]), unread: publicUnreadInstances(value.unread, value.unnamedSinceEpochMs)?.causes ?? [], lost: value.lostRecords ?? 0,
+        aged: value.aged, from: freshness!.observedAfterEpochMs };
+    },
+  }] as const;
+}
+
+export type OpenLists = ReturnType<typeof openLists>;
+export type OpenList = ReturnType<typeof listsOver>[number];
+
+export function retryOf(id: string): BoundIncidentAction {
+  const { instance: hostingInstance, locator } = processPublication(id);
+  const { incident: { effect: { id: effectId, descriptor }, ...failure } } = failedEffect(id);
+  const incident = { ...failure, effect: { id: effectId, descriptor, arguments: [] } } as const;
+  return { actionId: `retry-${id}`, actorId: "otto", hostingInstance, locator, incident, interaction: { kind: "retryIncident", incidentId: incident.id } };
+}
+
+/** Sends an action on an incident, a held step or an instance, and records what the engine answered. */
+export async function operateOn(runtime: PostgresqlRuntime, binding: IncidentActionBinding, outcome: Outcome): Promise<void> {
+  const repository = new PostgresqlIncidentActionRepository(runtime);
+  const { actionId, interaction } = binding;
+  await repository.reserve(binding, incidentAudit(binding, "reserved"));
+  await repository.beginSubmission(actionId, binding);
+  const result: IncidentActionResult = outcome === "rejected"
+    ? { state: outcome, actionId, interaction, engineResult: { kind: "semantic", outcome: "rejected" } }
+    : { state: outcome, actionId, interaction };
+  assert.equal((await repository.recordOutcome(binding, result, incidentAudit(binding, outcome))).kind, "recorded");
+}
+
+export const reviewOf = (id: string): WorkTaskReference => ({ hostingProcessInstanceId: id, taskId: { processInstanceId: id, elementId: "Review", activation: 1 } });
+
+/** Claims the first task of the instance, completes it and records what the engine answered. */
+export async function completeReview(runtime: PostgresqlRuntime, id: string, outcome: Outcome): Promise<void> {
+  const repository = new PostgresqlWorkRepository(runtime);
+  const task = reviewOf(id);
+  const own = <Event extends object>(event: Event) => ({ ...event, ...task });
+  const { audit: { claimed, idempotent, conflict }, ...claim } = claimInput(`claim-${id}`, "ada", 0, `claim-${id}`);
+  await repository.claimTask({ ...claim, task, audit: { claimed: own(claimed), idempotent: own(idempotent), conflict: own(conflict) } });
+  const binding: WorkCompletionBinding = { ...completionBinding(`complete-${id}`), actorId: "ada", task };
+  assert.equal((await repository.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") })).kind, "reserved");
+  await repository.beginCompletionSubmission(binding.actionId, binding);
+  assert.equal((await repository.recordCompletionOutcome({
+    binding, audit: completionAudit(binding, outcome),
+    outcome: outcome === "rejected" ? { kind: "semanticRejected", outcome } : { kind: outcome },
+  })).kind, "recorded");
+}
+
+export function heldStep(processInstanceId: string) {
+  return {
+    id: { life: "life", number: 1, occurrence: { processInstanceId, elementId: "Ship", activation: 1 } },
+    heldAt: "2026-12-28T00:00:00.000Z", reason: "answerRefused", received: "answer",
+  } as const;
+}
+
+/** The incident that the engine tells of every instance. */
+export function failedEffect(processInstanceId: string) {
+  const effectId = { processInstanceId, elementId: "Pay", activation: 1 } as const;
+  const incidentId = { effectId, generation: 1 } as const;
+  return {
+    incident: {
+      kind: "effectExecutionFailed", id: incidentId,
+      effect: { id: effectId, descriptor: { protocol: "demo", operation: "invoke" }, withheldInputs: 0 },
+    },
+    interactions: [{ kind: "retryIncident", incidentId }],
+  } as const;
+}

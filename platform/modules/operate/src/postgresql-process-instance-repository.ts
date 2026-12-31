@@ -159,7 +159,6 @@ export class PostgresqlProcessInstanceRepository
       if (changed.rowCount !== 1) {
         throw new ProcessInstanceIdentityIntegrityError(exact.instance.processInstanceId);
       }
-      await beginAgeWithFirstMissing(session, populationHead);
     }
     const row = inserted.rows[0] ?? (await session.query({
       text: `
@@ -430,20 +429,4 @@ function snapshotRepositoryQuery(
       : { beforeOrdinal: query.beforeOrdinal }),
     limit: query.limit,
   };
-}
-
-/**
- * A complete generation without an observation holds what somebody observed of nobody: ended instances only, which stay right for
- * good, or open ones that all gave no answer, which it says of each. So its age counts from the first registration it lacks. That moment replaces the time of its completion, which such a generation has no other use for.
- */
-async function beginAgeWithFirstMissing(session: PostgresqlSession, populationHead: number): Promise<void> {
-  await session.query({
-    text: `
-      UPDATE bpmn_platform.operate_incident_snapshot_generations
-      SET completed_at = clock_timestamp()
-      WHERE generation = (SELECT completed_generation FROM bpmn_platform.operate_incident_snapshot_control WHERE singleton = true)
-        AND target_population_head = $1 AND observed_after_at IS NULL
-    `,
-    values: [populationHead],
-  });
 }

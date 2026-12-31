@@ -4,14 +4,16 @@ import type { SQLInputValue } from "node:sqlite";
 import { test } from "node:test";
 
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { dueReadingsSql } from "@bpmn-lean/platform-recovery-runtime";
+import { dueReadingsSql, longestUnreadSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import { instanceReadingsContract } from "./support/instance-readings-contract.ts";
 import type { InstanceReadingsStore } from "./support/instance-readings-contract.ts";
 
 const migrations = new URL("../migrations/", import.meta.url);
 const migration = (await readdir(migrations)).find((name) => name.startsWith("0052_"))!;
-const created = (await readFile(new URL(migration, migrations), "utf8")).match(/^CREATE (?:TABLE|VIEW) [\s\S]*?;$/gmu)!;
+const created = (await readFile(new URL(migration, migrations), "utf8")).match(/^CREATE (?:TABLE|VIEW) [\s\S]*?;$/gmu)!
+  // SQLite looks for the table of a foreign key in the database of the one that has it, and allows no other name.
+  .map((statement) => statement.replaceAll("REFERENCES bpmn_platform.", "REFERENCES "));
 
 for (const [name, exercise] of Object.entries(instanceReadingsContract)) {
   test(name, async () => { await exercise(sqliteStore()); });
@@ -25,7 +27,10 @@ function sqliteStore(): InstanceReadingsStore {
     CREATE TABLE bpmn_platform.operate_process_instances (process_instance_id BLOB, observation TEXT);
     CREATE TABLE bpmn_platform.work_processes (process_instance_id BLOB, observation TEXT);
     CREATE TABLE bpmn_platform.operate_engine_population (older_since_epoch_ms INTEGER);
-    CREATE TABLE bpmn_platform.committed_instance_actions (source TEXT, ordinal INTEGER, hosting_process_instance_id BLOB);
+    CREATE TABLE bpmn_platform.committed_instance_actions (source TEXT, ordinal INTEGER, hosting_process_instance_id BLOB, action_kind TEXT, event_json TEXT);
+    CREATE TABLE bpmn_platform.instance_action_heads (work_action_head INTEGER, operate_action_head INTEGER);
+    INSERT INTO bpmn_platform.instance_action_heads VALUES (0, 0);
+    CREATE TABLE bpmn_platform.recovery_leases (family TEXT, item_key BLOB);
     CREATE TEMP TABLE given (process_instance_id BLOB, mark TEXT, listed_at_epoch_ms INTEGER);
     ${created.reduce((all, statement) => all + statement, "")}
   `);
@@ -40,14 +45,23 @@ function sqliteStore(): InstanceReadingsStore {
       database.exec("DELETE FROM temp.given");
       for (const index of (arrays[0] ?? []).keys()) database.prepare("INSERT INTO temp.given VALUES (?, ?, ?)").run(...arrays.map((column) => column[index]!));
       const statement = database.prepare(text.replace(/unnest\([^)]*\)/u, "temp.given"));
+      for (const [name, value] of Object.entries(parameters)) if (typeof value === "boolean") parameters[name] = Number(value);
       if (text.trimStart().startsWith("SELECT")) return { rows: statement.all(parameters), rowCount: null };
       return { rows: [], rowCount: Number(statement.run(parameters).changes) };
     },
   } as unknown as PostgresqlSession;
   const register = database.prepare("INSERT INTO bpmn_platform.operate_process_instances VALUES (?, 'active')");
-  const act = database.prepare("INSERT INTO bpmn_platform.committed_instance_actions VALUES (?, ?, ?)");
+  const act = database.prepare("INSERT INTO bpmn_platform.committed_instance_actions VALUES (?, ?, ?, 'completeTask', '{}')");
+  const close = database.prepare("UPDATE bpmn_platform.operate_process_instances SET observation = 'closed' WHERE process_instance_id = ?");
+  const putOff = database.prepare("INSERT INTO bpmn_platform.recovery_leases VALUES ('net', ?)");
   return {
     session,
+    close: async (id) => { close.run(Buffer.from(id)); },
+    putOff: async (id) => { putOff.run(Buffer.from(id)); },
+    unread: async (nowEpochMs) => {
+      const row = database.prepare(longestUnreadSql("net", String(nowEpochMs))).get({ $1: 1 });
+      return row === undefined ? null : Buffer.from(row.candidate_key as Uint8Array).toString();
+    },
     register: async (id) => { register.run(Buffer.from(id)); },
     due: async (nowEpochMs) => database.prepare(`${dueReadingsSql(String(nowEpochMs))} ORDER BY candidate_key`).all()
       .map(({ candidate_key: key }) => Buffer.from(key as Uint8Array).toString()),

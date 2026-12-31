@@ -52,7 +52,7 @@ export type RecoveryWorkerConfig = Readonly<{
   workerId: string;
   /** Where the worker says which families fail (`FailingFamilies`), `null` for nowhere. */
   healthFile: string | null;
-  /** Age at which the worker proactively replaces a completed projection generation. */
+  /** The shortest pause between two looks at Temporal's list of running instances. */
   projectionRefreshAfterMs: number;
   maxSourceBytes: number;
   parserDeadlineMs: number;

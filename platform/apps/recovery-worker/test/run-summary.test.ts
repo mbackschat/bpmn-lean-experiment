@@ -26,15 +26,15 @@ test("a day of rounds with work writes one line in five minutes, however many ro
 
 test("the line adds up what each family did since the last one, and names no other family and no zero", () => {
   const { lines, clock, report } = summary();
-  void report({ family: RecoveryWorkerFamily.WorkSnapshot, run: { ...nothing, claimed: 3, completed: 2, retried: 1 } });
-  void report({ family: RecoveryWorkerFamily.WorkSnapshot, run: { ...nothing, claimed: 2, permanentlyFailed: 1, leaseLost: 1 } });
+  void report({ family: RecoveryWorkerFamily.InstancesReading, run: { ...nothing, claimed: 3, completed: 2, retried: 1 } });
+  void report({ family: RecoveryWorkerFamily.InstancesReading, run: { ...nothing, claimed: 2, permanentlyFailed: 1, leaseLost: 1 } });
   void report({ family: RecoveryWorkerFamily.DefinitionsSchedule, run: { ...nothing, claimed: 1, errors: 1 } });
   assert.deepEqual(lines, [], "the first line comes after the first five minutes");
   clock.ms += 5 * minute;
   void report({ family: RecoveryWorkerFamily.WorkAudit, run: nothing });
   assert.deepEqual(lines, [`${JSON.stringify({
     event: "recoverySummary", seconds: 300, families: {
-      "work.snapshot": { claimed: 5, completed: 2, retried: 1, permanentlyFailed: 1, leaseLost: 1 },
+      "instances.reading": { claimed: 5, completed: 2, retried: 1, permanentlyFailed: 1, leaseLost: 1 },
       "definitions.schedule": { claimed: 1 },
     },
   })}\n`]);
@@ -59,9 +59,9 @@ test("a time without work has no line, and the next line tells how long it cover
   const { lines, clock, report } = summary();
   for (let round = 0; round < 60; round += 1) {
     clock.ms += minute;
-    void report({ family: RecoveryWorkerFamily.WorkSnapshot, run: nothing });
+    void report({ family: RecoveryWorkerFamily.InstancesReading, run: nothing });
   }
   assert.deepEqual(lines, []);
-  void report({ family: RecoveryWorkerFamily.WorkSnapshot, run: { ...nothing, claimed: 1, completed: 1 } });
+  void report({ family: RecoveryWorkerFamily.InstancesReading, run: { ...nothing, claimed: 1, completed: 1 } });
   assert.deepEqual(lines.map((line) => JSON.parse(line).seconds), [3_600]);
 });

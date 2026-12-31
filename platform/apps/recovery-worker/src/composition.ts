@@ -43,7 +43,6 @@ import {
   IncidentActionAuditOutboxService,
   IncidentActionReconciliationService,
   IncidentMutationService,
-  incidentSnapshotTables,
   OperatePostgresqlRecoveryFamily,
   EnginePopulationService,
   InstanceReleaseService,
@@ -57,7 +56,7 @@ import {
   PostgresqlFlowNodeOccurrenceRecoveryStep,
   PostgresqlIncidentActionRepository,
   PostgresqlIncidentAuditRecoveryStep,
-  PostgresqlIncidentSnapshotRecoveryStep,
+  PostgresqlOpenIncidents,
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
@@ -87,9 +86,8 @@ import {
   PostgresqlWorkCompletionRecoveryStep,
   PostgresqlWorkRecoveryCandidateSource,
   PostgresqlWorkRepository,
-  PostgresqlWorkSnapshotRecoveryStep,
+  PostgresqlOpenTasks,
   WorkPostgresqlRecoveryFamily,
-  workSnapshotTables,
 } from "@bpmn-lean/platform-work";
 
 import {
@@ -105,16 +103,15 @@ import {
   handleInstanceLook,
   handleInstanceSearch,
   handleIncidentActionRecovery,
-  handleReplacedSnapshots,
   handleStepStatistics,
   mapOperateRecoveryStep,
-  mapWorkSnapshotRecoveryStep,
   RecoveryWorkerFamily,
 } from "./family-loops.js";
 import type {
   RecoveryFamilyBinding,
   SupervisedRecoveryLoop,
 } from "./family-loops.js";
+import { InstanceReading } from "./instance-reading.js";
 import {
   checkRecoveryWorkerReadiness,
   confirmRecoveryWorkerStore,
@@ -407,11 +404,6 @@ function createDomainRecoveryBindings(
     gateway: engine.processFlowNodeOccurrences,
     population: enginePopulation,
   });
-  const incidentSnapshot = new PostgresqlIncidentSnapshotRecoveryStep({
-    runtime: database,
-    gateway: engine.processOperations,
-    maxIncidentsPerProcess: config.maxIncidentsPerProcess,
-  });
   const workAudit = new PostgresqlWorkAuditRecoveryStep({
     source: work,
     sink: new PostgresqlAuditRepository(database),
@@ -425,20 +417,20 @@ function createDomainRecoveryBindings(
       now: () => new Date(),
     }),
   });
-  const workSnapshot = new PostgresqlWorkSnapshotRecoveryStep({
-    runtime: database,
-    gateway: engine.processWork,
-    ends: {
-      // Operate closes a registration only when the engine told the end, when the end is retained or when an operator released the instance.
-      hasKnownEnd: async (processInstanceId) =>
-        (await operate.getRegistration(processInstanceId))?.observation === "closed",
-    },
-    catalogs: {
-      readHumanTaskCatalog: async (reference) =>
-        await definitions.getHumanTaskCatalog(reference),
-      readCalledDefinition: async (hosting, called) => await readCalledDefinition(definitions, hosting, called),
-    },
-    maxTasks: config.maxWorkTasksPerProcess,
+  const instanceReading = new InstanceReading({
+    database,
+    family: RecoveryWorkerFamily.InstancesReading,
+    engine: engine.processReading,
+    incidents: new PostgresqlOpenIncidents({ maxIncidentsPerProcess: config.maxIncidentsPerProcess }),
+    tasks: new PostgresqlOpenTasks({
+      catalogs: {
+        readHumanTaskCatalog: async (reference) =>
+          await definitions.getHumanTaskCatalog(reference),
+        readCalledDefinition: async (hosting, called) => await readCalledDefinition(definitions, hosting, called),
+      },
+      maxTasks: config.maxWorkTasksPerProcess,
+    }),
+    candidateLimit: config.candidateLimit,
   });
 
   return [
@@ -524,21 +516,6 @@ function createDomainRecoveryBindings(
       occurrences.prepare.bind(occurrences),
       config,
     ),
-    operateBinding(
-      RecoveryWorkerFamily.OperateIncidentSnapshot,
-      OperatePostgresqlRecoveryFamily.IncidentSnapshot,
-      operateCandidates,
-      incidentSnapshot.prepare.bind(incidentSnapshot),
-      config,
-    ),
-    {
-      family: RecoveryWorkerFamily.OperateReplacedSnapshots,
-      listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
-        OperatePostgresqlRecoveryFamily.ReplacedSnapshots,
-        config.candidateLimit,
-      ),
-      handle: async (_lease, context) => await handleReplacedSnapshots(incidentSnapshotTables, context),
-    },
     {
       family: RecoveryWorkerFamily.OperateEnginePopulation,
       listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
@@ -583,28 +560,15 @@ function createDomainRecoveryBindings(
       handle: workCompletion.handle.bind(workCompletion),
     },
     {
-      family: RecoveryWorkerFamily.WorkSnapshot,
-      listCandidateKeys: async () => await workCandidates.listCandidateKeys(
-        WorkPostgresqlRecoveryFamily.WorkSnapshot,
-        config.candidateLimit,
-        config.projectionRefreshAfterMs,
-      ),
-      handle: async (lease, context) => mapWorkSnapshotRecoveryStep(
-        await workSnapshot.prepare(lease.itemKey, context),
-      ),
-    },
-    {
-      family: RecoveryWorkerFamily.WorkReplacedSnapshots,
-      listCandidateKeys: async () => await workCandidates.listCandidateKeys(
-        WorkPostgresqlRecoveryFamily.ReplacedSnapshots,
-        config.candidateLimit,
-      ),
-      handle: async (_lease, context) => await handleReplacedSnapshots(workSnapshotTables, context),
-    },
-    {
       family: RecoveryWorkerFamily.InstancesLook,
       listCandidateKeys: async () => await lookCandidates.singleton(database, instanceLookKey, instanceLookDueSql),
       handle: async (_lease, context) => await handleInstanceLook(instanceLook, context),
+    },
+    {
+      family: RecoveryWorkerFamily.InstancesReading,
+      listCandidateKeys: async () => await instanceReading.listDue(),
+      listWished: async () => await instanceReading.listLongestUnread(),
+      handle: async (lease, context) => await instanceReading.handle(lease.itemKey, context),
     },
   ];
 }
@@ -639,9 +603,6 @@ function operateBinding(
     listCandidateKeys: async () => await source.listCandidateKeys(
       sourceFamily,
       config.candidateLimit,
-      sourceFamily === OperatePostgresqlRecoveryFamily.IncidentSnapshot
-        ? config.projectionRefreshAfterMs
-        : undefined,
     ),
     // The step metrics leave an instance out until both of these have read it, and the page of an instance needs both.
     ...(sourceFamily === OperatePostgresqlRecoveryFamily.CommittedExecution || sourceFamily === OperatePostgresqlRecoveryFamily.FlowNodeOccurrence
