@@ -1,21 +1,22 @@
 import type { PublicApiErrorCatalogCode } from "@bpmn-lean/platform-contracts";
 
-const refusalStatus: Partial<Record<PublicApiErrorCatalogCode, number>> = {
-  invalidRequest: 400,
-  forbidden: 403,
-  notFound: 404,
-  methodNotAllowed: 405,
-  conflict: 409,
-  versionNotRestorable: 409,
-  engineDeploymentsFull: 409,
-  versionPending: 409,
-  payloadTooLarge: 413,
-  unsupportedMediaType: 415,
-  formValueIncompatible: 422,
-  formValidationFailed: 422,
-  engineVersionsUnavailable: 503,
-  incidentSnapshotUnavailable: 503,
-  workSnapshotUnavailable: 503,
+const refusalStatus: Partial<Record<PublicApiErrorCatalogCode, readonly number[]>> = {
+  // With 422, the routes of starts, schedules and publications tell that what was sent cannot be taken as it stands.
+  invalidRequest: [400, 422],
+  forbidden: [403],
+  notFound: [404],
+  methodNotAllowed: [405],
+  conflict: [409],
+  versionNotRestorable: [409],
+  engineDeploymentsFull: [409],
+  versionPending: [409],
+  payloadTooLarge: [413],
+  unsupportedMediaType: [415],
+  formValueIncompatible: [422],
+  formValidationFailed: [422],
+  engineVersionsUnavailable: [503],
+  incidentSnapshotUnavailable: [503],
+  workSnapshotUnavailable: [503],
 };
 
 /**
@@ -34,7 +35,7 @@ export function refusesSubmission(
   error: Readonly<{ status: number; code: PublicApiErrorCatalogCode }>,
   submittedBefore: boolean,
 ): boolean {
-  return !submittedBefore && refusalStatus[error.code] === error.status;
+  return !submittedBefore && refusalStatus[error.code]?.includes(error.status) === true;
 }
 
 const inFlight = new WeakMap<object, Promise<unknown>>();

@@ -202,3 +202,8 @@ test("a rejection does not end a start whose first sending may still be on its w
   assert.equal(new Set(sent).size, 1);
   assert.equal(await page(new DefinitionApiError(404, "notFound", "Not found.")).start("a"), "Not found.");
 });
+
+test("a start that the server could not read as a command says only why, as nothing was started", async () => {
+  const attempts = new DefinitionStartAttempts(() => "start-1");
+  assert.equal(await attempts.start(answering(422, "invalidRequest"), definition, valued("a")).then(() => null, messageOf), "The server's message.");
+});
