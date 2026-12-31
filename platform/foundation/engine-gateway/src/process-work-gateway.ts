@@ -4,15 +4,7 @@
  */
 import {
   completeWork,
-  engineComputedValueCodes,
   engineProcessLocatorForCanonicalProcess,
-  engineEntriesExpectedCode,
-  engineTaskNotOpenCode,
-  engineTooManyStepsCodes,
-  engineTooManyTimersCode,
-  engineTooMuchDataCodes,
-  engineTooMuchForScriptCode,
-  engineValueTooLargeCodes,
   observeOpenWork,
   parseEngineProcessLocator,
   readWorkDetail,
@@ -25,12 +17,12 @@ import {
   type EngineOccurrenceId,
   type EngineUserTaskWait,
 } from "@bpmn-lean/engine-api";
-import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
-import type { PublicWorkTask, UnsupportedTask, VariableBinding as PlatformVariableBinding } from "@bpmn-lean/platform-contracts";
+import type { CompletionRefusalReason, PublicWorkTask, UnsupportedTask, VariableBinding as PlatformVariableBinding } from "@bpmn-lean/platform-contracts";
 
 import { unsupportedEntry, unsupportedTaskReason } from "./entry-facts.js";
 import { engineBindings, occurrenceId } from "./gateway-context.js";
 import { processCommandResult, type ProcessCommandOutcome, type ProcessCommandResult } from "./process-command-result.js";
+import { codeWord, refusalReason } from "./refusal-reason.js";
 
 export const ProcessWorkObservationStatus = EngineOpenWorkStatus;
 export const ProcessWorkDetailStatus = EngineWorkDetailStatus;
@@ -220,22 +212,4 @@ export class BpmnProcessWorkGateway {
       // The answer must not depend on whether its report succeeds.
     }
   }
-}
-
-/** The word a code begins with, since what follows it, as in `malformed-stimulus: …`, can quote a submitted value. */
-function codeWord(code: string): string {
-  const word = /^[\w.-]{0,100}/u.exec(code)?.[0] ?? "";
-  return word === code ? code : `${word}…`;
-}
-
-function refusalReason(code: string | null): CompletionRefusalReason | null {
-  if (code === null) return null;
-  if (code === engineTaskNotOpenCode) return CompletionRefusalReason.TaskNotOpen;
-  if (code === engineEntriesExpectedCode) return CompletionRefusalReason.EntriesExpected;
-  if (engineValueTooLargeCodes.includes(code)) return CompletionRefusalReason.ValueTooLarge;
-  if (engineComputedValueCodes.includes(code)) return CompletionRefusalReason.ResultNotStorable;
-  if (engineTooMuchDataCodes.includes(code)) return CompletionRefusalReason.TooMuchData;
-  if (code === engineTooMuchForScriptCode) return CompletionRefusalReason.TooMuchForScript;
-  if (engineTooManyStepsCodes.includes(code)) return CompletionRefusalReason.TooManySteps;
-  return code === engineTooManyTimersCode ? CompletionRefusalReason.TooManyTimers : null;
 }
