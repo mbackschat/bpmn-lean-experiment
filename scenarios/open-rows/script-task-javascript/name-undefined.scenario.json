@@ -5,7 +5,7 @@
   "bpmn": {
     "id": "script-name-undefined",
     "relativePath": "scenarios/open-rows/script-task-javascript/script-name-undefined.bpmn",
-    "sha256": "4fa370376d48320b10901d3a9a2823fb70035a0a4678a1c8aa0edf1a6d07702b",
+    "sha256": "2dfa536071eadd2621d89b69ecfeae5c731c8708c3d1582fc190ae86abc7193d",
     "sourceOverlay": null
   },
   "stimuli": [
@@ -29,8 +29,24 @@
           }
         }
       ]
+    },
+    {
+      "kind": "timerFire",
+      "commandId": "run-prepare-job",
+      "occurrence": {
+        "processInstanceId": "Order_1",
+        "elementId": "Prepare",
+        "activation": 1,
+        "role": "job"
+      },
+      "logicalTimeMs": 0
     }
   ],
+  "options": {
+    "incidents": {
+      "cancellable": true
+    }
+  },
   "provenance": {
     "normativeRefs": [
       "BPMN 2.0.2 §10.3.3",
@@ -40,7 +56,9 @@
     "cibRefs": [
       "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ScriptTaskActivityBehavior.java",
       "engine/src/main/java/org/cibseven/bpm/engine/impl/scripting/engine/ScriptBindings.java",
-      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/scripting/SourceExecutableScript.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/DefaultJobRetryCmd.java"
     ]
   }
 }

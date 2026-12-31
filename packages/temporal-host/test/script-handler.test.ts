@@ -154,19 +154,14 @@ test("a variable named execution or Java leaves the host object's refusal as it 
   }
 });
 
-test("a variable whose name JavaScript keeps for itself is unsupported where the Script names it, and else changes nothing", () => {
+test("every Script beside a variable whose name JavaScript keeps for itself fails, whatever its source holds, as GraalJS takes no such variable", () => {
   for (const name of ["undefined", "NaN", "Infinity"]) {
-    for (const value of [{ kind: "integer", value: 41 }, { kind: "decimal", coefficient: "125", scale: 2 }]) {
+    for (const value of [{ kind: "integer", value: 41 }, { kind: "null" }, { kind: "decimal", coefficient: "125", scale: 2 }]) {
       const context: Binding[] = [{ name, value }, price];
-      for (const source of ["price", "Number.isFinite(price) && !isNaN(price) ? price : 0", `var ${name}s = price; ${name}s`]) {
-        assert.deepEqual(run(source, "result", context), written({ kind: "integer", value: 3 }), `${name}: ${source}`);
+      for (const source of ["price", "", name, "execution", "while (true) {}", "'use strict'; ("]) {
+        for (const result of ["result", null]) assert.deepEqual(run(source, result, context), technicalFailure, `${name}: ${source}`);
       }
-      const escaped = [`\\u{${name.codePointAt(0)!.toString(16)}}${name.slice(1)}`, `\\u00${name.codePointAt(0)!.toString(16)}${name.slice(1)}`];
-      for (const spelled of [name, ...escaped]) {
-        for (const source of [spelled, `try { ${spelled} } catch (e) {} price`, `typeof ${spelled}`]) {
-          assert.deepEqual(run(source, "result", context), unsupported("script-name-unbindable"), `${name}: ${source}`);
-        }
-      }
+      assert.deepEqual(run("price", "result", [{ name: `${name}s`, value: { kind: "null" } }, price]), written({ kind: "integer", value: 3 }), name);
     }
   }
 });
