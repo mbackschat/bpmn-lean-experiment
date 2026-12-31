@@ -356,7 +356,7 @@ An index holds the stopped instances alone. The count reads its entries, and a p
 
 ### Steps no Worker has taken
 
-A step whose handler no Worker serves waits without an error: nothing refuses it, and its instance shows it like a step in a Worker's hands. The snapshot therefore tells the steps that have waited for five minutes or longer ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#untaken-steps)). They are no incidents and no failures, there is no operation on them, and they go on by themselves once a Worker takes them. For Scripts the page names both causes that Temporal does not tell apart, that no Worker of the engine runs or that all are busy, and tells apart a Script that Workers take but get no process for. CIB Seven's counterpart and the reasons for this form are in the [UI preflight](BPM-PLATFORM-UI-DESIGN-SPEC.md#untaken-steps-preflight).
+A step whose handler no Worker serves waits without an error: nothing refuses it, and its instance shows it like a step in a Worker's hands. The snapshot therefore tells the steps that have waited for five minutes or longer ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#untaken-steps)). They are no incidents and no failures, there is no operation on them, and they go on by themselves once a Worker takes them. For Scripts the page names other causes, since a missing Worker of the engine cannot be one: the instance was read, which only such a Worker answers. All of them are busy, or one has only just started. A Script that is taken but gets no process is told apart, with the Worker's log as the place to look. CIB Seven's counterpart and the reasons for this form are in the [UI preflight](BPM-PLATFORM-UI-DESIGN-SPEC.md#untaken-steps-preflight).
 
 ```ts
 type PublicUntakenSteps = DeepReadonly<{

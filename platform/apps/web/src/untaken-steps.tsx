@@ -11,11 +11,11 @@ const reasonText: Readonly<Record<UntakenStepReason, string>> = {
   notBegun: "Workers take this step again and again, but cannot begin it",
 };
 
-/** Scripts wait for a Worker of the engine, which evaluates only a few at a time, and the server does not tell which of the two it is. */
+/** No Worker of the engine is missing where a Script is told, since one had to answer for its instance just before. */
 const scriptReasonText: Readonly<Record<UntakenStepReason, string>> = {
-  notTaken: "No Worker has taken this Script since it became due. Either no Worker of the engine is running, or all are busy with other Scripts",
-  nextAttemptNotTaken: "No Worker has taken the next attempt of this Script. Either no Worker of the engine is running, or all are busy with other Scripts",
-  notBegun: "Workers take this Script again and again, but get no process to evaluate it in. They may lack memory, or may not be allowed to start processes",
+  notTaken: "No Worker has taken this Script since it became due. All Workers of the engine are busy with other Scripts, or one has only just started. Another engine Worker evaluates four more at a time.",
+  nextAttemptNotTaken: "No Worker has taken the next attempt of this Script. All Workers of the engine are busy with other Scripts, or one has only just started. Another engine Worker evaluates four more at a time.",
+  notBegun: "This Script is taken again and again, but gets no process to evaluate it in. The Worker that took it may lack memory, or may not be allowed to start processes. The Worker's log names the reason.",
 };
 
 const heading = "Steps waiting for a Worker";
