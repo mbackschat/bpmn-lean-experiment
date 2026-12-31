@@ -195,7 +195,7 @@ Every step of a chain leaves a mark in its memo, `changeMark`: how long the Run'
 - **What it tells.** An instance's state follows from its history alone, so a mark that stands says that its observation, its host view and its publication stand too. One interceptor writes it for every step ([`change-mark.ts`](../packages/temporal-host/src/change-mark.ts)), so no feature has to report its changes. The memory host is held to the same over every scenario ([`host-memory-target.test.ts`](../packages/differential/test/host-memory-target.test.ts)).
 - **What it does not tell.** What changes without a step: that an Activity waits for a Worker or was taken by one, that a Workflow Task fails, that somebody ended the Workflow. The list may also still show an earlier mark, since it is written after the Workflow.
 - **What leaves none.** A Query and a refused Update, which write no history. Nor does the last step of a Run: a closed Run is no longer listed as running, and the next one writes its own.
-- **What it costs.** One Event of about 72 bytes for each step, which the budgets of a Run count like any other, and one more write of the server's list.
+- **What it costs.** One Event of about 72 bytes for each step, and a second one with the same number where the step withdraws an Activity and the Run goes on, which the budgets of a Run count like any other, and one more write of the server's list.
 
 ### Workflow-chain capacity
 

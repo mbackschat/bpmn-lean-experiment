@@ -383,7 +383,10 @@ const workflowTaskEvents = 4;
 const updateEvents = 2;
 /** A timer's started and fired or cancelled events. */
 const timerEvents = 2;
-/** An Activity's scheduled, started and completed events, and its cancel request and cancellation when withdrawn. */
+/**
+ * An Activity's scheduled, started and completed events; for a withdrawn one its cancel request and cancellation instead of the
+ * last, and the second mark of the Workflow Task that withdraws it.
+ */
 const activityEvents = 5;
 /** The waits reserved for when the program's shape bounds nothing (`maxConcurrentWaits = null`). */
 const unboundedWaitAllowance = 256;

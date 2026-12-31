@@ -1,4 +1,9 @@
-/** That the mark of a chain tells every change of what a reader is told of it: one that has not moved says that nothing else has. */
+/**
+ * That the mark of a chain tells every change of what a reader is told of it: one that has not moved says that nothing else has.
+ *
+ * It says nothing of how a mark is written: the memory host has no Workflow Tasks and the stand-in for Temporal writes its marks itself, so
+ * a mark that the server refuses shows only in the SDK's own runtime (`change-mark.test.ts`).
+ */
 import assert from "node:assert/strict";
 
 import type { ProcessHost } from "../../src/process-port.ts";

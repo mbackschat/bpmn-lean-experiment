@@ -16,21 +16,31 @@ import type { changeMarkMember } from "./process-port.js";
 type Job = NonNullable<ActivateInput["activation"]["jobs"]>[number];
 type Command = ConcludeActivationInput["commands"][number];
 
+const endsRun = ({ completeWorkflowExecution, failWorkflowExecution, cancelWorkflowExecution, continueAsNewWorkflowExecution }: Command): boolean =>
+  completeWorkflowExecution != null || failWorkflowExecution != null || cancelWorkflowExecution != null || continueAsNewWorkflowExecution != null;
+
 /**
- * Whether an activation of these jobs, which brought these commands, is a step that the chain goes on from. Questions and refused
- * Updates are none: they change nothing and leave no Event, which a mark would make of them. The last step of a Run leaves none
- * either, since only running ones are listed and the next Run writes its own.
+ * Asked for each activation of one Run in turn: whether one of these jobs, which brought these commands, is a step that the chain goes
+ * on from. Questions and refused Updates are none: they change nothing and leave no Event, which a mark would make of them. The last
+ * step of a Run leaves none either, since only running ones are listed and the next Run writes its own.
+ *
+ * Nor does anything after it. One Workflow Task may take several activations: a withdrawn Activity is answered by another one in the same
+ * task, also when the Run ended with the withdrawal. SDK Core puts the end last within one activation only (1.27.0, `managed_run.rs`,
+ * `preprocess_command_sequence`), and the server refuses the whole task for a command behind it, again and again.
  */
-export function isStep(jobs: readonly Job[], commands: readonly Command[]): boolean {
-  if (commands.some(({ completeWorkflowExecution, failWorkflowExecution, cancelWorkflowExecution, continueAsNewWorkflowExecution }) =>
-    completeWorkflowExecution != null || failWorkflowExecution != null || cancelWorkflowExecution != null || continueAsNewWorkflowExecution != null)) return false;
-  return jobs.some(({ queryWorkflow, doUpdate }) => queryWorkflow == null && doUpdate == null) ||
-    commands.some(({ respondToQuery, updateResponse }) => respondToQuery == null && updateResponse?.rejected == null);
+export function stepsOfRun(): (jobs: readonly Job[], commands: readonly Command[]) => boolean {
+  let over = false;
+  return (jobs, commands) => {
+    over ||= commands.some(endsRun);
+    return !over && (jobs.some(({ queryWorkflow, doUpdate }) => queryWorkflow == null && doUpdate == null) ||
+      commands.some(({ respondToQuery, updateResponse }) => respondToQuery == null && updateResponse?.rejected == null));
+  };
 }
 
 /** What the SDK calls once for each Run, whatever its Workflow; only a process chain has a mark. */
 export function interceptors(): WorkflowInterceptors {
   if (workflowInfo().workflowType !== ("runProcess" satisfies typeof workflowType)) return {};
+  const isStep = stepsOfRun();
   const jobs: Job[] = [];
   return { internals: [{
     activate: (input, next) => {
