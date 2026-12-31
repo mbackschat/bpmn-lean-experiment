@@ -126,8 +126,8 @@ export function operationsOf({ document }: Workload): readonly Pick<Operation, "
 const hostRefusal = (code: unknown): string | null => typeof code === "string" &&
   (code.startsWith("host.") || code.startsWith("host-") || ["workflow-unknown", "workflow-already-started"].includes(code)) ? code : null;
 
-const population = "P";
-const config = { scheduling: "external", historyEventBudget: null } as ConstructorParameters<typeof PopulationClient>[2];
+export const population = "P";
+export const config = { scheduling: "external", historyEventBudget: null } as ConstructorParameters<typeof PopulationClient>[2];
 /** How often a client sends a request again that brought an error, with the same command identifier. */
 const resends = 25;
 

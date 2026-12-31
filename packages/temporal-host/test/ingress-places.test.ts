@@ -16,7 +16,7 @@ import { cibProgram, sizingModel } from "./fixtures/capacity-journey.ts";
 import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, recall } from "./fixtures/order-burst.ts";
 import { TemporalStandIn, serverPlaces } from "./temporal-stand-in.ts";
 import type { JsonValue } from "../src/port.ts";
-import { createdIngress } from "./fixtures/created-ingress.ts";
+import { boundWith, createdIngress } from "./fixtures/created-ingress.ts";
 
 const load = async (name: string): Promise<unknown> => await import(new URL(`../dist/${name}.js`, import.meta.url).href) as unknown;
 const { createRunPopulationIngress } = await load("population-ingress") as typeof import("../src/population-ingress.ts");
@@ -28,7 +28,7 @@ const { emptyShard, distinctAddresses, shardLookupAll, shardRegister } = await l
 const { emitUpdateId, keyedLookup, keyedRegistration, populationIngressWorkflowId, registrationUpdateId, verdictUpdateId } = await load("population-address") as typeof import("../src/population-address.ts");
 const { emptyIngress, nextRunCode, populationCapacity } = await load("population") as typeof import("../src/population.ts");
 const { registrationCapacityCode } = await load("population-registration") as typeof import("../src/population-registration.ts");
-const { answerReserve, besideFanOutBytes, restingIngressBytes, widestCounts } = await load("population-carry") as typeof import("../src/population-carry.ts");
+const { besideFanOutBytes, widestCounts } = await load("population-carry") as typeof import("../src/population-carry.ts");
 const { packMessageScan, packReceivers } = await load("population-scan") as typeof import("../src/population-scan.ts");
 const { noRecords } = await load("population-keys") as typeof import("../src/population-keys.ts");
 const { fireTimerStart } = await load("timer-firing") as typeof import("../src/timer-firing.ts");
@@ -349,9 +349,8 @@ test("an answer no Update returned stays readable though the ledger yields it, a
   const pending = 2;
   const queued = populationCapacity.commandsWaiting + pending;
   const later = 12;
-  const frame = { population: "P", config, rolloverEvents: null, continuationBytes: 0, historyBytes: 0, queryBytes: 196_608 };
   // Room for the queue and the few answers beside it; the ledger entries of all the commands take more.
-  const bound = restingIngressBytes(frame, emptyIngress) + answerReserve(frame) + 4_000;
+  const bound = boundWith(4_000, config);
   const { temporal, publish, settled, until, run, suggest, backlog, hold } = await ingress(queued + later, 0, bound);
   const open = hold();
   const answers = Array.from({ length: queued }, (_, order) => publish(order));
@@ -543,12 +542,6 @@ test("a Run ends though deployers who never pause keep registering, and each req
   assert.equal((await Promise.all(deployers)).length, 3);
 });
 
-/** A bound with room for the answer in flight and `bytes` more. */
-const boundWith = (bytes: number): number => {
-  const frame = { population: "P", config, rolloverEvents: null, continuationBytes: 0, historyBytes: 0, queryBytes: 196_608 };
-  return restingIngressBytes(frame, emptyIngress) + answerReserve(frame) + bytes;
-};
-
 test("deployments made while a scan takes its time fill the Run to its history budget and no further, and all are taken in the end", async () => {
   // Above the room a scan wants of its Run, and as the real budget far above what the server suggests to end a Run at.
   const historyBytes = 16 * 1_048_576;
@@ -603,7 +596,7 @@ test("a delivery under way keeps its room in the Run's history from a deployment
 
 test("a broadcast under way reaches every receiver though commands behind it lengthen what the next Run must carry", async () => {
   const recalled = 30;
-  const { call, settled, until, backlog, standing, hold, register, calls, chains } = await ingress(serverPlaces, recalled, boundWith(190_000), { idLength: 12_000 });
+  const { call, settled, until, backlog, standing, hold, register, calls, chains } = await ingress(serverPlaces, recalled, boundWith(190_000, config), { idLength: 12_000 });
   const open = hold();
   const broadcast = call((client) => client.command("broadcast", recall));
   await until("the fan-out", () => backlog() === 1);
@@ -643,7 +636,7 @@ test("a fan-out that reaches a receiver every fifty seconds is not told as stand
 });
 
 test("a receiver not yet reached registers once while the ingress turns others away", async () => {
-  const { call, settled, until, backlog, standing, hold, register, chains } = await ingress(serverPlaces, 30, boundWith(60_000), { idLength: 12_000 });
+  const { call, settled, until, backlog, standing, hold, register, chains } = await ingress(serverPlaces, 30, boundWith(60_000, config), { idLength: 12_000 });
   const open = hold();
   const broadcast = call((client) => client.command("broadcast", recall));
   await until("the fan-out", () => backlog() === 1);
@@ -694,7 +687,7 @@ test("a chain whose hand-off is settled registers and offers its next Signals wh
 test("a fan-out no Run could carry yet ends though registrations of others would use up the Run's Updates", async () => {
   const recalled = 30;
   // The Workflow IDs of the receivers still to reach take 360,000 bytes, which the next Run could not carry.
-  const { call, settled, until, run, backlog, standing, hold, register, chains } = await ingress(serverPlaces, recalled, boundWith(60_000), { idLength: 12_000 });
+  const { call, settled, until, run, backlog, standing, hold, register, chains } = await ingress(serverPlaces, recalled, boundWith(60_000, config), { idLength: 12_000 });
   const open = hold();
   const broadcast = call((client) => client.command("broadcast", recall));
   await until("the fan-out", () => backlog() === 1);
@@ -715,7 +708,7 @@ test("a fan-out no Run could carry yet ends though registrations of others would
 // Each receiver that throws is one instance's ordinary step, and a broadcast that stops part way cannot be taken back.
 test("a broadcast interrupted by a hand-off keeps the places of the receivers it has still to reach", async () => {
   const recalled = 30;
-  const { call, calls, settled, until, backlog, standing, hold, register, emitter, owed, chains } = await ingress(serverPlaces, recalled, boundWith(60_000), { idLength: 12_000 });
+  const { call, calls, settled, until, backlog, standing, hold, register, emitter, owed, chains } = await ingress(serverPlaces, recalled, boundWith(60_000, config), { idLength: 12_000 });
   owed.set(chains[serverPlaces + 1]!, { revision: 1, commandId: "threw", count: 1, intents: [] });
   const during: string[] = [];
   emitter.settle = async () => {
@@ -745,7 +738,7 @@ test("a broadcast interrupted by a hand-off keeps the places of the receivers it
 test("a hand-off that goes before a delivery begins in the next Run where this one is full and could no longer be carried with it", async () => {
   const starts = 3;
   // The hand-off names its chain once more, for which the carry has no room.
-  const { call, calls, settled, until, run, backlog, standing, hold, register, owed, started, chains } = await ingress(serverPlaces, 1, boundWith(70_000), { idLength: 140_000, starts });
+  const { call, calls, settled, until, run, backlog, standing, hold, register, owed, started, chains } = await ingress(serverPlaces, 1, boundWith(70_000, config), { idLength: 140_000, starts });
   owed.set(chains.at(-1)!, { revision: 1, commandId: "threw", count: 1, intents: [thrownBy("thrower", "no chain waits for it")] });
   const open = hold();
   const broadcast = call((client) => client.command("broadcast", recall));
@@ -767,7 +760,7 @@ test("a hand-off that goes before a delivery begins in the next Run where this o
 });
 
 test("a broadcast whose fan-out no Run can bring to where it is carried is refused before its first receiver", async () => {
-  const { call, settled, until, run, calls } = await ingress(0, 34, boundWith(90_000), { idLength: 12_000, historyBytes: receiverLoad.addresses + 1_300_000 });
+  const { call, settled, until, run, calls } = await ingress(0, 34, boundWith(90_000, config), { idLength: 12_000, historyBytes: receiverLoad.addresses + 1_300_000 });
   // The next Run's history begins without the registrations.
   run().info.continueAsNewSuggested = true;
   // Each of the deliveries needed records the broadcast's variables.
@@ -783,7 +776,7 @@ test("a broadcast whose fan-out no Run can bring to where it is carried is refus
 test("a cascade no Run can carry, whose Run's history is used up, looks up all its receiver threw at once and stops at the next receiver", async () => {
   const throws = ["S-0", "S-1", "S-2"].map((name) => thrownBy("thrower", name));
   const signals = throws.map(({ address }) => address);
-  const { call, settled, until, hold, run, calls, closed } = await ingress(0, 34, boundWith(90_000), { idLength: 12_000, throws });
+  const { call, settled, until, hold, run, calls, closed } = await ingress(0, 34, boundWith(90_000, config), { idLength: 12_000, throws });
   const open = hold();
   const broadcast = call((client) => client.command("broadcast", recall));
   await until("the first delivery", () => calls.deliveries === 1);
@@ -801,7 +794,7 @@ test("a broadcast's receivers write no more than the share the Run keeps for eac
   const recalled = 203;
   const command = { ...recall, commandId: "c".repeat(32_000) };
   // The Workflow IDs of the receivers still to reach take more than the next Run could carry until most are reached.
-  const { temporal, call, settled, until, run } = await ingress(0, recalled, boundWith(100_000), { idLength: 1_700 });
+  const { temporal, call, settled, until, run } = await ingress(0, recalled, boundWith(100_000, config), { idLength: 1_700 });
   run().info.continueAsNewSuggested = true;
   const broadcast = call((client) => client.command("broadcast", command));
   await until("the next Run", () => run().ordinal === 2);
@@ -822,7 +815,7 @@ test("a broadcast's receivers write no more than the share the Run keeps for eac
 
 test("a broadcast whose starts lengthen the carry past the bound goes on in the next Run before they do", async () => {
   const starts = 160;
-  const { call, settled } = await ingress(1, 0, boundWith(44_000), { starts });
+  const { call, settled } = await ingress(1, 0, boundWith(44_000, config), { starts });
   const budget = updateBudget as { perRun: number };
   const { perRun } = budget;
   try {
@@ -840,7 +833,7 @@ test("a broadcast whose starts lengthen the carry past the bound goes on in the 
 
 for (const [what, wake] of [["never answers", () => new Promise<void>(() => undefined)], ["refuses", () => Promise.reject(new Error("refused"))]] as const) {
   test(`a Run ends though the chain it hands an emit back to ${what} its wake`, async () => {
-    const { temporal, call, settled, until, hold, run, calls, emitter, update } = await ingress(0, 3, boundWith(60_000));
+    const { temporal, call, settled, until, hold, run, calls, emitter, update } = await ingress(0, 3, boundWith(60_000, config));
     let wakes = 0;
     emitter.wake = () => {
       wakes += 1;
