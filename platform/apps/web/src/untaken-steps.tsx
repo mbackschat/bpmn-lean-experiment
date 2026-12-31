@@ -10,6 +10,7 @@ const reasonText: Readonly<Record<UntakenStepReason, string>> = {
   nextAttemptNotTaken: "No Worker has taken the next attempt of this step",
   notBegun: "Workers take this step again and again, but cannot begin it",
   unanswered: "This step's service is called again and again, but has not answered in time",
+  workerLost: "This step was called at least five times without a result, and at the last call its Worker gave no sign of life any more: it ended, hangs or lost its connection to Temporal. Look at the program that serves this handler and restart it. If it happens again, an input of this step may be the cause: then correct the handler, or end the Process instance with Cancel Process.",
 };
 
 /** No Worker of the engine is missing where a Script is told, since one had to answer for its instance just before. */
@@ -18,12 +19,13 @@ const scriptReasonText: Readonly<Record<UntakenStepReason, string>> = {
   nextAttemptNotTaken: "No Worker has taken the next attempt of this Script. All Workers of the engine are busy with other Scripts, or one has only just started. Another engine Worker evaluates four more at a time.",
   notBegun: "This Script is taken again and again, but gets no process to evaluate it in. The Worker that took it may lack memory, or may not be allowed to start processes. The Worker's log names the reason.",
   unanswered: reasonText.unanswered,
+  workerLost: reasonText.workerLost,
 };
 
 const heading = "Steps waiting for a Worker or a service";
 
 /** The reasons whose time is the latest at which the wait can have begun. */
-const beginsUnknown: ReadonlySet<UntakenStepReason> = new Set(["notBegun", "unanswered"]);
+const beginsUnknown: ReadonlySet<UntakenStepReason> = new Set(["notBegun", "unanswered", "workerLost"]);
 
 /**
  * The steps that wait for a Worker or for the answer of a service, by the handler they wait for. They are no failures and there is no
@@ -38,7 +40,7 @@ export function UntakenStepsSection({ untaken, openInstance }: Readonly<{ untake
       {handlers.length === 0 ? null : (
         <>
           <p>
-            These steps have waited for a Worker for five minutes or longer, or the service they call does not answer. The Worker may be missing, stopped or busy, or unable to begin them.
+            These steps have waited for a Worker for five minutes or longer, or the service they call does not answer, or the Workers that take them are lost. The Worker may be missing, stopped or busy, or unable to begin them.
             Each one goes on by itself once a Worker begins it and the service it calls, if any, answers.
           </p>
           <DataTable

@@ -270,6 +270,9 @@ async function fulfillIncidentCollection(
       }, {
         handler: descriptor, reason: "unanswered", steps: 1, instances: 1, since: "2026-12-28T01:00:00.000Z",
         places: [{ processId, version, calledProcessId: null, elementId, among: false }], morePlaces: 0, example: hostingInstance,
+      }, {
+        handler: descriptor, reason: "workerLost", steps: 1, instances: 1, since: "2026-12-28T02:00:00.000Z",
+        places: [{ processId, version, calledProcessId: null, elementId, among: false }], morePlaces: 0, example: hostingInstance,
       }] } });
     }
     case FixtureIncidentCollectionState.Waiting: {

@@ -22,7 +22,7 @@ const old = now - untakenAfterMs;
 const [ship, bill] = ["ship", "bill"].map((operation) => ({ protocol: "urn:p", operation })) as [{ protocol: string; operation: string }, { protocol: string; operation: string }];
 
 const pending = (id: string, over: Partial<PendingStep> = {}): PendingStep =>
-  ({ id, activity: "executeEffect", taskQueue: handlerQueue("engine", ship), stand: PendingStand.Waiting, attempt: 1, scheduledAtMs: old, notBegun: false, unanswered: false, ...over });
+  ({ id, activity: "executeEffect", taskQueue: handlerQueue("engine", ship), stand: PendingStand.Waiting, attempt: 1, scheduledAtMs: old, notBegun: false, unanswered: false, lost: false, ...over });
 const open = (elementId: string, key = ship, dueMs: number | null = null, activation = 1, called: string | null = null) => ({
   id: { processInstanceId: called ?? "I", elementId, activation }, ...(called === null ? {} : { definition: { key: called, version: activation } }),
   ends: { by: "host", input: "effectResult", effect: { ...key, arguments: [], failures: 0, retries: null, dueMs } } });
@@ -56,7 +56,7 @@ test("each state of the server reads as what it says of the Workers, and one it 
   const stands = [null, 0, 1, 2, 3, 4, 5, 99].map((state) => pendingSteps([raw(state)] as never)?.[0]?.stand);
   const { Unknown, Waiting, Taken, Over } = PendingStand;
   assert.deepEqual(stands, [Unknown, Unknown, Waiting, Taken, Over, Unknown, Taken, Unknown]);
-  assert.deepEqual(pendingSteps([raw(1)] as never), [{ id: "7", activity: "executeEffect", taskQueue: "q", stand: Waiting, attempt: 2, scheduledAtMs: 1_700_000_000_005, notBegun: false, unanswered: false }]);
+  assert.deepEqual(pendingSteps([raw(1)] as never), [{ id: "7", activity: "executeEffect", taskQueue: "q", stand: Waiting, attempt: 2, scheduledAtMs: 1_700_000_000_005, notBegun: false, unanswered: false, lost: false }]);
   assert.deepEqual(await read([pending("1", { stand: Taken }), pending("2", { stand: Over })], [open("Ship")]), none);
   assert.deepEqual(await read([pending("1", { stand: Unknown }), pending("2")], [open("Ship")]), { known: false, untaken: [line] }, "a paused step hides no other");
   assert.deepEqual(await readUntakenSteps([pending("1", { stand: Unknown })], snapshot([open("Ship")]), "engine", now, never), { known: false, untaken: [] }, "and alone it does not pass for none");
@@ -213,6 +213,21 @@ test("a step whose handler lets call after call run out is told from the sixth o
   assert.deepEqual((await read([silent, pending("2")], [open("Ship"), open("Pack")])).untaken.map(({ reason, steps }) => [reason, steps]), [[UntakenReason.NotTaken, 1], [UntakenReason.Unanswered, 1]]);
 });
 
+test("a step whose last call was lost with its Worker is told from the sixth on as that, beside one whose service is silent", async () => {
+  const lost = pending("1", { attempt: 6, scheduledAtMs: now + 5_000, lost: true });
+  const told = async (first: readonly PendingStep[], waits = [open("Ship")], back = false) => (await readUntakenSteps(first,
+    snapshot(waits, [], back ? [{ occurrence: waits[0]!.id, sinceMs: null, taken: true }] : []), "engine", now, async () => first)).untaken.map(({ reason, steps, sinceMs }) => [reason, steps, sinceMs]);
+  const { NextAttemptNotTaken, Unanswered, WorkerLost } = UntakenReason;
+  const row = [WorkerLost, 1, now - 26_000];
+  assert.deepEqual(await told([lost]), [row], "in the pause before a call");
+  assert.deepEqual(await told([{ ...lost, stand: PendingStand.Taken, scheduledAtMs: now - 5_000 }]), [[WorkerLost, 1, now - 36_000]], "and while one is under way");
+  for (const over of [{ attempt: 5 }, { lost: false }, { stand: PendingStand.Over }]) assert.deepEqual(await told([{ ...lost, ...over }]), [], JSON.stringify(over));
+  assert.deepEqual(await told([{ ...lost, scheduledAtMs: old }]), [[NextAttemptNotTaken, 1, old]], "nobody takes it any more");
+  const silent = pending("2", { attempt: 7, scheduledAtMs: now, unanswered: true });
+  assert.deepEqual(await told([lost, silent], [open("Ship"), open("Pack")]), [[Unanswered, 1, now - 63_000], row]);
+  for (const waits of [[open("Ship")], [open("Ship"), open("Pack")]]) assert.deepEqual(await told([lost], waits, true), [row], "one line for a step whose service was silent before");
+});
+
 test("a step that gave its slot back for lack of an answer stays told, by its new Activity's time and the hour before it", async () => {
   const waits = [open("Ship")];
   const hour = 3_600_000;
@@ -255,6 +270,14 @@ test("only the last failure of an Activity says how the attempt before ended, an
     activityOptions: { taskQueue: { name: "q" } }, lastFailure: type === null ? null : { applicationFailureInfo: { type } } }] as never)?.[0];
   assert.deepEqual([raw("evaluateScript", "ScriptNotBegun"), raw("evaluateScript", "WorkerStopped"), raw("evaluateScript", null), raw("executeEffect", "ScriptNotBegun")].map((step) => step?.notBegun), [true, false, false, false]);
   assert.deepEqual([raw("executeEffect", "HandlerTimeout"), raw("executeEffect", "Error"), raw("executeEffect", null), raw("evaluateScript", "HandlerTimeout")].map((step) => step?.unanswered), [true, false, false, false]);
+});
+
+test("only a missed sign of life of a service's call says that its Worker was lost", () => {
+  // `temporal.api.enums.v1.TimeoutType`: 1 the time of the attempt, 2 and 3 the times in the queue, 4 the sign of life.
+  const lost = (name: string, lastFailure: object | null) => pendingSteps([{ activityId: "7", activityType: { name }, state: 1, attempt: 2, scheduledTime: { seconds: { toNumber: () => 1 } },
+    activityOptions: { taskQueue: { name: "q" } }, lastFailure }] as never)?.[0]?.lost;
+  assert.deepEqual([1, 2, 3, 4].map((timeoutType) => lost("executeEffect", { timeoutFailureInfo: { timeoutType } })), [false, false, false, true]);
+  assert.deepEqual([lost("executeEffect", { applicationFailureInfo: { type: "HandlerTimeout" } }), lost("executeEffect", null), lost("evaluateScript", { timeoutFailureInfo: { timeoutType: 4 } })], [false, false, false]);
 });
 
 test("the pauses reckoned with are those Temporal is told to make", () => {

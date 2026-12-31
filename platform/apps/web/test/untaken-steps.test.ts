@@ -76,6 +76,14 @@ test("a service that does not answer is told as that, with a time that is only t
   assert.doesNotMatch(render({ handlers: [line()] }), /At least since/u);
 });
 
+test("a step whose calls are lost with their Worker is told with what a person can do", () => {
+  const html = render({ handlers: [line({ reason: "workerLost" })] }).replaceAll("&#x27;", "'");
+  for (const text of ["This step was called at least five times without a result, and at the last call its Worker gave no sign of life any more: it ended, hangs or lost its connection to Temporal",
+    "Look at the program that serves this handler and restart it", "an input of this step may be the cause", "end the Process instance with Cancel Process",
+    "At least since <time", "or the Workers that take them are lost"]) assert.ok(html.includes(text), text);
+  assert.doesNotMatch(html, /no Worker has taken|<button/iu);
+});
+
 test("what is not known is said, and claims neither that a step waits nor that none does", () => {
   const html = render({ unknownInstances: 3 });
   assert.match(html, /is not known for (?:<!-- -->)?3 Process instances/u);

@@ -93,11 +93,11 @@ test("what is not known of an instance is counted and never passes for none, a r
 });
 
 test("a reading has fixed words and exact fields", () => {
-  const valid = { known: false, untaken: [steps(), steps({ handler: null, reason: "nextAttemptNotTaken" }), steps({ handler: null, reason: "notBegun" }), steps({ reason: "unanswered" })] };
+  const valid = { known: false, untaken: [steps(), steps({ handler: null, reason: "nextAttemptNotTaken" }), steps({ handler: null, reason: "notBegun" }), steps({ reason: "unanswered" }), steps({ reason: "workerLost" })] };
   assert.deepEqual(decodeUntakenStepsReading(valid), valid);
   for (const invalid of [
     null, [], { untaken: [] }, { known: 1, untaken: [] },
-    ...[{ reason: "busy" }, { reason: "unanswered", handler: null }, { steps: 0 }, { since: "today" }, { elements: [] }, { elements: own("A", "A") }, { elements: ["A"] }, { elements: [{ elementId: "A" }] }, { handler: { protocol: "p" } }, { worker: "w" }]
+    ...[{ reason: "busy" }, { reason: "unanswered", handler: null }, { reason: "workerLost", handler: null }, { steps: 0 }, { since: "today" }, { elements: [] }, { elements: own("A", "A") }, { elements: ["A"] }, { elements: [{ elementId: "A" }] }, { handler: { protocol: "p" } }, { worker: "w" }]
       .map((over) => ({ known: true, untaken: [{ ...steps(), ...over }] })),
   ]) assert.throws(() => decodeUntakenStepsReading(invalid), TypeError, JSON.stringify(invalid));
 });

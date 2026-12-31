@@ -413,6 +413,13 @@ The Incidents page names [the instance and the Message](../../../docs/BPM-PLATFO
 - Replace the engine Workers first and the servers last. A new server beside an old engine Worker says that the engine gave no answer, whether Messages and new starts go on or not, until the Workers are replaced.
 - `GET /api/v1/failing-instances` has new members in `engine.ingress`: `unansweredMessages`, `unansweredSince`, and `asked` and `message` where the engine waits for an instance. A strict reader of the former answer refuses the new one.
 
+### Steps whose Worker is lost at each call
+
+The Incidents page now names the steps whose calls end again and again [because the program behind the handler ended or hangs](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-no-worker-has-taken). No migration belongs to it.
+
+- In `GET /api/v1/incidents` a line of `untakenSteps` can have the new `reason` `workerLost`. A strict reader of the former four refuses the answer.
+- Replace all servers and recovery Workers together. A server of the version before cannot read what a new recovery Worker stored of such an instance, and its list tells the instance as one whose state cannot be read, until that server is replaced.
+
 ## Tests
 
 The ordinary package loop is database-free:

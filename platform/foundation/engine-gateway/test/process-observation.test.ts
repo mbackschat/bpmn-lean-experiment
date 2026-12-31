@@ -137,7 +137,7 @@ test("a step no Worker has taken is handed over by the handler it waits for, in 
   const { protocol, operation } = ends.effect;
   const scheduledAtMs = Date.now() - 600_000;
   const step = { id: "1", activity: "executeEffect", taskQueue: JSON.stringify(["bpmn-lean-effect", described.taskQueue, protocol, operation]),
-    stand: "waiting", attempt: 2, scheduledAtMs, unanswered: false };
+    stand: "waiting", attempt: 2, scheduledAtMs, unanswered: false, lost: false };
   let pending = [step];
   const answering = { ...host, processes: {
     describe: async () => ({ ...described, pending }),
@@ -154,6 +154,8 @@ test("a step no Worker has taken is handed over by the handler it waits for, in 
   // The pauses before the sixth attempt are 31 seconds together.
   pending = [{ ...step, stand: "taken", attempt: 6, scheduledAtMs: scheduledAtMs + 31_000, unanswered: true }];
   assert.deepEqual(await told(), { known: true, untaken: [{ ...line, reason: "unanswered" }] }, "a service that does not answer");
+  pending = [{ ...step, stand: "taken", attempt: 6, scheduledAtMs: scheduledAtMs + 31_000, lost: true }];
+  assert.deepEqual(await told(), { known: true, untaken: [{ ...line, reason: "workerLost" }] }, "a Worker that was lost each time");
 });
 
 test("the steps that wait are handed over in the contract's words, and what cannot be worked up of them costs nothing else", async () => {

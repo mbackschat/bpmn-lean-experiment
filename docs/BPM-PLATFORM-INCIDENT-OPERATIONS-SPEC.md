@@ -440,6 +440,8 @@ A step whose handler no Worker serves waits without an error: nothing refuses it
 
 The same table tells the steps whose service is called again and again without an answer in time, since for a person they are the same: nothing has failed, and the step waits. They are told after five calls, or after an hour where calls take long ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#untaken-steps)), with "At least since" before the time, because only its latest possible beginning is known. The repair is the service or its handler. Where the process must not wait for it, there is [**Cancel Process**](#cancelling-an-instance) for the instance and an interrupting boundary Timer for the model ([what a person can do](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#a-service-that-never-answers)). CIB Seven's counterpart and the reasons for this form are in the [UI preflight](BPM-PLATFORM-UI-DESIGN-SPEC.md#untaken-steps-preflight).
 
+It also tells the steps whose Workers are lost at each call, after five calls, so after about five and a half minutes ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#untaken-steps)). The program that serves the handler ended, hangs or lost its connection to Temporal, so the repair is to look at it and restart it. An input can be the cause, as where a handler never comes to the end of a loop: then the restarted program hangs again, and so does a second one that gets the call. Only a corrected handler or [**Cancel Process**](#cancelling-an-instance) ends that.
+
 ```ts
 type PublicUntakenSteps = DeepReadonly<{
   /** At most 100, the longest wait first. */
@@ -451,11 +453,11 @@ type PublicUntakenSteps = DeepReadonly<{
 type PublicUntakenHandler = DeepReadonly<{
   /** `null` for Scripts, which every Worker of the engine evaluates. */
   handler: { protocol: string; operation: string } | null;
-  /** `notBegun` only for Scripts: Workers take them again and again but get no process to evaluate them in. `unanswered` never for Scripts. */
-  reason: "notTaken" | "nextAttemptNotTaken" | "notBegun" | "unanswered";
+  /** `notBegun` only for Scripts: Workers take them again and again but get no process to evaluate them in. `unanswered` and `workerLost` never for Scripts. */
+  reason: "notTaken" | "nextAttemptNotTaken" | "notBegun" | "unanswered" | "workerLost";
   steps: number;
   instances: number;
-  /** For `notBegun` and `unanswered` a time at which the step surely waited already. */
+  /** For `notBegun`, `unanswered` and `workerLost` a time at which the step surely waited already. */
   since: string;
   /** The first three; `among` says that only some of the open steps it is told with wait. */
   places: [PublicUntakenPlace, ...PublicUntakenPlace[]];
