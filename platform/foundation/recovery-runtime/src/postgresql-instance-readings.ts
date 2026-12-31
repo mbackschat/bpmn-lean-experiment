@@ -168,7 +168,7 @@ export async function recordReading(session: Pick<PostgresqlSession, "query">, r
         $5, $6, $7, $8, ${String(platformSchemaEpoch)}
       )
       ON CONFLICT (process_instance_id) DO UPDATE
-      SET read_at_epoch_ms = excluded.read_at_epoch_ms, unanswered_since_epoch_ms = NULL, incomplete = excluded.incomplete, read_mark = excluded.read_mark, answered_mark = excluded.answered_mark,
+      SET read_at_epoch_ms = excluded.read_at_epoch_ms, unanswered_since_epoch_ms = NULL, unsettled_attempts = 0, incomplete = excluded.incomplete, read_mark = excluded.read_mark, answered_mark = excluded.answered_mark,
           behind_since_epoch_ms = CASE WHEN stored.listed_mark = excluded.read_mark THEN NULL ELSE excluded.read_at_epoch_ms END,
           readings_in_vain = ${readingsInVain},
           read_again_at_epoch_ms = CASE
@@ -200,9 +200,12 @@ export async function recordUnanswered(
 ): Promise<void> {
   await session.query({
     text: `
-      INSERT INTO ${readingsTable} (process_instance_id, unanswered_since_epoch_ms, work_action_head, operate_action_head, schema_epoch)
+      INSERT INTO ${readingsTable} AS stored (process_instance_id, unanswered_since_epoch_ms, work_action_head, operate_action_head, schema_epoch)
       VALUES ($1, CAST($2 AS bigint), $3, $4, ${String(platformSchemaEpoch)})
-      ON CONFLICT (process_instance_id) DO NOTHING
+      ON CONFLICT (process_instance_id) DO UPDATE
+      SET unsettled_attempts = 0,
+          unanswered_since_epoch_ms = CASE WHEN stored.read_at_epoch_ms IS NULL THEN COALESCE(stored.unanswered_since_epoch_ms, excluded.unanswered_since_epoch_ms) END
+      WHERE stored.unsettled_attempts > 0
     `,
     values: [Buffer.from(processInstanceId, "utf8"), nowEpochMs, actionHeads.work, actionHeads.operate],
   });
@@ -327,6 +330,34 @@ export async function storeReading(session: PostgresqlSession, reading: Omit<Ins
   for (const part of parts) if (!await part.lock(session, reading.actionHeads)) return;
   if (!await recordReading(session, { ...reading, incomplete: !isWhole })) return;
   for (const part of parts) await part.store(session, reading.readAtEpochMs);
+}
+
+/** So many attempts in a row that settled nothing show that the instance is at fault. One alone may have met a Worker that was stopped. */
+export const unsettledAttemptsAtFault = 2;
+
+/**
+ * Notes that an attempt at an instance settled nothing, as its Worker ended or the database refused what it wrote, and returns how many
+ * did so in a row. From `unsettledAttemptsAtFault` on it stores `parts` as well, which tell the instance as unreadable, so that somebody
+ * learns of one that never can be read; `atLeast` counts for more where one attempt is proof enough. The instance stays due.
+ */
+export async function storeUnsettled(
+  session: PostgresqlSession, processInstanceId: string, { nowEpochMs, actionHeads }: InstanceBeforeReading, parts: readonly InstancePart[], atLeast = 1,
+): Promise<number> {
+  for (const part of parts) if (!await part.lock(session, actionHeads)) return 0;
+  const { rows: [row] } = await session.query({
+    text: `
+      INSERT INTO ${readingsTable} AS stored (process_instance_id, unsettled_attempts, work_action_head, operate_action_head, schema_epoch)
+      VALUES ($1, CAST($2 AS integer), $3, $4, ${String(platformSchemaEpoch)})
+      ON CONFLICT (process_instance_id) DO UPDATE
+      SET unsettled_attempts = CASE WHEN stored.unsettled_attempts + 1 < excluded.unsettled_attempts THEN excluded.unsettled_attempts ELSE stored.unsettled_attempts + 1 END,
+          incomplete = true
+      RETURNING unsettled_attempts
+    `,
+    values: [Buffer.from(processInstanceId, "utf8"), atLeast, actionHeads.work, actionHeads.operate],
+  });
+  const attempts = time(row?.unsettled_attempts);
+  if (attempts >= unsettledAttemptsAtFault) for (const part of parts) await part.store(session, nowEpochMs);
+  return attempts;
 }
 
 function timeOrNull(value: unknown): number | null {

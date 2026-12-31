@@ -13,6 +13,7 @@ import { longestFamilyPauseMs, recoveryBackoffMs } from "./recovery-backoff.js";
 import type {
   FailLeaseInput,
   RecoveryCause,
+  RecoveryDatabaseApply,
   RecoveryGivenUp,
   RecoveryHandlerOutcome,
   RecoveryLease,
@@ -307,7 +308,7 @@ export class RecoveryLoop {
         case RecoveryHandlerOutcomeKind.Complete: {
           const written: { givenUp: RecoveryGivenUp | void } = { givenUp: undefined };
           const settled = await this.#settle(fencedLease, "completed", async () =>
-            await this.#store.complete(fencedLease, async (session) => { written.givenUp = await outcome.apply(session); }), batch);
+            await this.#store.complete(fencedLease, async (session) => { written.givenUp = await outcome.apply(session); }), batch, outcome.ifRefused);
           if (settled && written.givenUp) this.#options.reportFailure(new RecoveryItemGivenUpError(fencedLease.itemKey, written.givenUp.reason, null));
           return;
         }
@@ -317,6 +318,7 @@ export class RecoveryLoop {
             fencedLease,
             outcome.apply === undefined ? { retryDelayMs } : { retryDelayMs, apply: outcome.apply },
             batch,
+            outcome.ifRefused,
           );
           return;
         }
@@ -348,8 +350,9 @@ export class RecoveryLoop {
     lease: RecoveryLease,
     input: RetryLeaseInput,
     batch: Batch,
+    ifRefused?: RecoveryDatabaseApply,
   ): Promise<void> {
-    await this.#settle(lease, "retried", async () => await this.#store.retry(lease, input), batch);
+    await this.#settle(lease, "retried", async () => await this.#store.retry(lease, input), batch, ifRefused);
   }
 
   /**
@@ -364,8 +367,10 @@ export class RecoveryLoop {
     settledField: SettledField,
     write: () => Promise<LeaseMutationResult>,
     batch: Batch,
+    ifRefused?: RecoveryDatabaseApply,
   ): Promise<boolean> {
     let lostToAnother: boolean;
+    let refused: boolean;
     try {
       const result = await write();
       recordMutation(result, batch.run, settledField);
@@ -377,11 +382,12 @@ export class RecoveryLoop {
       }
       this.#options.reportFailure(error);
       lostToAnother = error instanceof RecoveryRaceLostError || isLostWait(error);
+      refused = areRefusedValues(error);
     }
     if (!lostToAnother && !await this.#confirmStore(batch)) return false;
     try {
       const retryDelayMs = lostToAnother ? this.#options.retryDelayMs : recoveryBackoffMs(this.#options.retryDelayMs, lease.attempt);
-      recordMutation(await this.#store.retry(lease, { retryDelayMs }), batch.run, "retried");
+      recordMutation(await this.#store.retry(lease, refused && ifRefused !== undefined ? { retryDelayMs, apply: ifRefused } : { retryDelayMs }), batch.run, "retried");
     } catch (error: unknown) {
       // The lease runs out, so that the item is free again by itself.
       this.#options.reportFailure(error);
@@ -410,6 +416,11 @@ export class RecoveryLoop {
  */
 function isLostWait(error: unknown): boolean {
   return error instanceof Error && "code" in error && (error.code === "55P03" || error.code === "40P01");
+}
+
+/** Whether PostgreSQL refused the values of a statement: a data exception or a constraint. */
+function areRefusedValues(error: unknown): boolean {
+  return error instanceof Error && "code" in error && typeof error.code === "string" && /^2[23][0-9A-Z]{3}$/u.test(error.code);
 }
 
 function validateLoopOptions(options: RecoveryLoopOptions): void {

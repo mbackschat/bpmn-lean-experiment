@@ -22,6 +22,8 @@ export type RecoveryLease = Readonly<{
   workerId: Uint8Array;
   leaseExpiresAtEpochMs: number;
   attempt: number;
+  /** Whether the attempt before wrote nothing until its lease ran out, as one whose Worker ended does. */
+  leftBehind?: boolean;
 }>;
 
 export type EnqueueCandidatesInput = Readonly<{
@@ -121,15 +123,15 @@ export type RecoveryCause = Readonly<{ error: unknown }> | null;
 /** That a write ended its item for good without what the item was for. `reason` is one of a few fixed codes and quotes nothing stored. */
 export type RecoveryGivenUp = Readonly<{ reason: string }>;
 
+/**
+ * `ifRefused` is written with the return of the item where PostgreSQL refused the values that `apply` wrote (classes 22 and 23 of its error
+ * codes): the item may stay so for good, and this is what somebody can learn of it. Any other failure may pass by itself.
+ */
+type WrittenOutcome<Applied> = Readonly<{ apply: (session: PostgresqlSession) => Promise<Applied>; ifRefused?: RecoveryDatabaseApply }>;
+
 export type RecoveryHandlerOutcome = Readonly<{ cause: RecoveryCause }> & (
-  | Readonly<{
-      kind: RecoveryHandlerOutcomeKind.Complete;
-      apply: (session: PostgresqlSession) => Promise<RecoveryGivenUp | void>;
-    }>
-  | Readonly<{
-      kind: RecoveryHandlerOutcomeKind.Undecided;
-      apply?: (session: PostgresqlSession) => Promise<void>;
-    }>
+  | Readonly<{ kind: RecoveryHandlerOutcomeKind.Complete }> & WrittenOutcome<RecoveryGivenUp | void>
+  | Readonly<{ kind: RecoveryHandlerOutcomeKind.Undecided }> & Partial<WrittenOutcome<void>>
   | Readonly<{ kind: RecoveryHandlerOutcomeKind.Retry }>
   | Readonly<{
       kind: RecoveryHandlerOutcomeKind.Fail;

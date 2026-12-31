@@ -256,7 +256,7 @@ function decodeRead(
     if (known === undefined) instances.set(ordinal, [row]);
     else known.push(row);
   }
-  const freshAt = [...instances.values()].flatMap(([row]) => row!.fresh_at_epoch_ms === null ? [] : [safeCount(row!.fresh_at_epoch_ms)]);
+  const freshAt = [...instances.values()].flatMap(([row]) => row!.fresh_at_epoch_ms === null || row!.unread_cause !== null ? [] : [safeCount(row!.fresh_at_epoch_ms)]);
   const lastReadingEpochMs = Math.min(nowEpochMs, safeCount(first.last_answer_at_epoch_ms));
   const observedAfterEpochMs = freshAt.reduce((oldest, epochMs) => Math.min(oldest, epochMs), lastReadingEpochMs);
 
@@ -310,15 +310,15 @@ function decodeInstance(
 ): DecodedInstance {
   const [row] = rows;
   const { instance: hostingInstance } = decodePostgresqlOperateRegistration(row);
+  if (row.unread_cause !== null) {
+    if (row.incident_json !== null) throw new TypeError("an instance that could not be read has an incident");
+    return { unread: { hostingInstance, cause: decodeUnreadCause(row.unread_cause, "stored unread cause"), sinceEpochMs: Math.min(nowEpochMs, safeCount(row.unread_since_epoch_ms)) } };
+  }
   if (row.fresh_at_epoch_ms === null || row.held_steps_json === null) {
     // Without a part the instance was read before its incidents were asked for, so it is read again.
     return { unread: row.fresh_at_epoch_ms !== null || row.unanswered_since_epoch_ms === null
       ? { hostingInstance, cause: UnreadCause.NotReadYet, sinceEpochMs: observedAfterEpochMs }
       : { hostingInstance, cause: UnreadCause.Unanswered, sinceEpochMs: Math.min(nowEpochMs, safeCount(row.unanswered_since_epoch_ms)) } };
-  }
-  if (row.unread_cause !== null) {
-    if (row.incident_json !== null) throw new TypeError("an instance that could not be read has an incident");
-    return { unread: { hostingInstance, cause: decodeUnreadCause(row.unread_cause, "stored unread cause"), sinceEpochMs: Math.min(nowEpochMs, safeCount(row.unread_since_epoch_ms)) } };
   }
   const incidents = rows.filter(({ incident_json: json }) => json !== null).map((incidentRow) => decodeSnapshotIncident(incidentRow, hostingInstance));
   const unsupportedIncidents = decodeStoredUnsupportedIncidents(row.unsupported_incidents_json);

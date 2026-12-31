@@ -431,6 +431,7 @@ function createDomainRecoveryBindings(
       maxTasks: config.maxWorkTasksPerProcess,
     }),
     candidateLimit: config.candidateLimit,
+    reportFailure: (error) => reportFailure(RecoveryWorkerFamily.InstancesReading, error),
   });
 
   return [
@@ -568,7 +569,7 @@ function createDomainRecoveryBindings(
       family: RecoveryWorkerFamily.InstancesReading,
       listCandidateKeys: async () => await instanceReading.listDue(),
       listWished: async () => await instanceReading.listLongestUnread(),
-      handle: async (lease, context) => await instanceReading.handle(lease.itemKey, context),
+      handle: async (lease, context) => await instanceReading.handle(lease, context),
     },
   ];
 }

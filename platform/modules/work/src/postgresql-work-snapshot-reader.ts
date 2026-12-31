@@ -306,7 +306,7 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): Decoded
     if (known === undefined) instances.set(ordinal, [row]);
     else known.push(row);
   }
-  const freshAt = [...instances.values()].flatMap(([row]) => row!.fresh_at_epoch_ms === null ? [] : [safeCount(row!.fresh_at_epoch_ms, "time of a reading")]);
+  const freshAt = [...instances.values()].flatMap(([row]) => row!.fresh_at_epoch_ms === null || row!.unread_cause !== null ? [] : [safeCount(row!.fresh_at_epoch_ms, "time of a reading")]);
   const lastReadingEpochMs = Math.min(nowEpochMs, safeCount(first.last_answer_at_epoch_ms, "last answer"));
   const observedAfterEpochMs = freshAt.reduce((oldest, epochMs) => Math.min(oldest, epochMs), lastReadingEpochMs);
 
@@ -371,15 +371,15 @@ function decodeInstance(
   const [row] = rows;
   const registration = decodePostgresqlRegistration(row);
   const { instance: hostingInstance } = registration;
+  if (row.unread_cause !== null) {
+    if (row.task_json !== null) throw new TypeError("an instance that could not be read has a task");
+    return { unread: { hostingInstance, cause: decodeUnreadCause(row.unread_cause, "stored unread cause"), sinceEpochMs: Math.min(nowEpochMs, safeCount(row.unread_since_epoch_ms, "unread since")) } };
+  }
   if (row.fresh_at_epoch_ms === null || row.unsupported_tasks_json === null) {
     // Without a part the instance was read before the tasks were asked for, so it is read again.
     return { unread: row.fresh_at_epoch_ms !== null || row.unanswered_since_epoch_ms === null
       ? { hostingInstance, cause: UnreadCause.NotReadYet, sinceEpochMs: observedAfterEpochMs }
       : { hostingInstance, cause: UnreadCause.Unanswered, sinceEpochMs: Math.min(nowEpochMs, safeCount(row.unanswered_since_epoch_ms, "unanswered since")) } };
-  }
-  if (row.unread_cause !== null) {
-    if (row.task_json !== null) throw new TypeError("an instance that could not be read has a task");
-    return { unread: { hostingInstance, cause: decodeUnreadCause(row.unread_cause, "stored unread cause"), sinceEpochMs: Math.min(nowEpochMs, safeCount(row.unread_since_epoch_ms, "unread since")) } };
   }
   const tasks = rows.filter(({ task_json: json }) => json !== null).map((taskRow) => decodeSnapshotTask(taskRow, registration));
   return {

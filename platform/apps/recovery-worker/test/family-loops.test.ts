@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import {
   LeaseMutationResult,
   RecoveryHandlerOutcomeKind,
@@ -408,6 +409,14 @@ test("a given-up item's line keeps the class of the error behind it, and neither
   assert.equal(lines[0]!.includes("4711"), false);
   const { reason, processInstanceId, error } = JSON.parse(lines[0]!);
   assert.deepEqual([reason, processInstanceId, error.cause.name], ["unlisted", "instance", "TypeError"]);
+});
+
+test("an instance that ends its Workers has a line of its own, with its id and without a pause between two", () => {
+  const lines: string[] = [];
+  const report = createRecoveryFailureReporter({ writeLine: (line) => lines.push(line) });
+  for (const processInstanceId of ["one", "two"]) report(RecoveryWorkerFamily.InstancesReading, new DiagnosedFailure(FailureDiagnosis.InstanceEndsAttempts, { processInstanceId }));
+  assert.deepEqual(lines.map((line) => JSON.parse(line)).map(({ family, error }) => [family, error.processInstanceId, error.message]),
+    ["one", "two"].map((id) => ["instances.reading", id, FailureDiagnosis.InstanceEndsAttempts]));
 });
 
 test("closed domain failure evidence is deterministic bounded data and handler infrastructure escapes", async () => {

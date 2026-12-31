@@ -191,7 +191,7 @@ One instance that cannot be read keeps neither the incident list nor the work li
 | `taskCompleted` | in shared mode, somebody completed a task of the instance after it was read, and nothing else was done with it; the time is that of its last reading |
 | `unanswered` | the engine did not answer |
 | `unknown` | the engine does not know the instance |
-| `unreadable` | the engine answered, and the answer does not follow its published schema; or what the platform stored of the instance is damaged |
+| `unreadable` | the engine answered, and the answer does not follow its published schema or cannot be stored; or two recovery Workers in a row ended while they read the instance; or what the platform stored of the instance is damaged |
 
 The note holds no message, no value and no damaged place; those stay in the operator's records. The detail of one entry and the actions on it [need no list](#one-entry-without-the-list). The page says above the entries that the list is incomplete, and never calls it empty while something is missing. If the engine stops answering for everybody, the list stays [as it was](#how-old-a-list-is). It is unavailable as a whole only where nothing was ever read.
 

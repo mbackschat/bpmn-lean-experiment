@@ -8,7 +8,7 @@ import {
 } from "@bpmn-lean/platform-operate";
 import type { BoundIncidentAction, IncidentActionBinding, IncidentActionResult } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { InstanceLookService, PostgresqlInstanceLookRepository } from "@bpmn-lean/platform-recovery-runtime";
+import { InstanceLookService, LeaseMutationResult, PostgresqlInstanceLookRepository } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryHandlerOutcome } from "@bpmn-lean/platform-recovery-runtime";
 import { PostgresqlOpenTasks, PostgresqlWorkRepository, PostgresqlWorkSnapshotReader, PostgresqlWorkTaskLookup } from "@bpmn-lean/platform-work";
 import type { WorkCompletionBinding, WorkTaskReference } from "@bpmn-lean/platform-work";
@@ -52,6 +52,7 @@ export function openLists(runtime: PostgresqlRuntime) {
   const states = new Map<string, EngineState>();
   const steps = new Map<string, number>();
   const asked: string[] = [];
+  const reported: unknown[] = [];
   /** `isListed` is whether Temporal gives its list, and `answersIn` holds each answer back until it is through. */
   const engine = {
     states, asked, isListed: true, isWorking: true, hasForms: true, activities: false, answersIn: async (_id: string): Promise<void> => undefined,
@@ -84,7 +85,7 @@ export function openLists(runtime: PostgresqlRuntime) {
   }
 
   const reading = new InstanceReading({
-    database: runtime, family: readingFamily, engine: { read }, candidateLimit: 1_000,
+    database: runtime, family: readingFamily, engine: { read }, candidateLimit: 1_000, reportFailure: (error) => { reported.push(error); },
     incidents: new PostgresqlOpenIncidents({ maxIncidentsPerProcess: maxEntries }),
     tasks: new PostgresqlOpenTasks({
       maxTasks: maxEntries,
@@ -110,7 +111,11 @@ export function openLists(runtime: PostgresqlRuntime) {
   });
 
   const due = async () => await reading.listDue();
-  const prepare = async (key: Uint8Array, withinMs = 10_000): Promise<RecoveryHandlerOutcome> => await reading.handle(key, { deadlineEpochMs: Date.now() + withinMs });
+  /** `leftBehind` is for an attempt after one that ended with its Worker. */
+  const prepare = async (key: Uint8Array, withinMs = 10_000, leftBehind = false): Promise<RecoveryHandlerOutcome> => await reading.handle({ itemKey: key, leftBehind }, {
+    deadlineEpochMs: Date.now() + withinMs,
+    applyWhileOwned: async (apply) => { await runtime.transaction(async (session) => { await apply(session); }); return LeaseMutationResult.Applied; },
+  });
   const store = async (outcome: RecoveryHandlerOutcome): Promise<void> => {
     if ("apply" in outcome && outcome.apply !== undefined) await runtime.transaction(async (session) => { await outcome.apply!(session); });
   };
@@ -124,7 +129,7 @@ export function openLists(runtime: PostgresqlRuntime) {
   const look = async (): Promise<unknown> => (await lookService.step(Date.now() + 10_000))?.error ?? null;
 
   return {
-    operate, work, engine, due, prepare, store, turn, look,
+    operate, work, engine, reported, due, prepare, store, turn, look,
     start: async (...ids: readonly string[]) => {
       for (const id of ids) {
         await operate.recordConfirmed(processPublication(id));

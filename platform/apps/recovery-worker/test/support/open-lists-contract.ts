@@ -1,6 +1,7 @@
 /** What both lists tell of the open instances while the engine and its list fail in each of the ways they can, over SQLite and over the real database. */
 import assert from "node:assert/strict";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { IncidentSnapshotUnavailableError } from "@bpmn-lean/platform-operate";
 import { WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
@@ -137,6 +138,43 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     assert.ok(!JSON.stringify(await work.read()).includes("secret"));
   },
 
+  "an instance that ends its Worker each time is told as unreadable after the second one and once in the log, until an attempt comes through": async (runtime) => {
+    const p = openLists(runtime);
+    const lists = p.lists();
+    await p.start("deadly", "good");
+    p.engine.states.set("deadly", "silent");
+    /** A Worker that takes the instance up after the one before ended in it, and ends in it too. */
+    const attempt = async () => await p.prepare(Buffer.from("deadly"), 10_000, true);
+    for (const read of [false, true]) {
+      if (read) {
+        p.engine.states.set("deadly", "running");
+        assert.ok((await p.turn()).includes("deadly"));
+        await p.look();
+        await bothSeen(lists, ["deadly", "good"], {}, "the next answer makes it whole");
+        assert.deepEqual(await p.turn(), []);
+      } else {
+        for (const key of await p.due()) if (Buffer.from(key).toString() === "good") await p.store(await p.prepare(key));
+      }
+      p.reported.length = 0;
+      await attempt();
+      await bothSeen(lists, read ? ["deadly", "good"] : ["good"], read ? {} : { notReadYet: 1 }, "one Worker may have been stopped");
+      await p.pass(minute);
+      for (let further = 0; further < 3; further += 1) {
+        await attempt();
+        await bothSeen(lists, ["good"], { unreadable: 1 });
+      }
+      assert.deepEqual(p.reported.map((error) => error instanceof DiagnosedFailure && [error.diagnosis, error.processInstanceId]), [[FailureDiagnosis.InstanceEndsAttempts, "deadly"]]);
+      assert.ok((await p.due()).some((key) => Buffer.from(key).toString() === "deadly"), "it stays due");
+    }
+    p.engine.states.set("deadly", "running");
+    await p.turn();
+    p.engine.states.set("deadly", "silent");
+    p.reported.length = 0;
+    await p.store(await attempt());
+    await attempt();
+    assert.deepEqual(p.reported, [], "an attempt that could write down the silence was none that settled nothing");
+  },
+
   "an instance that one module had no registration of when it was read is read again as soon as it has": async (runtime) => {
     const p = openLists(runtime);
     const [incidents, work] = p.lists();
@@ -155,6 +193,23 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     assert.deepEqual(await p.turn(), []);
   },
 
+  "an instance whose result the database refuses is told as unreadable at once and stays due": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("good", "refused");
+    await p.turn();
+    await p.look();
+    await p.pass(minute);
+    p.engine.step("refused");
+    await p.look();
+    const [key] = await p.due();
+    const outcome = await p.prepare(key!);
+    assert.ok("ifRefused" in outcome && outcome.ifRefused !== undefined);
+    await runtime.transaction(async (session) => { await outcome.ifRefused!(session); });
+    await bothSeen(p.lists(), ["good"], { unreadable: 1 });
+    assert.deepEqual(await p.turn(), ["refused"]);
+    await bothSeen(p.lists(), ["good", "refused"], {});
+  },
+
   "stored rows that are damaged are told as one unreadable instance, whose other list goes on, until they are repaired": async (runtime) => {
     const p = openLists(runtime);
     await p.start("a", "b", "c");
@@ -168,8 +223,8 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
       assert.deepEqual([(await seen(list)).told, (await list.read()).unread.map(({ cause }) => cause)], [["a", "c"], ["unreadable"]], list.name);
       assert.deepEqual((await seen(other)).told, ["a", "b", "c"]);
       assert.equal(list.reported.length, 1, "once, however often it is read");
+      await p.pass(minute);
       p.engine.step("b");
-      await runtime.query({ text: "UPDATE bpmn_platform.instance_look SET rests_until_epoch_ms = began_at_epoch_ms" });
       await p.look();
       assert.deepEqual(await p.turn(), ["b"]);
       assert.deepEqual((await seen(other)).told, ["a", "b", "c"], "the other module's registration is enough to ask the engine");

@@ -54,9 +54,10 @@ No failure waits for this line. Standard error says at once why something failed
 |---|---|---|
 | `recoveryFailure` | a step met an error, and the item goes on as its outcome says; or the write of its outcome, or the list of the family's items, failed and is tried again | `family`, or `engine` for a read that the engine host failed for any family, `error`, and `repeated` or `others` where earlier ones were not told |
 | `recoveryFailure` with a `reason` | an item is [given up for good](#items-given-up-for-good) | `family`, `reason`, `processInstanceId` or `itemKeySha256`, and `error`, whose `cause` is the error behind it where there is one |
+| `recoveryFailure` of `instances.reading` with an `error.processInstanceId` | [two attempts in a row to read this instance](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#instances-that-could-not-be-read) ended with their Worker, and both lists tell it as unreadable; it is written once, and again only after an answer came through in between | `family`, `error` |
 | `recoveryWorkerFailure` | [the worker ends](#when-the-worker-ends), with exit status 1; a wrong setting of [the connection to Temporal](../../../docs/ARCHITECTURE.md#the-connection-to-temporal) is told as a plain sentence instead | `message`, `family` where one family ended it, `error` with its `cause` |
 
-The same `recoveryFailure` of a family has one line in five minutes, but one with a `reason` is never held back. A step that waits because the engine answered that it cannot tell has no line of its own and only counts as `retried` in the summary.
+The same `recoveryFailure` of a family has one line in five minutes, but one with a `reason` or with an instance that ended its Workers is never held back. A step that waits because the engine answered that it cannot tell has no line of its own and only counts as `retried` in the summary.
 
 ### When the worker ends
 

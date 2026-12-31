@@ -252,8 +252,11 @@ One instance that cannot be read fails neither the Work nor the incident list. E
 | It gives no answer | keep what was read before, with its age; an instance that was never read is `unanswered` | after pauses that double up to 5 minutes; at once when the engine answers for another instance after an outage of more than 30 seconds |
 | It does not know the instance | `unknown`, until an operator [releases it](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-temporal-does-not-know) or the engine answers for it | after pauses that double up to 5 minutes |
 | The answer for one list cannot be read or stored under its rules | `unreadable` in that list; the other one has its part | as above |
+| Its answer ends the recovery Worker, or PostgreSQL refuses the values that come of it | `unreadable` in both lists | as above; after a Worker that ended, once its lease ran out |
 
-What is stored can be damaged as well. Such an instance is `unreadable` too, from the moment the damage is there, and its other list goes on. The next reading heals damage in the entries. Damage in the registration stays until somebody repairs the row, and the recovery log names it. An instance whose result the database refuses each time, or whose reading ends its Worker each time, keeps its last reading with its age, or stays `notReadYet`. The recovery log names the refused write, and nothing names the other case.
+What is stored can be damaged as well. Such an instance is `unreadable` too, from the moment the damage is there, and its other list goes on. The next reading heals damage in the entries. Damage in the registration stays until somebody repairs the row, and the recovery log names it.
+
+A Worker that ended says nothing of what it was at. The next Worker that takes the instance up finds a lease that ran out, and notes one attempt that settled nothing before it asks the engine itself. One such attempt may only have met a Worker that was stopped. The second in a row makes the instance `unreadable` and writes [one line with its id](../platform/apps/recovery-worker/README.md#what-the-worker-writes). Any answer or silence of the engine that can be stored ends the count. Values that PostgreSQL refused are proof at the first attempt, and the log has the refusal already.
 
 ### Instances registered after a list was read
 

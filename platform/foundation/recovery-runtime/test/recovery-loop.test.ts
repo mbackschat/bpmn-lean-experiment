@@ -752,6 +752,24 @@ test("an item whose write failed is given back while the store is one to work wi
   }
 });
 
+test("what an item has to say where PostgreSQL refuses its values is written with its return, and after no other failure", async () => {
+  for (const [error, expected] of [
+    [Object.assign(new Error("check"), { code: "23514" }), ["refused"]], [Object.assign(new Error("text"), { code: "22021" }), ["refused"]],
+    [Object.assign(new Error("lock"), { code: "55P03" }), []], [Object.assign(new Error("shutdown"), { code: "57P01" }), []], [new Error("Connection terminated unexpectedly"), []],
+  ] as const) {
+    for (const kind of [RecoveryHandlerOutcomeKind.Complete, RecoveryHandlerOutcomeKind.Undecided] as const) {
+      const store = new FakeLeaseStore([lease(1)]);
+      store.outcomeErrors.push(error);
+      const written: string[] = [];
+      const run = await new RecoveryLoop(store, loopOptions({
+        handle: async () => ({ kind, cause: null, apply: async () => { written.push("answer"); }, ifRefused: async () => { written.push("refused"); } }),
+        reportFailure: () => undefined,
+      })).runOnce();
+      assert.deepEqual([run.retried, written], [1, expected], `${kind}: ${error.message}`);
+    }
+  }
+});
+
 test("reports every polling result before sleeping or starting another batch", async () => {
   const controller = new AbortController();
   const safetyAbort = setTimeout(() => controller.abort(), 20);

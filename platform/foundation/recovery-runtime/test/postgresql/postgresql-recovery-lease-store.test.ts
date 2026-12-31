@@ -393,7 +393,11 @@ if (baseUrl === undefined) {
     assert.deepEqual([(await heir.claim(false))?.lease.itemKey[0], (await heir.claim(false))?.lease.itemKey[0]], [1, 2], "what it had not begun is free at once");
     await firstRuntime.query({ text: "SELECT pg_sleep(0.12)" });
     const inherited = await heir.claim(false);
-    assert.deepEqual([inherited?.lease.itemKey[0], inherited?.lease.attempt], [0, 2]);
+    assert.deepEqual([inherited?.lease.itemKey[0], inherited?.lease.attempt, inherited?.lease.leftBehind], [0, 2, true]);
+    assert.ok(inherited);
+    await store.retry(inherited.lease, { retryDelayMs: 0 });
+    const [again] = await claimDue(store, claim("shared-round", some.slice(0, 1), "worker-a"));
+    assert.deepEqual([again?.attempt, again?.leftBehind], [3, undefined], "an attempt that gave the item back left nothing behind");
   });
 
   test("a claim reads no more pages with 1,000 items waiting than with 100", async (context) => {

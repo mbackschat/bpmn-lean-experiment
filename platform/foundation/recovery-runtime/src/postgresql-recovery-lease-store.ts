@@ -36,6 +36,7 @@ type ClaimedRow = PostgresqlRow & Readonly<{
   item_key: Uint8Array;
   lease_expires_at_epoch_ms: string | number;
   attempt_count: string | number;
+  left_behind: boolean;
 }>;
 
 type LockedLeaseRow = PostgresqlRow & Readonly<{
@@ -134,7 +135,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
       text: `
         /* recovery:claim-first */
         WITH first AS MATERIALIZED (
-          SELECT waiting.item_key
+          SELECT waiting.item_key, waiting.state = 'leased' AS left_behind
           FROM unnest($2::bytea[]) WITH ORDINALITY AS offered(item_key, place)
           JOIN bpmn_platform.recovery_leases AS waiting
             ON waiting.family = $1 AND waiting.item_key = offered.item_key
@@ -163,7 +164,8 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
           lease.item_key,
           floor(extract(epoch FROM lease.lease_expires_at) * 1000)::bigint
             AS lease_expires_at_epoch_ms,
-          lease.attempt_count
+          lease.attempt_count,
+          first.left_behind
       `,
       values: [family, itemKeys.map((key) => Buffer.from(key)), firstAttempt, leaseToken, Buffer.from(workerId), leaseDurationMs],
     });
@@ -176,6 +178,7 @@ export class PostgresqlRecoveryLeaseStore implements RecoveryLeaseStore {
       workerId,
       leaseExpiresAtEpochMs: decodeSafeInteger(row.lease_expires_at_epoch_ms, "lease_expires_at_epoch_ms"),
       attempt: decodePositiveSafeInteger(row.attempt_count, "attempt_count"),
+      ...(row.left_behind === true ? { leftBehind: true } : {}),
     };
   }
 

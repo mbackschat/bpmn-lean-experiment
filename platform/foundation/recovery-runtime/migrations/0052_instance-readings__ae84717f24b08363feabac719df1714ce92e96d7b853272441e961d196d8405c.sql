@@ -24,6 +24,8 @@ CREATE TABLE bpmn_platform.instance_readings (
   unanswered_since_epoch_ms bigint CHECK (unanswered_since_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- Whether a part of the answer could not be used, so that the instance is asked again although nothing in it changes.
   incomplete boolean NOT NULL DEFAULT false,
+  -- How many attempts in a row settled nothing, as their Worker ended in them or the database refused what they wrote.
+  unsettled_attempts integer NOT NULL DEFAULT 0 CHECK (unsettled_attempts >= 0),
   -- The mark the engine told with the reading, NULL where it told none.
   read_mark text CHECK (length(read_mark) > 0),
   -- What the last look that told something new found: the mark in the list, 'none' where the list showed the instance without one,
@@ -44,7 +46,7 @@ CREATE TABLE bpmn_platform.instance_readings (
   -- The schema of the release that stored the reading. Another one may read more or store it in another form, so it reads the instance anew.
   schema_epoch integer NOT NULL CHECK (schema_epoch > 0),
   CHECK ((readings_in_vain = 0) = (read_again_at_epoch_ms IS NULL)),
-  CHECK (read_at_epoch_ms IS NOT NULL OR unanswered_since_epoch_ms IS NOT NULL)
+  CHECK (read_at_epoch_ms IS NOT NULL OR unanswered_since_epoch_ms IS NOT NULL OR unsettled_attempts > 0)
 );
 
 CREATE INDEX instance_readings_read_at_idx ON bpmn_platform.instance_readings (read_at_epoch_ms);

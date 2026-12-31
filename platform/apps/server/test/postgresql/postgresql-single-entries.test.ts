@@ -142,6 +142,46 @@ if (baseUrl === undefined) {
     assert.equal(told.length, 2, "each damage is reported once, by the server whose list has it");
   });
 
+  test("a search before every instance was read finds what was read and says that instances are missing, until all are read", async () => {
+    await runtime.query({ text: "TRUNCATE bpmn_platform.operate_process_instances, bpmn_platform.work_processes CASCADE; UPDATE bpmn_platform.operate_incident_snapshot_control SET population_head = 0; UPDATE bpmn_platform.work_snapshot_control SET population_head = 0" });
+    await runtime.query({ text: emptyReadings });
+    for (const entries of [tasks, incidents, holds]) entries.clear();
+    const ids = ["filled-1", "filled-2", "filled-3"];
+    for (const id of ids) {
+      tasks.set(id, reviewTask(id));
+      incidents.set(id, failedEffect(id));
+      await operate.recordConfirmed({ ...publication(id), businessKey: `Order 4711 ${id}` });
+      await work.recordConfirmedProcessInstance(publication(id));
+    }
+    const servers = await Promise.all(["ann", "otto"].map(async (actorId) =>
+      await createSharedReplica({ connectionString: database.connectionString, engine: engine(), reports, actorId })));
+    try {
+      const [ann, otto] = await Promise.all(servers.map(async (server) => await server.listen()));
+      const found = async (words: string) => {
+        const tasksFound = await requestJson(ann!, workTasksPath(words), 200) as WorkTaskSnapshot;
+        const incidentsFound = await requestJson(otto!, incidentsPath(words), 200) as PublicIncidentSnapshot;
+        return [
+          [tasksFound.tasks.map(({ task }) => task.id.processInstanceId).toSorted(), tasksFound.unread?.causes.map(({ cause, processInstances }) => [cause, processInstances])],
+          [incidentsFound.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId).toSorted(), incidentsFound.unread?.causes.map(({ cause, processInstances }) => [cause, processInstances])],
+        ];
+      };
+      await lookAtList(runtime);
+      for (const [read, unread] of [[["filled-1"], [["notReadYet", 2]]], [ids, undefined]] as const) {
+        await readInstances(read);
+        await wait(2_100);
+        for (const words of ["4711", "review filled", "charge filled"]) {
+          const [tasksFound, incidentsFound] = await found(words);
+          if (words !== "charge filled") assert.deepEqual(tasksFound, [read, unread], `${words} among the tasks`);
+          if (words !== "review filled") assert.deepEqual(incidentsFound, [read, unread], `${words} among the incidents`);
+        }
+        assert.deepEqual(await found("filled-3"), read.length === 1 ? [[[], unread], [[], unread]] : [[["filled-3"], undefined], [["filled-3"], undefined]], "nothing found is not told as nothing there");
+      }
+    } finally {
+      await Promise.all(servers.map(async (server) => { await server.close(); }));
+    }
+    assert.deepEqual(reports, []);
+  });
+
   async function bothLists(ann: string, otto: string): Promise<readonly [WorkTaskSnapshot, PublicIncidentSnapshot]> {
     return [await requestJson(ann, workTasksPath(), 200) as WorkTaskSnapshot, await requestJson(otto, incidentsPath(), 200) as PublicIncidentSnapshot];
   }
@@ -212,10 +252,14 @@ if (baseUrl === undefined) {
 
   /** Reads every open instance once, as the recovery Workers do. */
   async function readBothLists(): Promise<void> {
-    const [openIncidents, openTasks] = [new PostgresqlOpenIncidents({ maxIncidentsPerProcess: 10 }), new PostgresqlOpenTasks({ maxTasks: 10, catalogs: noForms })];
     const { rows } = await runtime.query({ text: "SELECT process_instance_id FROM bpmn_platform.open_instances" });
-    for (const { process_instance_id: key } of rows) {
-      const id = Buffer.from(key as Uint8Array).toString();
+    await readInstances(rows.map(({ process_instance_id: key }) => Buffer.from(key as Uint8Array).toString()));
+    await lookAtList(runtime);
+  }
+
+  async function readInstances(ids: readonly string[]): Promise<void> {
+    const [openIncidents, openTasks] = [new PostgresqlOpenIncidents({ maxIncidentsPerProcess: 10 }), new PostgresqlOpenTasks({ maxTasks: 10, catalogs: noForms })];
+    for (const id of ids) {
       await (await beginReading(runtime, id, async () => {
         const [hosting, workRegistration] = [await openIncidents.registered(runtime, id), await openTasks.registered(runtime, id)];
         if (hosting === null || "damage" in hosting || workRegistration === null || "damage" in workRegistration) return assert.fail(`${id} is not registered`);
@@ -226,7 +270,6 @@ if (baseUrl === undefined) {
         ];
       }))();
     }
-    await lookAtList(runtime);
   }
 
   async function openInstances(): Promise<number> {

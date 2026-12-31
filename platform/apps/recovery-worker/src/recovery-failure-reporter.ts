@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { decodeDefinitionsRecoveryCandidateKey, DefinitionsRecoveryFamily, PostgresqlDefinitionsRecoveryFailureCode, startGivenUp } from "@bpmn-lean/platform-definitions";
 import { createFailureReporter, writeFailureLine, writeToStderr } from "@bpmn-lean/platform-failure-log";
 import type { FailureReporter, FailureReporterOptions } from "@bpmn-lean/platform-failure-log";
@@ -15,17 +16,22 @@ export type RecoveryFailureFamily = RecoveryWorkerFamily | "engine";
 const event = "recoveryFailure";
 
 /**
- * Tells failures as `createFailureReporter` does, but every item that is given up for good in a line of its own. No Worker
- * meets such an item again, so a line held back would never be told, and there are no more lines than such items.
+ * Tells failures as `createFailureReporter` does, but every item that is given up for good, and every instance that ends its Workers, in a
+ * line of its own. Each is told only once, so a line held back would never be told, and there are no more lines than such items.
  */
 export function createRecoveryFailureReporter(options: FailureReporterOptions = {}): FailureReporter<RecoveryFailureFamily> {
   const report = createFailureReporter<RecoveryFailureFamily>(event, options);
   return (family, error) => {
+    const writeLine = options.writeLine ?? writeToStderr;
+    if (error instanceof DiagnosedFailure && error.diagnosis === FailureDiagnosis.InstanceEndsAttempts) {
+      writeFailureLine({ event, family }, error, writeLine);
+      return;
+    }
     if (family === "engine" || !(error instanceof RecoveryItemGivenUpError)) {
       report(family, error);
       return;
     }
-    writeFailureLine({ event, family, reason: listedReason(error.reason), ...identityOf(family, error.itemKey) }, error, options.writeLine ?? writeToStderr);
+    writeFailureLine({ event, family, reason: listedReason(error.reason), ...identityOf(family, error.itemKey) }, error, writeLine);
   };
 }
 
