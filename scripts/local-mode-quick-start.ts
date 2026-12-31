@@ -48,6 +48,7 @@ export type QuickStart = Readonly<{
   question: string;
   server: string;
   nextDay: Readonly<{ temporal: string; worker: string; server: string }>;
+  secondWorker: string;
 }>;
 
 /** The blocks of the quick start by what they are for; fails where the text has another number of them than this walk knows. */
@@ -63,9 +64,10 @@ export async function quickStart(): Promise<QuickStart> {
   const [setUp, worker] = await under("4. Set the engine up once, then start its Worker, in the second terminal", 2);
   const [question, server] = await under("5. Start the server, in the third terminal", 2);
   const [temporalAgain, workerAgain, serverAgain] = await under("Start again the next day", 3);
+  const [secondWorker] = await under("Long instances after a restart", 1);
   return {
     install: install!, settings: settings!, temporal: temporal!, setUp: setUp!, worker: worker!, question: question!, server: server!,
-    nextDay: { temporal: temporalAgain!, worker: workerAgain!, server: serverAgain! },
+    nextDay: { temporal: temporalAgain!, worker: workerAgain!, server: serverAgain! }, secondWorker: secondWorker!,
   };
 }
 
@@ -99,10 +101,10 @@ async function walk(logs: string): Promise<void> {
 
   let asked = 0;
   /** Asks what the text asks before the server is started, again after a few seconds as it says. */
-  const ready = async (): Promise<void> => {
+  const ready = async (ask = text.question): Promise<void> => {
     const until = Date.now() + startMs;
     for (;;) {
-      const question = open(`5-question-${String(asked += 1)}`, text.question);
+      const question = open(`5-question-${String(asked += 1)}`, ask);
       await question.ended(commandMs);
       if (question.output.trimEnd().endsWith(signs.ready)) return;
       if (Date.now() >= until) throw new Error(`the Worker was not ready within ${String(startMs)} ms: ${question.output}`);
@@ -125,6 +127,7 @@ async function walk(logs: string): Promise<void> {
   const page = await fetch(`${signs.origin}/`, { signal: AbortSignal.timeout(15_000) });
   if (!page.ok || !/<script[^>]+src=/u.test(await page.text())) throw new Error(`${signs.origin}/ is not the web application: HTTP ${String(page.status)}`);
 
+  let secondWorker: Terminal | undefined;
   await proveRestartPreservesWork({
     origin: signs.origin,
     fetch,
@@ -141,6 +144,10 @@ async function walk(logs: string): Promise<void> {
       if (end === "0" || !again.output.includes(signs.alreadySetUp) || again.output.includes(signs.setUp)) {
         throw new Error(`a second setup was not refused; it ended with ${end}`);
       }
+      const port = /\bBPMN_WORKER_HEALTH_PORT=(\d+)/u.exec(text.secondWorker)?.[1];
+      if (port === undefined || text.question.includes(`:${port}/`)) throw new Error("the second Worker has no port of its own");
+      secondWorker = open("second-worker", text.secondWorker);
+      await ready(text.question.replace(/:\d+\//u, `:${port}/`));
     },
     sleep: (ms) => delay(ms),
     now: () => Date.now(),
@@ -148,7 +155,8 @@ async function walk(logs: string): Promise<void> {
     token: "quick-start",
     log: (line) => process.stdout.write(`${line}\n`),
   });
-  for (const terminal of [server, worker, temporal]) await terminal.interrupt(stopMs);
+  if (secondWorker === undefined) throw new Error("the second Worker was never started");
+  for (const terminal of [server, secondWorker, worker, temporal]) await terminal.interrupt(stopMs);
 }
 
 /** Puts `temporal` into `programs`: the file that the project's own test server is started from, which downloads it where it is missing. */
