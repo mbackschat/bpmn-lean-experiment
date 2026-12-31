@@ -7,7 +7,6 @@ import { test } from "node:test";
 
 import { ActivityFailure, ApplicationFailure, TimeoutFailure, type ProtoFailure } from "@temporalio/client";
 
-import type { HandlerRequest } from "../src/handler-contract.ts";
 import type { CommandResult, HeldStep, HoldRelease, HostConfig, HostSnapshot } from "../src/host-contract.ts";
 import type { EffectResult } from "../src/port.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
@@ -18,7 +17,7 @@ import { TemporalStandIn, inOrder } from "./temporal-stand-in.ts";
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { createRunProcess, unanswered, untaken } = await load("workflow-host") as typeof import("../src/workflow-host.ts");
 const { unansweredFailure } = await load("handler-errors") as typeof import("../src/handler-errors.ts");
-const { createHostActivities } = await load("activities") as typeof import("../src/activities.ts");
+const { createEffectActivities } = await load("effect-activities") as typeof import("../src/effect-activities.ts");
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
 const { handlerQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
@@ -57,10 +56,11 @@ async function crowd(steps: Readonly<Record<string, string>>, answer: (elementId
   const calls: { readonly elementId: string; readonly key: string; readonly at: number }[] = [];
   const temporal: TemporalStandIn = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
-    activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, handlerTimeoutMs: 24 * 60 * minute, effects: ({ occurrence: { elementId } }: HandlerRequest, { idempotencyKey }) => {
+    // Each Activity counts as old enough to give its step back, since the Worker's clock is not the stand-in's.
+    activities: createEffectActivities({ timeoutMs: 24 * hour, handler: ({ occurrence: { elementId } }, { idempotencyKey }) => {
       calls.push({ elementId, key: idempotencyKey, at: temporal.now });
       return Promise.resolve(answer(elementId));
-    } }) },
+    } }, 0),
     scheduler: { ...inOrder, suggests: () => state.rolls, pick: (open) => state.late ? Math.max(0, open.findIndex(({ timer: waits }) => waits)) : inOrder.pick(open) },
   });
   for (const topic of unserved) temporal.stopPolling(queueOf(topic));
@@ -224,19 +224,19 @@ test("a step nobody took reads as untaken since its first turn though the engine
   assert.ok(once?.sinceMs != null && once.sinceMs >= from + 1_000 && once.sinceMs < from + 4_000, "since the attempt after the one a Worker had");
 });
 
-/** How a Worker ends an Activity whose handler did not answer in the time of its call and threw `handlerErrors` before (`handler-errors.test.ts`). */
-const noAnswer = (handlerErrors = 0): Promise<never> => Promise.reject(unansweredFailure(30_000, handlerErrors));
+/** Ends the call of a handler as one whose time was over, which its Worker judges alike (`handler-errors.test.ts`). */
+const noAnswer = (): Promise<never> => Promise.reject(unansweredFailure(30_000, 0));
 
 test("a step whose handler never answers goes back to the line under the same key and is no untaken step, and its handler's errors stay counted", async () => {
   let calls = 0;
   const run = await crowd({ S: "here" }, () => {
     calls += 1;
-    if (calls === 1) return noAnswer(2);
+    if (calls === 3) return noAnswer();
     throw new Error("always");
   });
   await run.pass(minute);
   const perKey = [...Map.groupBy(run.calls, ({ key }) => key).values()].map(({ length }) => length);
-  assert.deepEqual(perKey, [1 + 3, 5, 5], "two errors were counted before, so the third after it ends the run");
+  assert.deepEqual(perKey, [3 + 3, 5, 5], "two errors were counted before, so the third after it ends the run");
   assert.deepEqual([run.snapshot().holds, run.under()], [[], 0], "its incident is open, and nothing is held");
 });
 
@@ -246,15 +246,17 @@ test("a Run that must continue as new does so once a handler that never answers 
   run.state.rolls = true;
   await run.pass(2 * hour);
   assert.deepEqual([run.temporal.run("W")!.ordinal, run.calls.length], [1, 1], "a call that has its time is never ended or repeated");
-  waiting[0]!(noAnswer(3));
+  waiting[0]!(Promise.reject(new Error("own")));
+  await run.pass(minute);
+  waiting[1]!(noAnswer());
   await run.pass(0);
   run.state.rolls = false;
   await run.pass(1);
   assert.equal(run.temporal.run("W")!.ordinal, 2);
-  assert.deepEqual([new Set(run.calls.map(({ key }) => key)).size, run.calls.length, run.under()], [1, 2, 1]);
+  assert.deepEqual([new Set(run.calls.map(({ key }) => key)).size, run.calls.length, run.under()], [1, 3, 1]);
   assert.deepEqual(run.snapshot().slots.givenBack.map(({ sinceMs, taken }) => [sinceMs, taken]), [[null, true]]);
-  assert.deepEqual(run.temporal.run("W")!.scheduled.filter(([name]) => name === "executeEffect").map(([, args]) => (args as readonly unknown[])[1]), [3], "with the count");
-  waiting[1]!(success);
+  assert.deepEqual(run.temporal.run("W")!.scheduled.filter(([name]) => name === "executeEffect").map(([, args]) => (args as readonly unknown[])[1]), [1], "with the count");
+  waiting[2]!(success);
   await run.pass(1);
   assert.deepEqual([run.under(), run.snapshot().slots], [0, { waiting: 0, givenBack: [] }]);
 });

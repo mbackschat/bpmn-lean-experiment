@@ -14,6 +14,9 @@ export const invalidRequestType = "TemporalInvalidArgument";
 /** The type of the failure of a Script's attempt that got no process (`ScriptNotBegun`), since Temporal takes an error's name for it. */
 export const scriptNotBegunType = "ScriptNotBegun";
 
+/** The type of the failure of a handler's attempt that ran out of its time (`handler-errors.ts`). */
+export const handlerTimeoutType = "HandlerTimeout";
+
 /** The type of the failure by which a Worker gives a step back whose handler does not answer (`handler-errors.ts`). */
 export const unansweredType = "HandlerUnanswered";
 
@@ -27,11 +30,17 @@ export const refusableRetry = {
 } satisfies NonNullable<ActivityOptions["retry"]>;
 
 /**
+ * What an effect's attempt may last beyond the longest call. The server's time for it begins before the Worker's own, so with equal
+ * ones the server would end the longest call first: its handler would hear nothing, and its step would keep the slot.
+ */
+export const attemptEndMs = 300_000;
+
+/**
  * An effect's Activity. Temporal keeps these for every attempt, so they hold what no handler needs to have changed: a Worker that was
  * lost is noticed by its missing heartbeats, and the handler's own time is its Worker's to keep.
  */
 export const effectActivityOptions = {
-  startToCloseTimeout: longestAttemptMs,
+  startToCloseTimeout: longestAttemptMs + attemptEndMs,
   heartbeatTimeout: 60_000,
   retry: transportRetry,
 } satisfies ActivityOptions;

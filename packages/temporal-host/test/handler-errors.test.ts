@@ -240,6 +240,18 @@ test("a handler that left details, or whose Activity somebody paused, keeps its 
   assert.deepEqual(returned((await attempts(paused, 1, (environment) => { environment.cancel("PAUSED"); }))[0]), [false, undefined], "another Activity would not be paused");
 });
 
+test("a handler that ends its Activity itself as unanswered gets no more by it than a call whose time was over", async () => {
+  const says: EffectHandler = () => Promise.reject(ApplicationFailure.nonRetryable("away", unansweredType, { handlerErrors: 0 }));
+  const [young, old] = await Promise.all([longMs - 30_000, longMs].map(async (agedMs) => attempts(activity(says, undefined, 3, 30_000, agedMs), 2)));
+  assert.deepEqual(young!.map(returned), [[false, undefined], [false, undefined]], "it waits the growing pause, though a whole call would have made the hour");
+  assert.deepEqual(returned(old![0]), [true, { handlerErrors: 3 }], "with the Worker's count and not its own");
+});
+
+test("the server's time for an attempt is over only minutes after the longest call a handler may be given", () => {
+  const { startToCloseTimeout } = effectActivityOptions;
+  assert.deepEqual([startToCloseTimeout - longestAttemptMs, longestAttemptMs], [300_000, 86_400_000]);
+});
+
 test("a call that may take a day has its day, and ends its Activity only when that is over", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const { executeEffect } = createEffectActivities({ handler: () => new Promise<never>(() => undefined), timeoutMs: longestAttemptMs });
