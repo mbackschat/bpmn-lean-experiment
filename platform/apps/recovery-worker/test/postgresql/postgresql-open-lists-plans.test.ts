@@ -1,8 +1,8 @@
-/** How PostgreSQL carries out what is asked of the open instances beside a long action history. After an outage every reading is older than much of it. */
+/** How PostgreSQL carries out what is asked of 5,000 open instances beside a long action history. After an outage every reading is older than much of it. */
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { PostgresqlIncidentLookup, PostgresqlIncidentSnapshotReader, PostgresqlOpenIncidents } from "@bpmn-lean/platform-operate";
+import { PostgresqlIncidentLookup, PostgresqlIncidentSnapshotReader, PostgresqlOpenIncidents, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { PostgresqlOpenTasks, PostgresqlWorkSnapshotReader, PostgresqlWorkTaskLookup } from "@bpmn-lean/platform-work";
 
@@ -14,10 +14,14 @@ const { InstanceReading } = await import(new URL("../../dist/instance-reading.js
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 /** The actions that were committed since the readings, `ofOpen` of them for one open instance and the others for instances that ended. */
-const [open, committed, ofOpen] = [200, 40_000, 3];
+const [open, committed, ofOpen] = [5_000, 40_000, 3];
 const actedOn = `open-${String(open - 1)}`;
 /** No reading here is too old, or the look for a missing entry would end at the first instance. */
 const maxAgeMs = 86_400_000;
+/** What is stored of one open instance for the lists. Its history plays no part in them. */
+const tablesOfOne = [
+  "operate_process_instances", "work_processes", "instance_readings", "work_instance_readings", "work_open_tasks", "operate_instance_readings", "operate_open_incidents",
+] as const;
 const histories = ["work_audit_outbox", "operate_incident_action_audit_outbox"] as const;
 
 type PlanNode = Readonly<{
@@ -35,8 +39,12 @@ if (baseUrl === undefined) {
   before(async () => {
     await database.create();
     await database.migrate();
-    await p.start(...Array.from({ length: open }, (_, index) => `open-${String(index)}`));
+    await p.start("open-0");
     await p.turn();
+    await seedInPortions({ first: 1, last: open - 1 }, copyFirst);
+    for (const control of ["operate_incident_snapshot_control", "work_snapshot_control"]) {
+      await runtime.query({ text: `UPDATE bpmn_platform.${control} SET population_head = ${String(open)}` });
+    }
     await p.look();
     const id = (prefix: string) => `convert_to('${prefix}-' || number, 'UTF8')`;
     const hosting = `CASE WHEN number <= ${String(ofOpen)} THEN convert_to('${actedOn}', 'UTF8') ELSE ${id("ended")} END`;
@@ -57,9 +65,37 @@ if (baseUrl === undefined) {
         });
       }
     });
-    for (const table of [...histories, "operate_incident_actions", "instance_readings"]) await runtime.query({ text: `VACUUM (ANALYZE) bpmn_platform.${table}` });
+    for (const head of ["work_audit_source_head", "operate_incident_action_audit_source_head"]) {
+      await runtime.query({ text: `INSERT INTO bpmn_platform.${head} (singleton, head) VALUES (true, ${String(committed)}) ON CONFLICT (singleton) DO UPDATE SET head = excluded.head` });
+    }
+    for (const table of [...histories, "operate_incident_actions", ...tablesOfOne]) await runtime.query({ text: `VACUUM (ANALYZE) bpmn_platform.${table}` });
   });
   after(async () => { await database.drop(); });
+
+  /** Stores what is stored of the first instance for those numbered `first` to `last` as well, under their own ids, since reading each of them would take minutes. */
+  async function copyFirst(first: number, last: number): Promise<void> {
+    await runtime.transaction(async (session) => {
+      await session.query({ text: "SET LOCAL session_replication_role = replica" });
+      for (const table of tablesOfOne) {
+        const { rows } = await session.query({
+          text: `SELECT column_name::text AS name, data_type::text AS type FROM information_schema.columns
+            WHERE table_schema = 'bpmn_platform' AND table_name = $1 AND is_identity = 'NO' AND is_generated = 'NEVER' ORDER BY ordinal_position`,
+          values: [table],
+        });
+        const columns = rows.map(({ name, type }) => {
+          const own = { bytea: `CASE WHEN position('open-0'::bytea IN ${String(name)}) > 0 THEN convert_to(replace(convert_from(${String(name)}, 'UTF8'), 'open-0', 'open-' || number), 'UTF8') ELSE ${String(name)} END`,
+            text: `replace(${String(name)}, 'open-0', 'open-' || number)` }[String(type)];
+          return [String(name), name === "population_ordinal" ? "population_ordinal + number" : own ?? String(name)] as const;
+        });
+        assert.ok(columns.length > 0, table);
+        await session.query({
+          text: `INSERT INTO bpmn_platform.${table} (${columns.map(([name]) => name)})
+            SELECT ${columns.map(([, value]) => value)} FROM bpmn_platform.${table}, generate_series($1::bigint, $2::bigint) AS number WHERE process_instance_id = 'open-0'::bytea`,
+          values: [first, last],
+        });
+      }
+    });
+  }
 
   /** Everything that asks for the later actions of the open instances, with how many rows of a history it may see. */
   const looks: Readonly<Record<string, readonly [number, (over: PostgresqlRuntime) => Promise<unknown>]>> = {
@@ -71,13 +107,16 @@ if (baseUrl === undefined) {
       }).listDue();
       assert.deepEqual(due.map((key) => Buffer.from(key).toString()), [actedOn]);
     }],
+    "the instances that somebody waits for": [500, async (over) => {
+      assert.deepEqual(await new PostgresqlOperateRecoveryCandidateSource(over).listWished(), [], "the latest actions are on instances that ended");
+    }],
     "the task list": [ofOpen, async (over) => {
       const { value } = await new PostgresqlWorkSnapshotReader({ runtime: over, maxAgeMs, reportUnread: () => assert.fail("no stored row is damaged") }).read();
       assert.deepEqual([value.tasks.length, value.unread.map(({ hostingInstance }) => hostingInstance.processInstanceId)], [open, [actedOn]]);
     }],
     "the incident list": [ofOpen, async (over) => {
       const { value } = await new PostgresqlIncidentSnapshotReader({
-        runtime: over, maxAgeMs, maxIncidentsPerProcess: 10, shownEntries: 1_000, reportUnread: () => assert.fail("no stored row is damaged"),
+        runtime: over, maxAgeMs, maxIncidentsPerProcess: 10, shownEntries: 2 * open, reportUnread: () => assert.fail("no stored row is damaged"),
       }).read();
       assert.deepEqual([value.incidents.length, value.unread?.causes.map(({ processInstances }) => processInstances)], [open, [1]]);
     }],
