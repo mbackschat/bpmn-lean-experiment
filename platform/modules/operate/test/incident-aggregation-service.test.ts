@@ -465,6 +465,26 @@ test("an instance with waiting steps is listed once with the names of both, what
   });
 });
 
+test("local mode asks the engine for the waiting steps of the one instance that somebody looks at", async () => {
+  await withRepository(async (repository) => {
+    await repository.recordConfirmed(publication("first"));
+    const occurrence = { processInstanceId: "first", elementId: "Remind", activation: 1 };
+    const waitingSteps = { steps: [{ occurrence, dueAt: "2026-12-31T09:12:00.000Z", cause: "earlierSignals" }], moreSteps: 0, awaitedCalls: [], moreAwaitedCalls: 0 };
+    const sound = { status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [], waitingSteps };
+    let answer: object = sound;
+    const asked: string[] = [];
+    const service = aggregation({ repository, gateway: { observeIncidents: async ({ hostingProcessInstanceId }) => { asked.push(hostingProcessInstanceId); return answer as never; } } });
+    const told = async () => { const { readAt, waitingSteps: steps } = (await service.waitingStepsOf("first"))!; assert.ok(readAt !== null); return steps; };
+    assert.deepEqual(await told(), waitingSteps);
+    for (const [next, expected] of [[{ ...sound, waitingSteps: undefined }, null], [{ status: "unavailable" }, "notKnown"], [{ status: "closed" }, null]] as const) {
+      answer = JSON.parse(JSON.stringify(next)) as object;
+      assert.deepEqual(await told(), expected);
+    }
+    assert.equal(await service.waitingStepsOf("unheard-of"), null);
+    assert.deepEqual(asked, ["first", "first", "first", "first"]);
+  });
+});
+
 test("what is wrong with the steps that only wait costs nothing else of their instance, which can still be acted on", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("first"));

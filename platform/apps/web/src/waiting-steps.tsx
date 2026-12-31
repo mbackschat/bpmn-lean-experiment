@@ -1,5 +1,5 @@
 import { WaitingCause } from "@bpmn-lean/platform-contracts";
-import type { PublicAwaitedStep, PublicProcessInstanceIdentity, PublicWaitingInstance, PublicWaitingSteps } from "@bpmn-lean/platform-contracts";
+import type { PublicAwaitedStep, PublicProcessInstanceIdentity, PublicWaitingCause, PublicWaitingInstance, PublicWaitingSteps } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 import { Fragment } from "react";
 import type { ReactElement, ReactNode } from "react";
@@ -44,7 +44,7 @@ function Waiting({ entry, openInstance }: Opening & Readonly<{ entry: PublicWait
     <li>
       <p>
         <StepName step={entry} /> was due on <time dateTime={dueAt}>{dueText(dueAt)}</time> and waits{moreSteps === 0 ? "" : moreSteps === 1 ? ", as does 1 other step of this instance" : `, as do ${moreSteps} other steps of this instance`}.
-        {" "}<WhatItWaitsFor entry={entry} />
+        {" "}<WhatItWaitsFor cause={entry} standstillPage="this page" />
       </p>
       <p>
         <Instance instance={hostingInstance} {...(openInstance === undefined ? {} : { openInstance })}><CalledInstance hosting={hostingInstance.processInstanceId} own={occurrence.processInstanceId} /></Instance>
@@ -54,11 +54,14 @@ function Waiting({ entry, openInstance }: Opening & Readonly<{ entry: PublicWait
   );
 }
 
-/** Cancel Process is no way out while Signals are not delivered: the engine does not confirm it until they are. */
-function WhatItWaitsFor({ entry }: Readonly<{ entry: PublicWaitingInstance }>): ReactElement {
-  switch (entry.cause) {
+/**
+ * What a step waits for and what can be done; `standstillPage` names the page that tells whether messages and new starts stand
+ * still. Cancel Process is no way out while Signals are not delivered: the engine does not confirm it until they are.
+ */
+export function WhatItWaitsFor({ cause, standstillPage }: Readonly<{ cause: PublicWaitingCause; standstillPage: "this page" | "the Incidents page" }>): ReactElement {
+  switch (cause.cause) {
     case WaitingCause.Calls: {
-      const { awaitedSteps, moreAwaitedCalls } = entry;
+      const { awaitedSteps, moreAwaitedCalls } = cause;
       const several = awaitedSteps.length + moreAwaitedCalls > 1;
       return (
         <>
@@ -71,7 +74,7 @@ function WhatItWaitsFor({ entry }: Readonly<{ entry: PublicWaitingInstance }>): 
     case WaitingCause.EarlierDates:
       return (
         <>
-          It waits for earlier dates: it follows <StepName step={entry.follows} />.
+          It waits for earlier dates: it follows <StepName step={cause.follows} />.
           {" "}If those dates never end, as in a loop that repeats a date already passed, end the instance with <strong>Cancel Process</strong>.
         </>
       );
@@ -79,7 +82,7 @@ function WhatItWaitsFor({ entry }: Readonly<{ entry: PublicWaitingInstance }>): 
       return (
         <>
           It goes on by itself once the Signals that this instance sent earlier are delivered.
-          {" "}If that takes long, look whether an engine Worker runs and whether this page says “Messages and new starts stand still”.
+          {" "}If that takes long, look whether an engine Worker runs and whether {standstillPage} says “Messages and new starts stand still”.
         </>
       );
   }
@@ -112,7 +115,7 @@ function Names({ steps, more }: Readonly<{ steps: readonly PublicAwaitedStep[]; 
 }
 
 /** Of a date of this year the year is left out, as it is where people tell a date. */
-function dueText(dueAt: string): string {
+export function dueText(dueAt: string): string {
   const due = new Date(dueAt);
   const year = due.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" } as const;
   return `${due.toLocaleDateString("en-GB", { day: "numeric", month: "long", ...year })} at ${due.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;

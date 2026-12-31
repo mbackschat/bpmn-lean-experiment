@@ -1,5 +1,5 @@
-import { currentListSizes, DiagnosedFailure, FailureDiagnosis, publicAgedReadings, UnreadCause } from "@bpmn-lean/platform-contracts";
-import type { PublicEffectIncidentId, PublicIncident } from "@bpmn-lean/platform-contracts";
+import { currentListSizes, DiagnosedFailure, FailureDiagnosis, publicAgedReadings, UnreadCause, waitingStepsNotKnown } from "@bpmn-lean/platform-contracts";
+import type { PublicEffectIncidentId, PublicIncident, PublicInstanceWaitingSteps } from "@bpmn-lean/platform-contracts";
 import { localReadingMaxAgeMs, OpenRegistrations } from "@bpmn-lean/platform-recovery-runtime";
 
 import type {
@@ -170,6 +170,24 @@ export class IncidentAggregationService {
     // It may belong to an instance that is missing here or was read before it, so that it is gone is not known.
     if (parts.unread.length !== 0 || (parts.unnamedSinceEpochMs?.length ?? 0) !== 0 || parts.aged !== null || !isAllRecorded) throw new IncidentEntryNotFoundError();
     return null;
+  }
+
+  /** The waiting steps of one registered instance as the engine tells them now; `null` where no such instance is registered. */
+  async waitingStepsOf(processInstanceId: string): Promise<PublicInstanceWaitingSteps | null> {
+    const registration = await this.registration(processInstanceId);
+    if (registration === null) return null;
+    const readAt = new Date().toISOString();
+    const observed = await this.#observe(registration);
+    switch (observed.status) {
+      case "observed":
+        return { readAt, waitingSteps: observed.waitingSteps ?? null };
+      case "closed":
+      case "unknown":
+        return { readAt, waitingSteps: null };
+      case "unavailable":
+      case "unreadable":
+        return { readAt, waitingSteps: waitingStepsNotKnown };
+    }
   }
 
   async registration(

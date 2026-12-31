@@ -22,7 +22,8 @@ import { CancelProcessDialog } from "./cancel-process-dialog.tsx";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { retainedIncidentActionLabel } from "./incident-action-operation.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
-import { isKnownOver } from "./instance-cancellation.ts";
+import { isCancellable, isKnownOver } from "./instance-cancellation.ts";
+import { useInstanceWaits, waitNotes } from "./instance-waits.tsx";
 import { MuePreviewAlphaProgress } from "./mue-preview-alpha-progress.tsx";
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
 import type { ProcessExecutionApi, ShownExecution } from "./process-execution-api.ts";
@@ -54,7 +55,7 @@ export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
   /** The export alone: whoever loads the instance also owns that reading, and this page ends no more than its download. */
   api: Pick<ProcessExecutionApi, "getExport">;
   definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation">;
-  incidentApi: Pick<IncidentOperationsApi, "submitAction" | "listFailingInstances">;
+  incidentApi: Pick<IncidentOperationsApi, "submitAction" | "listFailingInstances" | "getInstanceWaitingSteps">;
   /** Whether the reader is at this page, which stays mounted behind another tab. */
   isActive: boolean;
   operatorAuditApi: OperatorAuditApi;
@@ -108,7 +109,7 @@ type ProcessInstanceExecutionDetailProps = Readonly<{
   /** The export alone: whoever loads the instance also owns that reading, and this page ends no more than its download. */
   api: Pick<ProcessExecutionApi, "getExport">;
   definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation">;
-  incidentApi: Pick<IncidentOperationsApi, "submitAction" | "listFailingInstances">;
+  incidentApi: Pick<IncidentOperationsApi, "submitAction" | "listFailingInstances" | "getInstanceWaitingSteps">;
   isActive: boolean;
   instance: PublicProcessInstanceIdentity;
   onBack: () => void;
@@ -142,6 +143,7 @@ function ProcessInstanceExecutionDetail({
   // it does from a server that answers within a few milliseconds.
   const focusOwed = useRef<FocusOwed | null>(null);
   const current = state.kind === ProcessExecutionDetailLoadKind.Current ? state.publication.current : null;
+  const waits = useInstanceWaits(incidentApi, instance.processInstanceId, current, isActive && tab === "diagram" && current !== null && isCancellable(current) && released === null);
   const download = useExecutionDownload(api, instance, isActive);
   const cancellation = useInstanceCancellation(incidentApi, instance.processInstanceId, current, isActive ? onReadAgain : null);
 
@@ -191,6 +193,7 @@ function ProcessInstanceExecutionDetail({
             api={definitionApi}
             current={state.publication.current}
             definition={instance.definition}
+            waitNotes={waitNotes(state.publication.current, released === null ? waits : null)}
           />
         ),
       }]

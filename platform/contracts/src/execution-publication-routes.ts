@@ -55,6 +55,19 @@ export function executionPublicationExportPath(processInstanceId: string): strin
   ))}/execution/export`;
 }
 
+/** The route that tells why due steps of one instance wait. */
+export function instanceWaitingStepsPath(processInstanceId: string): string {
+  return `/api/v1/process-instances/${encodeURIComponent(requireIdentifier(processInstanceId, "waiting steps processInstanceId"))}/waiting-steps`;
+}
+
+export function matchInstanceWaitingStepsPath(pathAndQuery: string): string | null {
+  const { pathname, query } = split(pathAndQuery, "waiting steps");
+  const segments = pathname.split("/");
+  if (!matchesBaseSegments(segments) || segments.length !== 6 || segments[5] !== "waiting-steps") return null;
+  if (query !== null) throw new TypeError("waiting steps route must not contain a query");
+  return decodeIdentifier(segments[4], "waiting steps processInstanceId");
+}
+
 export function matchExecutionPublicationPath(
   pathAndQuery: string,
 ): ExecutionPublicationRouteRequest | null {

@@ -237,6 +237,10 @@ export async function installExecutionPublicationFixtures(
     if (request.method() === "GET" && path === "/api/v1/process-instances") {
       return json(route, { instances: [selectedInstance], takenUp: [], released: [], nextCursor: null }, publicResponses);
     }
+    // The engine was asked and no step waits, so the Diagram tab shows its open waits alone.
+    if (request.method() === "GET" && path === `/api/v1/process-instances/${encodeURIComponent(selectedInstance.processInstanceId)}/waiting-steps`) {
+      return json(route, { readAt: "2026-01-01T00:00:00.000Z", waitingSteps: null }, publicResponses);
+    }
     const executionPath = `/api/v1/process-instances/${encodeURIComponent(instance.processInstanceId)}/execution`;
     if (request.method() === "GET" && path === executionPath) {
       sequentialExecutionRequests += 1;

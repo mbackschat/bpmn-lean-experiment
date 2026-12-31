@@ -15,6 +15,8 @@ import { decodeListEntry } from "./later-action-mark.js";
 import type { LaterActionMark } from "./later-action-mark.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import { decodePublicApiErrorResponse } from "./definition-decoders.js";
+import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
 import { UndecodableValueError } from "./undecodable-value-error.js";
 
 /** A run of a step as the engine names it; of a step of a called Process, the instance is the called one. */
@@ -63,18 +65,53 @@ export type InstanceWaitingSteps = WaitingStepsReading | typeof waitingStepsNotK
 export type PublicAwaitedStep = DeepReadonly<{ occurrence: StepOccurrence; stepName?: string }>;
 
 /**
- * What the list of incidents tells of one instance with waiting steps: the step that was due first, how many others wait, and why
- * that one waits. For `calls` the first of the steps that have not finished, each once, where `moreAwaitedCalls` counts the runs
- * beyond one of each step named; for `earlierDates` the step that it follows.
+ * Why one step waits, as a page tells it: for `calls` the first of the steps that have not finished, each once, where
+ * `moreAwaitedCalls` counts the runs beyond one of each step named; for `earlierDates` the step that it follows.
  */
-export type PublicWaitingInstance = DeepReadonly<
-  & { hostingInstance: PublicProcessInstanceIdentity; occurrence: StepOccurrence; dueAt: string; moreSteps: number }
-  & (
-    | { cause: typeof WaitingCause.Calls; awaitedSteps: [PublicAwaitedStep, ...PublicAwaitedStep[]]; moreAwaitedCalls: number }
-    | { cause: typeof WaitingCause.EarlierDates; follows: PublicAwaitedStep }
-    | { cause: typeof WaitingCause.EarlierSignals }
-  )
-> & LaterActionMark & Readonly<{ stepName?: string }>;
+export type PublicWaitingCause = DeepReadonly<
+  | { cause: typeof WaitingCause.Calls; awaitedSteps: [PublicAwaitedStep, ...PublicAwaitedStep[]]; moreAwaitedCalls: number }
+  | { cause: typeof WaitingCause.EarlierDates; follows: PublicAwaitedStep }
+  | { cause: typeof WaitingCause.EarlierSignals }
+>;
+
+/**
+ * What the list of incidents tells of one instance with waiting steps: the step that was due first, how many others wait, and why
+ * that one waits.
+ */
+export type PublicWaitingInstance = DeepReadonly<{ hostingInstance: PublicProcessInstanceIdentity; occurrence: StepOccurrence; dueAt: string; moreSteps: number }>
+  & PublicWaitingCause & LaterActionMark & Readonly<{ stepName?: string }>;
+
+/**
+ * What the page of one instance is told of its waiting steps: the engine's answer when it was asked, at `readAt`, which is `null`
+ * where the instance was not read yet, so that nothing is known of them.
+ */
+export type PublicInstanceWaitingSteps = DeepReadonly<{ readAt: string | null; waitingSteps: InstanceWaitingSteps | null }>;
+
+export const InstanceWaitingStepsApiErrorCodes = [
+  PublicApiErrorCode.InvalidRequest,
+  PublicApiErrorCode.MethodNotAllowed,
+  PublicApiErrorCode.Forbidden,
+  PublicApiErrorCode.NotFound,
+  PublicApiErrorCode.InternalFailure,
+] as const;
+
+export function decodePublicInstanceWaitingSteps(value: unknown, label = "instance waiting steps"): PublicInstanceWaitingSteps {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["readAt", "waitingSteps"]);
+  const readAt = readOwn(value, "readAt");
+  const told = readOwn(value, "waitingSteps");
+  if (readAt === null && told !== null) throw new UndecodableValueError(`${label}.waitingSteps must be null where nothing was read`);
+  return {
+    readAt: readAt === null ? null : decodeCanonicalUtcInstant(readAt, `${label}.readAt`),
+    waitingSteps: told === null || told === waitingStepsNotKnown ? told : decodeWaitingStepsReading(told, `${label}.waitingSteps`),
+  };
+}
+
+export function decodeInstanceWaitingStepsApiResponse(value: unknown): PublicInstanceWaitingSteps | PublicApiErrorResponse<typeof InstanceWaitingStepsApiErrorCodes[number]> {
+  return value !== null && typeof value === "object" && Object.hasOwn(value, "error")
+    ? decodePublicApiErrorResponse(value, InstanceWaitingStepsApiErrorCodes)
+    : decodePublicInstanceWaitingSteps(value);
+}
 
 /**
  * The waiting steps of all open instances, an entry for each, that of the step due first first. `notKnown` names the instances of
@@ -128,7 +165,7 @@ export function publicWaitingSteps(
       continue;
     }
     const { steps: [first], steps, moreSteps } = reading;
-    const why = publicCause(first, reading);
+    const why = publicWaitingCause(first, reading);
     // No decoded reading is without the call that its step waits for.
     if (why === undefined) {
       notKnown.push(structuredClone(hostingInstance));
@@ -152,9 +189,8 @@ export function publicWaitingSteps(
   };
 }
 
-type CauseOfEntry<Entry> = Entry extends unknown ? Pick<Entry, Extract<keyof Entry, "cause" | "awaitedSteps" | "moreAwaitedCalls" | "follows">> : never;
-
-function publicCause(step: WaitingStep, { awaitedCalls, moreAwaitedCalls }: WaitingStepsReading): CauseOfEntry<PublicWaitingInstance> | undefined {
+/** Why `step` of `reading` waits; `undefined` where the reading names no call that it could wait for. */
+export function publicWaitingCause(step: WaitingStep, { awaitedCalls, moreAwaitedCalls }: WaitingStepsReading): PublicWaitingCause | undefined {
   switch (step.cause) {
     case WaitingCause.Calls: {
       const [call, ...calls] = awaitedCalls;
