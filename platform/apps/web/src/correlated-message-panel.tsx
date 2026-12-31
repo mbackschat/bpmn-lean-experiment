@@ -58,7 +58,7 @@ export function CorrelatedMessagePanel({
   const [commandId, setCommandId] = useState<string>(
     () => globalThis.crypto.randomUUID(),
   );
-  /** Whether the person wrote the command ID or asked for a new one, which is then sent as it stands. */
+  /** Whether the person wrote the command ID or asked for a new one since the last sending, so that it goes as it stands. */
   const [isIdChosen, setIdChosen] = useState(false);
   const [messageValue, setMessageValue] = useState("");
   const [publication, setPublication] =
@@ -101,6 +101,8 @@ export function CorrelatedMessagePanel({
       isIdChosen ? commandId : undefined,
     );
     setCommandId(sending.id);
+    // Chosen for this sending: sent again, its values find it, and other values need another one.
+    setIdChosen(false);
     try {
       const answer = await api.publish(sending.id, capabilities, selected, { kind: "string", value: messageValue });
       settle(sending, answer);

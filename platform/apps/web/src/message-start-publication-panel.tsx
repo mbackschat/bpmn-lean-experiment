@@ -34,7 +34,7 @@ export function MessageStartPublicationPanel({
   const [publicationId, setPublicationId] = useState<string>(
     () => globalThis.crypto.randomUUID(),
   );
-  /** Whether the person wrote the ID in the field, which is then sent as it stands. */
+  /** Whether the person wrote the ID in the field since the last sending, so that it goes as it stands. */
   const [isIdChosen, setIdChosen] = useState(false);
   const [businessKey, setBusinessKey] = useState("");
   const businessKeyHelp = useId();
@@ -70,6 +70,8 @@ export function MessageStartPublicationPanel({
       isIdChosen ? publicationId : undefined,
     );
     setPublicationId(sending.id);
+    // Chosen for this sending: sent again, its values find it, and other values need another one.
+    setIdChosen(false);
     try {
       const answer = await api.publish(sending.id, definition, selectedCapability, key);
       if (isOver(answer)) sending.decided();

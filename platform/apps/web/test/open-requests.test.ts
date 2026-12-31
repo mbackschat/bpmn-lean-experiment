@@ -282,6 +282,21 @@ test("a Message to waiting instances without an answer goes under its command ID
   assert.doesNotMatch(storage.read(), /Order-1|Order-2/u);
 });
 
+test("an ID that the person chose is chosen for one sending: the next values get one by the same rules as ever", async () => {
+  const sent: string[] = [];
+  const api = { getCapabilities: async () => ({ definition, messages: [capability] }), publish: async (commandId: string) => { sent.push(commandId); throw unanswered; } };
+  const panel = mounted(CorrelatedMessagePanel!, { api, definition, requests: new OpenRequests(tab()) });
+  await panel.settle();
+  await panel.press("New command");
+  for (const value of ["Order-1", "Order-2", "Order-1"]) {
+    await panel.enter("messageValue", value);
+    await panel.submit();
+  }
+  panel.leave();
+  assert.notEqual(sent[1], sent[0], "another value is another Message");
+  assert.equal(sent[2], sent[0]);
+});
+
 test("the notice of an open request tells when it was sent and forgets it at the person's word", async () => {
   const storage = tab();
   const requests = new OpenRequests(storage, () => new Date("2026-05-04T03:02:01.000Z"));
