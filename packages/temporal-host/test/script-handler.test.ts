@@ -17,7 +17,7 @@ const { evaluateScript, UnsupportedScriptFormat } = await import(
 const { EffectResultKind } = await import(new URL("../dist/port.js", import.meta.url).href) as
   typeof import("../src/port.ts");
 
-type Binding = { readonly name: string; readonly value: Record<string, unknown> };
+type Binding = { readonly name: string; readonly value: Record<string, unknown> } | { readonly name: string; readonly unnamed: true };
 
 const occurrence = { processInstanceId: "I", elementId: "Script", activation: 1 };
 const options = { timeoutMs: 200 };
@@ -120,6 +120,45 @@ test("an assignment to an object that inherits a name without a value stays with
     assert.deepEqual(heir(name, `heir.${name} + Object.keys(heir).length`), written({ kind: "integer", value: 6 }), name);
     assert.deepEqual(heir(name, name), unsupported(name === "rate" ? "script-value-unrepresentable" : "script-host-object"), name);
   }
+});
+
+/** The variables as a Script is handed them whose source names `price` alone, and the global object without a word that names it. */
+const partly: Binding[] = [{ name: "note", unnamed: true }, { name: "order-id", unnamed: true }, price];
+const detour = "var o = Object.prototype; o.__defineGetter__('g', o.valueOf); ";
+const readUnnamed = unsupported("script-variable-unnamed");
+
+test("a Script reads a variable it was handed without its value by no way: it is told so, even when the Script catches it", () => {
+  assert.deepEqual(run("price * 2", "result", partly), written({ kind: "integer", value: 6 }));
+  for (const read of [
+    "g['no' + 'te']", "try { g['no' + 'te'] } catch (e) {} 1", "var { ['no' + 'te']: value } = g; value", "with (g) { g['no' + 'te'] }", "Object.assign({}, g); 1",
+    "JSON.stringify(g)", "new Proxy(g, {})['no' + 'te']", "Object.create(g)['no' + 'te']", "for (var k in g) g[k]; 1", "Object.defineProperty(g, 'no' + 'te', { enumerable: false }); g['no' + 'te']",
+    "Promise.resolve().then(() => g['no' + 'te']).catch(() => {}); 1", "var c = 'const' + 'ructor'; [][c][c]('return no' + 'te')()",
+  ]) assert.deepEqual(run(detour + read, "result", partly), readUnnamed, read);
+  assert.deepEqual(run(`${detour}g['order' + '-id']`, "result", partly), readUnnamed);
+  assert.deepEqual(run("missing + 1", "result", partly), technicalFailure, "a name of no variable is the Script's own error");
+});
+
+test("what a Script learns of such a variable without its value is as beside all values: its name, and what the Script itself writes there", () => {
+  const all: Binding[] = [{ name: "note", value: { kind: "string", value: "n" } }, { name: "order-id", value: { kind: "integer", value: 7 } }, price];
+  for (const source of ["Object.keys(g).join()", "('no' + 'te') in g", "g.hasOwnProperty('no' + 'te')", "g['no' + 'te'] = 5; g['no' + 'te']", "delete g['no' + 'te']; ('no' + 'te') in g",
+    "var heir = Object.create(g); heir['no' + 'te'] = 5; Object.keys(heir).join()"]) {
+    const answer = run(detour + source, "result", all);
+    assert.equal(answer.kind, EffectResultKind.Success, source);
+    assert.deepEqual(run(detour + source, "result", partly), answer, source);
+  }
+});
+
+// Outside the claim (CIB-EXT-0048): an accessor's descriptor has no value in JavaScript, and asking for it calls nothing that could tell of it.
+test("the property descriptor of such a variable shows an accessor and no value, and one redefined as read-only reads as undefined", () => {
+  for (const source of ["Object.getOwnPropertyDescriptor(g, 'no' + 'te').value", "Object.getOwnPropertyDescriptors(g)['no' + 'te'].value",
+    "Object.defineProperty(g, 'no' + 'te', { writable: false }); g['no' + 'te']"]) {
+    assert.deepEqual(run(detour + source, "result", partly), { kind: EffectResultKind.Success, outputs: [] }, source);
+  }
+  assert.deepEqual(run(`${detour}typeof g.__lookupGetter__('no' + 'te')`, "result", partly), written({ kind: "string", value: "function" }));
+});
+
+test("a variable named undefined fails every Script, handed over with its value or without", () => {
+  assert.deepEqual(run("price", "result", [price, { name: "undefined", unnamed: true }]), { kind: EffectResultKind.TechnicalFailure, scriptFailure: "script-name-unbindable" });
 });
 
 // A kind no contract defines, so the witness stays a kind the context has no form for when the value domain widens.

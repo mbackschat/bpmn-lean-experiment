@@ -43,12 +43,15 @@ export function attemptRecord(found: unknown): AttemptRecord | null {
   return isRecord(found) && isCount(found["handlerErrors"]) ? found as Readonly<Record<string, unknown>> & AttemptRecord : null;
 }
 
+/** A variable as a Script is handed it. `unnamed` stands for the value of one that its source does not name (`script-variables.ts`). */
+export type ScriptVariable = Binding | { readonly name: string; readonly unnamed: true };
+
 /** One Script evaluation: the Script Task's source over the effect's arguments, read-only. */
 export interface ScriptRequest {
   readonly key: string;
   readonly occurrence: OccurrenceId;
   readonly script: ScriptSource;
-  readonly context: readonly Binding[];
+  readonly context: readonly ScriptVariable[];
 }
 
 export interface TimerArm {

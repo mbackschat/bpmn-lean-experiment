@@ -11,7 +11,7 @@
  * where a Script could leave something for the next one. So whatever a Script writes to is discarded with its context,
  * and as the callbacks of a `FinalizationRegistry` never run, none of its code runs once it is evaluated. The `vm` is
  * no security boundary: Scripts are trusted model content. What the profile cannot represent (a read of a variable it
- * leaves out, a reference to `execution` or `Java`, a result outside the portable domain) is `unsupported`; a throw, the
+ * leaves out or was handed without its value, a reference to `execution` or `Java`, a result outside the portable domain) is `unsupported`; a throw, the
  * timeout or a variable whose name JavaScript keeps for itself is the effect's technical failure, which the profile turns
  * into an incident or a rollback.
  */
@@ -123,7 +123,7 @@ function resultValue(value: unknown, { textBytes, canonicalBytes }: ScriptSource
 /**
  * Runs in the fresh context: takes out the host objects and the listed later-edition built-ins, defines each argument
  * as a writable global from JSON parsed inside the context, frozen, a map as a null-prototype object, and guards each
- * left-out name and `execution` and `Java` with an accessor that records the access and throws. It returns the probe
+ * name without a value and `execution` and `Java` with an accessor that records the access and throws. It returns the probe
  * the host reads after the run: the first unsupported access's code, or `null`. An assignment to a guarded name
  * replaces the accessor with a plain value, since the Script then reads its own value, not the variable, and one to an
  * object that inherits the name gives that object the value, as it would beside a plain variable. A variable may
@@ -200,15 +200,15 @@ const prepare = `(function (text) {
     set(value) { if (isObject(this)) defineProperty(this, name, data(value)); },
     enumerable: true, configurable: true,
   });
-  for (const [name, form, kept] of JSON.parse(text)) {
-    if (kept) define(name, data(build(form))); else guard(name, "${ScriptRefusal.Value}");
+  for (const [name, form, refused] of JSON.parse(text)) {
+    if (refused === null) define(name, data(build(form))); else guard(name, refused);
   }
   guard("execution", "${ScriptRefusal.HostObject}");
   guard("Java", "${ScriptRefusal.HostObject}");
   return { access: () => access, bound };
 })`;
 
-function unsupported(code: string): ScriptResult {
+function unsupported(code: ScriptRefusal): ScriptResult {
   return { kind: EffectResultKind.Unsupported, code };
 }
 
@@ -230,17 +230,18 @@ export function evaluateScript(request: ScriptRequest, options: ScriptOptions): 
     throw new UnsupportedScriptFormat(`script-format-unsupported: ${format}`);
   }
   // A malformed argument is a host fault and throws here, before the context exists.
-  const argumentsText = JSON.stringify(request.context.map((binding) => {
+  const argumentsText = JSON.stringify(request.context.map((variable) => {
+    if ("unnamed" in variable) return [variable.name, null, ScriptRefusal.Unnamed];
     try {
-      return [binding.name, scriptForm(binding.value), true];
+      return [variable.name, scriptForm(variable.value), null];
     } catch (error) {
-      if (error instanceof LeftOut) return [binding.name, null, false];
+      if (error instanceof LeftOut) return [variable.name, null, ScriptRefusal.Value];
       throw error;
     }
   }));
   const context = vm.createContext(vm.constants.DONT_CONTEXTIFY, { codeGeneration: { strings: true, wasm: false }, microtaskMode: "afterEvaluate" });
   const { access: probe, bound } = (vm.runInContext(prepare, context) as
-    (text: string) => { readonly access: () => string | null; readonly bound: boolean })(argumentsText);
+    (text: string) => { readonly access: () => ScriptRefusal | null; readonly bound: boolean })(argumentsText);
   // CIB hands every variable to GraalJS before it runs the Script, which throws for such a name (CIB-EXT-0048).
   if (!bound) return { kind: EffectResultKind.TechnicalFailure, scriptFailure: ScriptFailure.Name };
   let completion: unknown;
