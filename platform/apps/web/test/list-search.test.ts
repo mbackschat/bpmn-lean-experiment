@@ -32,6 +32,9 @@ test("a search among the incidents counts both kinds, and one without a match le
   assert.deepEqual(incidentSearchResult("a", { incidents: incident, omittedIncidents: 1, heldSteps: held }), { sentence: "Found: 2 incidents and 1 held step.", reasons: [] });
   assert.equal(incidentSearchResult("a", { incidents: [], heldSteps: held }).sentence, "Found: 1 held step.");
   assert.equal(incidentSearchResult("a", { incidents: [], unsupportedIncidents: hidden }).sentence, "Matches found only among the entries that cannot be shown.");
+  assert.equal(incidentSearchResult("a", { incidents: incident, unsupportedIncidents: hidden }).sentence, "Found: 1 incident. 1 more match stands under “Open incidents that cannot be shown here”.");
+  assert.equal(incidentSearchResult("a", { incidents: incident, heldSteps: held, unsupportedIncidents: [hidden[0], hidden[0]] }).sentence,
+    "Found: 1 incident and 1 held step. 2 more matches stand under “Open incidents that cannot be shown here”.");
   assert.deepEqual(incidentSearchResult("4711", { incidents: [] }), {
     sentence: "No matches found in the current incidents and held steps.",
     reasons: ["Names of steps are not searched here. Use the step ID from the diagram.", "Business keys are not searched here. Find the instance by its key under Process instances, then search here by its ID."],
@@ -48,6 +51,10 @@ test("matches are counted with those behind the cut, and say where the keys were
   const tasks = [{}] as unknown as WorkTaskSnapshot["tasks"];
   assert.deepEqual(taskSearchResult("a", { tasks }), { sentence: "1 task matches.", reasons: [] });
   assert.equal(taskSearchResult("a", { tasks, omittedTasks: 1_499 }).sentence, "1,500 tasks match.");
+  const unsupportedTasks = [{}, {}] as unknown as NonNullable<WorkTaskSnapshot["unsupportedTasks"]>;
+  assert.equal(taskSearchResult("a", { tasks, unsupportedTasks }).sentence, "1 task matches. 2 more matches stand under “Open tasks that cannot be shown here”.");
+  assert.equal(taskSearchResult("a", { tasks, unsupportedTasks, unsearchedBusinessKeys: true }).sentence,
+    "1 task matches. 2 more matches stand under “Open tasks that cannot be shown here”. Business keys could not be searched just now.");
   assert.equal(taskSearchResult("a", { tasks, unsearchedBusinessKeys: true }).sentence, "1 task matches. Business keys could not be searched just now.");
 });
 

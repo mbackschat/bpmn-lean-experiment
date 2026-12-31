@@ -3,6 +3,7 @@ import type { PublicUnsupportedEntry, PublicUnsupportedIncident, PublicUnsupport
 import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
+import { unshownHeadings } from "./list-search.ts";
 import { scriptEndText, scriptWithoutAttemptText } from "./script-end-texts.ts";
 import styles from "./unsupported-entries.module.css";
 
@@ -33,11 +34,11 @@ const incidentReason = ({ reason, scriptFailure }: UnsupportedIncident): string 
   scriptFailure === undefined ? incidentReasons[reason] : `${scriptEndText[scriptFailure]} ${scriptWithoutAttemptText}`;
 
 export function UnsupportedTasks({ entries }: Readonly<{ entries: readonly PublicUnsupportedTask[] }>) {
-  return <UnsupportedEntries entries={entries} reasonOf={({ reason }) => taskReasons[reason]} heading="Open tasks that cannot be shown here" remedy={taskRemedy} />;
+  return <UnsupportedEntries entries={entries} reasonOf={({ reason }) => taskReasons[reason]} heading={unshownHeadings.tasks} remedy={taskRemedy} />;
 }
 
 export function UnsupportedIncidents({ entries }: Readonly<{ entries: readonly PublicUnsupportedIncident[] }>) {
-  return <UnsupportedEntries entries={entries} reasonOf={incidentReason} heading="Open incidents that cannot be shown here" remedy="There is no action here for one of them alone." />;
+  return <UnsupportedEntries entries={entries} reasonOf={incidentReason} heading={unshownHeadings.incidents} remedy="There is no action here for one of them alone." />;
 }
 
 type Row<Entry extends UnsupportedEntry<string>> = Readonly<{ id: string; notice: PublicUnsupportedEntry<Entry> }>;
