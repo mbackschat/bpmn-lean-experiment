@@ -42,7 +42,7 @@ import {
   admitThen, cancelOccurrence, chooseStart, clearInside, closeOwnItems, ctxPositionLe, interruptedIn, removeOccurrence, takeToken, type Ctx, type Hooks,
   InstanceCompletion, Listened, TakeOrder,
 } from "./hooks.js";
-import { boundIdentities, journalDraft, orderJournal } from "./step/commit.js";
+import { checkedCommit, journalDraft, orderJournal } from "./step/commit.js";
 import {
   batchOf, chosenUnit, defaultSchedule, drawnRound, type Enabled, EnabledTag, emptyRunLog, idleChecks, firstBreadth, rereadRuns, runRecord, type RunLog,
   type Schedule, seededRuns, type TokenQueue, tokenQueueNext, tokenQueueOf, tokenQueueRan, unitCtx,
@@ -516,11 +516,6 @@ function settle(hooks: Hooks, ctx: Ctx, bound: number, opening: State, start: St
   }
 }
 
-/** Lean's `boundIdentities` on a settled closure's commit. */
-function boundedCommit(ctx: Ctx, settled: Outcome): Outcome {
-  return settled.ok ? boundIdentities(ctx.program.options.bounds.instanceIdentityBytes, settled.value) : settled;
-}
-
 /**
  * Run an input's transition on a running instance at its logical time `atMs`, then settle. A Timer firing without its own
  * time happens at the deadline it names; a host that wakes later states the later time. The input starts from an empty
@@ -543,7 +538,7 @@ function onRunning(
   if (!advanced.ok) return advanced;
   const unit = unitRoot({ tag: UnitRootTag.Input });
   const started = admitHeadThen(hooks, ctx, issuerAdmitted, transients, () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: tag }, null, root, transition, advanced.value));
-  return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound(ctx), advanced.value, started.value, unit, choice)) : started;
+  return started.ok ? checkedCommit(hooks, ctx, before, settle(hooks, ctx, closureBound(ctx), advanced.value, started.value, unit, choice)) : started;
 }
 
 /**
@@ -587,7 +582,7 @@ export function stepUnder(hooks: Hooks, program: Program, before: State | null, 
       const unit = unitRoot({ tag: UnitRootTag.Input });
       const started = admitHeadThen(hooks, ctx, true, payload.transients ?? [], () => microStep(hooks, ctx, unit, { tag: CauseTag.Input, input: InputTag.Start }, start.value, root,
         (state) => beginRoot(hooks, ctx, start.value, payload.trigger, state), fresh.value));
-      return started.ok ? boundedCommit(ctx, settle(hooks, ctx, closureBound(ctx), fresh.value, started.value, unit, choice)) : started;
+      return started.ok ? checkedCommit(hooks, ctx, null, settle(hooks, ctx, closureBound(ctx), fresh.value, started.value, unit, choice)) : started;
     }
     case InputTag.Command: {
       const resumed = withTakeOrder(ctx, before, TakeOrder.LastFirst, (state) => commandResumed(ctx, state, input.payload));

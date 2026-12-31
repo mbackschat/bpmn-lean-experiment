@@ -298,6 +298,58 @@ def boundIdentities (bound : Nat) (state : State) : Outcome :=
     .error (.unsupported "instance-identity-bound") -- dynamic-only(capacity): a Call's activation number grows with its closure
   else .ok state
 
+/-- The first request a scan reached, before any refusal, so a publication that asks the host is left to `refusalOf`'s
+harness failure whatever else it refuses; otherwise the refusal with the least code in the codes' string order, so the
+code a scan of open items reports never depends on the order it scans them in. Of two refusals with one code the first
+is kept, which only a scan's refusal kinds could tell apart, and a scan refuses only as `unsupported`. -/
+def leastRefusal (refusals : List Failure) : Option Failure :=
+  match refusals.find? fun failure => failure.code?.isNone with
+  | some request => some request
+  | none => refusals.foldl (init := none) fun least failure => match least with
+    | some kept => match failure.code?, kept.code? with
+      | some code, some keptCode => if code < keptCode then some failure else some kept
+      | _, _ => some kept
+    | none => some failure
+
+/-- The elements whose Message catch models a correlation key, the only subscriptions admission lets a key stand on
+(`message.correlation`). Read off the program alone, so a model without a key has none, whatever stands open. -/
+def keyedElements (program : Program) : List ElementId :=
+  (program.elements.filter fun element =>
+    (element.event?.bind (·.2.catch?)).any fun caught =>
+      (caught.trigger.message?).any fun message => !message.correlation.isEmpty).map (·.header.id)
+
+/-- The open items of the elements that model a key, read off the element index (DC21): each keyed wait once, and nothing
+of the other open items. -/
+def keyedWaits (program : Program) (state : State) : List OpenItem :=
+  (keyedElements program).flatMap fun element => itemsIn state.elements state.openItems (·.byElement) element.value
+
+/-- Why no Message can be matched with the waiting `item` of `state`, or `none`: a key it models that is outside the key
+domain. A delivery that names no key evaluates every one the wait models (`Hooks.correlates`) and compares none. -/
+def keyRefusal? (hooks : Hooks) (ctx : Ctx) (state : State) (item : OpenItem) : Option Failure :=
+  item.kind.view.channel.bind fun channel =>
+    match hooks.correlates ctx item channel [] state with
+    | .error failure => some failure
+    | .ok _ => none
+
+/-- Refuse a step that leaves a wait open whose modelled key is unbound, empty or no String, one that opens it so and one
+that takes the key of a standing wait alike: a publication that reaches such a wait is refused whole
+(`Population.messageReceivers`), so one instance would keep the Message from every other. A wait that was unusable in
+`before` refuses no step, or nothing could run on its instance any more, not even what cures it. The refusal is a function
+of the settled state and `before`, never of the order the closure's units ran in: it reads no run log and no journal, and
+of several refusals the least code stands (`leastRefusal`). -/
+def usableKeys (hooks : Hooks) (ctx : Ctx) (before : Option State) (state : State) : Outcome :=
+  let refusals := (keyedWaits ctx.program state).filterMap fun item =>
+    (keyRefusal? hooks ctx state item).filter fun _ =>
+      (before.bind fun was => (was.openItems[item.id]?).bind (keyRefusal? hooks ctx was)).isNone
+  match leastRefusal refusals with
+  | some failure => .error failure
+  | none => .ok state
+
+/-- What a commit must satisfy as a whole, checked on the compacted state of the input that ran on `before`: the called
+instances' names (`boundIdentities`), then the open waits' keys (`usableKeys`). -/
+def checkedCommit (hooks : Hooks) (ctx : Ctx) (before : Option State) (state : State) : Outcome :=
+  usableKeys hooks ctx before =<< boundIdentities ctx.program.options.bounds.instanceIdentityBytes state
+
 /-- The scope occurrences a settled closure may leave idle: those `state` reports under any unit and those its queued
 tokens, which the commit drops, kept busy; the ones standing that are no frame (`idleSeed`). -/
 def idleCandidates (state : State) : List ScopeOccurrenceId :=

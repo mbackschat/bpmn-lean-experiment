@@ -573,6 +573,14 @@ def onlyProgram : List Program → Except String Program
   | [program] => pure program
   | _ => throw "fixture-program-count"
 
+/-- The program a fixture commits its instances under and the one it then reads them under: the same one, or, where a
+fixture names two, the second. A step leaves no wait open whose key this kernel cannot use (`Step.usableKeys`), so a
+state with such a wait is made by reading an instance under a program that models another key than its own. -/
+def madeAndRead : List Program → Except String (Program × Program)
+  | [program] => pure (program, program)
+  | [made, read] => pure (made, read)
+  | _ => throw "fixture-program-count"
+
 /-- The instance state after `stimuli`, each of which must commit; a fixture's population question is asked of a
 committed state only. -/
 def committedState (program : Program) (stimuli : List Json) : Except String State := do
@@ -687,8 +695,17 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
     let (_, stimulus) ← Codec.stimulusFromJson (← input.getObjVal? "stimulus")
     transientWritesAnswer (Step.step (← transientHooks Registry.hooks input) program (some state) stimulus)
   | "messageReceivers" =>
-    let program ← onlyProgram (← fixturePrograms fixture)
-    messageReceiversAnswer Registry.hooks program (← committedState program (← input.getObjValAs? (List Json) "stimuli")) input
+    let (made, read) ← madeAndRead (← fixturePrograms fixture)
+    messageReceiversAnswer Registry.hooks read (← committedState made (← input.getObjValAs? (List Json) "stimuli")) input
+  | "step" =>
+    let (made, read) ← madeAndRead (← fixturePrograms fixture)
+    let state ← committedState made (← input.getObjValAs? (List Json) "stimuli")
+    let (_, stimulus) ← Codec.stimulusFromJson (← input.getObjVal? "stimulus")
+    transientWritesAnswer (Step.step Registry.hooks read (some state) stimulus)
+  | "publish" =>
+    let (made, read) ← madeAndRead (← fixturePrograms fixture)
+    let states ← (← input.getObjValAs? (List (List Json)) "instances").mapM (committedState made)
+    publishAnswer Registry.hooks read states input
   | "signalStartReceivers" =>
     let address ← Codec.signalAddressFromJson (← input.getObjVal? "address")
     let receivers := Population.signalStartReceivers Registry.hooks (← input.getObjValAs? Nat "deploymentId")

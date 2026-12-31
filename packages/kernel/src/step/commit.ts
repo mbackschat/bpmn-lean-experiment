@@ -8,7 +8,10 @@
  * calls those hooks (guard 17). The renaming itself writes the state, so it is `state/rename.ts`'s, which takes the
  * continuation renaming from here: `continuationRekey` is `step.ts`'s match on `Continuation`.
  */
-import { assertNever, BranchSchedule, type ElementId, utf8ByteSize } from "../il/types.js";
+import {
+  assertNever, BranchSchedule, compareStrings, elementEvent, elementHeader, type ElementId, eventPayloadCatch, type Program, triggerMessage,
+  utf8ByteSize,
+} from "../il/types.js";
 import {
   committed, type Continuation, ContinuationTag, compareUnitKey, draftTransition, emptyDraft, type OccurrenceId,
   orderedEntries, orderedInsert, type OrderedMap, type Outcome, sameIssuerFields, sameUnitKey, seedUnit, semanticFailure,
@@ -20,9 +23,9 @@ import {
   stands, reachUnmark, tokenReach, idleReportedScopes, idleSeedOf, orderedGet,
   occurrenceOf, compareOccurrenceKey,
   compareActivationSlot, compareInstanceName, sameInstanceName, type ReportList, unitRoot, UnitRootTag, root, parkedList,
-  occurrenceIdScope, continuationBody, instanceFacts,
+  occurrenceIdScope, continuationBody, instanceFacts, compareItemKey, type Failure, failedWith, haltCode, itemByElement, itemsIn, type OpenItem, openKindView,
 } from "../state.js";
-import { offerCounted } from "../hooks.js";
+import { type Ctx, type Hooks, offerCounted } from "../hooks.js";
 import { eraseRange } from "../state/range.js";
 import { instanceCallDepth } from "../state/call-depth.js";
 import { dropTransients } from "../state/variables.js";
@@ -454,12 +457,102 @@ function pruneLeft(state: State): State["activations"] {
  * that state, or the host's decode of it, checked. The process instance's own name is the host's. Under
  * `declarationDepthFirst` the Call refused such a name already (`ctxNameFits`).
  */
-export function boundIdentities(bound: number, state: State): Outcome {
+function boundIdentities(bound: number, state: State): Outcome {
   if (state.journal.some((transition) => instanceFacts(transition).some(({ processInstanceId: name }) =>
     !sameInstanceName(name, state.instanceId) && utf8ByteSize(instanceText(name)) > bound))) {
     return failed(FailureTag.Unsupported, "instance-identity-bound"); // dynamic-only(capacity): a Call's activation number grows with its closure
   }
   return committed(state);
+}
+
+/**
+ * The first refusal without a code (a request a scan reached), before any other, so a publication that asks the host
+ * is left to `refused`'s harness failure whatever else it refuses; otherwise the refusal with the least code (`code`)
+ * in the codes' string order (`compareStrings`, Lean's `String` order), so the code a scan of open items reports never
+ * depends on the order it scans them in. Of two refusals with one code the first is kept, which only a scan's refusal
+ * kinds could tell apart, and a scan refuses only as `unsupported` (Lean's `leastRefusal`). Generic over the refusal's
+ * form, so the hosted driver orders its chains' refusals by this one rule.
+ */
+export function leastRefusal<R>(refusals: readonly R[], code: (refusal: R) => string | null): R | null {
+  const request = refusals.find((refusal) => code(refusal) === null);
+  if (request !== undefined) return request;
+  let least: R | null = null;
+  let leastCode: string | null = null;
+  for (const refusal of refusals) {
+    const refusalCode = code(refusal);
+    if (refusalCode === null) continue;
+    if (leastCode === null || compareStrings(refusalCode, leastCode) < 0) {
+      least = refusal;
+      leastCode = refusalCode;
+    }
+  }
+  return least;
+}
+
+/** Each program's `keyedElements`, found once per program object, which is immutable. */
+const keyedElementLists = new WeakMap<Program, readonly ElementId[]>();
+
+/**
+ * Lean's `keyedElements`: the elements whose Message catch models a correlation key, the only subscriptions admission
+ * lets a key stand on (`message.correlation`). Read off the program alone, so a model without a key has none, whatever
+ * stands open.
+ */
+function keyedElements(program: Program): readonly ElementId[] {
+  const held = keyedElementLists.get(program);
+  if (held !== undefined) return held;
+  const keyed = program.elements.filter((element) => {
+    const event = elementEvent(element);
+    const caught = event === null ? null : eventPayloadCatch(event[1]);
+    return caught !== null && (triggerMessage(caught.trigger)?.correlation ?? []).length > 0;
+  }).map((element) => elementHeader(element).id);
+  keyedElementLists.set(program, keyed);
+  return keyed;
+}
+
+/** Lean's `keyedWaits`: the open items of the elements that model a key, read off the element index (DC21): each keyed wait once, and nothing of the other open items. */
+function keyedWaits(program: Program, state: State): OpenItem[] {
+  return keyedElements(program).flatMap((element) => itemsIn(state.elements, state.openItems, itemByElement, element, compareStrings));
+}
+
+/**
+ * Lean's `keyRefusal?`: why no Message can be matched with the waiting `item` of `state`, or `null`: a key it models that
+ * is outside the key domain. A delivery that names no key evaluates every one the wait models (`Hooks.correlates`) and
+ * compares none.
+ */
+function keyRefusal(hooks: Hooks, ctx: Ctx, state: State, item: OpenItem): Failure | null {
+  const channel = openKindView(item.kind).channel;
+  if (channel === null) return null;
+  const matched = hooks.correlates(ctx, item, channel, [], state);
+  return matched.ok ? null : matched.failure;
+}
+
+/**
+ * Lean's `usableKeys`: refuse a step that leaves a wait open whose modelled key is unbound, empty or no String, one that
+ * opens it so and one that takes the key of a standing wait alike: a publication that reaches such a wait is refused
+ * whole (`messageReceivers`), so one instance would keep the Message from every other. A wait that was unusable in
+ * `before` refuses no step, or nothing could run on its instance any more, not even what cures it. The refusal is a
+ * function of the settled state and `before`, never of the order the closure's units ran in: it reads no run log and no
+ * journal, and of several refusals the least code stands (`leastRefusal`).
+ */
+function usableKeys(hooks: Hooks, ctx: Ctx, before: State | null, state: State): Outcome {
+  const refusals = keyedWaits(ctx.program, state).flatMap((item) => {
+    const refusal = keyRefusal(hooks, ctx, state, item);
+    if (refusal === null) return [];
+    const stood = before === null ? undefined : orderedGet(before.openItems, item.id, compareItemKey);
+    return before !== null && stood !== undefined && keyRefusal(hooks, ctx, before, stood) !== null ? [] : [refusal];
+  });
+  const least = leastRefusal(refusals, haltCode);
+  return least === null ? committed(state) : failedWith(least);
+}
+
+/**
+ * Lean's `checkedCommit` on a settled closure's commit: what it must satisfy as a whole, checked on the compacted state of
+ * the input that ran on `before`: the called instances' names (`boundIdentities`), then the open waits' keys
+ * (`usableKeys`).
+ */
+export function checkedCommit(hooks: Hooks, ctx: Ctx, before: State | null, settled: Outcome): Outcome {
+  const bounded = settled.ok ? boundIdentities(ctx.program.options.bounds.instanceIdentityBytes, settled.value) : settled;
+  return bounded.ok ? usableKeys(hooks, ctx, before, bounded.value) : bounded;
 }
 
 /**

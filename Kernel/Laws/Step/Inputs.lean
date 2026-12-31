@@ -295,7 +295,7 @@ theorem onRunning_ok {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
       obtain ⟨start, clocked, ran⟩ := bind_ok ran
       obtain ⟨_, _, ran⟩ := bind_ok ran
       obtain ⟨moved, stepped, ran⟩ := bind_ok ran
-      obtain ⟨final, settled, made⟩ := orderJournal_settled (bounded_ok ran)
+      obtain ⟨final, settled, made⟩ := orderJournal_settled (checked_ok ran)
       exact ⟨state, start, moved, final, by simp, by simpa using running, by simpa [head] using clocked,
         by simpa [head] using stepped, settled, made⟩
 
@@ -316,7 +316,7 @@ theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {inp
       obtain ⟨initial, clocked, ran⟩ := bind_ok ran
       obtain ⟨_, _, ran⟩ := bind_ok ran
       obtain ⟨moved, stepped, ran⟩ := bind_ok ran
-      obtain ⟨final, settled, made⟩ := orderJournal_settled (bounded_ok ran)
+      obtain ⟨final, settled, made⟩ := orderJournal_settled (checked_ok ran)
       exact ⟨payload, by simp, by simp, ⟨start, initial, moved, final, clocked, stepped, settled, made, fired, admitted,
         chosen⟩⟩
   · exact .inr ⟨_, _, .inl ⟨_, rfl⟩, ran⟩
@@ -342,6 +342,38 @@ theorem step_ok {hooks : Hooks} {program : Program} {before : Option State} {inp
   · obtain ⟨reported, ran⟩ := effectContinuation_ok ran
     exact .inr ⟨_, _, .inr (.inl ⟨reported, rfl⟩), ran⟩
   · exact .inr ⟨_, _, .inr (.inr (.inr (.inl ⟨_, rfl⟩))), ran⟩
+
+theorem onRunning_keys {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Option State}
+    {transition : State → Outcome} {after : State} (ran : onRunning hooks ctx input before transition = .ok after) :
+    KeysUsable hooks ctx before after := by
+  rw [onRunning_eq] at ran
+  split at ran
+  · simp at ran
+  · split at ran
+    · simp at ran
+    · split at ran
+      obtain ⟨_, _, ran⟩ := bind_ok ran
+      obtain ⟨_, _, ran⟩ := bind_ok ran
+      obtain ⟨_, _, ran⟩ := bind_ok ran
+      exact (checked_keys ran).2
+
+/-- **A committed step leaves no wait open without a usable key that it opened or changed**: every open keyed wait of the
+state after it can be matched, or stood in the state before it and could not be matched there either. Whether a step is
+refused for a key is thus a function of the state its closure settles in and the state it began from (`KeysUsable`), so
+closures that settle alike are refused alike, whatever order their units ran in. -/
+theorem step_keys {hooks : Hooks} {program : Program} {before : Option State} {input : Input} {after : State}
+    (ran : step hooks program before input = .ok after) :
+    KeysUsable hooks (inputCtx hooks program before input) before after := by
+  rcases step_ok ran with ⟨payload, rfl, rfl, _⟩ | ⟨_, _, _, running⟩
+  · rw [step_eq] at ran
+    dsimp only at ran
+    obtain ⟨_, _, ran⟩ := bind_ok ran
+    obtain ⟨_, _, ran⟩ := bind_ok ran
+    obtain ⟨_, _, ran⟩ := bind_ok ran
+    obtain ⟨_, _, ran⟩ := bind_ok ran
+    obtain ⟨_, _, ran⟩ := bind_ok ran
+    exact (checked_keys ran).2
+  · exact onRunning_keys running
 
 /-- Queued work whose scope occurrence is gone fails its closure micro-step with `queued-work-scope-gone`, after a
 transaction boundary too: the input's outcome is that invariant failure, never `unsupported` (#121, #148), for a unit

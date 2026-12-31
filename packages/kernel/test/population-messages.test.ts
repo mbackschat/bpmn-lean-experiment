@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { runPopulation } from "./lean-paired.ts";
+import { fixture, runPopulation } from "./lean-paired.ts";
 
 import {
   activity, append, base, boundary, callWork, catchEvent, criterion, definitionRef, duration, end, eventBased, eventSubProcess, flow, gateway, itemDecl,
@@ -31,12 +31,13 @@ const starting = (key: string, options: Json = {}): Json =>
  * start on the same channel. */
 const operationMessage = (correlation: Json[] = []): Json =>
   message({ messageRef: "M_Order", name: text("Order"), interfaceRef: "I", operationRef: "O", correlation });
-const waiting = rooted(wired({
+const waitingBy = (name: string): Json => rooted(wired({
   ...base(),
-  variables: ["orderId"],
-  elements: [start("S"), start("SM", operationMessage()), catchEvent("C", operationMessage([criterion("OrderKey", variable("orderId"))])), end("E")],
+  variables: ["orderId", "first"],
+  elements: [start("S"), start("SM", operationMessage()), catchEvent("C", operationMessage([criterion("OrderKey", variable(name))])), end("E")],
   flows: [flow("f1", "S", "C"), flow("f2", "C", "E"), flow("f3", "SM", "E")],
 }), "Waiting");
+const waiting = waitingBy("orderId");
 
 const order = { kind: "directMessage", messageId: "M_Order" };
 const ordered = { kind: "operationMessage", messageId: "M_Order", interfaceId: "I", interfaceOperationId: "O" };
@@ -140,44 +141,65 @@ test("a publication delivers to its sole open subscription before any start, and
   ]);
 });
 
+/**
+ * What `publication` answers over instances started with each of `keys` as `orderId`, `null` for none. No step leaves a
+ * wait open without a usable key, so the instances wait by `first` and the publication reads them as waiting by `orderId`:
+ * the population's backstop, asked of states no step of the read program made.
+ */
+const publishedOver = (keys: readonly (Json | null)[], publication: Json): unknown => fixture("publish", [waitingBy("first"), waiting], {
+  instances: keys.map((orderId, index) => [{
+    kind: "start", commandId: "start", instanceId: `W${String(index + 1)}`, businessKey: `bk-${String(index + 1)}`,
+    variables: [{ name: "first", value: { kind: "string", value: "f" } }, ...(orderId === null ? [] : [{ name: "orderId", value: orderId }])],
+  }]),
+  publication,
+});
+const orderSeven: Json = { kind: "string", value: "o-7" };
+
 test("a reached candidate whose modeled key is outside the key domain refuses the publication, beside a matching one too", () => {
-  const begin = (instanceId: string, businessKey: string, orderId: Json | null): Json => ({
-    kind: "instance", definitionRef: "d1", instanceId,
-    stimulus: {
-      kind: "start", commandId: `start-${instanceId}`, instanceId, businessKey,
-      variables: orderId === null ? [] : [{ name: "orderId", value: orderId }],
-    },
-  });
-  const refused = (orderId: Json | null): unknown[] => resolutions(populate([definition("d1", waiting)], [waiting], [
-    begin("W1", "bk-1", orderId),
-    begin("W2", "bk-2", { kind: "string", value: "o-7" }),
-    publish("q1", { channel: ordered }, "executionsOnly", { criteria: keyed("o-7") }),
-    publish("q2", { channel: ordered }, "any", { criteria: keyed("o-9") }),
-    publish("q3", { channel: ordered }, "executionsOnly", { criteria: keyed("o-7"), businessKey: "bk-2" }),
-  ]));
-  const committed = { kind: "committed", target: { processInstanceId: "W2", elementId: "C", activation: 1 } };
   for (const [orderId, code] of [
     [null, "correlation-key-unbound"], [{ kind: "string", value: "" }, "correlation-key-empty"], [{ kind: "integer", value: 7 }, "correlation-key-type"],
   ] as const) {
     const refusal = { kind: "unsupported", code };
+    const answer = (publication: Json): unknown => publishedOver([orderId, orderSeven], publication);
+    assert.deepEqual(answer(publish("q1", { channel: ordered }, "executionsOnly", { criteria: keyed("o-7") })), refusal, "one instance holds the number, one has none");
+    assert.deepEqual(answer(publish("q2", { channel: ordered }, "any", { criteria: keyed("o-9") })), refusal, "a number no instance holds, with a start that could take it");
     // A candidate the business key excludes is not reached, so its key is never evaluated.
-    assert.deepEqual(refused(orderId), [refusal, refusal, committed], code);
+    assert.deepEqual(answer(publish("q3", { channel: ordered }, "executionsOnly", { criteria: keyed("o-7"), businessKey: "bk-2" })),
+      { kind: "committed", target: { processInstanceId: "W2", elementId: "C", activation: 1 } }, code);
   }
 });
 
 test("a reached wait's key outside the key domain refuses the publication whatever number of criteria it carries", () => {
   const other = { target: { kind: "processVariable", name: "Other" }, expected: { kind: "string", value: "x" } };
-  const result = populate([definition("d1", waiting)], [waiting], [
-    { kind: "instance", definitionRef: "d1", instanceId: "W1", stimulus: { kind: "start", commandId: "start-W1", instanceId: "W1", variables: [] } },
-    publish("p0", { channel: ordered }, "executionsOnly"),
-    publish("p1", { channel: ordered }, "executionsOnly", { criteria: keyed("o-7") }),
-    publish("p2", { channel: ordered }, "executionsOnly", { criteria: [...keyed("o-7"), other] }),
-    publish("p3", { channel: ordered }, "any"),
-  ]);
   const refusal = { kind: "unsupported", code: "correlation-key-unbound" };
-  // `p3` would otherwise fall through to the root Message start `SM` on the same channel.
-  assert.deepEqual(resolutions(result), [refusal, refusal, refusal, refusal]);
-  assert.equal((result.processStates as Json[]).length, 1);
+  assert.deepEqual(publishedOver([null], publish("p0", { channel: ordered }, "executionsOnly")), refusal);
+  assert.deepEqual(publishedOver([null], publish("p1", { channel: ordered }, "executionsOnly", { criteria: keyed("o-7") })), refusal);
+  assert.deepEqual(publishedOver([null], publish("p2", { channel: ordered }, "executionsOnly", { criteria: [...keyed("o-7"), other] })), refusal);
+  // It would otherwise fall through to the root Message start `SM` on the same channel.
+  assert.deepEqual(publishedOver([null], publish("p3", { channel: ordered }, "any")), refusal);
+});
+
+test("two waits holding the same number leave a publication ambiguous, and one whose number changed answers to the new one alone", () => {
+  const begin = (instanceId: string, orderId: string): Json => ({
+    kind: "instance", definitionRef: "d1", instanceId,
+    stimulus: { kind: "start", commandId: `start-${instanceId}`, instanceId, variables: [{ name: "orderId", value: { kind: "string", value: orderId } }] },
+  });
+  const rekey = (instanceId: string, orderId: Json): Json => ({
+    kind: "instance", definitionRef: "d1", instanceId,
+    stimulus: { kind: "command", commandId: `rekey-${instanceId}`, processInstanceId: instanceId, action: { kind: "setVariables", values: [{ name: "orderId", value: orderId }] } },
+  });
+  const answers = resolutions(populate([definition("d1", waiting)], [waiting], [
+    begin("W1", "o-7"), begin("W2", "o-7"),
+    publish("q1", { channel: ordered }, "any", { criteria: keyed("o-7") }),
+    rekey("W2", { kind: "string", value: "o-8" }),
+    publish("q2", { channel: ordered }, "executionsOnly", { criteria: keyed("o-8") }),
+    publish("q3", { channel: ordered }, "executionsOnly", { criteria: keyed("o-7") }),
+  ]));
+  assert.deepEqual(answers, [
+    { kind: "ambiguous" },
+    { kind: "committed", target: { processInstanceId: "W2", elementId: "C", activation: 1 } },
+    { kind: "committed", target: { processInstanceId: "W1", elementId: "C", activation: 1 } },
+  ]);
 });
 
 test("a replayed command answers its recorded resolution and one of different content is rejected, changing nothing", () => {

@@ -6,8 +6,9 @@
  *
  * Message key correlation as the specification bounds it: a criterion names one correlation key and the expression its
  * single property's value is bound to in the subscription's scope; the delivered value is the Message payload's. Both
- * must be non-empty Strings, compared by exact equality, and the criterion is evaluated when a delivery is matched,
- * never when the subscription opens, so the current Property value decides.
+ * must be non-empty Strings, compared by exact equality, and the criterion is evaluated when a delivery is matched, so
+ * the current Property value decides. A commit evaluates it too, for every wait it leaves open, and refuses a step that
+ * would leave one without a usable key (`usableKeys` in `step/commit.ts`).
  *
  * An API criterion (CIB-EXT-0025, PC-MESSAGE-08) holds for a waiting item over the waiting instance's own state;
  * `criterionReads` alone decides which scopes' variables it reads.
@@ -227,8 +228,9 @@ function criteria(trigger: Trigger): readonly CorrelationCriterion[] {
 }
 
 /**
- * The key a criterion binds, evaluated in `variables`. An unbound key is BPMN's uninitialized key (§8.4.2), which the
- * key domain excludes, so it is refused like an empty or non-String one, never read as a mismatch.
+ * The key a criterion binds, evaluated in `variables`. An unbound key lies outside the key domain, so it is refused like
+ * an empty or non-String one, never read as a mismatch, nor as the key BPMN calls not yet initialized, which the first
+ * Message would set (§8.4.2): the state does not tell a key never set from one whose variable was removed.
  */
 function keyValue(ctx: Ctx, context: EvalContext, criterion: CorrelationCriterion): Result<string> {
   const evaluation = ctx.evaluate(context, criterion.value);

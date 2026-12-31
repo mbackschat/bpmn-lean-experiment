@@ -241,10 +241,12 @@ def StartInstallsOnly (written : List (String × Value)) (started : State) (root
 
 /-! ## A modeled key's value -/
 
-/-- The verdict on a modeled key evaluated when a delivery is matched (`messageCorrelation = modeledKey`): a non-empty
-String is the key; an empty String, another value and an unbound variable, BPMN's uninitialized key (§8.4.2), lie
-outside the key domain and are `unsupported`, never a mismatch or a semantic failure; any other evaluation failure
-rolls the command back, and an unsupported evaluation stays unsupported. -/
+/-- The verdict on a modeled key evaluated at a commit and when a delivery is matched (`messageCorrelation =
+modeledKey`): a non-empty String is the key; an empty String, another value and an unbound variable lie outside the key
+domain and are `unsupported`, never a mismatch or a semantic failure; any other evaluation failure rolls the command
+back, and an unsupported evaluation stays unsupported. An unbound variable is not read as the key BPMN calls not yet
+initialized (§8.4.2), which the first Message would set: the state does not tell a key never set from one whose
+variable was removed. -/
 def KeyVerdict (evaluation : Evaluation) (verdict : Except Failure String) : Prop :=
   match evaluation with
   | .value value =>
@@ -259,6 +261,80 @@ def KeyVerdict (evaluation : Evaluation) (verdict : Except Failure String) : Pro
       (code ≠ "unknown-variable" ∧ verdict = .error (.rolledBack code))
   | .unsupported code => verdict = .error (.unsupported code)
   | .request request => verdict = .error (.request request)
+
+/-- **The kernel's key is the law's**: the verdict `Kernel.Feature.Correlation.keyValue` gives a criterion is the one
+`KeyVerdict` states of its evaluation. -/
+theorem keyValue_verdict {ctx : Ctx} {context : EvalContext} {criterion : CorrelationCriterion} :
+    KeyVerdict (ctx.evaluate context criterion.value) (Feature.Correlation.keyValue ctx context criterion) := by
+  unfold Feature.Correlation.keyValue
+  cases ctx.evaluate context criterion.value with
+  | value value =>
+    cases value with
+    | string key =>
+      by_cases empty : key = ""
+      · exact .inr ⟨empty, by simp [empty]⟩
+      · exact .inl ⟨empty, by simp [empty]⟩
+    | _ => exact rfl
+  | failure code =>
+    by_cases unbound : code = "unknown-variable"
+    · subst unbound; exact .inl ⟨rfl, rfl⟩
+    · refine .inr ⟨unbound, ?_⟩
+      split
+      all_goals simp_all
+  | unsupported code => exact rfl
+  | request request => exact rfl
+
+/-- Matching a delivery evaluates every key the wait models, whatever criteria the delivery carries. -/
+theorem matched_keys {ctx : Ctx} {context : EvalContext} {bound : List CorrelationCriterion}
+    {correlation : List CorrelationMatch} {accepted : Bool}
+    (ran : Feature.Correlation.correlationMatches ctx context bound correlation = .ok accepted) :
+    ∀ criterion ∈ bound, ∃ key, Feature.Correlation.keyValue ctx context criterion = .ok key := by
+  have all : ∀ (bound : List CorrelationCriterion) (keys : List String),
+      bound.mapM (Feature.Correlation.keyValue ctx context) = .ok keys →
+        ∀ criterion ∈ bound, ∃ key, Feature.Correlation.keyValue ctx context criterion = .ok key := by
+    intro bound
+    induction bound with
+    | nil => exact fun _ _ _ inside => nomatch inside
+    | cons criterion rest next =>
+      intro keys ran
+      rw [List.mapM_cons] at ran
+      cases first : Feature.Correlation.keyValue ctx context criterion with
+      | error failure => rw [first] at ran; exact nomatch ran
+      | ok key =>
+        rw [first] at ran
+        cases others : rest.mapM (Feature.Correlation.keyValue ctx context) with
+        | error failure => rw [others] at ran; exact nomatch ran
+        | ok found => exact List.forall_mem_cons.mpr ⟨⟨key, first⟩, next found others⟩
+  cases evaluated : bound.mapM (Feature.Correlation.keyValue ctx context) with
+  | ok keys => exact all bound keys evaluated
+  | error failure =>
+    unfold Feature.Correlation.correlationMatches at ran
+    rw [evaluated] at ran
+    simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at ran
+    repeat (first | split at ran | cases ran)
+
+/-- **A wait the commit's check passes has a value for every key it models** (`Step.keyRefusal?`, which asks
+`Hooks.correlates` with no criteria): with `keyValue_verdict`, each is a non-empty String. -/
+theorem usable_keys {ctx : Ctx} {state : State} {item : OpenItem} {channel : MessageChannel} {trigger : Trigger}
+    {accepted : Bool} (modeled : ctx.program.options.messageCorrelation = .modeledKey)
+    (waits : item.kind.view.channel = some channel)
+    (subscribed : (subscription? ctx item.element).map (·.trigger) = some trigger)
+    (ran : Feature.Correlation.correlates ctx item channel [] state = .ok accepted) :
+    ∀ criterion ∈ Feature.Correlation.criteria trigger,
+      ∃ key, Feature.Correlation.keyValue ctx (state.evalContext ctx.program item.scope) criterion = .ok key := by
+  unfold Feature.Correlation.correlates at ran
+  rw [waits, subscribed] at ran
+  dsimp only at ran
+  split at ran
+  · next apart => simp at apart
+  · split at ran
+    · next keyless =>
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at keyless
+      rw [keyless.1]
+      exact fun _ inside => nomatch inside
+    · unfold Feature.Correlation.correlationAccepts at ran
+      rw [modeled] at ran
+      exact matched_keys ran
 
 /-! ## Non-vacuity
 
