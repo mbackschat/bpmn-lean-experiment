@@ -14,7 +14,7 @@ import {
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
-import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { createPostgresqlRuntime, platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 import { PostgresqlRecoveryLeaseStore, RecoveryHandlerOutcomeKind, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryHandlerOutcome, RecoveryLoopOptions } from "@bpmn-lean/platform-recovery-runtime";
@@ -172,7 +172,7 @@ if (baseUrl === undefined) {
     await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE state = 'leased'" });
 
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
-    assert.deepEqual(await epoch(), [{ epoch: 51 }]);
+    assert.deepEqual(await epoch(), [{ epoch: platformSchemaEpoch }]);
     assert.deepEqual(await leases(snapshotFamilies), []);
     const setAside = snapshotFamilies.map((family) => `${family}.before-epoch-26`);
     const diagnoses = failedBefore.map((row) => ({ ...row, family: `${String(row.family)}.before-epoch-26` }));

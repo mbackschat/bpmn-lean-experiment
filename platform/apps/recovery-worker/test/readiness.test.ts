@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { LeaseMutationResult } from "@bpmn-lean/platform-recovery-runtime";
 import type { ClaimFirstInput, EnqueueCandidatesInput } from "@bpmn-lean/platform-recovery-runtime";
@@ -19,7 +20,7 @@ test("proves version and exact epoch in one query, a disposable lease, and engin
       assert.match(text, /server_version_num/u);
       assert.match(text, /schema_epoch/u);
       return {
-        rows: [{ server_major: 18, epoch_rows: 1, schema_epoch: 51 }],
+        rows: [{ server_major: 18, epoch_rows: 1, schema_epoch: platformSchemaEpoch }],
         rowCount: 1,
       };
     },
@@ -54,8 +55,8 @@ test("proves version and exact epoch in one query, a disposable lease, and engin
 
 test("fails readiness for the wrong major, row cardinality, epoch, or lease result", async () => {
   for (const row of [
-    { server_major: 17, epoch_rows: 1, schema_epoch: 51 },
-    { server_major: 18, epoch_rows: 2, schema_epoch: 51 },
+    { server_major: 17, epoch_rows: 1, schema_epoch: platformSchemaEpoch },
+    { server_major: 18, epoch_rows: 2, schema_epoch: platformSchemaEpoch },
     { server_major: 18, epoch_rows: 1, schema_epoch: 18 },
     { server_major: 18, epoch_rows: 1, schema_epoch: 24 },
   ]) {
@@ -67,14 +68,14 @@ test("fails readiness for the wrong major, row cardinality, epoch, or lease resu
   const fixture = readinessFixture({
     server_major: 18,
     epoch_rows: 1,
-    schema_epoch: 51,
+    schema_epoch: platformSchemaEpoch,
   }, LeaseMutationResult.LeaseLost);
   await assert.rejects(checkRecoveryWorkerReadiness(fixture.options), /readiness lease/u);
   assert.equal(fixture.engineCalls(), 0);
 });
 
 test("a store that PostgreSQL refuses is none to work with, and one that is slow, cut or away is one to wait for, though no start succeeds with it", async () => {
-  const row = { server_major: 18, epoch_rows: 1, schema_epoch: 51 };
+  const row = { server_major: 18, epoch_rows: 1, schema_epoch: platformSchemaEpoch };
   const coded = (code: string) => Object.assign(new Error(code), { code });
   await confirmRecoveryWorkerStore(readinessFixture(row).options);
   await assert.rejects(confirmRecoveryWorkerStore(readinessFixture({ ...row, schema_epoch: 45 }).options), /contract/u);
@@ -103,7 +104,7 @@ test("a store that PostgreSQL refuses is none to work with, and one that is slow
 });
 
 test("says that the engine refused the connection and which settings to look at, and shows nothing of the cause's text", async () => {
-  const { options } = readinessFixture({ server_major: 18, epoch_rows: 1, schema_epoch: 51 });
+  const { options } = readinessFixture({ server_major: 18, epoch_rows: 1, schema_epoch: platformSchemaEpoch });
   const cause = new Error("SECRET-7f3a");
   const failure = await checkRecoveryWorkerReadiness({ ...options, engineRuntime: { ensureConnected: () => Promise.reject(cause) } })
     .then(() => assert.fail("it was ready"), (error: unknown) => error);

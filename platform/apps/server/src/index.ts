@@ -25,7 +25,6 @@ export type {
 } from "./shared-composition.js";
 export {
   checkSharedPlatformServerReadiness,
-  SHARED_PLATFORM_SCHEMA_EPOCH,
 } from "./shared-readiness.js";
 export type {
   SharedPlatformServerReadinessOptions,

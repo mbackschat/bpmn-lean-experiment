@@ -1,10 +1,9 @@
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import type {
   PostgresqlRow,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
-
-export const SHARED_PLATFORM_SCHEMA_EPOCH = 51;
 
 type ReadinessRow = PostgresqlRow & Readonly<{
   server_major: unknown;
@@ -35,7 +34,7 @@ export async function checkSharedPlatformServerReadiness(
   }
   if (
     decodeInteger(row?.epoch_rows) !== 1 ||
-    decodeInteger(row?.schema_epoch) !== SHARED_PLATFORM_SCHEMA_EPOCH
+    decodeInteger(row?.schema_epoch) !== platformSchemaEpoch
   ) {
     throw new DiagnosedFailure(FailureDiagnosis.SharedDatabaseSchema);
   }
