@@ -48,6 +48,7 @@ export type NewMessageStartPublicationRecord = Readonly<{
   publicationId: string;
   definition: DefinitionMetadata;
   messageStart: DefinitionMessageStartCapability;
+  businessKey?: string;
   identity: MessageStartPublicationPrivateIdentity;
   intent: MessageStartPublicationIntent;
 }>;
@@ -110,6 +111,7 @@ export type MessageStartPublicationHostRequest = Readonly<{
     startCapabilities: DefinitionStartCapabilities;
   }>;
   messageStart: DefinitionMessageStartCapability;
+  businessKey?: string;
   processInstanceId: string;
   commandId: string;
   workflowId: string;

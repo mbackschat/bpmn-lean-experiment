@@ -14,13 +14,17 @@ export const MessageStartPublicationStatus = {
 export type MessageStartPublicationStatus =
   typeof MessageStartPublicationStatus[keyof typeof MessageStartPublicationStatus];
 
-/** Closed exact-target request for one Message Start publication. */
+/**
+ * Closed exact-target request for one Message Start publication. `businessKey` is what the caller's business calls the instance, as at
+ * a direct start; the publication does not repeat it, since everybody may read one.
+ */
 export type PutMessageStartPublicationRequest = Readonly<{
   definition: Readonly<{
     processId: string;
     version: number;
   }>;
   messageStart: PublicMessageStartCapability;
+  businessKey?: string;
 }>;
 
 /** Facts shared by every public Message Start publication state. */

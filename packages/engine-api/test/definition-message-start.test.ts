@@ -16,11 +16,13 @@ import {
   engineDefinitionMessageStartWorkflowId,
   engineInstanceIdentityReservedCode,
   engineDeploymentScope,
+  observeEngineProcessFlowNodeOccurrences,
   observeOpenWork,
   engineProcessLocatorForCanonicalProcess,
   prepareBpmnDefinitionMessageStart,
   startBpmnDefinitionMessageStart,
   EngineOpenWorkStatus,
+  EnginePublicationStatus,
   type EngineDefinitionMessageStartPreparationRequest,
   type EngineDeploymentScope,
   type EngineHost,
@@ -116,6 +118,43 @@ test("the selected Message start runs once under its address, opening the model'
   assert.equal(await describeBpmnDefinitionMessageStart({
     host, workflowId: engineDefinitionMessageStartWorkflowId(testPopulation, "message-instance"), expectedIntent: prepared.intent }),
     EngineStartDescriptionStatus.Matching);
+});
+
+test("the business key of a Message start belongs to its intent, and a start without one has the intent it had before there were keys", async () => {
+  const host = testHost();
+  const intentOf = async (added: Readonly<{ businessKey?: string | null }>) => {
+    const prepared = await prepareBpmnDefinitionMessageStart({ ...await request(host), ...added });
+    if (prepared.status !== EngineDefinitionMessageStartStatus.Admitted) throw new Error("not admitted");
+    return prepared.intent.intentSha256;
+  };
+  const without = await intentOf({});
+  assert.equal(without, "17d49364288512e9296db69eeaf3ebec1270530ef9c936950524a2bcbf54d660");
+  assert.equal(await intentOf({ businessKey: null }), without);
+  const named = await intentOf({ businessKey: "4711" });
+  assert.notEqual(named, without);
+  assert.equal(await intentOf({ businessKey: "4711" }), named);
+  assert.notEqual(await intentOf({ businessKey: "4712" }), named);
+  await assert.rejects(intentOf({ businessKey: "" }), TypeError);
+});
+
+test("the instance publishes the business key its Message start named, and another key at its address is another start", async () => {
+  const host = testHost();
+  const named = { ...await request(host), businessKey: "4711" };
+  const prepared = await prepareBpmnDefinitionMessageStart(named);
+  if (prepared.status !== EngineDefinitionMessageStartStatus.Admitted) throw new Error("not admitted");
+  const deployment = await deploymentOf(host);
+  const wrong = await startBpmnDefinitionMessageStart({ ...named, businessKey: "4712", expectedIntent: prepared.intent, deployment });
+  assert.equal("failure" in wrong && wrong.failure.code, EngineDefinitionMessageStartFailureCode.ConstructorDrift);
+  assert.deepEqual(await startBpmnDefinitionMessageStart({ ...named, expectedIntent: prepared.intent, deployment }), { status: EngineDefinitionMessageStartStatus.Started });
+  const definition = { ref: { definitionKey: named.expectedProcessId, version: named.version, sha256: named.expectedSha256 }, profile: named.profile.id, sourceOverlay: null };
+  const page = await observeEngineProcessFlowNodeOccurrences({
+    host, locator: engineProcessLocatorForCanonicalProcess(testPopulation, "message-instance"), definition, processInstanceId: "message-instance", afterRevision: 0 });
+  if (page.status !== EnginePublicationStatus.Available) throw new Error("not published");
+  assert.deepEqual(page.batches.flatMap(({ transitions }) => transitions).flatMap(({ instances }) => instances ?? []),
+    [{ processInstanceId: "message-instance", definition: null, businessKey: "4711", caller: null }]);
+  const other = await prepareBpmnDefinitionMessageStart({ ...named, businessKey: "4712" });
+  if (other.status !== EngineDefinitionMessageStartStatus.Admitted) throw new Error("not admitted");
+  assert.equal(await describeBpmnDefinitionMessageStart({ host, workflowId: named.workflowId, expectedIntent: other.intent }), EngineStartDescriptionStatus.Divergent);
 });
 
 test("a start another constructor's protocol marked is never established by the memo it retains", async () => {

@@ -35,6 +35,7 @@ import type {
   MessageStartPublicationHost,
   MessageStartPublicationHostRequest,
   MessageStartPublicationReadiness,
+  MessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
 
 type GatewayHostIsLifecycleCompatible = DefinitionMessageStartHost extends
@@ -221,6 +222,46 @@ test("changed target reuse conflicts without changing or redispatching the accep
       MessageStartPublicationState.Accepted,
     );
     assert.equal(host.starts, 1);
+    repository.close();
+  });
+});
+
+test("the business key goes to the engine, to the row and to Operate, and a repeat with another one or without it is a conflict", async () => {
+  await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
+    const host = new RecordingHost();
+    const capture = publicationCapture();
+    const named = { ...request(), businessKey: "4711" };
+    const first = new SqliteMessageStartPublicationRepository(databaseFile);
+    assert.equal((await service(first, host, artifacts, definitions, capture).put("order", named)).created, true);
+    assert.equal(host.startedRequest?.businessKey, "4711");
+    assert.equal((await first.get("order"))?.businessKey, "4711");
+    assert.deepEqual(capture.operateKeys, ["4711"]);
+    first.close();
+
+    const reopened = new SqliteMessageStartPublicationRepository(databaseFile);
+    const sut = service(reopened, host, artifacts, definitions, capture);
+    assert.equal((await sut.put("order", named)).created, false);
+    for (const changed of [request(), { ...request(), businessKey: "4712" }]) {
+      await assert.rejects(() => sut.put("order", changed), MessageStartPublicationConflictError);
+    }
+    await sut.put("without", request());
+    assert.equal(Object.hasOwn(host.startedRequest ?? {}, "businessKey"), false);
+    assert.equal(Object.hasOwn(await reopened.get("without") ?? {}, "businessKey"), false);
+    await assert.rejects(() => sut.put("without", named), MessageStartPublicationConflictError);
+    assert.deepEqual([(await reopened.get("without"))?.state, host.starts], [MessageStartPublicationState.Accepted, 2]);
+    reopened.close();
+  });
+});
+
+test("a Message start left reserved is sent later with the key it was stored with", async () => {
+  await withDatabase(async ({ databaseFile, artifacts, definitions }) => {
+    const host = new RecordingHost();
+    const repository = new SqliteMessageStartPublicationRepository(databaseFile);
+    const stored = service({ ...forwarding(repository), compareAndSet: async () => { throw new Error("the platform stops here"); } }, host, artifacts, definitions);
+    await assert.rejects(() => stored.put("order", { ...request(), businessKey: "4711" }), /stops here/u);
+    assert.equal(host.starts, 0);
+    await service(repository, host, artifacts, definitions).reconcilePublication("order");
+    assert.deepEqual([host.starts, host.startedRequest?.businessKey], [1, "4711"]);
     repository.close();
   });
 });
@@ -496,8 +537,18 @@ class RecordingHost implements MessageStartPublicationHost {
   }
 }
 
+function forwarding(repository: SqliteMessageStartPublicationRepository): MessageStartPublicationRepository {
+  return {
+    reserve: async (record) => await repository.reserve(record),
+    get: async (publicationId) => await repository.get(publicationId),
+    listForReconciliation: async (reportUnreadable) => await repository.listForReconciliation(reportUnreadable),
+    compareAndSet: async (judged, next) => await repository.compareAndSet(judged, next),
+    takeOver: async (judged, held) => await repository.takeOver(judged, held),
+  };
+}
+
 function service(
-  publications: SqliteMessageStartPublicationRepository,
+  publications: MessageStartPublicationRepository,
   host: MessageStartPublicationHost,
   artifacts: ExactArtifactStore,
   definitions: DefinitionRepository,
@@ -507,7 +558,7 @@ function service(
   const confirmedInstances = new ConfirmedProcessInstancePublicationService({
     reportFailure: () => undefined,
     repository: confirmedRepository,
-    operate: { recordConfirmedProcessInstance: async () => undefined },
+    operate: { recordConfirmedProcessInstance: async ({ businessKey }) => { capture.operateKeys.push(businessKey ?? null); } },
     work: {
       recordConfirmedProcessInstance: async (publication) => {
         capture.confirmedPublications.push(structuredClone(publication));
@@ -601,6 +652,7 @@ function publicationCapture() {
   return {
     canonicalInputs: [] as string[],
     failures: [] as unknown[],
+    operateKeys: [] as (string | null)[],
     confirmedPublications: [] as Array<Readonly<{
       instance: Readonly<{
         processInstanceId: string;

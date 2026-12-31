@@ -1,21 +1,15 @@
-import type {
-  DefinitionMessageStartCapability,
-  DefinitionMetadata,
-} from "./contracts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { cloneDefinitionMetadata } from "./definition-values.js";
 import type {
   MessageStartPublicationHostRequest,
-  MessageStartPublicationPrivateIdentity,
+  NewMessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
 import { cloneMessageStart } from "./message-start-publication-values.js";
 
 /** Reconstructs the exact retained host request without repeating preparation. */
 export function messageStartPublicationHostRequest(
   { bytes, sourceOverlay, resources }: RetainedDefinitionArtifacts,
-  definition: DefinitionMetadata,
-  messageStart: DefinitionMessageStartCapability,
-  identity: MessageStartPublicationPrivateIdentity,
+  { definition, messageStart, businessKey, identity }: Pick<NewMessageStartPublicationRecord, "definition" | "messageStart" | "businessKey" | "identity">,
 ): MessageStartPublicationHostRequest {
   return {
     bytes: Uint8Array.from(bytes),
@@ -33,6 +27,7 @@ export function messageStartPublicationHostRequest(
       startCapabilities: cloneDefinitionMetadata(definition).startCapabilities,
     },
     messageStart: cloneMessageStart(messageStart),
+    ...(businessKey === undefined ? {} : { businessKey }),
     processInstanceId: identity.processInstanceId,
     commandId: identity.commandId,
     workflowId: identity.workflowId,

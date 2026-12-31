@@ -2,6 +2,7 @@ import {
   decodeDeployedDefinitionVersion,
   decodePublicMessageStartCapability,
 } from "./deployed-definition-decoder.js";
+import { requireBusinessKey } from "./definition-start-command.js";
 import {
   readOwn,
   requireExactKeys,
@@ -29,7 +30,9 @@ export function decodePutMessageStartPublicationRequest(
   value: unknown,
 ): PutMessageStartPublicationRequest {
   requireObject(value, "message-start publication request");
+  const hasKey = Object.hasOwn(value, "businessKey");
   requireExactKeys(value, "message-start publication request", [
+    ...(hasKey ? ["businessKey"] : []),
     "definition",
     "messageStart",
   ]);
@@ -50,6 +53,7 @@ export function decodePutMessageStartPublicationRequest(
     messageStart: decodePublicMessageStartCapability(
       readOwn(value, "messageStart"),
     ),
+    ...(hasKey ? { businessKey: requireBusinessKey(readOwn(value, "businessKey")) } : {}),
   };
 }
 

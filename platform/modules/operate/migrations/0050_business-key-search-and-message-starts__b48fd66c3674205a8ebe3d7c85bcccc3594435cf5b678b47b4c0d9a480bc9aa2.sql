@@ -3,6 +3,11 @@
 CREATE INDEX operate_business_keys_digest_idx
   ON bpmn_platform.operate_business_keys (sha256(business_key), hosting_process_instance_id);
 
+-- The business key that a Message start was published with. A repeat is compared with it, and a start that recovery sends takes it from
+-- here. It is empty for a start without a key and for every one from before this migration.
+ALTER TABLE bpmn_platform.message_start_publications
+  ADD COLUMN business_key bytea CHECK (octet_length(business_key) > 0);
+
 ALTER TABLE bpmn_platform_meta.schema_epoch
   DROP CONSTRAINT schema_epoch_epoch_check;
 

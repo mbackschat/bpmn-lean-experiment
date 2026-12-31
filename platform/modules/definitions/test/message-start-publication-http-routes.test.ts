@@ -114,7 +114,7 @@ test("rejects an oversized streamed publication body before service entry", asyn
   const fixture = createFixture();
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(new Uint8Array(4_097));
+      controller.enqueue(new Uint8Array(7_169));
       controller.close();
     },
   });
@@ -170,7 +170,7 @@ test("rejects malformed, unsupported, and query PUT input before service entry",
       request: publicationRequest("PUT", {
         headers: {
           "content-type": "application/json",
-          "content-length": "4097",
+          "content-length": "7169",
         },
         body: "{}",
       }),
@@ -187,6 +187,25 @@ test("rejects malformed, unsupported, and query PUT input before service entry",
     const response = await fixture.routes.handle(request);
     assert.equal(response?.status, status, request.url);
     assert.equal(fixture.puts.length, 0, request.url);
+  }
+});
+
+test("a publication takes a business key of 1 to 255 characters and says of any other what is wrong", async () => {
+  // A client that writes JSON in ASCII alone sends such a character as an escape of twelve bytes.
+  const escaped = JSON.stringify({ ...putBody, businessKey: "KEY" }).replace("KEY", "\\ud83d\\ude80".repeat(255));
+  for (const body of [JSON.stringify({ ...putBody, businessKey: " 4711 " }), escaped]) {
+    const fixture = createFixture();
+    assert.equal((await fixture.routes.handle(putRequest(body)))?.status, 201);
+    assert.deepEqual(fixture.puts.map(({ request }) => request), [JSON.parse(body)]);
+  }
+  for (const businessKey of ["", "x".repeat(256), 4711, null]) {
+    const fixture = createFixture();
+    const response = await fixture.routes.handle(putRequest(JSON.stringify({ ...putBody, businessKey })));
+    assert.equal(response?.status, 422);
+    assert.deepEqual(await responseJson(response), { error: {
+      code: PublicApiErrorCode.InvalidRequest, message: "The business key must have 1 to 255 characters. Leave it out for an instance without one.",
+    } });
+    assert.deepEqual(fixture.puts, []);
   }
 });
 
@@ -254,7 +273,7 @@ test("maps changed-target conflict and all private failures without evidence lea
 
 test("a conflict says what the identity names and what to do about it", async () => {
   for (const [held, told] of [
-    [HeldStartAddress.OtherStart, /already belongs to another start\. Nothing was started now/u],
+    [HeldStartAddress.OtherStart, /already belongs to another start, which may differ in its business key alone\. Nothing was started now\. Use a new publication identity/u],
     [HeldStartAddress.OtherDefinition, /belongs to a start made when the definition version had another file, semantic profile or overlay\. .*Use a new publication identity/u],
     [HeldStartAddress.Gone, /that the engine no longer keeps.*Use a new publication identity/u],
   ] as const) {

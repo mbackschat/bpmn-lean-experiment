@@ -151,7 +151,7 @@ const message = {
         const messageStart = stored.get(processId)?.definition.startCapabilities.messageStarts[0];
         assert.ok(messageStart !== undefined);
         rows.dies = true;
-        await assert.rejects(service(settings).put(id, { definition: { processId, version: 1 }, messageStart }), new RegExp(crash, "u"));
+        await assert.rejects(service(settings).put(id, { definition: { processId, version: 1 }, messageStart, businessKey: "4711" }), new RegExp(crash, "u"));
         rows.dies = false;
         return id;
       },
@@ -168,7 +168,7 @@ const message = {
       /** What a caller reads of the publication, and is answered to the same request made again. */
       asked: async (id: string, settings: Settings) => {
         const { definition, messageStart } = await rows.get(id) ?? assert.fail("no such row");
-        const request = { definition: { processId: definition.processId, version: definition.version }, messageStart };
+        const request = { definition: { processId: definition.processId, version: definition.version }, messageStart, businessKey: "4711" };
         return [(await service(settings).get(id))?.status, (await service(settings).put(id, request)).publication.status];
       },
     };

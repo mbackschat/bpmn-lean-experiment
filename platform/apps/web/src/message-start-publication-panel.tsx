@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { FormEvent } from "react";
 
 import { MessageStartPublicationStatus } from "@bpmn-lean/platform-contracts";
@@ -10,6 +10,7 @@ import type {
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import type { MessageStartPublicationApiClient } from "./message-start-publication-api";
+import { businessKeyHelpText, startedBusinessKey } from "./definition-start-input.ts";
 import styles from "./message-start-publication-panel.module.css";
 
 export type MessageStartPublicationPanelProps = Readonly<{
@@ -26,6 +27,8 @@ export function MessageStartPublicationPanel({
   const [publicationId, setPublicationId] = useState<string>(
     () => globalThis.crypto.randomUUID(),
   );
+  const [businessKey, setBusinessKey] = useState("");
+  const businessKeyHelp = useId();
   const [publication, setPublication] = useState<MessageStartPublication | null>(null);
   const [busy, setBusy] = useState<"publish" | "refresh" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +45,7 @@ export function MessageStartPublicationPanel({
         publicationId,
         definition,
         selectedCapability,
+        startedBusinessKey(businessKey),
       ));
     } catch (cause: unknown) {
       setError(errorMessage(cause));
@@ -123,6 +127,17 @@ export function MessageStartPublicationPanel({
             />
             <small>This caller-owned ID makes an identical retry refer to the same publication.</small>
           </label>
+          <label>
+            Business key (optional)
+            <input
+              name="businessKey"
+              type="text"
+              value={businessKey}
+              aria-describedby={businessKeyHelp}
+              onChange={(event) => { setBusinessKey(event.currentTarget.value); }}
+            />
+          </label>
+          <p id={businessKeyHelp}>{businessKeyHelpText}</p>
           <Button type="submit" isPending={busy !== null}>
             {busy === "publish" ? "Publishing…" : "Publish Message Start"}
           </Button>

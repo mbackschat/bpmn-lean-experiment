@@ -16,7 +16,7 @@ import { findProcessShowcase } from "./process-showcase-catalog.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { stillAsking } from "./definition-start-attempt.ts";
 import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
-import { prepareDefinitionStartCommand } from "./definition-start-input.ts";
+import { businessKeyHelpText, prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
 
 export type DefinitionStartPanelProps = Readonly<{
@@ -29,8 +29,6 @@ export type DefinitionStartPanelProps = Readonly<{
 }>;
 
 /** Who sees the key belongs beside the field, since nobody can take a key back from an instance. */
-const businessKeyHelpText = "An order number or another reference. Everybody who sees a task of this instance, or of a process it calls, sees the key, and the operations group can search by it. Enter nothing confidential. Several instances may have the same key, and it cannot be changed later. Spaces before and after it are left out.";
-
 export function DefinitionStartPanel({
   api,
   attempts,

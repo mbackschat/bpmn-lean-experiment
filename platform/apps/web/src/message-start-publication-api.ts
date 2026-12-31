@@ -42,8 +42,9 @@ export class MessageStartPublicationApiClient {
     publicationId: string,
     definition: DeployedDefinitionVersion,
     messageStart: PublicMessageStartCapability,
+    key: Readonly<{ businessKey?: string }> = {},
   ): Promise<MessageStartPublication> {
-    const expected = snapshotTarget(publicationId, definition, messageStart);
+    const expected = snapshotTarget(publicationId, definition, messageStart, key);
     const response = await this.#fetch(this.#url(expected.publicationId), {
       method: "PUT",
       headers: {
@@ -113,6 +114,7 @@ function snapshotTarget(
   publicationId: string,
   definition: DeployedDefinitionVersion,
   messageStart: PublicMessageStartCapability,
+  key: Readonly<{ businessKey?: string }> = {},
 ): PublicationTargetSnapshot {
   const expectedDefinition = snapshotExactDefinition(definition);
   const expectedRequest = decodePutMessageStartPublicationRequest({
@@ -121,6 +123,7 @@ function snapshotTarget(
       version: expectedDefinition.version,
     },
     messageStart: snapshotMessageStart(messageStart),
+    ...key,
   });
   const matchingCapabilities = expectedDefinition.startCapabilities.messageStarts.filter(
     (capability) => sameMessageStart(capability, expectedRequest.messageStart),

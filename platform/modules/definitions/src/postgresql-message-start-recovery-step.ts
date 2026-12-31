@@ -137,12 +137,7 @@ export class PostgresqlMessageStartRecoveryStep {
       if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
       return failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact, { error });
     }
-    const request = messageStartPublicationHostRequest(
-      retained,
-      record.definition,
-      record.messageStart,
-      record.identity,
-    );
+    const request = messageStartPublicationHostRequest(retained, record);
     let readiness: MessageStartPublicationReadiness;
     try {
       readiness = await this.#options.host.ready({ ...request, expectedIntent: { ...record.intent } });

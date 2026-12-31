@@ -7,6 +7,7 @@ import {
   decodePublicMessageStartCapability,
   decodePublicOperationMessageChannel,
   decodePutMessageStartPublicationRequest,
+  InvalidBusinessKeyError,
   matchMessageStartPublicationPath,
   messageStartPublicationPath,
   MessageStartPublicationStatus,
@@ -132,6 +133,16 @@ test("decodes a closed request and preserves Interface Operation identity", () =
   assert.equal(changed.messageStart.channel.interfaceId, decoded.messageStart.channel.interfaceId);
   assert.notDeepEqual(changed, decoded);
   assert.equal(changed.messageStart.channel.interfaceOperationId, "cancelOrder");
+});
+
+test("a request takes a business key of 1 to 255 characters as it is, and refuses any other in words", () => {
+  for (const businessKey of ["x", " 4711 ", "🚀".repeat(255)]) {
+    assert.deepEqual(decodePutMessageStartPublicationRequest({ ...request, businessKey }), { ...request, businessKey });
+  }
+  for (const businessKey of ["", "🚀".repeat(256), "\ud800", null, undefined, 4711]) {
+    assert.throws(() => decodePutMessageStartPublicationRequest({ ...request, businessKey }), (error: unknown) =>
+      error instanceof InvalidBusinessKeyError && error.message === "The business key must have 1 to 255 characters. Leave it out for an instance without one.");
+  }
 });
 
 test("rejects malformed, incomplete, and private request fields", () => {

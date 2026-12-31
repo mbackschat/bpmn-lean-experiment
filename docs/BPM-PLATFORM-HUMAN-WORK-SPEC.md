@@ -166,12 +166,12 @@ type WorkTaskSnapshot = DeepReadonly<{
 
 ### Business keys
 
-A business key is what a business calls an instance, such as an order number. It is CIB's extension, BPMN has none. An instance gets one from [its start](MUE-PREVIEW-ALPHA-SPEC.md#exact-start-data-contract) or, where another instance calls it, from the Call Activity; [it inherits none](CIB-BPMN-RELATION-REGISTER.md#cib-ext-0059--a-call-activitys-camundain-businesskey-is-evaluated-into-the-called-instances-business-key). Several instances may have the same key, so the identity of the instance stays beside it.
+A business key is what a business calls an instance, such as an order number. It is CIB's extension, BPMN has none. An instance gets one from [its start](MUE-PREVIEW-ALPHA-SPEC.md#exact-start-data-contract), also [by a Message](BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#public-contract), or, where another instance calls it, from the Call Activity; [it inherits none](CIB-BPMN-RELATION-REGISTER.md#cib-ext-0059--a-call-activitys-camundain-businesskey-is-evaluated-into-the-called-instances-business-key). Several instances may have the same key, so the identity of the instance stays beside it.
 
 - The inbox shows the keys as lines below the instance (decided 2026-12-31 after an external review): "This process · Check credit · K-88", then "Original process · Order · 4711". A called instance without a key shows the second line alone, so that nobody takes 4711 for its own. Equal keys are shown once, as "This process", and a task directly in the started instance has one line at most. The process stands there by its ID, as elsewhere in the list.
 - What is not known is left out without a remark: an instance without a key, and one from before the platform kept them.
 - Whoever sees a task sees its keys, also that of the started instance, whose own tasks may be hidden from them. Nobody else gets them from the list. The operations group also sees them on the page of Process instances, where it can [search by one](BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md#searching-by-a-business-key). The start form says both beside the field.
-- The key of a started instance is in the list with its first task. That of a called one comes once its steps are read: in the shared mode the recovery Workers read them, and in local mode somebody has to open the instance in Operations.
+- The key of a started instance is in the list with its first task. Where a Message started it and the platform stopped before it had recorded the instance, the key comes once its steps are read. That of a called one comes once its steps are read: in the shared mode the recovery Workers read them, and in local mode somebody has to open the instance in Operations.
 - A Call Activity can compute a key of up to 1,024 bytes. The list shows its first 255 characters and "…".
 - Where the keys cannot be read, the list goes on without them, and the server's log says so once.
 

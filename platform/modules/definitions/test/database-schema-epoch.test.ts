@@ -78,7 +78,7 @@ test("sets one shared epoch on an empty database before either repository create
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
       const row = database.prepare("PRAGMA user_version").get();
-      assert.equal(row?.user_version, 10);
+      assert.equal(row?.user_version, 11);
     } finally {
       database.close();
     }
@@ -164,7 +164,7 @@ test("migrates the exact epoch-3 confirmed-instance table with canonical legacy 
     assert.equal(Reflect.get(confirmed!, "startCommandBytes"), null);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 10);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 11);
     } finally {
       migrated.close();
     }
@@ -232,6 +232,39 @@ test("gives every version of an epoch-9 store that has a Timer start and was not
   }
 });
 
+test("opens an epoch-10 store, whose Message starts had no business key, and keeps the keys of later ones", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schema-epoch-ten-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const start = (id: string) => ({
+    publicationId: id, messageStart: { startEventId: "S", channel: { kind: "operationMessage" as const, interfaceId: "I", interfaceOperationId: "O", messageId: "M" } },
+    definition: { processId: "Process", version: 1, semanticProfile: "profile", startCapabilities: { messageStarts: [], timerStarts: [] }, sourceOverlay: null,
+      source: { kind: "bpmnSource" as const, id: "process.bpmn", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" as const } },
+    identity: { processInstanceId: `instance:${id}`, commandId: `command:${id}`, workflowId: `workflow:${id}` }, intent: { protocol: "message-start", intentSha256: "b".repeat(64) },
+  });
+  try {
+    const earlier = new SqliteMessageStartPublicationRepository(databaseFile);
+    const { record: kept } = await earlier.reserve(start("kept"));
+    earlier.close();
+    const prior = new DatabaseSync(databaseFile);
+    prior.exec("ALTER TABLE message_start_publications DROP COLUMN business_key; PRAGMA user_version = 10");
+    prior.close();
+    const publications = new SqliteMessageStartPublicationRepository(databaseFile);
+    try {
+      assert.deepEqual(await publications.get("kept"), kept);
+      assert.equal((await publications.reserve({ ...start("later"), businessKey: "4711" })).record.businessKey, "4711");
+    } finally {
+      publications.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+/** The table of the Message starts as it was before it had a business key. */
+function withoutBusinessKey(sql: string): string {
+  return sql.replace(/,\s*business_key TEXT CHECK \([^\n]*\)(?=\s*\) STRICT)/u, "");
+}
+
 for (const epoch of [6, 7]) test(`keeps every start of an epoch-${String(epoch)} store, lets one end as one whose address another holds, and takes one up`, async () => {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schema-epoch-six-"));
   const databaseFile = join(root, "definitions.sqlite");
@@ -243,8 +276,8 @@ for (const epoch of [6, 7]) test(`keeps every start of an epoch-${String(epoch)}
     for (const table of tables) {
       const { sql } = prior.prepare("SELECT sql FROM sqlite_schema WHERE name = ?").get(table) as { sql: string };
       assert.ok(sql.includes(", 'addressTaken'"));
-      const commandBound = sql.replace("(direct_start_command IS NULL AND", "(direct_intent_json IS NULL AND direct_start_command IS NULL AND");
-      assert.equal(commandBound === sql, table !== "confirmed_process_instances");
+      const commandBound = withoutBusinessKey(sql).replace("(direct_start_command IS NULL AND", "(direct_intent_json IS NULL AND direct_start_command IS NULL AND");
+      assert.equal(commandBound === withoutBusinessKey(sql), table !== "confirmed_process_instances");
       prior.exec(`DROP TABLE ${table}; ${epoch === 6 ? commandBound.replace(", 'addressTaken'", "") : commandBound}`);
     }
     const definition = { processId: "Process", version: 1, source: { kind: "bpmnSource", id: "process.bpmn", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" },
@@ -263,8 +296,10 @@ for (const epoch of [6, 7]) test(`keeps every start of an epoch-${String(epoch)}
     const publications = new SqliteMessageStartPublicationRepository(databaseFile);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 10);
-      assert.deepEqual(tables.map((table) => migrated.prepare(`SELECT * FROM ${table}`).all()), before);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 11);
+      const [directBefore = [], messageBefore = []] = before;
+      assert.deepEqual(migrated.prepare("SELECT * FROM confirmed_process_instances").all(), directBefore);
+      assert.deepEqual(migrated.prepare("SELECT * FROM message_start_publications").all().map((row) => ({ ...row })), messageBefore.map((row) => ({ ...row, business_key: null })));
       const direct = await starts.get("direct");
       const publication = await publications.get("publication");
       assert.ok(direct !== null && publication !== null);

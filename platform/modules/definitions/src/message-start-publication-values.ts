@@ -73,6 +73,7 @@ export function clonePutMessageStartPublicationRequest(
   return {
     definition: { ...request.definition },
     messageStart: cloneMessageStart(request.messageStart),
+    ...(request.businessKey === undefined ? {} : { businessKey: request.businessKey }),
   };
 }
 
