@@ -18,6 +18,7 @@ import type {
   PublicTimerStart,
   EngineRefusal,
   TimerStartWish,
+  PublicationDefinitionIdentity,
 } from "@bpmn-lean/platform-contracts";
 
 import type { NewTimerStart } from "./definition-timer-start-contracts.js";
@@ -263,6 +264,14 @@ export interface DefinitionRepository {
    * in a file with another digest, by decision and then process identifier.
    */
   decisionsElsewhere(reference: DefinitionReference): Promise<ReadonlyArray<DecisionElsewhere>>;
+}
+
+export interface DefinitionEngineNames {
+  /**
+   * What the engine names a version by, `null` for one not stored. Nothing else of the record is read, so that damage there does not keep
+   * anybody from asking the engine.
+   */
+  engineName(reference: DefinitionReference): Promise<PublicationDefinitionIdentity | null>;
 }
 
 export type DecisionElsewhere = Readonly<{ decision: string; processId: string; version: number }>;

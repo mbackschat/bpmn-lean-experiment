@@ -14,8 +14,9 @@ import {
   UndecodableValueError,
   decodeCanonicalHumanTaskCatalogV1,
   serializeHumanTaskCatalogV1,
+  publicationDefinition,
 } from "@bpmn-lean/platform-contracts";
-import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
+import type { HumanTaskCatalogV1, PublicationDefinitionIdentity } from "@bpmn-lean/platform-contracts";
 
 import { versionKey } from "./contracts.js";
 import { failTheList, readableEntries, type PassOver } from "./damaged-entries.js";
@@ -483,6 +484,19 @@ export class SqliteDefinitionRepository implements
     `), reference.processId, reference.version);
     // A registration names the engine these three, so a damaged one must not become another name.
     return row === undefined ? null : decodeMetadata(storedTexts(row, "source_id", "source_overlay_id", "semantic_profile"));
+  }
+
+  async engineName(reference: DefinitionReference): Promise<PublicationDefinitionIdentity | null> {
+    const [stored] = exactRows(this.#database.prepare(`
+      SELECT source_sha256, CAST(semantic_profile AS BLOB) AS semantic_profile, CAST(source_overlay_id AS BLOB) AS source_overlay_id, source_overlay_sha256
+      FROM definition_versions WHERE process_id = ? AND version = ?
+    `), reference.processId, reference.version);
+    if (stored === undefined) return null;
+    const row = storedTexts(stored, "source_overlay_id", "semantic_profile");
+    return publicationDefinition({
+      ...reference, source: { sha256: requireStringField(row, "source_sha256") }, semanticProfile: requireStringField(row, "semantic_profile"),
+      sourceOverlay: decodeStoredSourceOverlayIdentity(row.source_overlay_id, row.source_overlay_sha256),
+    });
   }
 
   async getHumanTaskCatalog(

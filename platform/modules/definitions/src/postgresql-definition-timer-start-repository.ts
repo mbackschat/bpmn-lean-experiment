@@ -1,7 +1,7 @@
 import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { DamagedEntryKind, decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
 
-import { failTheList, readableEntries, type PassOver } from "./damaged-entries.js";
+import { failTheList, passOverBefore, readableEntries, type PassOver } from "./damaged-entries.js";
 import type { NewDefinitionMetadata } from "./contracts.js";
 import { timerReadIntervals } from "./definition-timer-start-contracts.js";
 import type {
@@ -76,7 +76,7 @@ export class PostgresqlDefinitionTimerStartRepository implements DefinitionTimer
         text: "SELECT 1 FROM bpmn_platform.definition_version_heads WHERE process_id = $1 FOR UPDATE",
         values: [encodePostgresqlText(change.reference.processId)],
       });
-      const { outcome, writes } = changedTimers(await readProcess(session, change.reference.processId, failTheList, "FOR UPDATE OF timer"), change);
+      const { outcome, writes } = changedTimers(await readProcess(session, change.reference.processId, passOverBefore(change.reference.version), "FOR UPDATE OF timer"), change);
       for (const { read, next } of writes) await replaceTimer(session, read, next);
       return outcome;
     });

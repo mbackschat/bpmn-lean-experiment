@@ -18,6 +18,9 @@ export const headingsRunWithCompose: readonly string[] = [
   "Copying PostgreSQL's files with Compose", "Removing what was kept with Compose",
 ];
 
+/** The headings whose statements repair one record of the definitions, which a contract runs on both stores. */
+export const headingsOfDefinitionRepairs: readonly string[] = ["Bringing a waiting version on", "Having a timer read anew", "Taking a planned start away"];
+
 export type PrintedBlock = Readonly<{ heading: string; language: string; text: string }>;
 
 /** Every block of code that `file` prints, with the heading it stands under, each exactly as a reader copies it. */
@@ -47,6 +50,12 @@ export async function printedBlocks(file: URL, heading: string, language = "sh")
   const blocks = (await everyPrintedBlock(file)).filter((block) => block.heading === heading && block.language === language);
   if (blocks.length === 0) throw new Error(`${file.pathname} prints no command under "${heading}"`);
   return blocks.map(({ text }) => text);
+}
+
+/** A statement of the guide for one damaged record, written for the files of the local mode as the guide's text says below its table. */
+export function inLocalMode(statement: string): string {
+  return statement.replaceAll("bpmn_platform.operate_", "").replaceAll("bpmn_platform.", "")
+    .replace(/convert_(?:to|from)\(('[^']*'|\w+), 'UTF8'\)/gu, "$1").replace(/\bfalse\b/gu, "0");
 }
 
 /** The blocks that `file` prints under `headings` and that stand in none of `scripts`; a block that only sets values is a reader's own. */

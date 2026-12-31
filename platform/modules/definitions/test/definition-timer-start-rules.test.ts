@@ -5,8 +5,15 @@ import { TimerStartSetter, TimerStartState, TimerStartWish } from "@bpmn-lean/pl
 import type { StoredTimerStart } from "@bpmn-lean/platform-definitions";
 import type { DefinitionTimer, DefinitionTimerAnswer, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
 
-const { answered, changedTimers, hasEnded, nextOrder, toPublicTimerStart } = await import(new URL("../dist/definition-timer-start-rules.js", import.meta.url).href) as
+const { answered, changedTimers, hasEnded, nextOrder, toPublicTimerStart, wishWithoutRecord } = await import(new URL("../dist/definition-timer-start-rules.js", import.meta.url).href) as
   typeof import("../src/definition-timer-start-rules.ts");
+
+test("without a record, the engine's timer tells what the next version takes over, unless an order ended it", () => {
+  const { Active, Held, Finished, Replaced, Stopped } = TimerStartState;
+  for (const [state, revision, wish] of [
+    [Active, 3, "active"], [Held, 1, "held"], [Finished, 1, "active"], [Stopped, 3, "active"], [Replaced, 1, "active"], [Replaced, 2, null],
+  ] as const) assert.equal(wishWithoutRecord(timerOf({ state, revision })), wish, `${state} at ${revision}`);
+});
 
 type EngineSide = Readonly<{ state: TimerStartState; revision: number }> | null;
 

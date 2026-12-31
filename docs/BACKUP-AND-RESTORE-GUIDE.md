@@ -144,57 +144,72 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 
 | The log line names | What does not go on meanwhile | What to do |
 |---|---|---|
-| `definitionVersion`, and the version was in use | The version cannot be opened here. If it is the newest one, its process is missing from the list, and an older version is opened by its address only. Its instances run on. | Deploy its file again. It becomes the next version, and the process is in the list again. |
-| `definitionVersion`, and the engine had not taken the version yet | Neither this version nor a later one of the process comes into use, nor a version of another process that calls it. A caller of another process in the same file can be told that this process is not deployed. | [Give the version up](#giving-up-a-waiting-version) and send its file again. |
-| `timerStart` | The timer goes on in the engine as it was. Nobody can hold or release a timer of this process here, and the timer of a newer version waits. | [Have the timer read anew](#having-a-timer-read-anew). |
+| `definitionVersion`, and the version was in use | The version cannot be opened here. If it is the newest one, its process is missing from the list, and an older version is opened by its address only. Its instances run on. | Deploy its file again. It becomes the next version, and the process is in the list again. Its timer goes on as the engine had it. Where the engine cannot be asked about the damaged version, the new timer is held: release it under Operations, Timers, if it should run. |
+| `definitionVersion`, and the engine had not taken the version yet | Neither this version nor a later one of the process comes into use, nor a version of another process that calls it. A caller of another process in the same file can be told that this process is not deployed. Where not even the name of the process can be read, no waiting version of any process comes into use, and a repair by its name is not possible: report the line. | [Bring the version on](#bringing-a-waiting-version-on). |
+| `timerStart` | The timer goes on in the engine as it was. Nobody can hold or release it here. A newer version takes over from the engine whether it was active or held, and is held where the engine cannot tell. | [Have the timer read anew](#having-a-timer-read-anew). |
 | `plannedStart` | The start can still start its instance on its date. Nobody can see or cancel it here. | [Take it away](#taking-a-planned-start-away), and plan it again under another ID if it is still needed. |
 | `callsOfVersion` | Nothing. The page of a called process counts this caller without its name, or cannot say what to deploy. | Deploy the file of the caller again. Its older version stays counted among the older ones. |
 | `processInstanceId`, and the line speaks of the record for the operations or for the tasks | The instance runs on, but its tasks or incidents are missing here, and the lists count it without its name. | Nothing here repairs such a record alone. Report the line, which names the instance. |
 | `processInstanceId`, and the line speaks of the search | An instance found without a record is not taken up. The lists go on saying that instances are missing. | [Begin the search anew](#beginning-the-search-for-instances-anew). |
 
-In local mode, stop the server first and copy the data directory. The tables are in `definitions.sqlite`, that of the search is `instance_search` in `operate.sqlite`. Write the names there without `bpmn_platform.` and `convert_to`, and `0` for `false`.
+In local mode, stop the server first and copy the data directory. The tables are in `definitions.sqlite`, without `bpmn_platform.` before their names, and that of the search is `instance_search` in `operate.sqlite`. Write `'Check'` for `convert_to('Check', 'UTF8')`, `host_schedule_id` for `convert_from(host_schedule_id, 'UTF8')` and `0` for `false`.
 
-### Giving up a waiting version
+If the log still names the record after you started the server and the recovery Workers again, repair nothing more by hand and report the line.
 
-First have the engine's last refusal forgotten. It is only told on the page and asked for anew, so this loses nothing, and if it was all that could not be read, the version comes into use by itself within five minutes:
+### Bringing a waiting version on
+
+First write anew what its file says. In `declared_json` stand the IDs of all processes of the file in its order, also where it has only one, as `["Check", "Check_2"]` for two. The rest is known again as soon as the engine is asked, so nothing is lost:
 
 ```sql
-UPDATE bpmn_platform.definition_processes SET refusal_json = NULL
+UPDATE bpmn_platform.definition_processes SET declared_json = '["Check"]', called_json = '[]'
 WHERE process_id = convert_to('Check', 'UTF8') AND version = 2;
 ```
 
-If the version still waits after that, give it up. It never comes into use then, the later versions go on, and its file can be sent again as a new version:
+The version then comes into use by itself, and the later ones and its callers after it. That can take five minutes. With a shared database this pause can also come at the beginning, since how often a version of the process was tried is remembered for a day after it. If the version is still not in use after a new start of the servers and recovery Workers, and the log names it again, give it up:
 
 ```sql
 INSERT INTO bpmn_platform.definition_engine_registrations (process_id, version, state, refusal_code)
 VALUES (convert_to('Check', 'UTF8'), 2, 'refused', 'platform.version.unreadable');
 ```
 
+It is in no list any more, its number is not given out again, and the later versions go on. If there is no later version, change something in its file, if only a comment, and deploy it as a new version. Do not deploy the very same file. The engine may have taken it before the damage, and then the file counts as the version that was given up: the page answers “deployed” or with an error, but the process never gets the version.
+
 ### Having a timer read anew
 
-This keeps whether the timer is wanted active or held, and has the rest read from the engine again. The next reading comes by itself soon after:
+This has the state and the dates of the timer read from the engine again, and starts nothing twice. The next reading comes by itself soon after. Look at the timer on its page then: if somebody released it while the engine did not answer, that release is lost, and the timer is held until somebody releases it again. A hold is never lost:
 
 ```sql
 UPDATE bpmn_platform.definition_timer_starts
-SET schedule_json = NULL, engine_state = NULL, engine_timer_json = NULL, next_due_epoch_ms = NULL, read_at_epoch_ms = NULL, confirmed = false, writes = writes + 1
+SET engine_state = NULL, engine_timer_json = NULL, next_due_epoch_ms = NULL, read_at_epoch_ms = NULL, confirmed = false, writes = writes + 1
+WHERE process_id = convert_to('Nightly', 'UTF8') AND version = 1;
+```
+
+If the page of the timers still says that one is missing, the words of its dates are what cannot be read, such as “every hour”. They are lost with the next statement, since the engine does not tell them, and the page then says of them that they are not known, as of a version older than the page. Use it only then. The timer itself goes on:
+
+```sql
+UPDATE bpmn_platform.definition_timer_starts SET schedule_json = NULL, writes = writes + 1
 WHERE process_id = convert_to('Nightly', 'UTF8') AND version = 1;
 ```
 
 ### Taking a planned start away
 
-The query names the start's Schedule. Delete that one in Temporal first; if it is not there any more, the start was made or missed, and its instance, if there is one, stays. Then delete the row:
+This query only reads. It names the start's Schedule, what had become of the start and its date, as far as they can be read:
 
 ```sql
-SELECT convert_from(host_schedule_id, 'UTF8') FROM bpmn_platform.definition_schedules
+SELECT convert_from(host_schedule_id, 'UTF8'), state, due_at FROM bpmn_platform.definition_schedules
 WHERE process_id = convert_to('Order', 'UTF8') AND version = 3 AND schedule_id = convert_to('evening', 'UTF8');
+```
 
+Delete that Schedule in Temporal first, or it still starts its instance on its date and nothing here names it any more. If it is not there, look at the state. With `creating` or `creatingHost` the start may never have been placed in Temporal, as while the engine was away: nothing starts then, so plan it again if it is still needed. With `scheduled` its date has passed and it was made or missed, or somebody deleted the Schedule. A closed Workflow of the type `runTimerStartFiring` from that time shows in Temporal that it was made; an instance that it began runs on. Then delete the row. The date can be planned again, under another ID:
+
+```sql
 DELETE FROM bpmn_platform.definition_schedules
 WHERE process_id = convert_to('Order', 'UTF8') AND version = 3 AND schedule_id = convert_to('evening', 'UTF8');
 ```
 
 ### Beginning the search for instances anew
 
-The search forgets what it found and looks through the engine's instances from the beginning. Nothing is lost, since it finds each of them again:
+The search forgets what it found and looks through the engine's instances from the beginning. Nothing is lost, since it finds each of them again. Until it is through, the page Incidents says that the platform is still looking and that some instances may be missing in the lists. The task list says so once the first of them is found:
 
 ```sql
 DELETE FROM bpmn_platform.operate_instance_search;
@@ -275,7 +290,7 @@ The engine did not stop, so every timer went on as it was, active or held, and n
 - **A version that was lost** goes on starting instances, stands in no list, and nobody can hold it here. Bring it back first if that does harm, with “Hold the timer”. Without that choice it takes the state that its timer has in the engine. “Start instances by itself” is not followed for it, since a date long past would start an instance at once.
 - **A new version deployed in place of a lost one** is held, since nobody can tell what was wanted of the lost one. Only a version deployed with “Start instances by itself” is active.
 
-The page can show an old timer as “Replaced. A later version starts the process now.” and “Decided after this platform had lost a version of the process”. That version was replaced by a lost one: bring the lost one back, or deploy the process again and release its timer.
+The page can show an old timer as “Replaced. A later version starts the process now.” and “Decided after this platform had lost a version of the process or could not read its record”. That version was replaced by a lost one: bring the lost one back, or deploy the process again and release its timer.
 
 ### When everything was put back
 

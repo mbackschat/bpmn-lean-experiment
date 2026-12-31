@@ -8,6 +8,11 @@ export type PassOver = (damaged: DiagnosedFailure) => void;
 /** What a list does without a `PassOver`. */
 export const failTheList: PassOver = (damaged) => { throw damaged; };
 
+/** What a reading of one version does with the others of its process, of which only an earlier one says nothing about it. */
+export const passOverBefore = (version: number): PassOver => (damaged) => {
+  if (damaged.entry?.version === undefined || damaged.entry.version >= version) throw damaged;
+};
+
 type Row = Readonly<Record<string, unknown>>;
 
 /** What `read` gives without the entries that cannot be read, of each of which `report` is told, and how many those are. */

@@ -7,6 +7,7 @@ import {
 import type { InstanceSearchState } from "@bpmn-lean/platform-operate";
 import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
 
+import { registerSearchAnewContract } from "../support/instance-search-anew-contract.ts";
 import { exerciseInstanceSearchRepository, orderVersion } from "../support/instance-search-repository-contract.ts";
 import { processPublication } from "../support/process-instance-repository-contract.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
@@ -22,6 +23,11 @@ if (baseUrl === undefined) {
     ({ firstRunId: "run-1", searchedToEpochMs: 1, dailyAtEpochMs: 1, foreign: 0, away: false, round: null, restsUntilEpochMs });
   before(async () => { await migrateOperateDatabase(baseUrl); });
   after(async () => { await resetOperateDatabase(runtime); await runtime.close(); });
+
+  registerSearchAnewContract("PostgreSQL", async () => {
+    await resetOperateDatabase(runtime);
+    return { repository, run: async (statement) => { await runtime.query({ text: statement }); }, close: async () => undefined };
+  });
 
   test("PostgreSQL keeps whole changes of one writer at a time, and tells the instances that Operate does not hold", async () => {
     await resetOperateDatabase(runtime);

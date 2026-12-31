@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { everyPrintedBlock, guide, headingsRunOnServers, headingsRunWithCompose, printedBlocks } from "./backup-guide-commands.ts";
+import { everyPrintedBlock, guide, headingsOfDefinitionRepairs, headingsRunOnServers, headingsRunWithCompose, printedBlocks } from "./backup-guide-commands.ts";
 
 const read = (file: string): Promise<string> => readFile(new URL(`../${file}`, import.meta.url), "utf8");
 const readme = new URL("../platform/apps/server/README.md", import.meta.url);
@@ -21,6 +21,8 @@ type Runner = Readonly<{ file: string; headings: readonly string[] }>;
 const guideRunners: readonly Runner[] = [
   { file: "showcase/m4-incident-operations/test/restore/backup-guide.test.ts", headings: headingsRunOnServers },
   { file: "platform/apps/recovery-worker/test/postgresql/postgresql-lists-during-starts.test.ts", headings: ["If records of instances are lost"] },
+  { file: "platform/modules/definitions/test/support/single-record-repair-contract.ts", headings: headingsOfDefinitionRepairs },
+  { file: "platform/modules/operate/test/support/instance-search-anew-contract.ts", headings: ["Beginning the search for instances anew"] },
   { file: "scripts/evaluation-distribution-restart.ts", headings: headingsRunWithCompose },
   { file: "scripts/backup-guide-commands.platform-test.ts", headings: ["Local mode"] },
 ];
