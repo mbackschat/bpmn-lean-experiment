@@ -3,6 +3,7 @@ import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { severalMarks } from "./instance-look.js";
 import type { InstanceLookRepository, ListedPage, WholeLook } from "./instance-look.js";
+import { joinByKeySql } from "./join-by-key.js";
 import { actionHeadsSql, mayHaveBeenChangedSinceSql } from "./later-actions.js";
 import type { ActionHeads } from "./later-actions.js";
 import type { RecoveryCause } from "./recovery-contracts.js";
@@ -452,7 +453,7 @@ export function dueReadingsSql(now: string = nowSql): string {
   return `
     SELECT open.process_instance_id AS candidate_key
     FROM ${openInstances} AS open
-    LEFT JOIN ${readingsTable} AS reading ON reading.process_instance_id = open.process_instance_id
+    ${joinByKeySql(readingsTable, "reading", "reading.process_instance_id = open.process_instance_id")}
     WHERE reading.read_at_epoch_ms IS NULL
       OR (reading.incomplete_readings > 0 AND (
         reading.complete_again_at_epoch_ms IS NULL OR reading.complete_again_at_epoch_ms <= ${now} OR reading.complete_again_at_epoch_ms > ${now} + ${String(longestPauseMs)}
@@ -461,7 +462,7 @@ export function dueReadingsSql(now: string = nowSql): string {
         reading.listed_mark IS DISTINCT FROM reading.answered_mark
         OR reading.read_again_at_epoch_ms <= ${now} OR reading.read_again_at_epoch_ms > ${now} + ${String(longestPauseMs)}
       ))
-      OR open.process_instance_id IN (SELECT process_instance_id FROM bpmn_platform.open_instances_without_part)
+      OR EXISTS (SELECT 1 FROM bpmn_platform.open_instances_without_part AS lacking WHERE lacking.process_instance_id = open.process_instance_id)
       OR reading.look_again_at_epoch_ms <= ${now}
       OR reading.schema_epoch <> ${String(platformSchemaEpoch)}
       OR reading.read_at_epoch_ms > ${latestTimeSql(now)}

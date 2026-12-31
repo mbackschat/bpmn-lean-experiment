@@ -5,7 +5,7 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
-import { actionsSinceSql, decodeLaterActions, endsInstance, laterActionsValueSql, onlyCompletesTasks, readingsContextSql } from "@bpmn-lean/platform-recovery-runtime";
+import { actionsSinceSql, decodeLaterActions, endsInstance, joinByKeySql, laterActionsValueSql, onlyCompletesTasks, readingsContextSql } from "@bpmn-lean/platform-recovery-runtime";
 import type { ActionHeads, LaterAction } from "@bpmn-lean/platform-recovery-runtime";
 
 import { finishedSinceSql, finishedTask } from "./postgresql-finished-tasks.js";
@@ -134,14 +134,14 @@ const workSnapshotReadSql = `
     claim.actor_id
   FROM context
   LEFT JOIN bpmn_platform.work_processes AS process ON process.observation IN ('active', 'indeterminate')
-  LEFT JOIN bpmn_platform.instance_readings AS reading ON reading.process_instance_id = process.process_instance_id
-  LEFT JOIN bpmn_platform.fresh_readings AS fresh ON fresh.process_instance_id = process.process_instance_id
-  LEFT JOIN bpmn_platform.work_instance_readings AS part ON part.process_instance_id = process.process_instance_id
-  LEFT JOIN bpmn_platform.work_open_tasks AS task ON task.process_instance_id = process.process_instance_id
-  LEFT JOIN bpmn_platform.work_claims AS claim ON claim.hosting_process_instance_id = task.process_instance_id
+  ${joinByKeySql("bpmn_platform.instance_readings", "reading", "reading.process_instance_id = process.process_instance_id")}
+  ${joinByKeySql("bpmn_platform.fresh_readings", "fresh", "fresh.process_instance_id = process.process_instance_id")}
+  ${joinByKeySql("bpmn_platform.work_instance_readings", "part", "part.process_instance_id = process.process_instance_id")}
+  ${joinByKeySql("bpmn_platform.work_open_tasks", "task", "task.process_instance_id = process.process_instance_id")}
+  ${joinByKeySql("bpmn_platform.work_claims", "claim", `claim.hosting_process_instance_id = task.process_instance_id
     AND claim.task_process_instance_id = task.task_process_instance_id
     AND claim.element_id = task.element_id
-    AND claim.activation = task.activation
+    AND claim.activation = task.activation`)}
   ORDER BY
     process.population_ordinal ASC,
     task.worklist_priority DESC NULLS LAST,

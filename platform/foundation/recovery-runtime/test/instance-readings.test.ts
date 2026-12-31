@@ -15,6 +15,8 @@ const inSqlite = (text: string) => text
   .replaceAll("floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint", "now_ms()")
   .replaceAll("statement_timestamp()", "now_ms()")
   .replaceAll("strpos(", "instr(")
+  // SQLite knows no such subquery and needs none: it finds the rows by their key.
+  .replaceAll(/LEFT JOIN LATERAL \(SELECT \* FROM (\S+) AS (\w+) WHERE ([^()]*) OFFSET 0\) AS \2 ON true/gu, "LEFT JOIN $1 AS $2 ON $3")
   .replace(/unnest\([^)]*\)/u, "temp.given");
 const created = (await readFile(new URL(migration, migrations), "utf8")).match(/^CREATE (?:TABLE|VIEW) [\s\S]*?;$/gmu)!
   // SQLite looks for the table of a foreign key in the database of the one that has it, and allows no other name.
@@ -81,7 +83,7 @@ function sqliteStore(): InstanceReadingsStore {
       return row === undefined ? null : Buffer.from(row.candidate_key as Uint8Array).toString();
     },
     register: async (id) => { register.run(Buffer.from(id)); },
-    due: async (nowEpochMs) => database.prepare(`${dueReadingsSql(String(nowEpochMs))} ORDER BY candidate_key`).all()
+    due: async (nowEpochMs) => database.prepare(inSqlite(`${dueReadingsSql(String(nowEpochMs))} ORDER BY candidate_key`)).all()
       .map(({ candidate_key: key }) => Buffer.from(key as Uint8Array).toString()),
     act: async (source, id, ordinal, outcome = "committed") => { acts[source].run(ordinal, Buffer.from(id), outcome); },
     putBack: async (since) => {

@@ -156,6 +156,8 @@ function inSqlite(text: string): string {
     .replaceAll(/::[a-z]+(?:\[\])?/gu, "").replaceAll(/\bposition\(('[^']*') in ([a-z_.]+)\)/gu, "instr($2, $1)")
     .replaceAll(/floor\(extract\(epoch FROM (?:statement|clock)_timestamp\(\)\) \* 1000\)/gu, "now_ms()")
     .replaceAll(/(?:statement|clock)_timestamp\(\)/gu, "now_ms()")
+    // SQLite knows no such subquery and needs none: it finds the rows by their key.
+    .replaceAll(/LEFT JOIN LATERAL \(SELECT \* FROM (\S+) AS (\w+) WHERE ([^()]*) OFFSET 0\) AS \2 ON true/gu, "LEFT JOIN $1 AS $2 ON $3")
     .replaceAll("strpos(", "instr(").replaceAll("jsonb_agg(", "json_group_array(").replaceAll("jsonb_build_object(", "json_object(")
     .replaceAll(/\bFOR (?:UPDATE|(?:KEY )?SHARE)\b(?: OF [a-z_]+)?(?: SKIP LOCKED)?/gu, "");
 }

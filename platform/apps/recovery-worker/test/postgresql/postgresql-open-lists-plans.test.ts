@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 
 import { PostgresqlIncidentSnapshotReader, PostgresqlOpenIncidents, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { recordLook, recordPage } from "@bpmn-lean/platform-recovery-runtime";
 import { PostgresqlOpenTasks, PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
@@ -169,19 +170,19 @@ if (baseUrl === undefined) {
     const { Plan: plan, "Planning Time": planningMs, "Execution Time": ms, JIT: compiled } = await orItsPlan(async () => await explain("ANALYZE, BUFFERS", query, setting), () => query, setting);
     const rows = new Map<string, number>(histories.map((table) => [table, 0]));
     const nodes: string[] = [];
-    let most = 0;
-    const visit = (node: PlanNode): void => {
+    let [most, step] = [0, ""];
+    const visit = (node: PlanNode, above: string): void => {
       const seen = (node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0)) * node["Actual Loops"];
-      most = Math.max(most, seen);
+      if (seen > most) [most, step] = [seen, `${node["Node Type"]} ${node["Index Name"] ?? node["Relation Name"] ?? ""} in ${above}`];
       const table = node["Relation Name"] ?? "";
       if (rows.has(table)) {
         rows.set(table, rows.get(table)! + seen);
         nodes.push(`${node["Node Type"]} ${node["Index Name"] ?? table} ${String(seen)}`);
       }
-      for (const child of node.Plans ?? []) visit(child);
+      for (const child of node.Plans ?? []) visit(child, node["Node Type"]);
     };
-    visit(plan);
-    return { rows, most, told: `${name}: ${String(ms)} ms, planned in ${String(planningMs)}, compiled in ${String(compiled?.Timing.Total ?? 0)}, most rows of a step ${String(most)}: ${nodes}` };
+    visit(plan, "the statement");
+    return { rows, most, told: `${name}: ${String(ms)} ms, planned in ${String(planningMs)}, compiled in ${String(compiled?.Timing.Total ?? 0)}, most rows of a step ${String(most)} by ${step}: ${nodes}` };
   };
 
   for (const [name, [atMost, look]] of Object.entries(looks)) {
@@ -199,4 +200,32 @@ if (baseUrl === undefined) {
       assert.deepEqual(tooMuch, []);
     });
   }
+
+  test("what a look or a page of it tells is stored without going through all instances for each of them", async (context) => {
+    const { rows: [stored] } = await runtime.query({ text: "SELECT began_at_epoch_ms::text AS began FROM bpmn_platform.instance_look" });
+    const began = Number(stored?.began);
+    // Every instance has moved on, so that each has a row to be written.
+    const listed = Array.from({ length: open }, (_, number) => ({ processInstanceId: `open-${String(number)}`, mark: "moved:2", listedAtEpochMs: began + 1_000 }));
+    const at = { beganAtEpochMs: began + 1_000, endedAtEpochMs: began + 2_000 };
+    const sent: PostgresqlQuery[] = [];
+    await runtime.withDedicatedSession(async (session) => {
+      const over = { query: async (query: PostgresqlQuery) => { sent.push(query); return await session.query(query); } } as unknown as Parameters<typeof recordPage>[0];
+      await session.query({ text: "BEGIN" });
+      try {
+        await recordPage(over, began, { ...at, listed: listed.slice(0, 500) });
+        assert.equal(await recordLook(over, began, { ...at, restsUntilEpochMs: began + 3_000, listed }), true);
+      } finally {
+        await session.query({ text: "ROLLBACK" });
+      }
+    });
+    const tooMuch: string[] = [];
+    for (const [setting, statement] of Object.entries(settings)) {
+      for (const [number, query] of sent.entries()) {
+        const { most, told } = await seenBy(query, `statement ${String(number + 1)} of ${String(sent.length)}, ${setting}`, statement);
+        context.diagnostic(told);
+        if (most > mostRows) tooMuch.push(told);
+      }
+    }
+    assert.deepEqual(tooMuch, []);
+  });
 }

@@ -29,7 +29,7 @@ import type {
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
-import { actionsSinceSql, decodeLaterActions, endsInstance, freshWithActivitiesSql, laterActionsValueSql, onlyCompletesTasks, readingsContextSql } from "@bpmn-lean/platform-recovery-runtime";
+import { actionsSinceSql, decodeLaterActions, endsInstance, freshWithActivitiesSql, joinByKeySql, laterActionsValueSql, onlyCompletesTasks, readingsContextSql } from "@bpmn-lean/platform-recovery-runtime";
 import type { ActionHeads, LaterAction } from "@bpmn-lean/platform-recovery-runtime";
 
 import { IncidentSnapshotUnavailableError } from "./incident-contracts.js";
@@ -162,10 +162,10 @@ const incidentSnapshotReadSql = `
     image.incident_json
   FROM context
   LEFT JOIN bpmn_platform.operate_process_instances AS process ON process.observation IN ('active', 'indeterminate')
-  LEFT JOIN bpmn_platform.instance_readings AS reading ON reading.process_instance_id = process.process_instance_id
-  LEFT JOIN bpmn_platform.fresh_readings AS fresh ON fresh.process_instance_id = process.process_instance_id
-  LEFT JOIN bpmn_platform.operate_instance_readings AS part ON part.process_instance_id = process.process_instance_id
-  LEFT JOIN bpmn_platform.operate_open_incidents AS image ON image.process_instance_id = process.process_instance_id
+  ${joinByKeySql("bpmn_platform.instance_readings", "reading", "reading.process_instance_id = process.process_instance_id")}
+  ${joinByKeySql("bpmn_platform.fresh_readings", "fresh", "fresh.process_instance_id = process.process_instance_id")}
+  ${joinByKeySql("bpmn_platform.operate_instance_readings", "part", "part.process_instance_id = process.process_instance_id")}
+  ${joinByKeySql("bpmn_platform.operate_open_incidents", "image", "image.process_instance_id = process.process_instance_id")}
   ORDER BY
     process.population_ordinal ASC,
     image.incident_process_instance_id ASC,

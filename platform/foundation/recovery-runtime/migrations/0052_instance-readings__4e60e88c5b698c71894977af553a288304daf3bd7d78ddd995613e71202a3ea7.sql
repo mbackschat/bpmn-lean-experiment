@@ -146,15 +146,16 @@ CREATE TABLE bpmn_platform.operate_open_incidents (
 );
 
 -- The open instances of which a module has a registration and the last reading nothing for its list. A start writes the two registrations
--- one after the other, and a lost one may come back later, so a reading can have come between them.
+-- one after the other, and a lost one may come back later, so a reading can have come between them. The part is taken as a value, so that it
+-- is found by its key: a join would compare every row with every other where the tables were filled since they were last analyzed.
 CREATE VIEW bpmn_platform.open_instances_without_part (process_instance_id) AS
   SELECT process.process_instance_id FROM bpmn_platform.operate_process_instances AS process
-  LEFT JOIN bpmn_platform.operate_instance_readings AS part ON part.process_instance_id = process.process_instance_id
-  WHERE process.observation IN ('active', 'indeterminate') AND part.process_instance_id IS NULL
+  WHERE process.observation IN ('active', 'indeterminate')
+    AND (SELECT part.process_instance_id FROM bpmn_platform.operate_instance_readings AS part WHERE part.process_instance_id = process.process_instance_id) IS NULL
   UNION ALL
   SELECT process.process_instance_id FROM bpmn_platform.work_processes AS process
-  LEFT JOIN bpmn_platform.work_instance_readings AS part ON part.process_instance_id = process.process_instance_id
-  WHERE process.observation IN ('active', 'indeterminate') AND part.process_instance_id IS NULL;
+  WHERE process.observation IN ('active', 'indeterminate')
+    AND (SELECT part.process_instance_id FROM bpmn_platform.work_instance_readings AS part WHERE part.process_instance_id = process.process_instance_id) IS NULL;
 
 -- The histories that recovery gave up, the execution of an instance or its steps, and why. Nobody reads such a one on, and its instance stays
 -- in the lists all the same. noticed_at_epoch_ms is NULL for those from before this table. It refers to no registration, as the leases did not.
