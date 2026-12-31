@@ -99,6 +99,17 @@ export function registerDefinitionsRepositoryContract(
       for (const version of [1, 2, 3, 4]) answers.push(await definitions.engineRegistration({ processId, version }));
       assert.deepEqual(answers, [{ state: "registered" }, { state: "refused", code: "x" }, null, null]);
       assert.equal(await definitions.engineRegistration({ processId: "Other", version: 1 }), null);
+      // What a version declares and calls stands with it as long as it is pending, and what the engine tells is taken with its answer.
+      const linked = await definitions.allocateNext(metadata("Linked"), null, [], 0, undefined, { declared: ["Linked", "Second"], called: ["Check"] });
+      const waiting = (await definitions.pendingProcesses()).filter((one) => one.processId === "Linked" || one.processId === processId);
+      assert.deepEqual(waiting.find((one) => one.processId === "Linked"), { processId: "Linked", version: 1, declared: ["Linked", "Second"], called: ["Check"] });
+      assert.deepEqual(waiting.find((one) => one.processId === processId), { processId, version: 3, declared: [processId], called: [] }, "one that names nothing else declares its own process");
+      const deployedAs = { processId: "Check", version: 5, sourceSha256: "c".repeat(64) };
+      const registered = { numbers: [{ processId: "Linked", version: 1 }, { processId: "Second", version: 7 }],
+        calls: [{ caller: { processId: "Linked", version: 1, deployedAs: null }, element: "Call", called: { processId: "Check", version: 4, deployedAs } }] };
+      await definitions.recordEngineRegistration(linked, { state: "registered" }, registered);
+      await definitions.recordEngineRegistration(linked, { state: "registered" }, registered);
+      assert.equal((await definitions.pendingProcesses()).some((one) => one.processId === "Linked"), false);
     });
   });
   test(`${label}: a number that only the engine used is passed over, and given back while it is free`, async () => {

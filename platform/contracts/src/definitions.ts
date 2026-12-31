@@ -142,6 +142,7 @@ export const PublicApiErrorCode = {
   VersionNotRestorable: "versionNotRestorable",
   EngineVersionsUnavailable: "engineVersionsUnavailable",
   EngineDeploymentsFull: "engineDeploymentsFull",
+  VersionPending: "versionPending",
   EngineUnanswered: "engineUnanswered",
   StartUndecided: "startUndecided",
 } as const;
@@ -187,10 +188,13 @@ export type DefinitionStartApiErrorCode = typeof DefinitionStartApiErrorCodes[nu
 /**
  * A deployment tells besides that the engine has no such version of this very file to bring back, and that the engine did not tell
  * which versions it has. Neither stored anything. The third is that the engine takes no more deployments, for good.
+ *
+ * `versionPending`: the version is stored and the engine has not taken it yet. The platform asks for it again by itself, so sending the
+ * file again would only make one more version. It is a 409 and no 503, which a client may answer by such a repeat.
  */
 export const DefinitionDeployApiErrorCodes = [
   ...LegacyPublicApiErrorCodes, PublicApiErrorCode.VersionNotRestorable, PublicApiErrorCode.EngineVersionsUnavailable,
-  PublicApiErrorCode.EngineDeploymentsFull,
+  PublicApiErrorCode.EngineDeploymentsFull, PublicApiErrorCode.VersionPending,
 ] as const;
 
 export type DefinitionDeployApiErrorCode = typeof DefinitionDeployApiErrorCodes[number];

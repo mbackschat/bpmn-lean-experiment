@@ -1,4 +1,5 @@
 import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
+import type { RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 import type {
   PostgresqlRuntime,
   PostgresqlSession,
@@ -16,11 +17,14 @@ import type {
   HumanTaskCatalogRepository,
   NewDefinitionMetadata,
   PendingDefinitionReference,
+  PendingProcesses,
   StoredDecisionFile,
   StoredNumbers,
+  StoredProcesses,
   UnregisteredVersion,
 } from "./contracts.js";
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
+import { decodeProcesses, processesOf, processesSqlValues, registeredSqlValues } from "./definition-processes.js";
 import type { NewTimerStart } from "./definition-timer-start-contracts.js";
 import { decodeEngineRegistration, storedNumbersOf, storedVersionNumber, unplacedFirst } from "./definition-values.js";
 import { insertPostgresqlTimerStart } from "./postgresql-definition-timer-start-repository.js";
@@ -66,8 +70,9 @@ export class PostgresqlDefinitionRepository implements
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     above = 0,
     timerStart?: NewTimerStart,
+    processes?: StoredProcesses,
   ): Promise<DefinitionMetadata> {
-    return (await this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, (session, processId) => allocateVersion(session, processId, above)))!;
+    return (await this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, processes, (session, processId) => allocateVersion(session, processId, above)))!;
   }
 
   async allocateAt(
@@ -76,8 +81,9 @@ export class PostgresqlDefinitionRepository implements
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     version: number,
     timerStart?: NewTimerStart,
+    processes?: StoredProcesses,
   ): Promise<DefinitionMetadata | null> {
-    return await this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, (session, processId) => freeVersion(session, processId, version));
+    return await this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, processes, (session, processId) => freeVersion(session, processId, version));
   }
 
   async storedNumbers(processId: string): Promise<StoredNumbers> {
@@ -98,9 +104,11 @@ export class PostgresqlDefinitionRepository implements
     humanTaskCatalog: HumanTaskCatalogV1 | null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     timerStart: NewTimerStart | undefined,
+    processes: StoredProcesses | undefined,
     place: (session: PostgresqlSession, processId: string) => Promise<number | null>,
   ): Promise<DefinitionMetadata | null> {
     const files = decisionFiles.map(decisionFileSqlValues);
+    const names = processesSqlValues(processesOf(metadata.processId, processes));
     const exact = snapshotNewDefinitionMetadata(metadata);
     const catalogJson = encodeBoundHumanTaskCatalog(exact, humanTaskCatalog);
     return await this.#runtime.transaction(async (session) => {
@@ -132,6 +140,10 @@ export class PostgresqlDefinitionRepository implements
           values: [encodePostgresqlText(exact.processId), version, ...file],
         });
       }
+      await session.query({
+        text: "INSERT INTO bpmn_platform.definition_processes (process_id, version, declared_json, called_json) VALUES ($1, $2, $3, $4)",
+        values: [encodePostgresqlText(exact.processId), version, ...names],
+      });
       await insertPostgresqlTimerStart(session, exact, version, timerStart);
       return decodeDefinitionMetadata(row);
     });
@@ -217,6 +229,24 @@ export class PostgresqlDefinitionRepository implements
     })));
   }
 
+  async pendingProcesses(): Promise<ReadonlyArray<PendingProcesses>> {
+    const { rows } = await this.#runtime.query({
+      text: `
+        SELECT definition.process_id, definition.version, processes.declared_json, processes.called_json
+        FROM bpmn_platform.definition_versions AS definition LEFT JOIN bpmn_platform.definition_processes AS processes USING (process_id, version)
+        WHERE NOT EXISTS (
+          SELECT 1 FROM bpmn_platform.definition_engine_registrations AS registration
+          WHERE registration.process_id = definition.process_id AND registration.version = definition.version
+        )
+        ORDER BY definition.process_id ASC, definition.version ASC
+      `,
+    });
+    return rows.map((row) => {
+      const processId = requireNonemptyByteText(row, "process_id");
+      return { processId, version: storedVersionNumber(row.version), ...decodeProcesses(processId, row.declared_json, row.called_json) };
+    });
+  }
+
   async engineRegistration({ processId, version }: DefinitionReference): Promise<DefinitionEngineRegistration | null> {
     const { rows } = await this.#runtime.query({
       text: "SELECT state, refusal_code FROM bpmn_platform.definition_engine_registrations WHERE process_id = $1 AND version = $2",
@@ -233,8 +263,9 @@ export class PostgresqlDefinitionRepository implements
   async recordEngineRegistration(
     reference: DefinitionReference,
     registration: DefinitionEngineRegistration,
+    registered: RegisteredDefinition | null = null,
   ): Promise<void> {
-    await recordPostgresqlEngineRegistration(this.#runtime, reference, registration);
+    await recordPostgresqlEngineRegistration(this.#runtime, reference, registration, registered);
   }
 
   async versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionMetadata | null> {
@@ -352,23 +383,31 @@ async function freeVersion(session: PostgresqlSession, processId: string, versio
   return rows.length === 0 ? version : null;
 }
 
-/** Records a version's engine registration answer in `session`; an answer once recorded is kept. */
+/** Records a version's engine registration answer in `session`, with what it told, as one statement; an answer once recorded is kept. */
 export async function recordPostgresqlEngineRegistration(
   session: PostgresqlSession,
   reference: DefinitionReference,
   registration: DefinitionEngineRegistration,
+  registered: RegisteredDefinition | null,
 ): Promise<void> {
+  const record = `
+    INSERT INTO bpmn_platform.definition_engine_registrations (process_id, version, state, refusal_code)
+    VALUES ($1, $2, $3, $4)
+    ON CONFLICT (process_id, version) DO NOTHING
+  `;
+  const values = [encodePostgresqlText(reference.processId), reference.version, registration.state, registration.state === "refused" ? registration.code : null];
+  if (registered === null) {
+    await session.query({ text: record, values });
+    return;
+  }
+  // A version stored before the table was has no row in it yet.
   await session.query({
     text: `
-      INSERT INTO bpmn_platform.definition_engine_registrations (process_id, version, state, refusal_code)
-      VALUES ($1, $2, $3, $4)
-      ON CONFLICT (process_id, version) DO NOTHING
+      WITH recorded AS (${record})
+      INSERT INTO bpmn_platform.definition_processes (process_id, version, declared_json, called_json, engine_versions_json, calls_json)
+      VALUES ($1, $2, $5, $6, $7, $8)
+      ON CONFLICT (process_id, version) DO UPDATE SET engine_versions_json = EXCLUDED.engine_versions_json, calls_json = EXCLUDED.calls_json
     `,
-    values: [
-      encodePostgresqlText(reference.processId),
-      reference.version,
-      registration.state,
-      registration.state === "refused" ? registration.code : null,
-    ],
+    values: [...values, ...processesSqlValues({ declared: registered.numbers.map(({ processId }) => processId), called: [] }), ...registeredSqlValues(registered)],
   });
 }

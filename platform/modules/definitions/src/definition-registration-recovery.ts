@@ -6,14 +6,13 @@ import {
   DefinitionArtifactIntegrityError,
   DefinitionRegistrationNotTakenError,
   DefinitionRegistrationUndecidedError,
+  PendingVersionUnreadableError,
 } from "./contracts.js";
 import type {
+  DefinitionCallsUnfitError,
   DefinitionEngineRegistrationRepository,
-  DefinitionMetadata,
-  DefinitionRepository,
   PendingDefinitionReference,
 } from "./contracts.js";
-import { readPendingVersion } from "./definition-engine-registration.js";
 
 /**
  * How long a process waits before each further attempt at a version the engine had no room for or did not answer, so
@@ -29,11 +28,18 @@ const registrationRetryDelaysMs = [250, 500, 1_000, 2_000, 4_000] as const;
 const processesAskingAtOnce = 4;
 
 export type RegistrationRecoveryOwners = Readonly<{
-  definitions: Pick<DefinitionRepository, "get"> & Pick<DefinitionEngineRegistrationRepository, "listPendingEngineRegistrations">;
-  /** Registers one stored version and records the engine's answer. */
-  register: (definition: DefinitionMetadata) => Promise<unknown>;
+  definitions: Pick<DefinitionEngineRegistrationRepository, "listPendingEngineRegistrations">;
+  /** Registers the pending versions of one process and records the engine's answers (`registerInVersionOrder`). */
+  register: (processId: string, beforeEach: (version: PendingDefinitionReference) => void) => Promise<ReadonlyMap<number, DefinitionCallsUnfitError>>;
   wait: (delayMs: number) => Promise<void>;
+  memory?: RegistrationRecoveryMemory;
 }>;
+
+/**
+ * What the recoveries of one platform share, so that a repeated one neither tells a failure again nor asks beside one whose answer is
+ * still out: the failures told, by version, and the processes being asked for.
+ */
+export type RegistrationRecoveryMemory = Readonly<{ reported: Set<string>; asking: Set<string> }>;
 
 /** What ended an attempt at a process's versions before the last: whether another may help, and of which version. */
 type Interruption = Readonly<{ version: PendingDefinitionReference; unanswered: Readonly<{ cause: unknown }> | null }>;
@@ -43,54 +49,53 @@ type Interruption = Readonly<{ version: PendingDefinitionReference; unanswered: 
  * a version waits for its own predecessors alone. All identities are read first, because a version that does not tell its
  * process could precede any other. It answers after the caller's wait at the latest and goes on by itself then. Of a
  * version at most one failure is reported; one report stands for every version still unanswered when the wait ends.
+ * A version kept back by the processes it calls is asked for again like one the engine had no room for: one of them may be registering
+ * beside it. It is not told to the operator: whoever sent it was, and only a deployment ends it.
  */
 export async function recoverPendingRegistrations(
-  { definitions, register, wait }: RegistrationRecoveryOwners,
+  { definitions, register, wait, memory: { reported, asking } = { reported: new Set(), asking: new Set() } }: RegistrationRecoveryOwners,
   { reportFailure, ...options }: StartRecoveryOptions,
 ): Promise<void> {
-  const reported = new Set<string>();
-  const report = (version: PendingDefinitionReference, failure: unknown): void => {
-    const key = versionKey(version);
+  const reportOnce = (key: string, failure: unknown): void => {
     if (reported.has(key)) return;
     reported.add(key);
     reportFailure(failure);
   };
+  const report = (version: PendingDefinitionReference, failure: unknown): void => { reportOnce(versionKey(version), failure); };
 
   /** One attempt at the pending versions of `processId`; `null` when no further one would help. */
   const registerInOrder = async (processId: string): Promise<Interruption | null> => {
-    for (const version of await definitions.listPendingEngineRegistrations(processId)) {
-      let definition: DefinitionMetadata;
-      try {
-        definition = await readPendingVersion(definitions, version);
-      } catch (error: unknown) {
+    let version: PendingDefinitionReference | null = null;
+    try {
+      const kept = await register(processId, (next) => {
+        version = next;
+        open.set(processId, next);
+      });
+      const [first] = kept.keys();
+      return first === undefined ? null : { version: { processId, version: first }, unanswered: null };
+    } catch (error: unknown) {
+      // Without a version the store failed, and not the engine.
+      if (version === null) throw error;
+      if (error instanceof DefinitionRegistrationNotTakenError) return { version, unanswered: null };
+      if (error instanceof DefinitionRegistrationUndecidedError || error instanceof DefinitionArtifactIntegrityError || error instanceof PendingVersionUnreadableError) {
         report(version, error);
         return null;
       }
-      open.set(processId, version);
-      try {
-        await register(definition);
-      } catch (error: unknown) {
-        if (error instanceof DefinitionRegistrationNotTakenError) return { version, unanswered: null };
-        if (error instanceof DefinitionRegistrationUndecidedError || error instanceof DefinitionArtifactIntegrityError) {
-          report(version, error);
-          return null;
-        }
-        return { version, unanswered: { cause: error } };
-      }
+      return { version, unanswered: { cause: error } };
     }
-    return null;
   };
 
   let processIds: readonly string[];
   try {
-    processIds = [...new Set((await definitions.listPendingEngineRegistrations()).map(({ processId }) => processId))];
+    processIds = [...new Set((await definitions.listPendingEngineRegistrations()).map(({ processId }) => processId))].filter((processId) => !asking.has(processId));
   } catch (error: unknown) {
-    reportFailure(error);
+    reportOnce(String(error), error);
     return;
   }
   /** The processes not done yet, each with the version it asked for last. */
   const open = new Map<string, PendingDefinitionReference | null>(processIds.map((processId) => [processId, null]));
   const inTurn = turns(processesAskingAtOnce);
+  for (const processId of processIds) asking.add(processId);
   await recoverAtStart(processIds, async (processId) => {
     try {
       let interruption = await inTurn(() => registerInOrder(processId));
@@ -103,13 +108,14 @@ export async function recoverPendingRegistrations(
       report(interruption.version, new DiagnosedFailure(FailureDiagnosis.EngineRegistrationUnanswered, interruption.unanswered));
     } finally {
       open.delete(processId);
+      asking.delete(processId);
     }
   }, { reportFailure, ...options });
 
   if (open.size === 0) return;
-  for (const version of open.values()) {
-    if (version !== null) reported.add(versionKey(version));
-  }
+  const silent = [...open].map(([processId, version]) => versionKey(version ?? { processId, version: null }));
+  if (silent.every((key) => reported.has(key))) return;
+  for (const key of silent) reported.add(key);
   reportFailure(new DiagnosedFailure(FailureDiagnosis.EngineRegistrationUnanswered));
 }
 

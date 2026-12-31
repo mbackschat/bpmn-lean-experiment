@@ -14,8 +14,11 @@ import { compareIds } from "./wire.js";
 import type { KernelJson } from "./wire.js";
 import { CallBindingKind } from "./work.js";
 
-/** A Call whose process its own document does not declare. `namespace` is `null` where the profile finds a process by its key alone. */
-export type OpenCall = Readonly<{ element: string; key: string; namespace: string | null; binding: CallBindingKind }>;
+/**
+ * A Call whose process its own document does not declare. `namespace` is `null` where the profile finds a process by its key alone,
+ * and `fixed` is the version or tag that the binding writes out, `null` for any other binding and for one a run computes.
+ */
+export type OpenCall = Readonly<{ element: string; key: string; namespace: string | null; binding: CallBindingKind; fixed: string | null }>;
 
 /** A registered deployment: its number, the version it gave each process of its own document, and the program it registered with. */
 export type RegisteredProgram = Readonly<{ deploymentId: number; versions: readonly (readonly [string, number])[]; program: KernelJson }>;
@@ -59,8 +62,8 @@ export type BoundProgram =
   | Readonly<{ unbound: Exclude<UnboundCause, UnboundCause.Message>; call: OpenCall; found: FoundDeployment | null }>
   | Readonly<{ unbound: UnboundCause.Message; call: OpenCall; messageId: string; held: MessageHolder; met: MessageHolder }>;
 
-/** The registered deployment a Call found, with the version of the process it names. */
-export type FoundDeployment = Readonly<{ deploymentId: number; version: number }>;
+/** The registered deployment a Call found, with the version and the namespace of the process it names. */
+export type FoundDeployment = Readonly<{ deploymentId: number; version: number; namespace: string | null }>;
 
 /** The name a Call gives its process: under `cibKey` the key alone, which its text is, else a QName. */
 type Name = Readonly<{ key: string; namespace: string | null }>;
@@ -82,6 +85,7 @@ const names = (name: Name, definition: Fields, byKey: boolean): boolean =>
   name.key === definition["key"] && (byKey || name.namespace === definition["namespace"]);
 
 const bindingOf = (call: Fields): CallBindingKind => variant(call["binding"], "binding")[0] as CallBindingKind;
+const fixedBy = (call: Fields): string | null => literalText(variant(call["binding"], "binding")[1]["value"] ?? null);
 
 const processesOf = (program: Fields): Fields[] => jsonList(program["processes"], "processes").map((entry) => fields(entry, "called process"));
 const definitionOf = (process: Fields): Fields => fields(process["definition"], "definition");
@@ -101,8 +105,52 @@ export function openCalls(program: KernelJson): readonly OpenCall[] {
     const call = callPayload(element);
     const name = call === null ? null : calledName(call, byKey);
     if (call === null || name === null || declared.some((definition) => names(name, definition, byKey))) return [];
-    return [{ element: string(headerFields(element)["id"], "element id"), ...name, binding: bindingOf(call) }];
+    return [{ element: string(headerFields(element)["id"], "element id"), ...name, binding: bindingOf(call), fixed: fixedBy(call) }];
   });
+}
+
+/** What the Call `element` of `program` names, whoever declares it; `null` where the element is no Call or computes the name. */
+export function callAt(program: KernelJson, element: string): OpenCall | null {
+  const own = fields(program, "program");
+  const found = jsonList(own["elements"], "elements").find((each) => headerFields(each)["id"] === element);
+  const call = found === undefined ? null : callPayload(found);
+  const name = call === null ? null : calledName(call, resolvesByKey(own));
+  return call === null || name === null ? null : { element, ...name, binding: bindingOf(call), fixed: fixedBy(call) };
+}
+
+/** A process as a program holds it: the version that the deployment `deploymentId` gave it. */
+export type ProcessVersion = Readonly<{ key: string; version: number; deploymentId: number }>;
+
+/** A Call that the engine bound to a process of another deployment. `element` is the identifier its author wrote. */
+export type BoundCall = Readonly<{ caller: ProcessVersion; element: string; called: ProcessVersion }>;
+
+/**
+ * The Calls of a registered program that reach a process of another deployment, those of the copies included: each process's in
+ * document order, the deployment's own processes first. The version is the one `CallBinding.selects` takes, the newest that is not
+ * of a later deployment than the calling process; every other binding stays within one deployment (`programWithCalled`).
+ */
+export function boundCalls(registered: RegisteredProgram): readonly BoundCall[] {
+  const { deploymentId, versions } = registered;
+  const program = fields(registered.program, "program");
+  const byKey = resolvesByKey(program);
+  const rootKey = string(rootDefinition(program)["key"], "key");
+  const held = processesOf(program).map((process) => {
+    const definition = definitionOf(process);
+    const from = (definition["deployment"] ?? deploymentId) as number;
+    const key = string(definition["key"], "key");
+    return { process, definition, as: { key, version: from === deploymentId ? versionIn(versions, key) : definition["version"] as number, deploymentId: from } };
+  });
+  const callers = [{ source: sourceProcess(registered, rootKey)!, as: { key: rootKey, version: versionIn(versions, rootKey), deploymentId } },
+    ...held.map(({ process, definition, as }) => ({ source: sourceOf(process, definition), as }))];
+  return callers.flatMap(({ source, as: caller }) => copyOf(program, source, (id) => id).elements.flatMap((element): BoundCall[] => {
+    const call = callPayload(element);
+    const name = call === null ? null : calledName(call, byKey);
+    if (call === null || name === null || bindingOf(call) !== CallBindingKind.Latest) return [];
+    const called = held.filter(({ definition, as }) => names(name, definition, byKey) && as.deploymentId <= caller.deploymentId)
+      .reduce<ProcessVersion | null>((newest, { as }) => newest === null || as.deploymentId > newest.deploymentId ? as : newest, null);
+    if (called === null || called.deploymentId === caller.deploymentId) return [];
+    return [{ caller, element: string(fields(headerFields(element)["origin"], "origin")["sourceId"], "source id"), called }];
+  }));
 }
 
 /** `value` with every object's names in one order: a stored program comes back with its names in another than the reader's. */
@@ -224,7 +272,8 @@ export function programWithCalled(own: KernelJson, as: Readonly<Pick<RegisteredP
   const messages = new MessageIds(program);
   messages.taken(jsonList(program["elements"], "elements"), rootDefinition(program)["namespace"], { process: null, through: [] });
   for (const call of open) {
-    const foundIn = ({ deploymentId, versions }: RegisteredProgram): FoundDeployment => ({ deploymentId, version: versionIn(versions, call.key) });
+    const foundIn = ({ deploymentId, versions, program: declaring }: RegisteredProgram): FoundDeployment => ({ deploymentId, version: versionIn(versions, call.key),
+      namespace: (fields(fields(declaring, "program")["identity"], "identity")["namespace"] ?? null) as string | null });
     const unbound = (cause: Exclude<UnboundCause, UnboundCause.Message>, found: RegisteredProgram | null): BoundProgram =>
       ({ unbound: cause, call, found: found === null ? null : foundIn(found) });
     if (call.binding !== CallBindingKind.Latest) return unbound(UnboundCause.Binding, null);

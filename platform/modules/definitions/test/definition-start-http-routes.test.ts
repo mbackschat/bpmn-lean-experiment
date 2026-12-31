@@ -413,6 +413,7 @@ function createFixture(
     decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [],
     engineRegistration: async () => { throw new Error("the search is outside this fixture"); },
     hasRegisteredVersion: async () => true,
+    pendingProcesses: async () => [],
     listPendingEngineRegistrations: async () => {
       throw new Error("deployment is outside this fixture");
     },

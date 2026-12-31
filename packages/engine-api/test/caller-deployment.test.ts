@@ -87,6 +87,29 @@ test("a caller of a caller carries what that one was deployed with, and a refuse
   assert.deepEqual(await carried(host, 5), [["Check", 1, 1], ["Order", 1, 2]]);
 });
 
+test("a registered caller tells which versions it calls, by the engine's numbers and the versions they were deployed as", async () => {
+  const host = testHost();
+  const calls = async (request: EngineDeploymentRequest) => {
+    const result = await registerEngineDeployment(request);
+    return result.status === EngineDeploymentStatus.Registered ? result.calls : assert.fail(JSON.stringify(result));
+  };
+  // The platform's number 5 is the engine's first version of the process.
+  const first = await check(host, 5);
+  assert.deepEqual(await calls(first), []);
+  const checkVersion = { key: "Check", version: 1, deployedAs: { definitionKey: "Check", version: 5, sha256: first.expectedSha256 } };
+  const orderRequest = await order(host, 1);
+  const orderVersion = { key: "Order", version: 1, deployedAs: { definitionKey: "Order", version: 1, sha256: orderRequest.expectedSha256 } };
+  const orderCalls = [{ caller: orderVersion, element: "C", called: checkVersion }];
+  assert.deepEqual(await calls(orderRequest), orderCalls);
+  await deployed(await check(host, 6));
+  assert.deepEqual(await calls(orderRequest), orderCalls, "asked again after a newer version, it tells what it registered with");
+  const shop = await calls(await version(host, "Shop", 1, document("Shop", { target: "t:Order" })));
+  assert.deepEqual(shop?.map(({ caller, element, called }) => [caller.key, caller.version, element, called.key, called.version]),
+    [["Shop", 1, "C", "Order", 1], ["Order", 1, "C", "Check", 1]]);
+  // The program that would tell it is gone; the registration stands.
+  assert.equal(await calls({ ...orderRequest, host: { ...host, population: { ...host.population, registered: async () => null } } }), null);
+});
+
 /** The program of the one document of `request`, as the engine sends it for a version without open Calls. */
 async function ownProgram(host: EngineHost, request: EngineDeploymentRequest): Promise<JsonValue> {
   const { kernelProfileOptions, readKernelProgram } = await import("@bpmn-lean/bpmn-source");
@@ -100,11 +123,11 @@ test("a caller whose Call nothing answers is no version the engine can register,
   const host = testHost();
   const failure = async (request: EngineDeploymentRequest) => {
     const result = await registerEngineDeployment(request);
-    assert.equal(result.status, EngineDeploymentStatus.Unproducible, JSON.stringify(result));
+    assert.equal(result.status, EngineDeploymentStatus.CalledUnfit, JSON.stringify(result));
     return "failure" in result ? result.failure : assert.fail();
   };
   assert.equal((await failure(await order(host, 1))).code, "work.call.calledProcessMissing");
-  assert.match((await failure(await order(host, 1))).evidence, /`Order`.*`Check`.*not deployed/u);
+  assert.equal((await failure(await order(host, 1))).evidence, "`Order` calls the process `Check`, which is not deployed. Deploy `Check` first, then `Order` again.");
   await deployed(await check(host, 1));
   const lost = { ...host, population: { ...host.population, registered: async () => null } };
   const gone = await failure(await order(lost, 1));
@@ -112,7 +135,12 @@ test("a caller whose Call nothing answers is no version the engine can register,
   assert.match(gone.evidence, /no longer has `Check` version 1/u);
   const bound = await failure(await order(host, 1, { target: "t:Check", binding: "deployment" }));
   assert.equal(bound.code, "host.call.crossDeployment");
-  assert.match(bound.evidence, /binding deployment.*Set the binding to latest/u);
+  assert.equal(bound.evidence, "`Order` calls `Check` in its own deployment, but the file does not contain it. Put both into one file, or set the binding to `latest`.");
+  // A fixed version is refused for its binding whatever became of the called process.
+  const fixed = "`Order` calls a fixed version of `Check`. The engine can only call the newest one of another file. Set the binding to `latest`.";
+  for (const at of [host, lost]) {
+    assert.equal((await failure(await order(at, 1, { target: `t:Check" camunda:calledElementVersion="1`, binding: "version" }))).evidence, fixed);
+  }
   assert.deepEqual(await host.population.deploymentIds(), [1]);
   assert.equal(deploymentId(await registerEngineDeployment(await order(host, 1))), 2);
 });

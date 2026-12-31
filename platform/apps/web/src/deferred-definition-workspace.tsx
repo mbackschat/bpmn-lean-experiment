@@ -2,7 +2,7 @@ import { Activity, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import type { FormEvent } from "react";
 import { Button } from "@bpmn-lean/platform-ui-kit";
 
-import { DefinitionDeployStatus, decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
+import { DefinitionDeployStatus, PublicApiErrorCode, decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionDeployResult,
   DeployedDefinitionVersion,
@@ -10,7 +10,7 @@ import type {
   TimerStartWish,
 } from "@bpmn-lean/platform-contracts";
 
-import { DefinitionApiClient } from "./definitions-api.ts";
+import { DefinitionApiClient, DefinitionApiError } from "./definitions-api.ts";
 import type { DefinitionDeploymentInput } from "./definitions-api.ts";
 import { CorrelatedMessageApiClient } from "./correlated-message-api.ts";
 import { DefinitionScheduleApiClient } from "./definition-schedule-api.ts";
@@ -178,8 +178,11 @@ export function DeferredDefinitionWorkspace({
           return assertNever(result);
       }
     } catch (cause: unknown) {
-      if (requests.current.isCurrent(generation)) setError(errorMessage(cause));
-      return false;
+      if (!requests.current.isCurrent(generation)) return false;
+      // The version is stored, so the form closes over it: nothing of it is to be sent again.
+      const stored = cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.VersionPending && await refresh();
+      setError(errorMessage(cause));
+      return stored;
     } finally {
       if (requests.current.isCurrent(generation)) setLoading(false);
     }

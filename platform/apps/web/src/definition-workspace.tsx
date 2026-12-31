@@ -383,6 +383,8 @@ function platformSentence({ code, element, detail }: DeploymentNotice, allRead: 
       return `Version ${detail} of ${element}, which this platform does not have, was the ${allRead ? "current" : "last readable"} one and is replaced by this one. What it had scheduled has ended and does not come back. Its instances go on, and the platform cannot show them until you restore that version.`;
     case "platform.deploymentUnreadable":
       return `The engine has deployments whose process and version nobody can read. Its own numbers for them: ${detail}. If one was a version that this platform lost, the version deployed now can have got its number.`;
+    case "platform.calls":
+      return `${element} calls ${detail}. That stays so: it calls a later version only once it is deployed again itself.`;
     case "platform.engineDeploymentsRunningOut":
       return `The engine has taken ${detail} deployments that it can ever take. After the last one it refuses every new version, while the versions it has can still be started. Every deployment counts, also one of an unchanged file: deploy only what changed, and tell the operator of this installation.`;
     default:

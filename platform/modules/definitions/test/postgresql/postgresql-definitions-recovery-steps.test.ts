@@ -547,9 +547,12 @@ if (baseUrl === undefined) {
       runtime,
       artifacts,
       registrar: {
+        recordedVersion: async () => null,
         registerDefinitionVersion: async (request) => {
           calls.push(request.version);
-          if (request.version === first.version) return { status: DefinitionRegistrationStatus.Registered };
+          if (request.version === first.version) {
+            return { status: DefinitionRegistrationStatus.Registered, registered: { numbers: [{ processId: first.processId, version: 1 }], calls: [] } };
+          }
           if (secondAnswer === "unavailable") throw new Error("engine transport unavailable");
           return secondAnswer === "undecided"
             ? { status: DefinitionRegistrationStatus.Undecided, failure: { code: "host.population.configurationConflict", evidence: "refused" } }
@@ -559,6 +562,9 @@ if (baseUrl === undefined) {
     });
     const pending = async () => (await definitions.listPendingEngineRegistrations(first.processId)).map(({ version }) => version);
 
+    // The first version's answer is recorded though the second gets none, and the process is taken up again for that one alone.
+    await apply(runtime, await recovery.prepare(key));
+    assert.deepEqual([calls, await pending()], [[1, 2], [2]]);
     for (const undecided of ["unavailable", "undecided"] as const) {
       secondAnswer = undecided;
       const { cause, ...step } = settled(await recovery.prepare(key));
@@ -567,13 +573,13 @@ if (baseUrl === undefined) {
         kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
         reason: PostgresqlDefinitionsRecoveryRetryReason.HostUnavailable,
       });
-      assert.deepEqual(await pending(), [1, 2]);
+      assert.deepEqual(await pending(), [2]);
     }
 
     secondAnswer = "refused";
     const step = await recovery.prepare(key);
-    assert.deepEqual(calls, [1, 2, 1, 2, 1, 2]);
-    assert.deepEqual(await pending(), [1, 2]);
+    assert.deepEqual(calls, [1, 2, 2, 2, 2]);
+    assert.deepEqual(await pending(), [2]);
     await apply(runtime, step);
     assert.deepEqual(await pending(), []);
     assert.deepEqual((await runtime.query({
@@ -584,7 +590,7 @@ if (baseUrl === undefined) {
     ]);
 
     await apply(runtime, await recovery.prepare(key));
-    assert.deepEqual(calls, [1, 2, 1, 2, 1, 2]);
+    assert.deepEqual(calls, [1, 2, 2, 2, 2]);
   });
 
   const listedMessageStarts = async () =>

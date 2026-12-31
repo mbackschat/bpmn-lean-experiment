@@ -4,7 +4,9 @@ import type {
 } from "@bpmn-lean/platform-artifact-store";
 import type {
   DefinitionCompilationResult,
+  DefinitionProcesses,
   DefinitionSourceOverlaySelection,
+  RegisteredDefinition,
 } from "@bpmn-lean/platform-engine-gateway";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { definitionDeploymentsFullCode } from "@bpmn-lean/platform-engine-gateway";
@@ -102,6 +104,9 @@ export type StoredDecisionFile = Readonly<{
   byteLength: number;
   decisions: ReadonlyArray<string>;
 }>;
+
+/** The processes a version declares, its own first, and the ones of other files that it calls. */
+export type StoredProcesses = Pick<DefinitionProcesses, "declared" | "called">;
 
 type RejectedCompilation = Extract<
   DefinitionCompilationResult,
@@ -226,6 +231,8 @@ export interface DefinitionRepository {
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     above?: number,
     timerStart?: NewTimerStart,
+    /** Absent for a version of one process that calls none of another file. */
+    processes?: StoredProcesses,
   ): Promise<DefinitionMetadata>;
   listLatest(): Promise<ReadonlyArray<DefinitionMetadata>>;
   listVersions(processId: string): Promise<ReadonlyArray<DefinitionMetadata>>;
@@ -249,6 +256,9 @@ export type DefinitionEngineRegistration =
 /** A pending version by its identity; `version` is `null` where the stored number is none a version can have. */
 export type PendingDefinitionReference = Readonly<{ processId: string; version: number | null }>;
 
+/** What a pending version declares and calls; one stored before the store kept it declares its own process alone and calls none. */
+export type PendingProcesses = PendingDefinitionReference & StoredProcesses;
+
 /**
  * The engine registration of stored versions. A version with no recorded answer is pending: allocated, but not yet
  * answered by the engine, because the deploy that allocated it has not reached the engine yet or failed in transport.
@@ -262,12 +272,14 @@ export interface DefinitionEngineRegistrationRepository {
    * read: that version may be of any process, and the engine takes no version of a process back behind a later one.
    */
   listPendingEngineRegistrations(processId?: string): Promise<ReadonlyArray<PendingDefinitionReference>>;
+  /** The pending versions of every process with what they declare and call, for the order in which the engine is asked. */
+  pendingProcesses(): Promise<ReadonlyArray<PendingProcesses>>;
   /** The engine's recorded answer for one version, read without any other; `null` for one pending or not stored. */
   engineRegistration(reference: DefinitionReference): Promise<DefinitionEngineRegistration | null>;
   /** Whether the engine has registered any stored version, so that the store belongs to that engine. */
   hasRegisteredVersion(): Promise<boolean>;
-  /** Records the engine's answer for a stored version; an answer once recorded is kept. */
-  recordEngineRegistration(reference: DefinitionReference, registration: DefinitionEngineRegistration): Promise<void>;
+  /** Records the engine's answer for a stored version, with what it told of one it registered; an answer once recorded is kept. */
+  recordEngineRegistration(reference: DefinitionReference, registration: DefinitionEngineRegistration, registered?: RegisteredDefinition | null): Promise<void>;
 }
 
 export type UnregisteredVersion = DefinitionReference & Readonly<{ registration: "pending" | "refused" }>;
@@ -295,6 +307,7 @@ export interface DefinitionNumberRepository {
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     version: number,
     timerStart?: NewTimerStart,
+    processes?: StoredProcesses,
   ): Promise<DefinitionMetadata | null>;
 }
 
@@ -411,6 +424,53 @@ export class DefinitionRegistrationUndecidedError extends DiagnosedFailure {
     this.name = "DefinitionRegistrationUndecidedError";
     this.definition = { processId: definition.processId, version: definition.version };
     this.code = code;
+  }
+}
+
+/** Raised for a pending version whose stored row cannot be read or names nothing a registration can, past which no later one of its process may register. */
+export class PendingVersionUnreadableError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "PendingVersionUnreadableError";
+  }
+}
+
+/** What keeps the engine from taking a version for the processes it calls. */
+export type UnfitCall =
+  /** An earlier sent file of a called process is not taken itself yet; `version` is `null` where its number is unreadable. */
+  | Readonly<{ kind: "pending"; called: string; by: PendingDefinitionReference }>
+  /** The engine's own words for the ones it has now. */
+  | Readonly<{ kind: "refused"; code: string; evidence: string }>;
+
+/**
+ * Raised when a version cannot be registered with the processes of other files that it calls as they are now. It decides nothing
+ * about the version: a deployment of one of those can end it, and until then it is asked for again. A later version of its process may
+ * pass it, which then ends it (`versionReplacedCode`).
+ */
+export class DefinitionCallsUnfitError extends Error {
+  readonly definition: DefinitionReference;
+  readonly unfit: UnfitCall;
+
+  constructor(definition: DefinitionReference, unfit: UnfitCall) {
+    super(`definition ${definition.processId}/${definition.version} is not registered with the processes it calls: ` +
+      (unfit.kind === "pending" ? `${unfit.called} is pending` : unfit.code));
+    this.name = "DefinitionCallsUnfitError";
+    this.definition = { processId: definition.processId, version: definition.version };
+    this.unfit = unfit;
+  }
+}
+
+/** The recorded end of a pending version whose process has a later one in the engine, which would lose its place to it. */
+export const versionReplacedCode = "platform.version.replaced";
+
+/** Raised after a version was stored whose registration has no answer yet, with the reason as its cause. It stays pending and is asked for again. */
+export class DefinitionVersionPendingError extends Error {
+  readonly definition: DefinitionReference;
+
+  constructor(definition: DefinitionReference, cause: unknown) {
+    super(`definition ${definition.processId}/${definition.version} is stored and not registered yet: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    this.name = "DefinitionVersionPendingError";
+    this.definition = { processId: definition.processId, version: definition.version };
   }
 }
 

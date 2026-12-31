@@ -600,6 +600,7 @@ function createFixture(
     ) ?? null,
     engineRegistration: async () => { throw new Error("the search is outside this fixture"); },
     hasRegisteredVersion: async () => definitions.length > 0,
+    pendingProcesses: async () => [],
     listPendingEngineRegistrations: async (processId) => definitions.filter((definition) =>
       (processId === undefined || definition.processId === processId) &&
       !answered.has(`${definition.processId}/${definition.version}`)),

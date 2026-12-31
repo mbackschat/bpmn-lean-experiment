@@ -13,7 +13,9 @@ import {
   engineCrossDeploymentCallCode,
   registerEngineDeployment,
   EngineDeploymentStatus,
+  type EngineDiagnostic,
 } from "@bpmn-lean/engine-api";
+import { compileCaller } from "@bpmn-lean/engine-api/testing";
 
 import { cibProfile, limits, sha256, standardProfile, testHost, type TestHost } from "./support.ts";
 
@@ -40,10 +42,12 @@ async function withCallee(): Promise<TestHost> {
   return host;
 }
 
-async function codeOf(host: TestHost, bytes: Uint8Array): Promise<string | null> {
-  const result = await compileDefinitionForDeployment({ host, bytes, sourceId: "caller", profile: standardProfile, limits });
-  return result.status === EngineDefinitionCompilationStatus.Rejected ? result.diagnostics[0].code : null;
+async function refusalOf(host: TestHost, bytes: Uint8Array, profile = standardProfile): Promise<EngineDiagnostic | null> {
+  const result = await compileDefinitionForDeployment({ host, bytes, sourceId: "caller", profile, limits });
+  return result.status === EngineDefinitionCompilationStatus.Rejected ? result.diagnostics[0] : null;
 }
+const codeOf = async (host: TestHost, bytes: Uint8Array): Promise<string | null> => (await refusalOf(host, bytes))?.code ?? null;
+const evidenceOf = async (host: TestHost, bytes: Uint8Array): Promise<string | null> => (await refusalOf(host, bytes))?.evidence ?? null;
 
 test("a Call that only another registered deployment's process answers is the host's cross-deployment refusal", async () => {
   const host = await withCallee();
@@ -61,18 +65,18 @@ test("a Call that no deployment's process answers keeps the kernel's calledProce
     "with nothing registered, no other deployment answers the Call");
 });
 
-test("a Call that only a deployment Temporal no longer holds would answer is one nothing answers", async () => {
+test("a Call that only a deployment Temporal no longer holds would answer tells which one is lost", async () => {
   const host = await withCallee();
   assert.equal(await codeOf(host, caller("Callee")), engineCrossDeploymentCallCode);
-  const lost: TestHost = { ...host, population: { ...host.population, deployments: async () => [] } };
-  assert.equal(await codeOf(lost, caller("Callee")), "work.call.calledProcessMissing", "no process of that name exists to call");
+  const lost: TestHost = { ...host, population: { ...host.population, registered: async () => null } };
+  assert.equal(await evidenceOf(lost, caller("Callee")), "The engine no longer has `Callee` version 1. Deploy `Callee` again, then `Caller`.");
 });
 
 test("a document admitted on its own compiles for deployment as it compiles alone", async () => {
   const host = await withCallee();
   const alone = await compileBpmnDefinition({ bytes: callee, sourceId: "callee-again", profile: standardProfile, limits });
   assert.deepEqual(
-    await compileDefinitionForDeployment({ host, bytes: callee, sourceId: "callee-again", profile: standardProfile, limits }), alone);
+    await compileDefinitionForDeployment({ host, bytes: callee, sourceId: "callee-again", profile: standardProfile, limits }), { ...alone, unbound: null });
 });
 
 test("a Call binding another registered deployment's root by its version tag is the host's cross-deployment refusal", async () => {
@@ -96,7 +100,8 @@ test("a Call binding another registered deployment's root by its version tag is 
     return result.status === EngineDefinitionCompilationStatus.Rejected ? result.diagnostics[0].code : null;
   };
   assert.equal(await codeUnder(byTag("t1")), engineCrossDeploymentCallCode);
-  assert.equal(await codeUnder(byTag("t2")), "work.call.calledProcessMissing", "no registered root carries the tag t2");
+  assert.equal((await refusalOf(host, byTag("t2"), profile))?.evidence,
+    "`Caller` calls a fixed version of `Callee`. The engine can only call the newest one of another file. Set the binding to `latest`.");
 });
 
 test("a program over the host's byte bound is refused by its size, whatever admission would say of it", async () => {
@@ -116,4 +121,30 @@ test("a program over the host's byte bound is refused by its size, whatever admi
     assert.equal(registered.status, EngineDeploymentStatus.Unproducible, told);
     assert.equal("failure" in registered && registered.failure.code, "host.capacity.program", told);
   }
+});
+
+test("a caller compiles as unbound where nothing but the called process is wrong, and with its own refusals first where there are any", async () => {
+  const compiled = async (host: TestHost, bytes: Uint8Array) => await compileCaller({ host, bytes, sourceId: "caller", profile: standardProfile, limits });
+  const missing = { code: "work.call.calledProcessMissing", evidence: "`Caller` calls the process `Callee`, which is not deployed. Deploy `Callee` first, then `Caller` again." };
+  const alone = await compiled(testHost(), caller("Callee"));
+  assert.ok(alone.status === EngineDefinitionCompilationStatus.Accepted);
+  assert.deepEqual([alone.calledElsewhere, alone.unbound], [["Callee"], missing]);
+  const bound = await compiled(await withCallee(), caller("Callee"));
+  assert.ok(bound.status === EngineDefinitionCompilationStatus.Accepted);
+  assert.deepEqual([bound.calledElsewhere, bound.unbound], [["Callee"], null]);
+  const unsound = new TextEncoder().encode(new TextDecoder().decode(caller("Callee")).replace("<bpmn:endEvent id=\"End\"/>",
+    "<bpmn:endEvent id=\"End\"/><bpmn:callActivity id=\"Loop\" calledElement=\"Caller\"/>"));
+  const refused = await compiled(testHost(), unsound);
+  assert.ok(refused.status === EngineDefinitionCompilationStatus.Rejected);
+  assert.deepEqual(refused.diagnostics.map(({ code }) => code), ["work.call.rootProcess", missing.code]);
+});
+
+test("a Call to an older version of a process that its own file declares is told so", async () => {
+  const both = (binding: string): Uint8Array => new TextEncoder().encode(new TextDecoder().decode(caller("Callee")).replace(`calledElement="Callee"`, `calledElement="Callee" ${binding}`)
+    .replace("</bpmn:definitions>", `<bpmn:process id="Callee" isExecutable="true"><bpmn:startEvent id="S2"/></bpmn:process></bpmn:definitions>`));
+  const told = async (binding: string) => await refusalOf(await withCallee(), both(binding), await cibProfile());
+  const rest = "and its own file contains a newer `Callee`. An older version is not available to a caller that carries a newer one. Set the binding to `latest` to call the one in the file.";
+  assert.equal((await told(`camunda:calledElementBinding="version" camunda:calledElementVersion="2"`))?.evidence, `\`Caller\` calls version 2 of \`Callee\`, ${rest}`);
+  assert.equal((await told(`camunda:calledElementBinding="versionTag" camunda:calledElementVersionTag="stable"`))?.evidence,
+    `\`Caller\` calls \`Callee\` with the tag \`stable\`, ${rest}`);
 });

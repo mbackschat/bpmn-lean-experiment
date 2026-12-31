@@ -126,12 +126,13 @@ export {
   type EngineDefinitionMessageStartResult,
   type EngineMessageStartSelection,
 } from "./definition-message-start.js";
-export { engineCrossDeploymentCallCode } from "./caller-program.js";
+export { engineCrossDeploymentCallCode, type EngineBoundCall, type EngineProcessVersion } from "./caller-program.js";
 export {
   EngineDeploymentIntegrityCode,
   EngineDeploymentStatus,
   compileDefinitionForDeployment,
   compileStoredBpmnDefinition,
+  engineCalledOvertakenCode,
   engineDeploymentCapacity,
   engineDefinitionNotDeployedCode,
   engineDeployedVersion,
@@ -140,6 +141,7 @@ export {
   engineDeploymentScope,
   engineProgramChangedCode,
   registerEngineDeployment,
+  type EngineDeployableCompilation,
   type EngineDeploymentRequest,
   type EngineDeploymentResult,
   type EngineDeploymentScope,

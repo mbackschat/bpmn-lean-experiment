@@ -104,7 +104,7 @@ test("an incident inside a copy names the called process's element, and its retr
 async function refusal(host: TestHost, key: string, bytes: Uint8Array, under: EngineProfile = profile): Promise<Readonly<{ code: string; evidence: string }>> {
   const before = await host.population.deploymentIds();
   const result = await registerEngineDeployment(await version(host, key, 1, bytes, under));
-  assert.ok(result.status === EngineDeploymentStatus.Unproducible, JSON.stringify(result));
+  assert.ok(result.status === EngineDeploymentStatus.CalledUnfit, JSON.stringify(result));
   assert.deepEqual(await host.population.deploymentIds(), before);
   return result.failure;
 }
@@ -114,7 +114,9 @@ test("a program that is too large only with the called process is refused for it
   const large = (key: string, ...more: readonly string[]) => model(key, [...Array.from({ length: 130 }, (_, index) => user(`${key}_${String(index)}`)), ...more]);
   await deployed(await version(host, "Check", 1, large("Check"), profile));
   await deployed(await version(host, "Alone", 1, large("Alone"), profile));
-  assert.equal((await refusal(host, "Order", large("Order", call("Check")))).code, "host.capacity.program");
+  const refused = await refusal(host, "Order", large("Order", call("Check")));
+  assert.equal(refused.code, "host.capacity.program");
+  assert.match(refused.evidence, /The processes it calls are part of it: `Check`\.$/u);
 });
 
 test("a Message renamed in the called process is refused with both names, and with the process to deploy again, which cures it", async () => {
@@ -147,5 +149,16 @@ test("a called process of other profile options or of another namespace is refus
   assert.match((await refusal(host, "Order", model("Order", [call("Check")]))).evidence, /^`Check` version 1 was deployed with other profile options than `Order`/u);
   const standard = testHost();
   await deployed(await version(standard, "Check", 1, model("Check", [user("T")], "", { living: false }), standardProfile));
-  assert.match((await refusal(standard, "Order", model("Order", [call("o:Check").replace("Callo:Check", "Call")], "", { living: false }), standardProfile)).evidence, /^The newest process `Check` version 1 is in another namespace/u);
+  assert.match((await refusal(standard, "Order", model("Order", [call("o:Check").replace("Callo:Check", "Call")], "", { living: false }), standardProfile)).evidence,
+    /^The newest process `Check` \(version 1\) is in the namespace urn:test; `Order` calls the one in the namespace urn:other\. Give one of them another key\.$/u);
+});
+
+test("a refusal inside a copy names the process and version, and a process called again is told by the way to it", async () => {
+  const host = testHost();
+  await deployed(await version(host, "Order", 1, model("Order", [user("T")]), profile));
+  await deployed(await version(host, "Check", 1, model("Check", [call("Order")]), profile));
+  await deployed(await version(host, "Shop", 1, model("Shop", [call("Check")]), profile));
+  const again = await refusal(host, "Order", model("Order", [call("Shop")]));
+  assert.deepEqual(again, { code: "work.call.rootProcess", evidence: "`Order` calls `Shop` version 1, which calls `Check` version 1, and `Check` calls `Order`. " +
+    "The engine cannot run a process that is called again by a process it calls, also when an older version of `Order` is meant. Remove one of the calls." });
 });

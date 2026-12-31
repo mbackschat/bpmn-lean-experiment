@@ -24,14 +24,17 @@ import {
 } from "@bpmn-lean/platform-engine-gateway";
 
 import {
+  DefinitionCallsUnfitError,
   DefinitionDeploymentStatus,
   DefinitionEngineRegistrationError,
   DefinitionEngineVersionsUntoldError,
   DefinitionNotRestorableError,
   DefinitionStartFailingError,
   DefinitionStartUndecidedError,
+  DefinitionVersionPendingError,
   DefinitionVersionStartStatus,
   HeldStartAddress,
+  versionReplacedCode,
 } from "./contracts.js";
 import type {
   DefinitionDeploymentResult,
@@ -41,6 +44,7 @@ import type {
   DefinitionVersionStartResult,
 } from "./contracts.js";
 import type { DefinitionDeploymentService } from "./definition-deployment-service.js";
+import { pendingVersionWords } from "./pending-version-words.js";
 import { readDefinitionDeploymentBody } from "./http-deployment-request.js";
 import { readDefinitionVersionStartCommand } from "./definition-start-http-request.js";
 import {
@@ -187,6 +191,10 @@ export class DefinitionHttpRoutes {
           { "retry-after": String(undecidedStartRetrySeconds) },
         );
       }
+      // Nor is this one's for the operator: its sender alone can end it, or time does.
+      if (error instanceof DefinitionVersionPendingError && error.cause instanceof DefinitionCallsUnfitError) {
+        return errorResponse(409, PublicApiErrorCode.VersionPending, pendingVersionWords(error));
+      }
       reportInternalFailure(
         this.#reportInternalFailure,
         "DefinitionHttpRoutes",
@@ -208,6 +216,12 @@ export class DefinitionHttpRoutes {
       }
       if (error instanceof DefinitionEngineRegistrationError && error.code === definitionDeploymentsFullCode) {
         return errorResponse(409, PublicApiErrorCode.EngineDeploymentsFull, noMoreDeployments(error.definition));
+      }
+      if (error instanceof DefinitionEngineRegistrationError && error.code === versionReplacedCode) {
+        return errorResponse(409, PublicApiErrorCode.Conflict, replacedVersion(error.definition));
+      }
+      if (error instanceof DefinitionVersionPendingError) {
+        return errorResponse(409, PublicApiErrorCode.VersionPending, pendingVersionWords(error));
       }
       if (error instanceof DefinitionNotRestorableError) {
         return errorResponse(409, PublicApiErrorCode.VersionNotRestorable, notRestorable(error.definition));
@@ -559,6 +573,11 @@ function noMoreDeployments({ processId, version }: DefinitionReference): string 
   return `The engine has taken all ${engineDeploymentCapacity.toLocaleString("en")} deployments that it can ever take, so it refused version ${version} of ${processId}. ` +
     "That version cannot be started and is not listed, and deploying it again does not help. The versions deployed before can still be started, and running instances go on. " +
     "New versions need another installation with an engine of its own: ask the operator of this one.";
+}
+
+function replacedVersion({ processId, version }: DefinitionReference): string {
+  return `A later version of ${processId} was deployed before the engine took version ${version}, which can therefore not come into use any more and is not listed. ` +
+    "Look at the later version first; if yours is to be the current one, send the file again.";
 }
 
 function notRestorable({ processId, version }: DefinitionReference): string {

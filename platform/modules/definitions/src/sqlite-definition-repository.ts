@@ -1,6 +1,8 @@
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
-import { definitionDecisionFilesTableSql, definitionEngineDeploymentsTableSql, definitionEngineRegistrationsTableSql, definitionVersionsTableSql } from "./definition-sqlite-tables.js";
+import { definitionDecisionFilesTableSql, definitionEngineDeploymentsTableSql, definitionEngineRegistrationsTableSql, definitionProcessesTableSql, definitionVersionsTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
+import { decodeProcesses, processesOf, processesSqlValues, registeredSqlValues } from "./definition-processes.js";
+import type { RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 import { withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
@@ -23,8 +25,10 @@ import type {
   HumanTaskCatalogRepository,
   NewDefinitionMetadata,
   PendingDefinitionReference,
+  PendingProcesses,
   StoredDecisionFile,
   StoredNumbers,
+  StoredProcesses,
   UnregisteredVersion,
 } from "./contracts.js";
 import {
@@ -35,6 +39,7 @@ import type { NewTimerStart } from "./definition-timer-start-contracts.js";
 import { definitionTimerStartsTableSql } from "./definition-timer-start-sqlite-table.js";
 import { decodeEngineRegistration, storedNumbersOf, storedVersionNumber, unplacedFirst } from "./definition-values.js";
 import { insertSqliteTimerStart } from "./sqlite-definition-timer-start-repository.js";
+import { immediately } from "./sqlite-immediate-transaction.js";
 import {
   DefinitionSchemaResetRequiredError,
   requireDefinitionDatabaseSchemaEpoch,
@@ -102,8 +107,9 @@ export class SqliteDefinitionRepository implements
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     above = 0,
     timerStart?: NewTimerStart,
+    processes?: StoredProcesses,
   ): Promise<DefinitionMetadata> {
-    return this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, () => requirePositiveSafeIntegerField(this.#database.prepare(
+    return this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, processes, () => requirePositiveSafeIntegerField(this.#database.prepare(
       "SELECT MAX(COALESCE(MAX(version), 0), ?) + 1 AS next_version FROM definition_versions WHERE process_id = ?",
     ).get(above, metadata.processId), "next_version"))!;
   }
@@ -114,8 +120,9 @@ export class SqliteDefinitionRepository implements
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     version: number,
     timerStart?: NewTimerStart,
+    processes?: StoredProcesses,
   ): Promise<DefinitionMetadata | null> {
-    return this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, () => this.#database.prepare(
+    return this.#insert(metadata, humanTaskCatalog, decisionFiles, timerStart, processes, () => this.#database.prepare(
       "SELECT 1 FROM definition_versions WHERE process_id = ? AND version = ?",
     ).get(metadata.processId, version) === undefined ? version : null);
   }
@@ -134,9 +141,11 @@ export class SqliteDefinitionRepository implements
     humanTaskCatalog: HumanTaskCatalogV1 | null,
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     timerStart: NewTimerStart | undefined,
+    processes: StoredProcesses | undefined,
     place: () => number | null,
   ): DefinitionMetadata | null {
     const files = decisionFiles.map(decisionFileSqlValues);
+    const names = processesSqlValues(processesOf(metadata.processId, processes));
     const humanTaskCatalogJson = humanTaskCatalog === null
       ? null
       : encodeBoundCatalog(metadata, humanTaskCatalog);
@@ -179,6 +188,8 @@ export class SqliteDefinitionRepository implements
         this.#database.prepare(`INSERT INTO definition_decision_files (process_id, version, ${decisionFileSqlColumns}) VALUES (?, ?, ?, ?, ?, ?)`)
           .run(metadata.processId, version, ...file);
       }
+      this.#database.prepare("INSERT INTO definition_processes (process_id, version, declared_json, called_json) VALUES (?, ?, ?, ?)")
+        .run(metadata.processId, version, ...names);
       insertSqliteTimerStart(this.#database, metadata, version, timerStart);
       this.#database.exec("COMMIT");
       return {
@@ -265,6 +276,23 @@ export class SqliteDefinitionRepository implements
     return unplacedFirst(pending.all(processId ?? null, processId ?? null).map(decodePendingReference));
   }
 
+  async pendingProcesses(): Promise<ReadonlyArray<PendingProcesses>> {
+    const pending = this.#database.prepare(`
+      SELECT CAST(definition.process_id AS BLOB) AS process_id, definition.version, processes.declared_json, processes.called_json
+      FROM definition_versions AS definition LEFT JOIN definition_processes AS processes USING (process_id, version)
+      WHERE NOT EXISTS (
+        SELECT 1 FROM definition_engine_registrations AS registration
+        WHERE registration.process_id = definition.process_id AND registration.version = definition.version
+      )
+      ORDER BY definition.process_id ASC, definition.version ASC
+    `);
+    pending.setReadBigInts(true);
+    return pending.all().map((row) => {
+      const reference = decodePendingReference(row);
+      return { ...reference, ...decodeProcesses(reference.processId, row.declared_json, row.called_json) };
+    });
+  }
+
   async engineRegistration({ processId, version }: DefinitionReference): Promise<DefinitionEngineRegistration | null> {
     return decodeEngineRegistration(this.#database.prepare(
       "SELECT state, refusal_code FROM definition_engine_registrations WHERE process_id = ? AND version = ?",
@@ -278,18 +306,28 @@ export class SqliteDefinitionRepository implements
   async recordEngineRegistration(
     reference: DefinitionReference,
     registration: DefinitionEngineRegistration,
+    registered: RegisteredDefinition | null = null,
   ): Promise<void> {
     requirePositiveSafeInteger(reference.version, "version");
-    this.#database.prepare(`
-      INSERT INTO definition_engine_registrations (process_id, version, state, refusal_code)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT (process_id, version) DO NOTHING
-    `).run(
-      reference.processId,
-      reference.version,
-      registration.state,
-      registration.state === "refused" ? registration.code : null,
-    );
+    const told = registered === null ? null : [...processesSqlValues({ declared: registered.numbers.map(({ processId }) => processId), called: [] }), ...registeredSqlValues(registered)] as const;
+    immediately(this.#database, () => {
+      this.#database.prepare(`
+        INSERT INTO definition_engine_registrations (process_id, version, state, refusal_code)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (process_id, version) DO NOTHING
+      `).run(
+        reference.processId,
+        reference.version,
+        registration.state,
+        registration.state === "refused" ? registration.code : null,
+      );
+      if (told === null) return;
+      // A version stored before the table was has no row yet.
+      this.#database.prepare(`
+        INSERT INTO definition_processes (process_id, version, declared_json, called_json, engine_versions_json, calls_json) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (process_id, version) DO UPDATE SET engine_versions_json = excluded.engine_versions_json, calls_json = excluded.calls_json
+      `).run(reference.processId, reference.version, ...told);
+    });
   }
 
   async versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionMetadata | null> {
@@ -389,6 +427,7 @@ function initializeSchema(database: DatabaseSync): void {
     database.exec(definitionEngineRegistrationsTableSql);
     database.exec(definitionEngineDeploymentsTableSql);
     database.exec(definitionDecisionFilesTableSql);
+    database.exec(definitionProcessesTableSql);
     database.exec(definitionTimerStartsTableSql);
     database.exec("COMMIT");
   } catch (error: unknown) {

@@ -1,5 +1,5 @@
 /** The engine's compilation answer in Product 2's terms: what it accepted or refused, under Product 2's identity. */
-import { EngineDefinitionCompilationStatus, type EngineDefinitionCompilationResult } from "@bpmn-lean/engine-api";
+import { EngineDefinitionCompilationStatus, type EngineDeployableCompilation } from "@bpmn-lean/engine-api";
 import type { ExactPublicSourceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { mapDefinitionStartCapabilities } from "./definition-capabilities.js";
@@ -12,7 +12,7 @@ import { definitionUserTask } from "./user-task-gateway.js";
  * An accepted answer keeps the engine's notices unchanged; one whose start capabilities Product 2 cannot publish
  * becomes a refusal.
  */
-export function platformCompilationResult(result: EngineDefinitionCompilationResult): DefinitionCompilationResult {
+export function platformCompilationResult(result: EngineDeployableCompilation): DefinitionCompilationResult {
   switch (result.status) {
     case EngineDefinitionCompilationStatus.Accepted: {
       const mapped = mapDefinitionStartCapabilities(result.capabilities);
@@ -30,6 +30,8 @@ export function platformCompilationResult(result: EngineDefinitionCompilationRes
         timerStartSchedule: timerStartSchedule(result.capabilities),
         resources: result.resources,
         userTasks: result.userTasks.map(definitionUserTask),
+        ...result.declaredProcesses.length === 1 && result.calledElsewhere.length === 0 ? {}
+          : { processes: { declared: result.declaredProcesses, called: result.calledElsewhere, unbound: result.unbound } },
       };
     }
     case EngineDefinitionCompilationStatus.Rejected:

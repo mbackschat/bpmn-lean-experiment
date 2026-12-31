@@ -165,6 +165,14 @@ A start can give its instance a [business key](../../../docs/BPM-PLATFORM-HUMAN-
 - Instances that began before the update show no key, also where a Call Activity had given them one.
 - A recovery Worker stores the keys of called instances with their steps, in one more statement for a page of steps that has such keys.
 
+### Calls to processes of other files
+
+Migration 0049 adds an empty table for what a version declares and calls, and for the engine's numbers of its processes. A version from before the update has no row there and needs none: it calls no process of another file. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch.
+
+- `POST /api/v1/definitions` has the new error code `versionPending` with status 409, where it answered 500 `internalFailure` before: the version is stored, and the platform asks the engine for it again by itself.
+- A successful deployment can hold the new notice `platform.calls`.
+- A recovery Worker makes two more reads for a process with pending versions, however many those are, and no more statements for each: the pending versions of all processes with what they declare and call, and the numbers stored for its own. An answer is recorded in one statement as before.
+
 ## Tests
 
 The ordinary package loop is database-free:

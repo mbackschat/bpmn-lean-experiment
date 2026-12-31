@@ -13,7 +13,7 @@ export function registeringEngine(): DefinitionVersionRegistrar & Pick<Definitio
     registered,
     registerDefinitionVersion: async (request) => {
       registered.push(request);
-      return { status: DefinitionRegistrationStatus.Registered };
+      return { status: DefinitionRegistrationStatus.Registered, registered: { numbers: [], calls: [] } };
     },
     registeredVersions: async () => ({ versions: [], unreadable: [] }),
     recordedVersion: async () => null,

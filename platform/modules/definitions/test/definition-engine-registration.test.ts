@@ -27,6 +27,7 @@ import {
   DefinitionDeploymentService,
   DefinitionEngineRegistrationError,
   DefinitionRegistrationUndecidedError,
+  DefinitionVersionPendingError,
   DefinitionsRecoveryFamily,
   encodeDefinitionsRecoveryCandidateKey,
   PostgresqlDefinitionsRecoveryStepKind,
@@ -102,7 +103,7 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
     assert.equal(new TextDecoder().decode(request.bytes), request.sourceId, "registers the version's retained bytes");
     switch (this.#answers.get(key)?.shift() ?? "register") {
       case "register":
-        return { status: DefinitionRegistrationStatus.Registered };
+        return { status: DefinitionRegistrationStatus.Registered, registered: { numbers: [], calls: [] } };
       case "refuse":
         return { status: DefinitionRegistrationStatus.Refused, failure: { code: "deployment.messageStartName", evidence: "refused" } };
       case "unproducible":
@@ -146,7 +147,7 @@ async function withService(
   const databaseFile = join(root, "definitions.sqlite");
   const repository = new SqliteDefinitionRepository(databaseFile);
   const damage = (sql: string): void => {
-    const database = new DatabaseSync(databaseFile);
+    const database = new DatabaseSync(databaseFile, { enableForeignKeyConstraints: false });
     try {
       database.exec(sql);
     } finally {
@@ -222,9 +223,10 @@ for (const [refuser, answer, diagnosis] of [["the engine for the moment", "undec
   test(`a version refused by ${refuser} stays pending, is told to the operator as that, and registers once the reason is gone`, async () => {
     await withService(async (service, engine) => {
       const refused = undecided(diagnosis);
+      const pending = (error: unknown): boolean => error instanceof DefinitionVersionPendingError && refused(error.cause);
       engine.answer("P/1", answer, answer, answer);
-      await assert.rejects(deploy(service, "P", "1"), refused);
-      await assert.rejects(deploy(service, "P", "2"), refused, "no later version registers before the pending one");
+      await assert.rejects(deploy(service, "P", "1"), pending);
+      await assert.rejects(deploy(service, "P", "2"), pending, "no later version registers before the pending one");
       assert.deepEqual(await listedVersions(service, "P"), [1, 2]);
       engine.requests.length = 0;
       const reported: unknown[] = [];
@@ -238,6 +240,17 @@ for (const [refuser, answer, diagnosis] of [["the engine for the moment", "undec
     });
   });
 }
+
+test("a deployment the engine is silent about says in time that its version is stored, and the answer is recorded when it comes", { timeout: 5_000 }, async () => {
+  await withService(async (_service, engine, _waits, _damage, repository) => {
+    const service = new DefinitionDeploymentService(engine, new MemoryArtifacts(), repository, null, undefined, null, undefined, 200);
+    engine.answer("P/1", "silent");
+    await assert.rejects(deploy(service, "P", "1"), DefinitionVersionPendingError);
+    assert.deepEqual(engine.requests, ["P/1"]);
+    engine.speak({ status: DefinitionRegistrationStatus.Registered, registered: { numbers: [], calls: [] } });
+    while (await repository.engineRegistration({ processId: "P", version: 1 }) === null) await new Promise((resolve) => { setImmediate(resolve); });
+  });
+});
 
 // Another engine may have registered it, its answer still on its way; a verdict would stand against that registration for good.
 test("recovery leaves a version pending that the engine compiles no more, and the next deploy of its process ends it as refused", async () => {
@@ -269,7 +282,7 @@ test("recovery asks once for a version the engine leaves undecided, though it wa
   await withService(async (service, engine) => {
     engine.answer("P/1", "undecide", "undecide");
     engine.answer("Q/1", "unavailable", "busy", "busy");
-    await assert.rejects(deploy(service, "P", "1"), DefinitionRegistrationUndecidedError);
+    await assert.rejects(deploy(service, "P", "1"), (error: unknown) => error instanceof DefinitionVersionPendingError && error.cause instanceof DefinitionRegistrationUndecidedError);
     await assert.rejects(deploy(service, "Q", "1"), /engine unavailable/u);
     engine.requests.length = 0;
     const reported: unknown[] = [];
@@ -397,8 +410,9 @@ test("the shared worker registers no version past one it cannot read, whose proc
     return { requests: engine.requests, kind };
   };
   assert.deepEqual(await recover([row(P, 1), row(P, 2)]), { requests: ["P/1", "P/2"], kind: PostgresqlDefinitionsRecoveryStepKind.Complete });
-  assert.deepEqual(await recover([row(P, 1), row(P, 2, "{}"), row(P, 3)]), { requests: ["P/1"], kind: "rejected" });
-  assert.deepEqual(await recover([row(P, 1), { ...row(P, 2), source_id: Buffer.from("") }, row(P, 3)]), { requests: ["P/1"], kind: "rejected" });
+  assert.deepEqual(await recover([row(P, 1), row(P, 2, "{}"), row(P, 3)]), { requests: ["P/1"], kind: PostgresqlDefinitionsRecoveryStepKind.Complete }, "the answer before it is recorded");
+  assert.deepEqual(await recover([row(P, 2, "{}"), row(P, 3)]), { requests: [], kind: "rejected" });
+  assert.deepEqual(await recover([row(P, 1), { ...row(P, 2), source_id: Buffer.from("") }, row(P, 3)]), { requests: ["P/1"], kind: PostgresqlDefinitionsRecoveryStepKind.Complete });
   const wide = { ...row(P, 2), version: "9007199254740993" };
   assert.deepEqual(await recover([row(P, 1), wide]), { requests: [], kind: "rejected" });
   assert.deepEqual(await recover([{ ...wide, process_id: Buffer.from("O") }, row(P, 1)]),
@@ -458,7 +472,7 @@ test("recovery does not wait for a silent engine, and records an answer that com
     const reports: unknown[] = [];
     await service.reconcileAll({ reportFailure: (error) => reports.push(error), answerWaitMs: 10 });
     assert.deepEqual(reports.map(diagnosisAndCause), [[FailureDiagnosis.EngineRegistrationUnanswered, undefined]]);
-    engine.speak({ status: DefinitionRegistrationStatus.Registered });
+    engine.speak({ status: DefinitionRegistrationStatus.Registered, registered: { numbers: [], calls: [] } });
     await new Promise((resolve) => { setImmediate(resolve); });
     engine.requests.length = 0;
     await service.reconcileAll(unreported);
@@ -488,7 +502,7 @@ async function settle(): Promise<void> {
 test("recovery registers another process beside a silent registration, and the later version once the answer came", { timeout: 5_000 }, async () => {
   await withService(async (service, engine) => {
     const reports = await recoverPastSilence(service, engine);
-    engine.speak({ status: DefinitionRegistrationStatus.Registered });
+    engine.speak({ status: DefinitionRegistrationStatus.Registered, registered: { numbers: [], calls: [] } });
     await settle();
     assert.deepEqual([engine.asked("P"), reports.length], [["P/1", "P/2"], 1]);
     engine.requests.length = 0;
@@ -520,7 +534,7 @@ test("recovery asks for four processes at once, and for the next as soon as one 
     engine.requests.length = 0;
     await service.reconcileAll({ reportFailure: () => undefined, answerWaitMs: 10 });
     assert.deepEqual(engine.requests, ["A/1", "B/1", "C/1", "D/1"]);
-    engine.speak({ status: DefinitionRegistrationStatus.Registered });
+    engine.speak({ status: DefinitionRegistrationStatus.Registered, registered: { numbers: [], calls: [] } });
     await settle();
     assert.deepEqual(engine.requests, processes.map((processId) => `${processId}/1`));
   });

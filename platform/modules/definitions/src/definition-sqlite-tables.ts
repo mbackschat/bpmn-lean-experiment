@@ -74,6 +74,23 @@ export const definitionDecisionFilesTableSql = `
     ) STRICT
   `;
 
+/**
+ * What a stored version declares and calls, and once it is registered the engine's own numbers of its processes and the versions its
+ * calls reach. `calls_json` stays empty where the engine lost them.
+ */
+export const definitionProcessesTableSql = `
+    CREATE TABLE IF NOT EXISTS definition_processes (
+      process_id TEXT NOT NULL,
+      version INTEGER NOT NULL CHECK (version > 0),
+      declared_json TEXT NOT NULL CHECK (json_type(declared_json) = 'array'),
+      called_json TEXT NOT NULL CHECK (json_type(called_json) = 'array'),
+      engine_versions_json TEXT CHECK (engine_versions_json IS NULL OR json_type(engine_versions_json) = 'array'),
+      calls_json TEXT CHECK (calls_json IS NULL OR json_type(calls_json) = 'array'),
+      PRIMARY KEY (process_id, version),
+      FOREIGN KEY (process_id, version) REFERENCES definition_versions (process_id, version)
+    ) STRICT
+  `;
+
 export const definitionSchedulesTableSql = `
     CREATE TABLE IF NOT EXISTS definition_schedules (
       process_id TEXT NOT NULL,

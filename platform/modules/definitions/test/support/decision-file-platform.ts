@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { BpmnEngineGateway, gatewayContext } from "@bpmn-lean/platform-engine-gateway";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
@@ -45,16 +46,19 @@ class ReservedInstances extends InMemoryConfirmedProcessInstanceRepository {
   }
 }
 
-/** `engineHost` is another platform's, for two stores over one engine. */
-export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ taskQueue: "decision-files", now: () => 1_000 }).host) {
+/** A profile of the standard's reading alone, whose options differ from those of `profile`. */
+export const standardReading = "standard-reading";
+
+/** `engineHost` is another platform's, for two stores over one engine; `Gateway` the double that takes files which call processes of others. */
+export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ taskQueue: "decision-files", now: () => 1_000 }).host, Gateway = BpmnEngineGateway) {
   const content = new Map<string, Uint8Array>();
   const artifacts: ExactArtifactStore = {
     put: async ({ sha256: digest, bytes }) => { content.set(digest, Uint8Array.from(bytes)); return { status: "stored" }; },
     get: async (digest) => content.get(digest)?.slice() ?? null,
   };
   const host = engineHost;
-  const relations = () => profile.bpmn.relationships;
-  const engine = new BpmnEngineGateway({ ...limits, host, profileRelations: relations });
+  const relations = (id: string) => id === standardReading ? [] : profile.bpmn.relationships;
+  const engine = new Gateway({ ...limits, host, profileRelations: relations });
   const context = gatewayContext(limits, host, relations);
   // PostgreSQL's foreign key. SQLite has none, as its artifacts are files outside the database.
   const definitions = new class extends SqliteDefinitionRepository {
@@ -63,7 +67,7 @@ export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ ta
       return await super.allocateNext(...version);
     }
   }(":memory:");
-  const deployment = new DefinitionDeploymentService(engine, artifacts, definitions);
+  const deployment = new DefinitionDeploymentService(engine, artifacts, definitions, null, async (delayMs) => { await sleep(delayMs / 10); });
   const deploy = async (bytes: Uint8Array, decisionFiles: readonly Readonly<{ name: string; bytes: Uint8Array }>[] = files) =>
     await deployment.deploy({ bytes, decisionFiles, sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined });
   const instances = new ReservedInstances();

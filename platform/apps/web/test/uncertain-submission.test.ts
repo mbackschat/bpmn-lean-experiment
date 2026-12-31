@@ -15,8 +15,8 @@ const deploying = (api: DefinitionApiClient) => adviseUnlessRefused(lookBeforeDe
 const messageOf = (error: unknown): string => (error as Error).message;
 
 test("a deployment that may have taken effect says where to look before it is sent again", async () => {
-  for (const [status, code] of [[409, "versionNotRestorable"], [409, "engineDeploymentsFull"], [503, "engineVersionsUnavailable"]] as const) {
-    assert.equal(await deploying(answering(status, code)).then(() => null, messageOf), "The server's message.", "it says itself that nothing was deployed");
+  for (const [status, code] of [[409, "versionNotRestorable"], [409, "engineDeploymentsFull"], [409, "versionPending"], [503, "engineVersionsUnavailable"]] as const) {
+    assert.equal(await deploying(answering(status, code)).then(() => null, messageOf), "The server's message.", "it says itself what became of it");
   }
   assert.equal(await deploying(answering(500, "internalFailure")).then(() => null, messageOf), `The server's message. ${lookBeforeDeployingAgain}`);
   const unreachable = new DefinitionApiClient("http://localhost", async () => { throw new TypeError("Failed to fetch"); });

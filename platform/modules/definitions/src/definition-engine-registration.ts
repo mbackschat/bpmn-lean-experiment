@@ -1,8 +1,8 @@
 import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { DefinitionRegistrationStatus, definitionRegistrationOtherVersionCode, unknownProfileCode } from "@bpmn-lean/platform-engine-gateway";
-import type { DefinitionCompiler, DefinitionVersionRegistrar } from "@bpmn-lean/platform-engine-gateway";
+import type { DefinitionCompiler, DefinitionVersionRegistrar, RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 
-import { DefinitionRegistrationNotTakenError, DefinitionRegistrationUndecidedError } from "./contracts.js";
+import { DefinitionCallsUnfitError, DefinitionRegistrationNotTakenError, DefinitionRegistrationUndecidedError } from "./contracts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { DefinitionEngineRegistration, DefinitionMetadata, DefinitionRepository, PendingDefinitionReference } from "./contracts.js";
 
@@ -35,19 +35,24 @@ export async function readPendingVersion(
   return definition;
 }
 
+/** The answer to record for a version, with what the engine told of one that it registered. */
+export type EngineAnswer = Readonly<{ registration: DefinitionEngineRegistration; registered: RegisteredDefinition | null }>;
+
 /**
  * Registers one stored version with the engine from its retained exact artifacts and answers the registration to
  * record. The engine answers a repeated registration as the first, so every caller may register a version again
  * until an answer is recorded. A recorded one is never asked for again, so only an answer that every later registration
- * would get is one: a registration the engine had no room for throws `DefinitionRegistrationNotTakenError`, and one it
- * refused for this deployment or for the moment, or a version left pending, `DefinitionRegistrationUndecidedError`.
+ * would get is one: a registration the engine had no room for throws `DefinitionRegistrationNotTakenError`, one it
+ * refused for this deployment or for the moment, or a version left pending, `DefinitionRegistrationUndecidedError`, and one it refused
+ * for the processes that the version calls `DefinitionCallsUnfitError`.
  */
 export async function registerRetainedDefinitionVersion(
   registrar: Pick<DefinitionVersionRegistrar, "registerDefinitionVersion">,
   definition: DefinitionMetadata,
   retained: RetainedDefinitionArtifacts,
   unproducible: UnproducibleVersion,
-): Promise<DefinitionEngineRegistration> {
+): Promise<EngineAnswer> {
+  const refused = (code: string): EngineAnswer => ({ registration: { state: "refused", code }, registered: null });
   const result = await registrar.registerDefinitionVersion({
     bytes: retained.bytes,
     sourceId: definition.source.id,
@@ -60,13 +65,15 @@ export async function registerRetainedDefinitionVersion(
   });
   switch (result.status) {
     case DefinitionRegistrationStatus.Registered:
-      return { state: "registered" };
+      return { registration: { state: "registered" }, registered: result.registered };
     case DefinitionRegistrationStatus.Refused:
     case DefinitionRegistrationStatus.IntegrityFailure:
-      return { state: "refused", code: result.failure.code };
+      return refused(result.failure.code);
     case DefinitionRegistrationStatus.Unproducible:
-      if (unproducible === UnproducibleVersion.Refuse) return { state: "refused", code: result.failure.code };
+      if (unproducible === UnproducibleVersion.Refuse) return refused(result.failure.code);
       throw new DefinitionRegistrationUndecidedError(definition, result.failure.code, FailureDiagnosis.EngineRegistrationUndecided);
+    case DefinitionRegistrationStatus.CalledUnfit:
+      throw new DefinitionCallsUnfitError(definition, { kind: "refused", ...result.failure });
     case DefinitionRegistrationStatus.Undecided:
       throw new DefinitionRegistrationUndecidedError(definition, result.failure.code, undecidedDiagnosis(result.failure.code));
     case DefinitionRegistrationStatus.NotTaken:

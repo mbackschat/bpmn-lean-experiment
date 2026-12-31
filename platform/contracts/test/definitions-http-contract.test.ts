@@ -257,6 +257,7 @@ test("preserves legacy public API error order and appends route-specific codes",
     "versionNotRestorable",
     "engineVersionsUnavailable",
     "engineDeploymentsFull",
+    "versionPending",
     "engineUnanswered",
     "startUndecided",
   ]);
@@ -284,6 +285,7 @@ test("legacy Definition, Schedule, Message, and Search sets reject every later r
     PublicApiErrorCode.VersionNotRestorable,
     PublicApiErrorCode.EngineVersionsUnavailable,
     PublicApiErrorCode.EngineDeploymentsFull,
+    PublicApiErrorCode.VersionPending,
     PublicApiErrorCode.StartFailing,
     PublicApiErrorCode.StartUndecided,
   ];

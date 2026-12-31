@@ -34,6 +34,7 @@ import {
   type EngineSourceOverlaySelection,
   type JsonValue,
 } from "./common.js";
+import { calledElsewhere, calledProcessMissingCode, declaredProcesses, olderOwnVersion } from "./caller-program.js";
 import { engineDefinitionCapabilitiesFromJson, type EngineDefinitionCapabilities } from "./definition-capabilities.js";
 import { definitionUserTasks, type EngineDefinitionUserTask } from "./definition-user-tasks.js";
 import { decisionRefusals, firstPlaces, resourcesRefusal, taskRemedy, type RefusedPlaces } from "./definition-resources.js";
@@ -85,6 +86,10 @@ export type EngineAcceptedDefinitionCompilation = Readonly<{
   userTasks: readonly EngineDefinitionUserTask[];
   /** Empty when the engine executes everything it accepted. */
   notices: readonly EngineDefinitionNotice[];
+  /** The keys of the processes that its deployment gives a version to: its own first, then the other ones of the document. */
+  declaredProcesses: readonly string[];
+  /** The keys of the processes that the document calls and does not contain. */
+  calledElsewhere: readonly string[];
 }>;
 
 export type EngineRejectedDefinitionCompilation = Readonly<{
@@ -206,7 +211,9 @@ export async function readDefinition(
  * One admission refusal as a diagnostic: a refusal of a pair names its other elements, and one about a property its
  * expanded name, only in the evidence, so the diagnostic's shape stays one element.
  */
-function admissionDiagnostic(program: Program, refusal: AdmissionRefusal): EngineDiagnostic {
+function admissionDiagnostic(program: Program, json: JsonValue, refusal: AdmissionRefusal): EngineDiagnostic {
+  const older = refusal.code === calledProcessMissingCode && refusal.element !== null ? olderOwnVersion(json, program, refusal.element) : null;
+  if (older !== null) return { code: refusal.code, element: refusal.element, evidence: older };
   const named = refusal.related.length === 0 ? "" : `; elements ${JSON.stringify([refusal.element, ...refusal.related])}`;
   const property = refusal.property === null ? ""
     : `; property ${refusal.property.namespace === null ? "" : `{${refusal.property.namespace}}`}${refusal.property.localName}`;
@@ -230,7 +237,7 @@ function admissionDiagnostics(read: ReadDefinition, refusals: readonly Admission
       : refusal.code === inFiles.places[0]?.code ? inFiles : none;
     const located = [...places].sort((left, right) => ordinal(left.file, right.file)).map(({ code, file, evidence }): EngineDiagnostic =>
       ({ code, element: null, evidence: `Kernel admission refused the definition: ${code}; ${shortened(file)}: ${evidence}.` }));
-    return { diagnostics: located.length > 0 ? located : [admissionDiagnostic(read.decoded, refusal)], complete };
+    return { diagnostics: located.length > 0 ? located : [admissionDiagnostic(read.decoded, read.program, refusal)], complete };
   });
   return { diagnostics: answers.flatMap(({ diagnostics }) => diagnostics), complete: answers.every(({ complete }) => complete) };
 }
@@ -274,6 +281,8 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
       capabilities: engineDefinitionCapabilitiesFromJson(capabilitiesJson(definitionCapabilities(decoded))),
       userTasks: definitionUserTasks(decoded),
       notices,
+      declaredProcesses: declaredProcesses(decoded),
+      calledElsewhere: calledElsewhere(program),
     },
   };
 }
