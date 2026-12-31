@@ -11,8 +11,8 @@ import type { CallingProcess } from "./support/calling-files.ts";
 import { decisionPlatform, profile, text } from "./support/decision-file-platform.ts";
 
 /** What one answer tells of `steps`: the names, `null` for a step without one, and why the others have none. */
-const told = async (service: DefinitionStepNameService, ...steps: Parameters<DefinitionStepNameService["stepNames"]>[0]) =>
-  (await service.stepNames(steps)).map((step) => "name" in step ? step.name : step.unknown);
+const told = async (service: DefinitionStepNameService, ...steps: Parameters<ReturnType<DefinitionStepNameService["forAnswer"]>["stepNames"]>[0]) =>
+  (await service.forAnswer().stepNames(steps)).map((step) => "name" in step ? step.name : step.unknown);
 
 /** The identity that the kernel gives an instance which `call` started in `caller`. */
 const called = (caller: string, call: string): string => `call:${String(Buffer.byteLength(caller))}:${caller}:${String(Buffer.byteLength(call))}:${call}:1`;
@@ -101,17 +101,20 @@ test("a damaged file is reported once and takes no other name away, and it is no
   assert.deepEqual([state.reads, reported.length], [3, 1]);
 });
 
-test("a store that is away is reported once for each time, and the next look has the names again", async () => {
+test("a store that is away is reported once for each time and asked again only after ten seconds, and what was read stays", async () => {
   const { made, step, state, reported } = await platform();
   const service = made();
   const look = async () => await told(service, step("o", "Order_S"), step(inCheck, "Check_S"));
   state.isAway = true;
   assert.deepEqual([await look(), await look()], [["notYet", "notYet"], ["notYet", "notYet"]]);
-  assert.equal(reported.length, 1);
+  assert.deepEqual([state.reads, reported.length], [2, 1]);
   state.isAway = false;
+  state.nowMs = 9_999;
+  assert.deepEqual([await look(), state.reads], [["notYet", "notYet"], 2]);
+  state.nowMs = 10_000;
   assert.deepEqual(await look(), ["Order begins", "Check begins"]);
   state.isAway = true;
-  assert.deepEqual([await told(service, step(inScore, "Score_S")), reported.length], [["notYet"], 2]);
+  assert.deepEqual([await told(service, step(inScore, "Score_S"), step("o", "Order_S")), reported.length], [["notYet", "Order begins"], 2]);
 });
 
 test("a list waits no longer than its time, and what was read meanwhile is there for the next look", async () => {
@@ -126,4 +129,26 @@ test("a list waits no longer than its time, and what was read meanwhile is there
   resolve();
   await new Promise((done) => { setTimeout(done, 20); });
   assert.deepEqual(await look(), ["Order begins", "Check begins", "Score begins"]);
+});
+
+test("one answer waits two seconds in all for a silent store, and for ten seconds no other one waits at all", { timeout: 20_000 }, async (context) => {
+  const { made, step, state, store } = await platform();
+  const service = made({ artifacts: { ...store, get: async (digest: string) => {
+    state.reads += 1;
+    return state.isAway ? await new Promise<never>(() => {}) : await store.get(digest);
+  } } });
+  assert.deepEqual(await told(service, step("o", "Order_S")), ["Order begins"]);
+  state.isAway = true;
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const answer = service.forAnswer();
+  const first = answer.stepNames([step(inCheck, "Check_S")]);
+  context.mock.timers.tick(2_000);
+  assert.deepEqual(await first, [{ unknown: "notYet" }]);
+  // The clock stands still from here, so whatever waited would never answer.
+  assert.deepEqual(await answer.stepNames([step(inScore, "Score_S")]), [{ unknown: "notYet" }]);
+  assert.deepEqual(await told(service, step(inCheck, "Check_S"), step("o", "Order_S")), ["notYet", "Order begins"]);
+  state.nowMs = 10_000;
+  const later = told(service, step(inCheck, "Check_S"));
+  context.mock.timers.tick(2_000);
+  assert.deepEqual(await later, ["notYet"]);
 });
