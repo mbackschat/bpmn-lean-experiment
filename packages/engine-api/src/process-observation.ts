@@ -187,7 +187,7 @@ export function requireOccurrence(value: EngineOccurrenceId, name: string): Engi
  * which the result does not name); no chain the host can describe holding the instance at that address
  * (`processUnknown`), never started, no longer retained or the address of another one, which says nothing about the
  * instance's fate; or the chain having no room for the command at that moment, or moving on to a new Run each time it was
- * sent (`notTaken`, `code` names what was full or is `host.chain.movedOn`), and remembering no commit of it. A chain that
+ * sent (`notTaken`, `code` names what was full or is `host.chain.movedOn` or `host.worker.inputSkipped`), and remembering no commit of it. A chain that
  * does remember one gives no verdict but owes an answer, which is thrown as a lost one, as when it cannot be asked. `notTaken` speaks of this
  * submission: an earlier one whose answer was lost may have committed in a chain whose memory of it yielded. A refusal that
  * came while an earlier transmission of the command may still be taken is thrown as a lost answer too.

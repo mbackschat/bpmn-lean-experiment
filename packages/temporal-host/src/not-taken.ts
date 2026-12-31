@@ -31,6 +31,9 @@ export class NotTakenError extends Error {
  */
 export const chainMovedOnCode = "host.chain.movedOn";
 
+/** Of a `NotTakenError` no refuser threw either: a Worker skipped the request each time it was sent (`skipped-update.ts`). */
+export const inputSkippedCode = "host.worker.inputSkipped";
+
 /**
  * The host refused this sending for good, as `code` says, and whether it took an earlier sending of the same request could
  * not be read: `cause` is that read's failure. So the refusal is no word on the request, and a caller records none; the

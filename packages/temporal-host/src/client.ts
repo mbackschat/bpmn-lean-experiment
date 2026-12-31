@@ -27,7 +27,7 @@ import { askChain, closedForGood, committedBy, missedBy, runClosed } from "./clo
 import { answeredInput, inputIdPrefix } from "./input-ledger.js";
 import { rememberedReceipt } from "./held-steps.js";
 import { isAbsent } from "./not-found.js";
-import { NotTakenError, chainMovedOnCode, endsByItself } from "./not-taken.js";
+import { NotTakenError, chainMovedOnCode, endsByItself, inputSkippedCode } from "./not-taken.js";
 import { inputUpdateId } from "./population-address.js";
 import { EarlierRuns, namespaceRetentionMs, runReads, type EarlierRunTerms } from "./earlier-runs.js";
 import { failingReason, readFailingChains } from "./failing-chains.js";
@@ -38,6 +38,7 @@ import { PageKind } from "./publication.js";
 import type { JsonValue, OccurrenceId } from "./port.js";
 import { ChainState, changeMark, type ListedChains, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest, type TaskObservation } from "./process-port.js";
 import { ServerWatch } from "./server-watch.js";
+import { resendingSkipped, updateSkipped } from "./skipped-update.js";
 import { Transmissions, runIsClosing, updatesSpent } from "./transmissions.js";
 import {
   ResultKind,
@@ -140,7 +141,9 @@ const releaseOf = (release: HoldRelease): Submission<ReleaseReceipt, ReleaseAnsw
  * comes after a rollover would be judged against what the first one left, once the ledger holds that one no longer. The
  * call goes on to the next Run only when the one it asked closed and shows, on being asked anew, that it never accepted
  * the input (`missedBy`); whatever else hides the answer is thrown, as a lost answer is. A Run that says it is closing
- * (`runIsClosing`) may still go on and take it, so while it runs it is asked again after a short wait, and no other.
+ * (`runIsClosing`) may still go on and take it, so while it runs it is asked again after a short wait, and no other. So is
+ * one whose Worker skipped the input (`skipped-update.ts`): the record of the call's transmissions goes on, so an earlier copy
+ * on its way is still reckoned with, which the Run takes as this same Update.
  *
  * A validator's refusal leaves no trace, so an earlier transmission that is still on its way may be taken after its repeat
  * was refused. A refusal is therefore an answer only for a request that was sent once, or whose earlier transmissions the
@@ -264,10 +267,17 @@ async function toldByRun<Told, Answer>(client: Client, workflowId: string, { run
   name: string, transmissions: Transmissions): Promise<Answer | null> {
   let accepted = false;
   try {
-    const taken = await transmissions.run(() => submission.send(client.workflow.getHandle<ProcessWorkflow>(workflowId, runId), name));
-    accepted = true;
-    return submission.told(await taken.result());
+    return submission.told(await resendingSkipped(async () => {
+      accepted = false;
+      const taken = await transmissions.run(() => submission.send(client.workflow.getHandle<ProcessWorkflow>(workflowId, runId), name));
+      accepted = true;
+      return await taken.result();
+    }, transmissions.sendBeforeEpochMs));
   } catch (error) {
+    if (updateSkipped(error)) {
+      transmissions.requireWholeAnswer(inputSkippedCode);
+      return await notTaken(client, workflowId, firstRunId, submission, name, inputSkippedCode);
+    }
     if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
         error.cause.type === rejectionType) {
       transmissions.requireWholeAnswer(error.cause.message);
@@ -377,7 +387,14 @@ export class ProcessClient implements ProcessHost {
       // The Update's handle names the Run; the operation's own Workflow handle keeps it to itself (SDK 1.27.0, `_startUpdateWithStart`).
       const settle = await this.client.workflow.startUpdateWithStart(settleUpdate, { startWorkflowOperation, waitForStage: "ACCEPTED" });
       begun = settle.workflowRunId;
-      return { outcome: "committed", code: null, revision: await settle.result() };
+      let asked: WorkflowUpdateHandle<number> | null = settle;
+      const revision = await resendingSkipped(async () => {
+        // The start stands though its question was skipped, so the question alone goes again, to the Run it began.
+        const sent = asked ?? await this.begunRun(request.workflowId, begun, null).startUpdate(settleUpdate, { updateId: settle.updateId, waitForStage: "ACCEPTED" });
+        asked = null;
+        return await sent.result();
+      });
+      return { outcome: "committed", code: null, revision };
     } catch (error) {
       if (error instanceof WorkflowExecutionAlreadyStartedError) {
         return { outcome: "rejected", code: "workflow-already-started", revision: null };
