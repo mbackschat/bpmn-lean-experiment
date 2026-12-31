@@ -697,7 +697,7 @@ export interface Bounds {
   /** UTF-8 bytes of a String at most: a value's text, alone or as a member. */
   readonly textBytes: number;
   /**
-   * UTF-8 bytes of a name, a key or an identifier at most: a Map key, a handler's text, a thrown code, an opaque value's
+   * UTF-8 bytes of a name, a key or an identifier at most: a Map key, a handler's text, a code the model states, an opaque value's
    * digest and an issuing user's identifiers. Its own figure, so a longer text lengthens none of them.
    */
   readonly keyBytes: number;

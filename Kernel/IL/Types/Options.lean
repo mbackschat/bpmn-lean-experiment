@@ -595,7 +595,7 @@ structure Bounds where
   /-- UTF-8 bytes of a String at most: a value's text, alone or as a member (owner decision 2026-12-29). Its canonical JSON
   counts against `canonicalBytes` too, so a List or a Map holds one text of this length and not two. -/
   textBytes : Nat := 8192
-  /-- UTF-8 bytes of a name, a key or an identifier at most: a Map key, a handler's text, a thrown code, an opaque
+  /-- UTF-8 bytes of a name, a key or an identifier at most: a Map key, a handler's text, a code the model states, an opaque
   value's digest, an issuing user's identifiers, a task's users and groups and a business key. Its own figure, so a longer text
   lengthens none of them. -/
   keyBytes : Nat := 1024
