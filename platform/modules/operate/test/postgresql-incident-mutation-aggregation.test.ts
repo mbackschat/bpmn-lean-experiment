@@ -39,7 +39,6 @@ test("prepares one exact shared incident action without fleet observation", asyn
     let lookups = 0;
     const registrationLookups: string[] = [];
     const submissions: IncidentOperationSubmission[] = [];
-    let fleetLists = 0;
     let fleetObservations = 0;
     const registrations = new Map<string, OperateProcessRegistration>([
       [owningId, registration(1, owningId, "locator\u0000A")],
@@ -57,10 +56,6 @@ test("prepares one exact shared incident action without fleet observation", asyn
       getRegistration: async (processInstanceId: string) => {
         registrationLookups.push(processInstanceId);
         return structuredClone(registrations.get(processInstanceId) ?? null);
-      },
-      listNonclosed: async () => {
-        fleetLists += 1;
-        throw new Error("fleet listing must remain unused");
       },
     };
     const gateway = {
@@ -104,7 +99,6 @@ test("prepares one exact shared incident action without fleet observation", asyn
     assert.equal(result.kind === "result" && result.result.state, "committed");
     assert.equal(lookups, 1);
     assert.deepEqual(registrationLookups, []);
-    assert.equal(fleetLists, 0);
     assert.equal(fleetObservations, 0);
     assert.deepEqual(submissions, [{
       locator: "locator\u0000A",

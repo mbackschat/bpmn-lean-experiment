@@ -55,6 +55,24 @@ test("the recovery passes over a found instance at whose row the program makes a
   assert.deepEqual([due.map(({ processInstanceId }) => processInstanceId), passedOver], [["first", "last"], [[FailureDiagnosis.RecordNotUnderstood, "hit", mistake]]]);
 });
 
+test("the notice of instances without a record goes on without a version or a deployment whose row cannot be read, and tells each", async () => {
+  const definition = { ref: { definitionKey: "Order_Process", version: 4, sha256: "5f".repeat(32) }, profile: "cibseven-2.2.0", sourceOverlay: null };
+  const answers = [
+    [{ first_unasked_at_epoch_ms: null, unasked: "0", undecided: "0", taken_up: "0" }],
+    [{ definition_json: JSON.stringify(definition), instances: "2" }, { definition_json: "{", instances: "1" }, { definition_json: JSON.stringify({ ...definition, ref: { ...definition.ref, version: 5 } }), instances: "3" }],
+    [{ deployment_id: "7", process_id: "", source_sha256: null, instances: "1" }, { deployment_id: "8", process_id: null, source_sha256: null, instances: "4" }],
+  ];
+  const search = () => {
+    const left = [...answers];
+    return new PostgresqlInstanceSearchRepository({ query: async () => ({ rows: left.shift() }) } as never);
+  };
+  const passedOver: FailureDiagnosis[] = [];
+  const { versions, deployments } = await search().tell(0, 10, ({ diagnosis }) => { passedOver.push(diagnosis); });
+  assert.deepEqual([versions.map(({ definition: { ref }, instances }) => [ref.version, instances]), deployments], [[[4, 2], [5, 3]], [{ deploymentId: 8, source: null, instances: 4 }]]);
+  assert.deepEqual(passedOver, [FailureDiagnosis.InstanceSearchDamaged, FailureDiagnosis.InstanceSearchDamaged]);
+  await assert.rejects(search().tell(0, 10));
+});
+
 test("a row whose key is no text is told by its bytes", async () => {
   const damaged = new PostgresqlProcessInstanceRepository({ query: async () => ({ rows: [row(1, "a", { process_instance_id: Buffer.from([0xff, 0x01]) })] }) } as never);
   const passedOver: string[] = [];

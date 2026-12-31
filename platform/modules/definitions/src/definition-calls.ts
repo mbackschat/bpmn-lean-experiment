@@ -1,6 +1,6 @@
 /** The page of a version's calls and callers: `DefinitionCallsResponse`. */
 import type { EngineNumberedProcess } from "@bpmn-lean/platform-engine-gateway";
-import { DamagedEntryKind, DefinitionEngineState, decodeDefinitionCallersCursor } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, DefinitionEngineState, FailureDiagnosis, decodeDefinitionCallersCursor } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionCallersResponse, DefinitionCallsResponse, HumanTaskCatalogBindingIdentityV1, PublicCalledProcess, PublicCallersInForce, PublicCallUpdate, PublicPart,
   PublicProcessVersion,
@@ -19,7 +19,7 @@ import { PendingVersions } from "./pending-versions.js";
 const listed = 50;
 const listedOfAnUpdate = 20;
 
-export type DefinitionCallOwners = Pick<DefinitionRepository, "get"> & Pick<DefinitionEngineRegistrationRepository, "engineRegistration" | "pendingProcesses"> & DefinitionCallRepository;
+export type DefinitionCallOwners = Pick<DefinitionRepository, "get" | "listVersions"> & Pick<DefinitionEngineRegistrationRepository, "engineRegistration" | "pendingProcesses"> & DefinitionCallRepository;
 
 /** Raised for a cursor that no answer gave. */
 export class DefinitionCallersCursorError extends Error {}
@@ -37,7 +37,11 @@ export async function readDefinitionCalls(owners: DefinitionCallOwners, referenc
   const { processId, version } = reference;
   if (await owners.get(reference) === null) return null;
   const registration = await owners.engineRegistration(reference);
-  const pending = registration === null ? new PendingVersions(await owners.pendingProcesses()) : null;
+  let hidesProcess = false;
+  const pending = registration !== null ? null : new PendingVersions(await owners.pendingProcesses((damaged) => {
+    hidesProcess ||= damaged.diagnosis === FailureDiagnosis.WaitingVersionNameless;
+    passOver(damaged);
+  }));
   const waits = pending?.waitsFor(processId, version) ?? null;
   const own = await owners.registeredProcesses(reference);
   const declared = pending !== null ? pending.unreadable(processId, version) === null ? pending.declaredBy(processId, version) : null : await declaredIn(reference, own, registration, readDeclared);
@@ -59,6 +63,7 @@ export async function readDefinitionCalls(owners: DefinitionCallOwners, referenc
     state: registration === null ? DefinitionEngineState.Pending : registration.state === "registered" ? DefinitionEngineState.Registered : DefinitionEngineState.Refused,
     refusal: registration?.state === "refused" ? { code: registration.code, evidence: registration.evidence ?? null } : waits === null ? pending?.refusal(processId, version) ?? null : null,
     waitsFor: waits === null ? null : { processId: waits.called, file: waits.by.processId, version: waits.by.version },
+    ...pending !== null && (hidesProcess || await isHeldByDamage(owners, pending, reference, passOver)) ? { needsOperator: true } as const : {},
     pendingCallers: part(waiting.flatMap((one) => one.version === null ? [] : [{ processId: one.processId, version: one.version }]), listed),
     areProcessesKnown: declared !== null,
     numbers: own?.numbers.map((number) => ({ ...number, newest: Math.max(number.version, newest.newest(number.processId)?.version ?? 0) })) ?? [],
@@ -73,6 +78,20 @@ export async function readDefinitionCalls(owners: DefinitionCallOwners, referenc
       more: Math.max(0, older.total - listed), ...lacks(Math.min(older.total, listed) - olderOnes.length),
     },
   };
+}
+
+/** Whether a version waits behind one that cannot be read, of its own process or of one that it waits for. The list of the waiting ones tells nothing of a version's own row. */
+async function isHeldByDamage(owners: DefinitionCallOwners, pending: PendingVersions, reference: DefinitionReference, passOver: PassOver): Promise<boolean> {
+  const way = pending.wayOf(reference);
+  let isHeld = way.some((one) => pending.isBehindUnreadable(one));
+  for (const { processId, version } of isHeld ? [] : way) {
+    await owners.listVersions(processId, (damaged) => {
+      const unreadable = damaged.entry?.version;
+      isHeld ||= unreadable !== undefined && unreadable <= (version ?? Infinity) && pending.has(processId, unreadable);
+      passOver(damaged);
+    });
+  }
+  return isHeld;
 }
 
 /** The callers in force after `cursor`, in the order of `readDefinitionCalls`, whose first part it goes on with; `null` for a version not stored. */

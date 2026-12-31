@@ -18,6 +18,8 @@ import {
   recordingInternalFailures,
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
+import { DefinitionPresentationApiErrorCodes, decodePublicApiErrorResponse } from "@bpmn-lean/platform-contracts";
+import { withTakenErrors } from "../../../contracts/test/support/taken-errors.ts";
 
 const definition = {
   processId: "Process/Review",
@@ -153,10 +155,10 @@ function createRoutes(
   presentation: DefinitionPresentationResolver,
   reportInternalFailure: InternalFailureReporter = unexpectedInternalFailure,
 ): DefinitionHttpRoutes {
-  return new DefinitionHttpRoutes(
+  return withTakenErrors(new DefinitionHttpRoutes(
     {} as DefinitionDeploymentService,
     {} as DefinitionStartService,
     { maxSourceBytes: 1024, reportInternalFailure },
     presentation,
-  );
+  ), () => (body) => decodePublicApiErrorResponse(body, DefinitionPresentationApiErrorCodes));
 }

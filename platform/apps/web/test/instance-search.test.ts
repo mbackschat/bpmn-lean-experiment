@@ -40,6 +40,26 @@ test("a number that another file took is told as lost, and asks for no deploymen
   assert.doesNotMatch(html, /Deploy/u);
 });
 
+test("instances whose version cannot be read are told of, and nobody reads that the platform has a record of all", () => {
+  const unreadable: PublicInstanceSearch = { ...nothing, hasUnreadable: true };
+  assert.equal(tellsUnrecordedInstance(unreadable), true);
+  const html = render(unreadable);
+  assert.match(html, /role="alert">The platform found instances that it has no record of, and cannot read which version they run\. The lists, the tasks and the histories do not show them\. Tell whoever runs the platform: its log names them within a day\./u);
+  assert.doesNotMatch(html, /has a record of every|than are listed here/u);
+});
+
+test("a version that cannot be read is told of beside those that can, and apart from versions that have no room", () => {
+  const beside = { ...nothing, versions: [version(4, "missing", 3), version(5, "present", 2)], hasUnreadable: true } as const;
+  const damaged = /role="alert">The platform found more instances that it has no record of, and cannot read which version they run, so they are not listed here\. The lists, the tasks and the histories do not show them\. Tell whoever runs the platform: its log names them within a day\./u;
+  const html = render(beside);
+  assert.match(html, damaged);
+  assert.match(html, /The platform found at least 3 instances that[\s\S]*At least 2 instances that the platform found/u);
+  assert.doesNotMatch(html, /There are more versions than are listed here/u);
+  const both = render({ ...beside, moreVersions: true });
+  assert.match(both, damaged);
+  assert.match(both, /There are more versions than are listed here\./u);
+});
+
 test("what was taken up is told with what is left of it, and is no alarm", () => {
   const some = render({ ...nothing, versions: [version(3, "present", 40)], takenUp: 160 });
   assert.match(some, /role="status">The platform found 160 instances in the engine that it had no record of, and has taken them up: the lists show them, and the page of each says so\. 40 more are still to be taken up\. Until then the lists do not show their tasks and incidents\. The step statistics of a version can be unavailable until the history of each instance taken up was read\./u);

@@ -33,6 +33,8 @@ export type PublicInstanceSearch = DeepReadonly<{
   versions: { processId: string; version: number; sourceSha256: string; state: UnrecordedVersionState; instances: number }[];
   /** Whether there are more versions or deployments than are named. */
   moreVersions: boolean;
+  /** There where the platform cannot read of some instances which version they run, so that they stand in no number here. */
+  hasUnreadable?: true;
   /**
    * What the engine began by itself in versions the platform does not have, or that nobody can match with one of its own. It tells only
    * the number of their deployment, and the process and file behind it, `null` where nobody told them: the platform may then have the
@@ -77,7 +79,9 @@ const sha256 = /^[0-9a-f]{64}$/u;
 export function decodePublicInstanceSearch(value: unknown): PublicInstanceSearch {
   const label = "instance search";
   requireObject(value, label);
-  requireExactKeys(value, label, ["deployments", "foreign", "looking", "moreVersions", "searchedAt", "takenUp", "undecided", "versions"]);
+  const hasUnreadable = Object.hasOwn(value, "hasUnreadable");
+  requireExactKeys(value, label, ["deployments", "foreign", "looking", "moreVersions", "searchedAt", "takenUp", "undecided", "versions", ...hasUnreadable ? ["hasUnreadable"] : []]);
+  if (hasUnreadable && readOwn(value, "hasUnreadable") !== true) throw new TypeError(`${label}.hasUnreadable is there where it is true alone`);
   const looking = requireBoolean(readOwn(value, "looking"), `${label}.looking`);
   const searchedAt = readOwn(value, "searchedAt");
   if (searchedAt === null && !looking) throw new TypeError(`${label}.looking contradicts that nothing was searched`);
@@ -93,6 +97,7 @@ export function decodePublicInstanceSearch(value: unknown): PublicInstanceSearch
     versions: list("versions").map((version, index) => decodeVersion(version, `${label}.versions[${index}]`)),
     deployments: list("deployments").map((deployment, index) => decodeDeployment(deployment, `${label}.deployments[${index}]`)),
     moreVersions: requireBoolean(readOwn(value, "moreVersions"), `${label}.moreVersions`),
+    ...hasUnreadable ? { hasUnreadable } : {},
     undecided: count("undecided"), takenUp: count("takenUp"), foreign: count("foreign"),
   };
 }

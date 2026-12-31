@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  MessageStartApiErrorCodes,
   MessageStartPublicationStatus,
   PublicApiErrorCode,
+  decodePublicApiErrorResponse,
 } from "@bpmn-lean/platform-contracts";
 import type {
   InternalFailureReporter,
@@ -28,6 +30,7 @@ import {
   recordingInternalFailures,
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
+import { withTakenErrors } from "../../../contracts/test/support/taken-errors.ts";
 
 const messageStart = {
   startEventId: "MessageStart_Order",
@@ -375,7 +378,7 @@ function createFixture(options: FixtureOptions = {}): Readonly<{
     publicationId: string;
     request: PutMessageStartPublicationRequest;
   }>> = [];
-  const routes = new MessageStartPublicationHttpRoutes({
+  const routes = withTakenErrors(new MessageStartPublicationHttpRoutes({
     put: async (publicationId, request) => {
       puts.push({ publicationId, request: structuredClone(request) });
       if (options.putError !== undefined) {
@@ -393,7 +396,7 @@ function createFixture(options: FixtureOptions = {}): Readonly<{
         options.getResult === undefined ? accepted : options.getResult,
       );
     },
-  }, options.reportInternalFailure ?? unexpectedInternalFailure);
+  }, options.reportInternalFailure ?? unexpectedInternalFailure), () => (body) => decodePublicApiErrorResponse(body, MessageStartApiErrorCodes));
   return { routes, puts };
 }
 

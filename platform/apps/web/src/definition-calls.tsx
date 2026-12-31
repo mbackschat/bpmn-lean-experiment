@@ -109,22 +109,27 @@ export function CallsOfVersion({ answer, again, further }: Readonly<{ answer: De
 }
 
 /** What holds a version up and what ends it: by itself, by a deployment of another process, or by a later version of this one. */
-function PendingVersion({ answer: { processId, waitsFor, refusal, pendingCallers: { listed, more } } }: Readonly<{ answer: DefinitionCallsResponse }>) {
+function PendingVersion({ answer: { processId, waitsFor, refusal, needsOperator, areProcessesKnown, pendingCallers: { listed, more } } }: Readonly<{ answer: DefinitionCallsResponse }>) {
   return (
     <>
       <p>
         The engine has not taken this version yet, so it cannot be started or called.
-        {refusal !== null ? <> It cannot be taken with the processes it calls as they are now.</> : <> The platform asks for it again by itself. This can take up to five minutes.</>}
+        {refusal === null ? null : <> It cannot be taken with the processes it calls as they are now.</>}
+        {!areProcessesKnown || (needsOperator !== true && refusal !== null) ? null
+          : needsOperator === true ? <> The file is saved, so do not send it again. But the platform cannot read a record that it needs before the engine can take the version, and waiting alone does not change that. Tell whoever runs the platform: the log of the platform server names the record.</>
+          : <> The platform asks for it again by itself. This can take up to five minutes.</>}
         {waitsFor === null ? null : <> It waits for <code>{waitsFor.processId}</code>, which it calls: {waitsFor.version === null
           ? <>a file of <code>{waitsFor.file}</code></> : <>version {waitsFor.version} of <code>{waitsFor.file}</code></>} was sent earlier and is not taken yet either.</>}
       </p>
       {refusal === null ? null : (
         <>
           <p><strong>{refusal.evidence ?? refusal.code}</strong></p>
-          <p>
-            This version need not be sent again: once the reason is gone, the platform takes it by itself, which can take five minutes.
-            To give it up, deploy a later version of <code>{processId}</code>, which takes its place.
-          </p>
+          {needsOperator === true ? null : (
+            <p>
+              This version need not be sent again: once the reason is gone, the platform takes it by itself, which can take five minutes.
+              To give it up, deploy a later version of <code>{processId}</code>, which takes its place.
+            </p>
+          )}
         </>
       )}
       {listed.length === 0 ? null : (

@@ -2,7 +2,7 @@ import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-p
 
 import { encodePostgresqlText } from "./flow-node-occurrence-storage.js";
 import { instanceSearchEveryMs, shortInstanceSearchEveryMs, type InstanceSearchChange, type InstanceSearchRepository } from "./instance-search.js";
-import { definitionText, instanceSearchColumns, readDeploymentRow, readDue, readInstanceSearchRow, readVersionRow, readWaiting, replacedInstanceSearchSql, storedInstanceSearch, whole, wholeOrNull } from "./instance-search-storage.js";
+import { definitionText, instanceSearchColumns, readDue, readInstanceSearchRow, readTold, readWaiting, replacedInstanceSearchSql, storedInstanceSearch, whole, wholeOrNull } from "./instance-search-storage.js";
 
 const searchTable = "bpmn_platform.operate_instance_search";
 const instancesTable = "bpmn_platform.operate_unrecorded_instances";
@@ -135,7 +135,7 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
     return rowCount === 1;
   }
 
-  async tell(unaskedSinceEpochMs: number, versions: number): ReturnType<InstanceSearchRepository["tell"]> {
+  async tell(unaskedSinceEpochMs: number, versions: number, passOver?: Parameters<InstanceSearchRepository["tell"]>[2]): ReturnType<InstanceSearchRepository["tell"]> {
     const { rows: [counts] } = await this.runtime.query({
       text: `
         SELECT min(asks_at_epoch_ms) FILTER (WHERE start_state = 'unasked') AS first_unasked_at_epoch_ms,
@@ -150,7 +150,11 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
       text: `
         SELECT definition_json, count(*) AS instances ${told} AND start_state = 'committed' AND definition_json IS NOT NULL
         GROUP BY definition_json
-        ORDER BY definition_json::json #>> '{ref,definitionKey}' COLLATE "C", (definition_json::json #>> '{ref,version}')::bigint, definition_json COLLATE "C"
+        -- What cannot be read has no place in this order and comes last. A cast of it would fail the whole notice.
+        ORDER BY CASE WHEN pg_input_is_valid(definition_json, 'jsonb') THEN definition_json::json #>> '{ref,definitionKey}' END COLLATE "C",
+          CASE WHEN pg_input_is_valid(definition_json, 'jsonb') THEN
+            CASE WHEN pg_input_is_valid(definition_json::json #>> '{ref,version}', 'bigint') THEN (definition_json::json #>> '{ref,version}')::bigint END END,
+          definition_json COLLATE "C"
         LIMIT $1
       `,
       values: [versions],
@@ -163,7 +167,7 @@ export class PostgresqlInstanceSearchRepository implements InstanceSearchReposit
       `,
       values: [versions],
     });
-    return { firstUnaskedAtEpochMs: wholeOrNull(counts?.first_unasked_at_epoch_ms), unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), takenUp: whole(counts?.taken_up), versions: rows.map(readVersionRow), deployments: deployments.map(readDeploymentRow) };
+    return { firstUnaskedAtEpochMs: wholeOrNull(counts?.first_unasked_at_epoch_ms), unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), takenUp: whole(counts?.taken_up), ...readTold(rows, deployments, passOver) };
   }
 }
 

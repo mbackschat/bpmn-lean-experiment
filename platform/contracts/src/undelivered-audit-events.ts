@@ -19,8 +19,10 @@ export function readableAuditEvents<Row extends Readonly<Record<string, unknown>
       items.push(decode(row));
     } catch (cause: unknown) {
       if (items.length > 0) break;
+      // PostgreSQL's driver gives a bigint as text.
+      const ordinal = typeof row.ordinal === "string" ? Number(row.ordinal) : row.ordinal as number;
       throw new DiagnosedFailure(isDamage(cause) ? FailureDiagnosis.AuditEventDamaged : FailureDiagnosis.RecordNotUnderstood, {
-        entry: { kind, ...(typeof row.ordinal === "number" ? { ordinal: row.ordinal } : {}) }, cause,
+        entry: { kind, ...(Number.isSafeInteger(ordinal) ? { ordinal } : {}) }, cause,
       });
     }
   }

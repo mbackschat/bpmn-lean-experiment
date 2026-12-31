@@ -44,8 +44,10 @@ export function definitionText(definition: PublicationDefinitionIdentity | null)
   return JSON.stringify({ ref: { definitionKey, version, sha256 }, profile, sourceOverlay: sourceOverlay === null ? null : { id: sourceOverlay.id, sha256: sourceOverlay.sha256 } });
 }
 
-export function readVersionRow(row: Readonly<Record<string, unknown>>): Readonly<{ definition: PublicationDefinitionIdentity; instances: number }> {
-  return { definition: readDefinition(row.definition_json), instances: whole(row.instances) };
+/** The versions and deployments that instances wait for, one row each; `passOver` is told of each that cannot be read. */
+export function readTold(versions: readonly Row[], deployments: readonly Row[], passOver: PassOver = failAll): Pick<UnrecordedInstancesReading, "versions" | "deployments"> {
+  const read = <Read>(rows: readonly Row[], one: (row: Row) => Read): readonly Read[] => rows.flatMap((row) => readableRow(row, one, (cause) => { passOver(unreadableInstance(row, cause)); }));
+  return { versions: read(versions, (row) => ({ definition: readDefinition(row.definition_json), instances: whole(row.instances) })), deployments: read(deployments, readDeploymentRow) };
 }
 
 function readDefinition(text: unknown): PublicationDefinitionIdentity {
@@ -53,6 +55,7 @@ function readDefinition(text: unknown): PublicationDefinitionIdentity {
 }
 
 type Row = Readonly<Record<string, unknown>>;
+type PassOver = (damaged: DiagnosedFailure) => void;
 
 /** What `read` makes of `row`, nothing for a row that cannot be read, whatever the reason, of which `passOver` is told. */
 function readableRow<Read>(row: Row, read: (row: Row) => Read, passOver: (cause: unknown) => void): readonly Read[] {
@@ -77,7 +80,7 @@ export function readWaiting(rows: readonly Row[]): Readonly<{ definitions: reado
  * The first `limit` rows of the instances due that can be read. `page` gives as many rows from a place on: those that cannot be read stay due and
  * come first in time, and would else take every place. `passOver` is told of each.
  */
-export async function readDue(limit: number, page: (from: number) => Promise<readonly Row[]>, passOver: (damaged: DiagnosedFailure) => void = failAll): Promise<readonly DueInstance[]> {
+export async function readDue(limit: number, page: (from: number) => Promise<readonly Row[]>, passOver: PassOver = failAll): Promise<readonly DueInstance[]> {
   const due: DueInstance[] = [];
   for (let from = 0; ; from += limit) {
     const rows = await page(from);
@@ -98,7 +101,7 @@ function unreadableInstance(row: Row, cause: unknown): DiagnosedFailure {
   return new DiagnosedFailure(cause instanceof UndecodableValueError ? FailureDiagnosis.InstanceSearchDamaged : FailureDiagnosis.RecordNotUnderstood, { ...(processInstanceId === undefined ? {} : { processInstanceId }), cause });
 }
 
-export function readDeploymentRow(row: Readonly<Record<string, unknown>>): UnrecordedInstancesReading["deployments"][number] {
+function readDeploymentRow(row: Row): UnrecordedInstancesReading["deployments"][number] {
   const [processId, sourceSha256] = [textOrNull(row.process_id), textOrNull(row.source_sha256)];
   return { deploymentId: whole(row.deployment_id), source: processId === null || sourceSha256 === null ? null : { processId, sourceSha256 }, instances: whole(row.instances) };
 }

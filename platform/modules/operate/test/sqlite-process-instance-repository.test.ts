@@ -204,6 +204,16 @@ test("a key whose stored bytes are no text is counted and never shown, and keeps
   });
 });
 
+test("lists the open instances page by page, without closed ones", async () => {
+  await withRepository(async (repository) => {
+    for (const id of ["closed", "open-1", "open-2", "open-3"]) await repository.recordConfirmed(publication(instance(id, 1)));
+    await repository.recordObservation("closed", "closed");
+    const [first, ...others] = await repository.listNonclosed(1);
+    assert.deepEqual([first?.instance.processInstanceId, others], ["open-1", []]);
+    assert.deepEqual((await repository.listNonclosed(5, first)).map(({ instance: { processInstanceId } }) => processInstanceId), ["open-2", "open-3"]);
+  });
+});
+
 test("does not reopen a closed registration after a delayed active observation", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication(instance("closed-before-active", 1)));

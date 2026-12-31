@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { DamagedEntryKind, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import {
   createPostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
@@ -17,7 +18,6 @@ import {
 } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 import {
   PostgresqlWorkRepository,
-  WorkRepositoryIntegrityError,
   WorkRepositoryStoredValueError,
 } from "@bpmn-lean/platform-work";
 import type {
@@ -346,7 +346,7 @@ if (baseUrl === undefined) {
     });
     await assert.rejects(
       repository.listUndeliveredAuditEvents(),
-      WorkRepositoryStoredValueError,
+      firstEventDamaged,
     );
 
     await runtime.query({ text: emptyWork });
@@ -362,10 +362,13 @@ if (baseUrl === undefined) {
     });
     await assert.rejects(
       repository.listUndeliveredAuditEvents(),
-      WorkRepositoryIntegrityError,
+      firstEventDamaged,
     );
   });
 }
+
+/** The delivery names an event that it cannot read and that stands first. */
+const firstEventDamaged = { message: FailureDiagnosis.AuditEventDamaged, entry: { kind: DamagedEntryKind.WorkAuditEvent, ordinal: 1 } };
 
 type Gate = PromiseWithResolvers<void>;
 

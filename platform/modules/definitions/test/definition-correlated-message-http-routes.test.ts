@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  CorrelatedMessageApiErrorCodes,
   DefinitionCorrelatedMessageResolutionKind,
   DefinitionCorrelatedMessageSemanticOutcomeKind,
   PublicApiErrorCode,
+  decodePublicApiErrorResponse,
   singleTextBodyByteLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -29,6 +31,7 @@ import {
   recordingInternalFailures,
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
+import { withTakenErrors } from "../../../contracts/test/support/taken-errors.ts";
 
 const definition = {
   processId: "Correlated/Settlement",
@@ -328,7 +331,7 @@ type FixtureOptions = Readonly<{
 function createFixture(options: FixtureOptions = {}) {
   const describes: DefinitionReference[] = [];
   const publishes: DefinitionCorrelatedMessagePublishCommand[] = [];
-  const routes = new DefinitionCorrelatedMessageHttpRoutes({
+  const routes = withTakenErrors(new DefinitionCorrelatedMessageHttpRoutes({
     describe: async (reference) => {
       describes.push(structuredClone(reference));
       if (options.describeError !== undefined) throw options.describeError;
@@ -344,7 +347,7 @@ function createFixture(options: FixtureOptions = {}) {
         publication,
       });
     },
-  }, options.reportInternalFailure ?? unexpectedInternalFailure);
+  }, options.reportInternalFailure ?? unexpectedInternalFailure), () => (body) => decodePublicApiErrorResponse(body, CorrelatedMessageApiErrorCodes));
   return { routes, describes, publishes };
 }
 

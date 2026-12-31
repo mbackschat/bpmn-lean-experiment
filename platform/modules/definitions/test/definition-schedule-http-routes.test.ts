@@ -32,6 +32,7 @@ import {
   recordingInternalFailures,
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
+import { withTakenErrors } from "../../../contracts/test/support/taken-errors.ts";
 
 const dueAt = "2026-08-11T12:00:01.250Z";
 const definition = {
@@ -439,11 +440,11 @@ function createFixture(options: FixtureOptions = {}): Readonly<{
         : null,
   };
   return {
-    routes: new DefinitionScheduleHttpRoutes(
+    routes: withTakenErrors(new DefinitionScheduleHttpRoutes(
       service,
       definitions,
       options.reportInternalFailure ?? unexpectedInternalFailure,
-    ),
+    ), () => (body) => decodePublicApiErrorResponse(body, DefinitionScheduleApiErrorCodes)),
     puts,
     occurrenceQueries,
   };

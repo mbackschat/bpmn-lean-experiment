@@ -134,7 +134,7 @@ test("passes over a start that cannot be read itself, tells damage from a mistak
   const [one, two] = ["locator-a", "locator-b"].map((locator) => confirmedPublication("instance-a", locator));
   const [cut, broken, mistake] = [new UndecodableValueError("cut"), new SyntaxError("cut"), new TypeError("a mistake")];
   for (const [cause, start] of [[cut, FailureDiagnosis.InstanceStartDamaged], [broken, FailureDiagnosis.InstanceStartDamaged], [mistake, FailureDiagnosis.RecordNotUnderstood]] as const) {
-    for (const [held, differ] of [[[one, two], true], [[one, one], false], [[one, null], false], [[null, two], false], [[null, null], false]] as const) {
+    for (const [held, refused] of [[[one, two], [true, true]], [[one, one], [false, false]], [[one, null], [false, true]], [[null, two], [true, false]], [[null, null], [true, true]]] as const) {
       const repository = new InMemoryConfirmedProcessInstanceRepository();
       for (const name of ["a", "b"]) await repository.confirm(confirmedPublication(`instance-${name}`, `locator-${name}`));
       const get = repository.get.bind(repository);
@@ -148,13 +148,13 @@ test("passes over a start that cannot be read itself, tells damage from a mistak
         assert.ok(error instanceof DiagnosedFailure);
         reported.push([error.diagnosis, error.processInstanceId]);
       } });
-      assert.deepEqual(reported, [[start, "instance-a"], ...(differ ? [[FailureDiagnosis.InstanceRecordDamaged, "instance-a"]] : [])]);
-      assert.deepEqual(stores.map(({ asked, refused }) => [asked.map(({ instance }) => instance.processInstanceId), refused]), stores.map(() => [["instance-b"], differ ? ["instance-a"] : []]));
+      assert.deepEqual(reported, [[start, "instance-a"], ...(refused.some(Boolean) ? [[FailureDiagnosis.InstanceRecordDamaged, "instance-a"]] : [])]);
+      assert.deepEqual(stores.map((store) => [store.asked.map(({ instance }) => instance.processInstanceId), store.refused]), refused.map((isRefused) => [["instance-b"], isRefused ? ["instance-a"] : []]));
     }
   }
 });
 
-test("refuses the record that stands alone, and none where all of them agree against the start", async () => {
+test("refuses the record that stands alone or cannot be read, and none where all of them agree against the start", async () => {
   const [start, other, third] = ["locator-a", "locator-b", "locator-c"].map((locator) => confirmedPublication("instance-a", locator));
   const damage = new TypeError("contradicts");
   const says = (held: ConfirmedProcessInstancePublication): ConfirmedProcessInstanceDamage | null => held === start ? null : { damage, held };
@@ -164,7 +164,8 @@ test("refuses the record that stands alone, and none where all of them agree aga
     [says(other!), says(start!), [true, false], FailureDiagnosis.InstanceRecordDamaged],
     [says(start!), says(other!), [false, true], FailureDiagnosis.InstanceRecordDamaged],
     [says(other!), says(third!), [true, true], FailureDiagnosis.InstanceRecordDamaged],
-    [says(other!), unreadable, [true, false], FailureDiagnosis.InstanceRecordDamaged],
+    [says(other!), unreadable, [true, true], FailureDiagnosis.InstanceRecordDamaged],
+    [unreadable, says(start!), [true, false], FailureDiagnosis.InstanceRecordDamaged],
   ] as const) {
     const repository = new InMemoryConfirmedProcessInstanceRepository();
     await repository.confirm(start!);
@@ -174,11 +175,36 @@ test("refuses the record that stands alone, and none where all of them agree aga
   }
 });
 
+test("tells a store that refuses a record which versions the start and the records name", async () => {
+  const of = (version: number, id: string) => {
+    const { instance, locator } = confirmedPublication(id, "locator");
+    return { instance: { ...instance, definition: { ...instance.definition, version } }, locator };
+  };
+  const ids = ["contradicts", "mistaken", "unreadable"];
+  const damage = new TypeError("contradicts");
+  const repository = new InMemoryConfirmedProcessInstanceRepository();
+  for (const id of ids) await repository.confirm(of(1, id));
+  const operate = new Store({ contradicts: { damage, held: of(2, "contradicts") }, mistaken: { damage, mayBeSound: true }, unreadable: { damage } });
+  await reportedBy(new ConfirmedProcessInstanceOperateBootstrap({ repository, stores: [operate, new Store({ contradicts: { damage, held: of(3, "contradicts") } })] }));
+  assert.deepEqual(operate.versions, [[1, 2, 3], [1], [1]]);
+
+  const [one, other, gone] = [of(2, "contradicts"), of(3, "contradicts"), null].map((held) => new Store({}, held));
+  const unreadable: Pick<InMemoryConfirmedProcessInstanceRepository, "listConfirmed" | "get"> = {
+    listConfirmed: async () => ["contradicts"], get: async () => { throw new ConfirmedProcessInstanceStoredValueError(new UndecodableValueError("cut")); },
+  };
+  const compare = async (...stores: readonly Store[]) => await reportedBy(new ConfirmedProcessInstanceOperateBootstrap({ repository: unreadable as InMemoryConfirmedProcessInstanceRepository, stores }));
+  await compare(one!, other!);
+  assert.deepEqual([one!.versions, other!.versions], [[[2, 3]], [[2, 3]]]);
+  await compare(gone!, new Store({}, of(2, "contradicts")));
+  assert.deepEqual(gone!.versions, [[2]], "only the record for the tasks tells the version of an instance that the metrics lack");
+});
+
 /** A store that finds the named damage. */
 class Store implements ConfirmedProcessInstanceStore {
   readonly asked: ConfirmedProcessInstancePublication[] = [];
 
   readonly refused: string[] = [];
+  readonly versions: (readonly number[])[] = [];
   readonly #held: ConfirmedProcessInstancePublication | null;
   readonly #damaged: Readonly<Record<string, ConfirmedProcessInstanceDamage | null>>;
 
@@ -196,8 +222,9 @@ class Store implements ConfirmedProcessInstanceStore {
     return this.#held;
   }
 
-  refuse(processInstanceId: string): void {
+  refuse(processInstanceId: string, _damage: unknown, versions: readonly Readonly<{ version: number }>[]): void {
     this.refused.push(processInstanceId);
+    this.versions.push(versions.map(({ version }) => version));
   }
 }
 

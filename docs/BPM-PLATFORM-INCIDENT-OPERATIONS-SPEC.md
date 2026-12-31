@@ -653,6 +653,8 @@ type PublicInstanceSearch = DeepReadonly<{
    */
   deployments: { number: number; processId: string | null; sourceSha256: string | null; instances: number }[];
   moreVersions: boolean;
+  /** There where the platform cannot read of some instances which version they run: they stand in no number here, and the log names them. */
+  hasUnreadable?: true;
   /** Instances that could not be asked yet whether their start went through; they stand in no other number. */
   undecided: number;
   /** Instances that were taken up whole, of all rounds until now. */
@@ -815,7 +817,7 @@ type PublicUnknownInstances = DeepReadonly<{
     lastReadAt: string | null;
     releasableFrom: string;
   }[];
-  /** How many are left out of `instances` because their stored record cannot be read or contradicts itself, so that a release would fail. The log of the platform server names each once. */
+  /** How many are left out of `instances` because their stored record cannot be read or contradicts itself, so that a release would fail. They take no place of the 200, and those behind a full list are not looked at. The log of the platform server names each once. */
   unreadable: number;
   releases: { releaseId: string; actorId: string; recordedAt: string; instances: number; temporalPutBack: boolean }[];
   /** How many of the last 20 releases are left out of `releases` because their record cannot be read. They took place all the same. */

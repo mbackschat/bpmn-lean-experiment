@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
-import { PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
+import {
+  CorrelatedMessageApiErrorCodes,
+  DefinitionDeployApiErrorCodes,
+  DefinitionPresentationApiErrorCodes,
+  DefinitionScheduleApiErrorCodes,
+  DefinitionStartApiErrorCodes,
+  LegacyPublicApiErrorCodes,
+  MessageStartApiErrorCodes,
+  PublicApiErrorCode,
+  decodePublicApiErrorResponse,
+} from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   createBpmnEngineGatewayRuntime,
@@ -38,6 +49,7 @@ import {
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
 import { noCalls } from "./support/no-calls.ts";
+import { withTakenErrors } from "../../../contracts/test/support/taken-errors.ts";
 
 const encoder = new TextEncoder();
 const compilerFailure = new Error("private compiler detail");
@@ -438,6 +450,28 @@ test("requires a positive safe source-byte ceiling", () => {
   }
 });
 
+test("the page takes every code that the Definitions routes name", async () => {
+  const lists: Readonly<Record<string, readonly string[]>> = {
+    "definition-correlated-message-http-routes.ts": CorrelatedMessageApiErrorCodes,
+    "definition-schedule-http-routes.ts": DefinitionScheduleApiErrorCodes,
+    "message-start-publication-http-routes.ts": MessageStartApiErrorCodes,
+    // Which of its routes sends which is seen where they are asked.
+    "http-routes.ts": [...DefinitionDeployApiErrorCodes, ...DefinitionPresentationApiErrorCodes, ...DefinitionStartApiErrorCodes],
+    // What they send stands in every list.
+    "definition-http-responses.ts": LegacyPublicApiErrorCodes,
+    "definition-schedule-http-request.ts": LegacyPublicApiErrorCodes,
+    "definition-start-http-request.ts": LegacyPublicApiErrorCodes,
+    "http-deployment-request.ts": LegacyPublicApiErrorCodes,
+    "http-request.ts": LegacyPublicApiErrorCodes,
+  };
+  for (const [file, taken] of Object.entries(lists)) {
+    const source = await readFile(new URL(`../src/${file}`, import.meta.url), "utf8");
+    const named = [...source.matchAll(/PublicApiErrorCode\.(\w+)/gu)].map(([, name]) => PublicApiErrorCode[name as keyof typeof PublicApiErrorCode]);
+    assert.ok(named.length > 0, file);
+    assert.deepEqual(named.filter((code) => !taken.includes(code)), [], file);
+  }
+});
+
 function deploymentRequest(
   body: Uint8Array | null,
   headers: Readonly<Record<string, string>> = {},
@@ -480,11 +514,12 @@ function routesFor(
   maxSourceBytes: number,
   reportInternalFailure: InternalFailureReporter = unexpectedInternalFailure,
 ): DefinitionHttpRoutes {
-  return new DefinitionHttpRoutes(
+  return withTakenErrors(new DefinitionHttpRoutes(
     fixture.service,
     fixture.startService,
     { maxSourceBytes, reportInternalFailure },
-  );
+  ), ({ method, url }) => (body) =>
+    decodePublicApiErrorResponse(body, method === "POST" && new URL(url).pathname === "/api/v1/definitions" ? DefinitionDeployApiErrorCodes : LegacyPublicApiErrorCodes));
 }
 
 function createFixture(

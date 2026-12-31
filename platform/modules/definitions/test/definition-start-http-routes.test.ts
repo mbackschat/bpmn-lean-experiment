@@ -3,8 +3,10 @@ import { test } from "node:test";
 
 import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
 import {
+  DefinitionStartApiErrorCodes,
   ProcessInstanceStartStatus,
   PublicApiErrorCode,
+  decodePublicApiErrorResponse,
   undecidedStartRetrySeconds,
 } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
@@ -46,6 +48,7 @@ import {
 } from "@bpmn-lean/platform-contracts/testing";
 import { testDeployment } from "./support/direct-start-host.ts";
 import { noCalls } from "./support/no-calls.ts";
+import { withTakenErrors } from "../../../contracts/test/support/taken-errors.ts";
 
 const bytes = new TextEncoder().encode("<exact-process/>");
 const storedDefinition = {
@@ -139,11 +142,11 @@ test("a start the engine fails to carry on is told as such, and the cause goes t
   const internal = recordingInternalFailures();
   const failing = new DefinitionStartFailingError(storedDefinition, { cause: new Error("private engine detail") });
   const refused = async (): Promise<never> => { throw failing; };
-  const routes = new DefinitionHttpRoutes(
+  const routes = withTakenErrors(new DefinitionHttpRoutes(
     {} as DefinitionDeploymentService,
     { start: refused } as unknown as DefinitionStartService,
     { maxSourceBytes: 1_000, reportInternalFailure: internal.reporter },
-  );
+  ), () => (body) => decodePublicApiErrorResponse(body, DefinitionStartApiErrorCodes));
 
   const response = await routes.handle(startRequest({ initialVariables: [] }));
 
@@ -159,11 +162,11 @@ test("a start whose outcome is open has a code of its own, tells to repeat the s
   const internal = recordingInternalFailures();
   const undecided = new DefinitionStartUndecidedError(storedDefinition, { cause: new Error("private engine detail") });
   const refused = async (): Promise<never> => { throw undecided; };
-  const routes = new DefinitionHttpRoutes(
+  const routes = withTakenErrors(new DefinitionHttpRoutes(
     {} as DefinitionDeploymentService,
     { start: refused } as unknown as DefinitionStartService,
     { maxSourceBytes: 1_000, reportInternalFailure: internal.reporter },
-  );
+  ), () => (body) => decodePublicApiErrorResponse(body, DefinitionStartApiErrorCodes));
 
   const response = await routes.handle(startRequest({ initialVariables: [] }));
 
@@ -558,11 +561,11 @@ function createFixture(
       work: { recordConfirmedProcessInstance: async () => undefined },
     }),
   );
-  const routes = new DefinitionHttpRoutes(
+  const routes = withTakenErrors(new DefinitionHttpRoutes(
     deployment,
     start,
     { maxSourceBytes: 128, reportInternalFailure },
-  );
+  ), () => (body) => decodePublicApiErrorResponse(body, DefinitionStartApiErrorCodes));
   return {
     get repositoryGets() {
       return repositoryGets;

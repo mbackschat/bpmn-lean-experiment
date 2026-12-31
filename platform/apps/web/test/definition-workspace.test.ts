@@ -548,6 +548,17 @@ test("where a version on the way cannot be read, nobody is told what to deploy",
   assert.doesNotMatch(text, /would change|Deploy /u);
 });
 
+test("a version kept back by a damaged record is told as saved and as a matter for the operator, and never as one that comes by itself", () => {
+  const refusal = { code: "host.call.options", evidence: "Deploy `Score` again." };
+  const waitsFor = { processId: "Score", file: "Score", version: 1 };
+  for (const held of [{}, { refusal }, { waitsFor }]) {
+    const text = callsText({ state: "pending", numbers: [], needsOperator: true, ...held });
+    assert.match(text, /The file is saved, so do not send it again\. But the platform cannot read a record that it needs before the engine can take the version, and waiting alone does not change that\. Tell whoever runs the platform: the log of the platform server names the record\./u);
+    assert.doesNotMatch(text, /by itself|five minutes/u);
+  }
+  assert.doesNotMatch(callsText({ state: "pending", numbers: [], needsOperator: true, areProcessesKnown: false }), /by itself|five minutes/u);
+});
+
 test("a waiting version whose record cannot be read says what that holds up", () => {
   const text = callsText({ state: "pending", numbers: [], areProcessesKnown: false });
   assert.match(text, /The platform cannot read its record of this version\. Until it can, neither this version of Check nor a later one comes into use, and who calls another process of its file is not known\./u);

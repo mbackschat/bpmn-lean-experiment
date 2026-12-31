@@ -10,7 +10,7 @@ import { readStoredContribution } from "./flow-node-occurrence-storage.js";
 import { namedInstanceSql, readHistoryInstances, readNamedInstances } from "./history-instances.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { byVersion, readingNotedWithinMs, refusedRelease, releasedAskedAgainMs, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
-import type { InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
+import type { InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease, UnknownInstancesReading } from "./instance-release.js";
 import { heldInstance, heldKind, readReleaseAudit, readReleaseRow, readReleases, readUnknownInstances, unknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
 import type { HeldInstance, HeldRegistration } from "./instance-release-storage.js";
 import { lockEnginePopulation } from "./postgresql-engine-population-repository.js";
@@ -20,6 +20,8 @@ import { decodePostgresqlOperateRegistration, storedKey } from "./postgresql-pro
 import { settleStepContribution } from "./postgresql-step-statistics.js";
 import { encodePostgresqlByteText } from "./process-instance-values.js";
 import { releasedContribution, requireCountedContribution } from "./step-contribution.js";
+
+type UnknownWithoutReleases = Omit<UnknownInstancesReading, "releases" | "unreadableReleases">;
 
 const processes = "bpmn_platform.operate_process_instances";
 const executions = "bpmn_platform.operate_execution_publications";
@@ -51,6 +53,28 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
   constructor(private readonly runtime: Pick<PostgresqlRuntime, "query" | "transaction">) {}
 
   async read(retentionMs: number | null): ReturnType<InstanceReleaseRepository["read"]> {
+    const unknown = await this.#unknown(retentionMs);
+    const { rows: last } = await this.runtime.query({
+      text: `
+        SELECT release_id, actor_id, recorded_at_epoch_ms::text, temporal_put_back, instances::text
+        FROM ${releases} ORDER BY recorded_at_epoch_ms DESC, release_id LIMIT ${maximumNamedReleases}
+      `,
+    });
+    return { ...unknown, ...readReleases(last, (stored) => readReleaseRow(withActor(stored))) };
+  }
+
+  /**
+   * What the store tells of the unknown instances. Where records that cannot be read leave fewer to offer than one release takes, the same
+   * statement is asked again for twice as many, so that the counts and the instances are always of one moment.
+   */
+  async #unknown(retentionMs: number | null): Promise<UnknownWithoutReleases> {
+    for (let named = maximumReleasedInstances; ; named *= 2) {
+      const reading = await this.#unknownAmong(named, retentionMs);
+      if (reading.instances.length === maximumReleasedInstances || named >= reading.unknown) return reading;
+    }
+  }
+
+  async #unknownAmong(named: number, retentionMs: number | null): Promise<UnknownWithoutReleases> {
     const { rows: [row] } = await this.runtime.query({
       text: `
         WITH unknown AS MATERIALIZED (
@@ -73,7 +97,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
               'source_sha256', source_sha256, 'public_identity_json', public_identity_json, 'process_locator', encode(process_locator, 'hex'), 'observation', observation,
               'head_revision', head_revision, 'counted', counted, 'counted_json', ${countedJsonSql("unknown")}, 'unknown_since_epoch_ms', unknown_since, 'last_read_at_epoch_ms', last_read
             )::text
-            FROM unknown ORDER BY too_early DESC, unknown_since, process_instance_id LIMIT ${maximumReleasedInstances}
+            FROM unknown ORDER BY too_early DESC, unknown_since, process_instance_id LIMIT $2::bigint
           ) AS instances,
           (SELECT count(*) FROM (SELECT 1 FROM ${watched} WHERE running_since_epoch_ms IS NOT NULL LIMIT ${maximumCountedHistories}) AS again)::text AS running_again,
           ARRAY(
@@ -81,13 +105,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
             WHERE watch.running_since_epoch_ms IS NOT NULL ORDER BY watch.running_since_epoch_ms DESC, process.population_ordinal DESC LIMIT ${maximumNamedHistories}
           ) AS first_running_again
       `,
-      values: [retentionMs],
-    });
-    const { rows: last } = await this.runtime.query({
-      text: `
-        SELECT release_id, actor_id, recorded_at_epoch_ms::text, temporal_put_back, instances::text
-        FROM ${releases} ORDER BY recorded_at_epoch_ms DESC, release_id LIMIT ${maximumNamedReleases}
-      `,
+      values: [retentionMs, named],
     });
     if (row === undefined) throw new Error("the unknown instances have no answer");
     const unknown = whole(row.unknown);
@@ -97,7 +115,6 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
         const row = withBytes(JSON.parse(encoded) as PostgresqlRow);
         return { processInstanceId: storedKey(row), row };
       }), heldRegistration),
-      ...readReleases(last, (stored) => readReleaseRow(withActor(stored))),
       runningAgain: readHistoryInstances(whole(row.running_again), readNamedInstances(row.first_running_again)),
     };
   }

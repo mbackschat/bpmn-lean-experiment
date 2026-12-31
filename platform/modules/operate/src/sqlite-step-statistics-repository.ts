@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import type { SQLOutputValue } from "node:sqlite";
 import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { decodeDeployedDefinitionVersion, maximumNamedStoppedInstances, ProcessStop } from "@bpmn-lean/platform-contracts";
@@ -11,7 +12,7 @@ import type { StepStatisticsCut } from "./flow-node-metrics-aggregation-service.
 import { noStepTotals } from "./flow-node-metrics-tally.js";
 import type { StepTotals } from "./flow-node-metrics-tally.js";
 import { sameJson } from "./incident-values.js";
-import { nobodyHeldBack } from "./process-instance-values.js";
+import { nobodyHeldBack, requireNotHeldBack } from "./process-instance-values.js";
 import { SqliteExecutionPublicationRepository } from "./sqlite-execution-publication-repository.js";
 import { readSqliteOccurrences, requireNonnegative } from "./sqlite-flow-node-occurrence-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
@@ -24,6 +25,9 @@ import type { StoppedInstancesReading } from "./stopped-instances-http-routes.js
 
 const { contributions, population, steps } = sqliteStepStatisticsTables;
 const uncountedPerCut = 100;
+
+/** The process, the version and the checksum of its file. */
+type ExactVersion = readonly [string, number, string];
 
 /** Reads the totals of a definition version that the writers of the projections keep, and the instances beside them. */
 export class SqliteStepStatisticsRepository {
@@ -50,11 +54,13 @@ export class SqliteStepStatisticsRepository {
 
   /**
    * Counts at most 100 instances that finished before the statistics were stored, and takes the cut. While there are more of
-   * those, the cut has more instances beside the totals than the statistics take, and the next one goes on.
+   * those, the cut has more instances beside the totals than the statistics take, and the next one goes on. It is refused where an
+   * instance may belong to the version and be missing here, since nobody could tell that from the numbers.
    */
   async cut(definitionValue: DeployedDefinitionVersion): Promise<StepStatisticsCut> {
     const definition = decodeDeployedDefinitionVersion(definitionValue, "statistics definition");
     const exact = [definition.processId, definition.version, definition.source.sha256] as const;
+    this.#requireNoneInDoubt(exact);
     const uncounted = this.#database.prepare(`
       SELECT ${registrationColumns}
       FROM process_instances AS p
@@ -66,6 +72,7 @@ export class SqliteStepStatisticsRepository {
       ORDER BY p.ordinal LIMIT ${String(uncountedPerCut)}
     `).all(...exact).map(decodeRegistrationRow);
     for (const { instance } of uncounted) {
+      requireNotHeldBack(this.heldBack, instance.processInstanceId);
       this.#transaction("IMMEDIATE", () => {
         const execution = SqliteExecutionPublicationRepository.readFrom(this.#database, instance.processInstanceId);
         settleSqliteStepContribution(this.#database, instance, execution,
@@ -81,7 +88,7 @@ export class SqliteStepStatisticsRepository {
         FROM process_instances AS p
         WHERE ${exactVersion} AND ${notCounted}
         ORDER BY p.ordinal LIMIT ${String(maximumOpenInstances + 1)}
-      `).all(...exact).map((row) => {
+      `).all(...exact).concat(this.#namingAnotherVersion(exact)).map((row) => {
         const registration = decodeRegistrationRow(row);
         if (!sameJson(registration.instance.definition, definition)) {
           throw new ProcessInstanceStoredValueError(new TypeError("stored Process-instance definition version drifted"));
@@ -111,7 +118,29 @@ export class SqliteStepStatisticsRepository {
     })), this.heldBack);
   }
 
-  #totals(exact: readonly [string, number, string]): StepTotals {
+  /** Refuses where one that is held back is named as of this version and of another one as well, or has no record: the numbers of both can be wrong. */
+  #requireNoneInDoubt(exact: ExactVersion): void {
+    for (const { processInstanceId, cause, versions } of this.heldBack.all()) {
+      const isRecordedHere = this.#database.prepare(`SELECT 1 FROM process_instances AS p WHERE p.process_instance_id = ? AND ${exactVersion}`).get(processInstanceId, ...exact) !== undefined;
+      const named = [isRecordedHere, ...versions.map(({ processId, version, source }) => sameJson([processId, version, source.sha256], exact))];
+      if (named.includes(true) && named.includes(false)) throw cause;
+    }
+  }
+
+  /** An uncounted instance whose identity names this version while its columns name another one, which `decodeRegistrationRow` refuses. */
+  #namingAnotherVersion(exact: ExactVersion): Record<string, SQLOutputValue>[] {
+    // No JSON is read of a counted instance, whose version the totals hold.
+    return this.#database.prepare(`
+      SELECT ${registrationColumns} FROM process_instances AS p
+      WHERE CASE WHEN ${notCounted} AND json_valid(p.public_identity_json) THEN NOT (${exactVersion})
+        AND json_extract(p.public_identity_json, '$.definition.processId') = ?
+        AND json_extract(p.public_identity_json, '$.definition.version') = ?
+        AND json_extract(p.public_identity_json, '$.definition.source.sha256') = ? END
+      LIMIT 1
+    `).all(...exact, ...exact);
+  }
+
+  #totals(exact: ExactVersion): StepTotals {
     const total = this.#database.prepare(`SELECT * FROM ${population} AS p WHERE ${exactVersion}`).get(...exact);
     if (total === undefined) return noStepTotals;
     const count = (column: string) => requireNonnegative(total[column], column);

@@ -57,6 +57,16 @@ if (baseUrl === undefined) {
     assert.deepEqual((await repository.due(10, 2, (failure) => { damaged.push(failure); })).map(({ processInstanceId }) => processInstanceId), ["sound"]);
     assert.deepEqual(damaged.map(({ processInstanceId }) => processInstanceId), ["cut-1", "cut-2", "cut-3"]);
     await assert.rejects(repository.due(10, 2));
+
+    assert.equal(await repository.write(1, { state: state(1), answered: found.map(({ processInstanceId }) => ({ processInstanceId, committed: true, asksAtEpochMs: 5 })) }), true);
+    await runtime.query({
+      text: "UPDATE bpmn_platform.operate_unrecorded_instances SET definition_json = $2 WHERE process_instance_id = $1",
+      values: [Buffer.from("cut-1", "utf8"), '{"ref":{"definitionKey":"A","version":"no number"}}'],
+    });
+    damaged.length = 0;
+    const { versions } = await repository.tell(0, 2, (failure) => { damaged.push(failure); });
+    assert.deepEqual([versions.map(({ definition }) => definition.ref.version), damaged.length], [[4], 1], "what cannot be read comes behind what can, or stands in its own place");
+    await assert.rejects(repository.tell(0, 10));
   });
 
   test("a step is due where none was made, where the rest is over, and where the clock was put back", async () => {

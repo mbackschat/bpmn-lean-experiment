@@ -5,7 +5,7 @@ import {
   decodePublicProcessInstanceIdentity,
   parseStoredJson,
 } from "@bpmn-lean/platform-contracts";
-import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import type { DeployedDefinitionVersion, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
@@ -126,10 +126,14 @@ export function requirePostgresqlString(
 }
 
 /** The instances that the start of the local server holds back, and why: nobody can say that their record is the one of their confirmed start, although it can be read. */
-export type InstancesHeldBack = Readonly<{ refusal(processInstanceId: string): Readonly<{ cause: unknown }> | undefined }>;
+export type InstancesHeldBack = Readonly<{
+  refusal(processInstanceId: string): Readonly<{ cause: unknown }> | undefined;
+  /** All of them, with the versions that the confirmed start and the records of each name. */
+  all(): Iterable<Readonly<{ processInstanceId: string; cause: unknown; versions: readonly DeployedDefinitionVersion[] }>>;
+}>;
 
 /** Shared mode holds none back: its records are written with the start. */
-export const nobodyHeldBack: InstancesHeldBack = { refusal: () => undefined };
+export const nobodyHeldBack: InstancesHeldBack = { refusal: () => undefined, all: () => [] };
 
 export function requireNotHeldBack(heldBack: InstancesHeldBack, processInstanceId: string): void {
   const refusal = heldBack.refusal(processInstanceId);

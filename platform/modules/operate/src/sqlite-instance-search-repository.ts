@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 
 import type { InstanceSearchChange, InstanceSearchRepository } from "./instance-search.js";
-import { definitionText, instanceSearchColumns, readDeploymentRow, readDue, readInstanceSearchRow, readVersionRow, readWaiting, replacedInstanceSearchSql, storedInstanceSearch, whole, wholeOrNull } from "./instance-search-storage.js";
+import { definitionText, instanceSearchColumns, readDue, readInstanceSearchRow, readTold, readWaiting, replacedInstanceSearchSql, storedInstanceSearch, whole, wholeOrNull } from "./instance-search-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 
 /** What is told of: each instance without those that were registered since, unless a taking up began to and did not end. Only that registers one the engine began by itself. */
@@ -112,7 +112,7 @@ export class SqliteInstanceSearchRepository implements InstanceSearchRepository 
     return this.#database.prepare(`SELECT 1 ${told} AND start_state <> 'undecided' LIMIT 1`).get() !== undefined;
   }
 
-  async tell(unaskedSinceEpochMs: number, versions: number): ReturnType<InstanceSearchRepository["tell"]> {
+  async tell(unaskedSinceEpochMs: number, versions: number, passOver?: Parameters<InstanceSearchRepository["tell"]>[2]): ReturnType<InstanceSearchRepository["tell"]> {
     const counts = this.#database.prepare(`
       SELECT min(asks_at_epoch_ms) FILTER (WHERE start_state = 'unasked') AS first_unasked_at_epoch_ms,
         count(*) FILTER (WHERE start_state = 'unasked' AND asks_at_epoch_ms <= ?) AS unasked,
@@ -123,13 +123,14 @@ export class SqliteInstanceSearchRepository implements InstanceSearchRepository 
     const rows = this.#database.prepare(`
       SELECT definition_json, count(*) AS instances ${told} AND start_state = 'committed' AND definition_json IS NOT NULL
       GROUP BY definition_json
-      ORDER BY definition_json ->> '$.ref.definitionKey', definition_json ->> '$.ref.version', definition_json LIMIT ?
+      ORDER BY NOT json_valid(definition_json), CASE WHEN json_valid(definition_json) THEN definition_json ->> '$.ref.definitionKey' END,
+        CASE WHEN json_valid(definition_json) THEN definition_json ->> '$.ref.version' END, definition_json LIMIT ?
     `).all(versions);
     const deployments = this.#database.prepare(`
       SELECT deployment_id, process_id, source_sha256, instances FROM (
         SELECT deployment_id, count(*) AS instances ${told} AND start_state = 'committed' AND definition_json IS NULL GROUP BY deployment_id
       ) LEFT JOIN unrecorded_deployments USING (deployment_id) ORDER BY deployment_id LIMIT ?
     `).all(versions);
-    return { firstUnaskedAtEpochMs: wholeOrNull(counts?.first_unasked_at_epoch_ms), unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), takenUp: whole(counts?.taken_up), versions: rows.map(readVersionRow), deployments: deployments.map(readDeploymentRow) };
+    return { firstUnaskedAtEpochMs: wholeOrNull(counts?.first_unasked_at_epoch_ms), unasked: whole(counts?.unasked), undecided: whole(counts?.undecided), takenUp: whole(counts?.taken_up), ...readTold(rows, deployments, passOver) };
   }
 }

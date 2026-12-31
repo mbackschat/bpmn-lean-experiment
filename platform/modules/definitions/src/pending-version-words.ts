@@ -27,12 +27,16 @@ export function pendingVersionWords({ definition, cause }: DefinitionVersionPend
     const reason = cause.code === definitionCalledOvertakenCode ? "because other files were deployed at the same time" : "because it has no room for it at the moment";
     return `${saved} The engine has not taken ${which} yet, ${reason}. ${again}`;
   }
+  if (hidesProcess(cause)) return `${saved} No version that waits comes into use at the moment, because the platform cannot read which process one of them belongs to, and ${needsOperator}`;
   if (isForOperator(cause)) return `${saved} The engine has not taken ${which} yet, and ${needsOperator}`;
   return `${saved} Whether the engine has taken it is not known yet. ${again}`;
 }
 
+/** Whether a waiting version does not tell its process, which then may be that of any other version. */
+const hidesProcess = (cause: unknown): boolean => cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.WaitingVersionNameless;
+
 /** Whether no repetition ends what kept the engine from taking a version. */
-const isForOperator = (cause: unknown): boolean => (cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.EnginePopulationGone) ||
+const isForOperator = (cause: unknown): boolean => (cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.EnginePopulationGone) || hidesProcess(cause) ||
   (cause instanceof DefinitionRegistrationNotTakenError && notTakenNeedsOperator(cause.code)) ||
   cause instanceof DefinitionRegistrationUndecidedError || cause instanceof DefinitionArtifactIntegrityError || cause instanceof PendingVersionUnreadableError;
 

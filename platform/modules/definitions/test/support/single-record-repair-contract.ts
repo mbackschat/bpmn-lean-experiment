@@ -23,6 +23,9 @@ import { callingFile } from "./calling-files.ts";
 import { profile } from "./decision-file-platform.ts";
 import { hourMs, nightly } from "./timer-start-platform.ts";
 
+/** Where a store keeps the process of a version: in the row and once more in the index of the table, of which a failing disk can hit one alone. */
+export type DamagedPlace = "index" | "table" | "index and table";
+
 export type RepairedStore = Readonly<{
   artifacts: ExactArtifactStore;
   definitions: ConstructorParameters<typeof DefinitionDeploymentService>[2] & DefinitionEngineNames;
@@ -30,6 +33,8 @@ export type RepairedStore = Readonly<{
   schedules: DefinitionScheduleRepository;
   /** The SQL of a value for a stored name that is no text. */
   unreadableText: string;
+  /** Changes the first byte of the process of version 1 to one of no text. The records beside the version keep the name. */
+  hideProcess(processId: string, place: DamagedPlace): Promise<void>;
   /** Runs one statement in the words of the guide, which are those of PostgreSQL, and returns its rows. */
   run(statement: string): Promise<readonly Readonly<Record<string, unknown>>[]>;
   /** What goes on by itself in this mode, once: the open versions and the timers that are due. */
@@ -113,7 +118,8 @@ function platform(store: RepairedStore) {
   };
 }
 
-export function registerSingleRecordRepairContract(name: string, open: () => Promise<RepairedStore>): void {
+/** `places` are those that `hideProcess` of this store can damage. */
+export function registerSingleRecordRepairContract(name: string, places: readonly DamagedPlace[], open: () => Promise<RepairedStore>): void {
   const scenario = (title: string, run: (store: RepairedStore, at: ReturnType<typeof platform>) => Promise<void>) => {
     test(`${name}: ${title}`, async () => {
       const store = await open();
@@ -201,6 +207,37 @@ export function registerSingleRecordRepairContract(name: string, open: () => Pro
       assert.deepEqual(calls?.calls?.listed.map(({ path }) => path.map(({ upload }) => upload)), [[{ processId: "Check", version: next }]]);
       const { definitions, unnamed } = await deployment.listLatestDefinitions();
       assert.deepEqual([definitions.map(({ processId, version }) => [processId, version]).toSorted(), unnamed], [[["Check", next], ["Order", 1]], 0]);
+    });
+  }
+
+  for (const place of places) for (const hasTaken of [false, true]) {
+    scenario(`a waiting version that does not tell its process, damaged in its ${place}, gets it back from its other records, and all that waited come into use, where the engine ${hasTaken ? "took it without an answer" : "never had it"}`, async (store, { at, deploy, deployment, rounds, named, listed, state }) => {
+      assert.equal(await deploy(callingFile({ id: "Check" })), "deployed");
+      [at.isAway, at.losesAnswers] = [!hasTaken, hasTaken];
+      assert.equal(await deploy(callingFile({ id: "Score" })), "saved");
+      [at.isAway, at.losesAnswers] = [true, false];
+      assert.equal(await deploy(callingFile({ id: "Order", calls: ["Check"] })), "saved");
+      await store.hideProcess("Score", place);
+      at.isAway = false;
+      at.asked.length = 0;
+      await rounds();
+      // Nothing reads the name from the row where the index has it, so nobody notices this damage and nothing waits for it.
+      const isNoticed = place !== "table";
+      if (isNoticed) assert.deepEqual([at.asked, named()], [[], [{ kind: "definitionVersion", version: 1 }]]);
+      assert.equal((await deployment.getCalls({ processId: "Order", version: 1 }))?.needsOperator, isNoticed ? true : undefined);
+      named();
+
+      const [renewIndex, find, giveBack, ...others] = await statements("Giving a waiting version its process back");
+      assert.equal(others.length, 0);
+      await store.run(renewIndex!);
+      const found = await store.run(find!);
+      assert.deepEqual(found.map(({ stored, version, process, file }) => [stored, Number(version), process, file]), place === "index" ? [] : [["ff636f7265", 1, "Score", "s"]]);
+      if (place !== "index") await store.run(giveBack!);
+      assert.deepEqual(await store.run(find!), []);
+      await rounds();
+      assert.deepEqual([at.asked.toSorted(), await state("Score", 1), await state("Order", 1)], [["Order/1", "Score/1"], "registered", "registered"]);
+      assert.equal(await deploy(callingFile({ id: "Score" })), "deployed");
+      assert.deepEqual([await listed("Score"), await listed("Order"), named()], [[[1, 2], 0], [[1], 0], []]);
     });
   }
 

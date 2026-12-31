@@ -63,17 +63,18 @@ export interface ProcessInstanceRepository {
   readBusinessKeys(instances: readonly HostedInstance[]): Promise<BusinessKeyReading>;
   /** For each of `hosts` that holds called instances with exactly this key, the first of them. */
   findCalledWithBusinessKey(hosts: readonly string[], businessKey: string): Promise<readonly StoredBusinessKey[]>;
-  /** At most `limit` registrations that are not closed, oldest first, from the one behind `after` on. */
-  listNonclosed(limit: number, after?: OperateProcessRegistration): Promise<ReadonlyArray<OperateProcessRegistration>>;
-  /**
-   * The instances not closed whose row cannot be read, which `listNonclosed` passes over. A store without this question fails
-   * `listNonclosed` instead.
-   */
-  listUnreadable?(): Promise<ReadonlyArray<UnreadableRegistration>>;
   recordObservation(
     processInstanceId: string,
     observation: OperateProcessObservation,
   ): Promise<void>;
+}
+
+/** The local store, whose list of incidents asks the engine for every open instance. */
+export interface LocalProcessInstanceRepository extends ProcessInstanceRepository {
+  /** At most `limit` registrations that are not closed and can be read, oldest first, from the one behind `after` on. */
+  listNonclosed(limit: number, after?: OperateProcessRegistration): Promise<ReadonlyArray<OperateProcessRegistration>>;
+  /** The instances not closed whose row cannot be read, which `listNonclosed` passes over. */
+  listUnreadable(): Promise<ReadonlyArray<UnreadableRegistration>>;
 }
 
 /** Same semantic Process-instance identity was presented with different public bytes. */

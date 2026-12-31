@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 
-import { maximumCountedHistories, maximumNamedHistories, maximumNamedReleases, maximumReleasedInstances, serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
+import { maximumCountedHistories, maximumNamedHistories, maximumNamedReleases, serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
 import type { InstanceReleaseAudit } from "@bpmn-lean/platform-contracts";
 import { exactRows } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -77,7 +77,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
       `).all();
       return {
         withoutEnd, unknown: unknown.length, tooEarly: unknown.filter((row) => row.too_early === 1).length,
-        ...readUnknownInstances(unknown.slice(0, maximumReleasedInstances).map((row) => ({ processInstanceId: String(row.process_instance_id), row })), (row) => {
+        ...readUnknownInstances(unknown.map((row) => ({ processInstanceId: String(row.process_instance_id), row })), (row) => {
           requireNotHeldBack(this.heldBack, String(row.process_instance_id));
           return heldRegistration(row);
         }),
