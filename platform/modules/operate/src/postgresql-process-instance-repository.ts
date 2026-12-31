@@ -1,4 +1,4 @@
-import { decodeDeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+import { UndecodableValueError, decodeDeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -43,6 +43,7 @@ import {
   requirePostgresqlByteText,
   requirePostgresqlSafeInteger,
   requirePostgresqlString,
+  storedValue,
 } from "./process-instance-values.js";
 
 const selectedRegistrationColumns = `
@@ -324,9 +325,9 @@ export class PostgresqlProcessInstanceRepository
     });
     return result.rows.flatMap((row) => {
       try {
-        return [{ ...decodeIdentityRow(row), takenUp: row.taken_up === true, released: readReleasedAt(row.released_at) }];
+        return [{ ...decodeIdentityRow(row), takenUp: row.taken_up === true, released: storedValue(() => readReleasedAt(row.released_at)) }];
       } catch (cause: unknown) {
-        if (passOver === undefined) throw cause;
+        if (passOver === undefined || !(cause instanceof ProcessInstanceStoredValueError)) throw cause;
         passOver({ ordinal: requirePostgresqlSafeInteger(row, "ordinal", 1), processInstanceId: storedKey(row), cause });
         return [];
       }
@@ -353,18 +354,10 @@ export function decodePostgresqlOperateRegistration(
 }
 
 function decodeRegistrationRow(row: PostgresqlRow): OperateProcessRegistration {
-  try {
-    const stored = decodeIdentityRow(row);
-    return {
-      ordinal: stored.ordinal,
-      instance: stored.instance,
-      locator: requirePostgresqlByteText(row, "process_locator"),
-      observation: requireObservation(row.observation),
-    };
-  } catch (error: unknown) {
-    if (error instanceof ProcessInstanceStoredValueError) throw error;
-    throw new ProcessInstanceStoredValueError(error);
-  }
+  const { ordinal, instance } = decodeIdentityRow(row);
+  return storedValue(() => ({
+    ordinal, instance, locator: requirePostgresqlByteText(row, "process_locator"), observation: requireObservation(row.observation),
+  }));
 }
 
 /** The key a damaged row is stored under, for the log: its bytes in hexadecimal digits where they are no text. */
@@ -377,7 +370,7 @@ function storedKey(row: PostgresqlRow): string {
 }
 
 function decodeIdentityRow(row: PostgresqlRow): StoredProcessInstance {
-  try {
+  return storedValue(() => {
     const ordinal = requirePostgresqlSafeInteger(row, "ordinal", 1);
     const processInstanceId = requirePostgresqlByteText(
       row,
@@ -398,12 +391,10 @@ function decodeIdentityRow(row: PostgresqlRow): StoredProcessInstance {
       instance.definition.version !== definitionVersion ||
       instance.definition.source.sha256 !== sourceSha256
     ) {
-      throw new TypeError("stored Process-instance filter columns disagree");
+      throw new UndecodableValueError("stored Process-instance filter columns disagree");
     }
     return { ordinal, instance };
-  } catch (error: unknown) {
-    throw new ProcessInstanceStoredValueError(error);
-  }
+  });
 }
 
 function snapshotDefinition(

@@ -7,6 +7,17 @@ import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contract
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
+import { ProcessInstanceStoredValueError } from "./contracts.js";
+
+/** What `decode` makes of a stored value. Only a value that cannot be read is told as one: a mistake in a decoder stays the failure it is. */
+export function storedValue<Value>(decode: () => Value): Value {
+  try {
+    return decode();
+  } catch (error: unknown) {
+    throw error instanceof UndecodableValueError ? new ProcessInstanceStoredValueError(error) : error;
+  }
+}
+
 /** Produces the closed defensive public value used at every Operate boundary. */
 export function snapshotProcessInstanceIdentity(
   value: unknown,

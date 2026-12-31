@@ -35,6 +35,12 @@ test("a page of the shared store counts its damaged instances, and the look for 
   await assert.rejects(service.searchProcessInstances({ processInstanceId: "cut" }));
 });
 
+test("a mistake in the program passes over no instance, since it would make every record look damaged", async () => {
+  const mistake = new RangeError("a mistake in a decoder");
+  const mistaken = new PostgresqlProcessInstanceRepository({ query: async () => ({ rows: [Object.defineProperty(row(1, "a"), "source_sha256", { get: () => { throw mistake; } })] }) } as never);
+  await assert.rejects(mistaken.search({ limit: 10 }, () => assert.fail("passed over")), mistake);
+});
+
 test("a row whose key is no text is told by its bytes", async () => {
   const damaged = new PostgresqlProcessInstanceRepository({ query: async () => ({ rows: [row(1, "a", { process_instance_id: Buffer.from([0xff, 0x01]) })] }) } as never);
   const passedOver: string[] = [];

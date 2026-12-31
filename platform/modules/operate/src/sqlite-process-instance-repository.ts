@@ -35,6 +35,7 @@ import { readReleasedAt } from "./instance-release-storage.js";
 import {
   decodeStoredProcessInstanceIdentity,
   encodeProcessInstanceIdentity,
+  storedValue,
 } from "./process-instance-values.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 
@@ -357,15 +358,6 @@ export function decodeRegistrationRow(
   return storedValue(() => ({
     ordinal, instance, locator: requireNonemptyString(row.process_locator, "process_locator"), observation: requireObservation(row.observation),
   }));
-}
-
-/** What `decode` makes of a stored value. Only a value that cannot be read is told as one: a mistake in a decoder stays the failure it is. */
-function storedValue<Value>(decode: () => Value): Value {
-  try {
-    return decode();
-  } catch (error: unknown) {
-    throw error instanceof UndecodableValueError ? new ProcessInstanceStoredValueError(error) : error;
-  }
 }
 
 function decodeIdentityRow(row: Record<string, SQLOutputValue>): StoredProcessInstance {

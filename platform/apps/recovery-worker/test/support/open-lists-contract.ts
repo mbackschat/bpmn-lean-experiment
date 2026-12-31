@@ -296,6 +296,8 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
       assert.deepEqual((await seen(other)).told, ["a", "b", "c"], "the other module's registration is enough to ask the engine");
       await p.pass(minute);
       assert.deepEqual(await p.turn(), ["b"], "it is read again and again");
+      const { cause } = await p.prepare(Buffer.from("b"));
+      assert.deepEqual(cause?.error instanceof DiagnosedFailure && [cause.error.diagnosis, cause.error.processInstanceId], [FailureDiagnosis.InstanceRecordDamaged, "b"], "the log names it");
       await store(stored!.identity);
       await p.turn();
       await bothSeen([incidents, work], ["a", "b", "c"], {});

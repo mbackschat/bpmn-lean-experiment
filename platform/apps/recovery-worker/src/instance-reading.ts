@@ -131,7 +131,8 @@ export class InstanceReading {
     const operate = await incidents.registered(database, processInstanceId);
     const work = await tasks.registered(database, processInstanceId);
     const damaged = [operate, work].find((registration) => registration !== null && "damage" in registration);
-    const damage: RecoveryCause = damaged !== undefined && damaged !== null && "damage" in damaged ? { error: damaged.damage } : null;
+    const damage: RecoveryCause = damaged !== undefined && damaged !== null && "damage" in damaged
+      ? { error: new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId, cause: damaged.damage }) } : null;
     const openIncidents = operate !== null && !("damage" in operate) && operate.observation !== "closed" ? operate : null;
     const openTasks = work !== null && !("damage" in work) && work.observation !== "closed" ? work : null;
     const stored = operate === null || "damage" in operate ? null : await readHistoryState(database, processInstanceId);
