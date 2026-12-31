@@ -30,19 +30,39 @@ export function useUnknownInstances(api: Pick<IncidentOperationsApi, "readUnknow
   return usePagePart(useCallback(async () => await api.readUnknownInstances(), [api]));
 }
 
+/** Which of the shown instances a release takes, at the time `now`. */
+export type ReleaseChoice = Readonly<{ now: number; isTaken: (processInstanceId: string) => boolean; toggle: (processInstanceId: string) => void }>;
+
+/**
+ * What is due when it is first shown is taken until somebody leaves it out. What was shown before its date is left out until somebody takes it
+ * in, so that nothing joins a final release by itself. A page keeps this outside the section, which a reading that fails takes away.
+ */
+export function useReleaseChoice(view: UnknownInstancesView): ReleaseChoice {
+  const listed = view === null || view === "unknown" ? [] : view.instances;
+  const now = useNowAmong(listed.map(({ releasableFrom }) => Date.parse(releasableFrom)));
+  const [taken, setTaken] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const isTaken = (id: string): boolean => taken.get(id) ?? true;
+  const early = listed.filter(({ instance, releasableFrom }) => Date.parse(releasableFrom) > now && isTaken(instance.processInstanceId));
+  // Set while drawing and not in an effect, so that no drawing at the date can come first.
+  if (early.length > 0) setTaken(new Map([...taken, ...early.map(({ instance }) => [instance.processInstanceId, false] as const)]));
+  return { now, isTaken, toggle: (id) => { setTaken((earlier) => new Map(earlier).set(id, !(earlier.get(id) ?? true))); } };
+}
+
 export type InstanceReleases = Readonly<{
   notice: InstanceReleaseNotice | null;
   busy: boolean;
+  choice: ReleaseChoice;
   release: (request: InstanceReleaseRequest) => void;
   resubmit: () => void;
 }>;
 
 /** One release at a time under one ID, until the server tells how it ended; the page is read again before that is told. */
-export function useInstanceReleases(api: Pick<IncidentOperationsApi, "releaseInstances">, readPage: () => Promise<unknown>): InstanceReleases {
+export function useInstanceReleases(api: Pick<IncidentOperationsApi, "releaseInstances">, view: UnknownInstancesView, readPage: () => Promise<unknown>): InstanceReleases {
+  const choice = useReleaseChoice(view);
   const sent = useRef<Readonly<{ releaseId: string; request: InstanceReleaseRequest }> | null>(null);
   const [notice, setNotice] = useState<InstanceReleaseNotice | null>(null);
   const [busy, setBusy] = useState(false);
-  return useMemo(() => {
+  const sending = useMemo(() => {
     const submit = async (repeated: boolean): Promise<void> => {
       if (sent.current === null) return;
       setBusy(true);
@@ -64,6 +84,7 @@ export function useInstanceReleases(api: Pick<IncidentOperationsApi, "releaseIns
       resubmit: () => { void submit(true); },
     };
   }, [api, busy, notice, readPage]);
+  return { ...sending, choice };
 }
 
 type UnknownInstancesSectionProps = Readonly<{ view: UnknownInstancesView; releases: InstanceReleases; openInstance?: (processInstanceId: string) => void }>;
@@ -100,10 +121,9 @@ export function UnknownInstancesSection({ view, releases, openInstance }: Unknow
 
 function Unknown({ view, releases, openInstance }: Readonly<{ view: PublicUnknownInstances; releases: InstanceReleases; openInstance: ((processInstanceId: string) => void) | undefined }>) {
   const { population, olderSince, withoutEnd, unknown, tooEarly, instances: listed, unreadable } = view;
-  const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(new Set());
   const [asked, setAsked] = useState<readonly PublicUnknownInstance[] | null>(null);
-  const now = useNowAmong(listed.map(({ releasableFrom }) => Date.parse(releasableFrom)));
-  const chosen = listed.filter(({ instance, releasableFrom }) => Date.parse(releasableFrom) <= now && !leftOut.has(instance.processInstanceId));
+  const { choice } = releases;
+  const chosen = listed.filter(({ instance, releasableFrom }) => Date.parse(releasableFrom) <= choice.now && choice.isTaken(instance.processInstanceId));
   const more = unknown - listed.length - unreadable;
   return (
     <>
@@ -121,9 +141,7 @@ function Unknown({ view, releases, openInstance }: Readonly<{ view: PublicUnknow
           </p>
           <DataTable
             aria-label={heading}
-            columns={columnsFor({ now, leftOut, openInstance, toggle: (id) => {
-              setLeftOut((earlier) => earlier.has(id) ? new Set([...earlier].filter((one) => one !== id)) : new Set(earlier).add(id));
-            } })}
+            columns={columnsFor(choice, openInstance)}
             responsiveMode={DataTableResponsiveMode.Cards}
             rowId={({ instance }) => instance.processInstanceId}
             rows={listed}
@@ -168,9 +186,7 @@ export function ReleaseWarning({ asked, older }: Readonly<{ asked: readonly Publ
   );
 }
 
-function columnsFor({ now, leftOut, openInstance, toggle }: Readonly<{
-  now: number; leftOut: ReadonlySet<string>; openInstance: ((processInstanceId: string) => void) | undefined; toggle: (processInstanceId: string) => void;
-}>): readonly DataTableColumn<PublicUnknownInstance>[] {
+function columnsFor({ now, isTaken, toggle }: ReleaseChoice, openInstance: ((processInstanceId: string) => void) | undefined): readonly DataTableColumn<PublicUnknownInstance>[] {
   return [{
     id: "process", header: "Process", responsiveLabel: "Process",
     cell: ({ instance: { definition: { processId, version } } }) => <><code>{processId}</code> version {version}</>,
@@ -189,12 +205,8 @@ function columnsFor({ now, leftOut, openInstance, toggle }: Readonly<{
     id: "release", header: "Release", responsiveLabel: "Release",
     cell: ({ instance: { processInstanceId }, releasableFrom }) => {
       if (Date.parse(releasableFrom) > now) return <>Can be released from <Moment at={releasableFrom} /> on.</>;
-      const isLeftOut = leftOut.has(processInstanceId);
-      return (
-        <Button aria-label={`${isLeftOut ? "Take in" : "Leave out"} Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { toggle(processInstanceId); }}>
-          {isLeftOut ? "Take in" : "Leave out"}
-        </Button>
-      );
+      const offer = isTaken(processInstanceId) ? "Leave out" : "Take in";
+      return <Button aria-label={`${offer} Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { toggle(processInstanceId); }}>{offer}</Button>;
     },
   }];
 }

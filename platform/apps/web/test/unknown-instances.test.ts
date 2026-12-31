@@ -12,9 +12,12 @@ import { build } from "vite";
 import { IncidentOperationsApiError } from "../src/incident-operations-api.ts";
 import { releaseOf, submitInstanceRelease } from "../src/unknown-instance-release.ts";
 import type { InstanceReleaseNotice } from "../src/unknown-instance-release.ts";
+import type { InstanceReleases, UnknownInstancesView } from "../src/unknown-instances.tsx";
+import { pageOf } from "./hook-page.ts";
 
+const pressed = new Map<string, () => void>();
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
-const { ReleaseWarning, UnknownInstancesSection } = await loadSection();
+const { ReleaseWarning, UnknownInstancesSection, useReleaseChoice } = await loadSection();
 
 const [past, future] = ["2026-12-28T10:00:00.000Z", "2999-01-01T00:00:00.000Z"];
 const entry = (id: string, over: Partial<PublicUnknownInstance> = {}): PublicUnknownInstance => ({
@@ -23,9 +26,11 @@ const entry = (id: string, over: Partial<PublicUnknownInstance> = {}): PublicUnk
 const none: PublicUnknownInstances = { population: "same", olderSince: null, withoutEnd: 0, unknown: 0, tooEarly: 0, instances: [], unreadable: 0, releases: [], unreadableReleases: 0, runningAgain: { count: 0, first: [] } };
 const some: PublicUnknownInstances = { ...none, withoutEnd: 214, unknown: 3, tooEarly: 1, instances: [entry("early", { cause: "tooEarly" }), entry("late"), entry("recent", { releasableFrom: future })] };
 const releaseId = "0d9f6b54-6f0e-4a5b-9a53-0c1d2e3f4a5b";
-const render = (view: unknown, notice: InstanceReleaseNotice | null = null, busy = false): string => renderToStaticMarkup(createElement(UnknownInstancesSection, {
-  view, releases: { notice, busy, release: () => undefined, resubmit: () => undefined }, openInstance: () => undefined,
-})).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");
+const section = (view: UnknownInstancesView, choice: InstanceReleases["choice"], notice: InstanceReleaseNotice | null = null, busy = false) => createElement(UnknownInstancesSection, {
+  view, releases: { notice, busy, choice, release: () => undefined, resubmit: () => undefined }, openInstance: () => undefined,
+});
+const render = (view: unknown, notice: InstanceReleaseNotice | null = null, busy = false): string => renderToStaticMarkup(createElement(() =>
+  section(view as UnknownInstancesView, useReleaseChoice(view as UnknownInstancesView), notice, busy))).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");
 const plain = (html: string): string => html.replaceAll(/<[^>]+>/gu, "");
 
 test("the list tells how many are unknown, what may have happened to each, and releases those that are missing for an hour", () => {
@@ -38,6 +43,59 @@ test("the list tells how many are unknown, what may have happened to each, and r
   assert.equal(html.match(/aria-label="Leave out Process instance/gu)?.length, 2);
   assert.equal(html.match(/aria-label="Open Process instance/gu)?.length, 3);
   assert.doesNotMatch(text, /Product 2| more\. They/u);
+});
+
+test("an instance whose hour ends while the page is open joins no release before somebody takes it in, also after the list was read again", async (t) => {
+  const due = Date.UTC(2031, 0, 1);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: due - 1 });
+  const [early, late] = [entry("early", { releasableFrom: new Date(due).toISOString() }), entry("late")];
+  const list = (...instances: readonly PublicUnknownInstance[]): PublicUnknownInstances => ({ ...none, withoutEnd: 3, unknown: 3, instances });
+  let view: UnknownInstancesView = list(early, late);
+  const page = pageOf(() => useReleaseChoice(view));
+  /** The button of the release, and what stands at "early", as the section shows them at this moment. */
+  const shown = () => {
+    pressed.clear();
+    const html = renderToStaticMarkup(section(view, page.result));
+    const offers = ["Take in", "Leave out"].filter((offer) => pressed.has(`${offer} Process instance early`));
+    return [/>(Release[^<]*)<\/button>/u.exec(html.replaceAll("<!-- -->", ""))?.[1], offers[0] ?? (html.includes("Can be released from") ? "waits" : "gone")];
+  };
+  const press = (label: string) => {
+    shown();
+    pressed.get(label)!();
+    page.draw();
+  };
+  const again = (next: UnknownInstancesView) => {
+    view = next;
+    page.draw();
+  };
+  const passes = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await page.settle();
+  };
+  await page.settle();
+  const one = "Release 1 Process instance";
+  assert.deepEqual(shown(), [one, "waits"], "a millisecond before");
+  await passes(1);
+  assert.deepEqual(shown(), [one, "Take in"], "at its date");
+  again(list(early, late));
+  assert.deepEqual(shown(), [one, "Take in"], "in a second reading");
+  again("unknown");
+  again(list(late));
+  again(list(early, late));
+  assert.deepEqual(shown(), [one, "Take in"], "after a reading that failed and one without it");
+  press("Take in Process instance early");
+  assert.deepEqual(shown(), ["Release 2 Process instances", "Leave out"]);
+  again("unknown");
+  again(list(early, late, entry("new")));
+  assert.deepEqual(shown(), ["Release 3 Process instances", "Leave out"], "what somebody took in stays so, and one that is due when it is first shown is chosen");
+  press("Leave out Process instance late");
+  again(list(early, late));
+  assert.deepEqual(shown(), [one, "Leave out"]);
+  again(list(entry("early", { releasableFrom: new Date(due + 60_000).toISOString() }), late));
+  assert.deepEqual(shown(), ["Release", "waits"], "Temporal knew it meanwhile, and it is missing anew");
+  await passes(60_000);
+  assert.deepEqual(shown(), ["Release", "Take in"], "it was taken in for another loss");
+  page.leave();
 });
 
 test("an instance nobody read tells no cause, and those beyond the list are counted", () => {
@@ -127,7 +185,8 @@ test("each answer to a release has its own sentence, and only one that never cam
 });
 
 async function loadSection(): Promise<Readonly<{
-  UnknownInstancesSection: ComponentType<Record<string, unknown>>;
+  UnknownInstancesSection: ComponentType<Readonly<{ view: UnknownInstancesView; releases: InstanceReleases; openInstance: () => void }>>;
+  useReleaseChoice: (view: UnknownInstancesView) => InstanceReleases["choice"];
   ReleaseWarning: ComponentType<Readonly<{ asked: readonly PublicUnknownInstance[]; older: boolean }>>;
 }>> {
   const built = await build({
@@ -145,10 +204,21 @@ async function loadSection(): Promise<Readonly<{
   const chunk = built.output.find((output) => output.type === "chunk");
   if (chunk === undefined) throw new Error("The unknown instances test bundle is missing.");
   let runnable = chunk.code;
-  for (const dependency of dependencies) {
-    for (const quote of ["'", '"']) {
-      runnable = runnable.replaceAll(`${quote}${dependency}${quote}`, JSON.stringify(import.meta.resolve(dependency)));
+  // The buttons are the real ones, and `pressed` has what each named one does.
+  Object.assign(globalThis, { pressedInTest: pressed });
+  const [kit, react] = [import.meta.resolve("@bpmn-lean/platform-ui-kit"), import.meta.resolve("react")].map((url) => JSON.stringify(url));
+  const watchedKit = `data:text/javascript,${encodeURIComponent(`
+    import { createElement } from ${react};
+    import { Button as Real } from ${kit};
+    export * from ${kit};
+    export function Button(props) {
+      if (props["aria-label"] !== undefined) globalThis.pressedInTest.set(props["aria-label"], props.onPress);
+      return createElement(Real, props);
     }
+  `)}`;
+  for (const dependency of dependencies) {
+    const url = dependency === "@bpmn-lean/platform-ui-kit" ? watchedKit : import.meta.resolve(dependency);
+    for (const quote of ["'", '"']) runnable = runnable.replaceAll(`${quote}${dependency}${quote}`, JSON.stringify(url));
   }
   return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Awaited<ReturnType<typeof loadSection>>;
 }

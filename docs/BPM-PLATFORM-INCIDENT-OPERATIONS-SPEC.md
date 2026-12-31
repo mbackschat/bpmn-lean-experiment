@@ -824,6 +824,8 @@ The cause changes nothing in the release. `expected` says that more time than th
 
 #### Releasing them
 
+The page offers to release every instance that is due when it is first shown, and the operator can leave each of them out. One whose hour ends while the page is open is left out until the operator takes it in, also after the list was read again: a release is final, so nothing joins it by itself.
+
 `PUT /api/v1/unknown-instances/releases/{releaseId}` with `{ processInstanceIds, temporalPutBack? }` releases 1 to 200 named instances, every one or none. The caller chooses the ID, a UUID in small letters; the same request again gets the stored answer without another question to Temporal, and another request under that ID is 409 `conflict`, or 403 where another operator used it. All of these must hold, and are looked at when the request arrives:
 
 - A look at Temporal shows [the engine of this environment](#the-engine-of-this-environment), before the platform asks for the instances and again after it, without another engine or a lost one between the two.

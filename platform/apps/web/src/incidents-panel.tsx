@@ -172,7 +172,7 @@ export function IncidentsPanel({
     return latestFind.current === undefined ? snapshot : await api.listIncidents().catch(() => null);
   }, [api, loadCollection]));
   // The list of the unknown instances last, so that its answer is awaited and no other reading takes its place.
-  const instanceReleases = useInstanceReleases(api, useCallback(async () => { await Promise.all([loadCollection(), loadUnknown()]); }, [loadCollection, loadUnknown]));
+  const instanceReleases = useInstanceReleases(api, unknown, useCallback(async () => { await Promise.all([loadCollection(), loadUnknown()]); }, [loadCollection, loadUnknown]));
 
   const openIncident = useCallback(async (incident: NamedIncident): Promise<void> => {
     if (retainedAction.current) return;

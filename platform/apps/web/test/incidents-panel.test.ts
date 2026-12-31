@@ -6,6 +6,7 @@ import type { TestContext } from "node:test";
 import type { PublicStoppedInstances } from "@bpmn-lean/platform-contracts";
 import type { ReactElement } from "react";
 
+import type { InstanceReleases } from "../src/unknown-instances.tsx";
 import { IncidentOperationsApiError } from "../src/incident-operations-api.ts";
 import { pageOf, visibleBrowser } from "./hook-page.ts";
 import { loadIncidentsPage } from "./incidents-page.ts";
@@ -226,8 +227,30 @@ test("a refused list goes with its reason, and is asked for again only when the 
   page.leave();
 });
 
+test("an instance whose hour ends on the open page is left out of the next release, also after the reading that follows a release", async (t) => {
+  const listed = (id: string, releasableFromMs: number) => ({ instance: { processInstanceId: id }, releasableFrom: new Date(releasableFromMs).toISOString() });
+  const releases = (page: Awaited<ReturnType<typeof open>>) => page.props().instanceReleases as InstanceReleases;
+  const page = await open(t, { incidents: [] }, false, { instances: [listed("late", opened), listed("early", opened + 1_000)] });
+  const taken = () => ["late", "early"].map((id) => releases(page).choice.isTaken(id));
+  assert.deepEqual([taken(), releases(page).choice.now], [[true, false], opened]);
+  await page.pass(1_000);
+  assert.deepEqual([taken(), releases(page).choice.now], [[true, false], opened + 1_000]);
+  for (const isAway of [true, false]) {
+    page.state.isAway = isAway;
+    releases(page).release({ processInstanceIds: ["late"] });
+    await page.pass(0);
+    assert.equal(page.props().unknown === "unknown", isAway);
+    assert.deepEqual(taken(), [true, false]);
+  }
+  assert.ok(page.state.unknown >= 3, "each release was followed by a reading");
+  releases(page).choice.toggle("early");
+  await page.pass(0);
+  assert.deepEqual(taken(), [true, true]);
+  page.leave();
+});
+
 /** The page just opened, whose list the server has as `snapshot`. */
-async function open(t: TestContext, snapshot: object = { incidents: [] }, isAway = false) {
+async function open(t: TestContext, snapshot: object = { incidents: [] }, isAway = false, unknown: object = { instances: [] }) {
   t.mock.timers.reset();
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: opened });
   const browser = visibleBrowser(t);
@@ -247,7 +270,8 @@ async function open(t: TestContext, snapshot: object = { incidents: [] }, isAway
     readHistoryLosses: async () => await answered(() => ({})),
     readEnginePopulation: async () => await answered(() => ({})),
     readInstanceSearch: async () => await answered(() => ({})),
-    readUnknownInstances: async () => { state.unknown += 1; return await answered(() => ({})); },
+    readUnknownInstances: async () => { state.unknown += 1; return await answered(() => unknown); },
+    releaseInstances: async () => await answered(() => ({ releaseId: "release", recordedAt: new Date(opened).toISOString(), released: 1 })),
   };
   const page = pageOf(() => (IncidentsPanel as unknown as (props: object) => ReactElement<Record<string, unknown>>)({ api, definitionApi: {}, isActive: true }));
   await page.settle();
