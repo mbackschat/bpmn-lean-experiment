@@ -50,7 +50,7 @@ test("the page wishes for what it could not show by the time of its own statemen
     source_sha256: instance.definition.source.sha256, public_identity_json: JSON.stringify(instance), process_locator: Buffer.from(locator),
     observation: "active", is_unknown_to_engine: false, wished_at_epoch_ms: null, identity_json: null, status: null, head_revision: null,
     producer_head_revision: null, current_json: null, confirmed_at_epoch_ms: null, current_process_status: null, current_stopped: null,
-    execution_gaps: [], occurrence_identity_json: null, occurrence_status: null, occurrence_head_revision: null,
+    execution_gaps: [], export_size: ["0", "0", "0"], export_records: "0", occurrence_identity_json: null, occurrence_status: null, occurrence_head_revision: null,
     occurrence_producer_head_revision: null, occurrence_open_count: "0", lies_around: null,
     from_revision: null, through_revision: null, command_id: null, batch_json: null, revision: null, batch_from_revision: null, record_json: null,
   };

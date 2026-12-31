@@ -197,6 +197,15 @@ test("appends and marks without deleting accepted publication rows", async () =>
   });
 });
 
+test("tells how far a history is stored without reading it", async () => {
+  await withRepositories(async (_databaseFile, publications, registered) => {
+    assert.equal(await publications.headRevision("Instance_1"), 0);
+    await publications.applyPage(registered, firstPage());
+    assert.equal(await publications.headRevision("Instance_1"), 2);
+    assert.equal(await publications.headRevision("Instance_2"), 0);
+  });
+});
+
 test("fails closed when a retained record changes independently from its batch", async () => {
   await withRepositories(async (databaseFile, publications, registered) => {
     await publications.applyPage(registered, firstPage());

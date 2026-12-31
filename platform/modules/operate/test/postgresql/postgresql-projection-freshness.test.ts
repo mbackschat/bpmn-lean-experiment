@@ -3,7 +3,11 @@ import { after, before, test } from "node:test";
 
 import {
   FlowNodeMetricsResultKind,
+  executionPublicationExportFormat,
+  executionPublicationExportPath,
+  serializeExecutionPublicationExport,
 } from "@bpmn-lean/platform-contracts";
+import { unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
 import type {
   DeployedDefinitionVersion,
   ExecutionPublicationPage,
@@ -11,6 +15,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import {
   ExecutionPublicationCursorError,
+  ExecutionPublicationHttpRoutes,
   PostgresqlExecutionRecoveryStep,
   PostgresqlOperateRecoveryFailureCode,
   PostgresqlProcessInstanceRepository,
@@ -304,7 +309,18 @@ if (baseUrl === undefined) {
     await observeExecution(runtime, exact, longer.execution);
     await observeOccurrence(runtime, exact, longer.occurrence);
     const exported = await reader.export(processInstanceId);
-    assert.equal(exported.kind === PostgresqlProjectionReadKind.Available ? exported.read.value.batches.length : exported.kind, 51);
+    assert.equal(exported.kind === PostgresqlProjectionReadKind.Available ? exported.read.value.batchCount : exported.kind, 51);
+    // The download is made of the stored texts and the size that the database told, and has the bytes of the whole as the format has them.
+    const whole = await page(0, 100);
+    assert.ok(whole.kind === PostgresqlProjectionReadKind.Available);
+    const { definition, headRevision, batches: listed, current, gaps } = whole.read.value;
+    const expected = serializeExecutionPublicationExport(
+      { format: executionPublicationExportFormat, definition, processInstanceId, headRevision, batches: listed, current, gaps }, { definition, processInstanceId });
+    const download = await new ExecutionPublicationHttpRoutes({
+      actors: { resolveActor: () => ({ id: "operator-1", groups: [] }) }, authorization: { decide: () => "permitted" },
+      projectedReads: reader, reportInternalFailure: unexpectedInternalFailure,
+    } as never).handle(new Request(`http://platform.test${executionPublicationExportPath(processInstanceId)}`));
+    assert.deepEqual([download?.headers.get("content-length"), new Uint8Array(await download!.arrayBuffer())], [String(expected.length), expected]);
 
     await runtime.query({ text: "DELETE FROM bpmn_platform.operate_execution_publication_records WHERE revision = 52" });
     await runtime.query({ text: "DELETE FROM bpmn_platform.operate_execution_publication_batches WHERE through_revision = 52" });
@@ -431,7 +447,7 @@ if (baseUrl === undefined) {
     await forgetReadings(runtime);
     assert.deepEqual(await unsettledHistories(runtime), []);
     const execution = await reader.export(exact.instance.processInstanceId);
-    assert.equal(execution.kind === PostgresqlProjectionReadKind.Available && execution.read.value.current.stopped, "endedOutsideEngine");
+    assert.equal(execution.kind === PostgresqlProjectionReadKind.Available && execution.read.value.envelope.current.stopped, "endedOutsideEngine");
     const read = await metrics.read(exact.instance.definition);
     if (read.kind !== PostgresqlProjectionReadKind.Available || read.read.value.kind !== FlowNodeMetricsResultKind.Available) {
       return assert.fail(JSON.stringify(read));
@@ -605,7 +621,8 @@ function longerPages(count: number): Readonly<{ execution: ExecutionPublicationP
   const head = count + 1;
   const range = { requestedAfterRevision: 3, pageThroughRevision: head, headRevision: head };
   const suffix = Array.from({ length: count - 2 }, (_, index) => (
-    { commandId: `command-${String(index)}`, fromRevision: 3 + index, throughRevision: 4 + index }));
+    // One with more bytes than characters: the export tells its length in bytes, which the database sums.
+    { commandId: index === 10 ? "command-Prüfung-🚀" : `command-${String(index)}`, fromRevision: 3 + index, throughRevision: 4 + index }));
   return {
     execution: { ...last, ...range, current: { ...last.current!, revision: head },
       batches: suffix.map((batch) => ({ ...batch, transitions: [{ ...last.batches[0]!.transitions[0]!, revision: batch.throughRevision }] })) },

@@ -43,6 +43,15 @@ const noBatch = {
 
 export type Row = Readonly<Record<string, unknown>>;
 
+/** What the statement of an export says of the size of `batches`: how many, the bytes of their texts, the revisions and the records. */
+export function exportColumns(batches: ExecutionPublicationPage["batches"]): Row {
+  const sum = (of: (batch: ExecutionPublicationPage["batches"][number]) => number) => batches.reduce((total, batch) => total + of(batch), 0);
+  return {
+    export_size: [String(batches.length), String(sum((batch) => Buffer.byteLength(canonical(batch)))), String(sum((batch) => batch.throughRevision - batch.fromRevision))],
+    export_records: String(sum((batch) => batch.transitions.length)),
+  };
+}
+
 /** The rows the statement joins for the batches it selects, with every column in each: one for each transition, or one without a batch. */
 export function rowsOf(batches: ExecutionPublicationPage["batches"], changed: Row = {}): readonly Row[] {
   const rows = batches.flatMap((batch) => batch.transitions.map((transition) => ({
@@ -55,13 +64,14 @@ export function rowsOf(batches: ExecutionPublicationPage["batches"], changed: Ro
     batch_from_revision: String(batch.fromRevision),
     record_json: canonical(transition),
   })));
-  return (rows.length === 0 ? [noBatch] : rows).map((row) => ({ ...context, ...row, ...changed }));
+  const size = exportColumns(batches);
+  return (rows.length === 0 ? [noBatch] : rows).map((row) => ({ ...context, ...size, ...row, ...changed }));
 }
 
 /** What the statement says of the instance, which it says in its first row alone. */
 const ofInstance = [
   "public_identity_json", "identity_json", "current_json", "wished_at_epoch_ms", "confirmed_at_epoch_ms", "execution_gaps",
-  "occurrence_identity_json", "occurrence_open_count",
+  "occurrence_identity_json", "occurrence_open_count", "export_size", "export_records",
 ] as const;
 
 /** `rows` as the statement answers them: what is said of the instance in the first row alone, a batch's text in that batch's first row. */

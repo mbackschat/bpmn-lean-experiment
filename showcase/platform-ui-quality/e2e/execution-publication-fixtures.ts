@@ -12,7 +12,7 @@ export enum ExecutionPublicationFixtureState {
   Available = "available",
   Delayed = "delayed",
   Gap = "gap",
-  MalformedExport = "malformedExport",
+  BrokenOffExport = "brokenOffExport",
   SequentialAlpha = "sequentialAlpha",
   SequentialInterrupted = "sequentialInterrupted",
   SequentialNatural = "sequentialNatural",
@@ -265,14 +265,17 @@ export async function installExecutionPublicationFixtures(
       return json(route, followingPage(pageBody, request.url()), publicResponses);
     }
     if (request.method() === "GET" && path === `${executionPath}/export`) {
-      if (state === ExecutionPublicationFixtureState.MalformedExport) {
+      if (state === ExecutionPublicationFixtureState.BrokenOffExport) {
+        // The server tells the length first, and ends the answer short of it where it finds a fault too late to refuse.
+        const whole = executionPublicationExportBytes();
         return route.fulfill({
           status: 200,
           headers: {
             "content-type": "application/json; charset=utf-8",
             "content-disposition": `attachment; filename="execution-${instance.processInstanceId}.json"`,
+            "content-length": String(whole.byteLength),
           },
-          body: JSON.stringify({ workflowId: "private-host-fact" }),
+          body: Buffer.from(whole.subarray(0, whole.byteLength >> 1)),
         });
       }
       const body = isAlphaFixtureState(state) ? alphaExportBytes() : executionPublicationExportBytes();
@@ -337,7 +340,7 @@ function isAlphaFixtureState(state: ExecutionPublicationFixtureState): boolean {
     case ExecutionPublicationFixtureState.Available:
     case ExecutionPublicationFixtureState.Delayed:
     case ExecutionPublicationFixtureState.Gap:
-    case ExecutionPublicationFixtureState.MalformedExport:
+    case ExecutionPublicationFixtureState.BrokenOffExport:
       return false;
   }
 }

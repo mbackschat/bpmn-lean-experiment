@@ -213,6 +213,12 @@ export class SqliteExecutionPublicationRepository
     }, image.identity);
   }
 
+  async headRevision(processInstanceId: string): Promise<number> {
+    const row = this.#database.prepare("SELECT head_revision FROM execution_publications WHERE process_instance_id = ?")
+      .get(requireText(processInstanceId, "processInstanceId"));
+    return Number(row?.head_revision ?? 0);
+  }
+
   close(): void {
     if (this.#database.isOpen) this.#database.close();
   }

@@ -9,7 +9,10 @@ import {
 import {
   ExecutionPublicationUnavailableMessage,
   executionPublicationExportFormat,
+  serializeCanonicalExecutionPublicationValue,
   serializeExecutionPublicationExport,
+  LocalExecutionHistoryTooLongMessage,
+  localExecutionRevisionLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
   ExecutionPublicationExport,
@@ -51,8 +54,12 @@ test("serves the exact projected page and canonical export bytes", async () => {
     exportResponse?.headers.get("content-disposition"),
     'attachment; filename="execution-Instance_1.json"',
   );
+  // A reader of the answer can tell a file that did not arrive whole only by the length it was told.
+  const toldLength = exportResponse?.headers.get("content-length");
+  const exported = new Uint8Array(await exportResponse!.arrayBuffer());
+  assert.equal(toldLength, String(exported.length));
   assert.deepEqual(
-    new Uint8Array(await exportResponse!.arrayBuffer()),
+    exported,
     serializeExecutionPublicationExport(publicationExport(), {
       definition: firstPage().definition,
       processInstanceId: "Instance_1",
@@ -64,6 +71,24 @@ test("serves the exact projected page and canonical export bytes", async () => {
     OperationsAuthorizationSurface.ExecutionExport,
   ]);
   assert.deepEqual(calls.reconciliations, ["Instance_1", "Instance_1"]);
+});
+
+test("local mode shows no history beyond its measured length, and reads none that is already known to be longer", async () => {
+  const limit = localExecutionRevisionLimit;
+  for (const path of ["/execution?afterRevision=0", "/execution/export"]) {
+    for (const [name, storedHeads, status, reads] of [
+      ["longer before it is read", [limit + 1], 503, 0],
+      ["longer once it is read on", [limit, limit + 1], 503, 1],
+      ["as long as the limit", [limit, limit], 200, 1],
+    ] as const) {
+      const calls = counters();
+      const response = await createRoutes({ calls, storedHeads: [...storedHeads] }).handle(request(`/api/v1/process-instances/Instance_1${path}`));
+      assert.equal(response?.status, status, name);
+      if (status === 503) assert.equal((await response!.json() as { error: { message: string } }).error.message, LocalExecutionHistoryTooLongMessage, name);
+      assert.deepEqual([calls.reconciliations.length, calls.pages + calls.exports], [reads, status === 200 ? 1 : 0], name);
+    }
+  }
+  assert.match(LocalExecutionHistoryTooLongMessage, /more than 16,000 revisions/u);
 });
 
 test("shared projected reads add freshness only to successful page and export responses", async () => {
@@ -82,11 +107,17 @@ test("shared projected reads add freshness only to successful page and export re
       },
       export: async () => {
         projectedCalls += 1;
+        const { batches: listed, ...envelope } = publicationExport();
+        const batchBytes = listed.reduce((total, batch) => total + serializeCanonicalExecutionPublicationValue(batch).length, 0);
         return {
           kind: PostgresqlProjectionReadKind.Available,
-          read: { value: publicationExport(), freshness },
+          read: { value: { envelope, batchCount: listed.length, batchBytes }, freshness },
         };
       },
+      exportPortion: async () => ({
+        kind: PostgresqlProjectionReadKind.Available,
+        portion: publicationExport().batches.map((batch) => ({ batch, text: new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(batch)) })),
+      }),
     },
     reportInternalFailure: unexpectedInternalFailure,
   });
@@ -108,6 +139,7 @@ test("shared projected reads add freshness only to successful page and export re
     projectedReads: {
       page: async (id) => ({ kind: PostgresqlProjectionReadKind.Unavailable, ...(id === "Instance_1" ? {} : { why: "It is too old." }) }),
       export: async () => ({ kind: PostgresqlProjectionReadKind.NotFound }),
+      exportPortion: async () => assert.fail("nothing of an unknown instance is read"),
     },
     reportInternalFailure: unexpectedInternalFailure,
   });
@@ -294,6 +326,8 @@ function createRoutes(options: Readonly<{
   pageFailure?: Error;
   actorFailure?: Error;
   reportInternalFailure?: InternalFailureReporter;
+  /** The stored heads, in the order in which they are asked for. */
+  storedHeads?: number[];
 }>) {
   return new ExecutionPublicationHttpRoutes({
     actors: {
@@ -323,6 +357,7 @@ function createRoutes(options: Readonly<{
       },
     },
     publications: {
+      headRevision: async () => options.storedHeads?.shift() ?? 2,
       page: async () => {
         options.calls.pages += 1;
         if (options.pageFailure !== undefined) throw options.pageFailure;

@@ -17,6 +17,7 @@ function browser(t: TestContext, answer: (send: (body: BodyInit) => Response) =>
   t.mock.method(globalThis, "fetch", (_input: unknown, init: RequestInit = {}) => new Promise<Response>((resolve, reject) => {
     const signal = init.signal ?? null;
     sent.push({ method: init.method ?? "GET", signal });
+    if (signal?.aborted) reject(signal.reason);
     signal?.addEventListener("abort", () => { reject(signal.reason); });
     const response = answer((body) => new Response(body, { headers: { "content-type": "application/json" } }));
     if (response !== null) resolve(response);
@@ -70,6 +71,60 @@ test("an answer that stops half way ends too, and one that goes on is never cut 
   await pass(45_000);
   for (let turn = 0; turn < 5; turn += 1) await pass(0);
   assert.ok(stopped.end instanceof Error, "nobody waits for the rest");
+});
+
+/** The time limits that are still to run. To be asked for after `browser`, whose clock they stand on. */
+function runningTimers(t: TestContext): Set<unknown> {
+  const running = new Set<unknown>();
+  const { setTimeout: set, clearTimeout: clear } = globalThis;
+  t.mock.method(globalThis, "setTimeout", (run: () => void, ms: number) => {
+    const timer = set(() => { running.delete(timer); run(); }, ms);
+    running.add(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, "clearTimeout", (timer: ReturnType<typeof set>) => { running.delete(timer); clear(timer); });
+  return running;
+}
+
+test("a reading that its owner ends is told by the owner's reason and leaves no time limit behind", async (t) => {
+  let body: ReadableStream<Uint8Array> | null = null;
+  const { sent, pass } = browser(t, (send) => body === null ? null : send(body));
+  const running = runningTimers(t);
+  const settle = async () => { for (let turn = 0; turn < 5; turn += 1) await pass(0); };
+  const read = async (end: AbortSignal) => await (await browserFetch(origin, { signal: end })).text();
+
+  for (const answer of [null, new ReadableStream<Uint8Array>({ start: (controller) => { controller.enqueue(Uint8Array.of(123)); } })]) {
+    body = answer;
+    const owner = new AbortController();
+    const reading = followed(read(owner.signal));
+    await settle();
+    owner.abort();
+    await settle();
+    assert.deepEqual([reading.end === owner.signal.reason, sent.at(-1)?.signal?.aborted, running.size], [true, true, 0]);
+  }
+  const ended = AbortSignal.abort();
+  const late = followed(read(ended));
+  await settle();
+  assert.deepEqual([late.end === ended.reason, sent.at(-1)?.signal?.aborted, running.size], [true, true, 0]);
+});
+
+test("a server that falls silent is told as silent also where the reading has an owner who could have ended it, or names none", async (t) => {
+  let body: ReadableStream<Uint8Array> | null = null;
+  const { pass } = browser(t, (send) => body === null ? null : send(body));
+  const owner = new AbortController();
+  const read = async (end: AbortSignal | null) => await (await browserFetch(origin, { signal: end })).text();
+
+  for (const answer of [null, new ReadableStream<Uint8Array>()]) {
+    for (const end of [owner.signal, null]) {
+      body = answer === null ? null : new ReadableStream<Uint8Array>();
+      const reading = followed(read(end));
+      for (let turn = 0; turn < 5; turn += 1) await pass(0);
+      await pass(45_000);
+      for (let turn = 0; turn < 5; turn += 1) await pass(0);
+      assert.match(String(reading.end), silent);
+    }
+  }
+  assert.equal(owner.signal.aborted, false);
 });
 
 test("a claim, a release and a completion wait for their answer however long it takes, since nobody could tell what became of them", async (t) => {

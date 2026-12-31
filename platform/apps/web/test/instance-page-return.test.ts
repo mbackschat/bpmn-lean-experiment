@@ -10,7 +10,7 @@ import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contract
 import { OperatorAuditApiError } from "../src/operator-audit-api.ts";
 import type { OperatorAuditDownload } from "../src/operator-audit-api.ts";
 import type { ExecutionPublicationDownload } from "../src/process-execution-api.ts";
-import { ProcessExecutionUnavailableError } from "../src/process-execution-api.ts";
+import { ProcessExecutionIncompleteDownloadError, ProcessExecutionUnavailableError } from "../src/process-execution-api.ts";
 import { useExecutionDownload } from "../src/use-execution-download.ts";
 import { useOperatorHistory } from "../src/use-operator-history.ts";
 import { createQueryClient } from "../src/query-client.ts";
@@ -20,15 +20,18 @@ const instance = { processInstanceId: "order-1" } as unknown as PublicProcessIns
 
 test("a download under way when the reader leaves is dropped, tells nothing later and leaves its button free", async () => {
   const asked: PromiseWithResolvers<ExecutionPublicationDownload>[] = [];
-  const api = { getExport: () => { asked.push(Promise.withResolvers()); return asked.at(-1)!.promise; } };
+  const ends: (AbortSignal | undefined)[] = [];
+  const api = { getExport: (_instance: unknown, end?: AbortSignal) => { ends.push(end); asked.push(Promise.withResolvers()); return asked.at(-1)!.promise; } };
   let isActive = true;
   const page = pageOf(() => useExecutionDownload(api, instance, isActive));
   const look = (next: boolean) => { isActive = next; page.draw(); page.draw(); };
   page.result.start();
   page.draw();
   assert.equal(page.result.isPending, true);
+  assert.equal(ends[0]?.aborted, false);
   look(false);
   assert.equal(page.result.isPending, false);
+  assert.equal(ends[0]?.aborted, true, "the server reads on for nobody otherwise");
   look(true);
   asked[0]!.reject(new Error("superseded"));
   await page.settle();
@@ -48,6 +51,12 @@ test("a download under way when the reader leaves is dropped, tells nothing late
   await page.settle();
   page.draw();
   assert.deepEqual([page.result.hasFailed, page.result.why], [true, "It is too old."]);
+  page.result.start();
+  asked[3]!.reject(new ProcessExecutionIncompleteDownloadError());
+  await page.settle();
+  page.draw();
+  assert.deepEqual([page.result.hasFailed, page.result.why],
+    [true, "The file arrived incomplete, so it was not saved. The server's log may say why."]);
   look(false);
   look(true);
   assert.equal(page.result.hasFailed, false, "what failed before the reader left is no news at the return");

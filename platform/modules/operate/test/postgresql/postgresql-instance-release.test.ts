@@ -282,7 +282,7 @@ if (baseUrl === undefined) {
     assert.ok(page.kind === "available");
     assert.deepEqual([page.read.value.headRevision, page.read.value.current?.released, page.read.value.current?.state.status], [2, true, "running"]);
     const exported = await reader.export("ended");
-    assert.equal(exported.kind === "available" && exported.read.value.current?.released, true);
+    assert.equal(exported.kind === "available" && exported.read.value.envelope.current.released, true);
     assert.equal((await repository.read(day)).unknown, 0);
     assert.equal((await readPostgresqlHistoryLosses(runtime, hour)).recovery!.atRisk.instances, 0);
     assert.deepEqual(await unsettledHistories(runtime), []);
