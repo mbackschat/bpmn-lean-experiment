@@ -12,6 +12,7 @@ import type {
 import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
+import { DefinitionCalls } from "./definition-calls.tsx";
 import { DefinitionDecisionFiles } from "./definition-decision-files.tsx";
 import { DefinitionDiagram } from "./definition-diagram";
 import type { CorrelatedMessageApi } from "./correlated-message-api.ts";
@@ -242,6 +243,7 @@ function DefinitionDetails({
       />
       <DefinitionDiagram api={api} definition={definition} />
       <VersionNotices key={`notices:${definition.processId}:${definition.version}`} api={api} definition={definition} deployment={deployment} />
+      <DefinitionCalls key={`calls:${definition.processId}:${definition.version}`} api={api} definition={definition} />
       <DefinitionDecisionFiles key={`decision-files:${definition.processId}:${definition.version}`} api={api} definition={definition} />
       <div ref={triggers}>
         <InlineDisclosure title="Triggers" isExpanded={triggersOpen} onExpandedChange={(expanded) => {

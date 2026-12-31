@@ -282,6 +282,22 @@ export interface DefinitionEngineRegistrationRepository {
   recordEngineRegistration(reference: DefinitionReference, registration: DefinitionEngineRegistration, registered?: RegisteredDefinition | null): Promise<void>;
 }
 
+/** A registered version with the engine's numbers of the processes of its file and the versions that its calls reach; `null` where the engine lost those. */
+export type RegisteredProcesses = Readonly<{ reference: DefinitionReference }> & RegisteredDefinition;
+
+/** What registered versions call. A version from before the store kept it is in no answer. */
+export interface DefinitionCallRepository {
+  registeredProcesses(reference: DefinitionReference): Promise<RegisteredProcesses | null>;
+  /** Every version that has the engine's highest number of a process of its file: the one that calls and starts of that process use. */
+  newestProcesses(): Promise<ReadonlyArray<RegisteredProcesses>>;
+  /** The first `limit` of all other versions that call one of `called`, by process and with later versions first, and how many there are. */
+  olderCallers(called: readonly string[], limit: number): Promise<Readonly<{ callers: ReadonlyArray<RegisteredProcesses>; total: number }>>;
+  /** The digests of the files of those of `references` that are stored, by `versionKey`. */
+  storedSources(references: readonly DefinitionReference[]): Promise<ReadonlyMap<string, string>>;
+}
+
+export const versionKey = ({ processId, version }: DefinitionReference): string => JSON.stringify([processId, version]);
+
 export type UnregisteredVersion = DefinitionReference & Readonly<{ registration: "pending" | "refused" }>;
 
 /** The number under which an engine, named by its first Run, registered each stored version: all that an instance it began by itself tells of its version. An engine put back to an older state gives numbers out again. */

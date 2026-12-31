@@ -5,8 +5,10 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { versionKey } from "./contracts.js";
 import type {
   DecisionElsewhere,
+  DefinitionCallRepository,
   DefinitionDeploymentNumberRepository,
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
@@ -18,13 +20,15 @@ import type {
   NewDefinitionMetadata,
   PendingDefinitionReference,
   PendingProcesses,
+  RegisteredProcesses,
   StoredDecisionFile,
   StoredNumbers,
   StoredProcesses,
   UnregisteredVersion,
 } from "./contracts.js";
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
-import { decodeProcesses, processesOf, processesSqlValues, registeredSqlValues } from "./definition-processes.js";
+import { newestProcessesSql, olderCallersSql, postgresqlJson, registeredProcessesSql } from "./definition-calls-sql.js";
+import { decodeCalls, decodeNumbers, decodeProcesses, processesOf, processesSqlValues, registeredSqlValues, storedName } from "./definition-processes.js";
 import type { NewTimerStart } from "./definition-timer-start-contracts.js";
 import { decodeEngineRegistration, storedNumbersOf, storedVersionNumber, unplacedFirst } from "./definition-values.js";
 import { insertPostgresqlTimerStart } from "./postgresql-definition-timer-start-repository.js";
@@ -56,6 +60,7 @@ export class PostgresqlDefinitionRepository implements
   DefinitionNumberRepository,
   DefinitionEngineRegistrationRepository,
   DefinitionDeploymentNumberRepository,
+  DefinitionCallRepository,
   HumanTaskCatalogRepository
 {
   readonly #runtime: PostgresqlRuntime;
@@ -268,6 +273,39 @@ export class PostgresqlDefinitionRepository implements
     await recordPostgresqlEngineRegistration(this.#runtime, reference, registration, registered);
   }
 
+  async registeredProcesses({ processId, version }: DefinitionReference): Promise<RegisteredProcesses | null> {
+    const { rows: [row] } = await this.#runtime.query({
+      text: registeredProcessesSql(postgresqlJson, ["$1", "$2"]), values: [encodePostgresqlText(processId), version],
+    });
+    return row === undefined ? null : decodeRegisteredProcesses(row);
+  }
+
+  async newestProcesses(): Promise<ReadonlyArray<RegisteredProcesses>> {
+    return (await this.#runtime.query({ text: newestProcessesSql(postgresqlJson) })).rows.map(decodeRegisteredProcesses);
+  }
+
+  async olderCallers(called: readonly string[], limit: number): Promise<Readonly<{ callers: ReadonlyArray<RegisteredProcesses>; total: number }>> {
+    const { rows } = await this.#runtime.query({
+      text: olderCallersSql(postgresqlJson, (name) => `${name} = ANY($1::text[])`, "$2"), values: [called.map(storedName), limit],
+    });
+    return { callers: rows.map(decodeRegisteredProcesses), total: Number(rows[0]?.total ?? 0) };
+  }
+
+  async storedSources(references: readonly DefinitionReference[]): Promise<ReadonlyMap<string, string>> {
+    if (references.length === 0) return new Map();
+    const { rows } = await this.#runtime.query({
+      text: `
+        SELECT definition.process_id, definition.version, definition.source_sha256 FROM bpmn_platform.definition_versions AS definition
+        INNER JOIN unnest($1::bytea[], $2::bigint[]) AS asked (process_id, version)
+          ON asked.process_id = definition.process_id AND asked.version = definition.version
+      `,
+      values: [references.map(({ processId }) => encodePostgresqlText(processId)), references.map(({ version }) => version)],
+    });
+    return new Map(rows.map((row) => [
+      versionKey({ processId: requireNonemptyByteText(row, "process_id"), version: requirePositiveSafeInteger(row, "version") }), String(row.source_sha256),
+    ]));
+  }
+
   async versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionMetadata | null> {
     const { rows: [row] } = await this.#runtime.query({
       text: `
@@ -342,6 +380,14 @@ export class PostgresqlDefinitionRepository implements
       ? null
       : decodeBoundHumanTaskCatalog(row, reference);
   }
+}
+
+function decodeRegisteredProcesses(row: Readonly<Record<string, unknown>>): RegisteredProcesses {
+  return {
+    reference: { processId: requireNonemptyByteText(row, "process_id"), version: requirePositiveSafeInteger(row, "version") },
+    numbers: decodeNumbers(row.engine_versions_json),
+    calls: row.calls_json === null ? null : decodeCalls(row.calls_json),
+  };
 }
 
 /** The number after the highest one given and after `above`; the head stays locked until the version is stored. */

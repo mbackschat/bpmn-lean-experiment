@@ -1,6 +1,7 @@
 import {
   DefinitionDeployStatus,
   ProcessInstanceStartStatus,
+  decodeDefinitionCallsResponse,
   decodeDefinitionDecisionFilesResponse,
   decodeDefinitionDeployResult,
   decodeDefinitionListResponse,
@@ -10,6 +11,7 @@ import {
   decodeLostDefinitionVersionsResponse,
   decodeProcessInstanceStartResult,
   decodePublicApiErrorResponse,
+  definitionCallsPath,
   definitionDecisionFilesPath,
   definitionNoticesPath,
   definitionsCollectionPath,
@@ -28,6 +30,7 @@ import type {
   DefinitionDeployApiErrorCode,
   DefinitionStartApiErrorCode,
   DefinitionVersionStartCommand,
+  DefinitionCallsResponse,
   DefinitionDecisionFilesResponse,
   DefinitionDeployResult,
   DefinitionListResponse,
@@ -221,6 +224,18 @@ export class DefinitionApiClient {
       throw new DefinitionProtocolError("notices response does not match the requested definition version");
     }
     return told;
+  }
+
+  /** What `definition` calls and who calls it, which must be the answer for that very version. */
+  async getCalls(definition: DeployedDefinitionVersion): Promise<DefinitionCallsResponse> {
+    const { processId, version } = definition;
+    const response = await this.#fetch(this.#url(definitionCallsPath(processId, version)), { headers: { accept: "application/json" } });
+    if (response.status !== 200) return await this.#throwApiError(response);
+    const calls = decodeResponse(await readJson(response), decodeDefinitionCallsResponse, "calls response");
+    if (calls.processId !== processId || calls.version !== version) {
+      throw new DefinitionProtocolError("calls response does not match the requested definition version");
+    }
+    return calls;
   }
 
   async getPresentation(

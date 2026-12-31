@@ -14,7 +14,7 @@ import type {
   HumanTaskCatalogProjectionResult,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
+import type { DefinitionCallsResponse, HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
@@ -28,6 +28,7 @@ import {
 } from "./contracts.js";
 import type {
   DecisionElsewhere,
+  DefinitionCallRepository,
   DefinitionDeploymentRequest,
   DefinitionDeploymentResult,
   DefinitionDiagnostic,
@@ -50,6 +51,7 @@ import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDecisionFile, readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { UnproducibleVersion, registerRetainedDefinitionVersion, type EngineAnswer } from "./definition-engine-registration.js";
 import { pendingDeclaring, registerInVersionOrder, type RegistrationOrderOwners } from "./definition-registration-order.js";
+import { readDefinitionCalls } from "./definition-calls.js";
 import { callNotices } from "./call-notices.js";
 import { contentOf, deploymentsRunningOut, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
 import { formNotices, formRefusal } from "./form-notices.js";
@@ -90,7 +92,7 @@ type HumanTaskCatalogProjector = Readonly<{
 export class DefinitionDeploymentService {
   readonly #compiler: DefinitionCompiler & DefinitionVersionRegistrar;
   readonly #artifacts: ExactArtifactStore;
-  readonly #repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository;
+  readonly #repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository;
   readonly #catalogProjector: HumanTaskCatalogProjector | null;
   readonly #wait: (delayMs: number) => Promise<void>;
   readonly #timerStarts: Pick<DefinitionTimerStartService, "followRegistration" | "ofNewVersion"> | null;
@@ -101,7 +103,7 @@ export class DefinitionDeploymentService {
   constructor(
     compiler: DefinitionCompiler & DefinitionVersionRegistrar,
     artifacts: ExactArtifactStore,
-    repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository,
+    repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository,
     catalogProjector: HumanTaskCatalogProjector | null = null,
     wait: (delayMs: number) => Promise<void> = async (delayMs) => { await sleep(delayMs); },
     timerStarts: Pick<DefinitionTimerStartService, "followRegistration" | "ofNewVersion"> | null = null,
@@ -319,6 +321,11 @@ export class DefinitionDeploymentService {
       );
     }
     return Uint8Array.from(bytes);
+  }
+
+  /** What a stored version calls in other files and who calls it; `null` for a version not stored. */
+  async getCalls(reference: DefinitionReference): Promise<DefinitionCallsResponse | null> {
+    return await readDefinitionCalls(this.#repository, reference);
   }
 
   /** The DMN files of a stored version with the other holders of their decisions; `null` for a version not stored. */

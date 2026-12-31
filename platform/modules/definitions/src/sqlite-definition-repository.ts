@@ -1,7 +1,8 @@
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
 import { definitionDecisionFilesTableSql, definitionEngineDeploymentsTableSql, definitionEngineRegistrationsTableSql, definitionProcessesTableSql, definitionVersionsTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
-import { decodeProcesses, processesOf, processesSqlValues, registeredSqlValues } from "./definition-processes.js";
+import { newestProcessesSql, olderCallersSql, registeredProcessesSql, sqliteJson } from "./definition-calls-sql.js";
+import { decodeCalls, decodeNumbers, decodeProcesses, processesOf, processesSqlValues, registeredSqlValues, storedName } from "./definition-processes.js";
 import type { RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 import { withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
@@ -13,8 +14,10 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
 
+import { versionKey } from "./contracts.js";
 import type {
   DecisionElsewhere,
+  DefinitionCallRepository,
   DefinitionDeploymentNumberRepository,
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
@@ -26,6 +29,7 @@ import type {
   NewDefinitionMetadata,
   PendingDefinitionReference,
   PendingProcesses,
+  RegisteredProcesses,
   StoredDecisionFile,
   StoredNumbers,
   StoredProcesses,
@@ -77,6 +81,7 @@ export class SqliteDefinitionRepository implements
   DefinitionNumberRepository,
   DefinitionEngineRegistrationRepository,
   DefinitionDeploymentNumberRepository,
+  DefinitionCallRepository,
   HumanTaskCatalogRepository
 {
   readonly #database: DatabaseSync;
@@ -330,6 +335,29 @@ export class SqliteDefinitionRepository implements
     });
   }
 
+  async registeredProcesses({ processId, version }: DefinitionReference): Promise<RegisteredProcesses | null> {
+    const row = this.#database.prepare(registeredProcessesSql(sqliteJson, ["?", "?"])).get(processId, version);
+    return row === undefined ? null : decodeRegisteredProcesses(row);
+  }
+
+  async newestProcesses(): Promise<ReadonlyArray<RegisteredProcesses>> {
+    return this.#database.prepare(newestProcessesSql(sqliteJson)).all().map(decodeRegisteredProcesses);
+  }
+
+  async olderCallers(called: readonly string[], limit: number): Promise<Readonly<{ callers: ReadonlyArray<RegisteredProcesses>; total: number }>> {
+    const rows = this.#database.prepare(olderCallersSql(sqliteJson, (name) => `${name} IN (SELECT value FROM json_each(?))`, "?"))
+      .all(JSON.stringify(called.map(storedName)), limit);
+    return { callers: rows.map(decodeRegisteredProcesses), total: Number(rows[0]?.total ?? 0) };
+  }
+
+  async storedSources(references: readonly DefinitionReference[]): Promise<ReadonlyMap<string, string>> {
+    const stored = this.#database.prepare("SELECT source_sha256 FROM definition_versions WHERE process_id = ? AND version = ?");
+    return new Map(references.flatMap((reference) => {
+      const row = stored.get(reference.processId, reference.version);
+      return row === undefined ? [] : [[versionKey(reference), requireStringField(row, "source_sha256")] as const];
+    }));
+  }
+
   async versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionMetadata | null> {
     const row = this.#database.prepare(`
       SELECT ${metadataColumns} FROM definition_versions AS definition JOIN definition_engine_deployments AS deployment USING (process_id, version)
@@ -488,6 +516,14 @@ function encodeBoundCatalog(
   return new TextDecoder("utf-8", { fatal: true }).decode(
     serializeHumanTaskCatalogV1(catalog),
   );
+}
+
+function decodeRegisteredProcesses(row: Record<string, SQLOutputValue>): RegisteredProcesses {
+  return {
+    reference: { processId: requireStringField(row, "process_id"), version: requirePositiveSafeIntegerField(row, "version") },
+    numbers: decodeNumbers(row.engine_versions_json),
+    calls: row.calls_json === null ? null : decodeCalls(row.calls_json),
+  };
 }
 
 function decodePendingReference(row: Record<string, SQLOutputValue>): PendingDefinitionReference {

@@ -191,6 +191,32 @@ test("reads a version's notices only as that version's, and those nobody can tel
   await assert.rejects(client.getNotices(definition), DefinitionProtocolError);
 });
 
+test("reads what a version calls and who calls it only as that version's", async () => {
+  const { definition } = deployedResult(encoder.encode("<definitions/>"));
+  const version = (number: number) => ({ processId: "Check", version: number, upload: null });
+  const update = { changes: { listed: [{ processId: "Check", from: [1], to: [] }], more: 0 }, steps: { listed: [{ processId: "Order", file: "Order" }], more: 3 } };
+  const answer = {
+    processId: definition.processId, version: definition.version as number, state: "registered", waitsFor: null, numbers: [{ processId: "Order", version: 1, newest: 2 }],
+    calls: { listed: [{ path: [version(1)], available: 2 }], more: 1, ...update },
+    callersInForce: { listed: [{ caller: version(4), path: [version(1)], available: null, ...update }], more: 0 },
+    olderCallers: { listed: [{ caller: version(3), called: [version(1)] }], more: 0 },
+  };
+  let sent: unknown = answer;
+  const requested: string[] = [];
+  const client = new DefinitionApiClient("https://platform.test/", async (url) => { requested.push(String(url)); return jsonResponse(200, sent); });
+  assert.deepEqual(await client.getCalls(definition), answer);
+  assert.match(requested[0]!, /\/versions\/\d+\/calls$/u);
+  for (const wrong of [
+    { ...answer, version: answer.version + 1 }, { ...answer, state: "other" }, { ...answer, deployment: 7 },
+    { ...answer, calls: { ...answer.calls, more: -1 } }, { ...answer, calls: { ...answer.calls, listed: [{ path: [], available: null }] } },
+  ]) {
+    sent = wrong;
+    await assert.rejects(client.getCalls(definition), DefinitionProtocolError);
+  }
+  sent = { ...answer, calls: null, waitsFor: { processId: "Check", file: "Check", version: null } };
+  assert.deepEqual(await client.getCalls(definition), sent);
+});
+
 for (const [name, id] of [["bare LF", "literal\nID"], ["bare CR", "literal\rID"], ["paired CRLF", "literal\r\nID"]] as const) {
   test(`serialized deployment preserves an overlay ID containing ${name}`, async () => {
     const bytes = encoder.encode("<definitions>literal\r\nID</definitions>");

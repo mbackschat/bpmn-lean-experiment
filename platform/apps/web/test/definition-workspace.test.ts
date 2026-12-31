@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { UnsupportedTaskReason } from "@bpmn-lean/platform-contracts";
-import type { DefinitionDecisionFilesResponse, DefinitionDeployResult, DefinitionNoticesResponse, DeployedDefinitionVersion, DeploymentNotice, LostDefinitionVersionsResponse, PublicTimerStart } from "@bpmn-lean/platform-contracts";
+import type { DefinitionCallsResponse, DefinitionDecisionFilesResponse, DefinitionDeployResult, DefinitionNoticesResponse, DeployedDefinitionVersion, DeploymentNotice, LostDefinitionVersionsResponse, PublicTimerStart } from "@bpmn-lean/platform-contracts";
 import { RouterContextProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { createElement } from "react";
 import type { ComponentType } from "react";
@@ -40,6 +40,9 @@ const module = await bundled("../src/deferred-definition-workspace.tsx") as Read
 }>;
 const { DecisionFileList } = await bundled("../src/definition-decision-files.tsx") as Readonly<{
   DecisionFileList: ComponentType<Readonly<{ answer: DefinitionDecisionFilesResponse }>>;
+}>;
+const { CallsOfVersion } = await bundled("../src/definition-calls.tsx") as Readonly<{
+  CallsOfVersion: ComponentType<Readonly<{ answer: DefinitionCallsResponse; again: null }>>;
 }>;
 const { LostVersions } = await bundled("../src/lost-versions.tsx") as Readonly<{
   LostVersions: ComponentType<Readonly<{ lost: LostDefinitionVersionsResponse; disabled: boolean }>>;
@@ -385,4 +388,63 @@ test("a deployment without notices shows no list", () => {
 
   assert.match(html, /Admitted and deployed/u);
   assert.doesNotMatch(html, /notice|<ul/u);
+});
+
+const noCalls: DefinitionCallsResponse = {
+  processId: "Check", version: 3, state: "registered", waitsFor: null, numbers: [{ processId: "Check", version: 3, newest: 3 }],
+  calls: { listed: [], more: 0, changes: { listed: [], more: 0 }, steps: { listed: [], more: 0 } },
+  callersInForce: { listed: [], more: 0 }, olderCallers: { listed: [], more: 0 },
+};
+const process = (processId: string, version: number) => ({ processId, version, upload: { processId, version } });
+const all = <Entry,>(...listed: readonly Entry[]) => ({ listed, more: 0 });
+const step = (processId: string, file = processId) => ({ processId, file });
+
+/** What a person reads, without the markup. */
+function callsText(answer: Partial<DefinitionCallsResponse>): string {
+  const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory({ initialEntries: ["/"] }) });
+  const element = createElement(CallsOfVersion, { answer: { ...noCalls, ...answer }, again: null });
+  const html = renderToStaticMarkup(createElement(RouterContextProvider, { router, children: element }));
+  assert.doesNotMatch(html, /<button/u, "a person deploys each caller, none is offered for all");
+  return html.replaceAll(/<\/(?:p|li|h2|h3)>/gu, "\n").replaceAll(/<[^>]*>/gu, "").replaceAll(/ +/gu, " ");
+}
+
+test("a process says first how many still use an older version and what that means, then what deploying again changes", () => {
+  assert.equal(callsText({}), "", "one that calls nothing and is not called shows nothing");
+  const text = callsText({
+    callersInForce: all(
+      { caller: process("Order", 4), path: [process("Check", 2)], available: 3, changes: all({ processId: "Check", from: [2], to: [3] }), steps: all(step("Order")) },
+      { caller: process("Return", 1), path: [process("Check", 3)], available: null, changes: all(), steps: all() },
+    ),
+    olderCallers: { listed: [{ caller: process("Order", 3), called: [process("Check", 1)] }], more: 7 },
+  });
+  assert.match(text, /^Calls between processes\nProcesses that call it\n1 process still uses an older version of Check\.\nCheck version 3 is deployed\. Order version 4 still calls Check version 2, even for instances started tomorrow\. Deploy a new version of Order to use version 3\. Existing instances of Order, and starts that name version 4, keep version 2\.\nDeploying Order again would change now:\nCheck: version 3 instead of version 2\n/u);
+  assert.match(text, /This process calls the newest version:\nReturn version 1 →calls Check version 3\n/u);
+  assert.match(text, /Older versions that call it\nOnly starts that name one of these versions use it\.\nOrder version 3 calls Check version 1\n7 more older versions are not listed\./u);
+  assert.match(text, /Instances that wait inside a calling process are not reached from here\. Open the calling process\./u);
+});
+
+test("a chain is told as its present way, with what is available and the files to deploy in their order", () => {
+  const text = callsText({
+    processId: "Order", version: 4, numbers: [{ processId: "Order", version: 4, newest: 4 }],
+    calls: { ...all({ path: [process("Check", 2)], available: null }, { path: [process("Check", 2), process("Score", 1)], available: 2 }),
+      changes: all(), steps: all(step("Check", "Credit"), step("Order")) },
+  });
+  assert.match(text, /Score version 2 is deployed\. Order version 4 still calls Score version 1 through Check version 2, even for instances started tomorrow\. To use version 2, deploy the files below in their order\./u);
+  assert.match(text, /Deploying Order alone would change nothing yet\.\nDeploy Check, which is in the file of Credit, and see on its page that the new version calls the newest ones\.\nDeploy Order, and see that it calls the version deployed before\.\n/u);
+  assert.match(text, /Order version 4 →calls Check version 2 →calls Score version 1: Score version 2 is available\n/u);
+  assert.doesNotMatch(text, /not reached from here/u);
+});
+
+test("an older version gives no advice, a waiting one says for what it waits, and an unknown called version says so", () => {
+  const calls = { ...all({ path: [{ processId: "Score", version: 1, upload: null }], available: 2 }), changes: all({ processId: "Score", from: [1], to: [2] }), steps: all(step("Check")) };
+  const older = callsText({ numbers: [{ processId: "Check", version: 3, newest: 5 }], calls });
+  assert.match(older, /A newer version is deployed\. Only starts that name this one use it/u);
+  assert.match(older, /Score version 1 \(this platform does not know this version\)/u);
+  assert.doesNotMatch(older, /Deploy/u);
+  const waiting = callsText({ state: "pending", numbers: [], waitsFor: { processId: "Score", file: "Score", version: 1 } });
+  assert.match(waiting, /The engine has not taken this version yet[\s\S]*It waits for Score, which it calls: version 1 of Score was sent earlier and is not taken yet either\./u);
+  assert.match(callsText({ calls: null }), /The engine no longer tells which versions this one calls\./u);
+  const numbered = callsText({ numbers: [{ processId: "Check", version: 5, newest: 5 }], callersInForce: all({
+    caller: { ...process("Order", 2), upload: { processId: "Credit", version: 1 } }, path: [{ ...process("Check", 5), upload: { processId: "Check", version: 3 } }], available: null, changes: all(), steps: all() }) });
+  assert.match(numbered, /In the engine this upload is Check version 5\.[\s\S]*Order version 2 \(your upload 1 of Credit\) →calls Check version 5 \(your upload 3\)/u);
 });

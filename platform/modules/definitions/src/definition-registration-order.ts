@@ -83,7 +83,7 @@ async function answerOfPassed(
 }
 
 /** The pending version that a pending one waits for, `null` where it calls none. Two that call each other wait for neither. */
-function pendingCall(waiting: readonly PendingProcesses[], processId: string, version: number): UnfitCall | null {
+export function pendingCall(waiting: readonly PendingProcesses[], processId: string, version: number): Extract<UnfitCall, { kind: "pending" }> | null {
   const own = waiting.find((one) => one.processId === processId && one.version === version);
   if (own === undefined) return null;
   for (const called of own.called) {

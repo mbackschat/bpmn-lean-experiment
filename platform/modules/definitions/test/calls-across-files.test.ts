@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { decodeDefinitionCallsResponse, definitionCallsPath } from "@bpmn-lean/platform-contracts";
+import type { DefinitionCallsResponse, PublicProcessVersion } from "@bpmn-lean/platform-contracts";
 import { CallerGateway } from "@bpmn-lean/platform-engine-gateway/testing";
 import { DefinitionRegistrationStatus, definitionCalledOvertakenCode } from "@bpmn-lean/platform-engine-gateway";
 import { DefinitionHttpRoutes, DefinitionStartService, versionReplacedCode } from "@bpmn-lean/platform-definitions";
@@ -47,7 +49,12 @@ function platform() {
   };
   const state = async (processId: string, version: number) => await definitions.engineRegistration({ processId, version });
   const down = (): never => { throw new Error("engine unavailable"); };
-  return { deployment, engine, definitions, deploy, state, failing, asked, reported, down, host };
+  const calls = async (processId: string, version: number): Promise<DefinitionCallsResponse> => {
+    const response = await routes.handle(new Request(`http://localhost${definitionCallsPath(processId, version)}`));
+    assert.equal(response!.status, 200);
+    return decodeDefinitionCallsResponse(await response!.json());
+  };
+  return { deployment, engine, definitions, routes, calls, deploy, state, failing, asked, reported, down, host };
 }
 const unreported = { reportFailure: (error: unknown): never => { throw error; } };
 
@@ -143,4 +150,104 @@ test("a repeated recovery tells each failure once", async () => {
   const reported: unknown[] = [];
   for (let round = 0; round < 3; round += 1) await deployment.reconcileAll({ reportFailure: (error) => { reported.push(error); } });
   assert.equal(reported.length, 1);
+});
+
+/** `Order 1`, and with the file it came with where that has another number or name. */
+const name = ({ processId, version, upload }: PublicProcessVersion): string =>
+  `${processId} ${String(version)}${upload === null ? " (unknown)" : upload.processId === processId && upload.version === version ? "" : ` (${upload.processId} ${String(upload.version)})`}`;
+const way = (path: readonly PublicProcessVersion[]): string => path.map(name).reduce((all, one) => `${all} > ${one}`);
+
+/** The example of the design: `Order` calls `Check`, which calls `Score`, and there is a second `Score`. */
+async function chain() {
+  const made = platform();
+  for (const processes of [{ id: "Score" }, { id: "Check", calls: ["Score"] }, { id: "Order", calls: ["Check"] }, { id: "Score" }]) {
+    assert.equal((await made.deploy(file(processes)))[0], 201);
+  }
+  return made;
+}
+
+test("a version tells the way to each version that it calls, what is newer and which files to deploy in which order", async () => {
+  const { calls, deploy } = await chain();
+  const order = async (version: number) => {
+    const { state, numbers, calls: own } = await calls("Order", version);
+    return [state, numbers, own!.listed.map(({ path, available }) => [way(path), available]), own!.changes.listed, own!.steps.listed.map(({ processId }) => processId)];
+  };
+  assert.deepEqual(await order(1), ["registered", [{ processId: "Order", version: 1, newest: 1 }], [["Check 1", null], ["Check 1 > Score 1", 2]],
+    [], ["Check", "Order"]], "alone it would still reach the first Score");
+  assert.equal((await deploy(file({ id: "Check", calls: ["Score"] })))[0], 201);
+  assert.deepEqual((await order(1)).slice(2), [[["Check 1", 2], ["Check 1 > Score 1", 2]],
+    [{ processId: "Check", from: [1], to: [2] }, { processId: "Score", from: [1], to: [2] }], ["Order"]]);
+  assert.equal((await deploy(file({ id: "Order", calls: ["Check"] })))[0], 201);
+  assert.deepEqual((await order(2)).slice(2), [[["Check 2", null], ["Check 2 > Score 2", null]], [], []]);
+});
+
+test("a called process is deployed before its callers through every step of a chain, one that two of them call once", async () => {
+  const { calls, deploy } = platform();
+  for (const processes of [{ id: "Rate" }, { id: "Score", calls: ["Rate"] }, { id: "Check", calls: ["Score"] }, { id: "Price", calls: ["Score"] }, { id: "Order", calls: ["Price", "Check"] }, { id: "Rate" }]) {
+    assert.equal((await deploy(file(processes)))[0], 201);
+  }
+  const steps = (await calls("Order", 1)).calls!.steps.listed.map(({ processId }) => processId);
+  assert.deepEqual([steps[0], steps.slice(1, 3).sort(), steps.slice(3)], ["Score", ["Check", "Price"], ["Order"]]);
+  for (const id of steps) await deploy(file({ id, calls: id === "Score" ? ["Rate"] : id === "Order" ? ["Price", "Check"] : ["Score"] }));
+  const { listed, steps: none } = (await calls("Order", 2)).calls!;
+  assert.deepEqual([listed.map(({ path, available }) => [name(path.at(-1)!), available]).sort(), none.listed],
+    [[["Check 2", null], ["Price 2", null], ["Rate 2", null], ["Score 2", null]], []], "followed in this order, everything is the newest");
+});
+
+test("a process tells the versions in use that call it, those behind first, apart from the older ones that a start can still name", async () => {
+  const { calls, deploy } = await chain();
+  const callers = async (processId: string, version: number) => {
+    const { callersInForce, olderCallers } = await calls(processId, version);
+    return [callersInForce.listed.map(({ caller, path, available, steps }) => [name(caller), way(path), available, steps.listed.map((step) => step.processId)]),
+      olderCallers.listed.map(({ caller, called }) => [name(caller), called.map(name)]), callersInForce.more, olderCallers.more];
+  };
+  const behind = [[["Check 1", "Score 1", 2, ["Check"]], ["Order 1", "Check 1 > Score 1", 2, ["Check", "Order"]]], [], 0, 0];
+  assert.deepEqual(await callers("Score", 2), behind);
+  assert.deepEqual(await callers("Score", 1), behind, "the same on every version of the process");
+  await deploy(file({ id: "Check", calls: ["Score"] }));
+  assert.deepEqual(await callers("Score", 2), [[["Order 1", "Check 1 > Score 1", 2, ["Order"]], ["Check 2", "Score 2", null, []]], [["Check 1", ["Score 1"]]], 0, 0]);
+  assert.deepEqual(await callers("Order", 1), [[], [], 0, 0]);
+});
+
+test("a called version whose file this platform does not have is told as unknown, and one of another file by that file", async () => {
+  const { calls, deploy, definitions } = platform();
+  await deploy(file({ id: "Credit" }, { id: "Score" }));
+  await deploy(file({ id: "Order", calls: ["Score"] }));
+  assert.deepEqual((await calls("Order", 1)).calls!.listed.map(({ path }) => way(path)), ["Score 1 (Credit 1)"]);
+  assert.deepEqual((await calls("Credit", 1)).callersInForce.listed.map(({ caller, path }) => [name(caller), way(path)]), [["Order 1", "Score 1 (Credit 1)"]]);
+  definitions.storedSources = async () => new Map([["[\"Credit\",1]", "f".repeat(64)]]);
+  assert.deepEqual((await calls("Order", 1)).calls!.listed.map(({ path }) => way(path)), ["Score 1 (unknown)"], "another file under the same number is not it");
+});
+
+test("a version that waits tells for what, one whose calls the engine lost says so, and one not stored is not found", async () => {
+  const { calls, deploy, definitions, failing, down, routes, deployment } = platform();
+  failing.set("Check", [down]);
+  await deploy(file({ id: "Check" }));
+  await deploy(file({ id: "Order", calls: ["Check"] }));
+  const { state, waitsFor, calls: none } = await calls("Order", 1);
+  assert.deepEqual([state, waitsFor, none!.listed], ["pending", { processId: "Check", file: "Check", version: 1 }, []]);
+  await deployment.reconcileAll(unreported);
+  const record = await definitions.registeredProcesses({ processId: "Order", version: 1 });
+  definitions.registeredProcesses = async () => ({ ...record!, calls: null });
+  assert.equal((await calls("Order", 1)).calls, null);
+  assert.equal((await routes.handle(new Request(`http://localhost${definitionCallsPath("Order", 9)}`)))!.status, 404);
+});
+
+test("each list ends at its bound and says how many more there are", async () => {
+  const { calls, deploy, definitions } = platform();
+  await deploy(file({ id: "Check" }));
+  await deploy(file({ id: "Order", calls: ["Check"] }));
+  const order = (await definitions.get({ processId: "Order", version: 1 }))!;
+  const own = (await definitions.registeredProcesses({ processId: "Order", version: 1 }))!;
+  for (let at = 0; at < 51; at += 1) {
+    for (const version of [1, 2]) {
+      const processId = `Caller_${String(at).padStart(2, "0")}`;
+      const stored = await definitions.allocateNext({ ...order, processId }, null, []);
+      await definitions.recordEngineRegistration(stored, { state: "registered" }, { numbers: [{ processId, version }],
+        calls: own.calls!.map((call) => ({ ...call, caller: { processId, version, deployedAs: { processId, version, sourceSha256: order.source.sha256 } } })) });
+    }
+  }
+  const { callersInForce, olderCallers } = await calls("Check", 1);
+  assert.deepEqual([callersInForce.listed.length, callersInForce.more, olderCallers.listed.length, olderCallers.more], [50, 2, 50, 1]);
+  assert.equal((await calls("Caller_50", 2)).calls!.listed.length, 1, "one beyond the bound is found on its own page");
 });
