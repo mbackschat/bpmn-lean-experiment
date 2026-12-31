@@ -12,13 +12,13 @@ import { after, before, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { Context } from "@temporalio/activity";
-import { Client, Connection, WorkflowUpdateFailedError, WorkflowUpdateStage, isGrpcServiceError } from "@temporalio/client";
+import { Client, Connection, WithStartWorkflowOperation, WorkflowUpdateFailedError, WorkflowUpdateStage, isGrpcServiceError } from "@temporalio/client";
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
 import { DefaultLogger, Worker, bundleWorkflowCode, type WorkflowBundle } from "@temporalio/worker";
 
 import { ProcessClient } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
-import { runIsClosing } from "@bpmn-lean/temporal-host/transmissions";
+import { runIsClosing, updatesSpent } from "@bpmn-lean/temporal-host/transmissions";
 
 import {
   add, addAndRoll, command, commanded, held, ledger, lender, note, release, releaseAndRoll, roll, sender, state, type LedgerInput, type Lending,
@@ -194,6 +194,29 @@ test("an Update beyond the limit of a Run is refused without a trace, and the ne
   assert.equal(await sending.result(), `call ${String(totalLimit + 1)} in run 2`);
   assert(!accepted(await eventsOf(target, runId)).includes("late"));
   assert.deepEqual(accepted(await eventsOf(target, await runOf(target))), ["late"]);
+});
+
+// The population's Activities send over their Worker's connection, whose errors hold the server's text elsewhere (`updatesSpent`).
+test("an Update beyond the limit of a Run, one sent with a start included, is known for that over a client's and a Worker's connection", bounded, async (t: TestContext) => {
+  const target = "full-run-by-both";
+  await startLedger(target);
+  await fill(target, 1);
+  const workers = new Client({ connection: environment.nativeConnection, namespace: environment.client.options.namespace });
+  for (const [connection, client] of [["a client's", direct], ["a Worker's", workers]] as const) {
+    const startWorkflowOperation = new WithStartWorkflowOperation(ledger, {
+      taskQueue, workflowId: target, workflowIdConflictPolicy: "USE_EXISTING", args: [{ run: 1, applied: [], calls: [], holdsActivity: false }],
+    });
+    for (const [sending, call] of [
+      ["alone", () => client.workflow.getHandle(target).executeUpdate(add, { args: ["late"], updateId: "late" })],
+      ["with a start", () => client.workflow.executeUpdateWithStart(add, { args: ["late"], updateId: "late", startWorkflowOperation })],
+    ] as const) {
+      const error = await call().then(() => assert.fail("the server took an Update it was to refuse"), (refused: unknown) => refused);
+      const cause = error instanceof Error && !isGrpcServiceError(error) ? error.cause : error;
+      if (isGrpcServiceError(cause)) t.diagnostic(`${sending} over ${connection} connection: ${JSON.stringify({ code: cause.code, details: cause.details, message: cause.message })}`);
+      assert.ok(updatesSpent(error), `${sending} over ${connection} connection: ${String(error)}`);
+    }
+  }
+  assert.equal((await chain(target).query(state)).calls.length, totalLimit);
 });
 
 test("an Update beyond those in flight is refused without a trace, and the next Run takes its repeat", bounded, async (t: TestContext) => {

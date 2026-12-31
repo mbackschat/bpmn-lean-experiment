@@ -289,6 +289,32 @@ test("a delivery to a Run that takes no Update any more is refused for that, unl
   }
 });
 
+// Each of them would otherwise be repeated for as long as the Run lasts, and the whole population would wait with it.
+test("whatever else the population sends such a Run is not repeated: a start is read from the chain, a refusal and a wake are left out", async () => {
+  const text = "The limit on the total number of distinct updates in this workflow has been reached (2000).";
+  // An Update-with-Start names the refusal in the message alone; over a client's connection the details are of the call that holds both.
+  for (const details of ["Update-with-Start could not be executed.", ""]) {
+    const spent = new ServiceError("Workflow Update failed", { cause: Object.assign(new Error(text), { code: 9, details, metadata: { get: () => [] } }) });
+    let sent = 0;
+    const refused = () => { sent += 1; return Promise.reject(spent); };
+    const chain = (startOutcome: unknown, deployment = true) => new MockActivityEnvironment({ currentAttemptScheduledTimestampMs: Date.now() }, { client: {
+      withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(), withDeadline: <R>(_until: number, call: () => Promise<R>): Promise<R> => call(),
+      ...describes((workflowId) => workflowId.includes("deployment") && !deployment ? null : statusCodes.RUNNING),
+      workflow: { executeUpdateWithStart: refused, getHandle: (workflowId: string) => ({ executeUpdate: refused, query: async ({ name }: { readonly name: string }) => {
+        if (name !== "program") return textPage(startOutcome, 0);
+        return deployment ? {} : Promise.reject(new WorkflowNotFoundError("workflow not found", workflowId, undefined));
+      } }) },
+    } as unknown as Client });
+    const { startPopulation, refuseRegistration, wakePopulationEmit } = createPopulationActivities();
+    assert.deepEqual(await chain(committed).run(startPopulation, requests.startPopulation), alone(committed), "it started before");
+    assert.deepEqual(await chain(null).run(startPopulation, requests.startPopulation), alone({ kind: "identityInUse" }), "a caller started it");
+    assert.deepEqual(await chain(committed, false).run(startPopulation, requests.startPopulation), alone(committed), "it started before its deployment was lost");
+    assert.equal(await chain(null).run(refuseRegistration, requests.refuseRegistration), undefined);
+    assert.equal(await chain(null).run(wakePopulationEmit, requests.wakePopulationEmit), undefined);
+    assert.equal(sent, 5);
+  }
+});
+
 test("a delivery whose closed receiver cannot be read is no verdict", async () => {
   const unread = new Error("no Worker answers the Query");
   await assert.rejects(deliveredAfter(unfinished, { get: () => { throw unread; } } as unknown as ReadonlyMap<string, unknown>, "TERMINATED"), unread);

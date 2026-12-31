@@ -208,6 +208,7 @@ import {
   type HostActivities,
   type HostConfig,
   type HostSnapshot,
+  type PopulationUpdate,
   type ProcessResult,
   type ReleaseReceipt,
   type ProgramVerdict,
@@ -504,6 +505,17 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       inFlight -= 1;
     }
   });
+  /**
+   * What a Run past `populationUpdatesPerRun` does with a new Update of its population, by its name, each its validator.
+   * It takes a start's question, asked once by an identifier of its own, and the refusal of a registration, one for each
+   * delivery it took at most, in the places left.
+   */
+  const populationValidators = {
+    emitWake: (_wake: EmitWake): void => { refuseBeyond(populationFence(accepted)); },
+    populationDeliver: (sent: PopulationDelivery): void => { judgeDelivery(sent); },
+    populationStart: (_reach: string): void => undefined,
+    registrationRefused: (_refusal: RefusedRegistration): void => undefined,
+  } satisfies Record<PopulationUpdate, (given: never) => void>;
   const refuseBeyond = (bound: CapacityBound | null): void => {
     if (bound !== null) throw rejection(capacityCode(bound));
   };
@@ -522,7 +534,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   // A wake that is refused is not missed: the chain's own Timer offers again.
   setHandler(emitWakeUpdate, counted((wake: EmitWake) => {
     offers = handedBack(offers, wake);
-  }), { validator: (_wake: EmitWake) => { refuseBeyond(populationFence(accepted)); } });
+  }), { validator: populationValidators.emitWake });
   setHandler(publicationQuery, (afterRevision, limit) => readPage(log, afterRevision, limit));
   /** Whether the Run's start committed nothing, so a `settle` waiting for it answers that it did not. */
   let notStarted = false;
@@ -600,6 +612,23 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (judged.committed && (hasEnded(judged.view) || letsRunGoOn(judged.view))) return null;
     return { kind: "failed", failure: populationPort.capacityFailure(judged.committed ? capacityCode(bound) : judged.code) };
   };
+  /**
+   * Refuses a delivery that a full Run does not take (`refusedByFull`), and one whose step throws while the chain owes an
+   * earlier hand-off. The ingress performs what a delivery throws at once, before a hand-off of an earlier step that stands
+   * in its queue or is still on its way there, so such a step waits for those: the ingress performs them and delivers again.
+   */
+  const judgeDelivery = ({ deliveryId, delivery, performing }: PopulationDelivery): void => {
+    const full = populationFence(accepted);
+    const owed = held.emits.find(({ revision }) => performing === null || revision > performing);
+    if ((full === null && owed === undefined) || instance === null || over() || delivered(deliveryId) !== undefined) return;
+    const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
+    const step = derivedRefusal(frame, origin, delivery) ?? populationPort.populationReach(program, instance.state, delivery, instant());
+    // A full Run gives the answer with its refusal, which keeps none: nothing changed, and only the ingress remembers it.
+    const refused = full === null ? null : refusedByFull(full, deliveryId, step, origin);
+    if (full !== null && refused !== null) throw rejection(capacityCode(full), named(refused));
+    if (owed === undefined || step.kind !== "committed" || populationPort.intentsOf(program, step.state).length === 0) return;
+    throw rejection(earlierEmitOwed, { revision: owed.revision, commandId: owed.commandId, count: owed.held.intents.length } satisfies OwedEmit);
+  };
   setHandler(populationDeliverUpdate, counted(async ({ reach, deliveryId, delivery }: PopulationDelivery) => {
     // One that is there before the start's verdict waits for it; a start that committed nothing leaves nobody to reach.
     if (instance === null && !notStarted) await condition(() => instance !== null || notStarted);
@@ -614,27 +643,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const outcome = named(judged);
     if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
     return told(outcome, reach);
-  }), {
-    // The ingress performs what a delivery throws at once, before a hand-off of an earlier step that stands in its queue
-    // or is still on its way there. So a step that throws waits for those: the ingress performs them and delivers again.
-    validator: ({ deliveryId, delivery, performing }: PopulationDelivery) => {
-      const full = populationFence(accepted);
-      const owed = held.emits.find(({ revision }) => performing === null || revision > performing);
-      if ((full === null && owed === undefined) || instance === null || over() || delivered(deliveryId) !== undefined) return;
-      const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
-      const step = derivedRefusal(frame, origin, delivery) ?? populationPort.populationReach(program, instance.state, delivery, instant());
-      // A full Run gives the answer with its refusal, which keeps none: nothing changed, and only the ingress remembers it.
-      const refused = full === null ? null : refusedByFull(full, deliveryId, step, origin);
-      if (full !== null && refused !== null) throw rejection(capacityCode(full), named(refused));
-      if (owed === undefined || step.kind !== "committed" || populationPort.intentsOf(program, step.state).length === 0) return;
-      throw rejection(earlierEmitOwed, { revision: owed.revision, commandId: owed.commandId, count: owed.held.intents.length } satisfies OwedEmit);
-    },
-  });
+  }), { validator: populationValidators.populationDeliver });
   // A refusal may arrive long after its registration: it says nothing once a later one was handed over, or one of its
   // revision or a later one stands. The main loop's own registration then decides.
   setHandler(registrationRefusedUpdate, counted(({ revision, code }: RefusedRegistration) => {
     if (handedOver?.revision === revision && standing < revision) haltUnregistered(code);
-  }));
+  }), { validator: populationValidators.registrationRefused });
   let startAsked = false;
   setHandler(populationStartedUpdate, counted(async (reach: string) => {
     startAsked = true;
@@ -644,7 +658,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     await condition(() => startOutcome !== null);
     if (startOutcome === null) throw new TypeError("population start without an outcome");
     return told(startOutcome, reach);
-  }));
+  }), { validator: populationValidators.populationStart });
 
   /** What the population start did when nobody asked for it, until a registration keeps it. */
   let untold: ReachOutcome | null = null;

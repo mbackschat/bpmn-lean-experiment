@@ -22,6 +22,7 @@ const { createPopulationActivities } = await load("population-activities") as ty
 const { waitingQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
 const { populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 const { TimerDriverState, beginDriver } = await load("timer-driver") as typeof import("../src/timer-driver.ts");
+const { populationUpdates } = await load("protocol") as typeof import("../src/protocol.ts");
 const { workerParts } = await load("worker") as typeof import("../src/worker.ts");
 
 type Name = keyof PopulationActivities;
@@ -42,8 +43,8 @@ const partsOf = (text: string, heading: RegExp): ReadonlyMap<string, string> => 
 /** The rows of the architecture's places table: who receives which Updates, and what their handlers wait for. */
 const places = (await readFile(new URL("../../../docs/kernel/ARCHITECTURE-SPEC.md", import.meta.url), "utf8")).split("#### Places for Updates")[1]!
   .split("\n\n").find((block) => block.startsWith("| Receiver | Update |"))!.split("\n").slice(2).flatMap((row) => {
-    const [, receiver, updates, , waits] = row.split("|").map((cell) => cell.trim());
-    return [...updates!.matchAll(/`(\w+)`/gu)].map(([, name]) => ({ receiver: receiver!, name: name!, waits: waits! }));
+    const [, receiver, updates, sender, waits] = row.split("|").map((cell) => cell.trim());
+    return [...updates!.matchAll(/`(\w+)`/gu)].map(([, name]) => ({ receiver: receiver!, name: name!, sender: sender!, waits: waits! }));
   });
 /** The constants of `protocol.ts` that define an Update, each with its name; the ingress's and a chain's `command` are two. */
 const defined = [...sourceOf("protocol.ts").matchAll(/export const (\w+Update) = defineUpdate\b(?:<[^;]*>)?\("(\w+)"\)/gu)].map(([, constant, name]) => ({ constant: constant!, name: name! }));
@@ -83,6 +84,19 @@ test("the code tells of every Activity which Updates it sends, and only this mod
   const senders = [...sources].filter(([, text]) => ingressUpdates.some(({ constant }) => words(text).has(constant))).map(([name]) => name).sort();
   assert.deepEqual(senders, ["population-activities.ts", "population-client.ts", "population-ingress.ts", "protocol.ts"]);
   assert.ok(waiting.includes("registerPopulation"), "the reading finds what it is for");
+});
+
+test("every Update that the ingress sends a chain says what a full Run does with it, and is sent by what looks for the Run's last", () => {
+  const sent = places.filter(({ receiver, sender }) => receiver === "Process chain" && sender.startsWith("the ingress")).map(({ name }) => name);
+  assert.deepEqual(Object.keys(populationUpdates).sort(), sent.sort());
+  const activities = sourceOf("population-activities.ts");
+  for (const name of sent) {
+    const { constant } = defined.find((update) => update.name === name)!;
+    const sendings = [...activities.matchAll(new RegExp(`(?:executeUpdate|executeUpdateWithStart)\\(${constant}\\b`, "gu"))];
+    assert.ok(sendings.length > 0, name);
+    for (const { index } of sendings) assert.ok(activities.slice(0, index).split("unlessSpent(").at(-1)!.startsWith(`"${name}"`), name);
+    assert.ok(sourceOf("workflow-host.ts").includes(`{ validator: populationValidators.${name} }`), name);
+  }
 });
 
 test("an Activity that sends the ingress an Update has the waiting queue, and every other the engine's", () => {

@@ -110,17 +110,19 @@ export function runIsClosing(error: unknown): boolean {
 
 /** The gRPC status FAILED_PRECONDITION, which the SDK does not repeat. */
 const failedPrecondition = 9;
-/** How the message begins with which the server refuses the first Update beyond `history.maxTotalUpdates` (Server 1.31.2, `temporal-premises.temporal-test.ts`). */
+/** What the message holds with which the server refuses the first Update beyond `history.maxTotalUpdates` (Server 1.31.2, `temporal-premises.temporal-test.ts`). */
 const updatesSpentMessage = "The limit on the total number of distinct updates in this workflow has been reached";
 
 /**
  * Whether the server refused an Update since its Run accepted all the 2,000 one takes. It says so before it hands the Update to
- * the Run, which so knows nothing of it; the next Run takes Updates again. Over a Worker's connection the SDK leaves `details`
- * empty (`runIsClosing`), so the message is read there.
+ * the Run, which so knows nothing of it; the next Run takes Updates again. The server's text stands in `details` over a client's connection, and over a Worker's
+ * in the error's own message alone (`@temporalio/core-bridge` 1.27.0, `src/client.rs` 226: `cx.error(self.message())`, which
+ * sets no `details`). For an Update-with-Start the SDK puts it into the message too, over either (`@temporalio/client`
+ * 1.27.0, `helpers.ts`, `rethrowKnownErrorTypes`), and leaves in `details` what the server said of the whole call.
  */
 export function updatesSpent(error: unknown): boolean {
   for (let cause = error; cause instanceof Error; cause = cause.cause) {
-    if (isGrpcServiceError(cause)) return cause.code === failedPrecondition && (cause.details || cause.message).includes(updatesSpentMessage);
+    if (isGrpcServiceError(cause)) return cause.code === failedPrecondition && [cause.details, cause.message].some((text) => text.includes(updatesSpentMessage));
   }
   return false;
 }
