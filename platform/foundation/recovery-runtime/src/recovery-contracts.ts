@@ -121,13 +121,21 @@ export enum RecoveryHandlerOutcomeKind {
 export type RecoveryCause = Readonly<{ error: unknown }> | null;
 
 /** That a write ended its item for good without what the item was for. `reason` is one of a few fixed codes and quotes nothing stored. */
-export type RecoveryGivenUp = Readonly<{ reason: string }>;
+export type RecoveryGivenUp = Readonly<{ reason: string; cause?: RecoveryCause }>;
 
 /**
- * `ifRefused` is written with the return of the item where PostgreSQL refused the values that `apply` wrote (classes 22 and 23 of its error
- * codes): the item may stay so for good, and this is what somebody can learn of it. Any other failure may pass by itself.
+ * How a write failed for its item alone: PostgreSQL refused its values (classes 22 and 23 of its error codes), or its own work threw
+ * between two statements. A statement that failed in any other way tells of the database, which every item would meet.
  */
-type WrittenOutcome<Applied> = Readonly<{ apply: (session: PostgresqlSession) => Promise<Applied>; ifRefused?: RecoveryDatabaseApply }>;
+export type RecoveryItemFailure = "refusedValues" | "threw";
+
+/**
+ * `ifFailed` is written with the return of the item where `apply` failed for the item alone: it may stay so for good, and this is what
+ * somebody can learn of it. Any other failure may pass by itself.
+ */
+type WrittenOutcome<Applied> = Readonly<{
+  apply: (session: PostgresqlSession) => Promise<Applied>; ifFailed?: (session: PostgresqlSession, failure: RecoveryItemFailure) => Promise<void>;
+}>;
 
 export type RecoveryHandlerOutcome = Readonly<{ cause: RecoveryCause }> & (
   | Readonly<{ kind: RecoveryHandlerOutcomeKind.Complete }> & WrittenOutcome<RecoveryGivenUp | void>
@@ -168,10 +176,10 @@ export type RecoveryLoopOptions = Readonly<{
   createLeaseToken: () => string;
   listCandidateKeys: () => Promise<RecoveryCandidatePage>;
   /**
-   * Which items the family never read, for a family whose readers miss such an item more than they miss a fresh reading of
-   * another; the item waiting longest comes first. One of each four claims is for their first attempts while others are due too.
+   * Which items wait for work that may take long for each of them, so that the ones of `listCandidateKeys` must not wait behind them. One of
+   * each four claims is for their first attempts while others are due too. One that is on that page as well counts as one of the others.
    */
-  listNeverRead?: () => Promise<RecoveryCandidatePage>;
+  listBacklog?: () => Promise<RecoveryCandidatePage>;
   /**
    * Which items somebody asks to be read now, the one asked for first at the front, whether or not they are on the page of
    * `listCandidateKeys`. One of each four claims is for them while others are due too. It is asked anew at each such claim, and

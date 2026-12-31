@@ -27,13 +27,12 @@ export const context = {
   head_revision: "3",
   producer_head_revision: "3",
   current_json: canonical(secondPage().current),
-  last_complete_observed_at_epoch_ms: "999",
+  confirmed_at_epoch_ms: "999",
   current_process_status: "running", current_stopped: null, execution_gaps: [],
   occurrence_identity_json: JSON.stringify(identity),
   occurrence_status: "healthy",
   occurrence_head_revision: "3",
   occurrence_producer_head_revision: "3",
-  occurrence_observed_at_epoch_ms: "999",
   occurrence_open_count: "1",
 } as const;
 const noBatch = {

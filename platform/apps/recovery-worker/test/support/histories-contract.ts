@@ -1,0 +1,202 @@
+/** How the one reading of an instance brings its stored history on, and what becomes of the lists meanwhile, over SQLite and over the real database. */
+import assert from "node:assert/strict";
+
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+
+import { maxAgeMs, openLists } from "./open-lists.ts";
+import type { OpenLists } from "./open-lists.ts";
+
+const minute = 60_000;
+
+/** Of which instances both lists have entries, which must be the same, without any that is missing or old. */
+async function current(p: OpenLists): Promise<readonly string[]> {
+  const [incidents, work] = await Promise.all(p.lists().map(async (list) => {
+    const { told, unread, aged } = await list.read();
+    assert.deepEqual([unread, aged], [[], undefined], list.name);
+    return told.toSorted();
+  }));
+  assert.deepEqual(incidents, work);
+  return work!;
+}
+
+/** The head of the instance's page and how old it says that it is, or that there is none. */
+async function pageOf(p: OpenLists, id: string) {
+  const read = await p.pages.page(id, { afterRevision: 0, limit: 1 });
+  if (read.kind === "unavailable" && read.cause !== undefined) throw read.cause;
+  return read.kind === "available" ? { head: read.read.value.headRevision, isAged: Date.now() - read.read.freshness!.observedAfterEpochMs > maxAgeMs / 2 } : read.kind;
+}
+
+const faultsOf = async (runtime: PostgresqlRuntime) =>
+  (await runtime.query({ text: "SELECT process_instance_id, part, code FROM bpmn_platform.operate_history_faults ORDER BY process_instance_id" })).rows
+    .map(({ process_instance_id: id, part, code }) => [Buffer.from(id as Uint8Array).toString(), part, code]);
+
+/** How many readings are stored, and how many of them wait for the rest of a history. */
+async function storedReadings(runtime: PostgresqlRuntime): Promise<readonly number[]> {
+  const { rows: [row] } = await runtime.query({ text: "SELECT count(*) AS readings, count(history_whole_until_epoch_ms) AS behind FROM bpmn_platform.instance_readings" });
+  return [Number(row?.readings), Number(row?.behind)];
+}
+
+/** Looks and lets time pass until every reading would be too old without a look. */
+async function rest(p: OpenLists): Promise<void> {
+  for (let looks = 0; looks < 5; looks += 1) {
+    await p.pass(maxAgeMs / 2);
+    assert.equal(await p.look(), null);
+  }
+}
+
+export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRuntime) => Promise<void>>> = {
+  "a history that cannot be continued is given up alone: its instance keeps its tasks and incidents current, and no list waits": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("broken", "gap", "good", "steps");
+    for (const [id, history] of [["broken", "broken"], ["gap", "late"], ["steps", "brokenSteps"]] as const) p.engine.histories.set(id, history);
+    p.engine.stepsMade("gap", 4);
+    await p.turn();
+    assert.deepEqual(p.engine.pagesAlone, [2], "the page after the gap is no part of the one question");
+    assert.deepEqual(p.givenUp, ["impossibleAuthority", "impossibleAuthority"]);
+    const faults = [["broken", "execution", "impossibleAuthority"], ["steps", "steps", "impossibleAuthority"]];
+    for (let rounds = 0; rounds < 2; rounds += 1) {
+      assert.deepEqual(await current(p), ["broken", "gap", "good", "steps"]);
+      assert.deepEqual([await pageOf(p, "broken"), await pageOf(p, "steps")], ["unavailable", "unavailable"]);
+      assert.deepEqual([await pageOf(p, "gap"), await pageOf(p, "good")], [{ head: 4 + rounds, isAged: false }, { head: 1 + rounds, isAged: false }]);
+      assert.deepEqual(await p.readOn(), [], "nobody asks for the rest of them");
+      await p.pass(minute);
+      p.engine.step("broken", "gap", "good", "steps");
+      await p.look();
+      assert.deepEqual(await p.turn(), ["broken", "gap", "good", "steps"]);
+      assert.deepEqual(await faultsOf(runtime), faults);
+    }
+    assert.equal(p.givenUp.length, 2, "each is told once");
+    await rest(p);
+    assert.deepEqual(await current(p), ["broken", "gap", "good", "steps"]);
+    assert.deepEqual(p.reported, []);
+  },
+
+  "a long history comes page by page, while both lists have the instance at once": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("long", "short");
+    p.engine.stepsMade("long", 250);
+    await p.turn();
+    await p.look();
+    assert.deepEqual(await current(p), ["long", "short"]);
+    const pages = [];
+    for (let readings = 0; readings < 10 && (await p.readOn()).length > 0; readings += 1) {
+      assert.deepEqual(p.engine.asked, ["long"], "the other one is at rest");
+      assert.deepEqual(await p.turn(), [], "it is not due as one whose tasks are to be read");
+      pages.push(await pageOf(p, "long"));
+    }
+    assert.deepEqual(pages, ["unavailable", "unavailable", "unavailable", "unavailable", { head: 250, isAged: false }], "twice for the execution, three times for its steps");
+    assert.deepEqual([await storedReadings(runtime), p.reported], [[2, 0], []]);
+  },
+
+  "an instance that ended is read to the end of its history and then asked for never again, and its page needs neither the engine nor a look": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("ends", "stays");
+    await p.turn();
+    p.engine.stepsMade("ends", 250);
+    p.engine.states.set("ends", "closed");
+    await p.look();
+    assert.deepEqual(await p.turn(), ["ends"]);
+    assert.deepEqual(await current(p), ["stays"]);
+    await p.look();
+    assert.deepEqual(await storedReadings(runtime), [2, 1], "its reading stays while something is left");
+    let readings = 0;
+    while (readings < 10 && (await p.readOn()).length > 0) readings += 1;
+    assert.equal(readings, 5);
+    await p.pass(minute);
+    await p.look();
+    assert.deepEqual(await storedReadings(runtime), [1, 0]);
+    p.engine.isListed = false;
+    p.engine.isWorking = false;
+    await p.pass(30 * 24 * 60 * minute);
+    assert.deepEqual([await p.readOn(), await pageOf(p, "ends")], [[], { head: 251, isAged: false }]);
+  },
+
+  "an instance that ended before anybody read its history is read all the same, also where no reading of it is stored": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("ended");
+    p.engine.states.set("ended", "closed");
+    for (const list of p.lists()) await list.end("ended");
+    assert.deepEqual([await p.turn(), await p.readOn()], [[], ["ended"]]);
+    assert.deepEqual([await pageOf(p, "ended"), await p.readOn()], [{ head: 2, isAged: false }, []]);
+  },
+
+  "an instance at rest keeps its page however long nothing happens in it, and a reading that tells nothing new writes nothing of its history": async (runtime) => {
+    const texts: string[] = [];
+    const p = openLists({
+      ...runtime,
+      transaction: async (run) => await runtime.transaction(async (session) => await run({ query: async (query) => { texts.push(query.text); return await session.query(query); } })),
+    });
+    await p.start("rests");
+    await p.turn();
+    await p.look();
+    p.engine.asked.length = 0;
+    await rest(p);
+    assert.deepEqual([await pageOf(p, "rests"), p.engine.asked], [{ head: 1, isAged: false }, []]);
+    texts.length = 0;
+    await p.store(await p.prepare(Buffer.from("rests")));
+    assert.ok(texts.length > 0);
+    assert.deepEqual(texts.filter((text) => /SAVEPOINT|operate_execution|operate_flow_node|history_again/u.test(text)), []);
+  },
+
+  "a page is refused once neither the list nor the engine confirmed its instance for too long, and the wish for it has the engine asked": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("opened", "other");
+    await p.turn();
+    await p.look();
+    p.engine.isListed = false;
+    await p.pass(maxAgeMs / 4 * 3);
+    assert.deepEqual(await pageOf(p, "opened"), { head: 1, isAged: true });
+    await p.pass(maxAgeMs);
+    assert.equal(await pageOf(p, "opened"), "unavailable");
+    assert.ok((await p.reading.listWished()).length > 0, "the turn goes first where it is overdue");
+    await runtime.query({ text: "INSERT INTO bpmn_platform.operate_reading_wishes (process_instance_id, asked_at_epoch_ms) VALUES ($1, $2)", values: [Buffer.from("opened"), Date.now()] });
+    const wished = async () => (await p.candidates.listWished()).map((key) => Buffer.from(key).toString());
+    assert.deepEqual(await wished(), ["opened"]);
+    await p.store(await p.prepare(Buffer.from("opened")));
+    assert.deepEqual([await wished(), await pageOf(p, "opened")], [[], { head: 1, isAged: false }]);
+  },
+
+  "a history that the engine holds back is asked for after pauses that grow, and its page is as old as its last whole reading": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("held-back");
+    await p.turn();
+    await p.look();
+    p.engine.histories.set("held-back", "paused");
+    p.engine.step("held-back");
+    await p.look();
+    assert.deepEqual(await p.turn(), ["held-back"]);
+    await p.look();
+    for (const pauseMs of [5_000, 10_000, 20_000]) {
+      assert.deepEqual(await p.readOn(), []);
+      await p.pass(pauseMs - 1_000);
+      assert.deepEqual(await p.readOn(), []);
+      await p.pass(1_500);
+      await p.look();
+      assert.deepEqual(await p.readOn(), ["held-back"]);
+      assert.deepEqual(await current(p), ["held-back"]);
+    }
+    assert.deepEqual(await pageOf(p, "held-back"), { head: 1, isAged: true });
+    await p.pass(maxAgeMs);
+    await p.look();
+    assert.equal(await pageOf(p, "held-back"), "unavailable");
+    p.engine.histories.delete("held-back");
+    assert.deepEqual(await p.readOn(), ["held-back"]);
+    assert.deepEqual([await pageOf(p, "held-back"), await storedReadings(runtime), p.reported], [{ head: 2, isAged: false }, [1, 0], []]);
+  },
+
+  "an instance whose answer nobody can work with is told as unreadable from the second attempt on and named in the log once": async (runtime) => {
+    const p = openLists(runtime);
+    await p.start("absurd", "good");
+    p.engine.states.set("absurd", "absurd");
+    const told = async () => (await p.lists()[1].read()).unread.map(({ cause, processInstances }) => [cause, processInstances]);
+    for (const expected of [["notReadYet", 1], ["unreadable", 1], ["unreadable", 1]]) {
+      assert.ok((await p.turn()).includes("absurd"));
+      assert.deepEqual(await told(), [expected]);
+    }
+    assert.deepEqual(p.reported.map((error) => error instanceof DiagnosedFailure && [error.diagnosis, error.processInstanceId]), [[FailureDiagnosis.InstanceReadingFails, "absurd"]]);
+    p.engine.states.delete("absurd");
+    await p.turn();
+    assert.deepEqual(await current(p), ["absurd", "good"]);
+  },
+};

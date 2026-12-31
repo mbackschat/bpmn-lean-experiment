@@ -1,4 +1,4 @@
-/** Migration 0052 over a database whose lists were filled by rounds, with actions that people did before it. */
+/** Migration 0052 over a database whose lists were filled by rounds, with actions that people did before it and histories that were given up. */
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
@@ -24,7 +24,7 @@ if (baseUrl === undefined) {
   test("every instance is read anew and told as not read until then, the actions from before are found by their instance, and nothing of the rounds is left", async () => {
     const p = openLists(runtime);
     await p.start("a", "b");
-    const families = ["work.snapshot", "work.replaced-snapshots", "operate.incident-snapshot", "operate.replaced-snapshots", "operate.committed-execution"];
+    const families = ["work.snapshot", "work.replaced-snapshots", "operate.incident-snapshot", "operate.replaced-snapshots", "operate.committed-execution", "operate.flow-node-occurrence"];
     await runtime.query({
       text: `
         INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, attempt_count, failure_code, failure_evidence)
@@ -49,7 +49,10 @@ if (baseUrl === undefined) {
     ` });
 
     await database.migrate();
-    assert.deepEqual((await runtime.query({ text: "SELECT DISTINCT family FROM bpmn_platform.recovery_leases" })).rows, [{ family: "operate.committed-execution" }]);
+    assert.deepEqual((await runtime.query({ text: "SELECT DISTINCT family FROM bpmn_platform.recovery_leases" })).rows, []);
+    const faults = async () => (await runtime.query({ text: "SELECT convert_from(process_instance_id, 'UTF8') AS id, part, code FROM bpmn_platform.operate_history_faults ORDER BY part" })).rows.map((row) => Object.values(row));
+    const givenUpBefore = [["a", "execution", "producerDivergence"], ["a", "steps", "producerDivergence"]];
+    assert.deepEqual(await faults(), givenUpBefore);
     assert.deepEqual((await runtime.query({ text: "SELECT table_name FROM information_schema.tables WHERE table_schema = 'bpmn_platform' AND table_name LIKE '%snapshot_generation%'" })).rows, []);
     assert.deepEqual((await runtime.query({ text: `
       SELECT source, ordinal::int AS ordinal, convert_from(hosting_process_instance_id, 'UTF8') AS instance, action_kind AS kind
@@ -70,6 +73,6 @@ if (baseUrl === undefined) {
     assert.deepEqual(await p.turn(), ["a", "b"]);
     // Nothing that was done before a reading makes it out of date.
     for (const list of [incidents, work]) assert.deepEqual([(await list.read()).told, (await list.read()).unread], [["a", "b"], []], list.name);
-    assert.deepEqual(await p.turn(), []);
+    assert.deepEqual([await p.turn(), await p.readOn(), await faults(), p.givenUp, p.reported], [[], [], givenUpBefore, [], []], "what was given up stays so");
   });
 }

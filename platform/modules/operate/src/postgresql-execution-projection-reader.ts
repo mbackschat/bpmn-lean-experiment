@@ -25,6 +25,7 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
+import { historyConfirmedAtSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   ExecutionPublicationCursorError,
@@ -37,6 +38,7 @@ import { isOpenOccurrenceSql } from "./flow-node-occurrence-storage.js";
 import {
   PostgresqlProjectionReadKind,
   ProjectionNotCurrentError,
+  requireConfirmedState,
   requireProjectionMaximumAge,
   unavailableProjectionRead,
 } from "./postgresql-projection-read.js";
@@ -51,7 +53,7 @@ const defaultPageLimit = 50;
 export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
   /** Caller-owned runtime. The reader does not close it. */
   runtime: PostgresqlRuntime;
-  /** Required positive safe-integer age bound for nonterminal aligned projection watermarks. */
+  /** How long ago a history that has not ended may have been confirmed last, a positive safe integer. */
   maxAgeMs: number;
   /** Is asked for a new reading of an instance that is not current, or soon will not be. It does not change the answer. */
   wishes?: Pick<PostgresqlReadingWishes, "ask">;
@@ -63,13 +65,12 @@ export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
  *
  * `page` and `export` return `NotFound` only when the exact registered instance is absent.
  * Everything else that cannot be served fails closed as `Unavailable`. It carries no cause where a later observation ends
- * it: a projection that is absent, behind, too old, or without the stamp of a whole observation, which rows older than the
- * stamps lack (migration 0009). It carries one where nothing does: a stored gap, a row no writer leaves, a lost batch or
+ * it: a projection that is absent, behind, or confirmed too long ago (`requireConfirmedState`). It carries one where nothing does: a stored gap, a row no writer leaves, a lost batch or
  * record, or drift between redundant values. That is judged first, so it is reported also while the projection is not
  * current. An `ExecutionPublicationCursorError` blames the caller, so it needs a cursor past the
  * head or a whole retained batch around it. PostgreSQL query failures propagate as infrastructure failures. Successful
- * values are detached. Terminal aligned projections and those of a released instance use the statement clock and need no stamp, because no
- * later producer observation is required; recovery observes every other instance again (`postgresql-operate-recovery-candidates.ts`).
+ * values are detached. Terminal aligned projections and those of a released instance use the statement clock and need no confirmation, because
+ * nothing can be added to them.
  */
 export class PostgresqlExecutionProjectionReader {
   readonly #runtime: PostgresqlRuntime;
@@ -134,13 +135,10 @@ export class PostgresqlExecutionProjectionReader {
   #wishForReading(processInstanceId: string, row: ExecutionReadRow | undefined, isAnswered: boolean): void {
     if (this.#wishes === undefined || row === undefined) return;
     const time = (value: unknown) => value === null || value === undefined ? null : Number(value);
-    const stamps = [time(row.last_complete_observed_at_epoch_ms),
-      ...(row.occurrence_status === FlowNodeOccurrenceProjectionStatus.Lost ? [] : [time(row.occurrence_observed_at_epoch_ms)])];
-    const known = stamps.filter((stamp) => stamp !== null);
     const nowEpochMs = Number(row.now_epoch_ms);
     const instance = {
       observation: row.observation, status: row.status, isUnknownToEngine: row.is_unknown_to_engine === true,
-      observedAtEpochMs: known.length < stamps.length ? null : Math.min(...known), wishedAtEpochMs: time(row.wished_at_epoch_ms), nowEpochMs,
+      confirmedAtEpochMs: time(row.confirmed_at_epoch_ms), wishedAtEpochMs: time(row.wished_at_epoch_ms), nowEpochMs,
     };
     if (isReadingWanted(instance, isAnswered, this.#maxAgeMs)) this.#wishes.ask(processInstanceId, nowEpochMs);
   }
@@ -211,15 +209,14 @@ const executionReadSql = `
     e.head_revision::text,
     e.producer_head_revision::text,
     e.current_json,
-    e.last_complete_observed_at_epoch_ms::text,
     e.current_process_status,
     e.current_stopped,
+    ${historyConfirmedAtSql("p")}::text AS confirmed_at_epoch_ms,
     ${executionGapsSql("p.process_instance_id")} AS execution_gaps,
     o.identity_json AS occurrence_identity_json,
     o.status AS occurrence_status,
     o.head_revision::text AS occurrence_head_revision,
     o.producer_head_revision::text AS occurrence_producer_head_revision,
-    o.last_complete_observed_at_epoch_ms::text AS occurrence_observed_at_epoch_ms,
     (
       SELECT count(*)
       FROM bpmn_platform.operate_flow_node_occurrences AS n
@@ -287,14 +284,12 @@ function decodeRead(
     status: first.status,
     headRevision: first.head_revision,
     producerHeadRevision: first.producer_head_revision,
-    observedAtEpochMs: first.last_complete_observed_at_epoch_ms,
   }, current !== null);
   const lost = first.occurrence_status === FlowNodeOccurrenceProjectionStatus.Lost;
   const occurrence = lost ? null : decodeHeader("occurrence", identity, {
     status: first.occurrence_status,
     headRevision: first.occurrence_head_revision,
     producerHeadRevision: first.occurrence_producer_head_revision,
-    observedAtEpochMs: first.occurrence_observed_at_epoch_ms,
   }, true);
   // So are the batches: damage to what the statement selected lasts, however old the projection or behind it is.
   const { batches, gaps, throughRevision, refusesCursor } = decodeSelection(
@@ -309,13 +304,7 @@ function decodeRead(
   }
   const isReleased = first.status === ExecutionPublicationProjectionStatus.Released;
   const terminal = first.observation === "closed" && (isReleased || isOver(current));
-  const stamps = [execution.observedAtEpochMs, ...(occurrence === null ? [] : [occurrence.observedAtEpochMs])];
-  const observedAt = stamps.filter((stamp) => stamp !== null);
-  const observedAfterEpochMs = terminal ? nowEpochMs : Math.min(...observedAt);
-  if (observedAt.some((stamp) => stamp > nowEpochMs) ||
-    (!terminal && (observedAt.length < stamps.length || nowEpochMs - observedAfterEpochMs > maxAgeMs))) {
-    throw new ProjectionNotCurrentError("the last whole observation is unknown or not fresh");
-  }
+  const observedAfterEpochMs = terminal ? nowEpochMs : requireConfirmedState(first.confirmed_at_epoch_ms, nowEpochMs, maxAgeMs);
   if (terminal && !lost && current.stopped === undefined && nonnegative(first.occurrence_open_count, "open occurrence count") !== 0) {
     throw new ProjectionNotCurrentError("terminal occurrence projection retains an open occurrence");
   }
@@ -404,8 +393,6 @@ type ProjectionHeader = Readonly<{
   producerHeadRevision: number;
   /** Whether it reached its producer's head and carries what is committed there. */
   whole: boolean;
-  /** When it was last seen whole, `null` while it is not and for a row older than the stamps. */
-  observedAtEpochMs: number | null;
 }>;
 
 /**
@@ -438,13 +425,7 @@ function decodeHeader(
   }
   const headRevision = positive(row.headRevision, `${label} head`);
   const producerHeadRevision = positive(row.producerHeadRevision, `${label} producer head`);
-  const observedAtEpochMs = row.observedAtEpochMs === null ? null
-    : nonnegative(row.observedAtEpochMs, `${label} completion watermark`);
-  const whole = headRevision === producerHeadRevision && carriesHead;
-  if (!whole && observedAtEpochMs !== null) {
-    throw new TypeError(`${label} completion watermark contradicts the projection's head`);
-  }
-  return { headRevision, producerHeadRevision, whole, observedAtEpochMs };
+  return { headRevision, producerHeadRevision, whole: headRevision === producerHeadRevision && carriesHead };
 }
 
 /** The retained batch of `rows` when `cursor` lies inside it, else `null`. */
@@ -576,15 +557,14 @@ type ExecutionReadRow = PostgresqlRow & Readonly<{
   head_revision: unknown;
   producer_head_revision: unknown;
   current_json: unknown;
-  last_complete_observed_at_epoch_ms: unknown;
   current_process_status: unknown;
   current_stopped: unknown;
+  confirmed_at_epoch_ms: unknown;
   execution_gaps: unknown;
   occurrence_identity_json: unknown;
   occurrence_status: unknown;
   occurrence_head_revision: unknown;
   occurrence_producer_head_revision: unknown;
-  occurrence_observed_at_epoch_ms: unknown;
   occurrence_open_count: unknown;
   /** Whether the row's batch is the one around the cursor; `null` where the statement read no batch. */
   lies_around: unknown;

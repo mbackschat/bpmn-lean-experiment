@@ -2,7 +2,6 @@ import { maximumCountedHistories, maximumNamedHistories, maximumNamedReleases, m
 import type { InstanceReleaseAudit } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
-import { failedItemsSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import { ExecutionPublicationProjectionStatus } from "./execution-publication-contracts.js";
 import { projectionIdentityFromRegistration } from "./execution-publication-projection.js";
@@ -13,7 +12,7 @@ import type { InstanceEndReading, InstanceReleaseRepository, InstanceReleaseWrit
 import { heldKind, readReleaseAudit, readReleaseRow, readUnknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
 import { lockEnginePopulation } from "./postgresql-engine-population-repository.js";
 import { loseFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
-import { OperatePostgresqlRecoveryFamily } from "./postgresql-operate-recovery-candidates.js";
+import { historyFaultsTable } from "./postgresql-instance-history-state.js";
 import { decodePostgresqlOperateRegistration } from "./postgresql-process-instance-repository.js";
 import { settleStepContribution } from "./postgresql-step-statistics.js";
 import { decodeStoredProcessInstanceIdentity, encodePostgresqlByteText } from "./process-instance-values.js";
@@ -167,7 +166,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
     await session.query({
       text: `
         INSERT INTO ${executions} (process_instance_id, identity_json, status, head_revision) VALUES ($1, $2, $3, 0)
-        ON CONFLICT (process_instance_id) DO UPDATE SET status = excluded.status, last_complete_observed_at_epoch_ms = NULL, stop_noticed_at_epoch_ms = NULL
+        ON CONFLICT (process_instance_id) DO UPDATE SET status = excluded.status, stop_noticed_at_epoch_ms = NULL
       `,
       values: [id, new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(projectionIdentityFromRegistration(registration))), ExecutionPublicationProjectionStatus.Released],
     });
@@ -219,8 +218,8 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
     const { rows } = await this.runtime.query({
       text: `
         SELECT process.process_instance_id
-        FROM (${failedItemsSql(OperatePostgresqlRecoveryFamily.CommittedExecution, maximumCountedHistories)}) AS failed
-        JOIN ${processes} AS process ON process.process_instance_id = failed.item_key
+        FROM (SELECT process_instance_id FROM ${historyFaultsTable} WHERE part = 'execution' LIMIT ${maximumCountedHistories}) AS fault
+        JOIN ${processes} AS process USING (process_instance_id)
         LEFT JOIN ${executions} AS execution USING (process_instance_id)
         WHERE ${hasStoredEndSql} IS NOT TRUE
         ORDER BY random() LIMIT $1

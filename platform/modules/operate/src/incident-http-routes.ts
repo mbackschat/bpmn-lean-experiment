@@ -145,7 +145,9 @@ export class IncidentHttpRoutes {
           ? error instanceof IncidentEntryNotRecordedYetError
             ? "The Process instance of this incident or held step runs, but the platform has not taken it up yet. Try again in a few minutes."
             : error instanceof IncidentEntryNotFoundError
-            ? "This incident or held step was not found. It may be dealt with already, or its Process instance ended or was stopped. The platform could not ask every Process instance that may have it, so none of that is certain: try again later."
+            ? error.isTooEarly
+              ? "This incident or held step was not found, and the engine knows no such Process instance. Check the address. The platform found its engine less than an hour ago, so it cannot say for certain yet that there is none: once the hour is over, it can."
+              : "This incident or held step was not found. It may be dealt with already, or its Process instance ended or was stopped. The platform could not ask every Process instance that may have it, so none of that is certain: try again later."
             : "Whether this incident or held step is still current is not known at the moment. Try again in a moment."
           : IncidentSnapshotUnavailableMessage);
       }

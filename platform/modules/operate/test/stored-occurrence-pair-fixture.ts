@@ -54,7 +54,6 @@ export function storedPairRow(
     execution_status: execution?.status ?? null,
     execution_head_revision: revision(execution?.headRevision),
     execution_producer_head_revision: revision(execution?.producerHeadRevision),
-    execution_observed_at_epoch_ms: execution === null ? null : "1",
     execution_current_json: execution === null || execution.current === null ? null : canonical(execution.current),
     execution_gaps: storedGaps(execution?.gaps),
     execution_batches: (execution?.batches ?? []).map((batch) => ({ ...stored(batch), batch_json: canonical(batch) })),

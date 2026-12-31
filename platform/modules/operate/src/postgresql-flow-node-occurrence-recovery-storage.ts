@@ -40,17 +40,15 @@ export type PreparedOccurrences = StoredOccurrenceEnd & Readonly<{ execution: Ex
 
 /**
  * Applies what one prepared page added, under the caller's lease transaction. Nothing else but a mark writes occurrences. The
- * execution may have gone on meanwhile: that adds to the batches the page was judged against and changes none of them. Where the
- * page is further than the prepared execution, its steps are whole as of the time at which that was `seen`, not as of now.
+ * execution may have gone on meanwhile: that adds to the batches the page was judged against and changes none of them.
  */
 export async function applyPreparedFlowNodeOccurrences(
   session: PostgresqlSession,
   prepared: PreparedOccurrences,
   added: FlowNodeOccurrenceAddition,
-  seen: SeenWhole,
 ): Promise<void> {
   const execution = await requirePreparedOccurrences(session, prepared);
-  await writeAppliedPostgresqlOccurrences(session, headOf(prepared), added, seen);
+  await writeAppliedPostgresqlOccurrences(session, headOf(prepared), added);
   const { counts } = countedSteps(prepared);
   await settle(session, prepared, execution, added.head, {
     counts: counts === null ? null : stepCountsAfter(prepared.registration.instance.processInstanceId, counts, added), anyOpen: added.anyOpen,
@@ -71,7 +69,7 @@ export async function markFlowNodeOccurrences(
   const prior = headOf(prepared);
   if (isFinalWith(prior, execution)) return;
   const next = { ...prior, status };
-  await writePostgresqlOccurrenceHeader(session, next, "now");
+  await writePostgresqlOccurrenceHeader(session, next);
   await settle(session, prepared, execution, next, countedSteps(prepared));
 }
 
@@ -96,9 +94,9 @@ export async function loseFlowNodeOccurrences(session: PostgresqlSession, regist
   await session.query({
     text: `
       INSERT INTO bpmn_platform.operate_flow_node_occurrence_publications (
-        process_instance_id, identity_json, status, head_revision, producer_head_revision, last_complete_observed_at_epoch_ms
-      ) VALUES ($1, $2, $3, 0, NULL, NULL)
-      ON CONFLICT (process_instance_id) DO UPDATE SET status = excluded.status, last_complete_observed_at_epoch_ms = NULL
+        process_instance_id, identity_json, status, head_revision, producer_head_revision
+      ) VALUES ($1, $2, $3, 0, NULL)
+      ON CONFLICT (process_instance_id) DO UPDATE SET status = excluded.status
     `,
     values: [encodePostgresqlText(identity.processInstanceId), occurrenceIdentityText(identity), FlowNodeOccurrenceProjectionStatus.Lost],
   });
@@ -140,54 +138,35 @@ async function requirePreparedOccurrences(
   return stored.head;
 }
 
-/** Whether whoever wrote `image` saw the instance's occurrences whole: up to their producer's head. */
-function isWhole(image: FlowNodeOccurrenceHead): boolean {
-  return image.status === FlowNodeOccurrenceProjectionStatus.Healthy &&
-    image.headRevision === image.producerHeadRevision;
-}
-
-/** Writes what one page added to `prior`. A whole image is written even where nothing changed, for the time it was seen at. */
+/** Writes what one page added to `prior`. */
 async function writeAppliedPostgresqlOccurrences(
   session: PostgresqlSession,
   prior: FlowNodeOccurrenceHead,
   { head, batches, started, ended }: FlowNodeOccurrenceAddition,
-  seen: SeenWhole,
 ): Promise<void> {
-  if (sameOccurrenceHead(prior, head) && !isWhole(head)) return;
+  if (sameOccurrenceHead(prior, head)) return;
   const { processInstanceId } = head.identity;
-  await writePostgresqlOccurrenceHeader(session, head, seen);
+  await writePostgresqlOccurrenceHeader(session, head);
   await insertBatches(session, processInstanceId, batches);
   await storePostgresqlBusinessKeys(session, businessKeysOf(head.identity, batches));
   for (const { before, after } of ended) await endOccurrence(session, processInstanceId, before, after);
   await insertOccurrences(session, processInstanceId, started);
 }
 
-/** The time as of which occurrences are whole: that of the database now, or an earlier one, `null` where nobody knows it. */
-export type SeenWhole = "now" | Readonly<{ atEpochMs: number | null }>;
-
-/** Writes the header, stamped with `seen` exactly where `image` is whole. */
 async function writePostgresqlOccurrenceHeader(
   session: PostgresqlSession,
   image: FlowNodeOccurrenceHead,
-  seen: SeenWhole,
 ): Promise<void> {
   await session.query({
     text: `
       INSERT INTO bpmn_platform.operate_flow_node_occurrence_publications (
-        process_instance_id, identity_json, status, head_revision,
-        producer_head_revision, last_complete_observed_at_epoch_ms
-      ) VALUES (
-        $1, $2, $3, $4, $5,
-        CASE WHEN $6 THEN
-          floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint
-        ELSE $7::bigint END
-      )
+        process_instance_id, identity_json, status, head_revision, producer_head_revision
+      ) VALUES ($1, $2, $3, $4, $5)
       ON CONFLICT (process_instance_id) DO UPDATE SET
         identity_json = excluded.identity_json,
         status = excluded.status,
         head_revision = excluded.head_revision,
-        producer_head_revision = excluded.producer_head_revision,
-        last_complete_observed_at_epoch_ms = excluded.last_complete_observed_at_epoch_ms
+        producer_head_revision = excluded.producer_head_revision
     `,
     values: [
       encodePostgresqlText(image.identity.processInstanceId),
@@ -195,8 +174,6 @@ async function writePostgresqlOccurrenceHeader(
       image.status,
       image.headRevision,
       image.producerHeadRevision,
-      isWhole(image) && seen === "now",
-      isWhole(image) && seen !== "now" ? seen.atEpochMs : null,
     ],
   });
 }

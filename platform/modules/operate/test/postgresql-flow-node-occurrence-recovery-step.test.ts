@@ -78,9 +78,9 @@ test("an instance that takes an input between any two readings is read all the s
   const pages = longPages(6);
   const batches = pages.occurrences.flatMap((page) => page.batches);
   let occurrence: FlowNodeOccurrenceProjectionImage | null = null;
-  const read = async (stored: number, engine: number, seenAtEpochMs: string | null = String(1_000 + stored)) => {
+  const read = async (stored: number, engine: number) => {
     const execution = longExecution(stored);
-    const row = { ...storedEndRow(execution, occurrence), execution_observed_at_epoch_ms: seenAtEpochMs };
+    const row = storedEndRow(execution, occurrence);
     const from = occurrence?.headRevision ?? 0;
     const page = { ...pages.occurrences[0]!, requestedAfterRevision: from, pageThroughRevision: engine, headRevision: engine, batches: batches.slice(from, engine) };
     const result = await new PostgresqlFlowNodeOccurrenceRecoveryStep({
@@ -95,12 +95,12 @@ test("an instance that takes an input between any two readings is read all the s
     if (headers.length > 0) occurrence = storedOccurrences({ ...page, requestedAfterRevision: 0, pageThroughRevision: stored, headRevision: stored, batches: batches.slice(0, stored) }, execution);
     return [result.kind, headers];
   };
-  // They are whole as the execution was seen, and not as of now, when the engine is further already.
-  assert.deepEqual(await read(2, 3), ["complete", [["healthy", 2, 2, false, 1_002]]]);
-  assert.deepEqual(await read(3, 5), ["complete", [["healthy", 3, 3, false, 1_003]]]);
+  assert.deepEqual(await read(2, 3), ["complete", [["healthy", 2, 2]]]);
+  assert.deepEqual(await read(3, 5), ["complete", [["healthy", 3, 3]]]);
   assert.deepEqual(await read(3, 5), ["retry", []], "the execution has to go on first");
-  assert.deepEqual(await read(4, 6, null), ["complete", [["healthy", 4, 4, false, null]]]);
-  assert.deepEqual(await read(6, 6), ["complete", [["healthy", 6, 6, true, null]]], "seen now");
+  assert.deepEqual(await read(4, 6), ["complete", [["healthy", 4, 4]]]);
+  assert.deepEqual(await read(6, 6), ["complete", [["healthy", 6, 6]]]);
+  assert.deepEqual(await read(6, 6), ["complete", []], "nothing is written where nothing is new");
 });
 
 test("a page whose batches do not end where the stored execution does is a contradiction, also beyond it", async () => {

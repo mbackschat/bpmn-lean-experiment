@@ -52,8 +52,7 @@ import {
   PostgresqlEnginePopulationRepository,
   PostgresqlInstanceReleaseRepository,
   PostgresqlInstanceSearchRepository,
-  PostgresqlExecutionRecoveryStep,
-  PostgresqlFlowNodeOccurrenceRecoveryStep,
+  PostgresqlInstanceHistory,
   PostgresqlIncidentActionRepository,
   PostgresqlIncidentAuditRecoveryStep,
   PostgresqlOpenIncidents,
@@ -78,7 +77,6 @@ import {
   RecoveryHandlerOutcomeKind,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type {
-  RecoveryHandlerContext,
   RecoveryLeaseStore,
 } from "@bpmn-lean/platform-recovery-runtime";
 import {
@@ -104,7 +102,6 @@ import {
   handleInstanceSearch,
   handleIncidentActionRecovery,
   handleStepStatistics,
-  mapOperateRecoveryStep,
   RecoveryWorkerFamily,
 } from "./family-loops.js";
 import type {
@@ -395,15 +392,6 @@ function createDomainRecoveryBindings(
     source: incidentActions,
     sink: incidentAudit,
   });
-  const execution = new PostgresqlExecutionRecoveryStep({
-    runtime: database,
-    gateway: engine.processExecution,
-  });
-  const occurrences = new PostgresqlFlowNodeOccurrenceRecoveryStep({
-    runtime: database,
-    gateway: engine.processFlowNodeOccurrences,
-    population: enginePopulation,
-  });
   const workAudit = new PostgresqlWorkAuditRecoveryStep({
     source: work,
     sink: new PostgresqlAuditRepository(database),
@@ -430,6 +418,10 @@ function createDomainRecoveryBindings(
       },
       maxTasks: config.maxWorkTasksPerProcess,
     }),
+    history: new PostgresqlInstanceHistory({
+      gateway: engine.processExecution, population: enginePopulation, reportFailure: (error) => reportFailure(RecoveryWorkerFamily.InstancesReading, error),
+    }),
+    candidates: operateCandidates,
     candidateLimit: config.candidateLimit,
     reportFailure: (error) => reportFailure(RecoveryWorkerFamily.InstancesReading, error),
   });
@@ -503,20 +495,6 @@ function createDomainRecoveryBindings(
         return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: null };
       },
     },
-    operateBinding(
-      RecoveryWorkerFamily.OperateCommittedExecution,
-      OperatePostgresqlRecoveryFamily.CommittedExecution,
-      operateCandidates,
-      execution.prepare.bind(execution),
-      config,
-    ),
-    operateBinding(
-      RecoveryWorkerFamily.OperateFlowNodeOccurrence,
-      OperatePostgresqlRecoveryFamily.FlowNodeOccurrence,
-      operateCandidates,
-      occurrences.prepare.bind(occurrences),
-      config,
-    ),
     {
       family: RecoveryWorkerFamily.OperateEnginePopulation,
       listCandidateKeys: async () => await operateCandidates.listCandidateKeys(
@@ -568,7 +546,8 @@ function createDomainRecoveryBindings(
     {
       family: RecoveryWorkerFamily.InstancesReading,
       listCandidateKeys: async () => await instanceReading.listDue(),
-      listWished: async () => await instanceReading.listOverdueTurn(),
+      listBacklog: async () => await instanceReading.listHistories(),
+      listWished: async () => await instanceReading.listWished(),
       listAtRest: async () => await instanceReading.listTurn(),
       handle: async (lease, context) => await instanceReading.handle(lease, context),
     },
@@ -590,27 +569,6 @@ function definitionsBinding(
       lease.itemKey,
       context,
     ),
-  };
-}
-
-function operateBinding(
-  family: RecoveryWorkerFamily,
-  sourceFamily: OperatePostgresqlRecoveryFamily,
-  source: PostgresqlOperateRecoveryCandidateSource,
-  prepare: (itemKey: Uint8Array, attempt: RecoveryHandlerContext) => ReturnType<PostgresqlExecutionRecoveryStep["prepare"]>,
-  config: RecoveryWorkerConfig,
-): RecoveryFamilyBinding {
-  return {
-    family,
-    listCandidateKeys: async () => await source.listCandidateKeys(
-      sourceFamily,
-      config.candidateLimit,
-    ),
-    // The step metrics leave an instance out until both of these have read it, and the page of an instance needs both.
-    ...(sourceFamily === OperatePostgresqlRecoveryFamily.CommittedExecution || sourceFamily === OperatePostgresqlRecoveryFamily.FlowNodeOccurrence
-      ? { listNeverRead: async () => await source.listNeverRead(sourceFamily), listWished: async () => await source.listWished(sourceFamily) }
-      : {}),
-    handle: async (lease, context) => mapOperateRecoveryStep(await prepare(lease.itemKey, context)),
   };
 }
 

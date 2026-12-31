@@ -1,15 +1,12 @@
 import { maximumCountedHistories, maximumNamedHistories } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { failedItemsSql, isFailedItemSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { HistoryInstancesReading, HistoryLossesReading } from "./history-losses-http-routes.js";
-import { OperatePostgresqlRecoveryFamily } from "./postgresql-operate-recovery-candidates.js";
+import { historyFaultsTable } from "./postgresql-instance-history-state.js";
 
 const processes = "bpmn_platform.operate_process_instances";
 const gaps = "bpmn_platform.operate_execution_history_gaps";
-const { CommittedExecution, FlowNodeOccurrence } = OperatePostgresqlRecoveryFamily;
-const isExecutionGivenUp = isFailedItemSql(CommittedExecution, "process.process_instance_id");
 
 /**
  * Counts, each up to `maximumCountedHistories` and over an index that holds nothing else, the histories with a gap, the ones
@@ -32,15 +29,11 @@ export async function readPostgresqlHistoryLosses(session: PostgresqlSession, at
         LIMIT ${maximumCountedHistories}
       ), refused AS (
         SELECT process_instance_id, population_ordinal AS place
-        FROM (
-          (${failedItemsSql(CommittedExecution, maximumCountedHistories)})
-          UNION
-          (${failedItemsSql(FlowNodeOccurrence, maximumCountedHistories)})
-        ) AS failed
-        JOIN ${processes} ON process_instance_id = failed.item_key
+        FROM (SELECT DISTINCT process_instance_id FROM ${historyFaultsTable} LIMIT ${maximumCountedHistories}) AS fault
+        JOIN ${processes} USING (process_instance_id)
         WHERE NOT EXISTS (
           SELECT 1 FROM bpmn_platform.operate_execution_publications AS execution
-          WHERE execution.process_instance_id = failed.item_key AND execution.status = 'released'
+          WHERE execution.process_instance_id = fault.process_instance_id AND execution.status = 'released'
         )
         LIMIT ${maximumCountedHistories}
       ), late AS (
@@ -48,7 +41,7 @@ export async function readPostgresqlHistoryLosses(session: PostgresqlSession, at
         FROM ${processes} AS process
         WHERE history_read_at_epoch_ms < floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint - $1::bigint
           AND unknown_to_engine_since_epoch_ms IS NULL
-          AND NOT ${isExecutionGivenUp}
+          AND NOT EXISTS (SELECT 1 FROM ${historyFaultsTable} AS fault WHERE fault.process_instance_id = process.process_instance_id AND fault.part = 'execution')
         ORDER BY history_read_at_epoch_ms
         LIMIT ${maximumCountedHistories}
       )

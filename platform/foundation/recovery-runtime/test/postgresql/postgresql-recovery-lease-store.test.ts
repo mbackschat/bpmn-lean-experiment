@@ -343,7 +343,7 @@ if (baseUrl === undefined) {
     // The others have waited longer, as those of a round do.
     for (const lease of await claimDue(store, claim("turns", others, "seed"))) await store.retry(lease, { retryDelayMs: 0 });
     const next = async (turn: boolean, retryDelayMs?: number) => {
-      const [lease] = await claimDue(store, { ...claim("turns", [...unread, ...others], "worker", 1), leaseDurationMs: 30_000, neverRead: unread, turn });
+      const [lease] = await claimDue(store, { ...claim("turns", [...unread, ...others], "worker", 1), leaseDurationMs: 30_000, backlog: unread, turn });
       if (lease !== undefined && retryDelayMs !== undefined) await store.retry(lease, { retryDelayMs });
       return lease?.itemKey[0];
     };

@@ -53,6 +53,10 @@ CREATE TABLE bpmn_platform.instance_readings (
   read_again_at_epoch_ms bigint CHECK (read_again_at_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- When something changes in the instance without a step of it, as a step that nobody takes becomes one that waits for too long.
   look_again_at_epoch_ms bigint CHECK (look_again_at_epoch_ms BETWEEN 0 AND 9007199254740991),
+  -- While the engine told of more than is stored of the instance's history: up to when the stored one is known to have been all of it, 0 where
+  -- it never was. NULL while it is all that this reading told. And when the instance is read again for the rest, NULL where that was given up.
+  history_whole_until_epoch_ms bigint CHECK (history_whole_until_epoch_ms BETWEEN 0 AND 9007199254740991),
+  history_again_at_epoch_ms bigint CHECK (history_again_at_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- The numbers of the newest audit events from before the engine was asked (migration 0047).
   work_action_head bigint NOT NULL CHECK (work_action_head BETWEEN 0 AND 9007199254740991),
   operate_action_head bigint NOT NULL CHECK (operate_action_head BETWEEN 0 AND 9007199254740991),
@@ -60,6 +64,7 @@ CREATE TABLE bpmn_platform.instance_readings (
   schema_epoch integer NOT NULL CHECK (schema_epoch > 0),
   CHECK ((readings_in_vain = 0) = (read_again_at_epoch_ms IS NULL)),
   CHECK (incomplete_readings > 0 OR complete_again_at_epoch_ms IS NULL),
+  CHECK (history_whole_until_epoch_ms IS NOT NULL OR history_again_at_epoch_ms IS NULL),
   CHECK (read_at_epoch_ms IS NOT NULL OR unanswered_since_epoch_ms IS NOT NULL OR unsettled_attempts > 0)
 );
 
@@ -150,6 +155,28 @@ CREATE VIEW bpmn_platform.open_instances_without_part (process_instance_id) AS
   LEFT JOIN bpmn_platform.work_instance_readings AS part ON part.process_instance_id = process.process_instance_id
   WHERE process.observation IN ('active', 'indeterminate') AND part.process_instance_id IS NULL;
 
+-- The histories that recovery gave up, the execution of an instance or its steps, and why. Nobody reads such a one on, and its instance stays
+-- in the lists all the same. noticed_at_epoch_ms is NULL for those from before this table. It refers to no registration, as the leases did not.
+CREATE TABLE bpmn_platform.operate_history_faults (
+  process_instance_id bytea NOT NULL CHECK (octet_length(process_instance_id) > 0),
+  part text NOT NULL CHECK (part IN ('execution', 'steps')),
+  code text NOT NULL CHECK (octet_length(code) BETWEEN 1 AND 128),
+  evidence bytea NOT NULL CHECK (octet_length(evidence) BETWEEN 1 AND 4096),
+  noticed_at_epoch_ms bigint CHECK (noticed_at_epoch_ms BETWEEN 0 AND 9007199254740991),
+  PRIMARY KEY (process_instance_id, part)
+);
+
+INSERT INTO bpmn_platform.operate_history_faults (process_instance_id, part, code, evidence)
+SELECT item_key, CASE family WHEN 'operate.committed-execution' THEN 'execution' ELSE 'steps' END, failure_code, failure_evidence
+FROM bpmn_platform.recovery_leases
+WHERE family IN ('operate.committed-execution', 'operate.flow-node-occurrence') AND state = 'failed';
+
+-- How old a stored history is, the reading of its instance tells (instance_readings), and no longer a time of its own.
+ALTER TABLE bpmn_platform.operate_execution_publications
+  DROP COLUMN last_complete_observed_at_epoch_ms;
+ALTER TABLE bpmn_platform.operate_flow_node_occurrence_publications
+  DROP COLUMN last_complete_observed_at_epoch_ms;
+
 -- Whose action an audit event tells of. Every open instance is asked for the actions committed since it was read, and one that was not read
 -- for long must not have all the later actions of all instances read for it. An index finds those of one instance behind one number. One that may have
 -- changed its instance and does not name it would never be found, so none can be stored; NOT VALID, since an event without its action was never found before either.
@@ -213,7 +240,9 @@ DROP TABLE bpmn_platform.operate_incident_snapshot_generation_items;
 DROP TABLE bpmn_platform.operate_incident_snapshot_generations;
 
 DELETE FROM bpmn_platform.recovery_leases
-WHERE family IN ('work.snapshot', 'work.replaced-snapshots', 'operate.incident-snapshot', 'operate.replaced-snapshots');
+WHERE family IN (
+  'work.snapshot', 'work.replaced-snapshots', 'operate.incident-snapshot', 'operate.replaced-snapshots', 'operate.committed-execution', 'operate.flow-node-occurrence'
+);
 
 ALTER TABLE bpmn_platform_meta.schema_epoch
   DROP CONSTRAINT schema_epoch_epoch_check;

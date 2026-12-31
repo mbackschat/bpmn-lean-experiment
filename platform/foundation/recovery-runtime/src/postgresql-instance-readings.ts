@@ -85,7 +85,7 @@ export class PostgresqlInstanceLookRepository implements InstanceLookRepository 
  * Stores what a whole look at the engine's list tells of the stored readings, in the caller's transaction: four statements, however
  * many instances there are, and one row for each instance of which the list shows something new. The last one deletes the readings of the
  * instances that ended and that the list shows no more, with all that was stored of them. They stay until then, so that whoever holds a
- * copy of the readings can ask which of them have ended.
+ * copy of the readings can ask which of them have ended, and for as long as something of their histories has still to be read.
  *
  * Temporal writes the list behind the instances and promises no limit, so an unchanged list alone proves nothing. While it lacks a step
  * that a reading told, no instance counts as unchanged since that reading. Only that step or a later one of the same instance ends this,
@@ -159,6 +159,7 @@ export async function recordLook(session: Pick<PostgresqlSession, "query">, afte
     text: `
       DELETE FROM ${readingsTable} AS stored
       WHERE NOT EXISTS (SELECT 1 FROM ${openInstances} AS open WHERE open.process_instance_id = stored.process_instance_id)
+        AND stored.history_again_at_epoch_ms IS NULL
         AND stored.process_instance_id NOT IN (SELECT * FROM unnest($1::bytea[]))
     `,
     values: [look.listed.map(({ processInstanceId }) => Buffer.from(processInstanceId, "utf8"))],
@@ -183,6 +184,8 @@ export type InstanceBeforeReading = Readonly<{
   /** What the engine's list showed of the instance last. */
   listedMark: string | null;
   actionHeads: ActionHeads;
+  /** Up to when the stored history of the instance is known to be all of it, `null` where that is not known, and what a pause for its rest was last. */
+  history: Readonly<{ isBehind: boolean; isWaiting: boolean; wholeUntilEpochMs: number | null; pauseMs: number }>;
 }>;
 
 export async function foundInstance(
@@ -190,13 +193,20 @@ export async function foundInstance(
 ): Promise<InstanceBeforeReading> {
   const { rows: [row] } = await session.query({
     text: `
-      SELECT ${now} AS now_epoch_ms, (SELECT listed_mark FROM ${readingsTable} WHERE process_instance_id = $1) AS listed_mark, ${actionHeadsSql}
+      SELECT clock.now_epoch_ms, reading.listed_mark, ${actionHeadsSql}, reading.history_whole_until_epoch_ms,
+        reading.history_again_at_epoch_ms - reading.read_at_epoch_ms AS history_pause_ms,
+        (SELECT fresh_at_epoch_ms FROM bpmn_platform.fresh_readings WHERE process_instance_id = $1) AS fresh_at_epoch_ms
+      FROM (SELECT ${now} AS now_epoch_ms) AS clock LEFT JOIN ${readingsTable} AS reading ON reading.process_instance_id = $1
     `,
     values: [Buffer.from(processInstanceId, "utf8")],
   });
   const listed = row?.listed_mark ?? null;
   if (listed !== null && typeof listed !== "string") throw new TypeError("the listed mark of an instance is damaged");
-  return { nowEpochMs: time(row?.now_epoch_ms), listedMark: listed, actionHeads: { work: time(row?.work_action_head), operate: time(row?.operate_action_head) } };
+  const wholeUntilEpochMs = timeOrNull(row?.history_whole_until_epoch_ms);
+  return {
+    nowEpochMs: time(row?.now_epoch_ms), listedMark: listed, actionHeads: { work: time(row?.work_action_head), operate: time(row?.operate_action_head) },
+    history: { isBehind: wholeUntilEpochMs !== null, isWaiting: row?.history_pause_ms !== null && row?.history_pause_ms !== undefined, wholeUntilEpochMs: wholeUntilEpochMs ?? timeOrNull(row?.fresh_at_epoch_ms), pauseMs: Math.max(0, Number(row?.history_pause_ms ?? 0)) },
+  };
 }
 
 export type InstanceReadingRecord = Readonly<{
@@ -285,7 +295,7 @@ export async function recordReading(session: Pick<PostgresqlSession, "query">, r
  * meanwhile. The first answer ends the silence (`endSilence`).
  */
 export async function recordUnanswered(
-  session: Pick<PostgresqlSession, "query">, processInstanceId: string, { nowEpochMs, actionHeads }: InstanceBeforeReading,
+  session: Pick<PostgresqlSession, "query">, processInstanceId: string, { nowEpochMs, actionHeads }: Pick<InstanceBeforeReading, "nowEpochMs" | "actionHeads">,
 ): Promise<void> {
   await session.query({
     text: `
@@ -312,7 +322,7 @@ export async function recordUnanswered(
 
 /**
  * Notes that a Worker of the engine answered. The items of `family` that an outage made wait for longer and longer are due at once then, or
- * a list with few instances would stay as old as the outage for minutes after it.
+ * a list with few instances would stay as old as the outage for minutes after it. So are the histories that wait.
  */
 export async function endSilence(session: Pick<PostgresqlSession, "query">, family: string): Promise<void> {
   const { rows: [silence] } = await session.query({ text: `DELETE FROM ${silenceTable} RETURNING since_epoch_ms <= ${nowSql} - ${String(outageFromMs)} AS outage` });
@@ -321,6 +331,48 @@ export async function endSilence(session: Pick<PostgresqlSession, "query">, fami
     text: "UPDATE bpmn_platform.recovery_leases SET next_attempt_at = statement_timestamp() WHERE family = $1 AND state = 'ready' AND next_attempt_at > statement_timestamp()",
     values: [family],
   });
+  await session.query({ text: `UPDATE ${readingsTable} SET history_again_at_epoch_ms = ${nowSql} WHERE history_again_at_epoch_ms > ${nowSql}` });
+}
+
+/**
+ * How far a reading brought the stored history of its instance: to all that the engine had, to a part of it, not further, or as far as it will
+ * ever come, as the rest was given up.
+ */
+export type HistoryProgress = "whole" | "goesOn" | "stuck" | "givenUp";
+
+/**
+ * Notes the progress beside the reading that made it, in the same transaction; `before` is what `foundInstance` told. The rest of a history
+ * is read at once while there is progress, and else after pauses that grow.
+ */
+export async function recordHistory(
+  session: Pick<PostgresqlSession, "query">, processInstanceId: string, { nowEpochMs, history }: Pick<InstanceBeforeReading, "nowEpochMs" | "history">, progress: HistoryProgress,
+): Promise<void> {
+  const isWhole = progress === "whole";
+  if ((isWhole && !history.isBehind) || (progress === "givenUp" && history.isBehind && !history.isWaiting)) return;
+  const again = {
+    whole: null, givenUp: null, goesOn: nowEpochMs, stuck: nowEpochMs + Math.min(longestPauseMs, Math.max(firstPauseMs, 2 * history.pauseMs)),
+  }[progress];
+  await session.query({
+    text: `UPDATE ${readingsTable} SET history_whole_until_epoch_ms = CAST($2 AS bigint), history_again_at_epoch_ms = CAST($3 AS bigint) WHERE process_instance_id = $1`,
+    values: [Buffer.from(processInstanceId, "utf8"), isWhole ? null : history.wholeUntilEpochMs ?? 0, again],
+  });
+}
+
+/** Whether the rest of the history of the instance of `reading` has to be read now, as a condition over its row. */
+export function isHistoryDueSql(reading: string, now: string = nowSql): string {
+  return `(${reading}.history_again_at_epoch_ms <= ${now} OR ${reading}.history_again_at_epoch_ms > ${now} + ${String(longestPauseMs)})`;
+}
+
+/**
+ * Up to when the stored history of the instance `instance` is known to be all that the engine had, as an expression: as long as the reading
+ * holds that it was stored with, or shorter where that reading told more of it than is stored. `NULL` where nobody knows.
+ */
+export function historyConfirmedAtSql(instance: string): string {
+  return `(
+    SELECT CASE WHEN reading.history_whole_until_epoch_ms < fresh.fresh_at_epoch_ms THEN reading.history_whole_until_epoch_ms ELSE fresh.fresh_at_epoch_ms END
+    FROM ${readingsTable} AS reading JOIN bpmn_platform.fresh_readings AS fresh ON fresh.process_instance_id = reading.process_instance_id
+    WHERE reading.process_instance_id = ${instance}.process_instance_id
+  )`;
 }
 
 /**
@@ -441,13 +493,14 @@ export type InstancePart = Readonly<{
 }>;
 
 /**
- * Stores a reading with all its parts in the caller's transaction, or nothing of it where one of them is out of date: it then stays due.
+ * Stores a reading with all its parts in the caller's transaction, or nothing of it, `false`, where one of them is out of date: it then stays due.
  * The registrations are locked first and in the order of `parts`, as whoever commits an action locks them.
  */
-export async function storeReading(session: PostgresqlSession, reading: Omit<InstanceReadingRecord, "incomplete">, parts: readonly InstancePart[], isWhole: boolean): Promise<void> {
-  for (const part of parts) if (!await part.lock(session, reading.actionHeads)) return;
+export async function storeReading(session: PostgresqlSession, reading: Omit<InstanceReadingRecord, "incomplete">, parts: readonly InstancePart[], isWhole: boolean): Promise<boolean> {
+  for (const part of parts) if (!await part.lock(session, reading.actionHeads)) return false;
   await recordReading(session, { ...reading, incomplete: !isWhole });
   for (const part of parts) await part.store(session, reading.readAtEpochMs);
+  return true;
 }
 
 /** So many attempts in a row that settled nothing show that the instance is at fault. One alone may have met a Worker that was stopped. */
@@ -459,7 +512,7 @@ export const unsettledAttemptsAtFault = 2;
  * learns of one that never can be read; `atLeast` counts for more where one attempt is proof enough. The instance stays due.
  */
 export async function storeUnsettled(
-  session: PostgresqlSession, processInstanceId: string, { nowEpochMs, actionHeads }: InstanceBeforeReading, parts: readonly InstancePart[], atLeast = 1,
+  session: PostgresqlSession, processInstanceId: string, { nowEpochMs, actionHeads }: Pick<InstanceBeforeReading, "nowEpochMs" | "actionHeads">, parts: readonly InstancePart[], atLeast = 1,
 ): Promise<number> {
   for (const part of parts) if (!await part.lock(session, actionHeads)) return 0;
   const { rows: [row] } = await session.query({

@@ -4,9 +4,10 @@ import assert from "node:assert/strict";
 import { publicUnreadInstances } from "@bpmn-lean/platform-contracts";
 import type { BpmnProcessReadingGateway } from "@bpmn-lean/platform-engine-gateway";
 import {
+  PostgresqlExecutionProjectionReader, PostgresqlInstanceHistory, PostgresqlOperateRecoveryCandidateSource,
   PostgresqlIncidentActionRepository, PostgresqlIncidentLookup, PostgresqlIncidentSnapshotReader, PostgresqlOpenIncidents, PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
-import type { BoundIncidentAction, IncidentActionBinding, IncidentActionResult } from "@bpmn-lean/platform-operate";
+import type { BoundIncidentAction, EnginePopulationFinding, IncidentActionBinding, IncidentActionResult } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { InstanceLookService, LeaseMutationResult, PostgresqlInstanceLookRepository } from "@bpmn-lean/platform-recovery-runtime";
 import type { RecoveryHandlerOutcome } from "@bpmn-lean/platform-recovery-runtime";
@@ -15,6 +16,8 @@ import type { WorkCompletionBinding, WorkTaskReference } from "@bpmn-lean/platfo
 
 import { incidentAudit } from "../../../../modules/operate/test/support/incident-action-repository-contract.ts";
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
+import { historyAnswer } from "./engine-history.ts";
+import type { EngineHistory } from "./engine-history.ts";
 import { claimInput, completionAudit, completionBinding } from "../../../../modules/work/test/support/work-repository-contract.ts";
 
 const { InstanceReading } = await import(new URL("../../dist/instance-reading.js", import.meta.url).href) as typeof import("../../src/instance-reading.ts");
@@ -27,14 +30,16 @@ type Reading = Awaited<ReturnType<BpmnProcessReadingGateway["read"]>>;
 
 /**
  * What the engine has of an instance. Its list shows a running one, `silent` and `unreadable` ones too, and neither an ended nor an unknown
- * one. `crowded` is one with more open than a list takes, and in `reviewed` its tasks are done.
+ * one. `crowded` is one with more open than a list takes, and in `reviewed` its tasks are done. `absurd`
+ * is one of which the engine tells what nobody foresaw.
  */
-export type EngineState = "running" | "silent" | "unreadable" | "unreadableTasks" | "crowded" | "reviewed" | "closed" | "unknown";
+export type EngineState = "running" | "silent" | "unreadable" | "unreadableTasks" | "crowded" | "reviewed" | "absurd" | "closed" | "unknown";
 export type Outcome = "committed" | "rejected" | "indeterminate";
 
 /** Empties every table that these lists use. */
 export const emptyTables = `
-  TRUNCATE bpmn_platform.operate_process_instances, bpmn_platform.operate_incident_snapshot_control, bpmn_platform.operate_incident_actions,
+  TRUNCATE bpmn_platform.operate_process_instances, bpmn_platform.operate_history_faults, bpmn_platform.operate_reading_wishes, bpmn_platform.operate_step_population_totals,
+    bpmn_platform.operate_step_totals, bpmn_platform.operate_incident_snapshot_control, bpmn_platform.operate_incident_actions,
     bpmn_platform.operate_incident_action_audit_outbox, bpmn_platform.work_processes, bpmn_platform.work_snapshot_control, bpmn_platform.work_claims, bpmn_platform.work_actions,
     bpmn_platform.work_completions, bpmn_platform.work_audit_outbox, bpmn_platform.instance_look, bpmn_platform.instance_readings, bpmn_platform.engine_silence,
     bpmn_platform.recovery_leases CASCADE;
@@ -59,25 +64,35 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
   const steps = new Map<string, number>();
   const asked: string[] = [];
   const reported: unknown[] = [];
+  /** Why a history was given up, once for each. */
+  const givenUp: string[] = [];
   /**
    * `isListed` is whether Temporal gives its list, and `answersIn` holds each answer back until it is through. While the list `isBehind`,
    * it shows every instance as it did before, and for good those that are `lostToList`.
    */
   const engine = {
+    /** What the engine tells of the histories that are not `complete`, and the pages after a gap that it was asked for alone. */
+    histories: new Map<string, EngineHistory>(), pagesAlone: [] as number[],
     states, asked, isListed: true, isBehind: false, lostToList: new Set<string>(), isWorking: true, hasForms: true, activities: false, answersIn: async (_id: string): Promise<void> => undefined,
     state: (id: string): EngineState => states.get(id) ?? (id.startsWith("silent") ? "silent" : id.startsWith("past") ? "closed" : id.startsWith("unknown") ? "unknown" : "running"),
     /** The instance made a step, so the list shows another mark of it. */
     step: (...ids: readonly string[]) => { for (const id of ids) steps.set(id, (steps.get(id) ?? 1) + 1); },
+    /** The instance has made `count` steps, each of which has one batch in its history. */
+    stepsMade: (id: string, count: number) => { steps.set(id, count); },
   };
   const markOf = (id: string) => `run:${String(steps.get(id) ?? 1)}`;
   const shown = new Map<string, string>();
 
-  async function read({ processInstanceId: id }: Readonly<{ processInstanceId: string }>): Promise<Reading> {
+  const historyOf = (id: string, page: Readonly<{ afterRevision: number; limit: number }>) =>
+    historyAnswer(id, steps.get(id) ?? 1, engine.state(id) === "closed", engine.histories.get(id) ?? "complete", page);
+
+  async function read({ processInstanceId: id, afterRevision, limit = 100 }: Readonly<{ processInstanceId: string; afterRevision: number; limit?: number }>): Promise<Reading> {
     asked.push(id);
     const [state, mark] = [engine.state(id), markOf(id)];
     const isSilent = state === "silent" || !engine.isWorking && state !== "closed" && state !== "unknown";
     const answer = isSilent ? { work: { status: "unavailable" }, incidents: { status: "unavailable" } }
       : state === "closed" || state === "unknown" ? { work: { status: state }, incidents: { status: state } }
+      : state === "absurd" ? { work: { status: "absurd" }, incidents: { status: "absurd" } }
       : state === "unreadable" ? { work: { status: "unreadable", cause: new TypeError("secret") }, incidents: { status: "unreadable", cause: new TypeError("secret") } }
       : {
           work: state === "unreadableTasks" ? { status: "unreadable", cause: new TypeError("secret") } : {
@@ -91,12 +106,27 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
           },
         };
     await engine.answersIn(id);
-    return { ...answer, mark: state === "unknown" ? null : mark, revision: 1, activities: engine.activities, running: state !== "closed" && state !== "unknown", execution: { status: "unavailable" }, occurrences: { status: "unavailable" } } as unknown as Reading;
+    const kind = state === "unknown" ? "notFound" : "unavailable";
+    const history = state === "unknown" || isSilent ? { revision: null, execution: { kind }, occurrences: { kind } } : historyOf(id, { afterRevision, limit });
+    return { ...answer, ...history, mark: state === "unknown" ? null : mark, activities: engine.activities, running: state !== "closed" && state !== "unknown" } as unknown as Reading;
   }
 
+  const candidates = new PostgresqlOperateRecoveryCandidateSource(runtime);
+  const history = new PostgresqlInstanceHistory({
+    gateway: {
+      observe: async ({ processInstanceId, afterRevision, limit }) => {
+        engine.pagesAlone.push(afterRevision);
+        return historyOf(processInstanceId, { afterRevision, limit: limit ?? 100 }).execution;
+      },
+    },
+    population: { look: async (): Promise<EnginePopulationFinding> => assert.fail("no steps of an ended instance are gone") },
+    reportFailure: (error) => { reported.push(error); },
+  });
   const reading = new InstanceReading({
     database: runtime, family: readingFamily, engine: { read }, candidateLimit: 1_000, reportFailure: (error) => { reported.push(error); },
     incidents: new PostgresqlOpenIncidents({ maxIncidentsPerProcess: maxEntries }),
+    candidates,
+    history,
     tasks: new PostgresqlOpenTasks({
       maxTasks: maxEntries,
       catalogs: {
@@ -131,7 +161,10 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     applyWhileOwned: async (apply) => { await runtime.transaction(async (session) => { await apply(session); }); return LeaseMutationResult.Applied; },
   });
   const store = async (outcome: RecoveryHandlerOutcome): Promise<void> => {
-    if ("apply" in outcome && outcome.apply !== undefined) await runtime.transaction(async (session) => { await outcome.apply!(session); });
+    if ("apply" in outcome && outcome.apply !== undefined) await runtime.transaction(async (session) => {
+      const written = await outcome.apply!(session);
+      if (written) givenUp.push(written.reason);
+    });
   };
   /** Reads every instance that is due once, and says which the engine was asked about. */
   async function turn(): Promise<readonly string[]> {
@@ -139,11 +172,17 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     for (const key of await due()) await store(await prepare(key));
     return asked.toSorted();
   }
+  /** Reads every instance of whose history something is left once, and says which the engine was asked about. */
+  async function readOn(): Promise<readonly string[]> {
+    asked.length = 0;
+    for (const key of await reading.listHistories()) await store(await prepare(key));
+    return asked.toSorted();
+  }
   /** Looks at the engine's list and returns why it could not. */
   const look = async (): Promise<unknown> => (await lookService.step(Date.now() + 10_000))?.error ?? null;
 
   return {
-    operate, work, engine, reported, reading, due, prepare, store, turn, look,
+    operate, work, engine, reported, givenUp, candidates, history, reading, due, prepare, store, turn, readOn, look,
     start: async (...ids: readonly string[]) => {
       for (const id of ids) {
         await operate.recordConfirmed(processPublication(id));
@@ -159,20 +198,22 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     },
     /** Whom the turn through all instances would ask. */
     longestUnread: async (): Promise<string | null> => {
-      const [key] = await reading.listOverdueTurn();
+      const [key] = await reading.listWished();
       return key === undefined ? null : Buffer.from(key).toString();
     },
     /** Moves every stored time back, which is what the statements see when time passes. */
     pass: async (milliseconds: number) => {
       for (const [table, columns] of Object.entries({
         instance_look: ["began_at_epoch_ms", "rests_until_epoch_ms", "turn_at_epoch_ms", "unshown_since_epoch_ms", "put_back_at_epoch_ms"], engine_silence: ["since_epoch_ms"],
-        instance_readings: ["told_since_epoch_ms", "complete_again_at_epoch_ms", "unshown_since_epoch_ms", "read_at_epoch_ms", "unanswered_since_epoch_ms", "behind_since_epoch_ms", "read_again_at_epoch_ms", "look_again_at_epoch_ms"],
+        instance_readings: ["told_since_epoch_ms", "complete_again_at_epoch_ms", "unshown_since_epoch_ms", "read_at_epoch_ms", "unanswered_since_epoch_ms", "behind_since_epoch_ms", "read_again_at_epoch_ms", "look_again_at_epoch_ms", "history_whole_until_epoch_ms", "history_again_at_epoch_ms"],
+        operate_reading_wishes: ["asked_at_epoch_ms"],
         work_instance_readings: ["unread_since_epoch_ms"], operate_instance_readings: ["unread_since_epoch_ms"],
       })) {
-        const moved = columns.map((column) => `${column} = ${column} - ${String(milliseconds)}`).toString();
+        const moved = columns.map((column) => `${column} = CASE WHEN ${column} > ${String(milliseconds)} THEN ${column} - ${String(milliseconds)} ELSE ${column} END`).toString();
         await runtime.query({ text: `UPDATE bpmn_platform.${table} SET ${moved}` });
       }
     },
+    pages: new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs }),
     lists: (sharing: Readonly<{ sharedForMs?: number }> = {}) => listsOver(runtime, operate, work, sharing),
     taskLookup: new PostgresqlWorkTaskLookup(runtime),
     incidentLookup: new PostgresqlIncidentLookup({ runtime, maxAgeMs }),

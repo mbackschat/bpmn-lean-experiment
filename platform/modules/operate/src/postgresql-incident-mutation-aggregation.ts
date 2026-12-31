@@ -72,6 +72,7 @@ export class PostgresqlIncidentMutationAggregation implements IncidentMutationAg
     switch (await this.options.withoutRecord(mayHost.at(-1)!)) {
       case "none": return null;
       case "running": throw new IncidentEntryNotRecordedYetError();
+      case "tooEarly": throw new IncidentEntryNotFoundError(true);
       case "unknown": throw new IncidentEntryNotFoundError();
     }
   }

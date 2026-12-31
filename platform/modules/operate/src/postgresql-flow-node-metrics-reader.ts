@@ -14,6 +14,7 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
+import { historyConfirmedAtSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   ExecutionPublicationProjectionStatus,
@@ -32,6 +33,7 @@ import type { OperateProcessRegistration } from "./incident-contracts.js";
 import {
   PostgresqlProjectionReadKind,
   ProjectionNotCurrentError,
+  requireConfirmedState,
   requireProjectionMaximumAge,
   unavailableProjectionRead,
 } from "./postgresql-projection-read.js";
@@ -47,7 +49,7 @@ export const maximumOpenStoredInstances = 1_000;
 export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
   /** Caller-owned runtime. Constructing or closing the reader never changes its lifecycle. */
   runtime: PostgresqlRuntime;
-  /** Required positive safe-integer age bound for every nonterminal projection watermark. */
+  /** How long ago the steps of an instance that has not ended may have been confirmed last, a positive safe integer. */
   maxAgeMs: number;
 }>;
 
@@ -55,7 +57,7 @@ export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
  * Answers the statistics of one exact definition version from one SQL statement, and so from one PostgreSQL snapshot.
  *
  * The final instances come as stored totals, so that how many there are does not matter. Every other one, at most 1,000,
- * comes with its stored contribution, whose steps must be whole at its revision and seen there within the maximum age. So each
+ * comes with its stored contribution, whose steps must be whole at its revision and confirmed there within the maximum age. So each
  * counts at one moment of its own. No history is read: while recovery has not counted an instance, there is no answer. An instance
  * that was ended outside the engine and can be read no more counts with what is retained of it, however old. One whose
  * steps were never read adds nothing and is only told of, until the maximum age has passed since its registration. One of
@@ -146,11 +148,10 @@ const metricsReadSql = `
       execution.status AS execution_status,
       execution.head_revision AS execution_head_revision,
       execution.producer_head_revision AS execution_producer_head_revision,
-      execution.last_complete_observed_at_epoch_ms AS execution_observed_at_epoch_ms,
       occurrence.status AS occurrence_status,
       occurrence.head_revision AS occurrence_head_revision,
       occurrence.producer_head_revision AS occurrence_producer_head_revision,
-      occurrence.last_complete_observed_at_epoch_ms AS occurrence_observed_at_epoch_ms
+      ${historyConfirmedAtSql("p")} AS confirmed_at_epoch_ms
     FROM open_population AS p
     LEFT JOIN ${contributions} AS contribution
       ON contribution.process_instance_id = p.process_instance_id
@@ -206,11 +207,10 @@ const metricsReadSql = `
     p.execution_status,
     p.execution_head_revision::text,
     p.execution_producer_head_revision::text,
-    p.execution_observed_at_epoch_ms::text,
     p.occurrence_status,
     p.occurrence_head_revision::text,
     p.occurrence_producer_head_revision::text,
-    p.occurrence_observed_at_epoch_ms::text
+    p.confirmed_at_epoch_ms::text
   FROM statement_clock AS clock
   LEFT JOIN population_control AS control ON true
   LEFT JOIN members AS p ON true
@@ -252,18 +252,15 @@ function decodeMetricsRead(
     if (contribution === null) {
       if (!stepsWereNeverRead(row)) throw new ProjectionNotCurrentError("metrics projection pair is not complete and aligned");
       // Nothing is known of it since its registration, so that is how old the answer is, and its age limit is the answer's.
-      observedAfterEpochMs = Math.min(observedAfterEpochMs, registeredAt(row, nowEpochMs));
+      observedAfterEpochMs = Math.min(observedAfterEpochMs, requireConfirmedState(row.registered_at_epoch_ms, nowEpochMs, maxAgeMs));
       tally.addUnread();
       continue;
     }
-    // Nothing can be added to a final instance or to one with a gap, and rows older than the stamps have none (`PostgresqlExecutionProjectionReader`).
+    // Nothing can be added to a final instance or to one with a gap.
     if (!contribution.final && contribution.gap === undefined) {
-      observedAfterEpochMs = Math.min(observedAfterEpochMs, requireCurrentSteps(row, registration, contribution, nowEpochMs));
+      observedAfterEpochMs = Math.min(observedAfterEpochMs, requireCurrentSteps(row, registration, contribution, nowEpochMs, maxAgeMs));
     }
     tally.add(contribution);
-  }
-  if (nowEpochMs - observedAfterEpochMs > maxAgeMs) {
-    throw new ProjectionNotCurrentError("metrics projection freshness expired");
   }
   return available(tally.result(definition, Math.max(nonnegative(first.lost_records), withoutRecord)), observedAfterEpochMs, maxAgeMs);
 }
@@ -306,15 +303,8 @@ function stepsWereNeverRead(row: MetricsReadRow): boolean {
     (row.execution_status === null || row.execution_status === ExecutionPublicationProjectionStatus.Healthy);
 }
 
-function registeredAt(row: MetricsReadRow, nowEpochMs: number): number {
-  if (row.registered_at_epoch_ms === null) throw new ProjectionNotCurrentError("metrics registration is older than its stored time");
-  const registeredAtEpochMs = nonnegative(row.registered_at_epoch_ms);
-  if (registeredAtEpochMs > nowEpochMs) throw new ProjectionNotCurrentError("metrics registration is from the future");
-  return registeredAtEpochMs;
-}
-
 /**
- * When a running instance was last seen at the revision that `contribution` was counted at, which its steps still stand at.
+ * When a running instance was last confirmed at the revision that `contribution` was counted at, which its steps still stand at.
  * The execution may have gone on since, even to its end: the instance then counts as it was, no longer ago than any other.
  */
 function requireCurrentSteps(
@@ -322,6 +312,7 @@ function requireCurrentSteps(
   registration: OperateProcessRegistration,
   { headRevision }: StepContribution,
   nowEpochMs: number,
+  maxAgeMs: number,
 ): number {
   if (
     row.execution_status !== ExecutionPublicationProjectionStatus.Healthy ||
@@ -334,10 +325,7 @@ function requireCurrentSteps(
   if (registration.observation === "closed" && nonnegative(row.execution_head_revision) === headRevision) {
     throw new ProjectionNotCurrentError("closed metrics projection pair is not terminal");
   }
-  if (row.occurrence_observed_at_epoch_ms === null) throw new ProjectionNotCurrentError("metrics steps were never observed whole");
-  const observedAtEpochMs = nonnegative(row.occurrence_observed_at_epoch_ms);
-  if (observedAtEpochMs > nowEpochMs) throw new ProjectionNotCurrentError("metrics steps are from the future");
-  return observedAtEpochMs;
+  return requireConfirmedState(row.confirmed_at_epoch_ms, nowEpochMs, maxAgeMs);
 }
 
 function requireExactRegistration(
@@ -446,9 +434,8 @@ type MetricsReadRow = PostgresqlRow & Readonly<{
   execution_status: unknown;
   execution_head_revision: unknown;
   execution_producer_head_revision: unknown;
-  execution_observed_at_epoch_ms: unknown;
   occurrence_status: unknown;
   occurrence_head_revision: unknown;
   occurrence_producer_head_revision: unknown;
-  occurrence_observed_at_epoch_ms: unknown;
+  confirmed_at_epoch_ms: unknown;
 }>;

@@ -16,14 +16,14 @@ export type RecoveryFailureFamily = RecoveryWorkerFamily | "engine";
 const event = "recoveryFailure";
 
 /**
- * Tells failures as `createFailureReporter` does, but every item that is given up for good, and every instance that ends its Workers, in a
+ * Tells failures as `createFailureReporter` does, but every item that is given up for good, and every instance that cannot be read, in a
  * line of its own. Each is told only once, so a line held back would never be told, and there are no more lines than such items.
  */
 export function createRecoveryFailureReporter(options: FailureReporterOptions = {}): FailureReporter<RecoveryFailureFamily> {
   const report = createFailureReporter<RecoveryFailureFamily>(event, options);
   return (family, error) => {
     const writeLine = options.writeLine ?? writeToStderr;
-    if (error instanceof DiagnosedFailure && error.diagnosis === FailureDiagnosis.InstanceEndsAttempts) {
+    if (error instanceof DiagnosedFailure && (error.diagnosis === FailureDiagnosis.InstanceEndsAttempts || error.diagnosis === FailureDiagnosis.InstanceReadingFails)) {
       writeFailureLine({ event, family }, error, writeLine);
       return;
     }
@@ -62,8 +62,6 @@ function processInstanceIdOf(family: RecoveryWorkerFamily, itemKey: Uint8Array):
       return definitionsInstance(DefinitionsRecoveryFamily.ConfirmedRegistration, itemKey);
     case RecoveryWorkerFamily.DefinitionsDirectStart:
       return definitionsInstance(DefinitionsRecoveryFamily.DirectStart, itemKey);
-    case RecoveryWorkerFamily.OperateCommittedExecution:
-    case RecoveryWorkerFamily.OperateFlowNodeOccurrence:
     case RecoveryWorkerFamily.OperateStepStatistics:
     case RecoveryWorkerFamily.InstancesReading:
       return decodeOperateRecoveryCandidateKey(itemKey);

@@ -67,7 +67,7 @@ function driver({ session, register, due, unread }: InstanceReadingsStore) {
       return at === null ? null : at / second;
     },
     unanswered: async (processInstanceId: string, at: number) => {
-      await recordUnanswered(session, processInstanceId, { nowEpochMs: at * second, listedMark: null, actionHeads: { work: 0, operate: 0 } });
+      await recordUnanswered(session, processInstanceId, { nowEpochMs: at * second, actionHeads: { work: 0, operate: 0 } });
     },
     answered: async () => { await session.query({ text: "DELETE FROM bpmn_platform.engine_silence" }); },
     unreadAt: async (atSeconds: number) => await unread(atSeconds * second),

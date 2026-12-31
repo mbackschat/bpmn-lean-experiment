@@ -412,7 +412,9 @@ function snapshotUnavailable(message: string): Response {
 
 function unavailableMessage(error: WorkSnapshotUnavailableError): string {
   if (error instanceof WorkTaskNotFoundError) {
-    return "This task was not found. It may be done already, or its Process instance ended or was stopped. The platform could not ask every Process instance that may have it, so none of that is certain: try again later, or ask an operator. A claim on it stays as it is.";
+    return error.isTooEarly
+      ? "This task was not found, and the engine knows no such Process instance. Check the address. The platform found its engine less than an hour ago, so it cannot say for certain yet that there is none: once the hour is over, it can."
+      : "This task was not found. It may be done already, or its Process instance ended or was stopped. The platform could not ask every Process instance that may have it, so none of that is certain: try again later, or ask an operator. A claim on it stays as it is.";
   }
   if (error instanceof WorkTaskNotRecordedYetError) {
     return "The Process instance of this task runs, but the platform has not taken it up yet. Try again in a few minutes. If that does not help, ask an operator.";

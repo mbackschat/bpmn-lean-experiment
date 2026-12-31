@@ -21,7 +21,7 @@ export type PostgresqlWorkSnapshotServiceOptions = WorkTaskPolicies & Readonly<{
   /** The instances through which one was called, if it is a called one, its caller first. */
   callersOf(processInstanceId: string): readonly string[];
   /** What the engine tells of an instance without a registration (`InstanceWithoutRecord` of the Operate module). */
-  withoutRecord(processInstanceId: string): Promise<"none" | "running" | "unknown">;
+  withoutRecord(processInstanceId: string): Promise<"none" | "running" | "unknown" | "tooEarly">;
 }>;
 
 /** Applies existing actor visibility and claimability to one complete shared image. */
@@ -62,6 +62,7 @@ export class PostgresqlWorkSnapshotService {
     switch (await this.#options.withoutRecord(mayHost.at(-1)!)) {
       case "none": return null;
       case "running": throw new WorkTaskNotRecordedYetError();
+      case "tooEarly": throw new WorkTaskNotFoundError(true);
       case "unknown": throw new WorkTaskNotFoundError();
     }
   }

@@ -341,6 +341,9 @@ test("one incident is served without the list, and one nobody can tell of now is
   const absent = await routes.handle(other.clone());
   assert.equal(absent?.status, 503);
   await assertError(absent, "incidentSnapshotUnavailable", entryNotFound);
+  failure = new IncidentEntryNotFoundError(true);
+  await assertError(await routes.handle(other.clone()), "incidentSnapshotUnavailable",
+    "This incident or held step was not found, and the engine knows no such Process instance. Check the address. The platform found its engine less than an hour ago, so it cannot say for certain yet that there is none: once the hour is over, it can.");
   failure = new IncidentEntryNotRecordedYetError();
   const early = await routes.handle(other);
   assert.equal(early?.status, 503);

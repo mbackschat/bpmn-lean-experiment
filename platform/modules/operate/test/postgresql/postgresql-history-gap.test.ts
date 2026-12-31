@@ -3,13 +3,11 @@ import { after, afterEach, before, test } from "node:test";
 
 import {
   ExecutionPublicationCursorError,
-  OperatePostgresqlRecoveryFamily,
   PostgresqlExecutionProjectionReader,
   PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeMetricsReader,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
   PostgresqlInstanceReleaseRepository,
-  PostgresqlOperateRecoveryCandidateSource,
   PostgresqlOperateRecoveryFenceError,
   PostgresqlProcessInstanceRepository,
   readPostgresqlHistoryLosses,
@@ -20,7 +18,7 @@ import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/s
 import { completedPage, current, firstPage, headOnlyPage, identity, registration, secondPage } from "../execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "../flow-node-occurrence-fixture.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
-import { assertListsAreWhole, candidateKey, observeExecution, observeOccurrence, prepareExecution, readExecution, readOccurrences } from "./postgresql-projection-fixture.ts";
+import { assertListsAreWhole, candidateKey, observeExecution, observeOccurrence, prepareExecution, readExecution, readOccurrences, unsettledHistories } from "./postgresql-projection-fixture.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const id = registration.instance.processInstanceId;
@@ -44,7 +42,6 @@ if (baseUrl === undefined) {
 
   const start = async () => {
     await resetOperateDatabase(runtime);
-    await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases" });
     const ordinal = await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed({ instance: registration.instance, locator: registration.locator });
     return { ...registration, ordinal };
   };
@@ -63,18 +60,16 @@ if (baseUrl === undefined) {
     const { population: { processInstances, withoutSteps, withGap, notYetCounted }, flowNodes } = answer.read.value.snapshot;
     return [processInstances, withoutSteps, withGap, notYetCounted, flowNodes.length];
   };
-  const occurrenceCandidates = async () =>
-    await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 10);
   const nobody = { count: 0, first: [] };
   const listed = { count: 1, first: [registration.instance] };
   /** The losses, with every history at risk that was last read whole more than an hour ago. */
   const losses = async () => await readPostgresqlHistoryLosses(runtime, 3_600_000);
   const lossesWith = (over: object, withGap: object = nobody) =>
     ({ withGap, recovery: { atRisk: { instances: 0, oldestReadAtEpochMs: null }, givenUp: nobody, ...over } });
-  const giveUp = async (family = OperatePostgresqlRecoveryFamily.CommittedExecution) => {
+  const giveUp = async (part: "execution" | "steps" = "execution") => {
     await runtime.query({
-      text: "INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, failure_code, failure_evidence) VALUES ($1, $2, 'failed', 'changedOverlap', '{}'::bytea)",
-      values: [family, Buffer.from(id)],
+      text: "INSERT INTO bpmn_platform.operate_history_faults (process_instance_id, part, code, evidence, noticed_at_epoch_ms) VALUES ($1, $2, 'changedOverlap', '{}'::bytea, 1)",
+      values: [Buffer.from(id), part],
     });
   };
   const databaseNow = async () => Number((await runtime.query({ text: "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::text AS now" })).rows[0]!.now);
@@ -92,7 +87,6 @@ if (baseUrl === undefined) {
     assert.ok(entered!.noticedAtEpochMs >= began && entered!.noticedAtEpochMs <= await databaseNow());
     const lost = await readOccurrences(runtime, id);
     assert.deepEqual([lost?.status, lost?.headRevision, lost?.occurrences.length], ["lost", 2, 2], "what was read before stays");
-    assert.deepEqual(await occurrenceCandidates(), []);
     assert.deepEqual(await metrics(), [1, 0, 1, 0, 0]);
 
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 });
@@ -113,7 +107,7 @@ if (baseUrl === undefined) {
     assert.deepEqual(await metrics(), [1, 0, 1, 0, 0]);
     assert.deepEqual((await runtime.query({ text: "SELECT instances::int, with_gap::int, without_steps::int FROM bpmn_platform.operate_step_population_totals" })).rows,
       [{ instances: 1, with_gap: 1, without_steps: 0 }]);
-    assert.deepEqual(await occurrenceCandidates(), []);
+    assert.deepEqual(await unsettledHistories(runtime), []);
   });
 
   test("of two workers at one gap one enters it, and a page prepared before it is refused and read again", async () => {
@@ -176,28 +170,25 @@ if (baseUrl === undefined) {
     assert.equal(await readAt(), null, "nobody can read more of it");
   });
 
-  test("an instance the engine does not know is noted, asked for by one family alone, and read on once the engine knows it again", async () => {
+  test("an instance the engine does not know is noted, and read on once the engine knows it again", async () => {
     const exact = await start();
     await observeExecution(runtime, exact, firstPage());
-    const candidates = async () => (await new PostgresqlOperateRecoveryCandidateSource(runtime)
-      .listCandidateKeys(OperatePostgresqlRecoveryFamily.CommittedExecution, 10)).length;
     const unknownSince = async () => {
       const { rows: [row] } = await runtime.query({ text: "SELECT unknown_to_engine_since_epoch_ms::text AS at FROM bpmn_platform.operate_process_instances" });
       return row!.at === null ? null : Number(row!.at);
     };
-    assert.deepEqual([await candidates(), (await occurrenceCandidates()).length, await unknownSince()], [1, 1, null]);
+    assert.equal(await unknownSince(), null);
     const step = await prepare({ kind: "notFound" });
     if (step.kind !== "undecided" || step.apply === undefined) return assert.fail(step.kind);
     await runtime.transaction(step.apply);
     const since = await unknownSince();
     assert.ok(since !== null && await databaseNow() - since < 60_000);
-    assert.deepEqual([await candidates(), (await occurrenceCandidates()).length], [1, 0]);
     await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET history_read_at_epoch_ms = 1" });
     assert.deepEqual(await losses(), lossesWith({}), "a warning about lost steps that nobody can read any more would never go out");
     const again = await prepare({ kind: "notFound" });
     assert.deepEqual([again.kind, "apply" in again, "cause" in again ? again.cause : undefined], ["undecided", false, null]);
     await runtime.transaction(await complete(available({ ...headOnlyPage(2, true) })));
-    assert.deepEqual([await unknownSince(), await candidates(), (await occurrenceCandidates()).length], [null, 1, 1]);
+    assert.equal(await unknownSince(), null);
   });
 
   test("a history given up is no longer at risk but told by itself, also where the engine did not know its instance before", async () => {
@@ -232,13 +223,13 @@ if (baseUrl === undefined) {
     const steps = await new PostgresqlFlowNodeOccurrenceRecoveryStep({ runtime, gateway: { observe: async () => assert.fail("the engine was asked") } }).prepare(candidateKey(exact));
     assert.deepEqual([steps.kind, "code" in steps && steps.code], ["fail", "storedCorruption"]);
     assert.deepEqual(await losses(), lossesWith({}));
-    await giveUp(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence);
+    await giveUp("steps");
     assert.deepEqual(await losses(), lossesWith({ givenUp: listed }));
     await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET history_read_at_epoch_ms = 1" });
     assert.deepEqual(await losses(), lossesWith({ givenUp: listed, atRisk: { instances: 1, oldestReadAtEpochMs: 1 } }), "its execution is still read, and can still lose steps");
     await giveUp();
-    assert.deepEqual(await losses(), lossesWith({ givenUp: listed }), "both families gave it up");
-    await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE family = $1", values: [OperatePostgresqlRecoveryFamily.CommittedExecution] });
+    assert.deepEqual(await losses(), lossesWith({ givenUp: listed }), "both parts are given up");
+    await runtime.query({ text: "DELETE FROM bpmn_platform.operate_history_faults WHERE part = 'execution'" });
     await runtime.transaction(await complete(gap(6), available(afterGap)));
     assert.equal((await runtime.query({ text: "SELECT status FROM bpmn_platform.operate_flow_node_occurrence_publications" })).rows[0]?.status, "lost");
     assert.deepEqual(await losses(), lossesWith({ givenUp: listed }, listed), "the gap leaves the damage where it is");
@@ -285,10 +276,8 @@ if (baseUrl === undefined) {
     const step = new PostgresqlFlowNodeOccurrenceRecoveryStep({ runtime, gateway: { observe: async () => { asked += 1; return gap(2); } } });
     const prepared = await step.prepare(candidateKey(exact));
     if (prepared.kind !== "complete") return assert.fail(prepared.kind);
-    assert.deepEqual((await occurrenceCandidates()).length, 1);
     await runtime.transaction(prepared.apply);
-    assert.deepEqual([(await readExecution(runtime, id))?.gaps, (await readOccurrences(runtime, id))?.status, await occurrenceCandidates(), await metrics()],
-      [[], "lost", [], [1, 0, 1, 0, 0]]);
+    assert.deepEqual([(await readExecution(runtime, id))?.gaps, (await readOccurrences(runtime, id))?.status, await metrics()], [[], "lost", [1, 0, 1, 0, 0]]);
     assert.equal((await step.prepare(candidateKey(exact))).kind, "complete");
     assert.equal(asked, 1, "nobody asks for them again");
   });

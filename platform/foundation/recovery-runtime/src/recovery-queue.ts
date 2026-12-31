@@ -16,11 +16,11 @@ export type RecoveryQueueOptions = Readonly<{
 
 export type RecoveryQueueCandidates = Readonly<{
   keys: readonly Uint8Array[];
-  /** Which of `keys` were never read. */
-  neverRead?: readonly Uint8Array[];
+  /** Which of `keys` have a share of the claims of their own. */
+  backlog?: readonly Uint8Array[];
 }>;
 
-/** One leased item; `firstReading` says that it was never read and this is its first attempt. */
+/** One leased item; `firstReading` says that it is of the backlog and this is its first attempt. */
 export type ClaimedCandidate = Readonly<{ lease: RecoveryLease; firstReading: boolean }>;
 
 /**
@@ -37,22 +37,22 @@ export class RecoveryQueue {
   readonly #options: RecoveryQueueOptions;
   /** By the clock of this process, which only moves forward. */
   readonly #readAtMs: number;
-  /** Items never read that had no attempt yet, and all others. */
+  /** Items of the backlog that had no attempt yet, and all others. */
   readonly #firstReadings: WaitingCandidate[] = [];
   readonly #others: WaitingCandidate[] = [];
 
-  private constructor(store: RecoveryLeaseStore, options: RecoveryQueueOptions, waiting: readonly WaitingCandidate[], neverRead: readonly Uint8Array[]) {
+  private constructor(store: RecoveryLeaseStore, options: RecoveryQueueOptions, waiting: readonly WaitingCandidate[], backlog: readonly Uint8Array[]) {
     this.#store = store;
     this.#options = options;
     this.#readAtMs = performance.now();
-    const unread = new Set(neverRead.map(keyText));
+    const untried = new Set(backlog.map(keyText));
     for (const candidate of waiting) {
-      (candidate.attempts === 0 && unread.has(keyText(candidate.itemKey)) ? this.#firstReadings : this.#others).push(candidate);
+      (candidate.attempts === 0 && untried.has(keyText(candidate.itemKey)) ? this.#firstReadings : this.#others).push(candidate);
     }
   }
 
-  static async open(store: RecoveryLeaseStore, options: RecoveryQueueOptions, { keys, neverRead = [] }: RecoveryQueueCandidates): Promise<RecoveryQueue> {
-    return new RecoveryQueue(store, options, await store.enqueueCandidates({ family: options.family, candidateKeys: keys }), neverRead);
+  static async open(store: RecoveryLeaseStore, options: RecoveryQueueOptions, { keys, backlog = [] }: RecoveryQueueCandidates): Promise<RecoveryQueue> {
+    return new RecoveryQueue(store, options, await store.enqueueCandidates({ family: options.family, candidateKeys: keys }), backlog);
   }
 
   /** The items that somebody asks for, for `claimUntried`, in the order of `keys` and not in the one in which they became due. */

@@ -203,13 +203,13 @@ export function decodeExecutionGaps(value: unknown): readonly ExecutionHistoryGa
   });
 }
 
-/** Writes what one page added to `prior`. A whole image is written even where nothing changed, for the time it was seen at. */
+/** Writes what one page added to `prior`. */
 export async function writeAppliedExecutionPublication(
   session: PostgresqlSession,
   prior: ExecutionPublicationHead,
   { head, gaps, batches }: ExecutionPublicationAddition,
 ): Promise<void> {
-  if (sameExecutionHead(prior, head) && !isWhole(head)) return;
+  if (sameExecutionHead(prior, head)) return;
   await writeExecutionPublicationHeader(session, head);
   for (const { afterRevision, throughRevision, noticedAtEpochMs, early } of gaps) {
     await session.query({
@@ -225,8 +225,7 @@ export async function writeAppliedExecutionPublication(
 }
 
 /**
- * Writes the header, stamped with the database's time exactly where `image` is whole. Where the instance stopped, the time of
- * the first header that says so stays.
+ * Writes the header. Where the instance stopped, the time of the first header that says so stays.
  */
 export async function writeExecutionPublicationHeader(
   session: PostgresqlSession,
@@ -236,15 +235,11 @@ export async function writeExecutionPublicationHeader(
     text: `
       INSERT INTO bpmn_platform.operate_execution_publications (
         process_instance_id, identity_json, status, head_revision,
-        producer_head_revision, current_json, last_complete_observed_at_epoch_ms,
+        producer_head_revision, current_json,
         current_process_status, current_stopped, stop_noticed_at_epoch_ms
       ) VALUES (
-        $1, $2, $3, $4, $5, $6,
-        CASE WHEN $7 THEN
-          floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint
-        ELSE NULL END,
-        $8, $9,
-        CASE WHEN $10 THEN floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint ELSE NULL END
+        $1, $2, $3, $4, $5, $6, $7, $8,
+        CASE WHEN $9 THEN floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint ELSE NULL END
       )
       ON CONFLICT (process_instance_id) DO UPDATE SET
         identity_json = excluded.identity_json,
@@ -252,7 +247,6 @@ export async function writeExecutionPublicationHeader(
         head_revision = excluded.head_revision,
         producer_head_revision = excluded.producer_head_revision,
         current_json = excluded.current_json,
-        last_complete_observed_at_epoch_ms = excluded.last_complete_observed_at_epoch_ms,
         current_process_status = excluded.current_process_status,
         current_stopped = excluded.current_stopped,
         stop_noticed_at_epoch_ms = CASE WHEN excluded.stop_noticed_at_epoch_ms IS NULL THEN NULL
@@ -265,7 +259,6 @@ export async function writeExecutionPublicationHeader(
       image.headRevision,
       image.producerHeadRevision,
       image.current === null ? null : canonicalText(image.current),
-      isWhole(image),
       image.current?.state.status ?? null,
       image.current?.stopped ?? null,
       isStopped(image),

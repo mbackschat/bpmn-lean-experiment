@@ -72,7 +72,8 @@ export class WorkTaskNeedsNotKnownError extends WorkTaskNotKnownError {
 
 /** A task that nobody could be asked for, or that none of the open instances read has, while not all of them could be read. */
 export class WorkTaskNotFoundError extends WorkTaskNotKnownError {
-  constructor() {
+  /** `isTooEarly` says that Temporal knows no such Process instance, and that this counts once the engine has been found for an hour. */
+  constructor(readonly isTooEarly = false) {
     super();
     this.name = "WorkTaskNotFoundError";
   }

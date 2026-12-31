@@ -1,5 +1,7 @@
 import { setTimeout as wait } from "node:timers/promises";
 
+import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+
 import {
   LeaseMutationResult,
   RecoveryHandlerOutcomeKind,
@@ -16,6 +18,7 @@ import type {
   RecoveryDatabaseApply,
   RecoveryGivenUp,
   RecoveryHandlerOutcome,
+  RecoveryItemFailure,
   RecoveryLease,
   RecoveryLeaseStore,
   RecoveryLoopOptions,
@@ -51,8 +54,8 @@ type SettledField = "completed" | "retried" | "permanentlyFailed";
 /** `familyFailure` is what ended the batch early: the list of the family's items, or a claim. */
 type Batch = { readonly run: MutableRun; familyFailure: RecoveryCause; storeFailure: RecoveryCause };
 
-/** While both are due, one of this many claims takes an item for its first attempt that was never read. */
-const claimsPerNeverRead = 4;
+/** While both are due, one of this many claims takes an item of the backlog for its first attempt. */
+const claimsPerBacklog = 4;
 
 /** Likewise one of this many takes an item that somebody asks for, so that half of the claims stay with the round. */
 const claimsPerWished = 4;
@@ -75,8 +78,8 @@ type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
 export class RecoveryLoop {
   readonly #store: RecoveryLeaseStore;
   readonly #options: RecoveryLoopOptions;
-  /** How many claims in a row took no such item. It goes on from batch to batch, or a batch of one would always be for a new item. */
-  #claimsOfOthers = claimsPerNeverRead - 1;
+  /** How many claims in a row took no such item. It goes on from batch to batch, or a batch of one would always be for the backlog. */
+  #claimsOfOthers = claimsPerBacklog - 1;
   /** Likewise for the items asked for. */
   #claimsOfUnasked = claimsPerWished - 1;
   /** The items still asked for after a reading, as text, the one read last at the end. */
@@ -132,10 +135,10 @@ export class RecoveryLoop {
   }
 
   async #candidates(): Promise<RecoveryQueueCandidates> {
-    const neverRead = await this.#options.listNeverRead?.() ?? [];
-    const first = new Set(neverRead.map(keyText));
     const page = await this.#options.listCandidateKeys();
-    return { keys: [...neverRead, ...page.filter((key) => !first.has(keyText(key)))], neverRead };
+    const due = new Set(page.map(keyText));
+    const backlog = (await this.#options.listBacklog?.() ?? []).filter((key) => !due.has(keyText(key)));
+    return { keys: [...page, ...backlog], backlog };
   }
 
   /**
@@ -144,8 +147,7 @@ export class RecoveryLoop {
    * An item is taken once in a batch, though its retry may be due before the batch ends; only one that is asked for may come again.
    * Once the loop is stopped none is taken any more, so that the stop waits for the attempts under way and not for the batch.
    *
-   * New items may come faster than they can be read, so they get a share of the claims and not all of them: the items read
-   * before would otherwise grow older without a limit. So do the items asked for.
+   * A backlog may take longer than the others can wait, so it gets a share of the claims and not all of them. So do the items asked for.
    */
   #claims(queue: RecoveryQueue, batch: Batch): () => Promise<Leased | null> {
     const taken: string[] = [];
@@ -179,14 +181,14 @@ export class RecoveryLoop {
    * asked without one.
    */
   async #claimNext(queue: RecoveryQueue, taken: readonly string[]): Promise<ClaimedCandidate | null> {
-    const unreadTurn = this.#claimsOfOthers >= claimsPerNeverRead - 1;
+    const backlogTurn = this.#claimsOfOthers >= claimsPerBacklog - 1;
     const askedTurn = this.#claimsOfUnasked >= claimsPerWished - 1;
-    const unread = async () => this.#count(await queue.claimUntried(), { asked: false });
+    const backlog = async () => this.#count(await queue.claimUntried(), { asked: false });
     const asked = async () => this.#count(await this.#claimAsked((key) => askedTurn ? key !== taken.at(-1) : !taken.includes(key)), { asked: true });
-    return (unreadTurn ? await unread() : null)
+    return (backlogTurn ? await backlog() : null)
       ?? (askedTurn ? await asked() : null)
       ?? this.#count(await queue.claimOther(), { asked: false })
-      ?? (unreadTurn ? null : await unread())
+      ?? (backlogTurn ? null : await backlog())
       ?? (askedTurn ? null : await asked())
       ?? await this.#claimAtRest();
   }
@@ -317,18 +319,21 @@ export class RecoveryLoop {
       switch (outcome.kind) {
         case RecoveryHandlerOutcomeKind.Complete: {
           const written: { givenUp: RecoveryGivenUp | void } = { givenUp: undefined };
+          const own = new OwnFailure();
           const settled = await this.#settle(fencedLease, "completed", async () =>
-            await this.#store.complete(fencedLease, async (session) => { written.givenUp = await outcome.apply(session); }), batch, outcome.ifRefused);
-          if (settled && written.givenUp) this.#options.reportFailure(new RecoveryItemGivenUpError(fencedLease.itemKey, written.givenUp.reason, null));
+            await this.#store.complete(fencedLease, async (session) => { written.givenUp = await own.watch(session, outcome.apply); }), batch, { own, ifFailed: outcome.ifFailed });
+          if (settled && written.givenUp) this.#options.reportFailure(new RecoveryItemGivenUpError(fencedLease.itemKey, written.givenUp.reason, written.givenUp.cause ?? null));
           return;
         }
         case RecoveryHandlerOutcomeKind.Undecided: {
           const retryDelayMs = recoveryBackoffMs(this.#options.retryDelayMs, fencedLease.attempt);
+          const own = new OwnFailure();
+          const { apply } = outcome;
           await this.#applyRetry(
             fencedLease,
-            outcome.apply === undefined ? { retryDelayMs } : { retryDelayMs, apply: outcome.apply },
+            apply === undefined ? { retryDelayMs } : { retryDelayMs, apply: async (session) => { await own.watch(session, apply); } },
             batch,
-            outcome.ifRefused,
+            { own, ifFailed: outcome.ifFailed },
           );
           return;
         }
@@ -360,9 +365,9 @@ export class RecoveryLoop {
     lease: RecoveryLease,
     input: RetryLeaseInput,
     batch: Batch,
-    ifRefused?: RecoveryDatabaseApply,
+    onFailure?: OnFailure,
   ): Promise<void> {
-    await this.#settle(lease, "retried", async () => await this.#store.retry(lease, input), batch, ifRefused);
+    await this.#settle(lease, "retried", async () => await this.#store.retry(lease, input), batch, onFailure);
   }
 
   /**
@@ -377,10 +382,10 @@ export class RecoveryLoop {
     settledField: SettledField,
     write: () => Promise<LeaseMutationResult>,
     batch: Batch,
-    ifRefused?: RecoveryDatabaseApply,
+    onFailure?: OnFailure,
   ): Promise<boolean> {
     let lostToAnother: boolean;
-    let refused: boolean;
+    let failure: RecoveryItemFailure | null;
     try {
       const result = await write();
       recordMutation(result, batch.run, settledField);
@@ -392,12 +397,14 @@ export class RecoveryLoop {
       }
       this.#options.reportFailure(error);
       lostToAnother = error instanceof RecoveryRaceLostError || isLostWait(error);
-      refused = areRefusedValues(error);
+      failure = areRefusedValues(error) ? "refusedValues" : !lostToAnother && onFailure?.own.error === error ? "threw" : null;
     }
     if (!lostToAnother && !await this.#confirmStore(batch)) return false;
     try {
       const retryDelayMs = lostToAnother ? this.#options.retryDelayMs : recoveryBackoffMs(this.#options.retryDelayMs, lease.attempt);
-      recordMutation(await this.#store.retry(lease, refused && ifRefused !== undefined ? { retryDelayMs, apply: ifRefused } : { retryDelayMs }), batch.run, "retried");
+      const ifFailed = onFailure?.ifFailed;
+      const input = failure === null || ifFailed === undefined ? { retryDelayMs } : { retryDelayMs, apply: async (session: PostgresqlSession) => { await ifFailed(session, failure); } };
+      recordMutation(await this.#store.retry(lease, input), batch.run, "retried");
     } catch (error: unknown) {
       // The lease runs out, so that the item is free again by itself.
       this.#options.reportFailure(error);
@@ -426,6 +433,32 @@ export class RecoveryLoop {
  */
 function isLostWait(error: unknown): boolean {
   return error instanceof Error && "code" in error && (error.code === "55P03" || error.code === "40P01");
+}
+
+type OnFailure = Readonly<{ own: OwnFailure; ifFailed: Extract<RecoveryHandlerOutcome, { apply: unknown }>["ifFailed"] }>;
+
+/** What the work of one write threw by itself, which no statement of it did. */
+class OwnFailure {
+  error: unknown = undefined;
+
+  async watch<Applied>(session: PostgresqlSession, apply: (session: PostgresqlSession) => Promise<Applied>): Promise<Applied> {
+    const ofStatements = new Set<unknown>();
+    try {
+      return await apply({
+        query: async (query) => {
+          try {
+            return await session.query(query);
+          } catch (error: unknown) {
+            ofStatements.add(error);
+            throw error;
+          }
+        },
+      });
+    } catch (error: unknown) {
+      if (!ofStatements.has(error)) this.error = error;
+      throw error;
+    }
+  }
 }
 
 /** Whether PostgreSQL refused the values of a statement: a data exception or a constraint. */

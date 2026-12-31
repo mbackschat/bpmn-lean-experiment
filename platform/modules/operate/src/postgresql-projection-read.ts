@@ -37,6 +37,19 @@ export function unavailableProjectionRead(error?: unknown): UnavailableProjectio
     : { kind: PostgresqlProjectionReadKind.Unavailable, cause: error };
 }
 
+/**
+ * Decides for the page of an instance, its export and the step metrics alike what becomes of a state that was confirmed too long ago: they are
+ * not shown. Returns `confirmedAt` (`historyConfirmedAtSql`), a time of the database or `null` where nobody knows one.
+ */
+export function requireConfirmedState(confirmedAt: unknown, nowEpochMs: number, maxAgeMs: number): number {
+  if (confirmedAt === null) throw new ProjectionNotCurrentError("nobody knows when the state was confirmed last");
+  const confirmedAtEpochMs = Number(confirmedAt);
+  if (!Number.isSafeInteger(confirmedAtEpochMs) || confirmedAtEpochMs < 0) throw new TypeError("the time at which the state was confirmed is damaged");
+  if (confirmedAtEpochMs > nowEpochMs) throw new ProjectionNotCurrentError("the state was confirmed at a time to come");
+  if (nowEpochMs - confirmedAtEpochMs > maxAgeMs) throw new ProjectionNotCurrentError("the state was confirmed too long ago");
+  return confirmedAtEpochMs;
+}
+
 export function requireProjectionMaximumAge(value: number): number {
   if (!Number.isSafeInteger(value) || value < 1) {
     throw new TypeError("projection maximum age must be a positive safe integer");

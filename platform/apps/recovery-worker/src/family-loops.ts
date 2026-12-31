@@ -6,7 +6,6 @@ import type {
   EnginePopulationService,
   InstanceSearchService,
   IncidentActionReconciliationService,
-  PostgresqlOperateRecoveryStepResult,
 } from "@bpmn-lean/platform-operate";
 import {
   countStoredSteps,
@@ -14,7 +13,6 @@ import {
   FlowNodeOccurrenceStoredValueError,
   PostgresqlOperateRecoveryFailureCode,
   PostgresqlOperateRecoveryFailureEvidence,
-  PostgresqlOperateRecoveryStepKind,
 } from "@bpmn-lean/platform-operate";
 import {
   LeaseMutationResult,
@@ -44,8 +42,6 @@ export const RecoveryWorkerFamily = Object.freeze({
   DefinitionsTimerStart: "definitions.timer-start",
   OperateIncidentAction: "operate.incident-action",
   OperateIncidentAudit: "operate.incident-audit",
-  OperateCommittedExecution: "operate.committed-execution",
-  OperateFlowNodeOccurrence: "operate.flow-node-occurrence",
   OperateStepStatistics: "operate.step-statistics",
   OperateEnginePopulation: "operate.engine-population",
   OperateInstanceSearch: "operate.instance-search",
@@ -68,8 +64,6 @@ export const recoveryWorkerFamilies: readonly RecoveryWorkerFamily[] = Object.fr
   RecoveryWorkerFamily.DefinitionsTimerStart,
   RecoveryWorkerFamily.OperateIncidentAction,
   RecoveryWorkerFamily.OperateIncidentAudit,
-  RecoveryWorkerFamily.OperateCommittedExecution,
-  RecoveryWorkerFamily.OperateFlowNodeOccurrence,
   RecoveryWorkerFamily.OperateStepStatistics,
   RecoveryWorkerFamily.OperateEnginePopulation,
   RecoveryWorkerFamily.OperateInstanceSearch,
@@ -103,7 +97,7 @@ function pace(
 export type RecoveryFamilyBinding = Readonly<{
   family: string;
   listCandidateKeys: RecoveryLoopOptions["listCandidateKeys"];
-  listNeverRead?: NonNullable<RecoveryLoopOptions["listNeverRead"]>;
+  listBacklog?: NonNullable<RecoveryLoopOptions["listBacklog"]>;
   listWished?: NonNullable<RecoveryLoopOptions["listWished"]>;
   listAtRest?: NonNullable<RecoveryLoopOptions["listAtRest"]>;
   handle: (
@@ -159,7 +153,7 @@ export function createRecoveryLoops(
       pollingDelayMs: options.pollingDelayMs,
       createLeaseToken: options.createLeaseToken,
       listCandidateKeys: binding.listCandidateKeys,
-      ...(binding.listNeverRead === undefined ? {} : { listNeverRead: binding.listNeverRead }),
+      ...(binding.listBacklog === undefined ? {} : { listBacklog: binding.listBacklog }),
       ...(binding.listWished === undefined ? {} : { listWished: binding.listWished }),
       ...(binding.listAtRest === undefined ? {} : { listAtRest: binding.listAtRest }),
       handle: (lease, context) => options.sendingBefore(context.deadlineEpochMs, () => binding.handle(lease, context)),
@@ -269,21 +263,6 @@ export async function handleInstanceSearch(search: Pick<InstanceSearchService, "
 export async function handleInstanceLook(look: Pick<InstanceLookService, "step">, context: Pick<RecoveryHandlerContext, "deadlineEpochMs">): Promise<RecoveryHandlerOutcome> {
   const cause = await look.step(context.deadlineEpochMs);
   return cause === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Retry, cause };
-}
-
-export function mapOperateRecoveryStep(
-  result: PostgresqlOperateRecoveryStepResult,
-): RecoveryHandlerOutcome {
-  switch (result.kind) {
-    case PostgresqlOperateRecoveryStepKind.Complete:
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
-    case PostgresqlOperateRecoveryStepKind.Undecided:
-      return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: result.cause, ...(result.apply === undefined ? {} : { apply: result.apply }) };
-    case PostgresqlOperateRecoveryStepKind.Retry:
-      return { kind: RecoveryHandlerOutcomeKind.Retry, cause: result.cause };
-    case PostgresqlOperateRecoveryStepKind.Fail:
-      return failure(result);
-  }
 }
 
 function mapDefinitionsResult(

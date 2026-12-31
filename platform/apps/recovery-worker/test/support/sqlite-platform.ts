@@ -38,6 +38,26 @@ const earlier = `
   CREATE TABLE bpmn_platform.operate_incident_action_audit_source_head (singleton PRIMARY KEY, head);
   CREATE TABLE bpmn_platform.operate_incident_snapshot_control (singleton PRIMARY KEY, population_head, settled_losses DEFAULT 0);
   CREATE TABLE bpmn_platform.operate_engine_population (older_since_epoch_ms);
+  CREATE TABLE bpmn_platform.operate_execution_publications (
+    process_instance_id BLOB PRIMARY KEY, identity_json, status, head_revision, producer_head_revision, current_json, current_process_status, current_stopped, stop_noticed_at_epoch_ms
+  );
+  CREATE TABLE bpmn_platform.operate_execution_publication_batches (process_instance_id, from_revision, through_revision, command_id, batch_json, PRIMARY KEY (process_instance_id, from_revision));
+  CREATE TABLE bpmn_platform.operate_execution_publication_records (process_instance_id, revision, batch_from_revision, record_json, PRIMARY KEY (process_instance_id, revision));
+  CREATE TABLE bpmn_platform.operate_execution_history_gaps (process_instance_id, after_revision, through_revision, noticed_at_epoch_ms, early, PRIMARY KEY (process_instance_id, after_revision));
+  CREATE TABLE bpmn_platform.operate_flow_node_occurrence_publications (process_instance_id BLOB PRIMARY KEY, identity_json, status, head_revision, producer_head_revision);
+  CREATE TABLE bpmn_platform.operate_flow_node_occurrence_batches (process_instance_id, from_revision, through_revision, command_id, batch_json, PRIMARY KEY (process_instance_id, from_revision));
+  CREATE TABLE bpmn_platform.operate_flow_node_occurrences (
+    hosting_process_instance_id, start_revision, start_index, occurrence_json, PRIMARY KEY (hosting_process_instance_id, start_revision, start_index)
+  );
+  CREATE TABLE bpmn_platform.operate_step_contributions (process_instance_id PRIMARY KEY, contribution_json);
+  CREATE TABLE bpmn_platform.operate_step_population_totals (
+    process_id, definition_version, source_sha256, instances, stopped_by_engine, ended_outside_engine, stopped_unknown, without_steps, with_gap, released,
+    PRIMARY KEY (process_id, definition_version, source_sha256)
+  );
+  CREATE TABLE bpmn_platform.operate_step_totals (
+    process_id, definition_version, source_sha256, element_id, open_count, completed_count, cancelled_count, PRIMARY KEY (process_id, definition_version, source_sha256, element_id)
+  );
+  CREATE TABLE bpmn_platform.operate_reading_wishes (process_instance_id PRIMARY KEY, asked_at_epoch_ms);
   CREATE TABLE bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, lease_expires_at);
   INSERT INTO bpmn_platform.work_audit_source_head VALUES (true, 0);
   INSERT INTO bpmn_platform.operate_incident_action_audit_source_head VALUES (true, 0);
@@ -45,11 +65,17 @@ const earlier = `
   INSERT INTO bpmn_platform.operate_incident_snapshot_control VALUES (true, 0, 0);
 `;
 
-const booleans: ReadonlySet<string> = new Set(["has_begun", "fresh", "known_absent", "outage", "delivered"]);
+const booleans: ReadonlySet<string> = new Set([
+  "has_begun", "fresh", "known_absent", "outage", "delivered", "is_closed", "is_unknown", "is_note_due", "is_over", "is_lost", "is_execution_whole", "are_steps_whole",
+  "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "lies_around",
+]);
+const documents: ReadonlySet<string> = new Set(["later_actions", "execution_batches", "execution_records", "open_occurrence_rows", "execution_gaps"]);
 
 export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
   const database = new DatabaseSync(":memory:");
-  database.function("now_ms", () => Date.now());
+  database.function("now_ms", () => BigInt(Date.now()));
+  database.function("encode", (value, _form) => Buffer.from(value as Uint8Array).toString("hex"));
+  database.function("starts_with", (value, start) => value === null || start === null ? null : Number(String(value).startsWith(String(start))));
   database.function("greatest", { varargs: true }, (...values) => {
     const known = values.filter((value) => value !== null).map(Number);
     return known.length === 0 ? null : Math.max(...known);
@@ -71,14 +97,14 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
     for (const [index, value] of values.entries()) {
       const name = `$${String(index + 1)}`;
       if (Array.isArray(value)) columns.push(name);
-      else if (new RegExp(`\\${name}(?![0-9])`, "u").test(statement)) parameters[name] = typeof value === "boolean" ? Number(value) : value as SQLInputValue;
+      else if (new RegExp(`\\${name}(?![0-9])`, "u").test(statement)) parameters[name] = asSqlite(value);
     }
     if (columns.length > 0) {
       // SQLite has no arrays, so theirs are the columns of a table.
       const arrays = columns.map((name) => values[Number(name.slice(1)) - 1] as readonly SQLInputValue[]);
       database.exec(`DROP TABLE IF EXISTS temp.given; CREATE TEMP TABLE given (${columns.map((_, index) => `c${String(index)}`).toString()})`);
       for (const row of arrays[0]!.keys()) {
-        database.prepare(`INSERT INTO temp.given VALUES (${columns.map(() => "?").toString()})`).run(...arrays.map((column) => column[row]!));
+        database.prepare(`INSERT INTO temp.given VALUES (${columns.map(() => "?").toString()})`).run(...arrays.map((column) => asSqlite(column[row]!)));
       }
       statement = statement.replace(/unnest\([^)]*\)/u, "temp.given");
     }
@@ -113,9 +139,17 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
   };
 }
 
+/** A number of the program would be stored as a fraction, `1.0`, also where it is none. */
+function asSqlite(value: unknown): SQLInputValue {
+  return typeof value === "boolean" || Number.isSafeInteger(value) ? BigInt(value as boolean | number) : value as SQLInputValue;
+}
+
 function inSqlite(text: string): string {
   return text
-    .replaceAll(/::[a-z]+(?:\[\])?/gu, "")
+    // PostgreSQL gives 64 bits as text, and a cast column keeps its name.
+    .replaceAll(/^(\s*(?:[a-z_]+\.)?([a-z_]+)::text)(?=,?$)/gmu, "$1 AS $2")
+    .replaceAll(/\b((?:[a-z_]+\.)?[a-z_]+)::text\b/gu, "CAST($1 AS TEXT)")
+    .replaceAll(/::[a-z]+(?:\[\])?/gu, "").replaceAll(/\bposition\(('[^']*') in ([a-z_.]+)\)/gu, "instr($2, $1)")
     .replaceAll(/floor\(extract\(epoch FROM (?:statement|clock)_timestamp\(\)\) \* 1000\)/gu, "now_ms()")
     .replaceAll(/(?:statement|clock)_timestamp\(\)/gu, "now_ms()")
     .replaceAll("GREATEST(", "greatest(").replaceAll("strpos(", "instr(").replaceAll("jsonb_agg(", "json_group_array(").replaceAll("jsonb_build_object(", "json_object(")
@@ -125,5 +159,8 @@ function inSqlite(text: string): string {
 function asPostgresql(name: string, value: unknown): unknown {
   if (value instanceof Uint8Array) return Buffer.from(value);
   if (value !== null && booleans.has(name)) return value === 1;
-  return name === "later_actions" ? JSON.parse(String(value)) as unknown : value;
+  if (!documents.has(name)) return value;
+  const document = JSON.parse(String(value)) as unknown;
+  // A truth value of a table is a number here, also within a document.
+  return name === "execution_gaps" ? (document as { early: unknown }[]).map((gap) => ({ ...gap, early: gap.early === 1 })) : document;
 }

@@ -19,7 +19,7 @@ import {
   migrateOperateDatabase,
   resetOperateDatabase,
 } from "./postgresql-operate-test-support.ts";
-import { assertListsAreWhole } from "./postgresql-projection-fixture.ts";
+import { assertListsAreWhole, unsettledHistories } from "./postgresql-projection-fixture.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -38,13 +38,11 @@ if (baseUrl === undefined) {
     await runtime.close();
   });
 
-  test("discovers bounded active recovery populations without crossing unhealthy boundaries", async () => {
+  test("lists the incident actions without an outcome, up to the limit", async () => {
     await resetOperateDatabase(runtime);
     await insertProcess(runtime, "é😀\u0000z", "active");
     await insertProcess(runtime, "a\u0000z", "indeterminate");
     await insertProcess(runtime, "a", "active");
-    await insertProcess(runtime, "without-execution", "active");
-    await insertExecution(runtime, "a", "gap");
 
     await insertIncidentAction(runtime, "é😀\u0000-action", "é😀\u0000z", "reserved");
     await insertIncidentAction(runtime, "a\u0000-action", "a\u0000z", "submitting");
@@ -53,117 +51,49 @@ if (baseUrl === undefined) {
     await insertIncidentAction(runtime, "terminal-rejected", "é😀\u0000z", "rejected");
 
     const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
-    assert.deepEqual(
-      await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 10),
-      [],
-    );
-    await insertExecution(runtime, "é😀\u0000z", "healthy");
-    await insertExecution(runtime, "a\u0000z", "healthy");
-    assert.deepEqual(
-      textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentAction, 2)),
-      ["a\u0000-action", "a-action"],
-    );
-    assert.deepEqual(
-      textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentAction, 10)),
-      ["a\u0000-action", "a-action", "é😀\u0000-action"],
-    );
-    assert.deepEqual(
-      textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.CommittedExecution, 3)),
-      ["a", "a\u0000z", "without-execution"],
-    );
-    assert.deepEqual(
-      textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.CommittedExecution, 10)),
-      ["a", "a\u0000z", "without-execution", "é😀\u0000z"],
-    );
-    assert.deepEqual(
-      textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 10)),
-      ["a\u0000z", "é😀\u0000z"],
-    );
-  });
-
-  test("a page smaller than the open instances reaches each of them in turn", async () => {
-    await resetOperateDatabase(runtime);
-    for (const processInstanceId of ["a", "b", "c"]) {
-      await insertProcess(runtime, processInstanceId, "active");
-      await insertExecution(runtime, processInstanceId, "healthy");
-    }
-    const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
-    for (const family of [
-      OperatePostgresqlRecoveryFamily.CommittedExecution,
-      OperatePostgresqlRecoveryFamily.FlowNodeOccurrence,
-    ]) {
-      const pages = [];
-      for (let round = 0; round < 3; round += 1) pages.push(textKeys(await source.listCandidateKeys(family, 2)));
-      assert.deepEqual(pages, [["a", "b"], ["a", "c"], ["b", "c"]], family);
+    for (const [limit, expected] of [[2, ["a\u0000-action", "a-action"]], [10, ["a\u0000-action", "a-action", "é😀\u0000-action"]]] as const) {
+      assert.deepEqual(textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentAction, limit)), expected);
     }
   });
 
-  test("the instances a family never read are listed apart, the oldest first, and only among the 1,000 newest", async () => {
+  test("a page smaller than the histories that are not read to their end reaches each of them in turn", async () => {
     await resetOperateDatabase(runtime);
+    for (const processInstanceId of ["a", "b", "c"]) await insertProcess(runtime, processInstanceId, "closed");
     const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
-    const neverRead = async () => [
-      textKeys(await source.listNeverRead(OperatePostgresqlRecoveryFamily.CommittedExecution)),
-      textKeys(await source.listNeverRead(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence)),
-    ];
-    assert.deepEqual(await neverRead(), [[], []]);
-    for (const processInstanceId of ["z", "b\u0000", "a"]) await insertProcess(runtime, processInstanceId, "active");
-    assert.deepEqual(await neverRead(), [["z", "b\u0000", "a"], []]);
-    await insertExecution(runtime, "z", "healthy");
-    await insertExecution(runtime, "a", "gap");
-    assert.deepEqual(await neverRead(), [["b\u0000"], ["z"]]);
+    const pages = [];
+    for (let round = 0; round < 3; round += 1) pages.push(textKeys(await source.listHistories(2)));
+    assert.deepEqual(pages, [["a", "b"], ["a", "c"], ["b", "c"]]);
+  });
 
-    await runtime.query({
-      text: `
-        INSERT INTO bpmn_platform.operate_process_instances (
-          process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, population_ordinal
-        ) SELECT convert_to('later-' || number, 'UTF8'), convert_to('process', 'UTF8'), 1, $1, '{}', convert_to('locator', 'UTF8'), 'active', number FROM generate_series(4, 1001) AS number
-      `,
-      values: ["0".repeat(64)],
-    });
-    const [executions, steps] = await neverRead();
-    assert.deepEqual([executions!.length, executions![0], steps], [999, "b\u0000", []], "1,000 newer ones pass over the oldest");
+  test("a history with a reading is listed once its pause is over, whether its instance runs or ended, and an open one without a reading not at all", async () => {
+    await resetOperateDatabase(runtime);
+    const now = await runtime.databaseClockEpochMs();
+    for (const [name, observation, againAt] of [
+      ["due", "active", now - 1], ["due-ended", "closed", now - 1], ["paused", "active", now + 200_000], ["paused-ended", "closed", now + 200_000],
+      ["from-before-the-clock-was-put-back", "active", now + 900_000], ["whole", "active", null], ["whole-ended", "closed", null], ["unread", "active", undefined], ["unread-ended", "closed", undefined],
+    ] as const) {
+      await insertProcess(runtime, name, observation);
+      if (againAt === undefined) continue;
+      await runtime.query({
+        text: `INSERT INTO bpmn_platform.instance_readings (process_instance_id, read_at_epoch_ms, history_whole_until_epoch_ms, history_again_at_epoch_ms, work_action_head, operate_action_head, schema_epoch)
+          VALUES ($1, $2, $3, $4, 0, 0, 1)`,
+        values: [Buffer.from(name), now - 5_000, againAt === null ? null : 0, againAt],
+      });
+    }
+    assert.deepEqual(textKeys(await new PostgresqlOperateRecoveryCandidateSource(runtime).listHistories(10)), ["due", "due-ended", "from-before-the-clock-was-put-back", "unread-ended"]);
   });
 
   for (const terminal of ["completed", "cancelled", "failed", "terminated"] as const) {
     test(`retains a ${terminal} Process as a candidate until both final projections are complete`, async () => {
       await resetOperateDatabase(runtime);
       await insertProcess(runtime, "closed", "closed");
-      const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
-
-      assert.deepEqual(
-        textKeys(await source.listCandidateKeys(
-          OperatePostgresqlRecoveryFamily.CommittedExecution,
-          10,
-        )),
-        ["closed"],
-      );
+      assert.deepEqual(await unsettledHistories(runtime), ["closed"]);
       await insertExecution(runtime, "closed", "healthy");
-      assert.deepEqual(
-        textKeys(await source.listCandidateKeys(
-          OperatePostgresqlRecoveryFamily.CommittedExecution,
-          10,
-        )),
-        ["closed"],
-      );
-
+      assert.deepEqual(await unsettledHistories(runtime), ["closed"]);
       await markFinalExecution(runtime, "closed", terminal);
-      assert.deepEqual(
-        await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.CommittedExecution, 10),
-        [],
-      );
-      assert.deepEqual(
-        textKeys(await source.listCandidateKeys(
-          OperatePostgresqlRecoveryFamily.FlowNodeOccurrence,
-          10,
-        )),
-        ["closed"],
-      );
-
+      assert.deepEqual(await unsettledHistories(runtime), ["closed"], "its steps are missing");
       await insertFinalOccurrence(runtime, "closed");
-      assert.deepEqual(
-        await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 10),
-        [],
-      );
+      assert.deepEqual(await unsettledHistories(runtime), []);
     });
   }
 
@@ -181,11 +111,15 @@ if (baseUrl === undefined) {
       await insertFinalOccurrence(runtime, name, occurrence);
     }
     await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET counted = true" });
-    const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
-    const listed = async (family: OperatePostgresqlRecoveryFamily) => textKeys(await source.listCandidateKeys(family, 100));
-    assert.deepEqual(await listed(OperatePostgresqlRecoveryFamily.CommittedExecution),
-      ["execution-endedOutside", "execution-gap", "execution-unavailable"]);
-    assert.deepEqual(await listed(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), ["steps-endedOutside", "steps-gap", "steps-unavailable"]);
+    const [executionsLeft, stepsLeft] = [["execution-endedOutside", "execution-gap", "execution-unavailable"], ["steps-endedOutside", "steps-gap", "steps-unavailable"]];
+    assert.deepEqual(await unsettledHistories(runtime), [...executionsLeft, ...stepsLeft]);
+    for (const [name, part] of [["execution-gap", "execution"], ["execution-unavailable", "steps"], ["steps-gap", "steps"], ["steps-unavailable", "execution"]] as const) {
+      await runtime.query({
+        text: "INSERT INTO bpmn_platform.operate_history_faults (process_instance_id, part, code, evidence, noticed_at_epoch_ms) VALUES ($1, $2, 'changedOverlap', '{}'::bytea, 1)",
+        values: [Buffer.from(name), part],
+      });
+    }
+    assert.deepEqual(await unsettledHistories(runtime), ["execution-endedOutside", "execution-unavailable", "steps-endedOutside"], "what is given up is asked for no more");
     await assertListsAreWhole(runtime);
   });
 
@@ -326,8 +260,7 @@ async function markFinalExecution(
       SET head_revision = 1,
           producer_head_revision = 1,
           current_json = $2,
-          current_process_status = $3,
-          last_complete_observed_at_epoch_ms = 0
+          current_process_status = $3
       WHERE process_instance_id = $1
     `,
     values: [Buffer.from(processInstanceId, "utf8"), JSON.stringify({ state: { status: terminal } }), terminal],
@@ -346,9 +279,8 @@ async function insertFinalOccurrence(
         identity_json,
         status,
         head_revision,
-        producer_head_revision,
-        last_complete_observed_at_epoch_ms
-      ) VALUES ($1, '{}', $2, 1, 1, 0)
+        producer_head_revision
+      ) VALUES ($1, '{}', $2, 1, 1)
     `,
     values: [Buffer.from(processInstanceId, "utf8"), status],
   });

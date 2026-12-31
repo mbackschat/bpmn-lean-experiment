@@ -9,7 +9,7 @@ import type {
   FlowNodeOccurrencePage,
 } from "@bpmn-lean/platform-contracts";
 import type {
-  PostgresqlRuntime,
+  PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { tellsWhatIsGone } from "./engine-population.js";
@@ -51,8 +51,8 @@ import type { PostgresqlOperateRecoveryStepResult } from "./postgresql-operate-r
 
 /** Dependencies for preparing one lease-fenced flow-node occurrence recovery step. */
 export type PostgresqlFlowNodeOccurrenceRecoveryStepOptions = Readonly<{
-  /** Caller-owned runtime used only for the coherent E1/occurrence preparation read. */
-  runtime: PostgresqlRuntime;
+  /** The caller's session, used only for the coherent E1/occurrence preparation read. */
+  runtime: PostgresqlSession;
   /** Product 1 occurrence gateway invoked outside the PostgreSQL lease transaction. */
   gateway: FlowNodeOccurrenceGateway;
   /** Looks for the engine of the store where the steps of an ended instance are gone; without it nothing is given up. */
@@ -227,7 +227,7 @@ function prepareAvailable(
     kind: PostgresqlOperateRecoveryStepKind.Complete,
     cause: null,
     apply: async (session) => {
-      await applyPreparedFlowNodeOccurrences(session, prepared, added, page.headRevision > execution.headRevision ? { atEpochMs: prepared.executionSeenAtEpochMs } : "now");
+      await applyPreparedFlowNodeOccurrences(session, prepared, added);
     },
   };
 }

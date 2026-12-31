@@ -4,32 +4,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { setTimeout as wait } from "node:timers/promises";
 import { test } from "node:test";
 
-import {
-  answerWithinAttempt,
-  columnKey,
-  LeaseMutationResult,
-  PostgresqlRecoveryLeaseStore,
-  RecoveryCandidatePager,
-  RecoveryHandlerOutcomeKind,
-  RecoveryItemGivenUpError,
-  RecoveryItemRefusedError,
-  RecoveryLoop,
-  RecoveryQueue,
-  RecoveryRaceLostError,
-} from "../dist/index.js";
-import type {
-  ClaimFirstInput,
-  EnqueueCandidatesInput,
-  FailLeaseInput,
-  RecoveryCandidatePage,
-  RecoveryCause,
-  RecoveryLease,
-  RecoveryLeaseStore,
-  RecoveryLoopOptions,
-  RecoveryLoopRun,
-  RetryLeaseInput,
-  WaitingCandidate,
-} from "../dist/index.js";
+import { answerWithinAttempt, columnKey, LeaseMutationResult, PostgresqlRecoveryLeaseStore, RecoveryCandidatePager, RecoveryHandlerOutcomeKind, RecoveryItemGivenUpError, RecoveryItemRefusedError, RecoveryLoop, RecoveryQueue, RecoveryRaceLostError } from "../dist/index.js";
+import type { ClaimFirstInput, RecoveryCause, RecoveryLeaseStore, RecoveryLoopRun } from "../dist/index.js";
+import { FakeLeaseStore, lease, loopOptions, QueueStore, terms } from "./support/lease-stores.ts";
 
 test("validates every loop bound before candidate discovery", () => {
   let discoveryCalls = 0;
@@ -47,9 +24,6 @@ test("validates every loop bound before candidate discovery", () => {
   );
   assert.equal(discoveryCalls, 0);
 });
-
-/** What a claim says beside its keys. */
-const terms = { firstAttempt: false, leaseDurationMs: 1_000, workerId: Uint8Array.of(1), leaseToken: "00000000-0000-4000-8000-000000000001" };
 
 test("rejects duplicate keys and unsafe values before any PostgreSQL callback", async () => {
   let calls = 0;
@@ -294,7 +268,7 @@ test("a claim that fails ends the batch once the attempts under way are settled"
 test("a list or a claim that fails stays in its family, which tries again ever later, and only a store that is none ends it", async () => {
   const slow = Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
   const gone = new Error("connect ECONNREFUSED");
-  for (const failing of ["listNeverRead", "listCandidateKeys", "enqueueCandidates", "claimFirst"] as const) {
+  for (const failing of ["listBacklog", "listCandidateKeys", "enqueueCandidates", "claimFirst"] as const) {
     const controller = new AbortController();
     const store = new FakeLeaseStore([lease(1), lease(2)]);
     const reported: unknown[] = [];
@@ -317,7 +291,7 @@ test("a list or a claim that fails stays in its family, which tries again ever l
     };
     await new RecoveryLoop(store, loopOptions({
       batchSize: 1, pollingDelayMs: 1, retryDelayMs: 20,
-      listNeverRead: async () => { if (failing === "listNeverRead") await fails(); return [] as never; },
+      listBacklog: async () => { if (failing === "listBacklog") await fails(); return [] as never; },
       listCandidateKeys: async () => { if (failing === "listCandidateKeys") await fails(); return [Uint8Array.of(1)] as never; },
       confirmStore: async () => { if (storeIsGone) throw gone; },
       reportFailure: (error) => { reported.push(error); },
@@ -754,7 +728,7 @@ test("an item whose write failed is given back while the store is one to work wi
 
 test("what an item has to say where PostgreSQL refuses its values is written with its return, and after no other failure", async () => {
   for (const [error, expected] of [
-    [Object.assign(new Error("check"), { code: "23514" }), ["refused"]], [Object.assign(new Error("text"), { code: "22021" }), ["refused"]],
+    [Object.assign(new Error("check"), { code: "23514" }), ["refusedValues"]], [Object.assign(new Error("text"), { code: "22021" }), ["refusedValues"]],
     [Object.assign(new Error("lock"), { code: "55P03" }), []], [Object.assign(new Error("shutdown"), { code: "57P01" }), []], [new Error("Connection terminated unexpectedly"), []],
   ] as const) {
     for (const kind of [RecoveryHandlerOutcomeKind.Complete, RecoveryHandlerOutcomeKind.Undecided] as const) {
@@ -762,11 +736,35 @@ test("what an item has to say where PostgreSQL refuses its values is written wit
       store.outcomeErrors.push(error);
       const written: string[] = [];
       const run = await new RecoveryLoop(store, loopOptions({
-        handle: async () => ({ kind, cause: null, apply: async () => { written.push("answer"); }, ifRefused: async () => { written.push("refused"); } }),
+        handle: async () => ({ kind, cause: null, apply: async () => { written.push("answer"); }, ifFailed: async (_session, failure) => { written.push(failure); } }),
         reportFailure: () => undefined,
       })).runOnce();
       assert.deepEqual([run.retried, written], [1, expected], `${kind}: ${error.message}`);
     }
+  }
+});
+
+test("an item whose own work throws while it is written is told from a database that fails, whatever error that gives", async () => {
+  const lost = new Error("Connection terminated unexpectedly");
+  for (const [fails, expected] of [["work", ["threw"]], ["statement", []], ["handled statement", ["threw"]]] as const) {
+    const store = new FakeLeaseStore([lease(1)]);
+    const session = { query: async () => { throw lost; } };
+    let completions = 0;
+    store.complete = async (_lease, apply) => { completions += 1; await apply(session); return LeaseMutationResult.Applied; };
+    const [written, reported]: [string[], unknown[]] = [[], []];
+    const own = new TypeError("no such part");
+    await new RecoveryLoop(store, loopOptions({
+      handle: async () => ({
+        kind: RecoveryHandlerOutcomeKind.Complete, cause: null, ifFailed: async (_session, failure) => { written.push(failure); },
+        apply: async ({ query }) => {
+          if (fails === "statement") await query({ text: "SELECT 1" });
+          if (fails === "handled statement") await query({ text: "SELECT 1" }).catch(() => undefined);
+          throw own;
+        },
+      }),
+      reportFailure: (error) => { reported.push(error); },
+    })).runOnce();
+    assert.deepEqual([completions, written, reported], [1, expected, [fails === "statement" ? lost : own]], fails);
   }
 });
 
@@ -839,421 +837,3 @@ test("propagates an observer failure without starting another batch", async () =
     clearTimeout(safetyAbort);
   }
 });
-
-test("one of four claims is for an item never read, from batch to batch, and an endless flow of them delays the others no further", async () => {
-  for (const batchSize of [1, 3]) {
-    const store = new QueueStore();
-    const read: number[] = [];
-    const known = [1, 2, 3, 4, 5];
-    let newest = 100;
-    const unread = [100];
-    const loop = new RecoveryLoop(store, loopOptions({
-      batchSize,
-      listNeverRead: async () => unread.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-      listCandidateKeys: async () => [...known, ...unread].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-      handle: async ({ itemKey }) => {
-        const id = itemKey[0]!;
-        read.push(id);
-        if (unread.includes(id)) unread.splice(unread.indexOf(id), 1);
-        // More start than are read.
-        for (let count = 0; count < 2 && newest < 160; count += 1) unread.push(newest += 1);
-        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-      },
-    }));
-    while (read.length < 40) await loop.runOnce();
-    const kinds = read.slice(0, 40).map((id) => id >= 100);
-    assert.deepEqual(kinds, kinds.map((_, index) => index % 4 === 0), String(batchSize));
-    // The items of one batch wait again in the order in which they are supplied, so a round may begin with another of them.
-    const others = read.slice(0, 40).filter((id) => id < 100);
-    assert.ok(known.every((id) => Math.abs(others.filter((other) => other === id).length - 6) <= 1), "each of the others keeps its share of the rounds");
-    const news = read.filter((id) => id >= 100);
-    assert.deepEqual(news, news.toSorted((left, right) => left - right), "the one waiting longest first");
-  }
-});
-
-test("an item never read is claimed first however many wait, and without a listing of its own after them", async () => {
-  const order = async (listed: boolean) => {
-    const read: number[] = [];
-    const known = Array.from({ length: 50 }, (_, index) => index + 1);
-    const page = async () => [...known, 200].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage;
-    await new RecoveryLoop(new QueueStore(), loopOptions({
-      batchSize: 100, listCandidateKeys: page,
-      ...(listed ? { listNeverRead: async () => [Uint8Array.of(200)] as unknown as RecoveryCandidatePage } : {}),
-      handle: async ({ itemKey }) => { read.push(itemKey[0]!); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
-    })).runOnce();
-    assert.equal(read.length, 51, "each once");
-    return read.indexOf(200);
-  };
-  assert.deepEqual([await order(true), await order(false)], [0, 50]);
-});
-
-test("an item whose first reading failed waits in the round like the others, and takes no turn from the next new one", async () => {
-  const read: number[] = [];
-  const unread = [100];
-  const loop = new RecoveryLoop(new QueueStore(), loopOptions({
-    batchSize: 1,
-    listNeverRead: async () => unread.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    listCandidateKeys: async () => [1, 2, 3, 4, 5, ...unread].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    handle: async ({ itemKey }) => {
-      const id = itemKey[0]!;
-      read.push(id);
-      if (id === 100) return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
-      if (id === 101) unread.pop();
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-    },
-  }));
-  while (read.length < 7) await loop.runOnce();
-  assert.deepEqual(read.splice(0), [100, 1, 2, 3, 4, 5, 100]);
-  unread.push(101);
-  while (read.length < 4) await loop.runOnce();
-  assert.deepEqual(read, [101, 1, 2, 3]);
-});
-
-/** Runs a family of ten known items, of which `wished` names the ones asked for, until `count` attempts were made. */
-async function readWithWishes(count: number, wished: () => readonly number[], overrides: Partial<RecoveryLoopOptions> = {}): Promise<number[]> {
-  const read: number[] = [];
-  const { handle } = loopOptions(overrides);
-  const loop = new RecoveryLoop(new QueueStore(), loopOptions({
-    listCandidateKeys: async () => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    listWished: async () => wished().map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    ...overrides,
-    handle: async (each, context) => { read.push(each.itemKey[0]!); return await handle(each, context); },
-  }));
-  while (read.length < count) await loop.runOnce();
-  return read.slice(0, count);
-}
-
-test("items asked for and items never read have one of four claims each, and the round keeps half of them however many there are", async () => {
-  for (const batchSize of [1, 3]) {
-    let next = 100;
-    // Each reading of either kind is followed by a new one of its kind.
-    const [unread, asked] = [[100], [200]];
-    const read = await readWithWishes(48, () => asked, {
-      batchSize,
-      listNeverRead: async () => unread.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-      handle: async ({ itemKey: [id] }) => {
-        if (id === unread[0]) unread[0] = next += 1;
-        if (id === asked[0]) asked[0] = id! + 1;
-        return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-      },
-    });
-    const kinds = read.map((id) => id >= 200 ? "asked for" : id >= 100 ? "never read" : "round");
-    assert.deepEqual(kinds, kinds.map((_, index) => (["never read", "asked for", "round", "round"] as const)[index % 4]), String(batchSize));
-  }
-});
-
-test("without anything asked for the claims are the ones of the round", async () => {
-  const round = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-  assert.deepEqual(await readWithWishes(20, () => []), [...round, ...round]);
-});
-
-test("the items asked for are read before the round in the order of the asking, also one that is not on the family's page, and go to the end of the round", async () => {
-  const asked = [77, 9];
-  const read = await readWithWishes(20, () => asked, {
-    handle: async ({ itemKey: [id] }) => {
-      if (asked.includes(id!)) asked.splice(asked.indexOf(id!), 1);
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-    },
-  });
-  assert.deepEqual(read.slice(0, 11), [77, 1, 2, 3, 9, 4, 5, 6, 7, 8, 10]);
-  assert.equal(read.indexOf(9, 5) > 14, true, "the round does not read it at once again");
-});
-
-test("an item that is asked for and whose reading failed waits for its turn in the round, and the next one asked for takes the place", async () => {
-  const asked = [10, 9];
-  const read = await readWithWishes(14, () => asked, {
-    batchSize: 1,
-    handle: async ({ itemKey: [id] }) => {
-      if (id === 10) return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
-      if (id === 9) asked.pop();
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-    },
-  });
-  assert.deepEqual(read, [10, 1, 2, 3, 9, 4, 5, 6, 7, 8, 10, 1, 2, 3]);
-});
-
-test("a look for the items asked for that fails is reported, keeps no claim of the round, and is made again only after a growing pause", async (context) => {
-  context.mock.timers.enable({ apis: ["Date"], now: 0 });
-  const failures: unknown[] = [];
-  const looks: number[] = [];
-  const failure = new Error("no answer");
-  const loop = new RecoveryLoop(new QueueStore(), loopOptions({
-    retryDelayMs: 1_000,
-    listCandidateKeys: async () => [1, 2, 3].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    listWished: async () => { looks.push(Date.now()); throw failure; },
-    reportFailure: (error) => { failures.push(error); },
-  }));
-  for (let second = 0; second < 8; second += 1) {
-    assert.deepEqual(await loop.runOnce(), { claimed: 3, completed: 3, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 });
-    context.mock.timers.tick(1_000);
-  }
-  assert.deepEqual(looks, [0, 1_000, 3_000, 7_000]);
-  assert.deepEqual(failures, [failure, failure, failure, failure]);
-});
-
-test("an item asked for whose reading is under way elsewhere holds up no other one asked for, and is read once that has ended", async () => {
-  const store = new QueueStore();
-  await store.enqueueCandidates({ family: "ordinary-test", candidateKeys: [Uint8Array.of(9)] });
-  const elsewhere = await store.claimFirst({ ...terms, family: "ordinary-test", itemKeys: [Uint8Array.of(9)] });
-  const asked = [9, 8];
-  const read: number[] = [];
-  const loop = new RecoveryLoop(store, loopOptions({
-    batchSize: 1,
-    listCandidateKeys: async () => [1, 2, 3, 4, 5, 6, 7].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    listWished: async () => asked.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    handle: async ({ itemKey: [id] }) => {
-      read.push(id!);
-      if (asked.includes(id!)) asked.splice(asked.indexOf(id!), 1);
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-    },
-  }));
-  while (read.length < 3) await loop.runOnce();
-  await store.complete(elsewhere!, async () => undefined);
-  while (read.length < 5) await loop.runOnce();
-  assert.deepEqual(read, [8, 1, 2, 3, 9]);
-});
-
-test("an item that is still asked for after its reading has its next turn after the others asked for, and never comes twice in a row", async () => {
-  const known = Array.from({ length: 60 }, (_, index) => index + 1);
-  const asked = [201, 3, 202, 203];
-  const read = await readWithWishes(60, () => asked, {
-    batchSize: 60,
-    listCandidateKeys: async () => known.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    handle: async ({ itemKey: [id] }) => {
-      // Both 201 and 3 have more to read than one reading takes.
-      if (id === 202 || id === 203) asked.splice(asked.indexOf(id), 1);
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-    },
-  });
-  // The round comes to 3 itself just before the turn of the wishes, which then passes it over.
-  assert.deepEqual(read.slice(0, 25), [201, 1, 2, 3, 202, 4, 5, 6, 3, 7, 8, 9, 203, 10, 11, 12, 201, 13, 14, 15, 3, 16, 17, 18, 201]);
-  assert.deepEqual(read.filter((id, index) => id === read[index - 1]), [], "no two readings of one item in a row");
-});
-
-test("where nothing else is due a batch ends once each item asked for was read, so that a pause comes before the next reading", async () => {
-  for (const listed of [[], [8, 9]]) {
-    const batches: number[] = [];
-    const read: number[] = [];
-    const asked = async () => [8, 9].map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage;
-    const loop = new RecoveryLoop(new QueueStore(), loopOptions({
-      listWished: asked, listCandidateKeys: async () => listed.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-      handle: async ({ itemKey: [id] }) => { read.push(id!); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
-    }));
-    for (let batch = 0; batch < 6; batch += 1) {
-      await loop.runOnce();
-      assert.deepEqual([...new Set(read)].sort(), [8, 9]);
-      batches.push(read.splice(0).length);
-    }
-    // With readings of the round between them a turn of the wishes comes now and then, and it may be for one read before.
-    assert.ok(batches.every((count) => count <= (listed.length === 0 ? 2 : 3)), String(batches));
-  }
-});
-
-test("the items for a loop at rest are read after all that is due, one for each time that they are named, and end the batch", async () => {
-  const read: number[] = [];
-  const due = [1, 2];
-  const named = [[8, 9], [9], []];
-  let failed = false;
-  const store = new QueueStore();
-  const loop = new RecoveryLoop(store, loopOptions({
-    batchSize: 10,
-    listCandidateKeys: async () => due.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
-    listAtRest: async () => {
-      if (failed) throw new Error("no answer");
-      return (named.shift() ?? []).map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage;
-    },
-    handle: async ({ itemKey: [id] }) => {
-      read.push(id!);
-      if (due.includes(id!)) due.splice(due.indexOf(id!), 1);
-      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
-    },
-  }));
-  assert.equal((await loop.runOnce()).claimed, 4);
-  assert.deepEqual(read, [1, 2, 8, 9]);
-  assert.equal((await loop.runOnce()).claimed, 0);
-  failed = true;
-  due.push(3);
-  assert.equal((await loop.runOnce()).claimed, 1, "a look that fails costs no other item");
-});
-
-test("an item for a loop at rest whose attempt failed is taken again once its pause is over", async () => {
-  let attempts = 0;
-  const loop = new RecoveryLoop(new QueueStore(), loopOptions({
-    batchSize: 1,
-    listCandidateKeys: async () => [] as unknown as RecoveryCandidatePage,
-    listAtRest: async () => [Uint8Array.of(8)] as unknown as RecoveryCandidatePage,
-    handle: async () => {
-      attempts += 1;
-      return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
-    },
-  }));
-  for (let batch = 0; batch < 2; batch += 1) await loop.runOnce();
-  assert.equal(attempts, 2);
-});
-
-test("an item asked for is read out of its turn where nothing else is due", async () => {
-  const asked = [8, 9];
-  const read = await readWithWishes(2, () => asked, {
-    listCandidateKeys: async () => [],
-    handle: async () => { asked.shift(); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
-  });
-  assert.deepEqual(read, [8, 9]);
-});
-
-function loopOptions(
-  overrides: Partial<RecoveryLoopOptions> = {},
-): RecoveryLoopOptions {
-  return {
-    family: "ordinary-test",
-    workerId: Uint8Array.of(9),
-    batchSize: 10,
-    leaseDurationMs: 1_000,
-    itemDeadlineMs: 100,
-    retryDelayMs: 50,
-    concurrency: 1,
-    pollingDelayMs: 10,
-    createLeaseToken: () => "00000000-0000-4000-8000-000000000001",
-    listCandidateKeys: async () => [Uint8Array.of(1)],
-    handle: async () => ({
-      kind: RecoveryHandlerOutcomeKind.Complete,
-      apply: async () => undefined,
-      cause: null,
-    }),
-    reportFailure: () => undefined,
-    ...overrides,
-  };
-}
-
-function lease(id: number): RecoveryLease {
-  return {
-    family: "ordinary-test",
-    itemKey: Uint8Array.of(id),
-    leaseToken: `00000000-0000-4000-8000-${id.toString().padStart(12, "0")}`,
-    workerId: Uint8Array.of(9),
-    leaseExpiresAtEpochMs: 1,
-    attempt: 1,
-  };
-}
-
-const keyId = (key: Uint8Array): string => Buffer.from(key).toString("hex");
-
-/** Keeps a queue as the database does: a candidate gets its place when it is first supplied and a new one after it was completed. */
-class QueueStore implements RecoveryLeaseStore {
-  readonly #queue: string[] = [];
-  readonly #attempts = new Map<string, number>();
-
-  async enqueueCandidates({ candidateKeys }: EnqueueCandidatesInput): Promise<readonly WaitingCandidate[]> {
-    const supplied = new Map(candidateKeys.map((key) => [keyId(key), key]));
-    for (const id of supplied.keys()) if (!this.#queue.includes(id)) this.#queue.push(id);
-    return this.#queue.filter((id) => supplied.has(id)).map((id) => ({ itemKey: supplied.get(id)!, dueInMs: 0, attempts: this.#attempts.get(id) ?? 0 }));
-  }
-
-  async claimFirst({ itemKeys, firstAttempt }: ClaimFirstInput): Promise<RecoveryLease | null> {
-    const itemKey = itemKeys.find((key) => this.#queue.includes(keyId(key)) && !(firstAttempt && this.#attempts.has(keyId(key))));
-    if (itemKey === undefined) return null;
-    const id = keyId(itemKey);
-    this.#queue.splice(this.#queue.indexOf(id), 1);
-    const attempt = (this.#attempts.get(id) ?? 0) + 1;
-    this.#attempts.set(id, attempt);
-    return { ...lease(1), itemKey, attempt };
-  }
-
-  async retry({ itemKey }: RecoveryLease): Promise<LeaseMutationResult> {
-    this.#queue.push(keyId(itemKey));
-    return LeaseMutationResult.Applied;
-  }
-
-  async complete({ itemKey }: RecoveryLease, apply: Parameters<RecoveryLeaseStore["complete"]>[1]): Promise<LeaseMutationResult> {
-    this.#attempts.delete(keyId(itemKey));
-    await apply({ query: async () => ({ rows: [], rowCount: 0 }) });
-    return LeaseMutationResult.Applied;
-  }
-
-  applyWhileOwned = async () => assert.fail("no intermediate write");
-  fail = async () => assert.fail("no failure");
-}
-
-/** Leases each of `leases` once, whatever was listed. */
-class FakeLeaseStore implements RecoveryLeaseStore {
-  readonly #leases: RecoveryLease[];
-  claimOpen = false;
-  /** The transactions of outcomes under way, and how many were begun in all. */
-  outcomeTransactions = 0;
-  outcomeWrites = 0;
-  maximumOutcomeTransactions = 0;
-  readonly intermediateLeaseTokens: string[] = [];
-  readonly retryDelaysMs: number[] = [];
-  readonly failures: FailLeaseInput[] = [];
-  /** What the next transactions of outcomes fail with. */
-  readonly outcomeErrors: Error[] = [];
-
-  constructor(leases: readonly RecoveryLease[]) {
-    this.#leases = [...leases];
-  }
-
-  async enqueueCandidates(): Promise<readonly WaitingCandidate[]> {
-    return this.#leases.map(({ itemKey, attempt }) => ({ itemKey, dueInMs: 0, attempts: attempt - 1 }));
-  }
-
-  async claimFirst({ itemKeys }: ClaimFirstInput): Promise<RecoveryLease | null> {
-    this.claimOpen = true;
-    await Promise.resolve();
-    this.claimOpen = false;
-    const place = this.#leases.findIndex((held) => itemKeys.some((key) => keyId(key) === keyId(held.itemKey)));
-    return place < 0 ? null : this.#leases.splice(place, 1)[0]!;
-  }
-
-  async complete(
-    _lease: RecoveryLease,
-    apply: Parameters<RecoveryLeaseStore["complete"]>[1],
-  ): Promise<LeaseMutationResult> {
-    return await this.#inOutcomeTransaction(async () => {
-      await apply({ query: async () => ({ rows: [], rowCount: 0 }) });
-    });
-  }
-
-  async applyWhileOwned(
-    claimed: RecoveryLease,
-    apply: Parameters<RecoveryLeaseStore["applyWhileOwned"]>[1],
-  ): Promise<LeaseMutationResult> {
-    this.intermediateLeaseTokens.push(claimed.leaseToken);
-    return await this.#inOutcomeTransaction(async () => {
-      await apply({ query: async () => ({ rows: [], rowCount: 0 }) });
-    });
-  }
-
-  async retry(
-    _lease: RecoveryLease,
-    { retryDelayMs, apply }: RetryLeaseInput,
-  ): Promise<LeaseMutationResult> {
-    this.retryDelaysMs.push(retryDelayMs);
-    return await this.#inOutcomeTransaction(async () => {
-      await apply?.({ query: async () => ({ rows: [], rowCount: 0 }) });
-    });
-  }
-
-  async fail(
-    _lease: RecoveryLease,
-    input: FailLeaseInput,
-  ): Promise<LeaseMutationResult> {
-    this.failures.push(input);
-    return await this.#inOutcomeTransaction(async () => undefined);
-  }
-
-  async #inOutcomeTransaction(run: () => Promise<void>): Promise<LeaseMutationResult> {
-    this.outcomeTransactions += 1;
-    this.outcomeWrites += 1;
-    this.maximumOutcomeTransactions = Math.max(
-      this.maximumOutcomeTransactions,
-      this.outcomeTransactions,
-    );
-    try {
-      const refused = this.outcomeErrors.shift();
-      if (refused !== undefined) throw refused;
-      await run();
-      return LeaseMutationResult.Applied;
-    } finally {
-      this.outcomeTransactions -= 1;
-    }
-  }
-}

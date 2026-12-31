@@ -30,10 +30,11 @@ if (baseUrl === undefined) {
   const database = migratedDatabase(baseUrl, "open-lists-plans");
   const { runtime } = database;
 
+  const p = openLists(runtime);
+
   before(async () => {
     await database.create();
     await database.migrate();
-    const p = openLists(runtime);
     await p.start(...Array.from({ length: open }, (_, index) => `open-${String(index)}`));
     await p.turn();
     await p.look();
@@ -64,7 +65,7 @@ if (baseUrl === undefined) {
   const looks: Readonly<Record<string, readonly [number, (over: PostgresqlRuntime) => Promise<unknown>]>> = {
     "the instances to be read": [2 * ofOpen, async (over) => {
       const due = await new InstanceReading({
-        database: over, family: readingFamily, engine: { read: async () => assert.fail("nobody is asked") }, candidateLimit: 1_000, reportFailure: () => assert.fail("nothing is reported"),
+        database: over, family: readingFamily, engine: { read: async () => assert.fail("nobody is asked") }, candidateLimit: 1_000, history: p.history, candidates: p.candidates, reportFailure: () => assert.fail("nothing is reported"),
         incidents: new PostgresqlOpenIncidents({ maxIncidentsPerProcess: 1 }),
         tasks: new PostgresqlOpenTasks({ maxTasks: 1, catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null } }),
       }).listDue();

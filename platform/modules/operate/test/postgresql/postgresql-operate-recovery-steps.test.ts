@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
 import {
@@ -9,9 +8,7 @@ import {
 import {
   ExecutionPublicationProjectionStatus,
   FlowNodeOccurrenceProjectionStatus,
-  OperatePostgresqlRecoveryFamily,
   PostgresqlFlowNodeMetricsReader,
-  PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 import type {
@@ -21,8 +18,6 @@ import type {
 import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
-import { PostgresqlRecoveryLeaseStore, RecoveryHandlerOutcomeKind, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
-import type { RecoveryHandlerOutcome } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   PostgresqlExecutionRecoveryStep,
@@ -62,6 +57,7 @@ import {
   prepareOccurrence,
   readExecution,
   readOccurrences,
+  unsettledHistories,
 } from "./postgresql-projection-fixture.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -109,14 +105,6 @@ if (baseUrl === undefined) {
     assert.equal(first?.headRevision, 2);
     assert.equal(first?.producerHeadRevision, 3);
     assert.equal(first?.status, ExecutionPublicationProjectionStatus.Healthy);
-    const candidates = new PostgresqlOperateRecoveryCandidateSource(runtime);
-    assert.deepEqual(
-      textKeys(await candidates.listCandidateKeys(
-        OperatePostgresqlRecoveryFamily.CommittedExecution,
-        10,
-      )),
-      [registration.instance.processInstanceId],
-    );
 
     const next = new PostgresqlExecutionRecoveryStep({
       runtime,
@@ -398,15 +386,11 @@ if (baseUrl === undefined) {
       const { population: { stopped, withoutSteps, notYetCounted }, flowNodes } = answer.read.value.snapshot;
       return [stopped.endedOutsideEngine, withoutSteps, notYetCounted, flowNodes.length];
     };
-    const candidates = async (family: OperatePostgresqlRecoveryFamily) =>
-      textKeys(await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(family, 10));
 
     assert.equal(await attempt(execution), true, "nothing was stored of it");
     assert.deepEqual(await counted(), [1, 1, 0, 0]);
     assert.equal(await attempt(execution), false);
     assert.equal(await observationOf(exact), "active", "nobody read its last state");
-    assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.CommittedExecution), [processInstanceId]);
-    assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), []);
 
     await observeExecution(runtime, exact, firstPage());
     assert.deepEqual(await counted(), [0, 0, 1, 0], "it can be read again, and its steps were not yet");
@@ -424,7 +408,7 @@ if (baseUrl === undefined) {
     assert.equal(await attempt(occurrences), false, "its steps reach the state in which it stopped, so they are whole");
     assert.equal((await readOccurrences(runtime, processInstanceId))?.status, FlowNodeOccurrenceProjectionStatus.Healthy);
     assert.deepEqual(await counted(), [1, 0, 0, 2]);
-    assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), []);
+    assert.deepEqual(await unsettledHistories(runtime), []);
 
     await observeExecution(runtime, exact, { ...secondPage(), current: { ...current(3), stopped: "endedOutsideEngine" } });
     assert.equal(await attempt(occurrences), true);
@@ -437,20 +421,13 @@ if (baseUrl === undefined) {
       `,
     })).rows, [{ held: 1, bare: 1, counted: true }], "the mark itself counts it");
     assert.deepEqual(await counted(), [1, 1, 0, 0], "its steps do not reach the state in which it stopped");
-    assert.deepEqual(await candidates(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence), [processInstanceId]);
+    assert.deepEqual(await unsettledHistories(runtime), [processInstanceId]);
   });
 
   test("the stored end of an instance closes its registration, and its occurrences are read to the end all the same", async () => {
     await resetOperateDatabase(runtime);
     const exact = await register(runtime);
     const { processInstanceId, definition } = registration.instance;
-    const candidates = async () => {
-      const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
-      return [
-        textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.CommittedExecution, 10)),
-        textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 10)),
-      ];
-    };
     const notYetCounted = async () => {
       const answer = await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 }).read(definition);
       return answer.kind === "available" && answer.read.value.kind === "available" ? answer.read.value.snapshot.population.notYetCounted : answer.kind;
@@ -461,20 +438,19 @@ if (baseUrl === undefined) {
 
     await observeExecution(runtime, exact, { ...headOnlyPage(2, false), current: { ...current(2), stopped: "stoppedByEngine" } });
     assert.equal(await observationOf(exact), "closed");
-    assert.deepEqual(await candidates(), [[], [processInstanceId]]);
+    assert.deepEqual(await unsettledHistories(runtime), [processInstanceId]);
     assert.equal(await notYetCounted(), 1);
     await runtime.transaction(read);
-    assert.deepEqual(await candidates(), [[], []]);
+    assert.deepEqual(await unsettledHistories(runtime), []);
     assert.equal(await notYetCounted(), 0);
 
     await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET observation = 'active'" });
-    assert.deepEqual(await candidates(), [[processInstanceId], [processInstanceId]]);
     const deleted = await new PostgresqlExecutionRecoveryStep({ runtime, gateway: { observe: async () => ({ kind: "notFound" }) } })
       .prepare(candidateKey(exact));
     assertComplete(deleted);
     await runtime.transaction(deleted.apply);
     assert.equal(await observationOf(exact), "closed");
-    assert.deepEqual(await candidates(), [[], []]);
+    assert.deepEqual(await unsettledHistories(runtime), []);
   });
 
   test("occurrence preparation makes zero gateway calls until complete healthy E1 exists", async () => {
@@ -603,22 +579,19 @@ if (baseUrl === undefined) {
     );
   });
 
-  test("occurrences are read up to the stored execution and stamped with the time that was seen", async () => {
+  test("occurrences are read up to the stored execution, however far the engine is", async () => {
     await resetOperateDatabase(runtime);
     const exactRegistration = await register(runtime);
     await observeExecution(runtime, exactRegistration, firstPage());
-    await runtime.query({ text: "UPDATE bpmn_platform.operate_execution_publications SET last_complete_observed_at_epoch_ms = 1000" });
     const ahead = { ...occurrenceFirstPage(3), pageThroughRevision: 3, batches: [...occurrenceFirstPage().batches, ...occurrenceSecondPage().batches] };
     await observeOccurrence(runtime, exactRegistration, ahead);
     const stored = async () => (await runtime.query({
-      text: "SELECT status, head_revision::int AS head, producer_head_revision::int AS producer, last_complete_observed_at_epoch_ms::float8 AS seen FROM bpmn_platform.operate_flow_node_occurrence_publications",
+      text: "SELECT status, head_revision::int AS head, producer_head_revision::int AS producer FROM bpmn_platform.operate_flow_node_occurrence_publications",
     })).rows;
-    assert.deepEqual(await stored(), [{ status: "healthy", head: 2, producer: 2, seen: 1_000 }]);
+    assert.deepEqual(await stored(), [{ status: "healthy", head: 2, producer: 2 }]);
     await observeExecution(runtime, exactRegistration, secondPage());
     await observeOccurrence(runtime, exactRegistration, occurrenceSecondPage());
-    const [{ seen, ...reached }] = await stored() as unknown as [Readonly<{ seen: number; head: number }>];
-    assert.deepEqual(reached, { status: "healthy", head: 3, producer: 3 });
-    assert.ok(seen > 1_000, "seen now");
+    assert.deepEqual(await stored(), [{ status: "healthy", head: 3, producer: 3 }]);
   });
 
   test("occurrence recovery retries when Product 1 advances beyond retained E1 authority", async () => {
@@ -644,71 +617,21 @@ if (baseUrl === undefined) {
 
   test("an execution stored without its state delays the occurrences and never ends their recovery", async () => {
     await resetOperateDatabase(runtime);
-    await register(runtime);
-    const { CommittedExecution, FlowNodeOccurrence } = OperatePostgresqlRecoveryFamily;
-    await runtime.query({
-      text: "DELETE FROM bpmn_platform.recovery_leases WHERE family = ANY($1::text[])",
-      values: [[CommittedExecution, FlowNodeOccurrence]],
-    });
-    const recover = async (
-      family: OperatePostgresqlRecoveryFamily,
-      Step: typeof PostgresqlExecutionRecoveryStep | typeof PostgresqlFlowNodeOccurrenceRecoveryStep,
-      page: unknown,
-    ) => {
-      const step = new Step({ runtime, gateway: { observe: async () => ({ kind: "available", page }) } });
-      const candidates = new PostgresqlOperateRecoveryCandidateSource(runtime);
-      const { claimed, completed, retried, permanentlyFailed, errors } = await new RecoveryLoop(
-        new PostgresqlRecoveryLeaseStore(runtime),
-        {
-          family,
-          workerId: new TextEncoder().encode("worker"),
-          batchSize: 1,
-          leaseDurationMs: 30_000,
-          itemDeadlineMs: 10_000,
-          retryDelayMs: 0,
-          concurrency: 1,
-          pollingDelayMs: 1,
-          createLeaseToken: randomUUID,
-          listCandidateKeys: async () => await candidates.listCandidateKeys(family, 10),
-          reportFailure: () => undefined,
-          handle: async (lease): Promise<RecoveryHandlerOutcome> => {
-            const result = await step.prepare(lease.itemKey);
-            switch (result.kind) {
-              case PostgresqlOperateRecoveryStepKind.Complete:
-                return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
-              case PostgresqlOperateRecoveryStepKind.Undecided:
-                return assert.fail("the engine answers every reading");
-              case PostgresqlOperateRecoveryStepKind.Retry:
-                return { kind: RecoveryHandlerOutcomeKind.Retry, cause: result.cause };
-              case PostgresqlOperateRecoveryStepKind.Fail:
-                return {
-                  kind: RecoveryHandlerOutcomeKind.Fail,
-                  cause: result.cause,
-                  failureCode: result.code,
-                  failureEvidence: new TextEncoder().encode(result.evidence),
-                };
-            }
-          },
-        },
-      ).runOnce();
-      return { claimed, completed, retried, permanentlyFailed, errors };
+    const exact = await register(runtime);
+    const recover = async (Step: typeof PostgresqlExecutionRecoveryStep | typeof PostgresqlFlowNodeOccurrenceRecoveryStep, page: unknown) => {
+      const result = await new Step({ runtime, gateway: { observe: async () => ({ kind: "available", page }) } }).prepare(candidateKey(exact));
+      if ("apply" in result && result.apply !== undefined) await runtime.transaction(result.apply);
+      return result.kind;
     };
-    const executions = async (page: unknown) => await recover(CommittedExecution, PostgresqlExecutionRecoveryStep, page);
-    const occurrences = async (page: unknown) => await recover(FlowNodeOccurrence, PostgresqlFlowNodeOccurrenceRecoveryStep, page);
-    const completed = { claimed: 1, completed: 1, retried: 0, permanentlyFailed: 0, errors: 0 };
+    const executions = async (page: unknown) => await recover(PostgresqlExecutionRecoveryStep, page);
+    const occurrences = async (page: unknown) => await recover(PostgresqlFlowNodeOccurrenceRecoveryStep, page);
 
-    assert.deepEqual(await executions(firstPage()), completed);
-    assert.deepEqual(await occurrences(occurrenceFirstPage()), completed);
-    assert.deepEqual(await executions(headPageWithoutCurrent(secondPage())), completed);
-    for (const attempt of [1, 2]) {
-      assert.deepEqual(
-        await occurrences(occurrenceSecondPage()),
-        { ...completed, completed: 0, retried: 1 },
-        `attempt ${attempt}`,
-      );
-    }
-    assert.deepEqual(await executions(headOnlyPage(3, true)), completed);
-    assert.deepEqual(await occurrences(occurrenceSecondPage()), completed);
+    assert.equal(await executions(firstPage()), "complete");
+    assert.equal(await occurrences(occurrenceFirstPage()), "complete");
+    assert.equal(await executions(headPageWithoutCurrent(secondPage())), "complete");
+    for (const attempt of [1, 2]) assert.equal(await occurrences(occurrenceSecondPage()), "retry", `attempt ${attempt}`);
+    assert.equal(await executions(headOnlyPage(3, true)), "complete");
+    assert.equal(await occurrences(occurrenceSecondPage()), "complete");
     assert.deepEqual(
       pickOccurrence(await readOccurrences(runtime, registration.instance.processInstanceId)),
       { status: FlowNodeOccurrenceProjectionStatus.Healthy, head: 3, producer: 3 },

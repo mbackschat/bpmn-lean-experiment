@@ -8,15 +8,12 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  OperatePostgresqlRecoveryFamily,
   PostgresqlExecutionRecoveryStep,
-  PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
   readPostgresqlOccurrenceSnapshot,
 } from "@bpmn-lean/platform-operate";
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
-import { PostgresqlRecoveryLeaseStore, RecoveryHandlerOutcomeKind, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
 
 import { firstPage, headOnlyPage, registration } from "../../../../modules/operate/test/execution-publication-fixture.ts";
 
@@ -85,29 +82,20 @@ if (baseUrl === undefined) {
     await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE state = 'leased'" });
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
     assert.deepEqual(await leases(), families.flatMap((family) => [
-      [family, "contradicted", "producerDivergence"], [`${family}.before-epoch-34`, id, "producerGap"], [`${family}.before-epoch-34`, "unknown", "impossibleAuthority"],
-    ]).toSorted(([left], [right]) => left! < right! ? -1 : 1));
+      [`${family}.before-epoch-34`, id, "producerGap"], [`${family}.before-epoch-34`, "unknown", "impossibleAuthority"],
+    ]));
+    const faults = await runtime.query({ text: "SELECT part, convert_from(process_instance_id, 'UTF8') AS item, code, noticed_at_epoch_ms AS at FROM bpmn_platform.operate_history_faults ORDER BY part" });
+    assert.deepEqual(faults.rows.map((row) => Object.values(row)), ["execution", "steps"].map((part) => [part, "contradicted", "producerDivergence", null]));
 
     const { rows: [read] } = await runtime.query({
       text: "SELECT history_read_at_epoch_ms = registered_at_epoch_ms AS since_start FROM bpmn_platform.operate_process_instances",
     });
     assert.equal(read?.since_start, true, "an instance that was never read may lack steps since its start");
 
-    const candidates = new PostgresqlOperateRecoveryCandidateSource(runtime);
-    const step = new PostgresqlExecutionRecoveryStep({ runtime, gateway: { observe: async ({ afterRevision }) => afterRevision === 0
+    const result = await new PostgresqlExecutionRecoveryStep({ runtime, gateway: { observe: async ({ afterRevision }) => afterRevision === 0
       ? { kind: "gap", retainedAfterRevision: 2, early: false }
-      : { kind: "available", page: { ...headOnlyPage(2, false), current: firstPage().current } } } });
-    const loop = new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
-      family: families[0], workerId: Uint8Array.of(1), batchSize: 10, leaseDurationMs: 30_000, itemDeadlineMs: 10_000, retryDelayMs: 0, concurrency: 1,
-      pollingDelayMs: 100, createLeaseToken: randomUUID, reportFailure: () => undefined,
-      listCandidateKeys: async () => await candidates.listCandidateKeys(OperatePostgresqlRecoveryFamily.CommittedExecution, 10),
-      handle: async ({ itemKey }) => {
-        const result = await step.prepare(itemKey);
-        return result.kind === "complete" ? { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause } : assert.fail(result.kind);
-      },
-    });
-    const { claimed, completed } = await loop.runOnce();
-    assert.deepEqual([claimed, completed], [1, 1]);
+      : { kind: "available", page: { ...headOnlyPage(2, false), current: firstPage().current } } } }).prepare(Buffer.from(id));
+    await runtime.transaction(result.kind === "complete" ? result.apply : assert.fail(result.kind));
     const execution = (await readPostgresqlOccurrenceSnapshot(runtime, id))?.execution;
     assert.deepEqual([execution?.headRevision, execution?.gaps.map(({ afterRevision, throughRevision }) => [afterRevision, throughRevision])], [2, [[0, 2]]]);
   });

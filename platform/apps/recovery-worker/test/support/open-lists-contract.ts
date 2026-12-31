@@ -258,8 +258,8 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     await p.look();
     const [key] = await p.due();
     const outcome = await p.prepare(key!);
-    assert.ok("ifRefused" in outcome && outcome.ifRefused !== undefined);
-    await runtime.transaction(async (session) => { await outcome.ifRefused!(session); });
+    assert.ok("ifFailed" in outcome && outcome.ifFailed !== undefined);
+    await runtime.transaction(async (session) => { await outcome.ifFailed!(session, "refusedValues"); });
     await bothSeen(p.lists(), ["good"], { unreadable: 1 });
     assert.deepEqual(await p.turn(), ["refused"]);
     await bothSeen(p.lists(), ["good", "refused"], {});
@@ -419,7 +419,7 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     await p.pass(200);
     assert.equal(await turns(), 1);
 
-    const overdue = async () => (await p.reading.listOverdueTurn()).map((key) => Buffer.from(key).toString());
+    const overdue = async () => (await p.reading.listWished()).map((key) => Buffer.from(key).toString());
     assert.deepEqual(await overdue(), [], "the turn has just gone on");
     nowMs += 2_000;
     assert.deepEqual([await overdue(), await overdue()], [["a"], []], "the longest unread, and b was just read");

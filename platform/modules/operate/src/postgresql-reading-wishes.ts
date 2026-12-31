@@ -20,8 +20,8 @@ export type InstanceOfRead = Readonly<{
   /** The status of its execution, `null` where recovery never read it. */
   status: unknown;
   isUnknownToEngine: boolean;
-  /** When the older of its two projections was seen whole, `null` where one was not. */
-  observedAtEpochMs: number | null;
+  /** When its stored history was confirmed last, `null` where nobody knows. */
+  confirmedAtEpochMs: number | null;
   /** When a reading of it was wished for last. */
   wishedAtEpochMs: number | null;
   nowEpochMs: number;
@@ -29,17 +29,17 @@ export type InstanceOfRead = Readonly<{
 
 /**
  * Whether the read of an instance is to ask recovery for a new reading. It is asked for at half of the maximum age already, so
- * that a page which was available stays so. A wish that stands keeps its place, however often the page asks, and one that both
- * projections have fulfilled can be followed by another. No reading helps the page of an instance that is closed, released, ended
+ * that a page which was available stays so. A wish that stands keeps its place, however often the page asks, and one that a reading
+ * has fulfilled can be followed by another. No reading helps the page of an instance that is closed, released, ended
  * outside the engine or unknown to it, or whose history has a gap: recovery itself finds out when that changes.
  */
 export function isReadingWanted(instance: InstanceOfRead, isAnswered: boolean, maxAgeMs: number): boolean {
-  const { observation, status, isUnknownToEngine, observedAtEpochMs, wishedAtEpochMs, nowEpochMs } = instance;
+  const { observation, status, isUnknownToEngine, confirmedAtEpochMs, wishedAtEpochMs, nowEpochMs } = instance;
   const canHelp = status === null || status === ExecutionPublicationProjectionStatus.Healthy || status === ExecutionPublicationProjectionStatus.Unavailable;
   if (observation === "closed" || isUnknownToEngine || !canHelp) return false;
-  if (isAnswered && observedAtEpochMs !== null && nowEpochMs - observedAtEpochMs <= maxAgeMs / 2) return false;
+  if (isAnswered && confirmedAtEpochMs !== null && nowEpochMs - confirmedAtEpochMs <= maxAgeMs / 2) return false;
   const stands = wishedAtEpochMs !== null && nowEpochMs - wishedAtEpochMs < readingWishLastsMs &&
-    (observedAtEpochMs === null || wishedAtEpochMs > observedAtEpochMs);
+    (confirmedAtEpochMs === null || wishedAtEpochMs > confirmedAtEpochMs);
   return !stands;
 }
 

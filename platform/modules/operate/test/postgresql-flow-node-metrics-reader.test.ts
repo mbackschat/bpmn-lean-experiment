@@ -1,119 +1,21 @@
-/**
- * The stamps of whole observations (`last_complete_observed_at_epoch_ms`): recovery, the only writer, sets them exactly
- * for a whole execution, and the flow-node metrics need none of a finished instance, whose rows may be older than them.
- */
+/** What the flow-node metrics tell of each kind of instance. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
 import {
   flowNodeMetricsAnswer,
   FlowNodeMetricsHttpRoutes,
-  PostgresqlExecutionRecoveryStep,
   PostgresqlFlowNodeMetricsReader,
 } from "@bpmn-lean/platform-operate";
-import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlQuery } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { firstPage, headOnlyPage, identity, registration } from "./execution-publication-fixture.ts";
+import { registration } from "./execution-publication-fixture.ts";
 
-const canonical = (value: unknown) => new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(value));
 const { instance } = registration;
 const digest = instance.definition.source.sha256;
 
 type Row = Readonly<Record<string, unknown>>;
-
-/** The parameters with which `write` leaves the projection's header, over a session that reads `row`. */
-async function headerOf(table: string, row: Row, write: (runtime: PostgresqlRuntime) => Promise<unknown>): Promise<readonly unknown[]> {
-  const headers: (readonly unknown[])[] = [];
-  const session = {
-    query: async ({ text, values }: PostgresqlQuery) => {
-      if (text.includes(`INSERT INTO bpmn_platform.${table} (`)) headers.push(values ?? []);
-      return { rows: [row], rowCount: 1 };
-    },
-  };
-  await write({ ...session, transaction: async (run: (value: typeof session) => Promise<unknown>) => await run(session) } as never);
-  assert.equal(headers.length, 1);
-  return headers[0]!;
-}
-
-test("recovery stamps exactly a whole execution", async () => {
-  const registered = {
-    registration_ordinal: 1, registration_process_instance_id: Buffer.from(instance.processInstanceId),
-    registration_process_id: Buffer.from(instance.definition.processId), registration_definition_version: 1, registration_source_sha256: digest,
-    registration_identity_json: JSON.stringify(instance), registration_locator: Buffer.from(registration.locator), registration_observation: "active", registration_unknown_since: null,
-    identity_json: null, status: null, head_revision: null, producer_head_revision: null, current_json: null, from_revision: null,
-    through_revision: null, command_id: null, batch_json: null, revision: null, batch_from_revision: null, record_json: null,
-    last_batch_revision: null, last_gap_revision: null,
-  };
-  const stamped = async (page: ReturnType<typeof firstPage>) =>
-    (await headerOf("operate_execution_publications", registered, async (runtime) => {
-      const step = await new PostgresqlExecutionRecoveryStep({ runtime, gateway: { observe: async () => ({ kind: "available", page }) } })
-        .prepare(new TextEncoder().encode(instance.processInstanceId));
-      assert.ok(step.kind === "complete");
-      await runtime.transaction(step.apply);
-    }))[6];
-  assert.equal(await stamped(firstPage()), true);
-  assert.equal(await stamped(firstPage(3)), false, "behind its producer");
-  assert.equal(await stamped({ ...firstPage(), current: null }), false, "no state read");
-});
-
-test("recovery marks, once, that an instance was ended outside and can be read no more, and goes on asking for it", async () => {
-  const { batches, current } = firstPage();
-  const [batch] = batches;
-  const registered = {
-    registration_ordinal: 1, registration_process_instance_id: Buffer.from(instance.processInstanceId),
-    registration_process_id: Buffer.from(instance.definition.processId), registration_definition_version: 1, registration_source_sha256: digest,
-    registration_identity_json: JSON.stringify(instance), registration_locator: Buffer.from(registration.locator), registration_observation: "active", registration_unknown_since: null, execution_gaps: [],
-  };
-  const rows = (status: string, state: object = current!) => batch!.transitions.map((record) => ({
-    ...registered, identity_json: canonical(identity), status, head_revision: 2, producer_head_revision: 2, current_json: canonical(state),
-    from_revision: 0, through_revision: 2, command_id: Buffer.from(batch!.commandId), batch_json: canonical(batch),
-    revision: record.revision, batch_from_revision: 0, record_json: canonical(record), last_batch_revision: "2", last_gap_revision: null,
-  }));
-  const nothing = [{ ...registered, identity_json: null, status: null, head_revision: null, producer_head_revision: null, current_json: null, from_revision: null,
-    through_revision: null, command_id: null, batch_json: null, revision: null, batch_from_revision: null, record_json: null, last_batch_revision: null, last_gap_revision: null }];
-  const attempt = async (stored: readonly Row[], answer: object) => {
-    const step = await new PostgresqlExecutionRecoveryStep({
-      runtime: { query: async () => ({ rows: stored }) } as never, gateway: { observe: async () => answer },
-    }).prepare(new TextEncoder().encode(instance.processInstanceId));
-    const headers: unknown[] = [];
-    if ("apply" in step && step.apply !== undefined) {
-      await step.apply({ query: async ({ text, values }: PostgresqlQuery) => {
-        // Status, head, whether it was seen whole, and why it stopped, which only a state that was read can tell.
-        if (text.includes("operate_step_")) return { rows: [], rowCount: 0 };
-        if (text.includes("INSERT INTO")) headers.push([values?.[2], values?.[3], values?.[6], values?.[8]]);
-        if (text.includes("SET observation = 'closed'")) headers.push("closed");
-        return { rows: stored, rowCount: 1 };
-      } } as never);
-    }
-    return [step.kind, headers];
-  };
-  const ended = { kind: "unavailable", stopped: "endedOutsideEngine" };
-  assert.deepEqual(await attempt(nothing, ended), ["undecided", [["endedOutside", 0, false, null]]]);
-  for (const status of ["healthy", "unavailable"]) {
-    assert.deepEqual(await attempt(rows(status), ended), ["undecided", [["endedOutside", 2, false, null]]], status);
-  }
-  for (const over of [{ ...current, stopped: "stoppedByEngine" }, { ...current, state: { ...current!.state, status: "completed", openWaits: [] } }]) {
-    const page = { ...headOnlyPage(2, false), current: over };
-    const { stopped = null } = over as { stopped?: string };
-    for (const answer of [ended, { kind: "notFound" }]) {
-      assert.deepEqual(await attempt(rows("healthy", over), answer), ["complete", ["closed"]], "all of it is retained");
-    }
-    assert.deepEqual(await attempt(rows("healthy", over), { kind: "available", page }), ["complete", [["healthy", 2, true, stopped], "closed"]]);
-    for (const status of ["gap", "unavailable", "endedOutside"]) {
-      assert.ok(!(await attempt(rows(status, over), { kind: "notFound" }))[1]!.includes("closed"), status);
-    }
-  }
-  assert.deepEqual(await attempt(rows("healthy"), { kind: "available", page: { ...headOnlyPage(2, false), current: { ...current, stopped: "stoppedByEngine" } } }),
-    ["complete", [["healthy", 2, true, "stoppedByEngine"], "closed"]], "the end is learned now");
-  assert.deepEqual(await attempt(rows("endedOutside"), ended), ["undecided", []]);
-  assert.deepEqual(await attempt(rows("endedOutside"), { kind: "notFound" }), ["undecided", []], "Temporal deleted it since");
-  assert.deepEqual(await attempt(rows("endedOutside"), { kind: "unavailable" }), ["retry", []]);
-  assert.deepEqual(await attempt(rows("healthy"), { kind: "notFound" }), ["undecided", []], "no mark: the engine may know it again");
-  assert.deepEqual(await attempt(rows("endedOutside"), { kind: "available", page: headOnlyPage(2, true) }),
-    ["complete", [["healthy", 2, true, null]]], "a page answers it again");
-});
 
 /** The one row of a finished instance, as the metrics statement gives it. */
 const finished: Row = {
@@ -122,34 +24,34 @@ const finished: Row = {
   registration_ordinal: "1", population_ordinal: "1", registered_at_epoch_ms: "100",
   process_instance_id: Buffer.from(instance.processInstanceId), process_id: Buffer.from(instance.definition.processId), definition_version: "1",
   source_sha256: digest, public_identity_json: JSON.stringify(instance), process_locator: Buffer.from(registration.locator), observation: "closed",
-  execution_status: "healthy", execution_head_revision: "3", execution_producer_head_revision: "3", execution_observed_at_epoch_ms: "900",
-  occurrence_status: "healthy", occurrence_head_revision: "3", occurrence_producer_head_revision: "3", occurrence_observed_at_epoch_ms: "900",
+  execution_status: "healthy", execution_head_revision: "3", execution_producer_head_revision: "3", confirmed_at_epoch_ms: "900",
+  occurrence_status: "healthy", occurrence_head_revision: "3", occurrence_producer_head_revision: "3",
 };
 
 /** What differs where the instance goes on. */
 const running = { contribution_json: '{"headRevision":3,"final":false,"stopped":null,"steps":[["Task_1",1,0,0]]}', observation: "active" };
 
-test("the metrics count a finished instance that nobody observed since the schema has the stamps, and no running one", async () => {
+test("the metrics count a finished instance of which nobody knows when it was confirmed last, and no such running one", async () => {
   const read = async (changed: Row) => await new PostgresqlFlowNodeMetricsReader({
     runtime: { query: async ({ text }: PostgresqlQuery) => {
       assert.doesNotMatch(text, /_batches|publication_records|operate_flow_node_occurrences/u, "it reads no history");
       return { rows: [{ ...finished, ...changed }] };
     } } as never, maxAgeMs: 1_000,
   }).read(instance.definition);
-  const unstamped = { execution_observed_at_epoch_ms: null, occurrence_observed_at_epoch_ms: null };
-  const stamped = await read({});
-  assert.equal(stamped.kind === "available" ? stamped.read.freshness?.observedAfterEpochMs : stamped.kind, 1_000);
-  assert.deepEqual(await read(unstamped), stamped);
-  assert.deepEqual(await read({ ...unstamped, observation: "active" }), stamped, "nothing can follow its end, however its registration stands");
+  const unconfirmed = { confirmed_at_epoch_ms: null };
+  const confirmed = await read({});
+  assert.equal(confirmed.kind === "available" ? confirmed.read.freshness?.observedAfterEpochMs : confirmed.kind, 1_000);
+  assert.deepEqual(await read(unconfirmed), confirmed);
+  assert.deepEqual(await read({ ...unconfirmed, observation: "active" }), confirmed, "nothing can follow its end, however its registration stands");
   assert.equal((await read(running)).kind, "available");
-  assert.equal((await read({ ...running, ...unstamped })).kind, "unavailable");
+  assert.equal((await read({ ...running, ...unconfirmed })).kind, "unavailable");
 });
 
 test("the metrics count an instance whose execution went on as it was at the revision of its steps, no longer ago than any other", async () => {
   const read = async (changed: Row) => {
     const answer = await new PostgresqlFlowNodeMetricsReader({
       runtime: { query: async () => ({ rows: [{ ...finished, ...running, contribution_json: '{"headRevision":2,"final":false,"stopped":null,"steps":[["Task_1",1,0,0]]}',
-        occurrence_head_revision: "2", occurrence_producer_head_revision: "2", occurrence_observed_at_epoch_ms: "500", ...changed }] }) } as never, maxAgeMs: 1_000,
+        occurrence_head_revision: "2", occurrence_producer_head_revision: "2", confirmed_at_epoch_ms: "500", ...changed }] }) } as never, maxAgeMs: 1_000,
     }).read(instance.definition);
     if (answer.kind !== "available" || answer.read.value.kind !== "available") return answer.kind;
     const { population, flowNodes } = answer.read.value.snapshot;
@@ -160,7 +62,7 @@ test("the metrics count an instance whose execution went on as it was at the rev
   assert.deepEqual(await read({ observation: "closed" }), asItWas, "it is over since");
   assert.deepEqual(await read({ execution_producer_head_revision: "4" }), asItWas, "the engine is further still");
   assert.equal(await read({ now_epoch_ms: "1501" }), "unavailable", "however young its execution is");
-  assert.equal(await read({ occurrence_observed_at_epoch_ms: "1001" }), "unavailable", "from the future");
+  assert.equal(await read({ confirmed_at_epoch_ms: "1001" }), "unavailable", "from the future");
   assert.equal(await read({ execution_status: "gap" }), "unavailable");
   assert.equal(await read({ occurrence_status: "unavailable" }), "unavailable");
   assert.equal(await read({ occurrence_producer_head_revision: "3" }), "unavailable");
@@ -169,10 +71,10 @@ test("the metrics count an instance whose execution went on as it was at the rev
   assert.equal(await read({ observation: "closed", execution_head_revision: "2" }), "unavailable", "its end is not stored yet");
 });
 
-const noOccurrences = { occurrence_status: null, occurrence_head_revision: null, occurrence_producer_head_revision: null, occurrence_observed_at_epoch_ms: null };
+const noOccurrences = { occurrence_status: null, occurrence_head_revision: null, occurrence_producer_head_revision: null };
 /** A registration whose execution and steps were never read. */
 const unread: Row = { ...finished, ...noOccurrences, contribution_json: null, observation: "active", execution_status: null,
-  execution_head_revision: null, execution_producer_head_revision: null, execution_observed_at_epoch_ms: null };
+  execution_head_revision: null, execution_producer_head_revision: null, confirmed_at_epoch_ms: null };
 
 test("the metrics leave out an instance whose steps were never read and say so, for no longer than the maximum age and never over a fault", async () => {
   const other = { process_instance_id: Buffer.from("Instance_2"), public_identity_json: JSON.stringify({ ...instance, processInstanceId: "Instance_2" }),
@@ -205,7 +107,7 @@ test("the metrics leave out an instance whose steps were never read and say so, 
 });
 
 test("the metrics leave out an instance with a gap and say so, however long nobody has read its steps", async () => {
-  const lost = { occurrence_status: "lost", occurrence_head_revision: "2", occurrence_producer_head_revision: "2", occurrence_observed_at_epoch_ms: null };
+  const lost = { occurrence_status: "lost", occurrence_head_revision: "2", occurrence_producer_head_revision: "2", confirmed_at_epoch_ms: null };
   const read = async (changed: Row) => {
     const answer = await new PostgresqlFlowNodeMetricsReader({
       runtime: { query: async () => ({ rows: [{ ...finished, ...lost, ...changed }] }) } as never, maxAgeMs: 1_000,
@@ -295,8 +197,8 @@ test("the metrics report damage in what is stored, and stay quiet about a projec
   };
   assert.equal(await reported([finished]), 0);
   for (const [state, changed] of Object.entries<Row>({
-    "not observed yet": { ...running, occurrence_observed_at_epoch_ms: null },
-    "observed too long ago": { ...running, now_epoch_ms: "100000" },
+    "nobody knows when it was confirmed": { ...running, confirmed_at_epoch_ms: null },
+    "confirmed too long ago": { ...running, now_epoch_ms: "100000" },
     "no answer about the instance": { observation: "indeterminate" },
     "no occurrences for too long": { ...noOccurrences, contribution_json: null, now_epoch_ms: "100000" },
     "nobody has counted it": { contribution_json: null },
@@ -306,6 +208,7 @@ test("the metrics report damage in what is stored, and stay quiet about a projec
     "counted before the instance went on": { ...running, contribution_json: '{"headRevision":2,"final":false,"stopped":null,"steps":[]}' },
   })) assert.equal(await reported([{ ...finished, ...changed }]), 0, state);
   for (const [damage, changed] of Object.entries<Row>({
+    "a time that no writer leaves": { ...running, confirmed_at_epoch_ms: "-1" },
     "a registration of another version": { definition_version: "2" },
     "a population whose count drifted": { registration_count: "2" },
     "totals that do not fit the population": { exact_population_count: "2" },
@@ -333,7 +236,7 @@ test("the metrics count the open step of an instance that stopped without an end
   assert.deepEqual(population.stopped, { stoppedByEngine: 1, endedOutsideEngine: 0, stoppedUnknown: 0 });
   assert.deepEqual(flowNodes.map(({ elementId, frequency, running, stopped }) => [elementId, frequency, running, stopped]),
     [["StartEvent_1", 1, 0, 0], ["Task_1", 1, 0, 1]]);
-  const ended = { ...contribution(true, "endedOutsideEngine"), execution_status: "endedOutside", execution_observed_at_epoch_ms: null, observation: "active" };
+  const ended = { ...contribution(true, "endedOutsideEngine"), execution_status: "endedOutside", confirmed_at_epoch_ms: null, observation: "active" };
   const counted = async (changed: Row) => {
     const answer = await read(changed);
     if (answer.kind !== "available" || answer.read.value.kind !== "available") return answer.kind;

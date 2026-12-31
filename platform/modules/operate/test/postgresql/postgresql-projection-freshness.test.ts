@@ -14,8 +14,6 @@ import {
   PostgresqlExecutionRecoveryStep,
   PostgresqlOperateRecoveryFailureCode,
   PostgresqlProcessInstanceRepository,
-  PostgresqlOperateRecoveryCandidateSource,
-  OperatePostgresqlRecoveryFamily,
 } from "@bpmn-lean/platform-operate";
 import type {
   OperateProcessRegistration,
@@ -49,7 +47,7 @@ import {
   migrateOperateDatabase,
   resetOperateDatabase,
 } from "./postgresql-operate-test-support.ts";
-import { candidateKey, observeExecution, observeOccurrence } from "./postgresql-projection-fixture.ts";
+import { candidateKey, confirmedLongAgo, forgetReadings, observeExecution, observeOccurrence, unsettledHistories } from "./postgresql-projection-fixture.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -195,21 +193,7 @@ if (baseUrl === undefined) {
     await resetOperateDatabase(runtime);
     const exact = await register(runtime, registration.instance.processInstanceId);
     await observeComplete(runtime, exact);
-    await runtime.query({
-      text: `
-        WITH execution AS (
-          UPDATE bpmn_platform.operate_execution_publications
-          SET last_complete_observed_at_epoch_ms = 0
-          WHERE process_instance_id = $1
-          RETURNING process_instance_id
-        )
-        UPDATE bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
-        SET last_complete_observed_at_epoch_ms = 0
-        FROM execution
-        WHERE occurrence.process_instance_id = execution.process_instance_id
-      `,
-      values: [candidateKey(exact)],
-    });
+    await confirmedLongAgo(runtime);
     assert.equal(
       (await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 1 }).read(
         registration.instance.definition,
@@ -233,7 +217,7 @@ if (baseUrl === undefined) {
         limit: 1,
       })).kind,
       PostgresqlProjectionReadKind.Unavailable,
-      "a complete E1 head without aligned occurrence freshness must not succeed",
+      "an execution without its steps is not shown",
     );
 
     await observeOccurrence(runtime, exact, occurrenceFirstPage());
@@ -337,9 +321,9 @@ if (baseUrl === undefined) {
     await runtime.query({ text: "DELETE FROM bpmn_platform.operate_execution_publication_records WHERE revision = 1" });
     const lost = await page();
     assert.ok(lost.kind === PostgresqlProjectionReadKind.Unavailable && lost.cause instanceof TypeError);
-    await clearStamps(runtime);
-    const unstamped = await new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 }).export(exact.instance.processInstanceId);
-    assert.ok(unstamped.kind === PostgresqlProjectionReadKind.Unavailable && unstamped.cause instanceof TypeError, "reported without the stamps too");
+    await forgetReadings(runtime);
+    const unread = await new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 }).export(exact.instance.processInstanceId);
+    assert.ok(unread.kind === PostgresqlProjectionReadKind.Unavailable && unread.cause instanceof TypeError, "reported without a reading too");
   });
 
   test("a retained state below the producer's head is corruption for the reader as for recovery", async () => {
@@ -348,7 +332,7 @@ if (baseUrl === undefined) {
     await observeComplete(runtime, exact);
     await runtime.query({ text: `
       UPDATE bpmn_platform.operate_execution_publications
-      SET producer_head_revision = 3, last_complete_observed_at_epoch_ms = NULL
+      SET producer_head_revision = 3
     ` });
     const read = await new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 }).export(exact.instance.processInstanceId);
     assert.ok(read.kind === PostgresqlProjectionReadKind.Unavailable && read.cause instanceof TypeError);
@@ -357,17 +341,15 @@ if (baseUrl === undefined) {
     assert.deepEqual([step.kind, "code" in step && step.code], ["fail", PostgresqlOperateRecoveryFailureCode.StoredCorruption]);
   });
 
-  // Migration 0009 added the stamps as nullable columns, so an instance recorded before it has none.
-  test("a running instance older than the stamps is quiet, and recovery reaches and stamps it", async () => {
+  test("a running instance without a reading, as after an update, is quiet until it is read, also where nothing is new", async () => {
     await resetOperateDatabase(runtime);
     const exact = await register(runtime, registration.instance.processInstanceId);
     await observeComplete(runtime, exact);
-    await clearStamps(runtime);
+    await forgetReadings(runtime);
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 });
     const metrics = new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 });
     assert.deepEqual(await reader.export(exact.instance.processInstanceId), { kind: PostgresqlProjectionReadKind.Unavailable });
     assert.equal((await metrics.read(exact.instance.definition)).kind, PostgresqlProjectionReadKind.Unavailable);
-    assert.deepEqual(await candidates(runtime), [[candidateKey(exact)], [candidateKey(exact)]]);
 
     await observeExecution(runtime, exact, noSuffixExecutionPage());
     await observeOccurrence(runtime, exact, noSuffixOccurrencePage());
@@ -375,20 +357,20 @@ if (baseUrl === undefined) {
     assert.equal((await metrics.read(exact.instance.definition)).kind, PostgresqlProjectionReadKind.Available);
   });
 
-  test("a finished instance older than the stamps is served, since recovery never lists it", async () => {
+  test("a finished instance is served without a reading, and recovery never lists it", async () => {
     await resetOperateDatabase(runtime);
     const exact = await register(runtime, registration.instance.processInstanceId);
     await observeComplete(runtime, exact);
     await new PostgresqlProcessInstanceRepository(runtime).recordObservation(exact.instance.processInstanceId, "closed");
     await observeExecution(runtime, exact, completedPage());
-    await clearStamps(runtime);
+    await forgetReadings(runtime);
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 1 });
     assert.deepEqual(await reader.export(exact.instance.processInstanceId), { kind: PostgresqlProjectionReadKind.Unavailable }, "its occurrences lag");
-    assert.deepEqual(await candidates(runtime), [[], [candidateKey(exact)]]);
+    assert.deepEqual(await unsettledHistories(runtime), [exact.instance.processInstanceId]);
 
     await observeOccurrence(runtime, exact, occurrenceSecondPage());
-    await clearStamps(runtime);
-    assert.deepEqual(await candidates(runtime), [[], []]);
+    await forgetReadings(runtime);
+    assert.deepEqual(await unsettledHistories(runtime), []);
     assert.equal((await reader.export(exact.instance.processInstanceId)).kind, PostgresqlProjectionReadKind.Available);
     assert.equal((await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 1 }).read(exact.instance.definition)).kind,
       PostgresqlProjectionReadKind.Available);
@@ -410,8 +392,8 @@ if (baseUrl === undefined) {
     assert.deepEqual(await metrics(), before);
     await observeExecution(runtime, exact, completedPage());
     assert.deepEqual(await metrics(), before, "it is over, and its last step is not stored");
-    await runtime.query({ text: "UPDATE bpmn_platform.operate_flow_node_occurrence_publications SET last_complete_observed_at_epoch_ms = 0" });
-    assert.equal(await metrics(), PostgresqlProjectionReadKind.Unavailable, "seen too long ago");
+    await confirmedLongAgo(runtime);
+    assert.equal(await metrics(), PostgresqlProjectionReadKind.Unavailable, "confirmed too long ago");
     await observeOccurrence(runtime, exact, occurrenceSecondPage());
     assert.deepEqual(await metrics(), [["StartEvent_1", 0, 1], ["Task_1", 0, 1]]);
   });
@@ -424,51 +406,11 @@ if (baseUrl === undefined) {
       await observeExecution(runtime, exact, pageOf(firstPage(), id));
       await observeOccurrence(runtime, exact, pageOf(occurrenceFirstPage(), id));
       await observeExecution(runtime, exact, pageOf(completedPage(), id));
-      assert.deepEqual(await candidates(runtime), [[], [candidateKey(exact)]], "its last step is missing");
+      assert.deepEqual(await unsettledHistories(runtime), [id], "its last step is missing");
       await observeOccurrence(runtime, exact, pageOf(occurrenceSecondPage(), id));
-      assert.deepEqual(await candidates(runtime), [[], []]);
+      assert.deepEqual(await unsettledHistories(runtime), []);
       assert.equal((await reader.export(id)).kind, PostgresqlProjectionReadKind.Available);
     }
-  });
-
-  test("exact no-suffix observations advance both database-clock completion watermarks", async () => {
-    await resetOperateDatabase(runtime);
-    const exact = await register(runtime, registration.instance.processInstanceId);
-    await observeComplete(runtime, exact);
-    await runtime.query({
-      text: `
-        WITH execution AS (
-          UPDATE bpmn_platform.operate_execution_publications
-          SET last_complete_observed_at_epoch_ms = 0
-          WHERE process_instance_id = $1
-          RETURNING process_instance_id
-        )
-        UPDATE bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
-        SET last_complete_observed_at_epoch_ms = 0
-        FROM execution
-        WHERE occurrence.process_instance_id = execution.process_instance_id
-      `,
-      values: [candidateKey(exact)],
-    });
-
-    await observeExecution(runtime, exact, noSuffixExecutionPage());
-    await observeOccurrence(runtime, exact, noSuffixOccurrencePage());
-    const watermarks = await runtime.query({
-      text: `
-        SELECT
-          e.last_complete_observed_at_epoch_ms::text AS execution_watermark,
-          e.current_process_status,
-          o.last_complete_observed_at_epoch_ms::text AS occurrence_watermark
-        FROM bpmn_platform.operate_execution_publications AS e
-        JOIN bpmn_platform.operate_flow_node_occurrence_publications AS o
-          USING (process_instance_id)
-        WHERE e.process_instance_id = $1
-      `,
-      values: [candidateKey(exact)],
-    });
-    assert.ok(Number(watermarks.rows[0]?.execution_watermark) > 0);
-    assert.ok(Number(watermarks.rows[0]?.occurrence_watermark) > 0);
-    assert.equal(watermarks.rows[0]?.current_process_status, "running");
   });
 
   test("an instance that stopped without an end is read until the reason is stored, and served from then on", async () => {
@@ -479,12 +421,12 @@ if (baseUrl === undefined) {
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 1 });
     const metrics = new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 1 });
     assert.equal((await metrics.read(exact.instance.definition)).kind, PostgresqlProjectionReadKind.Unavailable);
-    assert.deepEqual(await candidates(runtime), [[candidateKey(exact)], []]);
+    assert.deepEqual(await unsettledHistories(runtime), [exact.instance.processInstanceId]);
 
     const page = noSuffixExecutionPage();
     await observeExecution(runtime, exact, { ...page, current: { ...page.current!, stopped: "endedOutsideEngine" } });
-    await clearStamps(runtime);
-    assert.deepEqual(await candidates(runtime), [[], []]);
+    await forgetReadings(runtime);
+    assert.deepEqual(await unsettledHistories(runtime), []);
     const execution = await reader.export(exact.instance.processInstanceId);
     assert.equal(execution.kind === PostgresqlProjectionReadKind.Available && execution.read.value.current.stopped, "endedOutsideEngine");
     const read = await metrics.read(exact.instance.definition);
@@ -512,9 +454,7 @@ if (baseUrl === undefined) {
       .export(exact.instance.processInstanceId)).kind, PostgresqlProjectionReadKind.Unavailable);
     assert.equal((await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 })
       .read(exact.instance.definition)).kind, PostgresqlProjectionReadKind.Unavailable);
-    const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
-    assert.deepEqual(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.CommittedExecution, 10), []);
-    assert.deepEqual(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 10), [candidateKey(exact)]);
+    assert.deepEqual(await unsettledHistories(runtime), [exact.instance.processInstanceId]);
   });
 
   for (const terminal of ["completed", "failed"] as const) {
@@ -541,21 +481,7 @@ if (baseUrl === undefined) {
           }],
         }],
       } : occurrence);
-      await runtime.query({
-        text: `
-          WITH execution AS (
-            UPDATE bpmn_platform.operate_execution_publications AS publication
-            SET last_complete_observed_at_epoch_ms = 0
-            WHERE publication.process_instance_id = $1
-            RETURNING publication.process_instance_id
-          )
-          UPDATE bpmn_platform.operate_flow_node_occurrence_publications AS occurrence
-          SET last_complete_observed_at_epoch_ms = 0
-          FROM execution
-          WHERE occurrence.process_instance_id = execution.process_instance_id
-        `,
-        values: [candidateKey(exact)],
-      });
+      await forgetReadings(runtime);
 
       const read = await new PostgresqlExecutionProjectionReader({
         runtime,
@@ -635,22 +561,6 @@ function notYetCounted(read: Awaited<ReturnType<PostgresqlFlowNodeMetricsReader[
 /** The statistics without the time they were read at. */
 function countedOf(read: Awaited<ReturnType<PostgresqlFlowNodeMetricsReader["read"]>>) {
   return read.kind === PostgresqlProjectionReadKind.Available ? read.read.value : read.kind;
-}
-
-/** Leaves every projection as migration 0009 found it. */
-async function clearStamps(runtime: PostgresqlRuntime): Promise<void> {
-  for (const table of ["operate_execution_publications", "operate_flow_node_occurrence_publications"]) {
-    await runtime.query({ text: `UPDATE bpmn_platform.${table} SET last_complete_observed_at_epoch_ms = NULL` });
-  }
-}
-
-/** What recovery lists, for the committed executions and for the occurrences. */
-async function candidates(runtime: PostgresqlRuntime): Promise<readonly (readonly Uint8Array[])[]> {
-  const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
-  return [
-    await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.CommittedExecution, 10),
-    await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 10),
-  ];
 }
 
 async function observeComplete(

@@ -273,6 +273,10 @@ export {
 export type {
   PostgresqlOperateRecoveryStepResult,
 } from "./postgresql-operate-recovery-step.js";
+export { historyBatchesAtOnce, PostgresqlInstanceHistory } from "./postgresql-instance-history.js";
+export type { AdvancedHistory, PostgresqlInstanceHistoryOptions } from "./postgresql-instance-history.js";
+export { askedAfter, historyBacklogSql, isHistorySettled, readHistoryState } from "./postgresql-instance-history-state.js";
+export type { AnsweredHistory, StoredHistoryState } from "./postgresql-instance-history-state.js";
 export { PostgresqlExecutionRecoveryStep } from "./postgresql-execution-recovery-step.js";
 export type {
   PostgresqlExecutionRecoveryStepOptions,

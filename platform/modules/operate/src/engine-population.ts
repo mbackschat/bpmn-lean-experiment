@@ -27,6 +27,11 @@ export function tellsWhatIsGone(known: KnownEnginePopulation | null, firstRunId:
     known.sameSinceEpochMs !== null && nowEpochMs - known.sameSinceEpochMs >= goneAfterMs;
 }
 
+/** Whether nothing but the time that the known engine has been found for keeps the platform from giving up what Temporal does not know. */
+export function willTellWhatIsGone(known: KnownEnginePopulation): boolean {
+  return known.olderSinceEpochMs === null && known.sameSinceEpochMs !== null && known.seenAtEpochMs - known.sameSinceEpochMs < goneAfterMs;
+}
+
 /** What Temporal tells of the ingress at the engine's address. */
 export type EngineSightingReading =
   | Readonly<{ kind: "running"; firstRunId: string; runStartedMs: number; historyLength: number }>

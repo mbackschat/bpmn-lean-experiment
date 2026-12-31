@@ -13,7 +13,7 @@ import { knownEngine } from "../support/engine-population-repository-contract.ts
 import { day, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId, write } from "../support/instance-release-repository-contract.ts";
 import type { InstanceReleaseStore } from "../support/instance-release-repository-contract.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
-import { assertListsAreWhole, candidateKey, observeExecution, observeOccurrence, prepareExecution, prepareOccurrence, readExecution, readOccurrences } from "./postgresql-projection-fixture.ts";
+import { assertListsAreWhole, candidateKey, confirmedLongAgo, observeExecution, observeOccurrence, prepareExecution, prepareOccurrence, readExecution, readOccurrences, unsettledHistories } from "./postgresql-projection-fixture.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -193,12 +193,12 @@ if (baseUrl === undefined) {
       const answer = await new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 }).read(registration.instance.definition);
       return answer.kind === "available" && answer.read.value.kind === "available" ? answer.read.value.snapshot.population.withGap : "unavailable";
     };
-    await ask("UPDATE bpmn_platform.operate_flow_node_occurrence_publications SET last_complete_observed_at_epoch_ms = 1");
+    await confirmedLongAgo(runtime);
     assert.equal(await metrics(), "unavailable");
     await store.engine(engine);
     assert.deepEqual(await step(), ["lost", 2]);
     assert.equal(await metrics(), 1);
-    assert.deepEqual(await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 10), []);
+    assert.deepEqual(await unsettledHistories(runtime), []);
   });
 
   test("an instance whose history was given up is named until its end is stored, and once it is unknown it can be released", async () => {
@@ -206,8 +206,7 @@ if (baseUrl === undefined) {
     await store.observe("ended", "finished");
     for (const id of ["given-up", "ended"]) {
       await store.unknown(id, null, null);
-      await ask("INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, failure_code, failure_evidence) VALUES ($1, $2, 'failed', 'changedOverlap', '{}'::bytea)",
-        OperatePostgresqlRecoveryFamily.CommittedExecution, Buffer.from(id));
+      await ask("INSERT INTO bpmn_platform.operate_history_faults (process_instance_id, part, code, evidence, noticed_at_epoch_ms) VALUES ($1, 'execution', 'changedOverlap', '{}'::bytea, 1)", Buffer.from(id));
     }
     try {
       assert.deepEqual(await repository.givenUp(10), ["given-up"]);
@@ -243,8 +242,7 @@ if (baseUrl === undefined) {
     // The search found that it ended, and Temporal deleted it before the rest was read.
     await store.close("ended");
     await store.unknown("ended", await store.now() - 2 * hour, 1);
-    await ask("UPDATE bpmn_platform.operate_flow_node_occurrence_publications SET last_complete_observed_at_epoch_ms = 1 WHERE process_instance_id = $1", Buffer.from("ended"));
-    await ask("UPDATE bpmn_platform.operate_execution_publications SET last_complete_observed_at_epoch_ms = 1 WHERE process_instance_id = $1", Buffer.from("ended"));
+    await confirmedLongAgo(runtime);
     assert.equal(await metrics(), "unavailable");
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 });
     assert.equal((await reader.page("ended", { afterRevision: 0 })).kind, "unavailable");
@@ -259,9 +257,7 @@ if (baseUrl === undefined) {
     assert.equal(exported.kind === "available" && exported.read.value.current?.released, true);
     assert.equal((await repository.read(day)).unknown, 0);
     assert.equal((await readPostgresqlHistoryLosses(runtime, hour)).recovery!.atRisk.instances, 0);
-    const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
-    for (const family of [OperatePostgresqlRecoveryFamily.CommittedExecution, OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, OperatePostgresqlRecoveryFamily.StepStatistics]) {
-      assert.deepEqual(await source.listCandidateKeys(family, 10), [], family);
-    }
+    assert.deepEqual(await unsettledHistories(runtime), []);
+    assert.deepEqual(await new PostgresqlOperateRecoveryCandidateSource(runtime).listCandidateKeys(OperatePostgresqlRecoveryFamily.StepStatistics, 10), []);
   });
 }

@@ -14,7 +14,7 @@ import type { Row } from "./projection-rows-fixture.ts";
 
 const path = "/api/v1/process-instances/Instance_1/execution";
 /** An execution page applied before the head it knows of is reached, as recovery writes it (`postgresql-execution-recovery-storage.ts`). */
-const behind = { current_json: null, current_process_status: null, last_complete_observed_at_epoch_ms: null } as const;
+const behind = { current_json: null, current_process_status: null } as const;
 const [first] = firstPage().batches;
 const [second] = secondPage().batches;
 /** The batch in a form of no writer, though its text is canonical and its columns and records agree with it. */
@@ -88,7 +88,7 @@ test("ends a page before the head only where its limit ends it", async () => {
 test("serves a history with a gap although its occurrences stopped there, and refuses a cursor only inside the gap", async () => {
   const gaps = (...ranges: readonly (readonly [number, number])[]) => ranges.map(([after, through]) => ({
     after_revision: String(after), through_revision: String(through), noticed_at_epoch_ms: "900", early: false }));
-  const lost = { occurrence_status: "lost", occurrence_head_revision: "0", occurrence_producer_head_revision: null, occurrence_observed_at_epoch_ms: null };
+  const lost = { occurrence_status: "lost", occurrence_head_revision: "0", occurrence_producer_head_revision: null };
   const before = { ...lost, execution_gaps: gaps([0, 2]) };
   const upToHead = { ...lost, occurrence_head_revision: "2", occurrence_producer_head_revision: "2", execution_gaps: gaps([2, 3]) };
   assert.deepEqual(await answer(rowsOf([second!], before), `${path}/export`), [200, 0]);
@@ -102,7 +102,7 @@ test("serves a history with a gap although its occurrences stopped there, and re
   for (const damaged of [gaps([0, 1]), gaps([1, 2]), gaps([0, 2], [3, 5])]) {
     assert.deepEqual(await answer(rowsOf([second!], { ...lost, execution_gaps: damaged }), `${path}/export`), [503, 1], JSON.stringify(damaged));
   }
-  assert.deepEqual(await answer(rowsOf([second!], { ...before, last_complete_observed_at_epoch_ms: null }), `${path}/export`), [503, 0], "it is not current");
+  assert.deepEqual(await answer(rowsOf([second!], { ...before, confirmed_at_epoch_ms: null }), `${path}/export`), [503, 0], "it is not current");
 });
 
 test("exports a history of any length", async () => {
@@ -130,23 +130,22 @@ test("reports a gap and a projection that no writer leaves", async () => {
     { status: "gap", ...behind },
     { occurrence_status: "gap" },
     { occurrence_status: "gap", producer_head_revision: "4", ...behind },
-    // Observed whole, yet behind its producer's head.
+    // It carries the state of a head that its producer is past.
     { producer_head_revision: "4" },
-    { occurrence_head_revision: "2" },
     // Occurrences are taken over only up to the retained execution head.
-    { occurrence_producer_head_revision: "4", occurrence_observed_at_epoch_ms: null },
+    { occurrence_producer_head_revision: "4" },
     { status: "other" },
+    { confirmed_at_epoch_ms: "-1" },
     { head_revision: "0", ...behind },
     // An image recovery refuses to read (`execution-publication-storage.ts`), whatever else is not current.
-    { producer_head_revision: "4", last_complete_observed_at_epoch_ms: null },
     { now_epoch_ms: "9000", current_json: canonical({ ...secondPage().current, revision: 2 }) },
     { now_epoch_ms: "9000", current_json: canonical({ ...secondPage().current, state: { ...secondPage().current!.state, kind: "other" } }) },
     { now_epoch_ms: "9000", current_process_status: "completed" },
     { now_epoch_ms: "9000", identity_json: "{}" },
     { status: "unavailable", current_json: canonical({ ...secondPage().current, revision: 2 }) },
     // Another instance's occurrences, though nobody would read them now.
-    { occurrence_identity_json: "{}", occurrence_status: "unavailable", occurrence_observed_at_epoch_ms: null },
-    { occurrence_identity_json: "{}", occurrence_observed_at_epoch_ms: null },
+    { occurrence_identity_json: "{}", occurrence_status: "unavailable" },
+    { occurrence_identity_json: "{}", confirmed_at_epoch_ms: null },
     { occurrence_identity_json: "{}", status: "unavailable" },
     { occurrence_identity_json: "{}", now_epoch_ms: "9000" },
   ]) {
@@ -180,11 +179,9 @@ test("stays quiet about a projection that is only not current", async () => {
     { producer_head_revision: "4", ...behind },
     // The engine's head moved while it read the state, so its head page carried none.
     behind,
-    // Written before the schema had the stamps; recovery observes every such instance again (`postgresql-operate-recovery-candidates.ts`).
-    { last_complete_observed_at_epoch_ms: null },
-    { occurrence_observed_at_epoch_ms: null },
-    { last_complete_observed_at_epoch_ms: null, occurrence_observed_at_epoch_ms: null },
-    { occurrence_head_revision: "2", occurrence_observed_at_epoch_ms: null },
+    { confirmed_at_epoch_ms: null },
+    { confirmed_at_epoch_ms: "1001" },
+    { occurrence_head_revision: "2" },
     { occurrence_head_revision: "2", occurrence_producer_head_revision: "2" },
     { now_epoch_ms: "9000" },
     { now_epoch_ms: "9000", occurrence_head_revision: "2", occurrence_producer_head_revision: "2" },
@@ -199,7 +196,7 @@ test("stays quiet about a projection that is only not current", async () => {
 
 test("reports damaged batches and records of a projection that is not current, and blames no caller for its cursor", async () => {
   for (const [name, notCurrent] of Object.entries<Row>({
-    "no stamp": { last_complete_observed_at_epoch_ms: null },
+    "nobody knows when it was confirmed": { confirmed_at_epoch_ms: null },
     "too old": { now_epoch_ms: "9000" },
     "no occurrences yet": { occurrence_status: null },
     "marked unavailable": { status: "unavailable" },
@@ -233,17 +230,16 @@ const freshnessOf = async (changed: Row) => {
   return read.kind === "available" ? read.read.freshness : read;
 };
 
-test("names the older of the two observations a read rests on", async () => {
-  assert.deepEqual(await freshnessOf({ occurrence_observed_at_epoch_ms: "950" }), { observedAfterEpochMs: 950, maxAgeMs: 1_000 });
-  assert.deepEqual(await freshnessOf({ last_complete_observed_at_epoch_ms: "940" }), { observedAfterEpochMs: 940, maxAgeMs: 1_000 });
+test("names the time at which the history was confirmed last", async () => {
+  assert.deepEqual(await freshnessOf({ now_epoch_ms: "1940", confirmed_at_epoch_ms: "940" }), { observedAfterEpochMs: 940, maxAgeMs: 1_000 });
+  assert.deepEqual(await freshnessOf({ now_epoch_ms: "1941", confirmed_at_epoch_ms: "940" }), { kind: "unavailable" });
 });
 
-// No recovery family lists a closed terminal pair that is aligned and has no open occurrence, and nothing it could observe would change it.
-test("serves a finished instance that nobody observed since the schema has the stamps, at the statement's time", async () => {
+// Recovery asks no more for one whose history is stored to its end, and nothing it could read would change it.
+test("serves a finished instance of which nobody knows when it was confirmed last, at the statement's time", async () => {
   const finished = { observation: "closed", current_process_status: "completed", occurrence_open_count: "0",
     current_json: canonical({ ...secondPage().current, state: { ...secondPage().current!.state, status: "completed", openWaits: [] } }) };
-  for (const unstamped of [{}, { last_complete_observed_at_epoch_ms: null }, { occurrence_observed_at_epoch_ms: null },
-    { last_complete_observed_at_epoch_ms: null, occurrence_observed_at_epoch_ms: null }]) {
-    assert.deepEqual(await freshnessOf({ ...finished, ...unstamped }), { observedAfterEpochMs: 1_000, maxAgeMs: 1_000 }, JSON.stringify(unstamped));
+  for (const unconfirmed of [{}, { confirmed_at_epoch_ms: null }]) {
+    assert.deepEqual(await freshnessOf({ ...finished, ...unconfirmed }), { observedAfterEpochMs: 1_000, maxAgeMs: 1_000 }, JSON.stringify(unconfirmed));
   }
 });

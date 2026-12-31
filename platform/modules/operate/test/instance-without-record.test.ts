@@ -49,11 +49,12 @@ test("a question without an answer ends with the limit of a silent engine", asyn
 
 test("what Temporal does not know is gone only where it has shown the engine of the store for a while, and no older state of it", async () => {
   const tells = async (finding: EnginePopulationFinding) => await asking(missing, async () => finding).instances.ask("a");
-  assert.equal(await tells(found({ sameSinceEpochMs: 1 })), "unknown", "found for less than an hour");
+  assert.equal(await tells(found({ sameSinceEpochMs: 1 })), "tooEarly", "found for less than an hour");
   assert.equal(await tells(found({ sameSinceEpochMs: null })), "unknown");
   assert.equal(await tells(found({ olderSinceEpochMs: 1 })), "unknown", "put back");
+  assert.equal(await tells(found({ sameSinceEpochMs: 1, olderSinceEpochMs: 2 })), "unknown", "put back within the first hour");
   for (const look of [EnginePopulationLook.Other, EnginePopulationLook.Absent, EnginePopulationLook.Ended, EnginePopulationLook.Unanswered]) {
-    assert.equal(await tells(found({}, look)), "unknown", look);
+    assert.equal(await tells(found({ sameSinceEpochMs: 1 }, look)), "unknown", look);
   }
   assert.equal(await tells({ ...found(), known: null }), "unknown");
 });

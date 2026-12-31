@@ -42,7 +42,7 @@ type Setup = Readonly<{
   /** What the engine has; a status instead of a task is its answer to every question. */
   engine?: Task | "notFound" | "closed" | "unknown" | "unavailable";
   /** What the engine tells of an instance without a registration. */
-  withoutRecord?: "none" | "running" | "unknown";
+  withoutRecord?: "none" | "running" | "unknown" | "tooEarly";
 }>;
 
 /** There is no list at all: whoever reads it here fails. */
@@ -145,7 +145,9 @@ test("whether an instance without a record has a task is told by the engine, whi
     };
     assert.equal(await find("none"), null, "mistyped, over or gone");
     await assert.rejects(find("running"), WorkTaskNotRecordedYetError);
-    await assert.rejects(find("unknown"), WorkTaskNotFoundError);
+    for (const [told, isTooEarly] of [["unknown", false], ["tooEarly", true]] as const) {
+      await assert.rejects(find(told), (error) => error instanceof WorkTaskNotFoundError && error.isTooEarly === isTooEarly);
+    }
   }
 });
 

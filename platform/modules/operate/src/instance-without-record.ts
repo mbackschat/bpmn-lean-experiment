@@ -2,15 +2,16 @@ import { EnginePopulationLook } from "@bpmn-lean/platform-contracts";
 import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
 import { answerOrSilence, silenceLimitMs } from "@bpmn-lean/platform-recovery-runtime";
 
-import { tellsWhatIsGone } from "./engine-population.js";
+import { tellsWhatIsGone, willTellWhatIsGone } from "./engine-population.js";
 import type { EnginePopulationFinding, EnginePopulationService } from "./engine-population.js";
 import type { InstanceSearchEngine } from "./instance-search.js";
 
 /**
  * What the engine tells of an instance that the platform has no record of: `none` where nothing can be open in it, as it never began, is over
- * or is gone, and `running` for one that recovery will take up. `unknown` where nobody can tell.
+ * or is gone, and `running` for one that recovery will take up. `unknown` where nobody can tell, and `tooEarly` where only the hour is missing
+ * for which the engine must have been found before the platform believes it.
  */
-export type InstanceWithoutRecordAnswer = "none" | "running" | "unknown";
+export type InstanceWithoutRecordAnswer = "none" | "running" | "unknown" | "tooEarly";
 
 /** How many are asked for at a time, as many as one look for lost instances asks (`InstanceSearchService`). */
 const askedAtOnce = 10;
@@ -69,8 +70,9 @@ export class InstanceWithoutRecord {
       case "missing": {
         // Looked at after that answer, for all who wait for one at a time, since a look writes a row.
         const found = await answerOrSilence(async () => await this.#population.renew());
-        return found !== null && found.look === EnginePopulationLook.Same && found.known !== null &&
-          tellsWhatIsGone(found.known, found.known.firstRunId, found.known.seenAtEpochMs) ? "none" : "unknown";
+        if (found === null || found.look !== EnginePopulationLook.Same || found.known === null) return "unknown";
+        if (tellsWhatIsGone(found.known, found.known.firstRunId, found.known.seenAtEpochMs)) return "none";
+        return willTellWhatIsGone(found.known) ? "tooEarly" : "unknown";
       }
       case "undecided":
       case "otherInstance":

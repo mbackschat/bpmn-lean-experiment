@@ -11,7 +11,7 @@ import { PostgresqlWorkRecoveryCandidateSource, WorkPostgresqlRecoveryFamily } f
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { completedPage, firstPage, pageOf, registration } from "../../../../modules/operate/test/execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "../../../../modules/operate/test/flow-node-occurrence-fixture.ts";
-import { observeExecution, observeOccurrence } from "../../../../modules/operate/test/postgresql/postgresql-projection-fixture.ts";
+import { forgetReadings, observeExecution, observeOccurrence } from "../../../../modules/operate/test/postgresql/postgresql-projection-fixture.ts";
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -43,18 +43,19 @@ if (baseUrl === undefined) {
   };
   const operateTables = ["process_instances", "execution_publications", "flow_node_occurrence_publications", "step_contributions", "flow_node_occurrences"]
     .map((name) => `${p}.operate_${name}`);
-  /** One instance that ended and one that runs, as recovery's own steps store them. */
+  /** One instance that ended, one whose steps were not read to its end, and one that runs, as recovery's own steps store them, after an update: without a reading. */
   const observeSources = async () => {
     const instances = new PostgresqlProcessInstanceRepository(runtime);
-    for (const [name, isEnded] of [["ended", true], ["running", false]] as const) {
+    for (const [name, isEnded] of [["ended", true], ["unfinished", true], ["running", false]] as const) {
       const [instance, locator] = [{ processInstanceId: name, definition: registration.instance.definition }, `locator:${name}`];
       const started = { ordinal: await instances.recordConfirmed({ instance, locator }), instance, locator, observation: "active" as const };
       await observeExecution(runtime, started, pageOf(firstPage(), name));
       await observeOccurrence(runtime, started, pageOf(occurrenceFirstPage(), name));
       if (!isEnded) continue;
       await observeExecution(runtime, started, pageOf(completedPage(), name));
-      await observeOccurrence(runtime, started, pageOf(occurrenceSecondPage(), name));
+      if (name === "ended") await observeOccurrence(runtime, started, pageOf(occurrenceSecondPage(), name));
     }
+    await forgetReadings(runtime);
   };
   const copyInstances = async (source: "ended" | "running", first: number, last: number) => {
     for (const table of operateTables) {
@@ -103,13 +104,13 @@ if (baseUrl === undefined) {
     const source = new PostgresqlOperateRecoveryCandidateSource(over);
     return async () => await source.listCandidateKeys(family, 1_000);
   };
-  const neverRead = (family: Parameters<PostgresqlOperateRecoveryCandidateSource["listNeverRead"]>[0]) => (over: PostgresqlRuntime) => {
+  const histories = (over: PostgresqlRuntime) => {
     const source = new PostgresqlOperateRecoveryCandidateSource(over);
-    return async () => await source.listNeverRead(family);
+    return async () => await source.listHistories(1_000);
   };
-  const wished = (family: Parameters<PostgresqlOperateRecoveryCandidateSource["listWished"]>[0]) => (over: PostgresqlRuntime) => {
+  const wished = (over: PostgresqlRuntime) => {
     const source = new PostgresqlOperateRecoveryCandidateSource(over);
-    return async () => await source.listWished(family);
+    return async () => await source.listWished();
   };
   const work = (family: WorkPostgresqlRecoveryFamily) => (over: PostgresqlRuntime) => {
     const source = new PostgresqlWorkRecoveryCandidateSource(over);
@@ -119,14 +120,11 @@ if (baseUrl === undefined) {
     const source = new PostgresqlDefinitionsRecoveryCandidateSource(over);
     return async () => await source.listCandidateKeys(family, 1_000);
   };
-  const { CommittedExecution, FlowNodeOccurrence, StepStatistics, IncidentAction, IncidentAudit } = OperatePostgresqlRecoveryFamily;
+  const { StepStatistics, IncidentAction, IncidentAudit } = OperatePostgresqlRecoveryFamily;
   /** Each list with the number of items it finds beside the finished ones. */
   const lists = {
-    executions: [running + 1, operate(CommittedExecution)],
-    "executions never read": [0, neverRead(CommittedExecution)],
-    "executions wished for": [1, wished(CommittedExecution)],
-    steps: [running + 1, operate(FlowNodeOccurrence)],
-    "steps never read": [0, neverRead(FlowNodeOccurrence)],
+    "histories to be read on": [1, histories],
+    "instances wished for": [1, wished],
     "step statistics": [0, operate(StepStatistics)],
     "instances to be read": [running + 1, (over: PostgresqlRuntime) => async () => (await over.query({ text: dueReadingsSql() })).rows],
     "instances unread for longest": [0, (over: PostgresqlRuntime) => async () => (await over.query({ text: longestUnreadSql("instances.reading"), values: [1] })).rows],
@@ -155,7 +153,7 @@ if (baseUrl === undefined) {
 
   test("no list reads more once four times as many items are finished", async (context) => {
     await observeSources();
-    await finish(3, few);
+    await finish(4, few);
     await copyInstances("running", many + 1, many + running);
     const read = async () => {
       // Two pages are open, and the one of the instance that ended needs no reading.

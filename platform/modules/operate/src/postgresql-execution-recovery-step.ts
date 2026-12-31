@@ -9,7 +9,7 @@ import type {
   ExecutionPublicationResult,
 } from "@bpmn-lean/platform-contracts";
 import type {
-  PostgresqlRuntime,
+  PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type {
@@ -56,8 +56,8 @@ import type { PostgresqlOperateRecoveryStepResult } from "./postgresql-operate-r
 
 /** Dependencies for preparing one lease-fenced committed-execution recovery step. */
 export type PostgresqlExecutionRecoveryStepOptions = Readonly<{
-  /** Caller-owned runtime used only for the coherent preparation read. */
-  runtime: PostgresqlRuntime;
+  /** The caller's session, used only for the coherent preparation read. */
+  runtime: PostgresqlSession;
   /** Product 1 publication gateway invoked outside the PostgreSQL lease transaction. */
   gateway: ExecutionPublicationGateway;
 }>;

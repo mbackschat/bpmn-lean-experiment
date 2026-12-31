@@ -65,7 +65,7 @@ export class RecoveryCandidatePager {
   }
 
   /**
-   * The members that `text` selects, in its order and always from its beginning, for `listNeverRead` and `listWished` of
+   * The members that `text` selects, in its order and always from its beginning, for `listWished` and `listAtRest` of
    * `RecoveryLoopOptions`: the loop gives them a share of its claims only, so they keep no other member from its turn. `text`
    * has the limit `$1`.
    */

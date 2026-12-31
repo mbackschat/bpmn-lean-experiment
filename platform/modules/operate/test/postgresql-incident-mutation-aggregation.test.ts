@@ -129,7 +129,7 @@ type Setup = Readonly<{
   callers?: readonly string[];
   engine?: unknown;
   /** What the engine tells of an instance without a registration. */
-  withoutRecord?: "none" | "running" | "unknown";
+  withoutRecord?: "none" | "running" | "unknown" | "tooEarly";
 }>;
 
 function finding({ incident: entry, old = false, closed = false, registered = true, callers = [], engine, withoutRecord }: Setup) {
@@ -214,7 +214,9 @@ test("whether an instance without a record has an entry is told by the engine, w
     for (const answer of none.answers) assert.equal(await answer(), null, "mistyped, over or gone");
     assert.deepEqual([none.asked, none.askedFor], [[], [named, named, named]]);
     for (const answer of each("running").answers) await assert.rejects(answer(), IncidentEntryNotRecordedYetError);
-    for (const answer of each("unknown").answers) await assert.rejects(answer(), IncidentEntryNotFoundError);
+    for (const [told, isTooEarly] of [["unknown", false], ["tooEarly", true]] as const) {
+      for (const answer of each(told).answers) await assert.rejects(answer(), (error) => error instanceof IncidentEntryNotFoundError && error.isTooEarly === isTooEarly);
+    }
   }
 });
 

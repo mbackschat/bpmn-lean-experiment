@@ -25,7 +25,6 @@ import {
   handleInstanceSearch,
   handleIncidentActionRecovery,
   handleStepStatistics,
-  mapOperateRecoveryStep,
   RecoveryWorkerFamily,
   recoveryWorkerFamilies,
 } from "../dist/family-loops.js";
@@ -45,8 +44,6 @@ test("declares exactly the closed recovery families", () => {
     RecoveryWorkerFamily.DefinitionsTimerStart,
     RecoveryWorkerFamily.OperateIncidentAction,
     RecoveryWorkerFamily.OperateIncidentAudit,
-    RecoveryWorkerFamily.OperateCommittedExecution,
-    RecoveryWorkerFamily.OperateFlowNodeOccurrence,
     RecoveryWorkerFamily.OperateStepStatistics,
     RecoveryWorkerFamily.OperateEnginePopulation,
     RecoveryWorkerFamily.OperateInstanceSearch,
@@ -60,14 +57,14 @@ test("declares exactly the closed recovery families", () => {
 test("refuses missing, duplicate, and additional bindings", () => {
   const bindings = recoveryWorkerFamilies.map((family) => binding(family));
   const options = loopOptions();
-  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 17);
+  assert.equal(createRecoveryLoops({ ...options, bindings }).length, 15);
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: bindings.slice(1) }),
-    /exactly 17 family bindings/u,
+    /exactly 15 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [...bindings, binding("extra")] }),
-    /exactly 17 family bindings/u,
+    /exactly 15 family bindings/u,
   );
   assert.throws(
     () => createRecoveryLoops({ ...options, bindings: [bindings[0]!, ...bindings.slice(0, -1)] }),
@@ -236,10 +233,6 @@ test("every outcome of a family's step reaches the loop as the same outcome with
     ["incident", await incident(complete), "complete"],
     ["incident", await incident(undecided), "undecided"],
     ["incident", await incident({ kind: "retry", reason: "reservedAuditPending", cause }), "retry"],
-    ["Operate", mapOperateRecoveryStep(complete), "complete"],
-    ["Operate", mapOperateRecoveryStep(undecided), "undecided"],
-    ["Operate", mapOperateRecoveryStep({ kind: "retry", reason: "gatewayUnavailable", cause }), "retry"],
-    ["Operate", mapOperateRecoveryStep({ kind: "fail", code: "storedCorruption", evidence: "registrationAndProjection", cause }), "fail"],
   ] as const) {
     assert.equal(outcome.kind, expected, family);
     assert.equal(outcome.cause, cause, `${family} ${expected}`);
@@ -297,8 +290,6 @@ test("every family tells each item it gives up for good in one line, with the re
   const instanceKeys: Partial<Record<RecoveryWorkerFamily, (id: string) => Uint8Array>> = {
     [RecoveryWorkerFamily.DefinitionsConfirmedRegistration]: ofDefinitions,
     [RecoveryWorkerFamily.DefinitionsDirectStart]: ofDefinitions,
-    [RecoveryWorkerFamily.OperateCommittedExecution]: plain,
-    [RecoveryWorkerFamily.OperateFlowNodeOccurrence]: plain,
     [RecoveryWorkerFamily.OperateStepStatistics]: plain,
     [RecoveryWorkerFamily.InstancesReading]: plain,
   };
@@ -317,8 +308,8 @@ test("every family tells each item it gives up for good in one line, with the re
         fail: async () => LeaseMutationResult.Applied,
       },
       reportFailure: createRecoveryFailureReporter({ writeLine: (line) => lines.push(line), now: () => 0 }),
-      bindings: recoveryWorkerFamilies.map((each) => ({ ...binding(each), handle: async () => mapOperateRecoveryStep({
-        kind: "fail", code: "producerGap", evidence: "producerResult", cause: null }) })),
+      bindings: recoveryWorkerFamilies.map((each) => ({ ...binding(each), handle: async () => ({
+        kind: RecoveryHandlerOutcomeKind.Fail, failureCode: "storedCorruption", failureEvidence: encoder.encode("[]"), cause: null }) })),
     }).find((each) => each.family === family)!;
     let rounds = 0;
     await loop.runUntilAborted(controller.signal, async () => { if ((rounds += 1) === 2) controller.abort(); });
@@ -327,17 +318,17 @@ test("every family tells each item it gives up for good in one line, with the re
     // Where a family works on several items at once, the shortest work is told first.
     const inOrder = (facts: readonly object[]) => facts.map((each) => JSON.stringify(each)).sort();
     assert.deepEqual(inOrder(told.map(({ error: _error, ...facts }) => facts)), inOrder([
-      ...items.map((key, index) => ({ event: "recoveryFailure", family, reason: "producerGap", ...(keyOf === undefined ? digest(key) : { processInstanceId: instances[index] }) })),
+      ...items.map((key, index) => ({ event: "recoveryFailure", family, reason: "storedCorruption", ...(keyOf === undefined ? digest(key) : { processInstanceId: instances[index] }) })),
       { event: "recoveryFailure", family, reason: "unrecoverableKey", ...digest(damaged) },
     ]));
     assert.ok(told.every(({ error }) => error.name === "RecoveryItemGivenUpError" && error.message === undefined));
   }
 });
 
-test("a family's items never read, and those asked for, reach the claims of its loop", async () => {
+test("the backlog of a family, and its items asked for, reach the claims of its loop", async () => {
   const claims: unknown[] = [];
-  const { OperateCommittedExecution: executions, OperateFlowNodeOccurrence: steps } = RecoveryWorkerFamily;
-  const [known, key] = [encoder.encode("known"), encoder.encode("new")];
+  const { InstancesReading: readings, OperateStepStatistics: steps } = RecoveryWorkerFamily;
+  const [known, key, older] = [encoder.encode("known"), encoder.encode("new"), encoder.encode("older")];
   const options = loopOptions();
   const loops = createRecoveryLoops({
     ...options,
@@ -349,15 +340,15 @@ test("a family's items never read, and those asked for, reach the claims of its 
     },
     bindings: recoveryWorkerFamilies.map((each) => ({
       ...binding(each), listCandidateKeys: async () => [known, key],
-      ...(each === executions ? { listNeverRead: async () => [key] } : each === steps ? { listWished: async () => [key] } : {}),
+      ...(each === readings ? { listBacklog: async () => [key, older] } : each === steps ? { listWished: async () => [key] } : {}),
     })),
-  }).filter(({ family }) => family === executions || family === steps);
+  }).filter(({ family }) => family === readings || family === steps);
   for (const loop of loops) {
     const controller = new AbortController();
     await loop.runUntilAborted(controller.signal, async () => { controller.abort(); });
   }
-  assert.deepEqual(claims, [[executions, [key], true], [executions, [known], false], [steps, [key], true], [steps, [known, key], false]],
-    "the first claim is for the item never read, or for the one asked for");
+  assert.deepEqual(claims, [[steps, [key], true], [steps, [known, key], false], [readings, [older], true], [readings, [known, key], false]],
+    "the first claim is for the one asked for, or for the backlog without what is due");
 });
 
 test("four instances are read at once and all that are due as one batch, and every other family keeps the settings", async () => {
@@ -411,27 +402,28 @@ test("a given-up item's line keeps the class of the error behind it, and neither
   assert.deepEqual([reason, processInstanceId, error.cause.name], ["unlisted", "instance", "TypeError"]);
 });
 
-test("an instance that ends its Workers has a line of its own, with its id and without a pause between two", () => {
+test("an instance that cannot be read has a line of its own, with its id and without a pause between two", () => {
   const lines: string[] = [];
   const report = createRecoveryFailureReporter({ writeLine: (line) => lines.push(line) });
-  for (const processInstanceId of ["one", "two"]) report(RecoveryWorkerFamily.InstancesReading, new DiagnosedFailure(FailureDiagnosis.InstanceEndsAttempts, { processInstanceId }));
-  assert.deepEqual(lines.map((line) => JSON.parse(line)).map(({ family, error }) => [family, error.processInstanceId, error.message]),
-    ["one", "two"].map((id) => ["instances.reading", id, FailureDiagnosis.InstanceEndsAttempts]));
+  const told = [FailureDiagnosis.InstanceEndsAttempts, FailureDiagnosis.InstanceReadingFails].flatMap((diagnosis) => ["one", "two"].map((processInstanceId) => ({ diagnosis, processInstanceId })));
+  for (const { diagnosis, processInstanceId } of told) {
+    report(RecoveryWorkerFamily.InstancesReading, new DiagnosedFailure(diagnosis, { processInstanceId, cause: new TypeError("customer 4711") }));
+  }
+  assert.deepEqual(lines.map((line) => JSON.parse(line)).map(({ family, error }) => [family, error.processInstanceId, error.message, error.cause.name]),
+    told.map(({ diagnosis, processInstanceId }) => ["instances.reading", processInstanceId, diagnosis, "TypeError"]));
+  assert.ok(!lines.join().includes("4711"));
 });
 
 test("closed domain failure evidence is deterministic bounded data and handler infrastructure escapes", async () => {
-  const failure = mapOperateRecoveryStep({
-    kind: "fail",
-    code: "storedCorruption",
-    evidence: "registrationAndProjection",
-    cause: null,
-  });
+  const failure = await handleDefinitionsRecoveryStep(
+    async () => ({ kind: "fail", code: "storedCorruption", evidence: "storedRow", cause: null }),
+    encoder.encode("candidate"), handlerContext(async () => LeaseMutationResult.Applied));
   assert.equal(failure.kind, RecoveryHandlerOutcomeKind.Fail);
   if (failure.kind !== RecoveryHandlerOutcomeKind.Fail) return;
   assert.equal(failure.failureCode, "storedCorruption");
   assert.equal(
     new TextDecoder().decode(failure.failureEvidence),
-    '["storedCorruption","registrationAndProjection"]',
+    '["storedCorruption","storedRow"]',
   );
   assert.ok(failure.failureEvidence.byteLength < 4_096);
 

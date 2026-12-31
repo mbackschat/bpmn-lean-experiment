@@ -1,11 +1,11 @@
 import { DiagnosedFailure, FailureDiagnosis, publicationIdentityForPublicProcessInstance } from "@bpmn-lean/platform-contracts";
 import type { BpmnProcessReadingGateway } from "@bpmn-lean/platform-engine-gateway";
-import { decodeOperateRecoveryCandidateKey } from "@bpmn-lean/platform-operate";
-import type { PostgresqlOpenIncidents } from "@bpmn-lean/platform-operate";
-import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { askedAfter, decodeOperateRecoveryCandidateKey, historyBatchesAtOnce, isHistorySettled, readHistoryState } from "@bpmn-lean/platform-operate";
+import type { PostgresqlInstanceHistory, PostgresqlOpenIncidents, PostgresqlOperateRecoveryCandidateSource } from "@bpmn-lean/platform-operate";
+import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import {
   answerWithinAttempt, columnKey, dueReadingsSql, endedMark, endSilence, foundInstance, longestUnreadSql, noRecoveryCandidates, RecoveryCandidatePager,
-  RecoveryHandlerOutcomeKind, recordUnanswered, storeReading, storeUnsettled, takeTurns, unsettledAttemptsAtFault, withActivitiesSql,
+  RecoveryHandlerOutcomeKind, recordHistory, recordUnanswered, storeReading, storeUnsettled, takeTurns, unsettledAttemptsAtFault, withActivitiesSql,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type { InstancePart, RecoveryCandidatePage, RecoveryCause, RecoveryHandlerContext, RecoveryHandlerOutcome, RecoveryLease } from "@bpmn-lean/platform-recovery-runtime";
 import type { PostgresqlOpenTasks } from "@bpmn-lean/platform-work";
@@ -35,6 +35,8 @@ export type InstanceReadingOptions = Readonly<{
   engine: Pick<BpmnProcessReadingGateway, "read">;
   tasks: PostgresqlOpenTasks;
   incidents: PostgresqlOpenIncidents;
+  history: PostgresqlInstanceHistory;
+  candidates: Pick<PostgresqlOperateRecoveryCandidateSource, "listHistories" | "listWished">;
   candidateLimit: number;
   reportFailure: (error: unknown) => void;
   /** A clock that nobody sets, by default the one of the process. */
@@ -46,6 +48,9 @@ export type InstanceReadingOptions = Readonly<{
  *
  * Each part is stored for itself: one that could not be used costs neither the other part nor any other instance. The instance is then read
  * again after a pause that grows, and at once when something new is told of it. Only what the engine answers closes it, never that a list lacks it.
+ *
+ * One reading has at most `historyBatchesAtOnce` batches of the instance's history. A longer rest takes readings of its own, also after the
+ * instance has ended, and these have a share of the claims, so that no list waits for them.
  */
 export class InstanceReading {
   readonly #options: InstanceReadingOptions;
@@ -65,8 +70,19 @@ export class InstanceReading {
     return await this.#pager.page(database, { family, text: dueReadingsSql(), key: columnKey("candidate_key") }, candidateLimit);
   }
 
+  /** The instances of whose histories something has still to be read. */
+  async listHistories(): Promise<RecoveryCandidatePage> {
+    return await this.#options.candidates.listHistories(this.#options.candidateLimit);
+  }
+
+  /** What goes before the others: the turn where it did not go on for too long, and else the instances that somebody looks at. */
+  async listWished(): Promise<RecoveryCandidatePage> {
+    const overdue = await this.#listOverdueTurn();
+    return overdue.length > 0 ? overdue : await this.#options.candidates.listWished();
+  }
+
   /** The next instances of the turn where it did not go on for too long, as others are due all the time. */
-  async listOverdueTurn(): Promise<RecoveryCandidatePage> {
+  async #listOverdueTurn(): Promise<RecoveryCandidatePage> {
     if (this.#nowMs() < this.#turnOverdueAtMs) return noRecoveryCandidates;
     this.#turnOverdueAtMs = this.#nowMs() + turnPace.overdueAfterMs;
     return await this.#longestUnread();
@@ -108,7 +124,7 @@ export class InstanceReading {
   async handle(
     { itemKey, leftBehind }: Pick<RecoveryLease, "itemKey" | "leftBehind">, attempt: Pick<RecoveryHandlerContext, "applyWhileOwned" | "deadlineEpochMs">,
   ): Promise<RecoveryHandlerOutcome> {
-    const { database, family, engine, tasks, incidents, reportFailure } = this.#options;
+    const { database, family, engine, tasks, incidents, history, reportFailure } = this.#options;
     const processInstanceId = decodeOperateRecoveryCandidateKey(itemKey);
     // Before the question, so that whatever is done meanwhile counts as later than the answer.
     const before = await foundInstance(database, processInstanceId);
@@ -118,8 +134,10 @@ export class InstanceReading {
     const damage: RecoveryCause = damaged !== undefined && damaged !== null && "damage" in damaged ? { error: damaged.damage } : null;
     const openIncidents = operate !== null && !("damage" in operate) && operate.observation !== "closed" ? operate : null;
     const openTasks = work !== null && !("damage" in work) && work.observation !== "closed" ? work : null;
-    const open = openIncidents ?? openTasks;
-    if (open === null) {
+    const stored = operate === null || "damage" in operate ? null : await readHistoryState(database, processInstanceId);
+    const isOpen = openIncidents !== null || openTasks !== null;
+    const asked = openIncidents ?? openTasks ?? (stored === null || isHistorySettled(stored) || operate === null || "damage" in operate ? null : operate);
+    if (asked === null) {
       return damage === null
         ? { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }
         : { kind: RecoveryHandlerOutcomeKind.Undecided, cause: damage };
@@ -133,21 +151,25 @@ export class InstanceReading {
     ];
     const noAnswer = { status: "unreadable", cause: new Error("no attempt settled anything") } as const;
     const unreadable = await partsOf({ work: noAnswer, incidents: noAnswer });
+    // One that ended is in no list, so nobody has to be told that it cannot be read.
+    const noteUnsettled = async (session: PostgresqlSession, diagnosis: FailureDiagnosis, atLeast?: number): Promise<void> => {
+      if (!isOpen || await storeUnsettled(session, processInstanceId, before, unreadable, atLeast) !== unsettledAttemptsAtFault) return;
+      reportFailure(new DiagnosedFailure(diagnosis, { processInstanceId }));
+    };
     if (leftBehind === true) {
       // Before the question, since this attempt may end as the ones before it.
-      let unsettled = 0;
-      await attempt.applyWhileOwned(async (session) => { unsettled = await storeUnsettled(session, processInstanceId, before, unreadable); });
-      if (unsettled === unsettledAttemptsAtFault) reportFailure(new DiagnosedFailure(FailureDiagnosis.InstanceEndsAttempts, { processInstanceId }));
+      await attempt.applyWhileOwned(async (session) => { await noteUnsettled(session, FailureDiagnosis.InstanceEndsAttempts); });
     }
 
     const unanswered = (cause: RecoveryCause): RecoveryHandlerOutcome => ({
-      kind: RecoveryHandlerOutcomeKind.Undecided, cause, apply: async (session) => { await recordUnanswered(session, processInstanceId, before); },
+      kind: RecoveryHandlerOutcomeKind.Undecided, cause, apply: async (session) => { if (isOpen) await recordUnanswered(session, processInstanceId, before); },
     });
+    const afterRevision = stored === null ? 0 : askedAfter(stored);
     let answer;
     const askedAtMs = this.#nowMs();
     try {
       answer = await answerWithinAttempt(async () => await engine.read({
-        locator: open.locator, ...publicationIdentityForPublicProcessInstance(open.instance), afterRevision: 0, limit: 1,
+        locator: asked.locator, ...publicationIdentityForPublicProcessInstance(asked.instance), afterRevision, limit: historyBatchesAtOnce,
       }), attempt);
     } catch (error: unknown) {
       return unanswered({ error });
@@ -157,23 +179,39 @@ export class InstanceReading {
     const { work: answeredTasks } = answer;
     if (answeredTasks.status === "unavailable" || answer.incidents.status === "unavailable") return unanswered(null);
 
-    const parts = await partsOf(answer);
+    let parts: readonly InstancePart[];
+    let advance: Awaited<ReturnType<PostgresqlInstanceHistory["prepare"]>> = null;
+    try {
+      parts = await partsOf(answer);
+      if (stored !== null && operate !== null && !("damage" in operate)) advance = await history.prepare(operate, stored, { ...answer, afterRevision });
+    } catch (error: unknown) {
+      // Neither asks the database, whose failures reach nobody here, so this is what the engine told of the one instance.
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: { error }, apply: async (session) => { await noteUnsettled(session, FailureDiagnosis.InstanceReadingFails); } };
+    }
+    const [cause = damage, ...furtherCauses] = [damage, ...parts.map((part) => part.cause)].filter((each) => each !== null);
+    for (const { error } of furtherCauses) reportFailure(error);
     const isWhole = damage === null && parts.every((part) => part.isWhole);
     const lookAgainAtEpochMs = answer.activities ? before.nowEpochMs + await this.#pauseForActivities() : null;
     const byWorker = answeredTasks.status === "open" || answeredTasks.status === "unreadable";
     return {
       // One that is not whole keeps its pause with its reading. A lease would hold up what is told of the instance meanwhile.
       kind: RecoveryHandlerOutcomeKind.Complete,
-      cause: damage ?? parts.find(({ cause }) => cause !== null)?.cause ?? null,
+      cause,
       apply: async (session) => {
-        await storeReading(session, {
+        const isStored = await storeReading(session, {
           processInstanceId, readAtEpochMs: before.nowEpochMs, mark: answer.mark === null || answer.running ? answer.mark : endedMark, listedMark: before.listedMark,
           lookAgainAtEpochMs, actionHeads: before.actionHeads,
         }, parts, isWhole);
         // Temporal tells of an end and of an unknown instance by itself.
         if (byWorker) await endSilence(session, family);
+        if (!isStored || stored === null) return;
+        const { progress, givenUp } = await advance?.(session) ?? { progress: "whole", givenUp: null };
+        await recordHistory(session, processInstanceId, before, progress);
+        return givenUp ?? undefined;
       },
-      ifRefused: async (session) => { await storeUnsettled(session, processInstanceId, before, unreadable, unsettledAttemptsAtFault); },
+      ifFailed: async (session, failure) => {
+        await noteUnsettled(session, FailureDiagnosis.InstanceReadingFails, failure === "refusedValues" ? unsettledAttemptsAtFault : undefined);
+      },
     };
   }
 }

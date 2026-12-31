@@ -54,7 +54,6 @@ export type StoredOccurrenceEnd = Readonly<{
   open: readonly ProjectedFlowNodeOccurrence[];
   /** The stored contribution to the statistics, which the page must find unchanged when it is written. */
   contribution: StoredContribution | null;
-  executionSeenAtEpochMs: number | null;
 }>;
 
 export type StoredContribution = Readonly<{ text: string; value: StepContribution }>;
@@ -66,8 +65,6 @@ export type PostgresqlOccurrenceSnapshot = Readonly<{
   registration: OperateProcessRegistration;
   execution: ExecutionPublicationProjectionImage | null;
   occurrence: FlowNodeOccurrenceProjectionImage | null;
-  /** When the stored execution was last seen whole; `null` where it is not, or was stored before that time was. */
-  executionSeenAtEpochMs: number | null;
 }>;
 
 /** Whether the execution of a coherent read can admit a page now; until then occurrence recovery waits. */
@@ -154,8 +151,7 @@ const publicationHeadsSql = `
   e.status AS execution_status,
   e.head_revision::text AS execution_head_revision,
   e.producer_head_revision::text AS execution_producer_head_revision,
-  e.current_json AS execution_current_json,
-  e.last_complete_observed_at_epoch_ms::text AS execution_observed_at_epoch_ms`;
+  e.current_json AS execution_current_json`;
 
 const publicationsSql = `
   bpmn_platform.operate_process_instances p
@@ -225,10 +221,9 @@ function decodeOccurrenceEnd(row: PostgresqlRow): StoredOccurrenceEnd {
   const execution = decodeExecutionHead(row, registration);
   const occurrence = row.occurrence_identity_json === null ? null : decodeOccurrenceHead(row, registration);
   const contribution = decodeStoredContribution(row);
-  const executionSeenAtEpochMs = requireNullablePositive(row, "execution_observed_at_epoch_ms");
   // Lost occurrences stop before a gap, where the two histories no longer meet, and nothing goes on from them.
   if (occurrence?.status === FlowNodeOccurrenceProjectionStatus.Lost) {
-    return { registration, execution, following: [], occurrence, open: [], contribution, executionSeenAtEpochMs };
+    return { registration, execution, following: [], occurrence, open: [], contribution };
   }
   const headRevision = occurrence?.headRevision ?? 0;
   requireOccurrenceEnd(row, execution, occurrence);
@@ -240,7 +235,7 @@ function decodeOccurrenceEnd(row: PostgresqlRow): StoredOccurrenceEnd {
     throw new TypeError("stored open occurrences do not belong to the head");
   }
   requireCountedOpenSteps(registration.instance.processInstanceId, open, countsAt(contribution?.value ?? null, headRevision));
-  return { registration, execution, following, occurrence, open, contribution, executionSeenAtEpochMs };
+  return { registration, execution, following, occurrence, open, contribution };
 }
 
 function requireOccurrenceEnd(row: PostgresqlRow, execution: ExecutionPublicationHead | null, occurrence: FlowNodeOccurrenceHead | null): void {
@@ -356,7 +351,6 @@ function decodePostgresqlOccurrenceSnapshotRow(row: PostgresqlRow): PostgresqlOc
     registration,
     execution,
     occurrence: decodeOccurrence(row, registration, execution),
-    executionSeenAtEpochMs: requireNullablePositive(row, "execution_observed_at_epoch_ms"),
   };
 }
 

@@ -1,17 +1,15 @@
 /** What the database does with the steps itself since migration 0046: it finds the open ones, refuses one that is stored twice, and counts them. */
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 
 import {
   countStoredSteps,
-  OperatePostgresqlRecoveryFamily,
   PostgresqlFlowNodeOccurrenceRecoveryStep,
-  PostgresqlOperateRecoveryCandidateSource,
+  PostgresqlInstanceHistory,
   PostgresqlProcessInstanceRepository,
+  readHistoryState,
 } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
-import { PostgresqlRecoveryLeaseStore, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
 
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
 import { countedExecution, countedOccurrences, countedText } from "../../../../modules/operate/test/counted-steps-fixture.ts";
@@ -19,9 +17,6 @@ import { firstPage, registration, secondPage } from "../../../../modules/operate
 import { occurrenceFirstPage, occurrenceSecondPage, startEventOccurrence } from "../../../../modules/operate/test/flow-node-occurrence-fixture.ts";
 import { candidateKey, observeExecution, observeOccurrence } from "../../../../modules/operate/test/postgresql/postgresql-projection-fixture.ts";
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
-
-const { mapOperateRecoveryStep } = await import(new URL("../../dist/family-loops.js", import.meta.url).href) as
-  typeof import("../../src/family-loops.ts");
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
@@ -38,7 +33,7 @@ if (baseUrl === undefined) {
     await runtime.query({
       text: `
         TRUNCATE bpmn_platform.operate_process_instances, bpmn_platform.operate_incident_snapshot_control,
-          bpmn_platform.operate_step_population_totals, bpmn_platform.operate_step_totals, bpmn_platform.recovery_leases CASCADE;
+          bpmn_platform.operate_step_population_totals, bpmn_platform.operate_step_totals, bpmn_platform.operate_history_faults, bpmn_platform.instance_readings CASCADE;
         INSERT INTO bpmn_platform.operate_incident_snapshot_control (singleton, population_head) VALUES (true, 0)
       `,
     });
@@ -67,28 +62,29 @@ if (baseUrl === undefined) {
     await observeExecution(runtime, started, secondPage());
     const page = occurrenceSecondPage();
     const transitions = [{ revision: 3, started: [{ occurrence: startEventOccurrence, parent: null, sourceType: "startEvent" }], ended: [] }];
-    const step = new PostgresqlFlowNodeOccurrenceRecoveryStep({
-      runtime, gateway: { observe: async () => ({ kind: "available", page: { ...page, batches: [{ ...page.batches[0]!, transitions }] } }) },
-    });
-    const candidates = new PostgresqlOperateRecoveryCandidateSource(runtime);
     const failures: unknown[] = [];
-    const loop = new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
-      family: OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, workerId: Uint8Array.of(1), batchSize: 10, leaseDurationMs: 30_000, itemDeadlineMs: 29_999,
-      retryDelayMs: 0, concurrency: 1, pollingDelayMs: 1, createLeaseToken: randomUUID,
-      listCandidateKeys: async () => await candidates.listCandidateKeys(OperatePostgresqlRecoveryFamily.FlowNodeOccurrence, 10),
-      handle: async ({ itemKey }) => mapOperateRecoveryStep(await step.prepare(itemKey)),
+    const history = new PostgresqlInstanceHistory({
+      gateway: { observe: async () => assert.fail("there is no gap") }, population: { look: async () => assert.fail("nothing is gone") },
       reportFailure: (error) => { failures.push(error); },
     });
+    const read = async () => {
+      const state = await readHistoryState(runtime, started.instance.processInstanceId);
+      const advance = await history.prepare(started, state!, {
+        afterRevision: 2, revision: 3, execution: { kind: "available", page: secondPage() },
+        occurrences: { kind: "available", page: { ...page, batches: [{ ...page.batches[0]!, transitions }] } },
+      });
+      const { progress, givenUp } = await runtime.transaction(advance!);
+      return [progress, givenUp?.reason];
+    };
     const stored = async () => (await runtime.query({ text: `
       SELECT head_revision::int AS head, (SELECT count(*)::int FROM bpmn_platform.operate_flow_node_occurrences) AS steps,
         (SELECT count(*)::int FROM bpmn_platform.operate_flow_node_occurrence_batches) AS batches
       FROM bpmn_platform.operate_flow_node_occurrence_publications` })).rows;
     const before = [await stored(), await contribution()];
-    assert.deepEqual(await loop.runOnce(), { claimed: 1, completed: 0, retried: 0, permanentlyFailed: 1, leaseLost: 0, errors: 0 });
+    assert.deepEqual(await read(), ["givenUp", "changedOverlap"]);
     assert.deepEqual([await stored(), await contribution()], before);
-    assert.deepEqual((await runtime.query({ text: "SELECT state, failure_code FROM bpmn_platform.recovery_leases" })).rows, [{ state: "failed", failure_code: "changedOverlap" }]);
-    assert.equal(failures.length, 1);
-    assert.equal((await loop.runOnce()).claimed, 0);
+    assert.deepEqual((await runtime.query({ text: "SELECT part, code FROM bpmn_platform.operate_history_faults" })).rows, [{ part: "steps", code: "changedOverlap" }]);
+    assert.deepEqual([await read(), failures], [["givenUp", undefined], []]);
   });
 
   test("a step of recovery finds the open steps by their own index, beside many that ended", async () => {

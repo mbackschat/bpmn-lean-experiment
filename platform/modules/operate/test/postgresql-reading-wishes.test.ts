@@ -12,28 +12,28 @@ import { registration } from "./execution-publication-fixture.ts";
 const maxAgeMs = 30_000;
 /** An open instance that was read 40 seconds ago and never wished for. */
 const old: InstanceOfRead = {
-  observation: "active", status: "healthy", isUnknownToEngine: false, observedAtEpochMs: 60_000, wishedAtEpochMs: null, nowEpochMs: 100_000,
+  observation: "active", status: "healthy", isUnknownToEngine: false, confirmedAtEpochMs: 60_000, wishedAtEpochMs: null, nowEpochMs: 100_000,
 };
 
 test("a reading is wished for where the page has none that is current, or soon will have none", () => {
   const wanted = (changed: Partial<InstanceOfRead>, isAnswered = false) => isReadingWanted({ ...old, ...changed }, isAnswered, maxAgeMs);
   assert.deepEqual({
     old: wanted({}),
-    unread: wanted({ status: null, observedAtEpochMs: null }),
-    "not whole": wanted({ observedAtEpochMs: null }),
+    unread: wanted({ status: null, confirmedAtEpochMs: null }),
+    "not whole": wanted({ confirmedAtEpochMs: null }),
     "engine did not answer": wanted({ status: "unavailable" }),
     "observation indeterminate": wanted({ observation: "indeterminate" }),
-    "answered, past half of the age": wanted({ observedAtEpochMs: 84_999 }, true),
-    "answered and young": wanted({ observedAtEpochMs: 85_000 }, true),
+    "answered, past half of the age": wanted({ confirmedAtEpochMs: 84_999 }, true),
+    "answered and young": wanted({ confirmedAtEpochMs: 85_000 }, true),
     closed: wanted({ observation: "closed" }),
     released: wanted({ status: "released" }),
     "ended outside": wanted({ status: "endedOutside" }),
     gap: wanted({ status: "gap" }),
     "unknown to the engine": wanted({ isUnknownToEngine: true }),
     "wished for": wanted({ wishedAtEpochMs: 60_001 }),
-    "wished for, unread": wanted({ observedAtEpochMs: null, wishedAtEpochMs: 60_001 }),
+    "wished for, unread": wanted({ confirmedAtEpochMs: null, wishedAtEpochMs: 60_001 }),
     "wish fulfilled": wanted({ wishedAtEpochMs: 60_000 }),
-    "wish passed": wanted({ observedAtEpochMs: 1, wishedAtEpochMs: 40_000 }),
+    "wish passed": wanted({ confirmedAtEpochMs: 1, wishedAtEpochMs: 40_000 }),
   }, {
     old: true, unread: true, "not whole": true, "engine did not answer": true, "observation indeterminate": true,
     "answered, past half of the age": true, "answered and young": false,
@@ -49,9 +49,9 @@ test("the page wishes for what it could not show by the time of its own statemen
     process_instance_id: Buffer.from(instance.processInstanceId), process_id: Buffer.from(instance.definition.processId), definition_version: "1",
     source_sha256: instance.definition.source.sha256, public_identity_json: JSON.stringify(instance), process_locator: Buffer.from(locator),
     observation: "active", is_unknown_to_engine: false, wished_at_epoch_ms: null, identity_json: null, status: null, head_revision: null,
-    producer_head_revision: null, current_json: null, last_complete_observed_at_epoch_ms: null, current_process_status: null, current_stopped: null,
+    producer_head_revision: null, current_json: null, confirmed_at_epoch_ms: null, current_process_status: null, current_stopped: null,
     execution_gaps: [], occurrence_identity_json: null, occurrence_status: null, occurrence_head_revision: null,
-    occurrence_producer_head_revision: null, occurrence_observed_at_epoch_ms: null, occurrence_open_count: "0", lies_around: null,
+    occurrence_producer_head_revision: null, occurrence_open_count: "0", lies_around: null,
     from_revision: null, through_revision: null, command_id: null, batch_json: null, revision: null, batch_from_revision: null, record_json: null,
   };
   for (const [name, changed, kind, asked] of [
