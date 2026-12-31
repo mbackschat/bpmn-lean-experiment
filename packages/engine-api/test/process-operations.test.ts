@@ -205,7 +205,7 @@ test("what the ingress says of itself is told beside the instances, and its sile
     ["host.capacity.state", EngineSignalFailureReason.TooMuchData], ["host.capacity.handOff", EngineSignalFailureReason.TooMuchData], ["host.capacity.scriptRequest", EngineSignalFailureReason.TooMuchForScript], ["identifier-bound", EngineSignalFailureReason.ResultNotStorable],
     ["closure-bound", EngineSignalFailureReason.TooManySteps], ["host.capacity.pendingTimers", EngineSignalFailureReason.TooManyTimers],
     ["correlation-key-unbound", EngineSignalFailureReason.KeyMissing], ["correlation-key-empty", EngineSignalFailureReason.KeyEmpty], ["correlation-key-type", EngineSignalFailureReason.KeyNotText],
-    ["host.population.instanceIdentityBound", EngineSignalFailureReason.NoIdentity], ["host.population.instanceIdentityInUse", EngineSignalFailureReason.NoIdentity],
+    ["host.capacity.updates", EngineSignalFailureReason.InstanceFull], ["host.population.instanceIdentityBound", EngineSignalFailureReason.NoIdentity], ["host.population.instanceIdentityInUse", EngineSignalFailureReason.NoIdentity],
     ["host.population.deploymentLost", EngineSignalFailureReason.VersionLost], ["workflow-closed", EngineSignalFailureReason.EndedFromOutside], ["a code of a later release", EngineSignalFailureReason.StepFailed]] as const;
   assert.deepEqual((await asking(async () => ({ stands: [{ cause: EngineStandCause.StepWaits, sinceMs: 7_000 }], waiting,
     notices: { cut: [{ ...cut, processInstanceId: "ended long ago" }, { ...cut, processInstanceId: null, reached: 890 }],
@@ -430,6 +430,6 @@ test("no code that the host refuses a start or a step with is told as a step tha
   }
   // A handler that no Worker can register is a step that the engine cannot carry out, as the reason says. None of the others
   // reaches a receiver: they refuse a deployment, whoever threw the Signal, an effect's result or a caller's request.
-  assert.deepEqual(byChance.toSorted(), ["handlerKey", "program", "elementIdentifier", "commandIdentifier", "start", "stimulus", "effectResult", "history", "updates", "updatesInFlight"]
+  assert.deepEqual(byChance.toSorted(), ["handlerKey", "program", "elementIdentifier", "commandIdentifier", "start", "stimulus", "effectResult", "history", "updatesInFlight"]
     .map((bound) => `host.capacity.${bound}`).toSorted());
 });

@@ -40,6 +40,12 @@ export const engineTooManyStepsCodes: readonly string[] = [capacityCode(Capacity
 export const engineTooManyTimersCode = capacityCode(CapacityBound.PendingTimers);
 
 /**
+ * The instance found for a Message or a Signal took nothing, since its Workflow had taken as many inputs as the host lets one Run take
+ * while it waits for a service. It takes the next one once the services it waits for have answered.
+ */
+export const engineInstanceFullCode = capacityCode(CapacityBound.Updates);
+
+/**
  * After the step the instance would wait for a Message by a correlation key that has no value, an empty one or no text. As the
  * answer to a publication that names no instance, one of the selected version waits so already: the engine then judges no other
  * instance either, so the Message reaches nobody while that one waits so.

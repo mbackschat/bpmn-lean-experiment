@@ -129,12 +129,14 @@ A start that the engine tells nothing of, after it may have been sent, is answer
 | `resolution` | Status | What the caller does |
 |---|---|---|
 | `semantic` with `committed` | `200` | Nothing; the Message was delivered |
-| `semantic` with `rejectedNoMatch`, `rejectedAmbiguous`, `rejectedNoLongerWaiting` or `rejectedKeyUnreadable` | `409` | No instance changed. It may be otherwise later, under a new `commandId` |
+| `semantic` with `rejectedNoMatch`, `rejectedAmbiguous`, `rejectedNoLongerWaiting`, `rejectedInstanceFull` or `rejectedKeyUnreadable` | `409` | No instance changed. It may be otherwise later, under a new `commandId` |
 | `semantic` with `refused` | `422` | No instance changed. `refusal` gives the engine's reason, as for a refused start |
 | `notTaken` | `503` with `Retry-After` | Send the same request again; nothing changed |
 | `indeterminate` | `503` with `Retry-After` | Send the same request again. The Message may have been delivered, and it is not delivered twice |
 | `notAccepted` | `503` | Tell whoever runs the platform; this sending changed nothing and waiting alone does not help |
 | `held` | `503` | Tell whoever runs the platform. The engine took the Message and stands still; it decides once when it goes on, and the same request then tells how. Under the `code` `host.population.receiverUnanswered` one step of the engine takes more than 15 minutes, which may end by itself, so send the same request again after some minutes first |
+
+`rejectedInstanceFull` means that the instance in `target` still waits for the Message, but waits for a service too and has taken as many inputs meanwhile as the engine lets it ([capacity](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#workflow-chain-capacity)). It takes the Message once that service has answered, under a new `commandId`; the same one gets this answer again.
 
 `rejectedKeyUnreadable` means that an instance of the version waits for this Message with a correlation key that has no text, and that no instance gets it meanwhile. Its `target` names that instance, or one of them where there are several, and the page opens it. It is `null` where the engine does not tell the instance within two seconds, which changes nothing else in the answer. Since the engine refuses the step that would leave an instance waiting so, this answer is a safeguard.
 

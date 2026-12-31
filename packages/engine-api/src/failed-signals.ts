@@ -2,7 +2,7 @@
 import { chainGoneCode, deploymentLostCode, instanceIdentityBoundCode, instanceIdentityInUseCode, type FailedSignal } from "@bpmn-lean/temporal-host/host";
 
 import {
-  engineComputedValueCodes, engineKeyEmptyCode, engineKeyMissingCode, engineKeyNotTextCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes,
+  engineComputedValueCodes, engineInstanceFullCode, engineKeyEmptyCode, engineKeyMissingCode, engineKeyNotTextCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes,
   engineTooMuchForScriptCode,
 } from "./completion-refusal.js";
 
@@ -21,6 +21,8 @@ export enum EngineSignalFailureReason {
   KeyMissing = "keyMissing",
   KeyEmpty = "keyEmpty",
   KeyNotText = "keyNotText",
+  /** The receiver took as many inputs as the engine lets an instance take while it waits for a service, and takes the next once that answered. */
+  InstanceFull = "instanceFull",
   /** The new instance got no identity: it is too long, or an instance has it already. */
   NoIdentity = "noIdentity",
   /** The engine no longer has the version that the Signal starts, or may start. */
@@ -43,6 +45,7 @@ const reasons: ReadonlyMap<string, EngineSignalFailureReason> = new Map([
   [engineKeyMissingCode, EngineSignalFailureReason.KeyMissing],
   [engineKeyEmptyCode, EngineSignalFailureReason.KeyEmpty],
   [engineKeyNotTextCode, EngineSignalFailureReason.KeyNotText],
+  [engineInstanceFullCode, EngineSignalFailureReason.InstanceFull],
   [instanceIdentityBoundCode, EngineSignalFailureReason.NoIdentity],
   [instanceIdentityInUseCode, EngineSignalFailureReason.NoIdentity],
   [deploymentLostCode, EngineSignalFailureReason.VersionLost],

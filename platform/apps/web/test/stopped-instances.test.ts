@@ -133,10 +133,19 @@ test("two versions that failed at one Event are two lines that can be told apart
 test("a corrected version is advised only where a step of the Process failed, not where its name, its version or an operator was the cause", () => {
   const advised = (...reasons: readonly SignalFailureReason[]) => render(FailedSignalsSection, saying({ failedSignals: reasons.map((reason) => failed({ last: new Date().toISOString(), receiver: beginning, reason })) }))
     .includes("deploy a corrected version, so that the next Signal starts it");
-  const outside = [SignalFailureReason.NoIdentity, SignalFailureReason.VersionLost, SignalFailureReason.EndedFromOutside];
+  const outside = [SignalFailureReason.InstanceFull, SignalFailureReason.NoIdentity, SignalFailureReason.VersionLost, SignalFailureReason.EndedFromOutside];
   for (const reason of Object.values(SignalFailureReason)) assert.equal(advised(reason), !outside.includes(reason as typeof outside[number]), reason);
   assert.equal(advised(...outside), false);
   assert.equal(advised(SignalFailureReason.NoIdentity, SignalFailureReason.DataMissing), true);
+});
+
+test("an instance that took nothing more while it waits for a service is no reason to correct its Process", () => {
+  const told = (...reasons: readonly SignalFailureReason[]) => render(FailedSignalsSection, saying({ failedSignals: reasons.map((reason) => failed({ last: new Date().toISOString(), reason })) }));
+  const full = told(SignalFailureReason.InstanceFull);
+  for (const text of ["waits for a service that has not answered", "nothing wrong in its Process: see that the service answers", "takes later Signals again", "Cancel Process on its page"]) assert.ok(full.includes(text), text);
+  assert.doesNotMatch(full, /corrected|cannot change its data|The version named here/u);
+  assert.match(told(SignalFailureReason.InstanceFull, SignalFailureReason.DataMissing), /only a corrected version of the Process helps.*see that the service answers/u);
+  assert.doesNotMatch(told(SignalFailureReason.DataMissing), /see that the service answers/u);
 });
 
 test("where a new version is advised, the page says what to deploy for a step in another file's process", () => {

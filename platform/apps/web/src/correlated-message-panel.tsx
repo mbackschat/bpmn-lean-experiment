@@ -317,6 +317,14 @@ export function CorrelatedMessagePublicationResult({
               </p>
             </ResultFrame>
           );
+        case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedInstanceFull:
+          return (
+            <ResultFrame publication={publication} tone="rejected" title="The instance takes nothing now">
+              <p>
+                No Process changed, and Process instance <code>{resolution.outcome.target.processInstanceId}</code> still waits for the Message. It waits for a service too, and has taken as much meanwhile as the engine lets it. Once that service has answered, send the Message with “New command”: the same command gets this answer again. If it takes long, tell whoever runs the service. The instance can be ended with Cancel Process on its page all the same.
+              </p>
+            </ResultFrame>
+          );
         case DefinitionCorrelatedMessageSemanticOutcomeKind.Refused: {
           const { target, refusal } = resolution.outcome;
           return (
