@@ -66,7 +66,7 @@ test("an engine that fails at no step and stands all the same says why, since wh
 
 test("an engine that stands tells by what a completion without an answer is known to count, and of which tasks that is so", () => {
   for (const view of [saying({ cause: "gone", since: null }), standing([part({ part: "registryShard" })])]) {
-    assert.match(render(view).replaceAll(/\s+/gu, " "), /Completing a task may get no answer:.*and after that for every task of the same instance\..*after 30 seconds that the delivery is unknown.*counts if the task is gone from the list\. If it is still there, it was not taken\./u);
+    assert.match(render(view).replaceAll(/\s+/gu, " "), /Completing a task may get no answer:.*and after that for every task of the same instance\..*after 30 seconds that the delivery is unknown.*list of tasks, opened in another window, is only a hint:.*next one of a loop.*record in History has the same ID as its Command ID, the completion counts\./u);
   }
 });
 
