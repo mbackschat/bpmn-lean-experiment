@@ -294,7 +294,7 @@ On the web page, a new start ID is a reload and a new start. The row of the old 
 
 ## An instance that does not answer
 
-The Incidents page names an instance in one of three cases. **Terminate one last, and in the third case never:** its work is then lost, and nothing brings it back.
+The Incidents page tells of such an instance in one of three cases. **Terminate one last, and in the third case never:** its work is then lost, and nothing brings it back.
 
 - **The engine asked it whether it waits for a Message, and it did not answer.** While it stays silent, every such Message to its version is refused, also those for other instances.
 - **The engine handed it a Message or a Signal, and it does not confirm it.** Nobody can tell whether it took it, so do not send it again. All other Messages, Signals and new starts wait behind it, and the engine does not give it up by itself.
