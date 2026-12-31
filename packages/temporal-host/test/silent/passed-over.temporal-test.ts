@@ -161,7 +161,8 @@ async function listened(...names: readonly string[]) {
     const told = await until(`the answer of ${commandId}`, async () => {
       await new Promise((resolve) => setTimeout(resolve, 1_000));
       return population.result(commandId);
-    }, ({ kind }) => kind === "settled", 130_000);
+      // The rounds of a look beside Workers that never answer take 122 s by themselves; the limit of the test itself ends what hangs.
+    }, ({ kind }) => kind === "settled", 160_000);
     assert.ok(told.kind === "settled" && "resolution" in told.answer, JSON.stringify(told));
     return [told.answer.resolution as unknown as Resolution, Math.round(performance.now() - began)];
   };
