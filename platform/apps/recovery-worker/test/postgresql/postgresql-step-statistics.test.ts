@@ -70,9 +70,9 @@ if (baseUrl === undefined) {
       .replaceAll('"definitionKey":"Process_1"', `"definitionKey":${JSON.stringify(processId ?? definition.processId)}`)) as Page;
     await runtime.transaction(await prepareExecution(runtime, started, ofProcess(pageOf(firstPage(), processInstanceId))));
     await runtime.transaction(await prepareOccurrence(runtime, started, ofProcess(pageOf(occurrenceFirstPage(), processInstanceId))));
-    await runtime.transaction(await prepareExecution(runtime, started, ofProcess(pageOf(completedPage(), processInstanceId))));
-    // One reading brings all pages that there are.
+    // The history is whole here, and an instance whose last page does not come counts as it was read now.
     await noteReading(runtime, processInstanceId);
+    await runtime.transaction(await prepareExecution(runtime, started, ofProcess(pageOf(completedPage(), processInstanceId))));
     return await prepareOccurrence(runtime, started, ofProcess(pageOf(occurrenceSecondPage(), processInstanceId)));
   };
   /** Does `work` for each number below `count`, eight at a time. */
