@@ -79,20 +79,33 @@ function holders(element: ElementRecord): ElementRecord[] {
   return loop === undefined ? [element] : [element, loop];
 }
 
-/** Whether a step at any depth inside `container` fails by itself and has no job before it. What a called Process runs is not known here. */
+/**
+ * Whether a step at any depth inside `container` fails by itself and has no job of its own, nor a Sub-Process between the two. What a
+ * called Process runs is not known here. The reader does not follow the flows, so a step behind a wait or behind an asynchronous
+ * continuation counts as well, and the notice's words except it.
+ */
 const worksInside = (ctx: ReadContext, container: ElementRecord): boolean =>
-  container.$type === "bpmn:CallActivity" || [...ctx.nodes.values()].some((node) => failsByItself(ctx, node) &&
-    scopesAround(ctx.nodes, node).includes(container) && !holders(node.element).some((holder) => asyncContinuations(ctx, holder).asyncBefore));
+  container.$type === "bpmn:CallActivity" || [...ctx.nodes.values()].some((node) => {
+    const scopes = scopesAround(ctx.nodes, node);
+    const depth = scopes.indexOf(container);
+    return depth >= 0 && failsByItself(ctx, node) &&
+      ![node.element, ...scopes.slice(0, depth)].some((step) => holders(step).some((holder) => asyncContinuations(ctx, holder).asyncBefore));
+  });
+
+/** An external task only waits, for a worker who states the retries (`ExternalTaskActivityBehavior.java:48-55`, `ExternalTaskEntity.java:402-421`). */
+const isExternal = (ctx: ReadContext, element: ElementRecord): boolean => declaredImplementation(ctx, element)?.family === "externalTask";
 
 function failsByItself(ctx: ReadContext, { element, kind }: ModelNode): boolean {
   switch (kind) {
-    case FlowElementKind.ServiceTask: case FlowElementKind.SendTask: case FlowElementKind.ScriptTask: case FlowElementKind.CallActivity:
+    case FlowElementKind.ScriptTask: case FlowElementKind.CallActivity:
       return true;
+    case FlowElementKind.ServiceTask: case FlowElementKind.SendTask:
+      return !isExternal(ctx, element);
     case FlowElementKind.BusinessRuleTask:
-      return ctx.attribute(element, "decisionRef") === null;
+      return ctx.attribute(element, "decisionRef") === null && !isExternal(ctx, element);
     case FlowElementKind.EndEvent: case FlowElementKind.IntermediateThrowEvent:
       return list(element, "eventDefinitions").some((definition) =>
-        definition.$type === "bpmn:MessageEventDefinition" && declaredImplementation(ctx, definition) !== null);
+        definition.$type === "bpmn:MessageEventDefinition" && declaredImplementation(ctx, definition) !== null && !isExternal(ctx, definition));
     case FlowElementKind.StartEvent: case FlowElementKind.IntermediateCatchEvent: case FlowElementKind.BoundaryEvent: case FlowElementKind.Task:
     case FlowElementKind.ManualTask: case FlowElementKind.UserTask: case FlowElementKind.ReceiveTask:
     case FlowElementKind.SubProcess: case FlowElementKind.Transaction: case FlowElementKind.ExclusiveGateway:

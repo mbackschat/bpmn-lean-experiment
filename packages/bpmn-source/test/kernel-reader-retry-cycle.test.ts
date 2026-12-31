@@ -119,8 +119,11 @@ test("a retry cycle at an asynchronous Sub-Process is told where a step inside f
   const told = [{ code: "reader.retryCycleOwnJobOnly", element: "T", detail: "R5/PT10M" }];
   for (const inside of [service(""), service(`camunda:asyncAfter="true"`), service("", repeated("")), deeper, sent]) assert.deepEqual(await noticesOf(around(inside)), told, inside);
   assert.deepEqual(await noticesOf(around(service(""), `camunda:asyncAfter="true"`)), told);
-  // A job of the step's own keeps the outer cycle away from it in CIB as well, and a User Task or a plain one fails nothing.
-  for (const inside of [service(`camunda:asyncBefore="true"`), service("", repeated(`camunda:asyncBefore="true"`)), `<bpmn:userTask id="W"/>`, `<bpmn:task id="W"/>`]) {
+  // Neither a job of the step's own nor one of a Sub-Process around it is counted by the outer cycle in CIB. A User Task or a plain one
+  // fails nothing there, and an external task only waits for its worker, which states the retries.
+  for (const inside of [service(`camunda:asyncBefore="true"`), service("", repeated(`camunda:asyncBefore="true"`)), `<bpmn:userTask id="W"/>`, `<bpmn:task id="W"/>`,
+    ...["external", "EXTERNAL"].map((type) => `<bpmn:serviceTask id="W" camunda:type="${type}" camunda:topic="pay"/>`),
+    ...[`<bpmn:subProcess id="W" camunda:asyncBefore="true">`, `<bpmn:subProcess id="W">${repeated(`camunda:asyncBefore="true"`)}`].map((tag) => deeper.replace(`<bpmn:subProcess id="W">`, tag))]) {
     assert.deepEqual(await noticesOf(around(inside)), [], inside);
   }
   assert.deepEqual(await noticesOf(around(service(""), `camunda:asyncBefore="true"`, kept(" "))), []);
