@@ -354,6 +354,9 @@ async function answeredBy<T>(workflowId: string, ask: () => Promise<T>): Promise
   try {
     return await ask();
   } catch (cause) {
+    // Temporal keeps 4 KB of a failure and puts another in place of a longer one, which names nobody. With the traces of its
+    // causes, which tell only how the SDK called, this one had 4.3 to 5.3 KB (2026-12-31).
+    for (let inner = cause; inner instanceof Error; inner = inner.cause) inner.stack = "";
     throw ApplicationFailure.create({ message: `${workflowId} did not answer: ${cause instanceof Error ? cause.message : String(cause)}`, type: "NoAnswer", ...cause instanceof Error ? { cause } : {} });
   }
 }

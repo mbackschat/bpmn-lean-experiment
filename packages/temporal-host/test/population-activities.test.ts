@@ -632,3 +632,24 @@ test("what a closed chain did is read whether it closed or not: its delivery, it
   assert.deepEqual(await run("readPopulationIntents", requests.readPopulationIntents), { intents: [] });
   assert.deepEqual(read, ["recordedAnswer", "populationStartOutcome", "pendingIntents"]);
 });
+
+test("the failure that names the Workflow which gave no answer fits what the server keeps of a failure", async () => {
+  // As deep as the host's calls were in a hosted run whose failures the server cut (53047596100, 2026-12-31).
+  const from = (depth: number, make: () => Error): Error => depth === 0 ? make() : from(depth - 1, make);
+  const timedOut = from(30, () => Object.assign(new Error("Timeout expired"), { code: 1, details: "Timeout expired", metadata: { get: () => [] } }));
+  const { run } = oneChain(async () => { throw from(30, () => new ServiceError("Failed to query Workflow", { cause: timedOut })); });
+  assert.ok(String(timedOut.stack).length > 1_000, "the inner failure has a trace as long as in the run");
+  for (const [name, request] of scans) {
+    const error = await run(name, request).then(() => assert.fail("it answered"), (failure: unknown) => failure);
+    const messages: string[] = [];
+    let bytes = 0;
+    // The SDK sends the message and the trace of the failure and of each of its causes.
+    for (let cause = error; cause instanceof Error; cause = cause.cause) {
+      messages.push(cause.message);
+      bytes += Buffer.byteLength(cause.message + String(cause.stack));
+    }
+    assert.deepEqual(messages, ["chain did not answer: Failed to query Workflow", "Failed to query Workflow", "Timeout expired"]);
+    // Above 4 KB the server puts "Failure exceeds size limit." in its place.
+    assert.ok(bytes < 3_000, `${name}: ${String(bytes)} bytes`);
+  }
+});
