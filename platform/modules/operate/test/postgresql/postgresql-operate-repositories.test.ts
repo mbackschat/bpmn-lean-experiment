@@ -212,7 +212,6 @@ if (baseUrl === undefined) {
     const reconciliation = new IncidentActionReconciliationService(
       incidents,
       mutations,
-      outbox,
     );
 
     const submission = await reconciliation.reconcileAction(binding.actionId, { deadlineEpochMs: Date.now() + 10_000 });

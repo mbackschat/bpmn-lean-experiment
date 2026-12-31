@@ -604,7 +604,7 @@ function recoveryFixture(
     delivered,
     gatewayCalls,
     outbox,
-    reconciliation: new IncidentActionReconciliationService(incidents, mutations, outbox),
+    reconciliation: new IncidentActionReconciliationService(incidents, mutations),
   };
 }
 

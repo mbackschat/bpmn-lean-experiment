@@ -1,5 +1,5 @@
 import type { WorkCompletionResult } from "@bpmn-lean/platform-contracts";
-import { deliverBesideAction, recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
+import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { StoredWorkCompletionAction } from "./work-contracts.js";
@@ -31,8 +31,7 @@ export async function recoverCompletion(
 
 export type WorkCompletionReconciliationOptions = StartRecoveryOptions & Readonly<{
   repository: Readonly<{ listOpenCompletionActionIds(reportUnreadable: (error: unknown) => void): Promise<readonly string[]> }>;
-  mutations: Readonly<{ recoverCompletion(actionId: string): Promise<WorkCompletionResult | null> }>;
-  outbox: Readonly<{ reconcileAll(): Promise<void> }>;
+  mutations: Readonly<{ deliverEvents(): Promise<void>; recoverCompletion(actionId: string): Promise<WorkCompletionResult | null> }>;
 }>;
 
 /** Recovers every open completion action of a local platform once, at its start, after the pending audit. */
@@ -40,8 +39,8 @@ export class WorkCompletionReconciliationService {
   constructor(private readonly options: WorkCompletionReconciliationOptions) {}
 
   async reconcileAll(): Promise<void> {
-    const { repository, mutations, outbox } = this.options;
-    await deliverBesideAction(outbox, this.options.reportFailure);
+    const { repository, mutations } = this.options;
+    await mutations.deliverEvents();
     await recoverAtStart(
       await repository.listOpenCompletionActionIds(this.options.reportFailure),
       (actionId) => mutations.recoverCompletion(actionId),

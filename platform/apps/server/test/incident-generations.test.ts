@@ -309,7 +309,7 @@ async function startPlatform(directory: string, source: Uint8Array) {
     });
     return {
       processes, actions, audit, aggregation, mutations,
-      reconciliation: new IncidentActionReconciliationService(actions, mutations, outbox),
+      reconciliation: new IncidentActionReconciliationService(actions, mutations),
       close: () => { for (const store of [processes, actions, audit]) store.close(); },
     };
   };

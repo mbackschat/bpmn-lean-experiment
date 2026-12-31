@@ -185,10 +185,15 @@ export class IncidentMutationService {
     }
   }
 
+  /** Delivers the events that wait, whatever becomes of it. */
+  async deliverEvents(): Promise<void> {
+    await deliverBesideAction(this.#options.outbox, this.#reportFailure);
+  }
+
   async #deliverImmediately(): Promise<void> {
     switch (this.#options.deliveryMode ?? IncidentMutationDeliveryMode.Immediate) {
       case IncidentMutationDeliveryMode.Immediate:
-        await deliverBesideAction(this.#options.outbox, this.#reportFailure);
+        await this.deliverEvents();
         return;
       case IncidentMutationDeliveryMode.BackgroundRecovery:
         return;
@@ -197,7 +202,7 @@ export class IncidentMutationService {
 
   /** Takes an open action further after a restart. One that was only reserved was never sent, though the page told its user that the platform would. */
   async reconcileRetained(actionId: string): Promise<IncidentMutationResult> {
-    await deliverBesideAction(this.#options.outbox, this.#reportFailure);
+    await this.deliverEvents();
     return this.#advance(actionId);
   }
 
@@ -330,7 +335,7 @@ export class IncidentMutationService {
       result,
       this.#audit(binding, result.state),
     );
-    await deliverBesideAction(this.#options.outbox, this.#reportFailure);
+    await this.deliverEvents();
     switch (recorded.kind) {
       case "conflict":
         throw new OperateIncidentIntegrityError("incident action outcome conflicted");

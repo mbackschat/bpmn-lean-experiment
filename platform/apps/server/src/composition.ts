@@ -354,7 +354,6 @@ async function createLocalPlatformServer(
     const incidentReconciliation = new IncidentActionReconciliationService(
       incidentActions,
       incidentMutations,
-      incidentDelivery,
     );
     await new ConfirmedProcessInstanceOperateBootstrap({
       repository: confirmedRepository,
@@ -662,7 +661,6 @@ async function createLocalPlatformServer(
     await new WorkCompletionReconciliationService({
       repository: work,
       mutations: workMutations,
-      outbox: workDelivery,
       reportFailure: (error) => reportInternalFailure({
         route: "workCompletionRecovery",
         method: "START",

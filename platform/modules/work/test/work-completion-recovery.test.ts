@@ -413,7 +413,7 @@ async function withPlatform(
           },
         });
         await new WorkCompletionReconciliationService({
-          repository, mutations, outbox, reportFailure: (error) => reported.push(error), answerWaitMs,
+          repository, mutations, reportFailure: (error) => reported.push(error), answerWaitMs,
         }).reconcileAll();
         return { requests, pending: () => pending };
       },

@@ -77,11 +77,16 @@ export class WorkMutationService {
     this.#completion = new WorkCompletionService(options);
   }
 
+  /** Delivers the events that wait, whatever becomes of it. */
+  async deliverEvents(): Promise<void> {
+    await deliverBesideAction(this.options.outbox, this.options.reportFailure);
+  }
+
   async claimTask(
     taskId: PublicWorkTaskId,
     request: WorkClaimRequest,
   ): Promise<WorkClaimServiceResult> {
-    await deliverBesideAction(this.options.outbox, this.options.reportFailure);
+    await this.deliverEvents();
     const actorId = this.options.actors.resolveActor().id;
     const retained = await this.options.repository.getClaimReleaseAction(request.actionId);
     if (retained !== null) {
@@ -97,7 +102,7 @@ export class WorkMutationService {
     taskId: PublicWorkTaskId,
     request: WorkReleaseRequest,
   ): Promise<WorkReleaseServiceResult> {
-    await deliverBesideAction(this.options.outbox, this.options.reportFailure);
+    await this.deliverEvents();
     const actorId = this.options.actors.resolveActor().id;
     const retained = await this.options.repository.getClaimReleaseAction(request.actionId);
     if (retained !== null) {
@@ -148,7 +153,7 @@ export class WorkMutationService {
         }),
       },
     });
-    await deliverBesideAction(this.options.outbox, this.options.reportFailure);
+    await this.deliverEvents();
     switch (result.kind) {
       case "claimed":
       case "idempotent":
@@ -186,7 +191,7 @@ export class WorkMutationService {
         }),
       },
     });
-    await deliverBesideAction(this.options.outbox, this.options.reportFailure);
+    await this.deliverEvents();
     switch (result.kind) {
       case "released":
       case "idempotent":

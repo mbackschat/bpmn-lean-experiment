@@ -169,8 +169,8 @@ test("an audit event that cannot be read stays out of the log, which names its p
   }
 }));
 
-// An event in the action history whose delivery nobody noted, as after a crash between the two, is compared with what was delivered. The history must not go on where the two differ.
-test("a stored value that ends the start stays out of what the process writes, and the process exits with 1", async () => {
+// An event in the action history whose delivery nobody noted, as after a crash between the two, is compared with what was delivered. Where the two differ, the history does not go on and the start does.
+test("a history that disagrees with what was done keeps no start, and the log names where and no stored value", async () => {
   const recordedAt = "2026-12-31T00:00:00.000Z";
   const cancelled = { eventId: "event-1", actorId: "ada", recordedAt, hostingProcessInstanceId: "order-1", actionId: "action-1", actionKind: "cancelInstance", outcome: "reserved" };
   const claimed = {
@@ -182,7 +182,7 @@ test("a stored value that ends the start stays out of what the process writes, a
     ["process-instances.sqlite", "incident_action_audit_outbox", cancelled, cancelled.outcome, "incident-audit.sqlite", "incident_audit", { ...common, action_kind: "cancelInstance", outcome: "reserved" }, "sqlite-incident-audit-repository.js"],
     ["work.sqlite", "work_audit_outbox", claimed, claimed.action.outcome, "audit.sqlite", "work_audit", { ...common, task_process_instance_id: marker, action_kind: "claim", action_outcome: "claimed" }, "sqlite-audit-repository.js"],
   ] as const;
-  await Promise.all(cases.map(async ([file, outbox, event, outcome, historyFile, history, damaged, thrownIn]) => {
+  for (const [file, outbox, event, outcome, historyFile, history, damaged, thrownIn] of cases) await sendingOnce(async () => {
     await withLocalData((insert) => {
       insert(file, outbox, { event_id: "event-1", action_id: "action-1", action_outcome: outcome, event_json: JSON.stringify(event), delivered: 0 });
     }, async (dataDirectory) => {
@@ -191,14 +191,20 @@ test("a stored value that ends the start stays out of what the process writes, a
       database.prepare(`INSERT INTO ${history}_events (${columns.join()}) VALUES (${columns.map(() => "?").join()})`).run(...Object.values(damaged));
       database.exec(`UPDATE ${history}_sink_head SET head = 1`);
       database.close();
-      const { status, stdout, stderr } = await serverProcess({ ...environment, PLATFORM_DATA_DIRECTORY: dataDirectory, PLATFORM_TEMPORAL_CONNECT_TIMEOUT_MS: "100" });
-      assert.deepEqual([status, stdout, stderr.includes(marker)], [1, "", false], stderr);
-      // Before it, the process may tell that no engine answers.
-      const { message, error } = toldFailure(stderr.slice(stderr.trimEnd().lastIndexOf("\n") + 1));
-      assert.equal(message, "The platform server could not start");
-      assert.ok((error.cause ?? error).stack!.some((site) => site.includes(thrownIn)), stderr);
+      const lines: string[] = [];
+      const runtime = await createPlatformServer(readPlatformServerConfig({ ...environment, PLATFORM_DATA_DIRECTORY: dataDirectory, PLATFORM_TEMPORAL_CONNECT_TIMEOUT_MS: "100" }), {
+        reportInternalFailure: createStderrInternalFailureReporter((line) => lines.push(line)),
+        reportServiceFailure: createFailureReporter<string>("serviceFailure", { writeLine: (line) => { lines.push(line); } }),
+      });
+      await runtime.close();
+      for (const line of lines) assert.equal(line.includes(marker), false, line);
+      const told = lines.map((line) => (JSON.parse(line) as Readonly<{ error: Told }>).error);
+      assert.equal(told.filter((error) => (error.cause ?? error).stack?.some((site) => site.includes(thrownIn)) === true).length, 1, lines.join("\n"));
+      const outboxStore = new DatabaseSync(join(dataDirectory, file));
+      assert.deepEqual(outboxStore.prepare(`SELECT delivered FROM ${outbox}`).all().map(({ delivered }) => delivered), [0]);
+      outboxStore.close();
     });
-  }));
+  });
 });
 
 test("of a row the start passes over, the log tells the names and no other stored value", () => sendingOnce(async () => {
