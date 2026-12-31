@@ -446,6 +446,20 @@ export class DefinitionStartUndecidedError extends Error {
   }
 }
 
+/**
+ * Raised for a direct start, a Message start or a planned date that the engine did not get, because of something that only whoever runs
+ * the platform ends, which `cause` tells. One that `isStored` is sent by recovery once the engine takes it; of any other nothing was stored.
+ */
+export class StartKeptBackError extends Error {
+  readonly isStored: boolean;
+
+  constructor(isStored: boolean, cause: unknown) {
+    super("the engine takes no start before an operator acts", { cause });
+    this.name = "StartKeptBackError";
+    this.isStored = isStored;
+  }
+}
+
 /** Raised for a start that stays open because the engine took it and fails again and again to carry its instance on. */
 export class DefinitionStartFailingError extends Error {
   constructor(definition: DefinitionReference, options?: ErrorOptions) {

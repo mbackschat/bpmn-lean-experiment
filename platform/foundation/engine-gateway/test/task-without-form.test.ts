@@ -167,6 +167,16 @@ test("the variable that stands in for a Data Output replaces what its target hol
   assert.deepEqual(await values(next!, "Result"), [["Result", "old value"]]);
 });
 
+test("an input of the task that has the entry's name stands in for it, and not the variable around the task that it hides", async () => {
+  const input = '<bpmn:extensionElements><camunda:inputOutput><camunda:inputParameter name="Out">its own</camunda:inputParameter></camunda:inputOutput></bpmn:extensionElements>';
+  const { tasks, open, complete, values } = await started(cib, process("P", twoTasks(input)), held);
+  assert.deepEqual(tasks[0]?.expectedEntries, { names: ["Out"], standIns: [{ from: "Out", to: "Result", isCovered: false }] });
+  const [first] = await open();
+  assert.deepEqual(await values(first!, "Out"), [["Out", "its own"]]);
+  assert.equal(await complete(first!), "committed");
+  assert.deepEqual(await values((await open())[0]!, "Out", "Result"), [["Out", "old value"], ["Result", "its own"]]);
+});
+
 test("an input of the task that has the target's name hides what is replaced, and is told to", async () => {
   const input = '<bpmn:extensionElements><camunda:inputOutput><camunda:inputParameter name="Result">its own</camunda:inputParameter></camunda:inputOutput></bpmn:extensionElements>';
   const { tasks, open, values } = await started(cib, process("P", twoTasks(input)), held);

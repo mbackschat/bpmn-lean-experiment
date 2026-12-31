@@ -11,7 +11,9 @@ import {
   definitionVersionStartPath,
   definitionVersionsPath,
   definitionsCollectionPath,
+  DefinitionScheduleApiErrorCodes,
   DefinitionStartApiErrorCodes,
+  MessageStartApiErrorCodes,
   PublicApiErrorCode,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -269,6 +271,7 @@ test("preserves legacy public API error order and appends route-specific codes",
     "versionPending",
     "engineUnanswered",
     "startUndecided",
+    "operatorNeeded",
     "noDiagram",
   ]);
 });
@@ -298,6 +301,7 @@ test("legacy Definition, Schedule, and Search sets reject every later route code
     PublicApiErrorCode.VersionPending,
     PublicApiErrorCode.StartFailing,
     PublicApiErrorCode.StartUndecided,
+    PublicApiErrorCode.OperatorNeeded,
     PublicApiErrorCode.NoDiagram,
   ];
   for (const route of legacyRoutes) {
@@ -326,9 +330,12 @@ test("a pending version is named beside the message, and in the list of versions
   for (const pending of [[], [3]]) assert.throws(() => decodeDefinitionVersionListResponse({ processId: "Order", versions: [], pending }), TypeError);
 });
 
-test("only the start of a definition tells that its outcome is open, and that the engine keeps failing at it", () => {
-  assert.deepEqual(DefinitionStartApiErrorCodes, [...legacyErrorCodes, PublicApiErrorCode.StartFailing, PublicApiErrorCode.StartUndecided]);
-  for (const code of [PublicApiErrorCode.StartFailing, PublicApiErrorCode.StartUndecided]) {
+test("a start tells besides that its outcome is open, that the engine keeps failing at it, or that it waits for an operator, and a planned date tells the last", () => {
+  const { StartFailing, StartUndecided, OperatorNeeded } = PublicApiErrorCode;
+  assert.deepEqual(DefinitionStartApiErrorCodes, [...legacyErrorCodes, StartFailing, StartUndecided, OperatorNeeded]);
+  assert.deepEqual(MessageStartApiErrorCodes, [...legacyErrorCodes, StartUndecided, OperatorNeeded]);
+  assert.deepEqual(DefinitionScheduleApiErrorCodes, [...legacyErrorCodes, OperatorNeeded]);
+  for (const code of [StartFailing, StartUndecided, OperatorNeeded]) {
     const answer = { error: { code, message: "The outcome is open." } };
     assert.deepEqual(decodePublicApiErrorResponse(answer, DefinitionStartApiErrorCodes), answer);
   }

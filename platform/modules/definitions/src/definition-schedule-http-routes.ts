@@ -15,6 +15,8 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import { engineRefusalReason } from "@bpmn-lean/platform-engine-gateway";
 
+import { StartKeptBackError } from "./contracts.js";
+import { keptBackWords, withPopulationWords } from "./engine-population-words.js";
 import {
   DefinitionScheduleConflictError,
   DefinitionScheduleState,
@@ -135,9 +137,11 @@ export class DefinitionScheduleHttpRoutes {
       this.#reportInternalFailure,
       "DefinitionScheduleHttpRoutes",
       request,
-      error,
+      error instanceof StartKeptBackError ? error.cause : error,
     );
-    return internalFailure();
+    return error instanceof StartKeptBackError
+      ? errorResponse(503, PublicApiErrorCode.OperatorNeeded, keptBackWords(error))
+      : internalFailure(error);
   }
 
   async #handleRoute(
@@ -353,11 +357,11 @@ function notFound(message: string): Response {
   return errorResponse(404, PublicApiErrorCode.NotFound, message);
 }
 
-function internalFailure(): Response {
+function internalFailure(error: unknown): Response {
   return errorResponse(
     500,
     PublicApiErrorCode.InternalFailure,
-    "The definition schedule request could not be completed.",
+    withPopulationWords("The definition schedule request could not be completed.", error),
   );
 }
 

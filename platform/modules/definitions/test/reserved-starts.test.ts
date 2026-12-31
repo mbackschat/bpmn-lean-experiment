@@ -8,29 +8,33 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { ArtifactPutStatus } from "@bpmn-lean/platform-artifact-store";
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, definitionVersionStartPath, messageStartPublicationPath } from "@bpmn-lean/platform-contracts";
 import {
   BpmnDefinitionMessageStartGateway,
   BpmnEngineGateway,
   DefinitionCompilationStatus,
+  EnginePopulationTrouble,
   gatewayContext,
   messageStartPublicationCommandId,
   messageStartPublicationProcessInstanceId,
   messageStartPublicationWorkflowId,
+  populationTrouble,
 } from "@bpmn-lean/platform-engine-gateway";
 import type { EngineHostRuntime, ProfileRelations } from "@bpmn-lean/platform-engine-gateway";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import {
   ConfirmedProcessInstancePublicationService,
+  DefinitionHttpRoutes,
   DefinitionStartService,
   InMemoryConfirmedProcessInstanceRepository,
+  MessageStartPublicationHttpRoutes,
   MessageStartPublicationService,
   PostgresqlDefinitionsRecoveryStepKind,
   PostgresqlDirectStartRecoveryStep,
   PostgresqlMessageStartRecoveryStep,
   SqliteMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
-import type { DefinitionMetadata, DefinitionRepository } from "@bpmn-lean/platform-definitions";
+import type { DefinitionDeploymentService, DefinitionMetadata, DefinitionRepository } from "@bpmn-lean/platform-definitions";
 
 import { recoveryRuntime, rowRuntime, workerPass } from "./support/local-recovery-runtime.ts";
 
@@ -86,7 +90,7 @@ const crash = "the server died before it sent the start";
 
 const direct = {
   model: "user-task-preserved-notation",
-  platform: (stored): Platform => {
+  platform: (stored: ReadonlyMap<string, Stored>) => {
     class Rows extends InMemoryConfirmedProcessInstanceRepository {
       dies = false;
       override async reserveDirect(...reservation: Parameters<InMemoryConfirmedProcessInstanceRepository["reserveDirect"]>) {
@@ -99,23 +103,32 @@ const direct = {
     const service = (settings: Settings, id = "unused") =>
       new DefinitionStartService(gatewayOf(settings), artifacts(stored), catalog(stored), () => id, confirmed(rows));
     return {
-      reserve: async (processId, settings) => {
+      reserve: async (processId: string, settings: Settings) => {
         const id = `start of ${processId}`;
         rows.dies = true;
         await assert.rejects(service(settings, id).start({ processId, version: 1, startId: "start" }, { initialVariables: [] }), new RegExp(crash, "u"));
         rows.dies = false;
         return id;
       },
-      serverStart: async (settings) => {
+      serverStart: async (settings: Settings) => {
         const reported: unknown[] = [];
         await service(settings).reconcileAll({ reportFailure: (error) => { reported.push(error); } });
         return reported;
       },
-      workerPass: async (id, settings, ends) => {
+      workerPass: async (id: string, settings: Settings, ends: PostgresqlDefinitionsRecoveryStepKind) => {
         const runtime = recoveryRuntime(rows);
         await workerPass(new PostgresqlDirectStartRecoveryStep({ runtime, host: service(settings).directStartRecoveryHost() }), runtime, id, ends);
       },
-      state: async (id) => (await rows.get(id))?.state,
+      state: async (id: string) => (await rows.get(id))?.state,
+      /** What a caller is answered to the same request made again. */
+      asked: async (processId: string, settings: Settings) => {
+        const reported: unknown[] = [];
+        const routes = new DefinitionHttpRoutes({} as DefinitionDeploymentService, service(settings, `start of ${processId}`),
+          { maxSourceBytes: 1_000, reportInternalFailure: ({ error }) => { reported.push(error); } });
+        const answer = await routes.handle(new Request(`http://test${definitionVersionStartPath(processId, 1, "start")}`,
+          { method: "PUT", headers: { "content-type": "application/json" }, body: '{"initialVariables":[]}' })) ?? assert.fail("no route");
+        return { status: answer.status, retryAfter: answer.headers.get("retry-after"), body: await answer.json() as unknown, reported };
+      },
     };
   },
 } satisfies Family;
@@ -169,7 +182,14 @@ const message = {
       asked: async (id: string, settings: Settings) => {
         const { definition, messageStart } = await rows.get(id) ?? assert.fail("no such row");
         const request = { definition: { processId: definition.processId, version: definition.version }, messageStart, businessKey: "4711" };
-        return [(await service(settings).get(id))?.status, (await service(settings).put(id, request)).publication.status];
+        const reported: unknown[] = [];
+        const routes = new MessageStartPublicationHttpRoutes(service(settings), ({ error }) => { reported.push(error); });
+        const ask = async (init: RequestInit) => {
+          const answer = await routes.handle(new Request(`http://test${messageStartPublicationPath(id)}`, init)) ?? assert.fail("no route");
+          return { status: answer.status, retryAfter: answer.headers.get("retry-after"), body: await answer.json() as unknown };
+        };
+        const answers = [await ask({ method: "GET" }), await ask({ method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(request) })];
+        return { answers, reported: reported.map((error) => error instanceof DiagnosedFailure ? error.diagnosis : populationTrouble(error)) };
       },
     };
   },
@@ -263,10 +283,34 @@ for (const [family, { model, platform }] of [["a direct start", direct], ["a Mes
   }
 }
 
-test("a request for a publication that stays reserved is told that it is pending, as often as it asks", async () => {
+const keptBack = /"operatorNeeded".*stored and was not sent.*tell whoever runs the platform.*sends it once.*second instance/u;
+const without = (good: Settings): Settings => ({ ...good, host: createMemoryEngineHostRuntime({ taskQueue: "reserved-starts", now: () => 1_000, created: false }).host });
+
+test("a request for a publication that stays reserved is told, as often as it asks, that it is kept back until somebody acts", async () => {
   const { good, stored, needing } = await deployed(message.model);
   const { reserve, asked } = message.platform(stored);
   const id = await reserve(needing, good);
-  for (const [, changed] of causes) assert.deepEqual(await asked(id, changed(good)), ["pending", "pending"]);
-  assert.deepEqual(await asked(id, good), ["accepted", "accepted"]);
+  for (const [changed, diagnosis] of [...causes.map(([, change]) => [change, FailureDiagnosis.EngineStartUndecided] as const), [without, EnginePopulationTrouble.Gone] as const]) {
+    const { answers, reported } = await asked(id, changed(good));
+    for (const { status, retryAfter, body } of answers) {
+      assert.deepEqual([status, retryAfter], [503, null]);
+      assert.match(JSON.stringify(body), keptBack);
+    }
+    assert.deepEqual(reported, [diagnosis, diagnosis]);
+  }
+  assert.deepEqual((await asked(id, good)).answers.map(({ status, body }) => [status, (body as Readonly<{ status: string }>).status]), [[200, "accepted"], [200, "accepted"]]);
+});
+
+test("a direct start that was stored and never sent asks for no repeat after a pause while only an operator can end what keeps it back, and is sent after that", async () => {
+  const { good, stored, needing } = await deployed(direct.model);
+  const { asked, reserve, state } = direct.platform(stored);
+  const id = await reserve(needing, good);
+  for (const changed of [without, ...causes.map(([, change]) => change)]) {
+    const answer = await asked(needing, changed(good));
+    assert.deepEqual([answer.status, answer.retryAfter, answer.reported], [503, null, []]);
+    assert.match(JSON.stringify(answer.body), keptBack);
+    assert.equal(await state(id), "reserved");
+  }
+  assert.match(JSON.stringify((await asked(needing, without(good))).body), /no population/u);
+  assert.deepEqual([(await asked(needing, good)).status, await state(id)], [201, "confirmed"]);
 });

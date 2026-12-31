@@ -207,7 +207,10 @@ test("an instance that went on, a key without a value and a busy engine each say
   assert.match(notAccepted, /tell whoever runs the platform.*<code>definition-not-deployed<\/code>/u);
   const held = told({ kind: Held, commandId, code: "host.population.actionFailed" });
   assert.match(held, /The engine took the Message and stands still.*tell whoever runs the platform.*<code>host\.population\.actionFailed<\/code>.*same command ID and Message value.*does not deliver it twice/u);
-  assert.doesNotMatch(held, /changed nothing|No Process changed/u);
+  assert.doesNotMatch(held, /changed nothing|No Process changed|by itself/u);
+  const slow = told({ kind: Held, commandId, code: "host.population.receiverUnanswered" });
+  assert.match(slow, /more than 15 minutes.*may go on by itself.*same command ID and Message value.*does not deliver it twice.*still this one after some minutes, tell whoever runs the platform.*<code>host\.population\.receiverUnanswered<\/code>/u);
+  assert.doesNotMatch(slow, /stands still|does not change that|changed nothing|No Process changed/u);
   assert.match(told({ kind: Indeterminate, commandId }), /Delivery indeterminate.*Nobody knows whether the Message was delivered\. Send it again with the same command ID and Message value/u);
   for (const html of [busy, notAccepted]) assert.doesNotMatch(html, /indeterminate|does not serve/iu);
 });

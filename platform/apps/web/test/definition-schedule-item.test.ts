@@ -52,6 +52,13 @@ test("only a scheduled one offers the cancellation, and a finished one neither t
   assert.doesNotMatch(render(DefinitionScheduleStatus.Missed), />Cancel<|Remove from the list/u);
 });
 
+test("one whose date has passed without an answer says so and whom to tell, and one still to come does not", () => {
+  const overdue = /Its date has passed, and the engine has not said yet whether an instance started\..*Refresh.*still so after some minutes, tell whoever runs the platform/u;
+  assert.match(render(DefinitionScheduleStatus.Scheduled), overdue);
+  assert.doesNotMatch(render(DefinitionScheduleStatus.Scheduled, { dueAt: "2100-01-01T00:00:00.000Z" }), /has passed/u);
+  assert.doesNotMatch(render(DefinitionScheduleStatus.Missed), /has not said yet/u);
+});
+
 test("a refused one says why in the words of a direct start, or what became of its date, and what can be done", () => {
   const refused = (refusal: string, refusalReason?: string) => render(DefinitionScheduleStatus.Refused, { refusal, refusalReason });
   assert.match(refused("host.capacity.pendingTimers", "tooManyTimers"), /<code>host\.capacity\.pendingTimers<\/code>.*would wait for more Timers at once than the engine can keep\. A start at a date brings no values/u);

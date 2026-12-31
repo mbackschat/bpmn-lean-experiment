@@ -242,7 +242,7 @@ export { engineCalledOvertakenCode as definitionCalledOvertakenCode } from "@bpm
 
 export { engineCallersWithin as instanceCallersWithin, engineCallsWithin as instanceCallsWithin } from "@bpmn-lean/engine-api";
 
-export { needsOperator as notTakenNeedsOperator } from "./diagnosed-population.js";
+export { EnginePopulationTrouble, needsOperator as notTakenNeedsOperator, populationTrouble } from "./diagnosed-population.js";
 
 /** How many deployments an engine takes in all, by its own numbers, and the code of every registration after the last. */
 export { engineDeploymentCapacity, engineDeploymentCapacityCode as definitionDeploymentsFullCode } from "@bpmn-lean/engine-api";

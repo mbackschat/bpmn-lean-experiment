@@ -8,12 +8,13 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import { definitionProgramChangedCode, definitionUnregisteredCode } from "@bpmn-lean/platform-engine-gateway";
 
-import { HeldStartAddress } from "./contracts.js";
+import { HeldStartAddress, StartKeptBackError } from "./contracts.js";
 import type {
   DefinitionMessageStartCapability,
   DefinitionMetadata,
 } from "./contracts.js";
 import { cloneDefinitionMetadata, heldStartAddress } from "./definition-values.js";
+import { unlessKeptBack } from "./engine-population-words.js";
 import {
   MessageStartPublicationConflictError,
   MessageStartPublicationDeliveryUnavailableError,
@@ -89,10 +90,10 @@ export class MessageStartPublicationService {
     if (previous !== null) {
       return { created: false, publication: await this.#answer(previous, request) };
     }
-    const { start, request: prepared } = await this.#prepareNew(publicationId, request);
+    const { start, request: prepared } = await unlessKeptBack(false, this.#prepareNew(publicationId, request));
     const { definition, intent } = start;
     // A stored publication may be dispatched once only, so one the engine would refuse for now is not stored.
-    const readiness = await this.#dependencies.host.ready({ ...prepared, expectedIntent: { ...intent } });
+    const readiness = await unlessKeptBack(false, this.#dependencies.host.ready({ ...prepared, expectedIntent: { ...intent } }));
     if (readiness.status !== "ready") throw unreadyPublication(readiness);
     const reservation = await this.#dependencies.publications.reserve(structuredClone(start));
     return {
@@ -156,9 +157,10 @@ export class MessageStartPublicationService {
         await this.#dependencies.confirmedInstances.isConfirmed(current.identity.processInstanceId)
       )
     ) {
-      const settled = await this.#settle(current);
-      if (settled.state === MessageStartPublicationState.Reserved) {
-        throw new DiagnosedFailure(FailureDiagnosis.EngineStartUndecided);
+      try {
+        await this.#settle(current);
+      } catch (error: unknown) {
+        throw error instanceof StartKeptBackError ? error.cause : error;
       }
     }
   }
@@ -347,7 +349,7 @@ export class MessageStartPublicationService {
 
   /**
    * Sends a reserved start, which only here depends on what the engine compiles the version to now. A start the
-   * deployment keeps back is not sent, so its row stays `reserved` and the next request or recovery asks again.
+   * deployment keeps back is not sent and throws, so its row stays `reserved` and the next request or recovery asks again.
    */
   async #send(
     record: MessageStartPublicationRecord,
@@ -355,8 +357,8 @@ export class MessageStartPublicationService {
   ): Promise<MessageStartPublicationRecord | null> {
     const readiness = fresh !== null && sameIntent(fresh.intent, record.intent)
       ? fresh.readiness
-      : await this.#dependencies.host.ready({ ...await this.#hostRequest(record), expectedIntent: { ...record.intent } });
-    if (readiness.status === "undecided") return record;
+      : await unlessKeptBack(true, this.#dependencies.host.ready({ ...await this.#hostRequest(record), expectedIntent: { ...record.intent } }));
+    if (readiness.status === "undecided") throw new StartKeptBackError(true, new DiagnosedFailure(FailureDiagnosis.EngineStartUndecided));
     if (readiness.status !== "ready") return await this.#invalidate(record, readiness.failure.evidence);
     const starting = await this.#move(record, MessageStartPublicationState.Starting);
     if (starting === null) return null;

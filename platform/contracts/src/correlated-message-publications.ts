@@ -43,7 +43,11 @@ export const DefinitionCorrelatedMessageResolutionKind = {
   NotTaken: "notTaken",
   /** The engine does not accept it, for another reason than its room, and this sending changed nothing. An earlier sending of the command may have. */
   NotAccepted: "notAccepted",
-  /** The engine took it and stands still, until an operator acts as a rule. It decides it once when it goes on, and the same command, sent again then, is told how. */
+  /**
+   * The engine took it and stands still, until an operator acts, or under the code `host.population.receiverUnanswered` works on one
+   * step for more than 15 minutes, which may end by itself. It decides it once when it goes on, and the same command, sent again then, is
+   * told how.
+   */
   Held: "held",
   /** Nobody knows whether it was delivered. The same command, sent again, is told what became of it and never acts twice. */
   Indeterminate: "indeterminate",

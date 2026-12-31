@@ -81,6 +81,11 @@ export function StandingEngineSection({ view }: Readonly<{ view: FailingInstance
         Wholly or in part: Messages, Signals and new starts of this environment depend on work that the engine does for all of them. It takes
         them one after the other, so one that waits holds up all behind it. Steps that need none of this go on.
       </p>
+      <p>
+        Completing a task can need it too, where the Process then waits for other Messages or Signals or sends a Signal. The engine carries that
+        completion out and it counts, but the answer does not come: the page of the task says after 30 seconds that the delivery is unknown, says
+        so again after each retry, and leads back to the tasks only once an answer came. Nobody should do that work a second time.
+      </p>
       {stands.map(({ cause, since }) => (
         <p key={cause}>
           <strong>{standText[cause].what}</strong>{since === null ? null : <> It began at <time dateTime={since}>{new Date(since).toLocaleString()}</time>.</>} {standText[cause].then}

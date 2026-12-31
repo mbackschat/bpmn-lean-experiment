@@ -41,6 +41,7 @@ import {
   DefinitionScheduleValidationError,
 } from "./definition-schedule-contracts.js";
 import { toPublicDefinition } from "./definition-public-values.js";
+import { unlessKeptBack } from "./engine-population-words.js";
 import type {
   DefinitionSchedule,
   DefinitionScheduleHostRequest,
@@ -277,7 +278,7 @@ export class DefinitionScheduleService {
     timerStart: DefinitionScheduledTimerStart,
     dueAt: string,
   ) {
-    const [occurrence] = await this.#occurrences(loaded, timerStart, dueAt, 1);
+    const [occurrence] = await unlessKeptBack(false, this.#occurrences(loaded, timerStart, dueAt, 1));
     if (occurrence?.dueAt !== dueAt) {
       throw new DefinitionScheduleValidationError(
         "dueAt is no occurrence of the definition's Timer Start (timer-occurrence-unknown)",

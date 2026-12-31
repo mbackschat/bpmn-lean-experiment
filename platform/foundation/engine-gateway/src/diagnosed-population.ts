@@ -12,6 +12,29 @@ export function needsOperator(code: string): boolean {
   return standing.has(code);
 }
 
+/** What keeps the engine from an action until whoever runs the platform acts. */
+export enum EnginePopulationTrouble {
+  /** Nobody created the population, or it ended. */
+  Gone = "gone",
+  /** It stands, or a part of its records is lost. */
+  Stands = "stands",
+}
+
+/** Which of them `thrown` tells, which the engine gave instead of an answer; `null` for any other failure. */
+export function populationTrouble(thrown: unknown): EnginePopulationTrouble | null {
+  if (thrown instanceof PopulationGoneError) return EnginePopulationTrouble.Gone;
+  if (thrown instanceof PopulationStandsError || (thrown instanceof NotTakenError && needsOperator(thrown.code))) return EnginePopulationTrouble.Stands;
+  if (!(thrown instanceof DiagnosedFailure)) return null;
+  switch (thrown.diagnosis) {
+    case FailureDiagnosis.EnginePopulationGone:
+      return EnginePopulationTrouble.Gone;
+    case FailureDiagnosis.EnginePopulationStands:
+      return EnginePopulationTrouble.Stands;
+    default:
+      return null;
+  }
+}
+
 /**
  * `population`, whose errors say so when it was never created, ended or stands; every other failure stays as it is. A
  * request it does not take while it stands stays a refusal for the moment, which nobody logs, so `reportFailure` is told.
