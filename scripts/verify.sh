@@ -175,6 +175,12 @@ verify_temporal_silent() {
   ./scripts/pnpm.sh run test:temporal-silent:hosted:built
 }
 
+# That a Worker rebuilds one instance at a time, and that nothing is lost meanwhile: these let a Worker go and wait until its queue
+# is handed back. Split from the capacity suite, whose job they would hold near 12 of its 15 minutes (calculated 2026-12-31).
+verify_temporal_rebuild() {
+  ./scripts/pnpm.sh run test:temporal-rebuild:hosted:built
+}
+
 # The kernel's results against the real host's, over every scenario, split from the host's own suites: the two held the
 # job at 649 s of its 15 minutes, 370 s of them these (Verify run 52105643015).
 verify_temporal_differential() {
@@ -203,6 +209,7 @@ case "${1:-all}" in
     verify_temporal_capacity
     verify_temporal_failing
     verify_temporal_silent
+    verify_temporal_rebuild
     verify_temporal_differential
     verify_pipeline
     ;;
@@ -219,8 +226,9 @@ case "${1:-all}" in
   temporal-capacity) verify_temporal_capacity ;;
   temporal-failing) verify_temporal_failing ;;
   temporal-silent) verify_temporal_silent ;;
+  temporal-rebuild) verify_temporal_rebuild ;;
   temporal-differential) verify_temporal_differential ;;
   pipeline) verify_pipeline ;;
-  *) echo "usage: $0 [all|lean-library|lean-checks|lean-clean|lean-increments|runtime|cib-oracle|differential|differential-invariance|schedule-oracle|temporal|temporal-capacity|temporal-failing|temporal-silent|temporal-differential|pipeline]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|lean-library|lean-checks|lean-clean|lean-increments|runtime|cib-oracle|differential|differential-invariance|schedule-oracle|temporal|temporal-capacity|temporal-failing|temporal-silent|temporal-rebuild|temporal-differential|pipeline]" >&2; exit 2 ;;
 esac
 exit "$verify_failed"

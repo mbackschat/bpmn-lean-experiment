@@ -244,7 +244,7 @@ reason = "test:differential with its retained comparison fixtures, and the JUnit
 [[refinements]]
 id = "refinement-witnesses"
 purpose = "test"
-match = ["packages/temporal-host/test/*.temporal-test.ts", "packages/temporal-host/test/capacity/*.temporal-test.ts", "packages/temporal-host/test/failing/*.temporal-test.ts", "packages/temporal-host/test/silent/*.temporal-test.ts"]
+match = ["packages/temporal-host/test/*.temporal-test.ts", "packages/temporal-host/test/capacity/*.temporal-test.ts", "packages/temporal-host/test/failing/*.temporal-test.ts", "packages/temporal-host/test/silent/*.temporal-test.ts", "packages/temporal-host/test/rebuild/*.temporal-test.ts"]
 category = "refinement"
 reason = "test:temporal-host:hosted"
 
