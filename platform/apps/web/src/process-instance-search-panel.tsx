@@ -19,7 +19,6 @@ import type { OperatorAuditApi } from "./operator-audit-api.ts";
 import {
   ProcessExecutionDetailLoadKind,
   ProcessExecutionDetailLoader,
-  failedLoad,
   rereadDelay,
   ProcessInstanceExecutionDetailBoundary,
 } from "./process-instance-execution-detail.tsx";
@@ -277,10 +276,6 @@ export function ProcessInstanceSearchPanel({
         onBack={backToCollection}
         onReadAgain={(shown) => {
           if (shown.kind !== ProcessExecutionDetailLoadKind.Pending) void detailLoader.current.refresh(shown, executionApi, setDetail);
-        }}
-        onUnavailable={(requested, cause) => {
-          detailLoader.current.invalidate(executionApi);
-          setDetail(failedLoad(requested, cause, { asked: true }));
         }}
         state={detail}
         takenUp={detailInstance !== undefined

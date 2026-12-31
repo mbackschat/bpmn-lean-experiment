@@ -2,22 +2,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createElement } from "react";
+
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import type { OperatorAuditDownload } from "../src/operator-audit-api.ts";
 import type { ExecutionPublicationDownload } from "../src/process-execution-api.ts";
 import { useExecutionDownload } from "../src/use-execution-download.ts";
 import { useOperatorHistory } from "../src/use-operator-history.ts";
-import { pageOf } from "./hook-page.ts";
+import { createQueryClient } from "../src/query-client.ts";
+import { pageOf, visibleBrowser } from "./hook-page.ts";
 
 const instance = { processInstanceId: "order-1" } as unknown as PublicProcessInstanceIdentity;
 
 test("a download under way when the reader leaves is dropped, tells nothing later and leaves its button free", async () => {
   const asked: PromiseWithResolvers<ExecutionPublicationDownload>[] = [];
   const api = { getExport: () => { asked.push(Promise.withResolvers()); return asked.at(-1)!.promise; } };
-  const failures: unknown[] = [];
   let isActive = true;
-  const page = pageOf(() => useExecutionDownload(api, instance, isActive, (cause) => { failures.push(cause); }));
+  const page = pageOf(() => useExecutionDownload(api, instance, isActive));
   const look = (next: boolean) => { isActive = next; page.draw(); page.draw(); };
   page.result.start();
   page.draw();
@@ -27,39 +30,78 @@ test("a download under way when the reader leaves is dropped, tells nothing late
   look(true);
   asked[0]!.reject(new Error("superseded"));
   await page.settle();
-  assert.deepEqual([failures, page.result.isPending], [[], false]);
+  page.draw();
+  assert.deepEqual([page.result.hasFailed, page.result.isPending], [false, false]);
 
   page.result.start();
   page.draw();
   asked[1]!.reject(new Error("refused"));
   await page.settle();
-  assert.deepEqual([failures.map(String), page.result.isPending], [["Error: refused"], false]);
+  page.draw();
+  assert.deepEqual([page.result.hasFailed, page.result.isPending], [true, false], "the hook tells it, and nothing else of the page hears of it");
+  page.result.start();
+  page.draw();
+  assert.equal(page.result.hasFailed, false, "a new download begins without the note of the last");
+  asked[2]!.reject(new Error("refused again"));
+  await page.settle();
+  look(false);
+  look(true);
+  assert.equal(page.result.hasFailed, false, "what failed before the reader left is no news at the return");
   page.leave();
 });
 
-test("the operator history is read anew at each return and not while the reader is away", async () => {
+test("the operator history is read anew at each return, with the last one in its place until the answer and where none comes", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.UTC(2026, 11, 31, 9) });
+  visibleBrowser(t);
   const asked: PromiseWithResolvers<OperatorAuditDownload>[] = [];
-  const api = { get: () => { asked.push(Promise.withResolvers()); return asked.at(-1)!.promise; }, invalidate: () => undefined };
-  let isActive = true;
-  const page = pageOf(() => useOperatorHistory(api, instance, isActive));
-  const look = (next: boolean) => { isActive = next; page.draw(); page.draw(); };
-  const [first, second] = [{ filename: "first" }, { filename: "second" }] as unknown as readonly [OperatorAuditDownload, OperatorAuditDownload];
+  const api = { get: () => { asked.push(Promise.withResolvers()); return asked.at(-1)!.promise; } };
+  let [isActive, shownInstance] = [true, instance];
+  const client = createQueryClient();
+  const page = pageOf(() => useOperatorHistory(api, shownInstance, isActive), (inner) => createElement(QueryClientProvider, { client, children: inner }));
+  const settle = async (ms = 0) => { t.mock.timers.tick(ms); for (let turn = 0; turn < 3; turn += 1) { await page.settle(); t.mock.timers.tick(0); } };
+  const look = async (next: boolean) => { isActive = next; page.draw(); await settle(); };
+  const shown = () => { const { readNow: _readNow, ...rest } = page.result; return rest; };
+  const nothing = { shown: null, failure: null, isRefreshing: false, notReadSinceMs: null };
+  const [first, second, other] = ["first", "second", "other"].map((filename) => ({ filename })) as unknown as readonly [OperatorAuditDownload, OperatorAuditDownload, OperatorAuditDownload];
+  await settle();
+  assert.deepEqual(shown(), nothing);
   asked[0]!.resolve(first);
-  await page.settle();
-  assert.deepEqual(page.result, { kind: "current", download: first });
-  look(false);
-  assert.equal(asked.length, 1);
-  look(true);
-  assert.deepEqual([asked.length, page.result], [2, { kind: "pending" }]);
+  await settle();
+  assert.deepEqual(shown(), { ...nothing, shown: first });
+  await look(false);
+  assert.equal(asked.length, 1, "nobody reads for a reader who is away");
+  await look(true);
+  assert.deepEqual([asked.length, shown()], [2, { ...nothing, shown: first, isRefreshing: true }]);
   asked[1]!.resolve(second);
-  await page.settle();
-  assert.deepEqual(page.result, { kind: "current", download: second });
+  await settle();
+  assert.deepEqual(shown(), { ...nothing, shown: second });
 
-  look(false);
-  look(true);
-  look(false);
-  asked[2]!.reject(new Error("given up"));
-  await page.settle();
-  assert.notEqual(page.result.kind, "failed", "an answer to a reading the reader left says nothing");
+  await look(false);
+  await look(true);
+  await look(false);
+  await look(true);
+  assert.equal(asked.length, 4, "a reading that began before the reader left does not answer the return");
+  asked[2]!.resolve(first);
+  asked[3]!.reject(new Error("away"));
+  await settle();
+  assert.deepEqual(shown(), { ...nothing, shown: second }, "one failure passes unnoticed");
+  await settle(5_000);
+  asked[4]!.reject(new Error("away"));
+  await settle();
+  assert.deepEqual(shown(), { ...nothing, shown: second, notReadSinceMs: Date.UTC(2026, 11, 31, 9) });
+
+  shownInstance = { processInstanceId: "order-2" } as unknown as PublicProcessInstanceIdentity;
+  page.draw();
+  assert.deepEqual(shown(), nothing, "the history of another instance never stands under this one");
+  await settle();
+  asked[5]!.reject(new Error("away"));
+  await settle();
+  assert.deepEqual([shown().shown, shown().failure?.message, shown().notReadSinceMs], [null, "away", null]);
+  shownInstance = instance;
+  page.draw();
+  await settle();
+  asked[6]!.resolve(other);
+  await settle();
+  assert.deepEqual(shown(), { ...nothing, shown: other });
   page.leave();
 });

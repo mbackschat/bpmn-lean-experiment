@@ -99,11 +99,11 @@ export function NewInstances({ unread, entries, isEmpty }: Readonly<{
   );
 }
 
-/** The line about a list that the server did not give again. It stands before the entries, which are as they were at `sinceMs`. */
-export function NotReadAgain({ sinceMs }: Readonly<{ sinceMs: number | null }>) {
+/** The line about a list, or another part of a page, that the server did not give again. It stands before what is as it was at `sinceMs`. */
+export function NotReadAgain({ sinceMs, what = "This list", children }: Readonly<{ sinceMs: number | null; what?: string; children?: ReactNode }>) {
   return sinceMs === null ? null : (
     <div className={styles.notices} data-ui="not-read-again">
-      <p role="status">This list could not be read again since <Since epochMs={sinceMs} />. It is shown as it was then.</p>
+      <p role="status">{what} could not be read again since <Since epochMs={sinceMs} />. It is shown as it was then.{children}</p>
     </div>
   );
 }
