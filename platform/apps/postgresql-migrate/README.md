@@ -390,6 +390,10 @@ The Incidents page now names the steps whose service is called again and again [
 
 `PUT` of a start, and `PUT` and `GET` of a Message start, that get no answer within 30 seconds are answered 503 `startUndecided` with `Retry-After`. They were 500 `internalFailure` before, whose message said that the start may still take effect. The same request again cannot start a second instance, so a program should send it again after the seconds of `Retry-After`. No migration belongs to it.
 
+### A look at the action history that cannot be answered
+
+`GET` of the incident audit and of the Work audit answer 503 `operatorNeeded` where the history lacks something that was done before, with a shared database after two seconds. That was 500 `internalFailure`. In local mode claims, releases and completions no longer get this 503. No migration belongs to it.
+
 ## Tests
 
 The ordinary package loop is database-free:

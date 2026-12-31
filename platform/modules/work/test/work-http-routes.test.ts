@@ -3,6 +3,9 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import {
+  AuditDeliveryStandsStillMessage,
+  DiagnosedFailure,
+  FailureDiagnosis,
   PublicApiErrorCode,
   StructuredWorkCompletionRequestBodyByteLimit,
   WorkApiErrorCodes,
@@ -500,6 +503,14 @@ test("a completion takes one full text however its JSON is escaped, and a struct
   ));
   assert.equal(oversized?.status, 413);
   assert.equal(structuredCalls, 2);
+});
+
+test("a look that waited in vain for the delivery is told as the history standing still, and names its reason in the log", async () => {
+  const recorded = recordingInternalFailures();
+  const failure = new Error("unavailable", { cause: new DiagnosedFailure(FailureDiagnosis.ActionHistoryUndelivered) });
+  const response = await createRoutes({}, async () => { throw failure; }, recorded.reporter).handle(new Request("http://platform.test/api/v1/work-audit"));
+  assert.deepEqual([response?.status, await response?.json()], [503, { error: { code: "operatorNeeded", message: AuditDeliveryStandsStillMessage } }]);
+  assert.deepEqual(recorded.reports.map(({ error }) => error), [failure]);
 });
 
 test("the page takes every code that the Work routes name", async () => {

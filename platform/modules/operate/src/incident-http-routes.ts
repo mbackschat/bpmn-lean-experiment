@@ -11,6 +11,7 @@ import {
   decodeIncidentAuditPage,
   decodePublicIncident,
   decodePublicIncidentSnapshot,
+  isUndeliveredHistory,
   isUnreadableAuditEvent,
   matchIncidentActionPath,
   matchIncidentAuditPath,
@@ -153,7 +154,8 @@ export class IncidentHttpRoutes {
             : "Whether this incident or held step is still current is not known at the moment. Try again in a moment."
           : IncidentSnapshotUnavailableMessage);
       }
-      return isUnreadableAuditEvent(error)
+      if (isUndeliveredHistory(error)) this.#report(request, error);
+      return isUndeliveredHistory(error) || isUnreadableAuditEvent(error)
         ? errorResponse(503, PublicApiErrorCode.OperatorNeeded, AuditDeliveryStandsStillMessage)
         : this.#internalFailure(request, error);
     }
