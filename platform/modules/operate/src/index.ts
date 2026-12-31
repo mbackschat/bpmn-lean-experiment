@@ -104,6 +104,7 @@ export type {
   FoundProcessInstance,
   UnreadableProcessInstance,
   UnreadableRegistration,
+  LocalProcessInstanceRepository,
   ProcessInstanceRepository,
   ProcessInstanceRepositoryQuery,
   StoredProcessInstance,

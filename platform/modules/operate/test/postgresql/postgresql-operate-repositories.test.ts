@@ -4,9 +4,9 @@ import { after, before, test } from "node:test";
 import {
   IncidentActionAuditOutboxService,
   IncidentActionReconciliationService,
-  IncidentAggregationService,
   IncidentMutationService,
   PostgresqlIncidentActionRepository,
+  PostgresqlIncidentMutationAggregation,
   PostgresqlProcessInstanceRepository,
   ProcessInstanceIdentityIntegrityError,
 } from "@bpmn-lean/platform-operate";
@@ -220,7 +220,9 @@ if (baseUrl === undefined) {
     };
     const mutations = new IncidentMutationService({
       reportFailure: () => undefined,
-      aggregation: new IncidentAggregationService({ repository: processes, gateway, hasUnrecordedInstances: async () => false, reportUnread: (failure) => assert.fail(failure) }),
+      aggregation: new PostgresqlIncidentMutationAggregation({
+        lookup: { find: async () => null }, repository: processes, gateway, maxAgeMs: 1_000, callersOf: () => [], withoutRecord: async () => "none",
+      }),
       repository: incidents,
       recovery: incidents,
       gateway,

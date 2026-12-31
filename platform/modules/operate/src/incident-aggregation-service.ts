@@ -9,7 +9,7 @@ import type {
   OperateProcessRegistration,
 } from "./incident-contracts.js";
 import { IncidentEntryNotFoundError, IncidentSnapshotUnavailableError } from "./incident-contracts.js";
-import type { ProcessInstanceRepository } from "./contracts.js";
+import type { LocalProcessInstanceRepository } from "./contracts.js";
 import { currentIncidentList, searchedParts } from "./incident-list.js";
 import type { IncidentListParts, IncidentSearch, ReadInstance } from "./incident-list.js";
 import { incidentIdsEqual, incidentIn, namedInstanceId, observedOperations, subjectIn } from "./incident-subjects.js";
@@ -21,7 +21,7 @@ import {
 import { leftOutInstance } from "./process-instance-values.js";
 
 export type IncidentAggregationServiceOptions = Readonly<{
-  repository: ProcessInstanceRepository;
+  repository: Pick<LocalProcessInstanceRepository, "getRegistration" | "listNonclosed" | "listUnreadable" | "recordObservation">;
   gateway: Pick<IncidentOperationsGateway, "observeIncidents">;
   /** How many instances one look at the list asks the engine for. */
   askedInstances?: number;
@@ -39,7 +39,7 @@ function unreadableIncidents(processInstanceId: string, cause: unknown): Diagnos
 
 /** Tells the incidents of every nonclosed registration, as new as the look at them where there are not too many, and which ones it could not read. */
 export class IncidentAggregationService {
-  readonly #repository: Pick<ProcessInstanceRepository, "getRegistration" | "listUnreadable">;
+  readonly #repository: Pick<LocalProcessInstanceRepository, "getRegistration" | "listUnreadable">;
   readonly #gateway: Pick<IncidentOperationsGateway, "observeIncidents">;
   readonly #open: OpenRegistrations<OperateProcessRegistration, IncidentObservationResult>;
   readonly #shownEntries: number;
@@ -108,7 +108,7 @@ export class IncidentAggregationService {
   /** One time for each open instance that nobody can name; each is reported when it begins to be one. */
   async #unnamed(): Promise<readonly number[]> {
     const before = this.#damagedSince;
-    const damaged = await this.#repository.listUnreadable?.() ?? [];
+    const damaged = await this.#repository.listUnreadable();
     const since = new Map(damaged.map(({ processInstanceId: id }) => [id, before.get(id) ?? Date.now()]));
     this.#damagedSince = since;
     for (const { processInstanceId, cause } of damaged) if (!before.has(processInstanceId)) this.#reportUnread(leftOutInstance(FailureDiagnosis.IncidentsUnreadable, processInstanceId, cause));

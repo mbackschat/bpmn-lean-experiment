@@ -222,12 +222,6 @@ class MemoryRepository implements ProcessInstanceRepository {
     ) ?? null);
   }
 
-  async listNonclosed(limit: number) {
-    return structuredClone(this.rows.filter(({ observation }) =>
-      observation !== "closed"
-    ).slice(0, limit));
-  }
-
   async recordObservation(
     processInstanceId: string,
     observation: "active" | "closed" | "indeterminate",

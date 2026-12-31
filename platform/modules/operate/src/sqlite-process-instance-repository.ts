@@ -11,7 +11,7 @@ import {
   ProcessInstanceStoredValueError,
 } from "./contracts.js";
 import type {
-  ProcessInstanceRepository,
+  LocalProcessInstanceRepository,
   ProcessInstanceRepositoryQuery,
   FoundProcessInstance,
   StoredProcessInstance,
@@ -54,7 +54,7 @@ type ExactStart = ConfirmedProcessOperationsPublication & Readonly<{ encoded: st
 export type ConfirmedStartFinding = Readonly<{ damage: unknown; held?: ConfirmedProcessOperationsPublication; mayBeSound?: boolean }>;
 
 /** Durable exact confirmed-Process registry and private observation classification. */
-export class SqliteProcessInstanceRepository implements ProcessInstanceRepository, InstancesHeldBack {
+export class SqliteProcessInstanceRepository implements LocalProcessInstanceRepository, InstancesHeldBack {
   readonly #database: DatabaseSync;
   /** Why the record of an instance is not the one of its confirmed start or was not compared with it, by the ID, as the start of this process found it. */
   readonly #refused = new Map<string, Readonly<{ cause: unknown; versions: readonly DeployedDefinitionVersion[] }>>();
