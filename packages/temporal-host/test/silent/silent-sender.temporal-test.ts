@@ -139,17 +139,21 @@ async function guidesCommands(): Promise<readonly [string, string]> {
   const [deletes, looks, ...others] = [...section.matchAll(/^ *```sh\n(?<text>.*?)\n *```$/gmsu)].map((block) => block.groups!["text"]!);
   assert.ok(deletes !== undefined && looks !== undefined && others.length === 0, "it prints two commands");
   const ahead = section.slice(0, section.indexOf("```sh"));
-  for (const lost of ["the instance with its open tasks and its history in Temporal", "the Signals that it still owes"]) assert.ok(ahead.includes(lost), `the guide says before the command what is lost: ${lost}`);
+  for (const told of ["the instance with its open tasks and its history in Temporal", "the Signals that it still owes", "The command asks once, `Delete Workflow \"…\"? y/N`", "Without a `y` nothing is deleted"]) {
+    assert.ok(ahead.includes(told), `the guide says before the command what is lost and what it asks: ${told}`);
+  }
   return [deletes, looks];
 }
 
-/** What `command` says and how it ends when a person pastes it with their own values, and types nothing more. */
-async function pasted(command: string, programs: string, values: Readonly<Record<string, string>>): Promise<Readonly<{ status: number | null; output: string }>> {
+/** What `command` says and how it ends when a person pastes it with their own values and then types `typed`. */
+async function pasted(command: string, programs: string, values: Readonly<Record<string, string>>, typed = ""): Promise<Readonly<{ status: number | null; output: string }>> {
   const text = Object.entries(values).reduce((all, [name, value]) => {
     assert.ok(all.includes(name), `the command has a place for ${name}`);
     return all.replace(name, value);
   }, command);
-  const child = spawn("bash", ["-c", text], { stdio: ["ignore", "pipe", "pipe"], timeout: 30_000, env: { ...process.env, PATH: `${programs}${path.delimiter}${process.env["PATH"] ?? ""}` } });
+  const child = spawn("bash", ["-c", text], { stdio: ["pipe", "pipe", "pipe"], timeout: 30_000, env: { ...process.env, PATH: `${programs}${path.delimiter}${process.env["PATH"] ?? ""}` } });
+  // A command that ends before it reads leaves nobody to type to; how it ended tells why.
+  child.stdin.on("error", () => undefined).end(typed);
   let output = "";
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (part: string) => { output += part; });
   return new Promise((resolve, reject) => {
@@ -243,9 +247,17 @@ test("the guide's deletion ends the wait for a Signal that neither a Query nor t
         const values = { ADDRESS: environment.address, NAMESPACE: client.options.namespace, "WORKFLOW ID": thrower };
         const began = performance.now();
         const after = (): string => `after ${String(Math.round(performance.now() - began))} ms`;
-        const deleted = await pasted(deletes, folder, values);
+        const question = `Delete Workflow "${thrower}"? y/N`;
+        for (const typed of ["n\n", "\n"]) {
+          const kept = await pasted(deletes, folder, values, typed);
+          assert.ok(kept.status !== 0 && kept.output.includes(question), `after ${JSON.stringify(typed)}: ${kept.output}`);
+          // A running one would be terminated first.
+          assert.equal((await chain.describe()).status.name, "RUNNING", `${JSON.stringify(typed)} deletes nothing`);
+        }
+        const deleted = await pasted(deletes, folder, values, "y\n");
         context.diagnostic(`the deletion ended with ${String(deleted.status)} ${after()}: ${deleted.output.trim()}`);
         assert.equal(deleted.status, 0, deleted.output);
+        assert.ok(deleted.output.includes(question), "it asks with the Workflow ID, as the guide says");
         const gone = await reached("the end of the deletion", () => pasted(looks, folder, values), ({ status }) => status !== 0);
         context.diagnostic(`Temporal holds it no more ${after()}: ${gone.output.trim()}`);
         assert.match(gone.output, /not found/iu);

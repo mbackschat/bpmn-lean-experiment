@@ -416,7 +416,9 @@ It is this case if the page still names the same instance, and no other beside i
 1. **Let the release that the instance ran under before serve it once.** Stop all engine Workers of the present release first, then start those of the one before, and never run both at once. As soon as the page names the instance no more, its Signals are on their way, and you can change back in the same order. If the page says instead that the engine gave no answer, its server is newer than these Workers and cannot tell. Then look in Temporal: the Signals are on their way once the Workflow `runPopulationIngress` has no pending Activity `readPopulationIntents` any more. Nothing is lost so.
 2. **Only if that is not possible, delete the instance in Temporal.** What is lost for good: the instance with its open tasks and its history in Temporal, and the Signals that it still owes. Whoever waits for them goes on waiting. To terminate it is not enough, since the engine then still finds what is left of it and waits on. Delete no other Workflow, above all none of the engine's own, since [nothing takes their place](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#what-the-ingress-says-of-itself).
 
-   Put in the Workflow ID from that line, and the address and the Namespace that the engine Workers use. With TLS, an API key or Compose it needs [a little more](../platform/apps/server/README.md#a-start-whose-outcome-stays-unknown). It does not ask whether you are sure:
+   - Take the Workflow ID from that line of the log, and the address and the Namespace that the engine Workers use. With TLS, an API key or Compose the commands need [a little more](../platform/apps/server/README.md#a-start-whose-outcome-stays-unknown).
+   - See that it is the instance that the page names, since the log can name others too. The page shows another ID: `temporal workflow describe --output json` with the options below tells it in the memo, as `processInstanceId`.
+   - The command asks once, `Delete Workflow "…"? y/N`. This is the last look at the Workflow ID: compare it with that line, and type `y` only if it is the same. Without a `y` nothing is deleted.
 
    ```sh
    temporal workflow delete --address ADDRESS --namespace NAMESPACE --workflow-id 'WORKFLOW ID'
@@ -881,7 +883,7 @@ Then repeat [the block that puts back](#putting-the-backup-back).
 psql -X --dbname=postgres --set=ON_ERROR_STOP=1 --command="SELECT datname AS database, pg_size_pretty(pg_database_size(datname)) AS size FROM pg_database WHERE datname ~ '_(before|unfinished)_[0-9]{8}_[0-9]{6}\$' ORDER BY 1"
 ```
 
-PostgreSQL's own program [`dropdb`](https://www.postgresql.org/docs/18/app-dropdb.html) removes one of them for good. Give it one full name from this list, typed out, with the time in it. A name without a time is a database in use.
+PostgreSQL's own program [`dropdb`](https://www.postgresql.org/docs/18/app-dropdb.html) removes one of them for good, and does not ask before. Give it one full name from this list, typed out, with the time in it. A name without a time is a database in use.
 
 ### With Compose
 
@@ -1125,7 +1127,7 @@ docker compose exec -T temporal sh -c 'du -sh /var/lib/temporal/before_* /var/li
 docker compose exec -T postgresql sh -c 'du -sh /var/lib/postgresql/before_* /var/lib/postgresql/incoming_* || true'
 ```
 
-In `docker compose exec --user root postgresql`, `dropdb --username=bpmn_admin` with one full name removes a database and `rm -r` with one full path a folder; for the folders of Temporal it is `docker compose exec --user root temporal`. A database or a folder named here is in nobody's use, and everything else is.
+In `docker compose exec --user root postgresql`, `dropdb --username=bpmn_admin` with one full name removes a database and `rm -r` with one full path a folder, both without asking; for the folders of Temporal it is `docker compose exec --user root temporal`. A database or a folder named here is in nobody's use, and everything else is.
 
 ## When the disk is full
 
