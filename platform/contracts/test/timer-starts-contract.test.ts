@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  CompletionRefusalReason,
   decodeDefinitionDeployResult, decodePostTimerStartDoneRequest, decodePublicTimerStart, decodePutTimerStartRequest, decodeTimerStartChangeApiResponse,
   decodeTimerStartApiResponse, decodeTimerStartListApiResponse, definitionTimerStartDonePath, definitionTimerStartPath, matchDefinitionTimerStartDonePath,
   matchDefinitionTimerStartPath, matchTimerStartsPath, maximumListedTimerStarts, openNotMade, timerStartsPath,
@@ -14,7 +15,7 @@ const timer = {
   engineLacks: null, readAt: at, setBy: { by: "inherited", actorId: null, fromVersion: 3, at }, nextDueAt: at, startingDueAt: at, lastStart: { dueAt: at, processInstanceId: "instance" },
   lastStartByHand: { state: "requested", processInstanceId: "by-hand", actorId: "olga", at },
   notMade: [
-    { reason: "refused", refusal: "code", count: 3, atLeast: false, firstDueAt: at, lastDueAt: at, done: { count: 2, actorId: "olga", at } },
+    { reason: "refused", refusal: "code", refusalReason: CompletionRefusalReason.TooManyTimers, count: 3, atLeast: false, firstDueAt: at, lastDueAt: at, done: { count: 2, actorId: "olga", at } },
     { reason: "skipped", refusal: null, count: 1, atLeast: false, firstDueAt: at, lastDueAt: at, done: null },
   ],
 } as const satisfies PublicTimerStart;
@@ -37,7 +38,7 @@ test("a timer that contradicts itself or tells more than its public fields is re
     ["revision", 0], ["state", "paused"], ["pending", 1], ["nextDueAt", "tomorrow"], ["startingDueAt", undefined], ["schedule", { kind: "cron", expression: "" }],
     ["engineLacks", "engine"], ["readAt", 0], ["setBy", { by: "default", actorId: "olga", fromVersion: null, at }],
     ["setBy", { by: "inherited", actorId: null, fromVersion: null, at }], ["setBy", { by: "recovered", actorId: null, fromVersion: 3, at }],
-    ["notMade", [{ ...timer.notMade[0], refusal: null }]], ["notMade", [{ ...timer.notMade[0], reason: "skipped" }]], ["workflowId", "private"],
+    ["notMade", [{ ...timer.notMade[0], refusal: null }]], ["notMade", [{ ...timer.notMade[0], reason: "skipped" }]], ["notMade", [{ ...timer.notMade[1], refusalReason: CompletionRefusalReason.TooManyTimers }]], ["notMade", [{ ...timer.notMade[0], refusalReason: "taskNotOpen" }]], ["workflowId", "private"],
     ["notMade", [{ ...timer.notMade[0], done: undefined }]], ["notMade", [{ ...timer.notMade[0], done: { count: 0, actorId: "olga", at } }]],
     ["lastStartByHand", { ...timer.lastStartByHand, actorId: null }], ["lastStartByHand", { ...timer.lastStartByHand, state: "refused" }],
   ] as const) {

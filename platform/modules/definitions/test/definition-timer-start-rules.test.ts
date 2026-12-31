@@ -5,7 +5,7 @@ import { TimerStartSetter, TimerStartState, TimerStartWish } from "@bpmn-lean/pl
 import type { StoredTimerStart } from "@bpmn-lean/platform-definitions";
 import type { DefinitionTimer, DefinitionTimerAnswer, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
 
-const { answered, changedTimers, hasEnded, nextOrder } = await import(new URL("../dist/definition-timer-start-rules.js", import.meta.url).href) as
+const { answered, changedTimers, hasEnded, nextOrder, toPublicTimerStart } = await import(new URL("../dist/definition-timer-start-rules.js", import.meta.url).href) as
   typeof import("../src/definition-timer-start-rules.ts");
 
 type EngineSide = Readonly<{ state: TimerStartState; revision: number }> | null;
@@ -123,4 +123,15 @@ test("a hold also holds the later versions, unless the timer was wanted held alr
 
 test("a timer that ended and that the engine forgot stays as it ended", () => {
   for (const row of rows()) if (hasEnded(row)) assert.deepEqual(answered(row, null, { kind: "missing" }, 2, false).engine, row.engine);
+});
+
+test("a date that the engine refused is told with the platform's reason where its code has one", () => {
+  const at = "2026-12-29T02:00:00.000Z";
+  const counted = { count: 1, atLeast: false, firstDueAt: at, lastDueAt: at };
+  const entries = [
+    { reason: "refused", refusal: "host.capacity.pendingTimers", ...counted }, { reason: "refused", refusal: "definition-not-deployed", ...counted }, { reason: "skipped", refusal: null, ...counted },
+  ] as const;
+  const [stored] = [...rows()].filter(({ engine }) => engine !== null);
+  const told = toPublicTimerStart({ ...stored!, engine: { ...stored!.engine!, notMade: entries } }, 2).notMade;
+  assert.deepEqual(told, [{ ...entries[0], refusalReason: "tooManyTimers", done: null }, { ...entries[1], done: null }, { ...entries[2], done: null }]);
 });

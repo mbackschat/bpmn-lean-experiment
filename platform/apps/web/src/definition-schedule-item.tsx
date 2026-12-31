@@ -3,6 +3,7 @@ import type { DefinitionSchedule } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import styles from "./definition-schedule-panel.module.css";
+import { refusedDateMessage } from "./start-refusal.ts";
 
 export type DefinitionScheduleItemProps = Readonly<{
   schedule: DefinitionSchedule;
@@ -47,6 +48,7 @@ export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onC
           </div>
         ) : null}
       </dl>
+      {schedule.status === DefinitionScheduleStatus.Refused ? <p className={styles.hint}>{refusedDateMessage(schedule.refusal, schedule.refusalReason)}</p> : null}
       {outcomeUnknown ? (
         <p className={styles.hint}>
           Its date has passed, and the engine no longer holds anything that tells whether it started an instance.

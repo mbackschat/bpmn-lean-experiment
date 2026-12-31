@@ -33,8 +33,8 @@ const module = await import(`data:text/javascript;base64,${Buffer.from(runnable)
 }>;
 
 const noop = () => undefined;
-const render = (status: DefinitionSchedule["status"]) => renderToStaticMarkup(createElement(module.DefinitionScheduleItem, {
-  schedule: { scheduleId: "s", dueAt: "2026-08-11T12:00:01.250Z", timerStart: { startEventId: "TimerStart" }, status, instance: null } as unknown as DefinitionSchedule,
+const render = (status: DefinitionSchedule["status"], more: object = {}) => renderToStaticMarkup(createElement(module.DefinitionScheduleItem, {
+  schedule: { scheduleId: "s", dueAt: "2026-08-11T12:00:01.250Z", timerStart: { startEventId: "TimerStart" }, status, instance: null, ...more } as unknown as DefinitionSchedule,
   busy: false, working: false, onRefresh: noop, onCancel: noop,
 }));
 
@@ -50,4 +50,14 @@ test("only a scheduled one offers the cancellation, and a finished one neither t
   assert.match(render(DefinitionScheduleStatus.Scheduled), />Cancel</u);
   assert.doesNotMatch(render(DefinitionScheduleStatus.Scheduled), /Remove from the list/u);
   assert.doesNotMatch(render(DefinitionScheduleStatus.Missed), />Cancel<|Remove from the list/u);
+});
+
+test("a refused one says why in the words of a direct start, or what became of its date, and what can be done", () => {
+  const refused = (refusal: string, refusalReason?: string) => render(DefinitionScheduleStatus.Refused, { refusal, refusalReason });
+  assert.match(refused("host.capacity.pendingTimers", "tooManyTimers"), /<code>host\.capacity\.pendingTimers<\/code>.*would wait for more Timers at once than the engine can keep\. A start at a date brings no values/u);
+  assert.match(refused("timer-start-superseded"), /A newer version of the process was deployed before this date.* Plan a date of that version\./u);
+  assert.match(refused("timer-start-occurrence-consumed"), /An instance was already started for this date/u);
+  const unknown = refused("some-code");
+  assert.match(unknown, /Tell whoever maintains the process model, with the code some-code\./u);
+  assert.doesNotMatch(unknown, /brings no values/u);
 });
