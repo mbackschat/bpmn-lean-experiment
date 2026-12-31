@@ -3,7 +3,9 @@
  * starts anything. The private-looking strings are assembled from parts, so that this file passes the check it tests.
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -13,16 +15,19 @@ import {
   LANES,
   compiled,
   cureGaps,
+  failedJobs,
   githubRemote,
   measureRefusal,
   parseArguments,
   startRefusal,
+  stateDirectory,
   unansweredRuns,
+  uncommitted,
   type Run,
   type StartState,
 } from "./hosted-start.ts";
 import { parseCommits, privateFindings } from "./hosted-start-publication.ts";
-import { GITHUB_ONLY, RULE_TESTS, isTestFile, ruleProcesses, unprovenTests } from "./hosted-start-tests.ts";
+import { GENERATORS, GITHUB_ONLY, LEFT_OUT, RULE_TESTS, UNCHECKED_GENERATORS, compiledNeed, isTestFile, ruleProcesses, unprovenTests } from "./hosted-start-tests.ts";
 
 const read = (file: string): string => readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), "utf8");
 const at = (...parts: string[]): string => ["", ...parts].join("/");
@@ -77,7 +82,9 @@ test("a red run of a contained commit is open until a later green run of its wor
   assert.deepEqual(open([run(1, "2", "failure"), run(2, "9", "success")]), [1], "a green that HEAD does not contain answers nothing");
   assert.deepEqual(open([run(1, "2", "failure"), run(2, "3", "success", { event: "pull_request" })]), [1], "a pull request's run may skip jobs");
   assert.deepEqual(open([run(1, "9", "failure")]), []);
-  assert.deepEqual(open([run(1, "2", "cancelled"), run(2, "2", "timed_out"), run(3, "2", "skipped"), run(4, "2", "", { status: "in_progress" })]), [1, 2]);
+  assert.deepEqual(open([run(1, "2", "cancelled"), run(2, "2", "timed_out"), run(3, "2", "skipped"), run(4, "2", "", { status: "in_progress" })]), [2]);
+  const jobs = ["success", "skipped", "neutral", "cancelled", "failure", "timed_out"].map((conclusion) => ({ name: conclusion, conclusion }));
+  assert.deepEqual(failedJobs([...jobs, { name: "verify-complete", conclusion: "failure" }]), ["failure", "timed_out"]);
 });
 
 test("a red run is cured only by one contained later commit for each failed job", () => {
@@ -95,13 +102,16 @@ test("a red run is cured only by one contained later commit for each failed job"
 test("a changed test counts only when it ran green in this content, here or hosted, or only GitHub can run it", () => {
   const blobs: Record<string, string> = { "4:packages/a/test/a.test.ts": "new", "3:packages/a/test/a.test.ts": "new", "2:packages/a/test/a.test.ts": "old" };
   const blobAt = (commitId: string, file: string): string | null => blobs[`${commitId}:${file}`] ?? (commitId === "4" ? "head" : null);
-  const prove = (changed: readonly string[], records: readonly { commit: string; blob: string; file: string }[] = [], hosted: Record<string, string[]> = {}) =>
-    unprovenTests({ changed, head: "4", contained, blobAt, records, hosted: new Map(Object.entries(hosted)), githubOnly: new Map([["packages/a/test/built.test.ts", "needs built files"]]) });
+  const prove = (changed: readonly string[], records: readonly { blob: string; file: string }[] = [], hosted: Record<string, string[]> = {}) =>
+    unprovenTests({
+      changed, head: "4", contained, blobAt, records, hosted: new Map(Object.entries(hosted)),
+      buildNeed: (name) => name === "packages/a/test/built.test.ts" ? "needs built files" : null,
+    });
   const file = "packages/a/test/a.test.ts";
   assert.deepEqual(prove([file]).missing, [file]);
-  assert.deepEqual(prove([file], [{ commit: "3", blob: "new", file }]).missing, []);
-  assert.deepEqual(prove([file], [{ commit: "2", blob: "old", file }]).missing, [file]);
-  assert.deepEqual(prove([file], [{ commit: "9", blob: "new", file }]).missing, [file]);
+  // A record names a content, not a commit: the clone that ran the test may have rebased or thrown that commit away.
+  assert.deepEqual(prove([file], [{ blob: "new", file }]).missing, []);
+  assert.deepEqual(prove([file], [{ blob: "old", file }]).missing, [file]);
   assert.deepEqual(prove([file], [], { "verify.yml": ["3"] }).missing, []);
   assert.deepEqual(prove([file], [], { "verify.yml": ["2", "9"] }).missing, [file]);
   assert.deepEqual(prove([file], [], { "platform-quality.yml": ["3"] }).missing, [file], "that workflow does not run it");
@@ -193,13 +203,78 @@ test("the GitHub remote of the checkout is the only one that is ever pushed to o
 });
 
 test("the command line is refused unless every word of it is understood", () => {
-  assert.deepEqual(parseArguments(["check", "--cured", "12=abc,def", "--cured", "13=abc"]), { command: "check", cures: new Map([[12, ["abc", "def"]], [13, ["abc"]]]), withoutRules: false });
-  assert.deepEqual(parseArguments(["check", "--without-rules"]), { command: "check", cures: new Map(), withoutRules: true });
+  assert.deepEqual(parseArguments(["check", "--cured", "12=abc,def", "--cured", "13=abc"]), { command: "check", cures: new Map([[12, ["abc", "def"]], [13, ["abc"]]]) });
   assert.deepEqual(parseArguments(["test", "a.test.ts"]), { command: "test", files: ["a.test.ts"] });
   assert.deepEqual(parseArguments(["start", "verify", "platform"]), { command: "start", lanes: ["verify", "platform"] });
   assert.deepEqual(parseArguments(["start", "--measure", "x.yml", "-f", "a=1"]), { command: "measure", lanes: ["x.yml"], inputs: ["a=1"] });
   for (const words of [
-    [], ["push"], ["check", "--force"], ["check", "--cured"], ["check", "--cured", "12"], ["check", "--cured", "x=abc"], ["check", "--cured", "12="],
+    [], ["push"], ["check", "--force"], ["check", "--without-rules"], ["check", "--cured"], ["check", "--cured", "12"], ["check", "--cured", "x=abc"], ["check", "--cured", "12="],
     ["test"], ["test", "a", "b", "c", "d", "e", "f"], ["test", "-x"], ["start", "--force", "verify"], ["start", "verify", "-f", "a=1"], ["start", "--measure", "x.yml", "-f"],
   ]) assert.throws(() => parseArguments(words), JSON.stringify(words));
+});
+
+test("the records and receipts of a computer are in one place, shared by its checkouts", () => {
+  assert.equal(stateDirectory({ XDG_STATE_HOME: at("x", "state") }, at("h", "dev")), at("x", "state", "bpmn-lean-experiment"));
+  // A relative value would give every checkout a place of its own.
+  for (const env of [{}, { XDG_STATE_HOME: "" }, { XDG_STATE_HOME: "state" }]) {
+    assert.equal(stateDirectory(env, at("h", "dev")), at("h", "dev", ".local", "state", "bpmn-lean-experiment"), JSON.stringify(env));
+  }
+});
+
+test("every change of the tree refuses, but for untracked files below .claude/", () => {
+  const status = [" M a.ts", "?? .claude/hooks/x.cjs", "?? new.ts", " M .claude/hooks/y.py", "R  b.ts", "old.ts", "D  c.ts", ""].join("\0");
+  assert.deepEqual(uncommitted(status), ["a.ts", "new.ts", ".claude/hooks/y.py", "b.ts", "c.ts"]);
+  assert.deepEqual(uncommitted("?? .claude/a\0"), []);
+  assert.deepEqual(uncommitted(""), []);
+});
+
+test("a test needs a build when its imports, or a path below dist that it names, reach compiled files", () => {
+  const packages = new Map([["@x/kernel", { ".": { types: "./dist/index.d.ts", import: "./dist/index.js" }, "./testing": "./dist/testing.js" }]]);
+  const files: Record<string, string> = {
+    "packages/a/test/direct.test.ts": 'import { x } from "@x/kernel";',
+    "packages/a/test/subpath.test.ts": 'const y = await import("@x/kernel/testing");',
+    // Node drops a type's import, but keeps the module of an import that names only types between braces.
+    "packages/a/test/types.test.ts": 'import type { X } from "@x/kernel";\nlet t: typeof import("@x/kernel");\nexport type { Y } from "@x/kernel";',
+    "packages/a/test/braces.test.ts": 'import { type X } from "@x/kernel";',
+    "packages/a/test/fixture.test.ts": 'import "./support.js";',
+    "packages/a/test/support.ts": 'import "../src/reader.ts";',
+    "packages/a/src/reader.ts": 'import "@x/kernel";',
+    "packages/a/test/url.test.ts": "await import(new URL(`../dist/${name}.js`, import.meta.url).href);",
+    "packages/a/test/joined.test.ts": 'path.join(root, "dist", "x.js");',
+    "packages/a/test/relative.test.ts": 'import "../dist/x.js";',
+    "platform/a/test/rooted.test.ts": 'path.join(projectRoot, "packages/kernel/dist/state/key.js");',
+    // A source that knows where its compiled file is loads nothing by knowing it, and a made-up address is no path here.
+    "packages/a/test/free.test.ts": 'import "../src/pure.ts";\nconst url = "file:///x/packages/kernel/dist/a.js";\n// import "@x/kernel";',
+    "packages/a/src/pure.ts": 'export const where = new URL("../dist/worker.js", import.meta.url);',
+    "scripts/guard.test.ts": 'const fixture = "./dist/law.js";',
+  };
+  const need = (file: string) => compiledNeed(file, (name) => files[name] ?? null, packages);
+  for (const name of ["direct", "subpath", "braces", "fixture", "url", "joined", "relative"]) assert.ok(need(`packages/a/test/${name}.test.ts`), name);
+  assert.ok(need("platform/a/test/rooted.test.ts"));
+  assert.match(need("packages/a/test/fixture.test.ts") ?? "", /@x\/kernel.*packages\/a\/src\/reader\.ts/u);
+  for (const name of ["types", "free"]) assert.equal(need(`packages/a/test/${name}.test.ts`), null, name);
+  assert.equal(need("scripts/guard.test.ts"), null, "a script test's fixtures may name what no build makes");
+});
+
+test("the list by hand holds only tests whose need for a build no import shows", () => {
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const manifests = execFileSync("git", ["ls-files", "-z", "*package.json"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
+  const packages = new Map(manifests.map((file) => JSON.parse(read(file)) as { name: string; exports?: object }).map((manifest) => [manifest.name, manifest.exports ?? {}]));
+  const need = (file: string) => compiledNeed(file, (name) => existsSync(path.join(root, name)) ? read(name) : null, packages);
+  assert.ok(need("packages/differential/test/schedule-oracle.test.ts"));
+  assert.deepEqual([...GITHUB_ONLY.keys()].filter((file) => need(file) !== null), []);
+});
+
+test("every script test is a rule of the check or is left out with its reason", () => {
+  const all = readdirSync(fileURLToPath(new URL(".", import.meta.url))).filter((name) => /\.(?:platform-)?test\.ts$/u.test(name)).map((name) => `scripts/${name}`);
+  assert.deepEqual([...RULE_TESTS, ...[...LEFT_OUT.values()].flat()].toSorted(), all.toSorted());
+  for (const name of ["kernel-structure", "build-coverage", "pre-push-selection", "job-time-budget", "test-selection-coverage", "hosted-start"]) {
+    assert.ok(RULE_TESTS.includes(`scripts/${name}.test.ts`), name);
+  }
+});
+
+test("the check runs the generators that can check themselves here and names the others", () => {
+  assert.deepEqual(GENERATORS.map(([script]) => script), ["scripts/compose-engine-deployment.ts", "scripts/shape-ledger-register.ts", "scripts/kernel-vocabulary.ts"]);
+  for (const [script = ""] of GENERATORS) assert.ok(existsSync(fileURLToPath(new URL(`../${script}`, import.meta.url))), script);
+  assert.match(UNCHECKED_GENERATORS, /row-fixtures.*render:corpus-map/u);
 });

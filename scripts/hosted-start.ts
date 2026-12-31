@@ -3,13 +3,14 @@
  * It works on the committed HEAD of the current checkout's named branch.
  *
  *   hosted-start.ts test <files>      runs at most five test files and records the green ones with their content
- *   hosted-start.ts check [--cured <run>=<sha>[,<sha>]]... [--without-rules]
+ *   hosted-start.ts check [--cured <run>=<sha>[,<sha>]]...
  *   hosted-start.ts start <lanes>     pushes the branch and starts each lane once, the compile lane first
  *   hosted-start.ts start --measure <lane or workflow> [-f name=value]...
  *
  * The lanes are showcase (the compile lane), verify, verify-cib, platform, postgresql, ui and walkthrough.
- * `check` leaves a receipt for the commit below the Git directory, never in the tree; `start` refuses without one, and
- * starts no other lane before the compile lane is green for that very commit. Nothing is forced, and neither a tag nor
+ * `check` leaves a receipt for the commit; `start` refuses without one, and starts no other lane before the compile lane
+ * is green for that very commit. Receipts and the records of `test` are kept for the computer, not for the checkout, in
+ * `bpmn-lean-experiment/` below `$XDG_STATE_HOME`, else below `~/.local/state`. Nothing is forced, and neither a tag nor
  * `main` is pushed. Compiling is no part of `check`: a build of every project runs only on GitHub.
  */
 import { spawnSync } from "node:child_process";
@@ -19,9 +20,11 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { assertCleanCommittedHead } from "./clean-committed-head.ts";
 import { privateFindings, publishedCommits } from "./hosted-start-publication.ts";
-import { GITHUB_ONLY, NEEDS_A_LANE, RULE_TESTS, hostedWorkflow, isTestFile, ruleProcesses, unprovenTests } from "./hosted-start-tests.ts";
+import {
+  GENERATORS, GITHUB_ONLY, NEEDS_A_LANE, RULE_TESTS, UNCHECKED_GENERATORS,
+  compiledNeed, hostedWorkflow, isTestFile, ruleProcesses, unprovenTests,
+} from "./hosted-start-tests.ts";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -29,7 +32,8 @@ export const COMPILE_LANE = "showcase";
 export const COMPILE_JOB = "showcase type compatibility";
 export const COMPILE_STEP = "Compile every TypeScript project and check the lane policy";
 const RUN_FIELDS = "databaseId,workflowName,headSha,headBranch,status,conclusion,event,createdAt";
-const PASSING = new Set(["success", "skipped", "neutral"]);
+/** A cancelled run says nothing: a newer push of its branch cancels it. */
+const NOT_RED = new Set(["success", "skipped", "neutral", "cancelled"]);
 
 export type Lane = Readonly<{ workflow: string; inputs: readonly string[] }>;
 export const LANES: ReadonlyMap<string, Lane> = new Map([
@@ -56,11 +60,16 @@ export type StartState = Readonly<{
 }>;
 export type Command =
   | Readonly<{ command: "test"; files: readonly string[] }>
-  | Readonly<{ command: "check"; cures: ReadonlyMap<number, readonly string[]>; withoutRules: boolean }>
+  | Readonly<{ command: "check"; cures: ReadonlyMap<number, readonly string[]> }>
   | Readonly<{ command: "start"; lanes: readonly string[] }>
   | Readonly<{ command: "measure"; lanes: readonly string[]; inputs: readonly string[] }>;
 
-const isRed = ({ status, conclusion }: Run): boolean => status === "completed" && !PASSING.has(conclusion);
+const isRed = ({ status, conclusion }: Run): boolean => status === "completed" && !NOT_RED.has(conclusion);
+
+/** The jobs of a red run that failed; `verify-complete` only repeats them. */
+export function failedJobs(jobs: readonly Job[]): string[] {
+  return jobs.filter((job) => !NOT_RED.has(job.conclusion) && !job.name.includes("verify-complete")).map((job) => job.name);
+}
 
 /** Red runs of contained commits that no later green run of their workflow, on a commit that holds theirs, answers. */
 export function unansweredRuns(runs: readonly Run[], contained: ReadonlySet<string>, isAncestor: (a: string, b: string) => boolean): Run[] {
@@ -80,6 +89,27 @@ export function cureGaps(red: Run, cures: readonly string[], failedJobs: number,
     if (isAncestor(cure, red.headSha)) return `the cure ${cure.slice(0, 9)} was already part of the red commit`;
   }
   return null;
+}
+
+/** Where the records and receipts of this computer are kept; a relative `XDG_STATE_HOME` counts as unset. */
+export function stateDirectory(env: Readonly<Record<string, string | undefined>>, home: string): string {
+  const base = env.XDG_STATE_HOME ?? "";
+  return path.join(path.isAbsolute(base) ? base : path.join(home, ".local", "state"), "bpmn-lean-experiment");
+}
+
+/** The files that make a tree unfit, from `git status --porcelain=v1 -z`: every one but an untracked one below `.claude/`. */
+export function uncommitted(status: string): string[] {
+  const entries = status.split("\0");
+  const files: string[] = [];
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index] ?? "";
+    if (entry === "") continue;
+    const [code, file] = [entry.slice(0, 2), entry.slice(3)];
+    // The next entry of a rename or a copy is the name it had.
+    if (/[RC]/u.test(code)) index += 1;
+    if (code !== "??" || !file.startsWith(".claude/")) files.push(file);
+  }
+  return files;
 }
 
 export function compiled(jobs: readonly Job[]): boolean {
@@ -136,17 +166,15 @@ export function parseArguments(words: readonly string[]): Command {
   }
   if (command === "check") {
     const cures = new Map<number, readonly string[]>();
-    let withoutRules = false;
     for (let index = 0; index < rest.length; index += 1) {
-      if (rest[index] === "--without-rules") withoutRules = true;
-      else if (rest[index] === "--cured") {
+      if (rest[index] === "--cured") {
         index += 1;
         const match = /^(\d+)=([0-9a-f]+(?:,[0-9a-f]+)*)$/iu.exec(rest[index] ?? "") ?? refuse("--cured takes <run id>=<sha>[,<sha>]");
         const run = Number(match[1]);
         cures.set(run, [...cures.get(run) ?? [], ...(match[2] ?? "").split(",")]);
       } else refuse(`unknown option ${String(rest[index])}`);
     }
-    return { command, cures, withoutRules };
+    return { command, cures };
   }
   if (command === "start" && rest[0] === "--measure") {
     const lanes: string[] = [];
@@ -175,15 +203,15 @@ const say = (line: string): void => { process.stdout.write(`${line}\n`); };
 const present = (file: string): boolean => existsSync(path.join(projectRoot, file));
 const remote = () => githubRemote(execute("git", ["remote", "-v"]));
 const head = (): string => git("rev-parse", "--verify", "HEAD^{commit}");
-const clean = (): boolean => git("status", "--porcelain=v1", "--untracked-files=all") === "";
+const changes = (): string[] => uncommitted(gitText("status", "--porcelain=v1", "-z", "--untracked-files=all"));
 const currentBranch = (): string | null => {
   const result = spawnSync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd: projectRoot, encoding: "utf8" });
   return result.status === 0 ? result.stdout.trim() : null;
 };
 const lines = (file: string): string[] => existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
-/** A file of this script's own below the Git directory. */
+/** A file of this script's own, where every checkout of the computer finds it. */
 function kept(name: string): string {
-  const file = path.resolve(projectRoot, git("rev-parse", "--git-path", `hosted-start/${name}`));
+  const file = path.join(stateDirectory(process.env, homedir()), name);
   mkdirSync(path.dirname(file), { recursive: true });
   return file;
 }
@@ -194,7 +222,7 @@ function openFailures(slug: string, cures: ReadonlyMap<number, readonly string[]
   const runs = gh<Run[]>(slug, "run", "list", "--limit", "1000", "--json", RUN_FIELDS);
   return unansweredRuns(runs, contained, isAncestor).flatMap((red) => {
     const named = (cures.get(red.databaseId) ?? []).map((cure) => git("rev-parse", "--verify", `${cure}^{commit}`));
-    const failed = jobsOf(slug, red.databaseId).filter((job) => !PASSING.has(job.conclusion) && !job.name.includes("verify-complete")).map((job) => job.name);
+    const failed = failedJobs(jobsOf(slug, red.databaseId));
     const gap = cureGaps(red, named, failed.length, contained, isAncestor);
     const shown = `${String(red.databaseId)}  ${red.workflowName}  ${red.headBranch}  ${red.headSha.slice(0, 9)}  ${red.createdAt}  [${failed.join(", ")}]`;
     if (gap === null) say(`   cured  ${shown}`);
@@ -213,17 +241,36 @@ function runRules(): string[] {
   });
 }
 
+function staleGenerated(): string[] {
+  say(`   not run here: ${UNCHECKED_GENERATORS}`);
+  return GENERATORS.flatMap((command) => {
+    const result = spawnSync(process.execPath, command, { cwd: projectRoot, encoding: "utf8" });
+    return result.status === 0 ? [] : [`${command.join(" ")}: ${(result.stderr.trim() || result.stdout.trim()).split("\n")[0] ?? ""}`];
+  });
+}
+
+/** Why a test file cannot run without a build here, by the list made by hand or by what it imports. */
+function buildNeeds(): (file: string) => string | null {
+  const manifests = git("ls-files", "-z", "--", "*package.json").split("\0").filter(Boolean)
+    .map((file) => JSON.parse(readFileSync(path.join(projectRoot, file), "utf8")) as { name?: string; exports?: object });
+  const packages = new Map(manifests.map(({ name, exports }) => [name ?? "", exports ?? {}]));
+  const sources = new Map<string, string | null>();
+  const read = (file: string): string | null => {
+    if (!sources.has(file)) sources.set(file, /\.[cm]?tsx?$/u.test(file) && present(file) ? readFileSync(path.join(projectRoot, file), "utf8") : null);
+    return sources.get(file) ?? null;
+  };
+  return (file) => GITHUB_ONLY.get(file) ?? compiledNeed(file, read, packages);
+}
+
 function localTests(name: string, slug: string, contained: ReadonlySet<string>): string[] {
   // What the remote's mainline and track branches hold was green when it got there.
   const integrated = git("for-each-ref", "--format=%(refname)", `refs/remotes/${name}/main`, `refs/remotes/${name}/tracks-*`).split("\n").filter(Boolean);
   if (integrated.length === 0) throw new Error(`no main or track branch of ${name} is known here; run \`git fetch ${name}\``);
   const base = git("merge-base", "HEAD", ...integrated);
   const changed = git("diff", "--name-only", "--no-renames", "--diff-filter=ACMR", base, "HEAD").split("\n").filter(isTestFile);
-  const gone = [...GITHUB_ONLY.keys()].filter((file) => !present(file));
-  if (gone.length > 0) return gone.map((file) => `the list of tests for GitHub names a file that does not exist: ${file}`);
   const records = lines(kept("tests.tsv")).map((line) => {
-    const [commit = "", blob = "", file = ""] = line.split("\t");
-    return { commit, blob, file };
+    const [blob = "", file = ""] = line.split("\t");
+    return { blob, file };
   });
   const hosted = new Map([...new Set(changed.map(hostedWorkflow))].flatMap((workflow) => workflow === null ? [] : [[
     workflow,
@@ -231,19 +278,19 @@ function localTests(name: string, slug: string, contained: ReadonlySet<string>):
       .filter((run) => run.event === "workflow_dispatch" || run.event === "schedule").map((run) => run.headSha).filter((sha) => contained.has(sha)))],
   ] as const]));
   const tip = head();
-  const commits = new Set([tip, ...records.map((record) => record.commit), ...[...hosted.values()].flat()]);
+  const commits = new Set([tip, ...[...hosted.values()].flat()]);
   const names = [...commits].flatMap((commit) => changed.map((file) => `${commit}:${file}`));
   const objects = names.length === 0 ? [] : execute("git", ["cat-file", "--batch-check=%(objectname)"], `${names.join("\n")}\n`).split("\n");
   const blobs = new Map(names.map((name, index) => [name, objects[index]?.endsWith(" missing") === false ? objects[index] : null]));
-  const unproven = unprovenTests({ changed, head: tip, contained, blobAt: (commit, file) => blobs.get(`${commit}:${file}`) ?? null, records, hosted, githubOnly: GITHUB_ONLY });
+  const unproven = unprovenTests({ changed, head: tip, contained, blobAt: (commit, file) => blobs.get(`${commit}:${file}`) ?? null, records, hosted, buildNeed: buildNeeds() });
   say(`   ${String(changed.length)} test files changed since ${base.slice(0, 9)}; only GitHub runs ${String(unproven.githubOnly.length)}:`);
   for (const [file, reason] of unproven.githubOnly) say(`     ${file}: ${reason}`);
   return unproven.missing.map((file) => `never green in this content, here (\`test\`) or on GitHub: ${file}`);
 }
 
-function check(cures: ReadonlyMap<number, readonly string[]>, withoutRules: boolean): boolean {
+function check(cures: ReadonlyMap<number, readonly string[]>): boolean {
   const tip = head();
-  const receipt = kept(`${tip}.json`);
+  const receipt = kept(`receipts/${tip}.json`);
   rmSync(receipt, { force: true });
   const failed: string[] = [];
   const step = (name: string, findings: () => readonly string[]): void => {
@@ -251,7 +298,8 @@ function check(cures: ReadonlyMap<number, readonly string[]>, withoutRules: bool
     try {
       found = findings();
     } catch (error: unknown) {
-      found = [error instanceof Error ? error.message : String(error)];
+      // One sentence says why a step could not run; a stack or a command's whole output does not belong here.
+      found = [(error instanceof Error ? error.message : String(error)).split("\n")[0] ?? ""];
     }
     say(`== ${name}: ${found.length === 0 ? "ok" : "NOT OK"}`);
     for (const line of found) say(`   ${line}`);
@@ -259,20 +307,20 @@ function check(cures: ReadonlyMap<number, readonly string[]>, withoutRules: bool
   };
   const contained = new Set(git("rev-list", "HEAD").split("\n"));
   const branch = currentBranch();
-  step("clean tree and named branch", () => {
-    assertCleanCommittedHead(projectRoot);
-    return branch === null ? ["HEAD is not on a named branch"] : [];
-  });
+  step("clean tree and named branch", () => [
+    ...changes().map((file) => `not committed: ${file}`),
+    ...(branch === null ? ["HEAD is not on a named branch"] : []),
+  ]);
   step("what the push publishes", () => privateFindings(publishedCommits(gitText, remote().name), homedir()));
   step("known red runs", () => openFailures(remote().slug, cures, contained));
-  if (!withoutRules) step("rules", runRules);
+  step("rules", runRules);
+  step("generators", staleGenerated);
   step("changed tests", () => {
     const { name, slug } = remote();
     return localTests(name, slug, contained);
   });
   step("HEAD unchanged", () => head() === tip ? [] : ["HEAD moved while the check ran"]);
   if (failed.length > 0) say(`NOT READY ${tip}: ${failed.join(", ")}`);
-  else if (withoutRules) say(`NO RECEIPT ${tip}: the rules did not run`);
   else {
     writeFileSync(receipt, `${JSON.stringify({ sha: tip, branch, at: new Date().toISOString(), cures: Object.fromEntries(cures) })}\n`);
     say(`READY ${tip}; compiling is checked by \`start ${COMPILE_LANE}\``);
@@ -285,8 +333,10 @@ function testFiles(files: readonly string[]): boolean {
     if (!present(file)) throw new Error(`no such test file: ${file}`);
     if (!isTestFile(file) || NEEDS_A_LANE.test(file)) throw new Error(`not a test that runs here: ${file}`);
   }
-  const tip = head();
-  const committed = clean();
+  const committed = changes().length === 0;
+  // What ran: a file that changes under the run leaves no record.
+  const contents = () => files.map((file) => `${git("hash-object", "--", file)}\t${file}`);
+  const ran = contents();
   const packageOf = (file: string): string => {
     let directory = path.dirname(file);
     while (directory !== "." && !present(path.join(directory, "package.json"))) directory = path.dirname(directory);
@@ -305,10 +355,12 @@ function testFiles(files: readonly string[]): boolean {
     green &&= result.status === 0;
   }
   if (!green) return false;
-  if (!committed || !clean() || head() !== tip) say("not recorded: the tree is not clean, so the run belongs to no commit");
+  if (!committed || changes().length > 0 || contents().join() !== ran.join()) say("not recorded: the tree is not clean, so the run may rest on what is never committed");
   else {
-    appendFileSync(kept("tests.tsv"), files.map((file) => `${tip}\t${git("rev-parse", `${tip}:${file}`)}\t${file}\n`).join(""));
-    say(`recorded ${String(files.length)} test file(s) as green at ${tip.slice(0, 9)}`);
+    const records = kept("tests.tsv");
+    const known = new Set(lines(records));
+    appendFileSync(records, ran.filter((record) => !known.has(record)).map((record) => `${record}\n`).join(""));
+    say(`recorded ${String(files.length)} test file(s) as green in their present content`);
   }
   return true;
 }
@@ -349,7 +401,7 @@ async function start(lanes: readonly string[]): Promise<boolean> {
   const refusal = startRefusal({
     lanes,
     branch,
-    receipt: existsSync(kept(`${tip}.json`)),
+    receipt: existsSync(kept(`receipts/${tip}.json`)),
     compileGreen: ofCommit<Run[]>(compileWorkflow, "--status", "success", "--json", "databaseId").some((run) => compiled(jobsOf(slug, run.databaseId))),
     compilesEverything: manifest.scripts?.["check:all-types"] !== undefined,
     started: new Set(lines(startedFile)),
@@ -386,7 +438,7 @@ if (import.meta.main) {
   try {
     const parsed = parseArguments(process.argv.slice(2));
     const done = parsed.command === "test" ? testFiles(parsed.files)
-      : parsed.command === "check" ? check(parsed.cures, parsed.withoutRules)
+      : parsed.command === "check" ? check(parsed.cures)
         : parsed.command === "start" ? await start(parsed.lanes) : await measure(parsed.lanes, parsed.inputs);
     process.exitCode = done ? 0 : 1;
   } catch (error: unknown) {
