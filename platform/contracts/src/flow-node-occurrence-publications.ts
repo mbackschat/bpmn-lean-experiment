@@ -109,8 +109,8 @@ export type FlowNodeOccurrenceTransition = DeepReadonly<{
 }>;
 
 /**
- * The occurrence facts of one committed input, over the same revisions as its execution batch; `transitions` is
- * empty when the input began and ended no occurrence.
+ * The occurrence facts of one execution batch, over the same revisions; `transitions` is empty when these micro-steps
+ * began and ended no occurrence.
  */
 export type FlowNodeOccurrenceBatch = DeepReadonly<{
   commandId: string;

@@ -74,7 +74,10 @@ export type CommittedTransitionRecord = DeepReadonly<{
   sourceType: string | null;
 }>;
 
-/** The micro-steps of one committed input, numbered as consecutive revisions. */
+/**
+ * Micro-steps of one committed input, numbered as consecutive revisions. A long input has several batches, one after another
+ * with the same `commandId`; the first of them begins with the role `input`, and a page may end between two.
+ */
 export type CommittedTransitionBatch = DeepReadonly<{
   commandId: string;
   fromRevision: number;

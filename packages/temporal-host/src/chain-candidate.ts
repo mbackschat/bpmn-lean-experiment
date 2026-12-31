@@ -14,7 +14,7 @@ import { answeredInput, carriedInputs, inputLedgerReserveBytes, type RecordedInp
 import type { PopulationCarry, PopulationScope } from "./population-contract.js";
 import { distinctAddresses } from "./population-registry.js";
 import type { HostView, JsonValue, KernelPort, PopulationPort, ReachOutcome, StepRefusal } from "./port.js";
-import { appendJournal, lastBatchBytes, type PublicationCursor, type PublicationLog } from "./publication.js";
+import { appendJournal, lastInputBytes, type PublicationCursor, type PublicationLog } from "./publication.js";
 import type { RefusedStep } from "./run-weight.js";
 
 /** What every candidate of one Run shares; `programBytes` is the wire program's, measured once. */
@@ -222,10 +222,11 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
   const activityRequestBytes = (plan?.startEffects ?? []).map(canonicalBytes);
   const scriptRequestBytes = (plan?.evaluateScripts ?? []).map(canonicalBytes);
   const timers = plan?.armTimers.length ?? 0;
-  const batchBytes = lastBatchBytes(log, next);
+  const published = lastInputBytes(log, next);
   const refused = chainRefusal({
     stateBytes,
-    batchBytes,
+    batchBytes: published.all,
+    largestPairBytes: published.largestPair,
     activityRequestBytes,
     scriptRequestBytes,
     unservableHandlers: (plan?.startEffects ?? []).filter((request) => handlerKeyRefusal(request) !== null).length,
@@ -235,6 +236,6 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
       holdReserveBytes(activityRequestBytes.length + scriptRequestBytes.length + timers)) +
       inputLedgerReserveBytes + haltReserveBytes,
   });
-  return refused === null ? { committed: true, state, view, log: next, carry, answer, stateBytes, batchBytes }
-    : { ...capacityRefusal(refused), candidate: { stateBytes, batchBytes } };
+  return refused === null ? { committed: true, state, view, log: next, carry, answer, stateBytes, batchBytes: published.all }
+    : { ...capacityRefusal(refused), candidate: { stateBytes, batchBytes: published.all } };
 }

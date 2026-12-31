@@ -51,6 +51,7 @@ const retained = {
     startBytes: [64 * KiB, laterOnly],
     stimulusBytes: [64 * KiB, laterOnly],
     publicationBatchBytes: [64 * KiB, nextStep],
+    inputPublicationBytes: [160 * KiB, nextStep],
     closureUnits: [10_000, nextStep],
     queryBytes: [192 * KiB, laterOnly],
     effectResultBytes: [64 * KiB, nextStep],

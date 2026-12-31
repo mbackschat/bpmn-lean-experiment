@@ -1,6 +1,6 @@
 /**
- * The units of one step the host runs the kernel for (`chainCapacity.closureUnits`): past them no step fits its publication
- * batch, so the host refuses it there with that bound's code instead of having the kernel run it to the end first, which
+ * The units of one step the host runs the kernel for (`chainCapacity.closureUnits`): past them no step fits what an input may
+ * publish, so the host refuses it there with that bound's code instead of having the kernel run it to the end first, which
  * can outlast the time Temporal gives a Workflow Task.
  */
 import assert from "node:assert/strict";
@@ -13,7 +13,7 @@ import { flows, model, timer } from "./fixtures/service-tasks.ts";
 const { kernelPort } = await import(new URL("../dist/kernel-port.js", import.meta.url).href) as typeof import("../src/kernel-port.ts");
 const { populationPort } = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
 const { chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
-const { appendJournal, openLog } = await import(new URL("../dist/publication.js", import.meta.url).href) as typeof import("../src/publication.ts");
+const { appendJournal, lastInputBytes, openLog } = await import(new URL("../dist/publication.js", import.meta.url).href) as typeof import("../src/publication.ts");
 
 const manual = (id: string): string => `<bpmn:manualTask id="${id}"/>`;
 const link = (kind: "Throw" | "Catch"): string =>
@@ -50,8 +50,9 @@ test("a program with a Link Event keeps its whole budget, since a Link Event pub
   assert.deepEqual(started(linked, chainCapacity.closureUnits + 1), byKernel);
 });
 
-test("no step of so many units would fit its publication batch, each transition as short as one can be", () => {
+test("no step of so many units would fit what an input may publish, each transition as short as one can be", () => {
   const shortest = { cause: "", element: null, started: [], ended: [] } as never;
-  const log = appendJournal(openLog({ revision: 0, sourceTypes: [] }), "", Array.from({ length: chainCapacity.closureUnits }, () => shortest));
-  assert.ok(log.batchBytes[0]! > chainCapacity.publicationBatchBytes);
+  const before = openLog({ revision: 0, sourceTypes: [] });
+  const log = appendJournal(before, "", Array.from({ length: chainCapacity.closureUnits }, () => shortest));
+  assert.ok(lastInputBytes(before, log).all > chainCapacity.inputPublicationBytes);
 });

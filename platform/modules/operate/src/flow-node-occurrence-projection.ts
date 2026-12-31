@@ -411,7 +411,7 @@ function foldPage(
   return true;
 }
 
-/** Every committed input has one occurrence batch over the same command and revisions as its execution batch. */
+/** Every execution batch has one occurrence batch over the same command and revisions. */
 function requireAlignedBatch(
   occurrence: FlowNodeOccurrenceBatch,
   execution: AdmittingExecution,
