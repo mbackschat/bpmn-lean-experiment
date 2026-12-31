@@ -197,7 +197,7 @@ test("answers a type error of the work as an internal failure and only one of th
 test("a task nobody can tell of now is no 404 to whoever opens it or acts on it, and the answer says what is known", async () => {
   const caused = new WorkTaskNotKnownError(new TypeError("damaged"));
   const unread = "This task cannot be read at the moment. Try again in a moment. A claim on it stays as it is.";
-  const notFound = "This task was not found. It is probably done already, but not every open Process instance was read recently, so that is not certain. A claim on it stays as it is.";
+  const notFound = "This task was not found. It may be done already, or its Process instance ended or was stopped. Not every open Process instance was read recently, so none of that is certain: try again later, or ask an operator. A claim on it stays as it is.";
   for (const [failure, message, reports] of [[new WorkTaskNotKnownError(), unread, []], [caused, unread, [caused]], [new WorkTaskNotFoundError(), notFound, []]] as const) {
     const recorded = recordingInternalFailures();
     const fail = async () => { throw failure; };
