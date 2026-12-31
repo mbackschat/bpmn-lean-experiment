@@ -405,7 +405,7 @@ function snapshotUnavailable(message: string): Response {
 
 function unavailableMessage(error: WorkSnapshotUnavailableError): string {
   if (error instanceof WorkTaskNotFoundError) {
-    return "This task was not found. It may be done already, or its Process instance ended or was stopped. Not every open Process instance was read recently, so none of that is certain: try again later, or ask an operator. A claim on it stays as it is.";
+    return "This task was not found. It may be done already, or its Process instance ended or was stopped. Not every open Process instance was read recently, or the platform lost the record of one, so none of that is certain: try again later, or ask an operator. A claim on it stays as it is.";
   }
   if (error instanceof WorkTaskNeedsNotKnownError) {
     return "What this task asks for cannot be read at the moment. Open it again in a moment; if that does not help, tell whoever runs the platform.";

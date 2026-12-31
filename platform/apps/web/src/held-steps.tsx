@@ -74,8 +74,14 @@ const warningId = "held-step-release-warning";
 /** The steps that wait because the engine could not use what their attempt brought, each with the one operation there is on it. */
 export function HeldSteps({ entries, releases }: Readonly<{ entries: readonly PublicListedHeldStep[]; releases: HeldStepReleases }>) {
   const [asked, setAsked] = useState<PublicHeldStep | null>(null);
+  const [closed, setClosed] = useState<PublicHeldStep | null>(null);
   const { notice, busy } = releases;
-  if (entries.length === 0 && notice === null) return null;
+  // The page reads its list again while a question is open. One whose hold is gone is forgotten here, or it would come back with the next held step.
+  if (asked !== null && !entries.some((held) => heldStepKey(held) === heldStepKey(asked))) {
+    setAsked(null);
+    setClosed(asked);
+  }
+  if (entries.length === 0 && notice === null && closed === null) return null;
   const heading = "Held steps";
   return (
     <section className={styles.held} data-ui="held-steps" aria-label={heading}>
@@ -93,10 +99,18 @@ export function HeldSteps({ entries, releases }: Readonly<{ entries: readonly Pu
       {notice?.resubmit === true ? (
         <div><Button isDisabled={busy} onPress={releases.resubmit}>{retainedIncidentActionLabel("releaseHeldStep")}</Button></div>
       ) : null}
+      {closed === null ? null : (
+        <p className={styles.status} role="status">
+          {`The question about step ${closed.heldStep.id.occurrence.elementId} was closed, because the list does not show this hold any more. No further attempt was asked for.`}
+        </p>
+      )}
       {entries.length === 0 ? null : (
         <DataTable
           aria-label={heading}
-          columns={columnsFor(releases, setAsked)}
+          columns={columnsFor(releases, (held) => {
+            setClosed(null);
+            setAsked(held);
+          })}
           responsiveMode={DataTableResponsiveMode.Cards}
           rowId={heldStepKey}
           rows={entries}

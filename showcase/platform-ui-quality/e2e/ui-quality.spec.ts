@@ -306,7 +306,8 @@ test("a new instance is told in a line behind the tasks, which goes by itself on
 test("a task beside one that was just answered says that it may be over, and stays usable @responsive", async ({ page }) => {
   await openFixture(page, { work: FixtureWorkState.Reviewed });
   const tasks = page.getByRole("table", { name: "Current tasks" });
-  const mark = tasks.getByText("Something was done in this Process instance just now, so this may be over.");
+  // The row's filter looks for the mark inside the row, so the mark must not be sought in the table.
+  const mark = page.getByText("Something was done in this Process instance since this was read, so this may be over.");
   await expect(mark).toHaveCount(1);
   await expect(tasks.getByRole("row").filter({ has: mark })).toContainText(fixtureLabels.task);
   await expect(tasks.getByRole("button", { name: `Edit task: ${fixtureLabels.task}`, exact: true })).toBeEnabled();

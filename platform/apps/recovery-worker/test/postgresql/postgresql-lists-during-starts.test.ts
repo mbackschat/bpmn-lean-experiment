@@ -69,14 +69,13 @@ if (baseUrl === undefined) {
     await runtime.query({ text: `UPDATE ${tables.items} SET observed_at = observed_at - ($1::bigint * interval '1 millisecond')`, values: [milliseconds] });
   };
 
-  test("the statement of the backup guide has lost instances recorded again from their starts, and their entries come back, and the next one ends the notice", async () => {
+  test("the statements of the backup guide bring lost instances back from their starts, and end the notice only once none of those is missing", async () => {
     const guide = await readFile(new URL("../../../../../docs/BACKUP-AND-RESTORE-GUIDE.md", import.meta.url), "utf8");
-    const [, statement, settle] = /^## If records of instances are lost\n[^]*?```sql\n([^]*?)```[^]*?```sql\n([^]*?)```/mu.exec(guide)!;
+    const [, statement, settlement] = /^## If records of instances are lost\n[^]*?```sql\n([^]*?)```[^]*?```sql\n([^]*?)```/mu.exec(guide)!;
     const [starts, operate, work] = [new PostgresqlConfirmedProcessInstanceRepository(runtime), new PostgresqlProcessInstanceRepository(runtime), new PostgresqlWorkRepository(runtime)];
     const delivery = new PostgresqlConfirmedRegistrationRecoveryStep({
       runtime, work, operate: { recordConfirmedProcessInstance: async (session, publication) => { await operate.recordConfirmed(session, publication); } },
     });
-    const ids = ["kept", "lostHere", "lostThere"];
     const pending = new PostgresqlDefinitionsRecoveryCandidateSource(runtime);
     const deliver = async () => {
       for (const key of await pending.listCandidateKeys(DefinitionsRecoveryFamily.ConfirmedRegistration, 1_000)) {
@@ -84,39 +83,65 @@ if (baseUrl === undefined) {
         if ("apply" in step) await runtime.transaction(async (session) => { await step.apply(session); });
       }
     };
-    for (const id of ids) await starts.confirm(processPublication(id));
-    await deliver();
-    await runtime.query({ text: `
-      DELETE FROM bpmn_platform.operate_process_instances WHERE process_instance_id = 'lostHere';
-      DELETE FROM bpmn_platform.work_processes WHERE process_instance_id = 'lostThere'` });
+    /** The instances that the first statement names. */
+    const askAgain = async () => (await runtime.query({ text: statement! })).rows.map((row) => row.convert_from).toSorted();
+    /** What the second one returns. The driver gives several statements at once no rows of their own. */
+    const settle = async () => await runtime.withDedicatedSession(async (session) => {
+      const answers = [];
+      for (const text of settlement!.split(";\n").filter((part) => part.trim() !== "")) answers.push(await session.query({ text }));
+      return answers.at(-2)!.rows;
+    });
+    const settled = (operations: number, tasks: number) => [{ settled_for_operations: String(operations), settled_for_tasks: String(tasks) }];
+    const losses = async () => {
+      const [incidents, tasks] = lists();
+      const { lost, lostTasks } = await incidents.read();
+      return [lost, (await tasks.read()).lost, lostTasks];
+    };
+    /** What each list shows after a new reading. */
     const told = async () => {
+      await runtime.query({ text: "SELECT pg_sleep(0.003)" });
       const answers = [];
       for (const list of lists()) {
         await turn(list, 1);
-        const { told, lost } = await list.read();
-        answers.push([told.toSorted(), lost]);
+        answers.push((await list.read()).told.toSorted());
       }
       return answers;
     };
-    assert.deepEqual(await told(), [[["kept", "lostThere"], 1], [["kept", "lostHere"], 1]]);
-    const { rows } = await runtime.query({ text: statement! });
-    assert.deepEqual(rows.map((row) => row.convert_from).toSorted(), ["lostHere", "lostThere"]);
+
+    const open = ["kept", "lostBoth", "lostHere", "lostThere"];
+    for (const id of [...open, "past"]) await starts.confirm(processPublication(id));
     await deliver();
-    await runtime.query({ text: "SELECT pg_sleep(0.003)" });
-    assert.deepEqual(await told(), [[ids, 1], [ids, 1]], "how many were lost stays known");
-    assert.deepEqual((await runtime.query({ text: statement! })).rows, []);
-    const lostTasks = async () => (await lists()[0].read()).lostTasks;
-    assert.equal(await lostTasks(), 1, "the incidents tell what the tasks lack");
-    await runtime.query({ text: settle! });
-    assert.deepEqual([await told(), await lostTasks()], [[[ids, 0], [ids, 0]], 0]);
+    for (const list of lists()) await list.end("past");
+    await runtime.query({ text: `
+      DELETE FROM bpmn_platform.operate_process_instances WHERE process_instance_id IN ('lostHere', 'lostBoth', 'past');
+      DELETE FROM bpmn_platform.work_processes WHERE process_instance_id IN ('lostThere', 'lostBoth', 'past')` });
+    assert.deepEqual([await told(), await losses()], [[["kept", "lostThere"], ["kept", "lostHere"]], [3, 3, 3]]);
+    assert.deepEqual([await settle(), await losses()], [[], [3, 3, 3]], "nothing is settled while an instance can still be recorded again");
+
+    assert.deepEqual(await askAgain(), ["lostBoth", "lostHere", "lostThere", "past"]);
+    assert.deepEqual([await settle(), await losses()], [[], [3, 3, 3]], "nor before the Workers have done it");
+    await deliver();
+    assert.deepEqual(await askAgain(), []);
+    assert.deepEqual([await told(), await losses()], [[open, open], [3, 3, 3]], "one that has ended leaves the lists again, and how many were lost stays known");
+    assert.deepEqual([await settle(), await losses()], [settled(3, 3), [0, 0, 0]]);
+
     await start("later");
-    await runtime.query({ text: "SELECT pg_sleep(0.003)" });
-    const all = [...ids, "later"].toSorted();
-    assert.deepEqual(await told(), [[all, 0], [all, 0]], "new instances change nothing in it");
-    await runtime.query({ text: "DELETE FROM bpmn_platform.work_processes WHERE process_instance_id = 'kept'" });
-    await runtime.query({ text: "SELECT pg_sleep(0.003)" });
-    assert.deepEqual(await told(), [[all, 0], [all.filter((id) => id !== "kept"), 1]], "the next loss is told again");
-    assert.equal(await lostTasks(), 1);
+    const all = [...open, "later"].toSorted();
+    assert.deepEqual([await told(), await losses()], [[all, all], [0, 0, 0]], "new instances change nothing in it");
+    await runtime.query({ text: `
+      CREATE TABLE bpmn_platform.put_aside AS SELECT * FROM bpmn_platform.work_processes WHERE process_instance_id = 'later';
+      DELETE FROM bpmn_platform.work_processes WHERE process_instance_id IN ('kept', 'later')` });
+    assert.deepEqual([await settle(), await losses()], [[], [0, 2, 2]], "the next loss is told again, and is not settled with the one before");
+    assert.deepEqual(await askAgain(), ["kept"], "of the other one nothing is left but its number");
+    await deliver();
+    assert.deepEqual([await settle(), await losses()], [settled(3, 5), [0, 0, 0]], "the operator decides about one without a start");
+
+    await runtime.query({ text: `
+      INSERT INTO bpmn_platform.work_processes SELECT * FROM bpmn_platform.put_aside;
+      DROP TABLE bpmn_platform.put_aside` });
+    assert.deepEqual([await settle(), await losses()], [settled(3, 4), [0, 0, 0]], "a row put back by hand is counted anew");
+    await runtime.query({ text: "DELETE FROM bpmn_platform.work_processes WHERE process_instance_id = 'lostHere'" });
+    assert.deepEqual(await losses(), [0, 1, 1]);
   });
 
   test("a shared reading of the tasks has the claims of now, also those another server took", async () => {

@@ -175,8 +175,6 @@ A business key is what a business calls an instance, such as an order number. It
 - A Call Activity can compute a key of any length. The list shows its first 255 characters and "…".
 - Where the keys cannot be read, the list goes on without them, and the server's log says so once.
 
-`unread`, `lostRecords` and `unrecordedInstances` say that the list lacks tasks: those of [instances it could not read or whose record is lost](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) and of [instances not taken up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-that-are-in-no-list-yet). `aged` says [how old it is](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is).
-
 The tasks stand in the order in which they are [to be worked on](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers), and `omittedTasks` counts those that are not shown. The tasks of one instance follow the exact Unicode scalar order of task Process identity and BPMN element identity, then the numeric activation. No locale collation, normalization, or Workflow identity enters ordering.
 
 ## Current actor and authorization

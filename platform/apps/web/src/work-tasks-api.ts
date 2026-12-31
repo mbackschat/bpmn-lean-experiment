@@ -28,6 +28,8 @@ import type {
   WirePosition,
 } from "@bpmn-lean/platform-contracts";
 
+import { browserFetch } from "./browser-fetch.ts";
+
 export class WorkApiError extends Error {
   readonly status: number;
   readonly code: WorkApiErrorCode;
@@ -65,7 +67,7 @@ export class WorkApiClient {
       throw new TypeError("Work API base URL must use HTTP or HTTPS");
     }
     this.#origin = url.origin;
-    this.#fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetcher ?? browserFetch;
   }
 
   listTasks(): Promise<WorkTaskSnapshot> {
