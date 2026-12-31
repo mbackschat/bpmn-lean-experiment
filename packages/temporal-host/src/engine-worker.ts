@@ -25,6 +25,8 @@ const readyMs = 20_000;
 
 class JudgingWorker extends DiscardableWorker {
   readonly #stopping = new AbortController();
+  /** For the measurement alone: hears what the gate does, and takes it away as `null`. */
+  onGate: ((event: string, runId: string) => void) | null = () => undefined;
   readonly #gate = new RebuildGate(this.#stopping.signal, (event, rebuild, cause) => { this.#tell(event, rebuild, cause); });
 
   /**
@@ -56,7 +58,7 @@ class JudgingWorker extends DiscardableWorker {
     const { client } = this;
     const { runId } = activation;
     // A replay Worker has no server and rebuilds one Run after the other. A Workflow of another type has little to rebuild.
-    if (client === undefined || runId == null || init.workflowType !== workflowType || activation.isReplaying !== true) return build();
+    if (this.onGate === null || client === undefined || runId == null || init.workflowType !== workflowType || activation.isReplaying !== true) return build();
     const workflowId = init.workflowId ?? "";
     const leave = await this.#gate.enter({ workflowId, runId, taskMs: Number(init.workflowTaskTimeout?.seconds ?? 0) * 1_000, attempt: () => attemptOf(client, workflowId, runId) });
     try {
@@ -69,6 +71,7 @@ class JudgingWorker extends DiscardableWorker {
   }
 
   #tell(event: GateEvent, { workflowId, runId, taskMs }: Rebuild, cause: unknown): void {
+    this.onGate?.(event, runId);
     if (event === GateEvent.OpenedOverIt) {
       this.logger.warn("An instance takes longer to be rebuilt from its history than its Workflow Task may last, and others are rebuilt beside it now", { workflowId, runId, taskMs });
     }
