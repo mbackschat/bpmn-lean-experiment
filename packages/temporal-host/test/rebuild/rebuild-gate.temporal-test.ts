@@ -325,13 +325,21 @@ test("after an outage ten instances make up for what they missed beside each oth
         return Math.round(performance.now() - begunMs.get(runId)!);
       }));
       const homeMs = sinceStart();
-      /** How often each element of `chain` waits, once `done` says so. */
-      const waitsOf = async ({ id }: Chain, done: (waits: Readonly<Record<string, number>>) => boolean): Promise<Readonly<Record<string, number>>> =>
-        until(`the waits of ${id}`, async () => {
+      /** How often each element of `chain` waits, once `done` says so. If it never does, the failure tells how many steps each instance took and what waits. */
+      const waitsOf = async ({ id }: Chain, done: (waits: Readonly<Record<string, number>>) => boolean): Promise<Readonly<Record<string, number>>> => {
+        const read = async (of: string) => {
+          const { revision, view } = await client.hostView(of);
           const waits: Record<string, number> = {};
-          for (const { id: { elementId } } of (await client.hostView(id)).view?.openWaits ?? []) waits[elementId] = (waits[elementId] ?? 0) + 1;
-          return waits;
-        }, done, Math.max(1, madeUpMs - sinceStart()));
+          for (const { id: { elementId } } of view?.openWaits ?? []) waits[elementId] = (waits[elementId] ?? 0) + 1;
+          return { revision, waits };
+        };
+        try {
+          return (await until(`the waits of ${id}`, () => read(id), ({ waits }) => done(waits), Math.max(1, madeUpMs - sinceStart()))).waits;
+        } catch (error) {
+          const stand = await Promise.all(Object.values(chains).flat().map(async (chain) => `${chain.id} ${JSON.stringify(await read(chain.id))}`));
+          throw new Error(`${(error as Error).message}; ${stand.join("; ")}`, { cause: error });
+        }
+      };
       const thrown = chains.bounded.length * reminders;
       await Promise.all(chains.bounded.map(async (chain) => {
         // The deadline ends the reminders, so one that came before its turn would leave fewer.
