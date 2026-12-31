@@ -179,11 +179,10 @@ test("what the ingress says of itself is told beside the instances, and its sile
   const waiting = { instances: { held: 8_000, limit: 8_192 }, addresses: { held: 9_000, limit: 65_536 } };
   const cut = { atMs: 5_000, reached: 1_000, code: "host.population.fanOutCapacity" };
   assert.deepEqual((await asking(async () => ({ stands: [{ cause: EngineStandCause.StepWaits, sinceMs: 7_000 }], waiting,
-    cutSignals: [{ ...cut, workflowId }, { ...cut, workflowId: "of nobody", reached: 890 }, { ...cut, workflowId: null }] }))).ingress, {
+    cutSignals: [{ ...cut, processInstanceId: "ended long ago" }, { ...cut, processInstanceId: null, reached: 890 }] }))).ingress, {
     known: true, stands: [{ cause: EngineStandCause.StepWaits, sinceEpochMs: 7_000 }], waiting, cutSignals: [
-      { atEpochMs: 5_000, processInstanceId: "incident-instance", reached: 1_000 },
+      { atEpochMs: 5_000, processInstanceId: "ended long ago", reached: 1_000 },
       { atEpochMs: 5_000, processInstanceId: null, reached: 890 },
-      { atEpochMs: 5_000, processInstanceId: null, reached: 1_000 },
     ] });
   const silent = new Error("no Worker answers");
   assert.deepEqual(await asking(() => Promise.reject(silent)), { parts: [], more: false, ingress: { known: false, stands: [], waiting: null, cutSignals: [] } });

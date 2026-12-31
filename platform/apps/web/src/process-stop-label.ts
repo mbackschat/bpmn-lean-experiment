@@ -23,9 +23,10 @@ export function currentStatus({ state: { status }, stopped, released }: PublicCo
 
 const reasonTexts: Readonly<Record<ProcessStopReason, string>> = {
   [ProcessStopReason.WaitingInstancesFull]: "It came to wait for a Message or a Signal while as many instances waited as the engine takes.",
-  [ProcessStopReason.WaitedAddressesFull]: "It came to wait for a Message or a Signal while the waiting instances waited for as many different names and correlation values as the engine takes.",
+  [ProcessStopReason.WaitedAddressesFull]: "It came to wait for a Message or a Signal while all waiting instances together waited at as many points as the engine takes.",
   [ProcessStopReason.RecordPartFull]: "It came to wait for a Message or a Signal, and the part of the engine's record that its identity belongs to was full. A new instance is likely to find room.",
   [ProcessStopReason.EarlierEntry]: "An earlier instance of the same identity was ended or reset in Temporal, and what the engine still held of it stood in the way. A new instance has another identity.",
+  [ProcessStopReason.IdentityTooLong]: "It came to wait for a Message or a Signal, and its identity is longer than the engine takes note of. A new instance needs a shorter one.",
 };
 
 const withoutReason: Readonly<Record<ProcessStop, string>> = {

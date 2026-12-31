@@ -101,7 +101,7 @@ export enum CapacityBound {
 
 export const capacityCodePrefix = "host.capacity.";
 
-export function capacityCode(bound: CapacityBound): string {
+export function capacityCode<Bound extends CapacityBound>(bound: Bound): `${typeof capacityCodePrefix}${Bound}` {
   return `${capacityCodePrefix}${bound}`;
 }
 

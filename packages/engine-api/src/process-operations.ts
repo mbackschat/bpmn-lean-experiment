@@ -97,8 +97,10 @@ export type EngineFailingInstance = Readonly<{ processInstanceId: string; reason
 export type EngineFailingPart = Readonly<{ part: FailingPart["part"]; reason: FailingReason; sinceEpochMs: number | null }>;
 
 /**
- * A Signal that an instance threw and that did not reach everybody who waited for it (CIB-LIM-0144): it reached `reached`, at
- * least one more was left out and waits on, and how many there were nobody counted. Its thrower was told nothing.
+ * That Signals of an instance were not brought to everybody they were for (CIB-LIM-0144): to instances that wait on, or to a
+ * Process that one would have started. Its thrower was told nothing. `reached` counts everybody that was reached until then, by the
+ * Signals thrown before in the same cascade too; how many were left out nobody counted. `processInstanceId` is `null` for an
+ * identity too long to remember.
  */
 export type EngineCutSignal = Readonly<{ atEpochMs: number; processInstanceId: string | null; reached: number }>;
 
@@ -111,7 +113,7 @@ export type EngineIngressReading = Readonly<{
   stands: readonly Readonly<{ cause: PopulationStand["cause"]; sinceEpochMs: number | null }>[];
   /** How near it is to stopping each further instance that begins to wait, `null` where it ended or was never created. */
   waiting: WaitingRoom | null;
-  /** The newest ones, the oldest of them first. An instance that Temporal no longer names has no identity here. */
+  /** The newest ones, the oldest of them first. A broadcast from outside is not among them: its answer told its caller. */
   cutSignals: readonly EngineCutSignal[];
 }>;
 
@@ -146,22 +148,11 @@ async function ingressReading(host: EngineHost): Promise<EngineIngressReading> {
     const { stands, waiting, cutSignals } = await host.population.standing();
     return {
       known: true, stands: stands.map(({ cause, sinceMs }) => ({ cause, sinceEpochMs: sinceMs })), waiting,
-      cutSignals: await Promise.all(cutSignals.map(async ({ workflowId, atMs, reached }): Promise<EngineCutSignal> =>
-        ({ atEpochMs: atMs, processInstanceId: workflowId === null ? null : await throwerOf(host, workflowId), reached }))),
+      cutSignals: cutSignals.map(({ processInstanceId, atMs, reached }) => ({ atEpochMs: atMs, processInstanceId, reached })),
     };
   } catch (error) {
     reportUnanswered(host, error);
     return { known: false, stands: [], waiting: null, cutSignals: [] };
-  }
-}
-
-/** The instance of the chain `workflowId`, `null` where nobody can tell it now. */
-async function throwerOf(host: EngineHost, workflowId: string): Promise<string | null> {
-  try {
-    return retainedInstanceId((await within(confirmationLimitMs, host.processes.describe(workflowId)))?.memo ?? null);
-  } catch (error) {
-    reportUnanswered(host, error);
-    return null;
   }
 }
 

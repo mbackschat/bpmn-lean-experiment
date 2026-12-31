@@ -183,12 +183,14 @@ export type ProcessStop = typeof ProcessStop[keyof typeof ProcessStop];
 export const ProcessStopReason = {
   /** As many instances as the engine takes were waiting for a Message or a Signal already. */
   WaitingInstancesFull: "waitingInstancesFull",
-  /** The waiting instances waited at as many different addresses, a name with its correlation values, as the engine takes. */
+  /** The waiting instances waited at as many points as the engine takes, each instance's own counted: two that wait for one Signal are two. */
   WaitedAddressesFull: "waitedAddressesFull",
   /** The part of the engine's record that this instance belongs to was full, although the whole was not. */
   RecordPartFull: "recordPartFull",
   /** An earlier instance of the same identity ended outside the engine and left an entry that is taken for a later one. */
   EarlierEntry: "earlierEntry",
+  /** Its identity is longer than the engine takes note of. */
+  IdentityTooLong: "identityTooLong",
 } as const;
 
 export type ProcessStopReason = typeof ProcessStopReason[keyof typeof ProcessStopReason];

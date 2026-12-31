@@ -10,6 +10,8 @@ import { compareStrings } from "@bpmn-lean/kernel";
 
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
+import type { registrationCapacityCode } from "./population-registration.js";
+import type { instanceIdentityBoundCode } from "./population.js";
 import type { JsonValue, WaitAddressView } from "./port.js";
 import { shardOf } from "./shard-spread.js";
 
@@ -51,6 +53,15 @@ export const registrationSupersededCode = "host.population.registrationSupersede
 /** A registration that would hold more address keys across the population than `populationCapacity.addressKeys`. */
 export const addressKeyCapacityCode = "host.population.addressKeyCapacity";
 const ingressContinuationCode = capacityCode(CapacityBound.Continuation);
+
+/** Why a registration is not taken, and so all for which the engine halts an instance: whoever explains a halt has a word for each. */
+export type RegistrationRefusalCode =
+  | typeof registrationCapacityCode
+  | typeof addressKeyCapacityCode
+  | typeof registryShardFullCode
+  | typeof ingressContinuationCode
+  | typeof instanceIdentityBoundCode
+  | typeof registrationSupersededCode;
 
 /** A wait's address without its occurrence, which a lookup never reads. */
 export type WaitAddress = Omit<WaitAddressView, "occurrence">;
@@ -129,7 +140,7 @@ export function shardRoom(frame: RegistryShardFrame): number {
  * What became of one registration: it is the chain's `current` one, it was `refused` with a code and changed nothing, or
  * a later one of its chain `superseded` it. An earlier registration is never told a later one's verdict.
  */
-export type RegistrationVerdict = { readonly kind: "current" } | { readonly kind: "refused"; readonly code: string } | { readonly kind: "superseded" };
+export type RegistrationVerdict = { readonly kind: "current" } | { readonly kind: "refused"; readonly code: RegistrationRefusalCode } | { readonly kind: "superseded" };
 
 /**
  * The shard's registrations once one registration was applied or refused: their count at `version`, which the ingress
@@ -156,7 +167,7 @@ export function shardRegister(frame: RegistryShardFrame, state: RegistryShardSta
   admitsNew: boolean, refusedNew: string, keyRoom: number): readonly [RegistryShardState, ShardRegistered] {
   const as = (next: RegistryShardState, verdict: RegistrationVerdict = { kind: "current" }): readonly [RegistryShardState, ShardRegistered] =>
     [next, { count: next.registrations.length, keys: next.keys, version: next.version, verdict }];
-  const refused = (code: string): readonly [RegistryShardState, ShardRegistered] => as(state, { kind: "refused", code });
+  const refused = (code: RegistrationRefusalCode): readonly [RegistryShardState, ShardRegistered] => as(state, { kind: "refused", code });
   const at = state.registrations.findIndex((entry) => entry.workflowId === registration.workflowId);
   const held = at < 0 ? undefined : state.registrations[at];
   if (held !== undefined && held.revision > registration.revision) return as(state, { kind: "superseded" });

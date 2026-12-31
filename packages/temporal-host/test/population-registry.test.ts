@@ -121,6 +121,33 @@ test("a chain bringing the registered address keys to exactly 65,536 is admitted
   assert.equal(registrations.registeredAddressKeys(memory.ingress), populationCapacity.addressKeys, "the refused key is not held");
 });
 
+test("a chain that waited before is refused at its next wait once the population is full", () => {
+  let working: string | null = null;
+  const { memory, commit } = waitingPopulation(undefined, (instanceId) => instanceId === working ? [] : [signalWait(instanceId)]);
+  for (let index = 0; index < populationCapacity.registrations; index += 1) assert.equal(commit(chain(index)), null, chain(index));
+  // It took what it waited for and is at an open task, and another begins to wait meanwhile.
+  working = chain(3);
+  assert.equal(commit(chain(3)), null);
+  assert.equal(commit("Inew"), null);
+  working = null;
+  assert.equal(commit(chain(3)), registrationCapacityCode);
+  assert.equal(commit(chain(4)), null, "one that keeps waiting is not refused");
+  assert.equal(registrations.registeredAddressKeys(memory.ingress), populationCapacity.registrations, "chains at one Signal hold a key each");
+});
+
+test("a chain that comes to a step with more addresses is refused without having stopped to wait", () => {
+  const keysEach = 512;
+  const wide = populationCapacity.addressKeys / keysEach;
+  let added = 0;
+  const { commit } = waitingPopulation(undefined, (instanceId) => Array.from({ length: instanceId === "I0" ? keysEach + added : keysEach }, (_, index) => ({
+    occurrence: { processInstanceId: instanceId, elementId: `C${String(index)}`, activation: 1 },
+    message: { name: "M", channel: { name: "M", correlation: `${instanceId}:${String(index)}` } },
+  })));
+  for (let index = 0; index < wide; index += 1) assert.equal(commit(chain(index)), null, chain(index));
+  added = 1;
+  assert.equal(commit("I0"), addressKeyCapacityCode);
+});
+
 test("a shard at its own cap refuses a new chain with its own code, though the population's count would take it", () => {
   // A planted spread that sends every chain to shard 0.
   const { memory, commit } = waitingPopulation(() => 0);

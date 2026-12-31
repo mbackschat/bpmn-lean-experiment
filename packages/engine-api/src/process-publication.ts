@@ -7,7 +7,8 @@
  * retains another is an integrity failure, never a page.
  */
 import {
-  CapacityBound, ChainState, EndedUnreadableError, PageKind, addressKeyCapacityCode, capacityCode, registrationCapacityCode, registrationSupersededCode, registryShardFullCode, type Batch, type ExecutionTransition, type OccurrenceTransition,
+  CapacityBound, ChainState, EndedUnreadableError, PageKind, addressKeyCapacityCode, capacityCode, instanceIdentityBoundCode, registrationCapacityCode, registrationSupersededCode, registryShardFullCode,
+  type Batch, type ExecutionTransition, type OccurrenceTransition, type RegistrationRefusalCode,
 } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, type EngineDefinitionIdentity } from "./common.js";
@@ -44,21 +45,28 @@ export enum EngineStop {
 export enum EngineStopReason {
   /** As many instances as the engine takes were waiting for a Message or a Signal already (CIB-LIM-0143). */
   WaitingInstancesFull = "waitingInstancesFull",
-  /** The waiting instances waited at as many distinct addresses as the engine takes. */
+  /** The waiting instances waited at as many addresses as the engine takes, each instance's own counted: two at one Signal are two. */
   WaitedAddressesFull = "waitedAddressesFull",
   /** The part of the engine's record this instance belongs to was full, although the whole was not: many identities fell into one part. */
   RecordPartFull = "recordPartFull",
   /** An earlier life of the same instance identity ended outside the engine and left an entry that is taken for a later one. */
   EarlierEntry = "earlierEntry",
+  /** Its identity is longer than any deployed definition allows. */
+  IdentityTooLong = "identityTooLong",
 }
 
-const stopReasons: ReadonlyMap<string, EngineStopReason> = new Map([
-  [registrationCapacityCode, EngineStopReason.WaitingInstancesFull],
-  [addressKeyCapacityCode, EngineStopReason.WaitedAddressesFull],
-  [registryShardFullCode, EngineStopReason.RecordPartFull],
-  [capacityCode(CapacityBound.Continuation), EngineStopReason.RecordPartFull],
-  [registrationSupersededCode, EngineStopReason.EarlierEntry],
-]);
+const stopReasons: Readonly<Record<RegistrationRefusalCode, EngineStopReason>> = {
+  [registrationCapacityCode]: EngineStopReason.WaitingInstancesFull,
+  [addressKeyCapacityCode]: EngineStopReason.WaitedAddressesFull,
+  [registryShardFullCode]: EngineStopReason.RecordPartFull,
+  [capacityCode(CapacityBound.Continuation)]: EngineStopReason.RecordPartFull,
+  [registrationSupersededCode]: EngineStopReason.EarlierEntry,
+  [instanceIdentityBoundCode]: EngineStopReason.IdentityTooLong,
+};
+
+/** Of a halt that another release wrote, the code may be one that this one does not know. */
+const stopReasonOf = (code: string): EngineStopReason | undefined =>
+  Object.hasOwn(stopReasons, code) ? stopReasons[code as RegistrationRefusalCode] : undefined;
 
 /**
  * The canonical state observation (`Kernel.Run.observationJson`) as committed at `revision`. `stopped` is there exactly
@@ -155,7 +163,7 @@ async function headState(
     : chain === ChainState.EndedOutside ? EngineStop.EndedOutsideEngine
     : chain === ChainState.Ended ? EngineStop.StoppedUnknown
     : null;
-  const stopReason = stopped === EngineStop.StoppedByEngine ? stopReasons.get(halt!.code) : undefined;
+  const stopReason = stopped === EngineStop.StoppedByEngine ? stopReasonOf(halt!.code) : undefined;
   return { revision, state, ...(stopped === null ? {} : { stopped }), ...(stopReason === undefined ? {} : { stopReason }) };
 }
 

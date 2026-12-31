@@ -310,6 +310,16 @@ function stoppedAtBound(entries: readonly FanOutEntry[]): boolean {
     last.failure.code === cascadeStopCode();
 }
 
+/** The instances whose emissions the pending items still carry, first item first, each once. */
+function cutEmitters(machine: FanOutMachine): readonly string[] {
+  const emitters = new Set<string>();
+  for (let rest = machine.pending as Stack<Pending>; rest !== null; rest = rest.tail) {
+    const emitter = rest.head.tag === PendingTag.Intent ? rest.head.emitter : rest.head.emission?.emitter ?? null;
+    if (emitter !== null) emitters.add(emitter);
+  }
+  return [...emitters];
+}
+
 type SnapshotStep = Extract<FanOutStep, { readonly kind: "snapshot" }>;
 
 /** The step of each pending intent met, which every machine that still holds the intent shares. */
@@ -579,6 +589,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     }));
   },
   fanOutThrown: thrownAhead,
+  fanOutCut: cutEmitters,
   fanOutSpent: (machine) => ({ ...machine, budget: 0 }),
   fanOutReach: (machine) => machine.budget,
   stopEntryBytes,

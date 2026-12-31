@@ -21,7 +21,7 @@ import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerRoom, committedEntry, fittedAtRest, ingressContinuationCode, startIdentity, type IngressFrame } from "./population-carry.js";
-import { withCutSignal, type CutSignal } from "./cut-signals.js";
+import { withCutSignals, type CutSignal } from "./cut-signals.js";
 import { deploymentLostCode, lacksDeployment, lostDeploymentsOf, lostTimerRefusal, type AskedDeployments, type LostDeployments } from "./population-lost.js";
 import { entryBytes, fanningOut, recorded, roomFor, snapshotTaken, spent, stoppable, type AnswerBytes } from "./population-answer.js";
 import type { ClosingAnswer, ThrownSignal } from "./population-closing.js";
@@ -772,8 +772,7 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, held: IngressState
       const entries = port.hostCapacityEntries(next.entries, next.stopped, phase.stop === null ? phase.budget : 0, phase.stop ?? fanOutCapacityCode);
       const finish = phase.finish;
       if (next.stopped) {
-        const thrower = finish.kind === "committed" ? finish.chain : current.item.kind === "emit" ? current.item.reference.workflowId : null;
-        state = { ...state, cutSignals: withCutSignal(state.cutSignals, thrower, current.atMs, port.renderEntries(entries)) };
+        state = { ...state, cutSignals: withCutSignals(state.cutSignals, port.fanOutCut(phase.machine), current.atMs, port.renderEntries(entries)) };
       }
       switch (finish.kind) {
         case "committed": return [resolve(port, state, { kind: "committed", target: finish.target, cascade: entries }, finish.chain), null];

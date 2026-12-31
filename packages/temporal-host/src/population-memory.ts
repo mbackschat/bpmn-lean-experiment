@@ -47,7 +47,7 @@ import {
 } from "./population-keys.js";
 import { populationResult, takeAnswer, type CommandRecord } from "./population-record.js";
 import {
-  emptyShard, registryCapacity, registryShardOf, shardLookupAll, shardRegister, type KeyedRegistration, type RegistrationVerdict, type RegistryLookup, type RegistryShardState,
+  emptyShard, registryCapacity, registryShardOf, shardLookupAll, shardRegister, type KeyedRegistration, type RegistrationRefusalCode, type RegistrationVerdict, type RegistryLookup, type RegistryShardState,
 } from "./population-registry.js";
 import type { IngressFrame } from "./population-carry.js";
 import type { PopulationResult, TakenCommand, UnsettledEmit } from "./population-contract.js";
@@ -125,7 +125,7 @@ export class MemoryPopulation<P, S, M> {
   /** The emits the ingress deferred, in arrival order, as the Workflow's Run holds them until room frees. */
   private waiting: readonly EmitReference[] = [];
   /** The chains whose registration the ingress refused, with its code: as on Temporal, they halt after that commit. */
-  readonly halts = new Map<string, string>();
+  readonly halts = new Map<string, RegistrationRefusalCode>();
 
   constructor(
     private readonly port: PopulationPort<P, S, M>,

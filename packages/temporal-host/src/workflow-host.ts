@@ -209,7 +209,7 @@ import {
   type ProgramVerdict,
   type RunProcessArgs,
 } from "./protocol.js";
-import { distinctAddresses, registrationSupersededCode, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
+import { distinctAddresses, registrationSupersededCode, type RegistrationRefusalCode, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
 import { packMessageScan, packReceivers } from "./population-scan.js";
 import type { TaskObservation } from "./process-port.js";
 import { initialCursor, openLog, readPage } from "./publication.js";
@@ -410,7 +410,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return { outcome, handOver: { reach, registration } };
   };
   /** Halts the instance for a registration refused with `code`: it never keeps a wait no command can reach. One that is over keeps none. */
-  const haltUnregistered = (code: string): void => {
+  const haltUnregistered = (code: RegistrationRefusalCode): void => {
     if (!over()) halt = { commandId: "host:population", outcome: "unsupported", code };
   };
   /**

@@ -60,16 +60,19 @@ export type PublicRoom = DeepReadonly<{ held: number; limit: number }>;
 export type PublicWaitingRoom = DeepReadonly<{
   /** The instances that wait. */
   instances: PublicRoom;
-  /** The different addresses they wait at, a name with its correlation values. */
+  /** What each of them waits for, a name with its correlation values, counted for each: two instances that wait for one Signal are two. */
   addresses: PublicRoom;
 }>;
 
-/** A Signal that an instance threw and that did not reach everybody who waited. How many were left out nobody knows, at least one. */
+/**
+ * That Signals of an instance did not reach everybody they were for: instances that wait on, or a Process that one would have
+ * started. How many were left out nobody knows.
+ */
 export type PublicCutSignal = DeepReadonly<{
   at: string;
-  /** The instance that threw it, `null` where the platform cannot name it. */
+  /** The instance that threw them, `null` where the platform has no record of it. */
   instance: PublicProcessInstanceIdentity | null;
-  /** How many instances it reached or began. */
+  /** How many instances were reached or begun until then, also by the Signals thrown before in the same cascade. */
   reached: number;
 }>;
 

@@ -498,6 +498,11 @@ export interface PopulationPort<P, S, M> {
    * receiver, or where that comes first, those behind it. The same machine's answers hold the same objects.
    */
   readonly fanOutThrown: (machine: M) => readonly Extract<FanOutStep, { readonly kind: "snapshot" }>[];
+  /**
+   * The instances whose Signals a fan-out that stops here has not brought to everybody, the one it stops at first. A caller's
+   * own broadcast is none of theirs: its answer tells the caller.
+   */
+  readonly fanOutCut: (machine: M) => readonly string[];
   /** The machine with no receiver left to spend, so its next step stops at its next receiver as at its bound. */
   readonly fanOutSpent: (machine: M) => M;
   /** The receivers the fan-out may still reach before it stops at the next. */

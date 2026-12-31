@@ -101,6 +101,7 @@ const processStopReasons: Readonly<Record<EngineStopReason, ProcessStopReason>> 
   [EngineStopReason.WaitedAddressesFull]: ProcessStopReason.WaitedAddressesFull,
   [EngineStopReason.RecordPartFull]: ProcessStopReason.RecordPartFull,
   [EngineStopReason.EarlierEntry]: ProcessStopReason.EarlierEntry,
+  [EngineStopReason.IdentityTooLong]: ProcessStopReason.IdentityTooLong,
 };
 
 function currentExecution({ revision, state, stopped, stopReason }: EngineCommittedState): CurrentCommittedExecution {

@@ -73,6 +73,7 @@ import type {
 import { continuationBound } from "./population-carry.js";
 import { historyBudget } from "./population-history.js";
 import type { DeploymentRequestRecord } from "./population-keys.js";
+import type { RegistrationRefusalCode } from "./population-registry.js";
 import { MemoryPopulation, type PopulationChain, type PopulationChains } from "./population-memory.js";
 import { MemoryTimers, type MemoryTimerHost } from "./timer-memory.js";
 import { populationPort } from "./population-port.js";
@@ -446,7 +447,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   }
 
   /** The code the chain halted with, that of a registration its population refused. */
-  #halt(workflowId: string, chain: Chain<P, S>): string | null {
+  #halt(workflowId: string, chain: Chain<P, S>): RegistrationRefusalCode | null {
     const scope = chain.population;
     return scope === null ? null : this.#populations.get(scope.population)?.driver.halts.get(workflowId) ?? null;
   }

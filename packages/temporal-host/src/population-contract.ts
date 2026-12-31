@@ -16,7 +16,7 @@ import type { AssembledFor, ChainRegistration, DeploymentAnswer, WaitingRoom } f
 import type { JsonValue, ReachOutcome, TimerVerdict, Wire } from "./port.js";
 import type { DeploymentRequestRecord, KeyShardState, KeyWrites, NewestVersion, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { CommandAnswer, CommandRecord } from "./population-record.js";
-import type { KeyedRegistration, RegistrationVerdict, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
+import type { KeyedRegistration, RegistrationRefusalCode, RegistrationVerdict, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
 import type { PackedReceivers, ScanCursor, ScanPage } from "./population-scan.js";
 import type { AtShard, ShardName } from "./population-shards.js";
 import type { ClosingAnswer, ClosingRequest } from "./population-closing.js";
@@ -244,7 +244,7 @@ export interface NamedRegistration {
 
 export interface RefusedRegistration {
   readonly revision: number;
-  readonly code: string;
+  readonly code: RegistrationRefusalCode;
 }
 
 export interface RegistrationRefusal {
