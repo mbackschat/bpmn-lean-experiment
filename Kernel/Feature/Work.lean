@@ -25,13 +25,13 @@ namespace Kernel.Feature.Work
 (ARCHITECTURE-SPEC "Modules and build shape"); `Kernel.Registry` fills it. `runDecision` is `Kernel.Feature.Decision.runDecision`:
 the writes a decision task makes against the variables visible from its scope occurrence, and its evaluation, the
 decision selected for its caller's deployment (`Program.decisionFor?`). `criteriaHold` is
-`Kernel.Feature.Correlation.criteriaHold`: whether a delivery's API criteria hold for a Receive Task waiting in a scope
-occurrence (CIB-EXT-0025). -/
+`Kernel.Feature.Correlation.criteriaHold`: whether a delivery's API criteria hold for a waiting Receive Task
+(CIB-EXT-0025). -/
 structure WorkHooks where
   runDecision : Program → CallerRef → RuleWork → List (String × Value) →
       Except Failure (List (String × Value) × DecisionEvaluation) :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "work-rule") -- a registry without the hook
-  criteriaHold : State → ScopeOccurrenceId → List CorrelationMatch → Except Failure Bool :=
+  criteriaHold : State → OpenItem → List CorrelationMatch → Except Failure Bool :=
     fun _ _ _ => .error (.semanticFailure .invariant "work-criteria") -- a registry without the hook
   /-- `Kernel.Feature.Subscriptions.payloadBindings`: what a Message payload writes through the outputs that read it. -/
   payloadBindings : Ctx → Nat → List Mapping → Value → Except Failure (List (String × Value)) :=
@@ -716,8 +716,8 @@ against the task's one Data Output (BPMN 2.0.2 §13.3.3; §10.4.1 "Receive Task 
 requires a payload (`message-payload-required`) and writes it through its outputs (`WorkHooks.payloadBindings`); a task
 without one rejects a payload (`message-payload-not-accepted`), where BPMN lets it "not flow" (§10.4.1), account P1's
 restriction. The wait models no key, since admission refuses a Receive Task correlation (`work.receive.correlation`), so
-a criterion is an API criterion: `unsupported` under `modeledKey`, which does not select one, and checked in the task's
-own scope under `apiCriteria` (`WorkHooks.criteriaHold`), as a Message subscription checks it. The delivery's own
+a criterion is an API criterion: `unsupported` under `modeledKey`, which does not select one, and checked under
+`apiCriteria` (`WorkHooks.criteriaHold`) as a Message subscription checks it. The delivery's own
 variables follow the mapped outputs among the completion's writes, as on a catch (CIB-EXT-0025); `Hooks.delivered`
 admits them only under `DeliveryVariables.installs`. Its local ones land in the task's frame first (`deliveryLocals`): a
 Receive Task with a Message is its own CIB scope and event scope (`BpmnParse.java:2753-2756`). CIB keeps its
@@ -746,7 +746,7 @@ def triggerActivity (hooks : WorkHooks) (write : Ctx → ScopeOccurrenceId → L
         let accepted ← match ctx.program.options.messageCorrelation with
           -- dynamic-only(capacity): a delivery's criteria are its caller's.
           | .modeledKey => if delivery.correlation.isEmpty then .ok true else .error (.unsupported "profile-message-correlation-api-criteria")
-          | .apiCriteria => hooks.criteriaHold state (state.ownScope item.id.occurrence item.scope) delivery.correlation
+          | .apiCriteria => hooks.criteriaHold state item delivery.correlation
         if !accepted then .error (.rejected "message-correlation-mismatch")
         else do
           let mapped ← match item.kind.view.payload, delivery.payload with

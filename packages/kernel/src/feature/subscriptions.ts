@@ -592,7 +592,7 @@ export function fires(ctx: Ctx, input: StartInput, subscription: Subscription | 
  * since features never import each other.
  */
 export interface SubscriptionsHooks {
-  readonly correlationAccepts: (ctx: Ctx, state: State, scope: ScopeOccurrenceId, trigger: Trigger,
+  readonly correlationAccepts: (ctx: Ctx, state: State, item: OpenItem, trigger: Trigger,
     correlation: readonly CorrelationMatch[]) => Result<boolean>;
   readonly standBefore: (ctx: Ctx, element: ElementId, incoming: FlowId | null, scope: ScopeOccurrenceId, state: State) => Outcome;
 }
@@ -624,7 +624,7 @@ function admitFiring(hooks: SubscriptionsHooks, ctx: Ctx, subscription: Subscrip
       if (!optionalChannelEquals(deliveryTriggerChannel(delivery.trigger), view.channel)) {
         return failed(FailureTag.Rejected, "message-channel-mismatch");
       }
-      const correlated = hooks.correlationAccepts(ctx, state, item.scope, subscription.trigger, delivery.correlation);
+      const correlated = hooks.correlationAccepts(ctx, state, item, subscription.trigger, delivery.correlation);
       if (!correlated.ok) return failedWith(correlated.failure);
       if (!correlated.value) return failed(FailureTag.Rejected, "message-correlation-mismatch");
       let mapped: readonly Binding[] = [];

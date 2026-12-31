@@ -1,0 +1,355 @@
+{
+  "kind": "cibSevenPopulationEvidence",
+  "scenario": {
+    "id": "message-start-population-process-criterion-in-any-scope",
+    "sha256": "67364b5a976c15df2409079b835f8a8db443c91b75b82b49489c6622dbeea3ef"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "9287db90c72ffba2e024e3327d9f6a1ba59092b8322be4f4e140ce57a03f3001"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "projection": {
+    "id": "cib-population-result"
+  },
+  "result": {
+    "deployments": [
+      {
+        "deploymentId": 1,
+        "definitionRef": "waiting-places",
+        "versions": [
+          {
+            "key": "Process_WaitingPlaces",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      }
+    ],
+    "steps": [
+      {
+        "commandId": "s02-publish-note-by-user-task-input",
+        "ordinal": 1,
+        "at": 10,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "committed",
+          "target": {
+            "processInstanceId": "Order_1",
+            "elementId": "NoteAdded",
+            "activation": 1
+          }
+        }
+      },
+      {
+        "commandId": "s03-publish-note-by-process-value",
+        "ordinal": 2,
+        "at": 20,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "committed",
+          "target": {
+            "processInstanceId": "Order_1",
+            "elementId": "NoteAdded",
+            "activation": 1
+          }
+        }
+      },
+      {
+        "commandId": "s04-publish-note-by-sub-process-value",
+        "ordinal": 3,
+        "at": 30,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "committed",
+          "target": {
+            "processInstanceId": "Order_1",
+            "elementId": "NoteAdded",
+            "activation": 1
+          }
+        }
+      },
+      {
+        "commandId": "s05-publish-note-by-three-scopes",
+        "ordinal": 4,
+        "at": 40,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "committed",
+          "target": {
+            "processInstanceId": "Order_1",
+            "elementId": "NoteAdded",
+            "activation": 1
+          }
+        }
+      },
+      {
+        "commandId": "s06-publish-label-by-sibling-input",
+        "ordinal": 5,
+        "at": 50,
+        "outcome": "committed",
+        "resolution": {
+          "kind": "committed",
+          "target": {
+            "processInstanceId": "Order_1",
+            "elementId": "AwaitLabel",
+            "activation": 1
+          }
+        }
+      },
+      {
+        "commandId": "s07-publish-note-after-sub-process-ended",
+        "ordinal": 6,
+        "at": 60,
+        "outcome": "rolledBack",
+        "resolution": {
+          "kind": "noMatch"
+        }
+      }
+    ],
+    "processStates": [
+      {
+        "kind": "state",
+        "instanceId": "Order_1",
+        "status": "running",
+        "logicalTimeMs": 60,
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-1"
+            }
+          },
+          {
+            "name": "printer",
+            "value": {
+              "kind": "string",
+              "value": "P-0"
+            }
+          }
+        ],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "AwaitRelease",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_Released"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          },
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "CarrierNamed",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_CarrierNamed"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          },
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "NoteAdded",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_NoteAdded"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          },
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "PackOrder",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Pack the order",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": [
+                {
+                  "name": "station",
+                  "value": {
+                    "kind": "string",
+                    "value": "S-1"
+                  }
+                }
+              ]
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "PackingStopped",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_PackingStopped"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          },
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "PickupNamed",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "message",
+              "channel": {
+                "kind": "directMessage",
+                "messageId": "Message_PickupNamed"
+              },
+              "payload": false,
+              "criteria": []
+            },
+            "input": "deliver"
+          },
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "ReadNote",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Read the note",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "ReadNote",
+              "activation": 2
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Read the note",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "ReadNote",
+              "activation": 3
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Read the note",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          },
+          {
+            "id": {
+              "processInstanceId": "Order_1",
+              "elementId": "ReadNote",
+              "activation": 4
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Read the note",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      }
+    ]
+  }
+}

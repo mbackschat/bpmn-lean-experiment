@@ -1128,6 +1128,19 @@ theorem localScope?_owned {state : State} {host : OccurrenceId} {scope : ScopeOc
   have owned := mem_ownedBy (List.mem_of_find?_eq_some member)
   exact ⟨entry, ⟨owned.1, owned.2, by simpa using List.find?_some member⟩, same⟩
 
+/-- An occurrence has an own scope occurrence exactly when one stands that it owns and no called instance roots, wherever
+the owner index indexes the scope occurrences. -/
+theorem localScope?_isSome_iff {state : State} (indexed : OwnersIndexedBy state.owners state.scopeMap)
+    {host : OccurrenceId} :
+    (state.localScope? host).isSome = true ↔
+      ∃ entry ∈ state.scopes, entry.occurrence = some host ∧ entry.calledInstance = none := by
+  rw [State.localScope?, Option.isSome_map, List.find?_isSome]
+  constructor
+  · rintro ⟨entry, member, uncalled⟩
+    exact ⟨entry, (mem_ownedBy member).1, (mem_ownedBy member).2, by simpa using uncalled⟩
+  · rintro ⟨entry, member, owned, uncalled⟩
+    exact ⟨entry, by rw [ownedBy_eq indexed, List.mem_filter]; exact ⟨member, by simp [owned]⟩, by simp [uncalled]⟩
+
 /-- The scope occurrence an occurrence owns stands. -/
 theorem localScope?_stands {state : State} {host : OccurrenceId} {scope : ScopeOccurrenceId}
     (found : state.localScope? host = some scope) : ∃ entry ∈ state.scopes, entry.id = scope :=

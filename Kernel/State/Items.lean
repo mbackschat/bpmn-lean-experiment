@@ -89,7 +89,9 @@ inductive ItemSite where
 structure SiteView where
   /-- The occurrence an item hangs on and goes with: a boundary's host, an arm's gateway, a timeout's task. -/
   host : Option OccurrenceId := none
-  /-- Whether the item keeps no scope occurrence alive: an Event Sub-Process start's alone. -/
+  /-- Whether the item keeps no scope occurrence alive: an Event Sub-Process start's alone. No occurrence of its own holds
+  it, but the scope occurrence it waits in, whose variables are therefore its local ones to a correlation criterion
+  (`Feature.Correlation.waitScope?`). -/
   passive : Bool := false
   /-- The counter a subscription's reservation numbers on (`State.openSubscription`): a job's or a timeout's on its
   element's job counter, any other on the element's own. -/

@@ -230,7 +230,7 @@ function enterLocal(program: Program, header: Header, payload: ActivityPayload, 
 export interface WorkHooks {
   readonly runDecision: (program: Program, caller: CallerRef, work: RuleWork, variables: readonly Binding[]) =>
     Result<readonly [readonly Binding[], DecisionEvaluation]>;
-  readonly criteriaHold: (state: State, scope: ScopeOccurrenceId, criteria: readonly CorrelationMatch[]) => Result<boolean>;
+  readonly criteriaHold: (state: State, item: OpenItem, criteria: readonly CorrelationMatch[]) => Result<boolean>;
   /** `feature/subscriptions/delivery.ts#payloadBindings`: what a Message payload writes through the outputs that read it. */
   readonly payloadBindings: (ctx: Ctx, nowMs: number, outputs: readonly Mapping[], payload: Value) => Result<readonly Binding[]>;
   /**
@@ -1116,8 +1116,8 @@ export function cancelIncidentProcess(_ctx: Ctx, state: State): Outcome {
  * and writes it through its outputs (`WorkHooks.payloadBindings`); a task without one rejects a payload
  * (`message-payload-not-accepted`), where BPMN lets it "not flow" (§10.4.1), account P1's restriction. The wait models
  * no key, since admission refuses a Receive Task correlation (`work.receive.correlation`), so a criterion is an API
- * criterion: `unsupported` under `ModeledKey`, which does not select one, and checked in the task's own scope under
- * `ApiCriteria` (`WorkHooks.criteriaHold`), as a Message subscription checks it. The delivery's own variables follow
+ * criterion: `unsupported` under `ModeledKey`, which does not select one, and checked under `ApiCriteria`
+ * (`WorkHooks.criteriaHold`) as a Message subscription checks it. The delivery's own variables follow
  * the mapped outputs among the completion's writes, as on a catch (CIB-EXT-0025); `Hooks.delivered` admits them only
  * under `DeliveryVariables.Installs`. Its local ones land in the task's frame first (`deliveryLocals`): a Receive Task
  * with a Message is its own CIB scope and event scope (`BpmnParse.java:2753-2756`). CIB keeps its triggered-scope ones
@@ -1158,7 +1158,7 @@ export function triggerActivity(
         ? (delivery.correlation.length === 0
           ? committed(true)
           : failed<boolean>(FailureTag.Unsupported, "profile-message-correlation-api-criteria")) // dynamic-only(capacity): a delivery's criteria are its caller's
-        : hooks.criteriaHold(state, ownScope(state, item.id.occurrence, item.scope), delivery.correlation);
+        : hooks.criteriaHold(state, item, delivery.correlation);
       if (!accepted.ok) return failedWith(accepted.failure);
       if (!accepted.value) return failed(FailureTag.Rejected, "message-correlation-mismatch");
       let mapped: readonly Binding[] = [];
