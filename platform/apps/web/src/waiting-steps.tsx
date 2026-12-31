@@ -71,7 +71,7 @@ function WhatItWaitsFor({ entry }: Readonly<{ entry: PublicWaitingInstance }>): 
     case WaitingCause.EarlierDates:
       return (
         <>
-          It waits for earlier dates: it follows <StepName step={entry.follows} />.
+          It waits for earlier dates: it follows <StepName step={entry.follows} /><Elsewhere own={entry.occurrence.processInstanceId} followed={entry.follows.occurrence.processInstanceId} hosting={entry.hostingInstance.processInstanceId} />.
           {" "}If those dates never end, as in a loop that repeats a date already passed, end the instance with <strong>Cancel Process</strong>.
         </>
       );
@@ -83,6 +83,12 @@ function WhatItWaitsFor({ entry }: Readonly<{ entry: PublicWaitingInstance }>): 
         </>
       );
   }
+}
+
+/** Which instance a followed step is of, where it is not that of the step that waits. */
+function Elsewhere({ own, followed, hosting }: Readonly<{ own: string; followed: string; hosting: string }>): ReactElement | null {
+  if (followed === own) return null;
+  return followed === hosting ? <> in instance <code>{followed}</code></> : <CalledInstance hosting={own} own={followed} />;
 }
 
 function Instance({ instance: { processInstanceId, definition: { processId, version } }, openInstance, children }: Opening & Readonly<{ instance: PublicProcessInstanceIdentity; children?: ReactNode }>) {

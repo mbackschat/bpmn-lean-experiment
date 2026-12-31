@@ -584,29 +584,22 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     assert.deepEqual([await p.turn(), (await incidents.read()).aged], [["calls"], undefined], "soon enough for lists that may be 30 seconds old");
   },
 
-  "an instance whose engine names a time is read again by itself, not before it, and then as one with an Activity out": async (runtime) => {
+  "an instance whose engine names a time is read again as one with an Activity out, so that its reading stays young": async (runtime) => {
     const p = openLists(runtime);
+    const [incidents] = p.lists();
     await p.start("later");
     assert.equal(await p.look(), null);
     p.engine.lookAgainInMs = 45_000;
     await p.turn();
     // The list shows the mark of the step that was read, so only the named time brings the instance back.
     assert.equal(await p.look(), null);
-    await p.pass(40_000);
-    assert.deepEqual(await p.turn(), [], "not before the named time, though a pause is shorter");
-    p.engine.lookAgainInMs = -1;
-    await p.pass(6_000);
-    assert.deepEqual(await p.turn(), ["later"]);
     await p.pass(19_000);
     assert.deepEqual(await p.turn(), []);
-    // A time that is no number, and one far off, are both no reason to wait longer than the longest pause.
-    for (const [named, waited] of [[Number.NaN, 2_000], [3_600_000, 61_000]] as const) {
-      p.engine.lookAgainInMs = named;
-      await p.pass(waited);
-      assert.deepEqual(await p.turn(), ["later"], String(named));
-    }
+    await p.pass(2_000);
+    await p.look();
+    assert.deepEqual([await p.turn(), (await incidents.read()).aged], [["later"], undefined], "before the named time, or the list would call the reading old");
     p.engine.lookAgainInMs = null;
-    await p.pass(61_000);
+    await p.pass(21_000);
     assert.deepEqual(await p.turn(), ["later"], "the time that was named before the last answer");
     await p.pass(61_000);
     assert.deepEqual(await p.turn(), []);

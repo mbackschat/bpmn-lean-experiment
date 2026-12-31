@@ -136,15 +136,21 @@ export type ToldHeldStep = HeldStep & { readonly script?: true };
 
 /** Why a due step of a Run waits. Where several hold for one step, the first of this order is told. */
 export enum WaitingCause {
-  /** The Run has done nearly as much as one Run may and cannot continue as a new one while an Activity of it is out. */
+  /**
+   * The Run has done nearly as much as one Run may and cannot continue as a new one while an Activity of it is out. A step that
+   * waits so holds no other step up, or the deadline that would withdraw that Activity would wait for ever.
+   */
   Calls = "calls",
   /** A Timer waits behind another that is due before it. */
   EarlierDates = "earlierDates",
-  /** The Signals that the instance threw earlier are delivered first. Told only once the step is more than a minute late. */
+  /** The Signals that the instance threw earlier are delivered first. */
   EarlierSignals = "earlierSignals",
 }
 
-/** What a Run tells of its steps that are due and wait. */
+/**
+ * What a Run tells of its steps that are due and wait, each from the moment it waits: a Query has no clock of its own, so who reads
+ * the answer judges how late a step is. The steps and the calls are of one state, and telling them changes neither state nor command.
+ */
 export interface WaitingSteps {
   /** The one due first first, at most 64. */
   readonly steps: readonly [WaitingStep, ...WaitingStep[]];
@@ -254,8 +260,8 @@ export interface HostSnapshot {
   readonly waitingSteps?: WaitingSteps;
   /**
    * When whoever keeps a reading should ask again, though nothing is committed and the mark of the instance stays: a minute after the
-   * date of the first step that waits, or may come to wait, for the instance's earlier Signals. Absent where no step does, and from
-   * an engine Worker that does not tell it.
+   * date of the first step that waits, or may come to wait, for the instance's earlier Signals. Absent where no step does, so that a
+   * Timer alone never has an instance read over and over, and from an engine Worker that does not tell it.
    */
   readonly lookAgainAtMs?: number;
   /**

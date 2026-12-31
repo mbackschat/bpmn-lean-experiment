@@ -100,10 +100,12 @@ export async function observeEngineProcessIncidents(
 
 export async function openIncidents(host: EngineHost, observed: Observed, nowEpochMs: number): Promise<EngineIncidentObservationResult> {
   switch (observed.kind) {
-    case ObservedKind.Running:
+    case ObservedKind.Running: {
+      const waitingSteps = lateSteps(observed.snapshot.waitingSteps, nowEpochMs);
       return { status: EngineIncidentObservationStatus.Observed, incidents: observed.waits.incidents, holds: observed.holds,
         untaken: await untakenSteps(host, observed, nowEpochMs), waitingForSlot: observed.snapshot.slots.waiting,
-        ...(observed.snapshot.waitingSteps === undefined ? {} : { waitingSteps: observed.snapshot.waitingSteps }) };
+        ...(waitingSteps === undefined ? {} : { waitingSteps }) };
+    }
     case ObservedKind.Closed:
       return { status: EngineIncidentObservationStatus.Closed };
     case ObservedKind.Unknown:
@@ -113,6 +115,21 @@ export async function openIncidents(host: EngineHost, observed: Observed, nowEpo
     case ObservedKind.Unreadable:
       return { status: EngineIncidentObservationStatus.Unreadable, cause: observed.cause };
   }
+}
+
+/** A step that is due and waits is told once it is this late: what waits for a moment is nothing to act on. */
+const waitingToldAfterMs = 60_000;
+
+/**
+ * The waiting steps that are late enough to be told. The host tells every one at once, since its answer has no clock of its own.
+ * It sorts them by date, so where a listed step is left out, so is every step beyond the list. A date that is no number is not
+ * left out, so that whoever reads it tells the steps as not known.
+ */
+function lateSteps(waiting: WaitingSteps | undefined, nowEpochMs: number): WaitingSteps | undefined {
+  if (waiting === undefined) return undefined;
+  const [first, ...rest] = waiting.steps.filter(({ dueMs }) => !(nowEpochMs - dueMs < waitingToldAfterMs));
+  if (first === undefined) return undefined;
+  return { ...waiting, steps: [first, ...rest], moreSteps: rest.length + 1 === waiting.steps.length ? waiting.moreSteps : 0 };
 }
 
 /** An instance whose step the engine fails to carry out, five times in a row or more; `sinceEpochMs` is `null` where it is not known since when. */
