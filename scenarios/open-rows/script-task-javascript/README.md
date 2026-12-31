@@ -54,12 +54,12 @@ Three models hand a Script Task a `java.util.Date`, 1,500 ms after the clock's s
 | [date-unchanged](date-unchanged.scenario.json) | [script-date-unchanged.bpmn](script-date-unchanged.bpmn): the Date returned unchanged. Predicted CIB answer: the same Date is stored. |
 | [date-made](date-made.scenario.json) | [script-date-made.bpmn](script-date-made.bpmn): a JavaScript `Date` as the result. Predicted CIB answer: the start is rolled back, since the value reaches CIB as a script object that no serializer takes; no source settles it. |
 
-Two models start with `price = "6"` and a variable that has the name of something JavaScript has already, whose value is `held`. The first script never mentions the name and doubles the price into `total`; the second answers in `named` what the name stands for, its kind and its text.
+Two models start with `price = "6"` and a variable that has the name of something JavaScript has already, whose value is `held`.
 
 | Schedule | Case it separates |
 |---|---|
-| [name-undefined](name-undefined.scenario.json) | [script-name-undefined.bpmn](script-name-undefined.bpmn): a variable named `undefined`, which the global object of JavaScript refuses to redefine. The kernel's host runs the first script and answers `unsupported` for the second. Not predicted for CIB: `string held` if the script reads the variable, `undefined undefined` if it reads JavaScript's own. |
-| [name-object](name-object.scenario.json) | [script-name-object.bpmn](script-name-object.bpmn): a variable named `Object`, which a script may redefine. The kernel's host answers `string held`. Not predicted for CIB, whose bindings may ask the engine's own names first: a `function` if they do. |
+| [name-undefined](name-undefined.scenario.json) | [script-name-undefined.bpmn](script-name-undefined.bpmn): a variable named `undefined`, which the global object of JavaScript refuses to redefine, beside a script that never mentions the name. The manual task before it has `asyncAfter`, so that the script runs in a job, which has one attempt. The script fails before it runs. Predicted CIB answer: the job's one run fails and its incident stands at the manual task. The kernel runs the script as an effect of its own, which fails three times before the incident stands at the script (CIB-EXT-0049). Run in the starting command, the script answers nothing in CIB: GraalJS throws an exception of its own there, which the runner reports as a harness failure (Verify run 52896419425). |
+| [name-object](name-object.scenario.json) | [script-name-object.bpmn](script-name-object.bpmn): a variable named `Object`, which a script may redefine. The first script never mentions the name and doubles the price into `total`; the second answers in `named` what the name stands for, its kind and its text. The kernel's host answers `string held`. Not predicted for CIB, whose bindings may ask the engine's own names first: a `function` if they do. |
 
 One model asks what a rejected promise means that no part of the script handles. It starts without a variable, and each script goes on after the rejection to a text of its own.
 
