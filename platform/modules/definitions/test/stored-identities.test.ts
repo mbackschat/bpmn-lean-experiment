@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { LeaseMutationResult, RecoveryHandlerOutcomeKind, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
 import {
   ConfirmedProcessInstanceIntegrityError,
   ConfirmedProcessInstancePublicationService,
@@ -452,6 +453,53 @@ test("the worker waits longer each time for a planned start that fires without a
       },
     }).prepare(encodeDefinitionsRecoveryCandidateKey({ family: DefinitionsRecoveryFamily.Schedule, reference: scheduleReference("a") }));
     assert.equal(step.kind, kind, answer instanceof Error ? "away" : answer.phase);
+  }
+});
+
+test("the worker asks again before a planned start is due, however long its pauses have grown and however the engine fails", async (context) => {
+  const dueAtMs = Date.parse(schedule("a").dueAt);
+  context.mock.timers.enable({ apis: ["Date"], now: dueAtMs - 120_000 });
+  const stored = new ByteKeyedPostgresql();
+  const { schedules } = overPostgresql(stored.runtime);
+  await schedules.reserve(schedule("a"));
+  await schedules.compareAndSet(await judgedIn("creating", schedules.get(scheduleReference("a"))), { state: "creatingHost" });
+  const unused = async () => assert.fail("only a creation is under way");
+  const itemKey = encodeDefinitionsRecoveryCandidateKey({ family: DefinitionsRecoveryFamily.Schedule, reference: scheduleReference("a") });
+  const pauseAfter = async (attempt: number, createOrCompare: () => Promise<never>): Promise<number | undefined> => {
+    const pauses: number[] = [];
+    const step = new PostgresqlDefinitionScheduleRecoveryStep({
+      runtime: stored.runtime, artifacts: readerDependencies([]).artifacts, host: { createOrCompare, inspect: unused, pause: unused, hold: unused, delete: unused },
+    });
+    let isTaken = false;
+    await new RecoveryLoop({
+      enqueueCandidates: async () => [{ itemKey, dueInMs: 0, attempts: attempt - 1 }],
+      claimFirst: async ({ family, leaseToken, workerId }) => {
+        if (isTaken) return null;
+        isTaken = true;
+        return { family, itemKey, leaseToken, workerId, leaseExpiresAtEpochMs: 1, attempt };
+      },
+      retry: async (_lease, { retryDelayMs }) => { pauses.push(retryDelayMs); return LeaseMutationResult.Applied; },
+      applyWhileOwned: unused, complete: unused, fail: unused,
+    }, {
+      family: "definitions.schedule", workerId: Uint8Array.of(1), batchSize: 1, leaseDurationMs: 30_000, itemDeadlineMs: 20, retryDelayMs: 1_000, concurrency: 1, pollingDelayMs: 250,
+      createLeaseToken: () => "00000000-0000-4000-8000-000000000001", listCandidateKeys: async () => [itemKey] as never, reportFailure: () => undefined,
+      handle: async (lease, attempted) => {
+        assert.equal((await step.prepare(lease.itemKey, attempted)).kind, PostgresqlDefinitionsRecoveryStepKind.Undecided);
+        return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
+      },
+    }).runOnce();
+    return pauses[0];
+  };
+  const away = async (): Promise<never> => { throw new Error("the engine is away"); };
+  const silent = async (): Promise<never> => await new Promise<never>(() => undefined);
+  for (const engine of [away, silent]) {
+    context.mock.timers.setTime(dueAtMs - 120_000);
+    assert.equal(await pauseAfter(40, engine), 110_000, "ten seconds before the date at the latest");
+    assert.equal(await pauseAfter(3, engine), 4_000, "a shorter pause stays");
+    context.mock.timers.setTime(dueAtMs - 9_000);
+    assert.equal(await pauseAfter(40, engine), 1_000, "in the last seconds at the family's own delay");
+    context.mock.timers.setTime(dueAtMs);
+    assert.equal(await pauseAfter(40, engine), 300_000, "nothing hurries once the date has passed");
   }
 });
 

@@ -51,6 +51,9 @@ export type PostgresqlDefinitionScheduleRecoveryStepOptions = Readonly<{
   host: Pick<DefinitionScheduleHost, "createOrCompare" | "inspect" | "pause" | "hold" | "delete">;
 }>;
 
+/** How long before a planned start is due the engine is asked once more at the latest, so that one that is back by then still gets it. */
+const beforeDateMs = 10_000;
+
 /** Prepares one bounded Schedule lifecycle step and defers every write to its fence. */
 export class PostgresqlDefinitionScheduleRecoveryStep {
   readonly #options: PostgresqlDefinitionScheduleRecoveryStepOptions;
@@ -59,7 +62,8 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     this.#options = options;
   }
 
-  async prepare(itemKey: Uint8Array): Promise<PostgresqlDefinitionsRecoveryStepResult> {
+  /** `askAgainBy` is told the time after which no pause may end (`RecoveryHandlerContext`). */
+  async prepare(itemKey: Uint8Array, { askAgainBy }: Readonly<{ askAgainBy?: (epochMs: number) => void }> = {}): Promise<PostgresqlDefinitionsRecoveryStepResult> {
     const candidate = decodeDefinitionsRecoveryCandidateKey(
       DefinitionsRecoveryFamily.Schedule,
       itemKey,
@@ -85,6 +89,8 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
       );
     }
     if (record === null) return completeWithoutDatabaseChange();
+    const dueAtMs = Date.parse(record.dueAt);
+    if (Date.now() < dueAtMs && !isTerminalSchedule(record.state)) askAgainBy?.(dueAtMs - beforeDateMs);
     switch (record.state) {
       case DefinitionScheduleState.Creating:
         return apply(record, { state: DefinitionScheduleState.CreatingHost });

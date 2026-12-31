@@ -145,6 +145,8 @@ export type RecoveryHandlerContext = Readonly<{
   signal: AbortSignal;
   /** Begins no write once the attempt's time is over, and says then that the lease is lost. */
   applyWhileOwned: (apply: RecoveryDatabaseApply) => Promise<LeaseMutationResult>;
+  /** Told when the item is of no more use to anybody, whatever becomes of this attempt: a growing pause ends then at the latest, and after it each has the family's first length. */
+  askAgainBy?: (epochMs: number) => void;
 }>;
 
 declare const pagedByRecoveryRuntime: unique symbol;

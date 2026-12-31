@@ -212,11 +212,11 @@ export function createRecoveryLoops(
 
 /** Runs every Definitions intermediate behind both the generic and module-specific fences. */
 export async function handleDefinitionsRecoveryStep(
-  prepare: (itemKey: Uint8Array) => Promise<PostgresqlDefinitionsRecoveryStepResult>,
+  prepare: (itemKey: Uint8Array, attempt: RecoveryHandlerContext) => Promise<PostgresqlDefinitionsRecoveryStepResult>,
   itemKey: Uint8Array,
   context: RecoveryHandlerContext,
 ): Promise<RecoveryHandlerOutcome> {
-  let result = await prepare(Uint8Array.from(itemKey));
+  let result = await prepare(Uint8Array.from(itemKey), context);
   while (result.kind === PostgresqlDefinitionsRecoveryStepKind.Intermediate) {
     const intermediate = result;
     const moduleMutation: {

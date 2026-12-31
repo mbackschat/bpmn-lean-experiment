@@ -82,6 +82,8 @@ export class RecoveryLoop {
   #askedAgain: readonly string[] = [];
   /** How often in a row the look for the items asked for failed, and until when there is no other. */
   #failedLooks = { inARow: 0, againAtEpochMs: 0 };
+  /** What the handler told of a leased item with `askAgainBy`. */
+  readonly #askAgainBy = new WeakMap<RecoveryLease, number>();
   /** What stops `runUntilAborted`, once that was called. */
   #stop: AbortSignal | null = null;
 
@@ -278,6 +280,7 @@ export class RecoveryLoop {
           await this.#options.handle(handlerLease, {
             signal,
             deadlineEpochMs,
+            askAgainBy: (epochMs) => { this.#askAgainBy.set(fencedLease, epochMs); },
             applyWhileOwned: async (apply) => {
               if (signal.aborted) return LeaseMutationResult.LeaseLost;
               writesUnderWay += 1;
@@ -340,9 +343,11 @@ export class RecoveryLoop {
     return isLostToAnother(error) ? this.#options.retryDelayMs : this.#growingPauseMs(lease);
   }
 
-  #growingPauseMs({ attempt }: RecoveryLease): number {
+  #growingPauseMs(lease: RecoveryLease): number {
     const { longestItemPauseMs, retryDelayMs } = this.#options;
-    return recoveryBackoffMs(retryDelayMs, attempt, longestItemPauseMs);
+    const pauseMs = recoveryBackoffMs(retryDelayMs, lease.attempt, longestItemPauseMs);
+    const askAgainBy = this.#askAgainBy.get(lease);
+    return askAgainBy === undefined ? pauseMs : Math.min(pauseMs, Math.max(retryDelayMs, askAgainBy - Date.now()));
   }
 
   /** An item that is not given up after all, as another Worker has it or the write failed, leaves only the caught error to report. */
