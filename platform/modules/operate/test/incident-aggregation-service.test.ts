@@ -148,7 +148,6 @@ test("one hundred and one open instances are told by two looks, and a held step 
   await withRepository(async (repository) => {
     const ids = Array.from({ length: 101 }, (_, index) => `instance-${String(index).padStart(3, "0")}`);
     for (const id of ids) await repository.recordConfirmed(publication(id));
-    // The gateway tells a called instance's incident as one that cannot be presented, and its held step as any other.
     const own = operationsIncident(ids[100]!, "Task");
     const held = { id: { life: "life-1", number: 3, occurrence: { ...own.incident.id.effectId, processInstanceId: "called" } }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer" } as const;
     let isGone = false;
