@@ -32,7 +32,7 @@ export const chainCapacity = {
   updatesPerRun: 1_500,
   /**
    * The Updates at which a Run turns its population away too (`populationFence`). The 100 that are left of the 2,000 Temporal
-   * takes (`history.maxTotalUpdates`) are for what ends the instance or withdraws the last Activity the Run waits for, for a
+   * takes (`history.maxTotalUpdates`) are for what ends the instance or withdraws an Activity under way, at most 32, for a
    * refused registration, the answer to a population start and a delivery that an earlier Run took and the ingress repeats:
    * each few in a Run. A caller's repeat takes none of them, since it is turned away from `updatesPerRun` on.
    */
@@ -276,7 +276,7 @@ export function updateFence(accepted: number, inFlight: number): CapacityBound |
 }
 
 /**
- * The refusal of a new delivery, but for one that lets the Run go on or end (`refusedByFull`), and of a wake before Temporal accepts it, which so costs the Run no Update. A Run comes this far
+ * The refusal of a new delivery, but for one that frees the Run (`refusedByFull`), and of a wake before Temporal accepts it, which so costs the Run no Update. A Run comes this far
  * only while something it waits for keeps it from continuing as new, and the whole population would wait with it for an answer.
  */
 export function populationFence(accepted: number): CapacityBound | null {

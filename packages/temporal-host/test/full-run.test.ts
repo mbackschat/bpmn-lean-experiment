@@ -50,7 +50,7 @@ const catching = (id: string, name: string, attached: string | null = null): str
   `<bpmn:${attached === null ? "intermediateCatchEvent" : "boundaryEvent"} id="${id}"${attached === null ? "" : ` attachedToRef="${attached}"`}><bpmn:messageEventDefinition id="${id}D" messageRef="${name}"/></bpmn:${attached === null ? "intermediateCatchEvent" : "boundaryEvent"}>`;
 /** The Service Task `S`, whose service never answers, with the Message `Cancel` at its interrupting boundary, which leads to `then`; `beside` stands in parallel. */
 const cancellable = (parts: string, ...ways: readonly (readonly [string, string])[]) =>
-  wireProgram("message", ["Cancel", "Q", "Q2"], [service("S"), catching("Late", "Cancel", "S"), parts, flows(...ways)].join(""), null, { key: "Cancellable" });
+  wireProgram("message", ["Cancel", "Other", "Q", "Q2"], [service("S"), catching("Late", "Cancel", "S"), parts, flows(...ways)].join(""), null, { key: "Cancellable" });
 /** The instance `R` of `program`, whose service for `S` has been asked and does not answer. */
 async function hanging(program: Awaited<ReturnType<typeof wireProgram>>): Promise<World> {
   const world = await hosted(program, { config: durable });
@@ -154,6 +154,18 @@ test("a Message that withdraws the service a full instance waits for is taken, a
     assert.ok(await temporal.settle(() => temporal.run(chainOf("R"))?.ordinal === index + 2 && temporal.run(chainOf("R"))?.tasked === true, { limit: 2_000 }));
     assert.ok(waitsAt(temporal, "R", "S"), "the loop leads back to the service, which the next Run asks");
   }
+});
+
+test("two services that hang side by side are each withdrawn by a Message of its own, though the first leaves the full Run waiting for the other", async (context) => {
+  const world = await hanging(await cancellable(`<bpmn:parallelGateway id="Split"/><bpmn:endEvent id="End2"/>${service("T")}${catching("LateT", "Other", "T")}`,
+    ["Start", "Split"], ["Split", "S"], ["Split", "T"], ["S", "End"], ["Late", "End"], ["T", "End2"], ["LateT", "End2"]));
+  const { temporal, publish, answer } = world;
+  await filled(context, world, "R");
+  const taken = updatesOf(world, "R").size;
+  assert.deepEqual(reached(await answer(publish("one", "Cancel"))), ["committed", "R", undefined]);
+  assert.equal(temporal.run(chainOf("R"))?.status, "RUNNING");
+  assert.deepEqual(reached(await answer(publish("two", "Other"))), ["committed", "R", undefined]);
+  assert.deepEqual([temporal.run(chainOf("R"))?.status, temporal.run(chainOf("R"))?.ordinal, updatesOf(world, "R").size], ["COMPLETED", 1, taken + 2]);
 });
 
 test("a Message that leaves a full instance waiting for its service is refused, and one that withdraws only that is taken", async (context) => {

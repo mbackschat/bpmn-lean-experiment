@@ -591,26 +591,27 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /** `outcome` with the deployment whose step failed. */
   const named = <O extends { readonly kind: string }>(outcome: O): O => outcome.kind === "failed" && scope !== null ? { ...outcome, deploymentId: scope.deploymentId } : outcome;
   /**
-   * Whether the Run, which an Activity holds now, waits for none any more once `view` is committed. A full Run begins no
-   * further one (`reconcile`), but for the steps a person released before, so it takes such a step once and goes on in
-   * the next Run, also where the step leads back to its service.
+   * Whether `view`, once committed, brings a full Run nearer to its end: the instance has ended, or an Activity under way
+   * that it still waits for now is wanted no more. One Activity is enough, since several services may hang side by side, each
+   * with a way out of its own. A full Run begins no further one (`reconcile`), but for the steps a person released before, so
+   * it takes at most as many such steps as Activities are under way, 32 (`pendingActivities`), also where a step leads back to its service.
    */
-  const letsRunGoOn = (view: HostView): boolean => {
-    const waitsForOne = ({ openWaits }: HostView): boolean => openWaits.some((wait) => {
+  const freesRun = (view: HostView): boolean => {
+    const underWay = ({ openWaits }: HostView): ReadonlySet<string> => new Set(openWaits.flatMap((wait) => {
       const work = hostWork(wait);
-      return work !== null && effects.has(work.key);
-    });
-    return instance !== null && waitsForOne(instance.view) && !waitsForOne(view);
+      return work !== null && effects.has(work.key) ? [work.key] : [];
+    }));
+    const wanted = underWay(view);
+    return hasEnded(view) || instance !== null && [...underWay(instance.view)].some((key) => !wanted.has(key));
   };
   /**
-   * What a full Run refuses the delivery with that comes to `step`, `null` for one it takes: as from callers (`takes`), one
-   * that ends the instance, and one that withdraws the last Activity the Run waits for. Else the way out that a model
-   * gives, a Message that cancels a service, would be shut for as long as the service does not answer.
+   * What a full Run refuses the delivery with that comes to `step`, `null` for one it takes, which frees it (`freesRun`). Else
+   * the way out that a model gives, a Message that cancels a service, would be shut for as long as the service does not answer.
    */
   const refusedByFull = (bound: CapacityBound, deliveryId: string, step: PopulationStep<S> | { readonly kind: "skipped" }, origin: PopulationOrigin): ReachOutcome | null => {
     if (step.kind !== "committed") return step;
     const judged = judgeStep(deliveryId, step, origin);
-    if (judged.committed && (hasEnded(judged.view) || letsRunGoOn(judged.view))) return null;
+    if (judged.committed && freesRun(judged.view)) return null;
     return { kind: "failed", failure: populationPort.capacityFailure(judged.committed ? capacityCode(bound) : judged.code) };
   };
   /**
