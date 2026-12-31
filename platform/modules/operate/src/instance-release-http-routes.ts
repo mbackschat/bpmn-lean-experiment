@@ -11,12 +11,13 @@ import {
   parseWireJson,
   reportInternalFailure,
 } from "@bpmn-lean/platform-contracts";
-import type { InstanceReleaseApiErrorCodes, InstanceReleaseRequest, InternalFailureReporter, PublicUnknownInstances } from "@bpmn-lean/platform-contracts";
+import type { DiagnosedFailure, InstanceReleaseApiErrorCodes, InstanceReleaseRequest, InternalFailureReporter, PublicUnknownInstances } from "@bpmn-lean/platform-contracts";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
 
 import { requireBodylessGet } from "./bodyless-get.js";
 import { readBoundedBody } from "./bounded-body.js";
+import { publicHistoryInstances } from "./history-instances.js";
 import { releasableFromEpochMs, unknownInstanceCause } from "./instance-release.js";
 import type { InstanceReleaseService } from "./instance-release.js";
 
@@ -24,6 +25,8 @@ type InstanceReleaseHttpRoutesOptions = Readonly<{
   actors: ActorResolver;
   authorization: Pick<OperationsAuthorizationPolicy, "decide">;
   releases: Pick<InstanceReleaseService, "list" | "release">;
+  /** Told at every reading of each released instance that runs again and is only counted, since its record cannot be read. */
+  reportDamaged(failure: DiagnosedFailure): void;
   reportInternalFailure: InternalFailureReporter;
 }>;
 
@@ -74,6 +77,7 @@ export class InstanceReleaseHttpRoutes {
     if (look === EnginePopulationLook.Same && sameSinceEpochMs === null) throw new Error("the engine is found and nobody knows since when");
     return decodePublicUnknownInstances({
       ...reading,
+      runningAgain: publicHistoryInstances(reading.runningAgain, this.options.reportDamaged),
       population: look,
       olderSince: look === EnginePopulationLook.Same ? instant(known?.olderSinceEpochMs ?? null) : null,
       unreadable: sameSinceEpochMs === null ? 0 : reading.unreadable.length,

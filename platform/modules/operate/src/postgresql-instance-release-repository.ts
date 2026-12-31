@@ -6,6 +6,7 @@ import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-te
 import { ExecutionPublicationProjectionStatus } from "./execution-publication-contracts.js";
 import { projectionIdentityFromRegistration } from "./execution-publication-projection.js";
 import { readStoredContribution } from "./flow-node-occurrence-storage.js";
+import { namedInstanceSql, readHistoryInstances, readNamedInstances } from "./history-instances.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { byVersion, readingNotedWithinMs, refusedRelease, releasedAskedAgainMs, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
 import type { InstanceEndReading, InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
@@ -15,7 +16,7 @@ import { loseFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recov
 import { historyFaultsTable } from "./postgresql-instance-history-state.js";
 import { decodePostgresqlOperateRegistration } from "./postgresql-process-instance-repository.js";
 import { settleStepContribution } from "./postgresql-step-statistics.js";
-import { decodeStoredProcessInstanceIdentity, encodePostgresqlByteText } from "./process-instance-values.js";
+import { encodePostgresqlByteText } from "./process-instance-values.js";
 import { releasedContribution } from "./step-contribution.js";
 
 const processes = "bpmn_platform.operate_process_instances";
@@ -61,7 +62,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
           ) AS instances,
           (SELECT count(*) FROM (SELECT 1 FROM ${watched} WHERE running_since_epoch_ms IS NOT NULL LIMIT ${maximumCountedHistories}) AS again)::text AS running_again,
           ARRAY(
-            SELECT process.public_identity_json FROM ${watched} AS watch JOIN ${processes} AS process USING (process_instance_id)
+            SELECT ${namedInstanceSql("watch", "process")} FROM ${watched} AS watch LEFT JOIN ${processes} AS process USING (process_instance_id)
             WHERE watch.running_since_epoch_ms IS NOT NULL ORDER BY watch.running_since_epoch_ms DESC, process.population_ordinal DESC LIMIT ${maximumNamedHistories}
           ) AS first_running_again
       `,
@@ -82,7 +83,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
         return { processInstanceId: decodeExactText(Buffer.from(String(one.process_instance_id), "hex")), row: one };
       })),
       releases: last.map((stored) => readReleaseRow(withActor(stored))),
-      runningAgain: { count: whole(row.running_again), first: list(row.first_running_again).map(decodeStoredProcessInstanceIdentity) },
+      runningAgain: readHistoryInstances(whole(row.running_again), readNamedInstances(row.first_running_again)),
     };
   }
 

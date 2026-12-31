@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { instanceReleaseBodyByteLimit, instanceReleasePath, unknownInstancesPath } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, instanceReleaseBodyByteLimit, instanceReleasePath, unknownInstancesPath } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import { InstanceReleaseHttpRoutes } from "@bpmn-lean/platform-operate";
@@ -31,6 +31,7 @@ const listed: List = {
 function routes({ list = listed as List | Error, answer = { kind: "released", recordedAtEpochMs: now } as Answer | Error, permitted = true } = {}) {
   const internal = recordingInternalFailures();
   const calls: unknown[] = [];
+  const damaged: unknown[] = [];
   const surfaces: string[] = [];
   const handled = new InstanceReleaseHttpRoutes({
     actors: { resolveActor: () => ({ id: "operator", groups: [] }) },
@@ -42,6 +43,7 @@ function routes({ list = listed as List | Error, answer = { kind: "released", re
       list: async () => { if (list instanceof Error) throw list; return list; },
       release: async (...of) => { calls.push(of); if (answer instanceof Error) throw answer; return answer; },
     },
+    reportDamaged: ({ processInstanceId }) => { damaged.push(processInstanceId); },
     reportInternalFailure: internal.reporter,
   });
   const ask = async (path: string, init: RequestInit = {}) => {
@@ -50,7 +52,7 @@ function routes({ list = listed as List | Error, answer = { kind: "released", re
   };
   const release = async (body = JSON.stringify({ processInstanceIds: ["early"] }), type = "application/json", id = releaseId(1)) =>
     await ask(instanceReleasePath(id), { method: "PUT", body, headers: { "content-type": type } });
-  return { ask, release, calls, surfaces, reports: internal.reports };
+  return { ask, release, calls, damaged, surfaces, reports: internal.reports };
 }
 const code = (answer: Awaited<ReturnType<ReturnType<typeof routes>["ask"]>>) => answer && [answer.status, answer.body.error?.code];
 
@@ -66,6 +68,14 @@ test("the list tells the cause of each unknown instance and from when on it can 
     ],
   });
   assert.deepEqual([surfaces, reports.length], [[OperationsAuthorizationSurface.UnknownInstanceList], 0]);
+});
+
+test("a released instance that runs again and whose record cannot be read is counted and told, and the unknown ones stay as they are", async () => {
+  const runningAgain = { count: 2, first: [instance("again")], damaged: [new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId: "cut" })] };
+  const { ask, damaged, reports } = routes({ list: { ...listed, reading: { ...listed.reading, runningAgain } } });
+  const answer = await ask(unknownInstancesPath());
+  assert.deepEqual([answer?.status, answer?.body.runningAgain, (answer?.body.instances as unknown[]).length], [200, { count: 2, first: [instance("again")], unnamed: 1 }, 2]);
+  assert.deepEqual([damaged, reports.length], [["cut"], 0]);
 });
 
 test("while the engine of the store is not found the list counts, names no instance and reports why", async () => {

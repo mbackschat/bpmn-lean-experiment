@@ -9,7 +9,6 @@ import type {
   FlowNodeOccurrenceBatch,
   FlowNodeOccurrencePage,
   PublicationIdentity,
-  PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
 import { businessKeysOf, storeSqliteBusinessKeys } from "./business-keys.js";
@@ -39,7 +38,8 @@ import type {
   FlowNodeOccurrenceRepository,
   ProjectedFlowNodeOccurrence,
 } from "./flow-node-occurrence-projection.js";
-import type { HistoryInstancesReading } from "./history-losses-http-routes.js";
+import { readHistoryInstances } from "./history-instances.js";
+import type { HistoryInstancesReading } from "./history-instances.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { SqliteExecutionPublicationRepository } from "./sqlite-execution-publication-repository.js";
 import { readSqliteOccurrences, requireNonnegative, requirePositive, requireText } from "./sqlite-flow-node-occurrence-storage.js";
@@ -96,13 +96,14 @@ export class SqliteFlowNodeOccurrenceRepository
   async listWithGap(): Promise<HistoryInstancesReading> {
     const { count } = this.#database.prepare("SELECT count(DISTINCT process_instance_id) AS count FROM execution_history_gaps").get() as { count: number };
     const rows = this.#database.prepare(`
-      SELECT process.public_identity_json AS identity
+      SELECT gap.process_instance_id, process.public_identity_json
       FROM (SELECT process_instance_id, max(noticed_at_epoch_ms) AS noticed FROM execution_history_gaps GROUP BY process_instance_id) AS gap
-      JOIN process_instances AS process USING (process_instance_id)
+      LEFT JOIN process_instances AS process USING (process_instance_id)
       ORDER BY gap.noticed DESC, process.ordinal DESC
       LIMIT ?
-    `).all(maximumNamedHistories) as { identity: string }[];
-    return { count: Math.min(count, maximumCountedHistories), first: rows.map(({ identity }) => JSON.parse(identity) as PublicProcessInstanceIdentity) };
+    `).all(maximumNamedHistories);
+    return readHistoryInstances(Math.min(count, maximumCountedHistories),
+      rows.map((row) => ({ processInstanceId: String(row.process_instance_id), identityJson: row.public_identity_json })));
   }
 
   async applyPage(

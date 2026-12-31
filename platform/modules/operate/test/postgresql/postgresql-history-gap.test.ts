@@ -12,6 +12,7 @@ import {
   PostgresqlProcessInstanceRepository,
   readPostgresqlHistoryLosses,
 } from "@bpmn-lean/platform-operate";
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { ExecutionPublicationPage } from "@bpmn-lean/platform-contracts";
 
 import { seedInPortions } from "../../../../foundation/postgresql-runtime/test/support/seed-in-portions.ts";
@@ -136,6 +137,14 @@ if (baseUrl === undefined) {
     assert.deepEqual(await losses(), lossesWith({}, listed));
     await runtime.query({ text: "INSERT INTO bpmn_platform.operate_execution_history_gaps VALUES ($1, 8, 9, 1, false)", values: [Buffer.from(id)] });
     assert.deepEqual(await losses(), lossesWith({}, listed), "an instance with two gaps counts once");
+    await giveUp();
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET public_identity_json = '{}'" });
+    const { withGap, recovery } = await losses();
+    for (const { count, first, damaged } of [withGap, recovery!.givenUp]) {
+      assert.deepEqual([count, first, damaged?.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId])], [1, [], [[FailureDiagnosis.InstanceRecordDamaged, id]]]);
+    }
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET public_identity_json = $1", values: [JSON.stringify(registration.instance)] });
+    await runtime.query({ text: "DELETE FROM bpmn_platform.operate_history_faults" });
     assert.deepEqual(await metrics(), [1, 0, 1, 0, 0]);
   });
 

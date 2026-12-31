@@ -166,6 +166,17 @@ export async function exerciseRelease(store: InstanceReleaseStore): Promise<void
   assert.deepEqual(await repository.dueReleased(10), ["read"], "one that runs again is asked for until it ended");
   await repository.noteReleased(["read"], ["read"], []);
   assert.equal((await repository.read(day)).runningAgain.count, 1);
-  await repository.noteReleased(["read"], [], []);
+  await repository.noteReleased(["other"], ["other"], []);
+  await store.damage("read");
+  const { count, first, damaged } = (await repository.read(day)).runningAgain;
+  assert.deepEqual([count, first, damaged?.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId])],
+    [2, [named("other", 2)], [[FailureDiagnosis.InstanceRecordDamaged, "read"]]], "a damaged record hides itself alone");
+  await store.unknown("beside", now - 2 * hour, null);
+  const besideNow = await store.stored("beside");
+  await assert.rejects(repository.release(write(["beside", "read"], { releaseId: releaseId(2) })));
+  assert.deepEqual([await repository.stored(releaseId(2)), await store.stored("beside")], [null, besideNow], "nothing is released together with one that cannot be read");
+  await store.watch("read", now, now);
+  assert.ok((await repository.dueReleased(10)).includes("read"), "the engine is still asked for it");
+  await repository.noteReleased(["other", "read"], [], []);
   assert.deepEqual((await repository.read(day)).runningAgain, nobody);
 }

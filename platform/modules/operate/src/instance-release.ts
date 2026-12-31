@@ -6,6 +6,7 @@ import type {
 import { goneAfterMs } from "./engine-population.js";
 import type { EnginePopulationFinding, EnginePopulationService, KnownEnginePopulation } from "./engine-population.js";
 import { EngineRetention } from "./engine-retention.js";
+import type { HistoryInstancesReading } from "./history-instances.js";
 import type { InstanceSearchEngine } from "./instance-search.js";
 
 /** An answer to the daily question that did not come is asked for again after this time, so that such ones do not stand before the others. */
@@ -46,7 +47,7 @@ export type UnknownInstancesReading = Readonly<{
   /** One failure for each that would stand among them and whose stored identity cannot be read. */
   unreadable: readonly DiagnosedFailure[];
   releases: readonly PublicInstanceRelease[];
-  runningAgain: Readonly<{ count: number; first: readonly PublicProcessInstanceIdentity[] }>;
+  runningAgain: HistoryInstancesReading;
 }>;
 
 export type StoredInstanceRelease = Readonly<{ releaseId: string; actorId: string; recordedAtEpochMs: number; temporalPutBack: boolean; processInstanceIds: readonly string[] }>;

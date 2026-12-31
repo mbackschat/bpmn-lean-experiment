@@ -8,11 +8,11 @@ import { enginePopulationColumns, readEnginePopulationRow } from "./engine-popul
 import { ExecutionPublicationProjectionStatus } from "./execution-publication-contracts.js";
 import { projectionIdentityFromRegistration } from "./execution-publication-projection.js";
 import { FlowNodeOccurrenceProjectionStatus, occurrenceIdentityFromRegistration, occurrenceIdentityText } from "./flow-node-occurrence-projection.js";
+import { readHistoryInstances } from "./history-instances.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { readingNotedWithinMs, refusedRelease, releasedAskedAgainMs, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
 import type { InstanceEndReading, InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
 import { heldKind, readReleaseAudit, readReleaseRow, readUnknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
-import { decodeStoredProcessInstanceIdentity } from "./process-instance-values.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 import { decodeRegistrationRow } from "./sqlite-process-instance-repository.js";
 import { sqliteStepStatisticsTables } from "./sqlite-step-statistics.js";
@@ -59,14 +59,15 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
         ORDER BY too_early DESC, reading.unknown_since_epoch_ms, process.process_instance_id LIMIT ${String(maximumCountedHistories)}
       `).all(retentionMs);
       const again = this.#database.prepare(`
-        SELECT process.public_identity_json FROM released_instances AS released JOIN process_instances AS process USING (process_instance_id)
+        SELECT released.process_instance_id, process.public_identity_json FROM released_instances AS released LEFT JOIN process_instances AS process USING (process_instance_id)
         WHERE released.running_since_epoch_ms IS NOT NULL ORDER BY released.running_since_epoch_ms DESC, process.ordinal DESC LIMIT ${String(maximumCountedHistories)}
       `).all();
       return {
         withoutEnd, unknown: unknown.length, tooEarly: unknown.filter((row) => row.too_early === 1).length,
         ...readUnknownInstances(unknown.slice(0, maximumReleasedInstances).map((row) => ({ processInstanceId: String(row.process_instance_id), row }))),
         releases: this.#database.prepare(`SELECT * FROM instance_releases ORDER BY recorded_at_epoch_ms DESC, release_id LIMIT ${String(maximumNamedReleases)}`).all().map(readReleaseRow),
-        runningAgain: { count: again.length, first: again.slice(0, maximumNamedHistories).map((row) => decodeStoredProcessInstanceIdentity(String(row.public_identity_json))) },
+        runningAgain: readHistoryInstances(again.length, again.slice(0, maximumNamedHistories)
+          .map((row) => ({ processInstanceId: String(row.process_instance_id), identityJson: row.public_identity_json }))),
       };
     });
   }

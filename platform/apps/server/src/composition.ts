@@ -602,6 +602,7 @@ async function createLocalPlatformServer(
       actors,
       authorization: operationsAuthorization,
       releases: instanceReleaseService,
+      reportDamaged: (failure) => reportServiceFailure(ServiceFailureFamily.InstanceList, failure),
       reportInternalFailure,
     });
     const historyLossRoutes = new HistoryLossesHttpRoutes({
@@ -610,6 +611,7 @@ async function createLocalPlatformServer(
       engine: engineRuntime.processOperations,
       // Without recovery Workers a history is read when somebody opens the instance, so nobody waits for one.
       read: async () => ({ withGap: await flowNodeOccurrenceRepository.listWithGap(), recovery: null }),
+      reportDamaged: (failure) => reportServiceFailure(ServiceFailureFamily.InstanceList, failure),
       reportInternalFailure,
     });
     const stoppedInstanceRoutes = new StoppedInstancesHttpRoutes({

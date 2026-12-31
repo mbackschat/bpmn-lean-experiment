@@ -751,7 +751,12 @@ Temporal keeps a section (Run) of an instance that ended for a limited time, the
 
 ```ts
 /** How many instances there are, and the first 50 of them. */
-type PublicHistoryInstances = DeepReadonly<{ count: number; first: PublicProcessInstanceIdentity[] }>;
+type PublicHistoryInstances = DeepReadonly<{
+  count: number;
+  first: PublicProcessInstanceIdentity[];
+  /** How many would stand among `first` and cannot be named because their record is damaged; absent without any. */
+  unnamed?: number;
+}>;
 
 type PublicHistoryLosses = DeepReadonly<{
   /** Instances of which the platform can no longer reach some steps, the gap noticed last first; ended ones count too. */
@@ -771,7 +776,7 @@ type PublicHistoryLosses = DeepReadonly<{
 }>;
 ```
 
-Every number ends at 10,000, which stands for itself and every higher one, and each comes from an index that holds nothing but such instances. So a request never reads all instances. `atRisk` has no list, since a long outage puts every running instance there; the page opens the instances of the others.
+Every number ends at 10,000, which stands for itself and every higher one, and each comes from an index that holds nothing but such instances. So a request never reads all instances. `atRisk` has no list, since a long outage puts every running instance there; the page opens the instances of the others. An instance whose record is missing or cannot be read stays in `count`, stands in `unnamed` in place of `first`, and the page says that it is missing there; the log of the platform server names it once.
 
 Nobody knows when a step that was not read happened, so the age is that of the last whole reading: the oldest unread step is younger. An instance may therefore be counted that lost nothing and will lose nothing, as one that did no step since. An instance [the engine fails to carry on](#steps-the-engine-fails-to-carry-out) counts too, since it answers no reading, and the page says so. The page also tells from when on steps can be lost: the oldest whole reading and the retention period together. Half the period leaves as much time as has passed, and [stopping an outage](../platform/apps/recovery-worker/README.md) then takes a running recovery Worker, which reads what is missing by itself. Where only the occurrences lag behind the committed execution there is no warning in advance, and a gap in them alone is told by the flow-node metrics, not here, since the history itself is whole.
 
@@ -829,6 +834,7 @@ Where one does not hold, the answer is 409 with `refused` and its reason: `unkno
 
 A release is final for the platform and sends nothing to Temporal:
 
+- The platform goes on asking for the instance by its ID, also where its record cannot be read. If it runs again, it is counted in `runningAgain` and told as `unnamed` there.
 - The instance counts as closed. Its tasks and incidents leave the lists, and nothing new can be done with it. An incident action that still waited for an answer ends as `outcomeUnknown`. A task completion that waited stays as it is and is sent no more, also when its user asks again.
 - What was read whole of its history stays and is marked as incomplete at its end: `current.released` is `true`, and the last status is one of the past. Of an instance that was never read, or that was not read to its last known step, there is no history to show.
 - The step metrics of its version are available again if nothing else keeps them back. It counts in `withGap` and in `released` of the population, and adds no steps.

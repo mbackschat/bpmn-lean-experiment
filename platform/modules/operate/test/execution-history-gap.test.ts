@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { FlowNodeMetricsResultKind } from "@bpmn-lean/platform-contracts";
+import { FailureDiagnosis, FlowNodeMetricsResultKind } from "@bpmn-lean/platform-contracts";
 import type { ExecutionHistoryGap, ExecutionPublicationPage, FlowNodeOccurrencePage } from "@bpmn-lean/platform-contracts";
 import {
   applyExecutionPublicationPage,
@@ -92,6 +93,10 @@ async function open(databaseFile: string, runs: Engine) {
   const metrics = new FlowNodeMetricsAggregationService({ definitions: { get: async () => definition }, statistics, executions: reader(), occurrences: occurrenceReader });
   return {
     executions, occurrences, registered, reader, occurrenceReader,
+    storeIdentity: (json: string) => {
+      const database = new DatabaseSync(databaseFile);
+      try { database.prepare("UPDATE process_instances SET public_identity_json = ?").run(json); } finally { database.close(); }
+    },
     read: async () => await reader().reconcile("Instance_1"),
     /** The population and the counted elements. */
     metrics: async () => {
@@ -130,7 +135,7 @@ test("a page that arrives after its gap was entered changes nothing, and one tha
 });
 
 test("a Run that was removed is one gap in the page and the export, with the steps after it, and the statistics leave the instance out", async () => {
-  await withLocalStore(async ({ executions, occurrences, occurrenceReader, read, metrics, gaps }, { state }) => {
+  await withLocalStore(async ({ executions, occurrences, occurrenceReader, read, metrics, gaps, storeIdentity }, { state }) => {
     state.head = 2;
     assert.deepEqual(await occurrences.listWithGap(), { count: 0, first: [] });
     assert.equal((await read()).kind, ExecutionPublicationReconciliationKind.Available);
@@ -153,6 +158,18 @@ test("a Run that was removed is one gap in the page and the export, with the ste
     assert.deepEqual(await metrics(), [1, 0, 1, []]);
     assert.equal((await occurrenceReader.reconcile(registration)).kind, FlowNodeOccurrenceReconciliationKind.Lost);
     assert.deepEqual(await occurrences.listWithGap(), { count: 1, first: [registration.instance] });
+    const listed = async () => {
+      const { count, first, damaged } = await occurrences.listWithGap();
+      return [count, first.length, damaged?.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId])];
+    };
+    const damaged = [1, 0, [[FailureDiagnosis.InstanceRecordDamaged, "Instance_1"]]];
+    const identity = JSON.stringify(registration.instance);
+    for (const wrong of ["{}", '{"processInst', identity.replace("Instance_1", "Instance_2")]) {
+      storeIdentity(wrong);
+      assert.deepEqual(await listed(), damaged, wrong.slice(0, 20));
+    }
+    storeIdentity(identity);
+    assert.deepEqual(await listed(), [1, 1, undefined]);
     Object.assign(state, { head: 7, completed: true });
     assert.deepEqual(await metrics(), [1, 0, 1, []]);
     state.silent = true;

@@ -637,6 +637,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     actors,
     authorization: operationsAuthorization,
     releases: new InstanceReleaseService({ repository: instanceReleases, population: dependencies.enginePopulation, engine: dependencies.processOperations }),
+    reportDamaged: (failure) => dependencies.reportServiceFailure(ServiceFailureFamily.InstanceList, failure),
     reportInternalFailure,
   });
   const instanceSearchRoutes = new InstanceSearchHttpRoutes({
@@ -647,6 +648,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     authorization: operationsAuthorization,
     engine: dependencies.processOperations,
     read: async (atRiskAfterMs) => await readPostgresqlHistoryLosses(database, atRiskAfterMs),
+    reportDamaged: (failure) => dependencies.reportServiceFailure(ServiceFailureFamily.InstanceList, failure),
     reportInternalFailure,
   });
   const stoppedInstanceRoutes = new StoppedInstancesHttpRoutes({

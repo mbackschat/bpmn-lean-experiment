@@ -5,15 +5,14 @@ import {
   matchHistoryLossesPath,
   reportInternalFailure,
 } from "@bpmn-lean/platform-contracts";
-import type { InternalFailureReporter, PublicApiErrorResponse, PublicHistoryLosses, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import type { DiagnosedFailure, InternalFailureReporter, PublicApiErrorResponse, PublicHistoryLosses } from "@bpmn-lean/platform-contracts";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
 
 import { requireBodylessGet } from "./bodyless-get.js";
 import { EngineRetention } from "./engine-retention.js";
-
-/** How many instances the store counted, and the ones it names of them. */
-export type HistoryInstancesReading = Readonly<{ count: number; first: readonly PublicProcessInstanceIdentity[] }>;
+import { publicHistoryInstances } from "./history-instances.js";
+import type { HistoryInstancesReading } from "./history-instances.js";
 
 /** What the platform's store tells: `recovery` is `null` where no recovery Worker reads the histories. */
 export type HistoryLossesReading = Readonly<{
@@ -30,6 +29,8 @@ type HistoryLossesHttpRoutesOptions = Readonly<{
   engine: Readonly<{ historyRetentionMs(): Promise<number | null> }>;
   /** At risk is a history that was last read whole more than `atRiskAfterMs` ago. */
   read(atRiskAfterMs: number): Promise<HistoryLossesReading>;
+  /** Told at every reading of each instance that the answer only counts, since its record cannot be read. */
+  reportDamaged(failure: DiagnosedFailure): void;
   reportInternalFailure: InternalFailureReporter;
 }>;
 
@@ -80,13 +81,13 @@ export class HistoryLossesHttpRoutes {
     if (failure !== null) this.#report(request, failure.error);
     const { withGap, recovery } = await this.options.read(Math.floor((retentionMs ?? assumedRetentionMs) / 2));
     return decodePublicHistoryLosses({
-      withGap,
+      withGap: publicHistoryInstances(withGap, this.options.reportDamaged),
       retentionMs,
       recovery: recovery === null
         ? null
         : {
             atRisk: { instances: recovery.atRisk.instances, oldestReadAt: instant(recovery.atRisk.oldestReadAtEpochMs) },
-            givenUp: recovery.givenUp,
+            givenUp: publicHistoryInstances(recovery.givenUp, this.options.reportDamaged),
           },
     });
   }

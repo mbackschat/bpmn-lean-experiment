@@ -1,8 +1,8 @@
 import { maximumCountedHistories, maximumNamedHistories } from "@bpmn-lean/platform-contracts";
-import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
-import type { HistoryInstancesReading, HistoryLossesReading } from "./history-losses-http-routes.js";
+import { namedInstanceSql, readHistoryInstances, readNamedInstances } from "./history-instances.js";
+import type { HistoryLossesReading } from "./history-losses-http-routes.js";
 import { historyFaultsTable } from "./postgresql-instance-history-state.js";
 
 const processes = "bpmn_platform.operate_process_instances";
@@ -56,26 +56,22 @@ export async function readPostgresqlHistoryLosses(session: PostgresqlSession, at
   if (row === undefined) throw new Error("the history losses have no answer");
   const oldest = row.oldest_read_at === null ? 0 : count(row.oldest_read_at);
   return {
-    withGap: instances(row.with_gap, row.first_with_gap),
+    withGap: readHistoryInstances(count(row.with_gap), readNamedInstances(row.first_with_gap)),
     recovery: {
       atRisk: { instances: count(row.at_risk), oldestReadAtEpochMs: oldest === 0 ? null : oldest },
-      givenUp: instances(row.refused, row.first_refused),
+      givenUp: readHistoryInstances(count(row.refused), readNamedInstances(row.first_refused)),
     },
   };
 }
 
+/** Those without a record are named as well, since they are counted. */
 function countedAndNamed(listed: string): string {
   return `(SELECT count(*) FROM ${listed})::text AS ${listed}, ARRAY(
-          SELECT process.public_identity_json
-          FROM ${listed} JOIN ${processes} AS process USING (process_instance_id)
+          SELECT ${namedInstanceSql(listed, "process")}
+          FROM ${listed} LEFT JOIN ${processes} AS process USING (process_instance_id)
           ORDER BY ${listed}.place DESC, process.population_ordinal DESC
           LIMIT ${maximumNamedHistories}
         ) AS first_${listed}`;
-}
-
-function instances(counted: unknown, named: unknown): HistoryInstancesReading {
-  if (!Array.isArray(named)) throw new TypeError("a list of the history losses is no list");
-  return { count: count(counted), first: named.map((identity: unknown) => JSON.parse(String(identity)) as PublicProcessInstanceIdentity) };
 }
 
 function count(value: unknown): number {

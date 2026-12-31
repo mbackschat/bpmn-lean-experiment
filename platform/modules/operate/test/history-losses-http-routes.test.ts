@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
 import { OperationsAuthorizationDecision } from "@bpmn-lean/platform-identity-policy";
 import { HistoryLossesHttpRoutes, type HistoryLossesReading } from "@bpmn-lean/platform-operate";
@@ -15,11 +16,13 @@ const settled = async () => { await new Promise(setImmediate); };
 function platform(retention: () => Promise<number | null>, reading: () => Promise<HistoryLossesReading>, permitted = true) {
   const internal = recordingInternalFailures();
   const asked: number[] = [];
+  const damaged: unknown[] = [];
   const routes = new HistoryLossesHttpRoutes({
     actors: { resolveActor: () => ({ id: "someone", groups: [] }) },
     authorization: { decide: () => permitted ? OperationsAuthorizationDecision.Permitted : OperationsAuthorizationDecision.Forbidden },
     engine: { historyRetentionMs: retention },
     read: async (atRiskAfterMs) => { asked.push(atRiskAfterMs); return await reading(); },
+    reportDamaged: ({ processInstanceId }) => { damaged.push(processInstanceId); },
     reportInternalFailure: internal.reporter,
   });
   const ask = async (init?: RequestInit, url = address) => {
@@ -27,7 +30,7 @@ function platform(retention: () => Promise<number | null>, reading: () => Promis
     assert.ok(response !== null);
     return { status: response.status, body: await response.json() as unknown };
   };
-  return { ask, asked, reports: internal.reports };
+  return { ask, asked, damaged, reports: internal.reports };
 }
 const nobody = { count: 0, first: [] };
 const recovery = { atRisk: { instances: 0, oldestReadAtEpochMs: null }, givenUp: nobody };
@@ -43,6 +46,18 @@ test("a history is at risk from half the retention period on", async () => {
     recovery: { atRisk: { instances: 3, oldestReadAt: "1970-01-01T00:00:01.000Z" }, givenUp: { count: 1, first: [instance] } },
   } });
   assert.deepEqual(asked, [3.5 * day]);
+});
+
+test("instances whose record cannot be read are counted in the answer without their names, and each is told", async () => {
+  const failures = (...ids: readonly string[]) => ids.map((processInstanceId) => new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId }));
+  const { ask, damaged, reports } = platform(async () => day, async () => ({
+    withGap: { count: 3, first: [instance], damaged: failures("a", "b") }, recovery: { ...recovery, givenUp: { count: 1, first: [], damaged: failures("c") } },
+  }));
+  const { status, body } = await ask();
+  assert.deepEqual([status, body], [200, {
+    withGap: { count: 3, first: [instance], unnamed: 2 }, retentionMs: day, recovery: { atRisk: { instances: 0, oldestReadAt: null }, givenUp: { count: 1, first: [], unnamed: 1 } },
+  }]);
+  assert.deepEqual([damaged, reports.length], [["a", "b", "c"], 0]);
 });
 
 test("where the period is not known a day is taken, and an engine that does not answer hides no loss", async () => {
