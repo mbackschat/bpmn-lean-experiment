@@ -22,6 +22,9 @@ export type StepOfInstance = Readonly<{
   elementId: string;
 }>;
 
+/** The name of a step, `null` for one that has none, or why nobody can tell it: its file is not read yet, or it is lost. */
+export type StepName = Readonly<{ name: string | null }> | Readonly<{ unknown: "notYet" | "lost" }>;
+
 /** How many characters of identifiers and names are held, so that the next reading of a list parses no file. */
 const heldCharacters = 20_000_000;
 /** What an entry of a map takes besides its texts, as characters. */
@@ -54,9 +57,8 @@ export class DefinitionStepNameService {
     this.#called = new Kept(heldCalledProcesses, () => 1, now);
   }
 
-  /** The name of each step, `null` for one that has none and `undefined` where nobody can tell it now. */
-  async stepNames(steps: readonly StepOfInstance[]): Promise<readonly (string | null | undefined)[]> {
-    const names: (string | null | undefined)[] = steps.map(() => undefined);
+  async stepNames(steps: readonly StepOfInstance[]): Promise<readonly StepName[]> {
+    const names: StepName[] = steps.map(() => ({ unknown: "notYet" }));
     const places = Map.groupBy(steps.map(({ definition: { processId, version, source }, hostingProcessInstanceId, processInstanceId, elementId }, index) => ({
       index, elementId, definition: { processId, version, sourceSha256: source.sha256 }, calls: instanceCallsWithin(hostingProcessInstanceId, processInstanceId),
     })), ({ definition, calls }) => JSON.stringify([keyOf(definition), calls]));
@@ -64,11 +66,16 @@ export class DefinitionStepNameService {
       let isAway = false;
       for (const [place, entries] of places) {
         const [{ definition, calls }] = entries as [typeof entries[number]];
-        if (calls === null) continue;
+        const tell = (file: StepsOfFile | null): void => {
+          for (const { index, elementId } of entries) names[index] = file === null ? { unknown: "lost" } : { name: file.names.get(elementId) ?? null };
+        };
+        if (calls === null) {
+          tell(null);
+          continue;
+        }
         try {
           const version = calls.length === 0 ? definition : await this.#called.get(place, async () => await this.#versionBehind(definition, calls));
-          const file = version === null ? null : await this.#stepsOf(version);
-          if (file !== null) for (const { index, elementId } of entries) names[index] = file.names.get(elementId) ?? null;
+          tell(version === null ? null : await this.#stepsOf(version));
         } catch (cause: unknown) {
           isAway = true;
           this.#tellAway(cause);

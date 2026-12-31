@@ -98,7 +98,8 @@ export type PublicListedIncident = PublicIncident & LaterActionMark & ListedStep
  * of the instances registered first.
  * In the answer to a search the incidents, `unsupportedIncidents` and held steps are the matches, `omittedIncidents` and
  * `omittedHeldSteps` count further ones, and the rest is as without it. `unsearchedBusinessKeys` and `unsearchedStepNames` are there only,
- * exactly when a key or the name of a step could not be read, so that a match by it may be missing.
+ * exactly when a key or the name of a step could not be read just now, so that a match by it may be missing. `lostStepNames` is there
+ * exactly when the file with the name of a step is lost, damaged or not known, so that no later search finds the step by it either.
  */
 export type PublicIncidentSnapshot = DeepReadonly<{
   incidents: PublicListedIncident[];
@@ -111,6 +112,7 @@ export type PublicIncidentSnapshot = DeepReadonly<{
   aged?: PublicAgedReadings;
   omittedIncidents?: number;
   omittedHeldSteps?: number;
+  lostStepNames?: true;
   unsearchedBusinessKeys?: true;
   unsearchedStepNames?: true;
 }>;

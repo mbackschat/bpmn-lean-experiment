@@ -313,12 +313,12 @@ test("tells the steps no Worker has taken by handler, outside what the list show
 });
 
 /** `names` has the name of a step by its identifier, and `keys` the one key of an instance. */
-function incidentTexts({ names = {}, keys = {}, hasAllKeys = true }: Readonly<{ names?: Readonly<Record<string, string | null | undefined>>; keys?: Readonly<Record<string, string>>; hasAllKeys?: boolean }> = {}) {
+function incidentTexts({ names = {}, unknown = {}, keys = {}, hasAllKeys = true }: Readonly<{ names?: Readonly<Record<string, string | null>>; unknown?: Readonly<Record<string, "notYet" | "lost">>; keys?: Readonly<Record<string, string>>; hasAllKeys?: boolean }> = {}) {
   const asked = { names: [] as string[], keys: [] as string[] };
   const texts = new IncidentTexts({
     names: { stepNames: async (steps) => steps.map(({ elementId, processInstanceId, hostingProcessInstanceId }) => {
       asked.names.push(`${hostingProcessInstanceId}/${processInstanceId}/${elementId}`);
-      return elementId in names ? names[elementId] : null;
+      return unknown[elementId] === undefined ? { name: names[elementId] ?? null } : { unknown: unknown[elementId] };
     }) },
     keys: {
       searchFor: (find) => async (entries) => {
@@ -368,17 +368,19 @@ test("a search finds an entry by its step's name and by a key, and its row says 
   });
 });
 
-test("a search says which names and keys it could not look at, unless every entry matches without them", async () => {
+test("a search says which names and keys it could not look at, and which names no later search can look at either", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("first"));
     const gateway = { observeIncidents: async () => ({ status: "observed", untakenSteps: { known: true, untaken: [] }, incidents: [operationsIncident("first", "Charge")], unsupportedIncidents: [], heldSteps: [] }) };
     const list = aggregation({ repository, gateway });
-    const { texts } = incidentTexts({ names: { Charge: undefined }, hasAllKeys: false });
-    const marks = async (find: string) => {
-      const { incidents, unsearchedStepNames, unsearchedBusinessKeys } = decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(await texts.addTo(await list.currentSnapshot(texts.searchFor(find)), find))));
-      return [incidents.length, incidents[0]?.stepName, unsearchedStepNames, unsearchedBusinessKeys];
+    const marks = async (find: string, unknown: Readonly<Record<string, "notYet" | "lost">>) => {
+      const { texts } = incidentTexts({ unknown, hasAllKeys: false });
+      const { incidents, unsearchedStepNames, lostStepNames, unsearchedBusinessKeys } = decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(await texts.addTo(await list.currentSnapshot(texts.searchFor(find)), find))));
+      return [incidents.length, incidents[0]?.stepName, unsearchedStepNames, lostStepNames, unsearchedBusinessKeys];
     };
-    assert.deepEqual(await marks("card"), [0, undefined, true, true]);
+    assert.deepEqual(await marks("card", { Charge: "notYet" }), [0, undefined, true, undefined, true]);
+    assert.deepEqual(await marks("card", { Charge: "lost" }), [0, undefined, undefined, true, true]);
+    assert.deepEqual(await marks("charge", { Charge: "lost" }), [1, undefined, undefined, undefined, true]);
   });
 });
 

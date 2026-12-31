@@ -173,7 +173,7 @@ test("a failed reading reaches only those who waited for it", async () => {
 test("a search looks into the shared reading and takes nothing from what others get of it", async () => {
   const { state, reader } = store();
   const texts = new IncidentTexts({
-    names: { stepNames: async (steps) => steps.map(() => null) },
+    names: { stepNames: async (steps) => steps.map(() => ({ name: null })) },
     keys: { searchFor: () => async (entries) => ({ matches: entries.map(() => false), hasAllKeys: true }), reasonsFor: async (_, entries) => entries.map(() => undefined) },
   });
   const found = async (find?: string) => {

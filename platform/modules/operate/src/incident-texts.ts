@@ -6,10 +6,12 @@ import type { IncidentSearch, ReadInstance } from "./incident-list.js";
 type Step = Readonly<{ processInstanceId: string; elementId: string }>;
 type SearchedStep = Readonly<{ hostingProcessInstanceId: string; processInstanceId: string; texts: readonly (string | null | undefined)[] }>;
 
+/** The name of a step in the file that its process came with, `null` for none, or why nobody can tell it: the file is not read yet, or it is lost. */
+type StepName = Readonly<{ name: string | null }> | Readonly<{ unknown: "notYet" | "lost" }>;
+
 type IncidentTextsOptions = Readonly<{
   names: Readonly<{
-    /** The name of each step in the file that its process came with, `null` for none and `undefined` where nobody can tell it now. */
-    stepNames(steps: readonly (Step & Readonly<{ hostingProcessInstanceId: string; definition: PublicProcessInstanceIdentity["definition"] }>)[]): Promise<readonly (string | null | undefined)[]>;
+    stepNames(steps: readonly (Step & Readonly<{ hostingProcessInstanceId: string; definition: PublicProcessInstanceIdentity["definition"] }>)[]): Promise<readonly StepName[]>;
   }>;
   keys: Readonly<{
     /** Which of the entries match by their texts or by a key of their instances, and whether each key that was needed could be read. */
@@ -37,7 +39,8 @@ export class IncidentTexts {
       const { matches: byNameOrKey, hasAllKeys } = await this.options.keys.searchFor(find)(others.map((entry, index) => searched(entry, names[index])));
       const found = new Set(entries.filter((_, index) => byTexts[index] === true).map(({ step }) => step));
       others.forEach(({ step }, index) => { if (byNameOrKey[index] === true) found.add(step); });
-      return { isMatch: (step) => found.has(step), hasAllKeys, hasAllNames: others.every(({ step }, index) => names[index] !== undefined || found.has(step)) };
+      const lacks = (why: "notYet" | "lost"): boolean => others.some(({ step }, index) => unknownOf(names[index]) === why && !found.has(step));
+      return { isMatch: (step) => found.has(step), hasAllKeys, isMissingNames: lacks("notYet"), hasLostNames: lacks("lost") };
     };
   }
 
@@ -53,7 +56,7 @@ export class IncidentTexts {
     const names = await this.#namesOf(listed);
     const reasons = find === undefined ? [] : await this.options.keys.reasonsFor(find, listed.map((entry, index) => searched(entry, names[index])));
     const texts = new Map<object, ListedStepTexts>(listed.map(({ entry }, index) => {
-      const [name, businessKeys] = [names[index], reasons[index]];
+      const [name, businessKeys] = [textOf(names[index]), reasons[index]];
       return [entry, { ...(typeof name === "string" ? { stepName: cutText(name, maximumStepNameLength) } : {}), ...(businessKeys === undefined ? {} : { businessKeys }) }];
     }));
     const told = <Entry extends object>(entry: Entry): Entry & ListedStepTexts => ({ ...entry, ...texts.get(entry) });
@@ -65,12 +68,15 @@ export class IncidentTexts {
     };
   }
 
-  async #namesOf(entries: readonly PlacedStep[]): Promise<readonly (string | null | undefined)[]> {
+  async #namesOf(entries: readonly PlacedStep[]): Promise<readonly StepName[]> {
     if (entries.length === 0) return [];
     return await this.options.names.stepNames(entries.map(({ step: { processInstanceId, elementId }, hosting }) =>
       ({ processInstanceId, elementId, hostingProcessInstanceId: hosting.processInstanceId, definition: hosting.definition })));
   }
 }
+
+const textOf = (name: StepName | undefined): string | null | undefined => name !== undefined && "name" in name ? name.name : undefined;
+const unknownOf = (name: StepName | undefined): "notYet" | "lost" | undefined => name !== undefined && "unknown" in name ? name.unknown : undefined;
 
 type PlacedStep = Readonly<{ step: Step; hosting: PublicProcessInstanceIdentity }>;
 
@@ -78,8 +84,8 @@ function toldEach<Entry, Told>([first, ...rest]: readonly [Entry, ...Entry[]], t
   return [told(first), ...rest.map(told)];
 }
 
-function searched({ step, hosting }: PlacedStep, name: string | null | undefined): SearchedStep {
-  return { hostingProcessInstanceId: hosting.processInstanceId, processInstanceId: step.processInstanceId, texts: [...textsOf(step, hosting), name] };
+function searched({ step, hosting }: PlacedStep, name: StepName | undefined): SearchedStep {
+  return { hostingProcessInstanceId: hosting.processInstanceId, processInstanceId: step.processInstanceId, texts: [...textsOf(step, hosting), textOf(name)] };
 }
 
 const textsOf = (step: Step, { definition, processInstanceId }: PublicProcessInstanceIdentity): readonly string[] =>

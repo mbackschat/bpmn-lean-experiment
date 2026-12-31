@@ -147,6 +147,7 @@ type PublicIncidentSnapshot = DeepReadonly<{
   aged?: PublicAgedReadings;
   omittedIncidents?: number;
   omittedHeldSteps?: number;
+  lostStepNames?: true;
   unsearchedBusinessKeys?: true;
   unsearchedStepNames?: true;
 }>;
@@ -154,7 +155,7 @@ type PublicIncidentSnapshot = DeepReadonly<{
 
 In the list each incident, notice and held step also has the `ListedStepTexts` that are known; [finding an entry](#finding-an-incident-or-a-held-step) says which. A single incident has none.
 
-`unread`, `lostRecords` and `lostTaskRecords` say [what the lists lack](#instances-a-list-could-not-read), `aged` [how old it is](#how-old-a-list-is), `omittedIncidents` and `omittedHeldSteps` [how many entries it does not show](#how-much-a-list-covers). `unsearchedBusinessKeys` and `unsearchedStepNames` are only in the answer to a search.
+`unread`, `lostRecords` and `lostTaskRecords` say [what the lists lack](#instances-a-list-could-not-read), `aged` [how old it is](#how-old-a-list-is), `omittedIncidents` and `omittedHeldSteps` [how many entries it does not show](#how-much-a-list-covers). `unsearchedBusinessKeys`, `unsearchedStepNames` and `lostStepNames` are only in the answer to a search.
 
 The incident ID, nested effect ID, effect ID, hosting public Process identity, and Cancel Process identity must all agree exactly for these root-hosted profiles. The complete interaction is copied from the engine publication. The client chooses one published interaction but never constructs an occurrence or broad cancellation request.
 
@@ -241,7 +242,8 @@ Decided 2026-12-31. The field "Find an incident or held step" works as [the one 
 - **The name of a step** stands above its ID in every row, searched or not (`stepName`). The engine publishes the ID alone, so the platform reads the name from the BPMN file that the step's process came with: the version that the instance runs, not the newest one, and for a step of a called process the file of the version that was called. A step without a name shows its ID alone, and so does one whose file is not known any more, as may be of a called process whose caller was deployed before the platform kept the calls. A row shows the first 255 characters and "…", and the search compares the whole name.
 - **Business keys** stand in a row only in the answer to a search, and only those without which it would not match: "This process", "Process in between" and "Original process", as in the [task list](BPM-PLATFORM-HUMAN-WORK-SPEC.md#finding-a-task). An operator can see all of them under Process instances anyway.
 - **The ID of a called process** finds nothing unless its instance has a business key, since the engine names such an instance by its call alone. The step's name or ID finds it.
-- **What could not be searched is said.** The names wait at most two seconds for the files, which matters only in the first look after a start, when none has been read; the reading goes on, so that a later look has them all. Until then, and where a file or the keys cannot be read, the answer has `unsearchedStepNames` or `unsearchedBusinessKeys`, always `true`, and the page says so beside the matches, or "No matches found so far." The server's log names each damaged file once.
+- **What could not be searched is said.** The names wait at most two seconds for the files, which matters only in the first look after a start, when none has been read; the reading goes on, so that a later look has them all. Until then, and where the keys cannot be read, the answer has `unsearchedStepNames` or `unsearchedBusinessKeys`, always `true`, and the page says so beside the matches, or "No matches found so far."
+- **A name that no later search finds is told apart**, by `lostStepNames`, always `true`: the BPMN file of a step is gone, damaged or not known. The page then says that trying again does not help and names the way that is left, the step ID. The server looks for such a file again after ten minutes, in case somebody put it back. Its log names each damaged file once.
 - An incident is published without a message or any text of its failure, so there is none to search.
 - A release of a held step that was refused, or whose outcome is unknown, looks at the whole list afterwards. That the hold is not among the matches would not prove that it is over.
 

@@ -31,16 +31,17 @@ export type IncidentListParts = Readonly<{
   lostTaskRecords?: number;
   aged: PublicAgedReadings | null;
   /** What a search could not look at everywhere. */
-  unsearched?: Pick<PublicIncidentSnapshot, "unsearchedBusinessKeys" | "unsearchedStepNames">;
+  unsearched?: Pick<PublicIncidentSnapshot, "lostStepNames" | "unsearchedBusinessKeys" | "unsearchedStepNames">;
 }>;
 
 type ListedStep = PublicIncident["incident"]["id"]["effectId"] | UnsupportedIncident | HeldStep["id"]["occurrence"];
 
-/** Tells which steps of `read` match, by the very objects in it, and whether each name and each key that was needed could be read. */
+/** Tells which steps of `read` match, by the very objects in it, whether each key that was needed could be read, and whether a name that was needed is missing for now or lost. */
 export type IncidentSearch = (read: readonly ReadInstance[]) => Promise<Readonly<{
   isMatch(step: ListedStep): boolean;
   hasAllKeys: boolean;
-  hasAllNames: boolean;
+  isMissingNames: boolean;
+  hasLostNames: boolean;
 }>>;
 
 /**
@@ -74,7 +75,7 @@ export function currentIncidentList({ read, unread, unnamedSinceEpochMs, lostRec
 /** The parts with only the incidents and held steps that match, among all there are, and everything else as it was. */
 export async function searchedParts(parts: IncidentListParts, search: IncidentSearch | undefined): Promise<IncidentListParts> {
   if (search === undefined) return parts;
-  const { isMatch, hasAllKeys, hasAllNames } = await search(parts.read);
+  const { isMatch, hasAllKeys, isMissingNames, hasLostNames } = await search(parts.read);
   return {
     ...parts,
     read: parts.read.map((instance) => ({
@@ -83,7 +84,7 @@ export async function searchedParts(parts: IncidentListParts, search: IncidentSe
       unsupportedIncidents: instance.unsupportedIncidents.filter(isMatch),
       heldSteps: instance.heldSteps.filter(({ id }) => isMatch(id.occurrence)),
     })),
-    unsearched: { ...(hasAllKeys ? {} : { unsearchedBusinessKeys: true }), ...(hasAllNames ? {} : { unsearchedStepNames: true }) },
+    unsearched: { ...(hasAllKeys ? {} : { unsearchedBusinessKeys: true }), ...(isMissingNames ? { unsearchedStepNames: true } : {}), ...(hasLostNames ? { lostStepNames: true } : {}) },
   };
 }
 

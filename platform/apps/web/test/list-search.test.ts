@@ -45,6 +45,9 @@ test("a search among the incidents counts both kinds, and says which names and k
   assert.deepEqual([none.sentence, none.reasons.slice(0, 2)], ["No matches found so far.", [names, keys]]);
   assert.equal(incidentSearchResult("a", { incidents: incident, ...unsearched }).sentence, `Found: 1 incident. ${names} ${keys}`);
   assert.equal(incidentSearchResult("4711", { incidents: [], unread }).sentence, "No matches found so far.");
+  const lost = incidentSearchResult("4711", { incidents: [], lostStepNames: true });
+  assert.deepEqual([lost.sentence, lost.reasons[0]],
+    ["No matches found so far.", "Some names of steps cannot be searched, because their BPMN file is missing, damaged or not known. Trying again does not help: use the step ID instead."]);
 });
 
 test("only a search of several words is told that all of them must match", () => {
