@@ -491,8 +491,23 @@ holdsItsGround("guard 13 (dynamic code)", dynamicCodeFindings, {
 test("guard 13's dynamic-code scan admits literal imports, a method named eval and a justified node:vm site", () => {
   assert.deepEqual(dynamicCodeFindings(fixture({
     "packages/kernel/src/feature/data.ts": "// eval, new Function and import(x) in a comment\nexport const lazy = () => import(\"./flow.js\");\nexport const value = (node) => node.eval(1);\nexport const tag = JuelNodeTag.Function;\nexport enum Kind { Function = \"function\" }\nexport const label = \"vm\";\n",
-    "packages/temporal-host/src/host.ts": "// guard-exception(13): model Script Task source runs in an isolated vm context, the one dynamic-code site\nimport vm from \"node:vm\";\n",
+    "packages/temporal-host/src/host.ts": "// guard-exception(13): model Script Task source runs in an isolated vm context\nimport vm from \"node:vm\";\n",
   })), []);
+});
+
+/** The Script constructions of `source`, `null` where one is anything but a plain string without interpolation, or where more of `node:vm` is in reach. */
+function constantScripts(source: string): string[] | null {
+  const named = tokenizeTypeScript(source).tokens.filter(({ text }) => text === "Script" || text === "node:vm").length;
+  const constructed = source.match(/\bnew Script\("[^"\\]*"\)/gu) ?? [];
+  return source.includes('import { Script } from "node:vm";') && named === constructed.length + 2 ? constructed : null;
+}
+
+test("the admission process compiles a constant text of its own and nothing else, which its guard 13 exception promises", () => {
+  const source = readFileSync(path.join(repositoryRoot, "packages/temporal-host/src/admission-process.ts"), "utf8");
+  assert.deepEqual(constantScripts(source), ['new Script("answerOrdered()")']);
+  for (const other of ["new Script(`answer(${ordered})`)", "new Script(ordered)", 'new Script("answer(" + ordered + ")")', 'Reflect.construct(Script, [ordered])']) {
+    assert.equal(constantScripts(source.replace('new Script("answerOrdered()")', other)), null, other);
+  }
 });
 
 test("guard 13 rejects a TypeScript evaluator outside Data and a second step", () => {
