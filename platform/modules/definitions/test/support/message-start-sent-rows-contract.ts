@@ -11,6 +11,7 @@ import {
   ConfirmedProcessInstancePublicationService,
   DefinitionsRecoveryFamily,
   InMemoryConfirmedProcessInstanceRepository,
+  KeptBackStart,
   MessageStartPublicationConflictError,
   MessageStartPublicationIntegrityError,
   MessageStartPublicationService,
@@ -366,7 +367,7 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
   scenario("a reserved row the engine leaves undecided is answered as kept back and waits until the engine decides", async (fixture) => {
     await fixture.leaveIn(Reserved);
     fixture.host.answers.ready = async () => refusedStart("undecided", "definition-not-deployed");
-    const isKeptBack = (error: unknown): boolean => error instanceof StartKeptBackError && error.isStored;
+    const isKeptBack = (error: unknown): boolean => error instanceof StartKeptBackError && error.start === KeptBackStart.Unsent;
     await assert.rejects(async () => await fixture.get(), isKeptBack);
     await assert.rejects(async () => await fixture.put(), isKeptBack);
     await fixture.recover().catch(() => undefined);

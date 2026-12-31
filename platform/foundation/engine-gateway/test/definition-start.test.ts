@@ -52,10 +52,13 @@ test("a prepared start yields a serialized locator, starts once, and recovery fi
   if (ready.status !== DefinitionStartReadinessStatus.Ready) return;
   assert.deepEqual(await gateway.describeDefinitionVersionStart({ processInstanceId, expectedIntent: prepared.intent }),
     { status: DefinitionStartDescriptionStatus.Missing }, "a start that is ready is not sent");
+  const address = async () => (await gateway.describeDefinitionVersionStart({ processInstanceId, expectedIntent: null })).status;
+  assert.equal(await address(), DefinitionStartDescriptionStatus.Missing, "a caller without an intent learns that the address is free");
   const started = await ready.send();
   assert.equal(started.status, DefinitionStartStatus.Started);
   const retried = await gateway.startDefinitionVersion(await request());
   assert.equal(retried.status, DefinitionStartStatus.Started);
+  assert.equal(await address(), DefinitionStartDescriptionStatus.Divergent, "and that some start holds it");
   assert.deepEqual(await gateway.describeDefinitionVersionStart({ processInstanceId, expectedIntent: prepared.intent }),
     { status: DefinitionStartDescriptionStatus.Matching });
   const { sourceId, expectedSha256 } = await request();

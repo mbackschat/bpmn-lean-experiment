@@ -622,7 +622,7 @@ function createFixture(
       };
     },
     describeDefinitionVersionStart: async ({ expectedIntent }) => {
-      intentsAsked.push(expectedIntent.intentSha256);
+      intentsAsked.push(expectedIntent!.intentSha256);
       return { status: (options.startThrows === undefined ? "matching" : "missing") as DefinitionStartDescriptionResult["status"] };
     },
     startDefinitionVersion: async () => {

@@ -34,6 +34,7 @@ import {
   DefinitionNotRestorableError,
   DefinitionStartFailingError,
   DefinitionStartUndecidedError,
+  KeptBackStart,
   StartKeptBackError,
   DefinitionVersionPendingError,
   DefinitionVersionStartStatus,
@@ -212,7 +213,7 @@ export class DefinitionHttpRoutes {
       }
       if (error instanceof StartKeptBackError) {
         // Why a stored one could not be sent was told there.
-        if (!error.isStored) reportInternalFailure(this.#reportInternalFailure, "DefinitionHttpRoutes", request, error.cause);
+        if (error.start !== KeptBackStart.Unsent) reportInternalFailure(this.#reportInternalFailure, "DefinitionHttpRoutes", request, error.cause);
         return errorResponse(503, PublicApiErrorCode.OperatorNeeded, keptBackWords(error));
       }
       // Nor is this one's for the operator: its sender alone can end it, or time does.

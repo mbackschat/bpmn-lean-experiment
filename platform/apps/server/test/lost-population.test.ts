@@ -1,7 +1,10 @@
 /** What a request is told once the engine has no population, which nobody but whoever runs the platform can cure. */
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { setTimeout as pause } from "node:timers/promises";
 
 import { FailureDiagnosis, definitionCorrelatedMessagePublicationPath, definitionCorrelatedMessagesPath, definitionSchedulePath, definitionVersionStartPath, messageStartPublicationPath } from "@bpmn-lean/platform-contracts";
 import type { DefinitionCorrelatedMessageCapabilities, DefinitionCorrelatedMessagePublication, PublicApiErrorResponse } from "@bpmn-lean/platform-contracts";
@@ -32,10 +35,11 @@ test("without the engine's population no answer asks for a repeat that cannot he
     const messageStart = await send("PUT", messageStartPublicationPath("first"),
       JSON.stringify({ definition: { processId: shipping.processId, version: shipping.version }, messageStart: shipping.startCapabilities.messageStarts[0] }));
     const date = await send("PUT", definitionSchedulePath(planned.processId, planned.version, "first"), JSON.stringify({ dueAt: "2100-01-01T00:00:00.000Z" }));
-    for (const { status, body } of [start, messageStart, date]) {
+    // The engine cannot be asked for a planned date without its population, so nothing is said of an earlier request.
+    for (const [{ status, body }, said] of [[start, "Nothing was stored or started\\."], [messageStart, "Nothing was stored or started\\."], [date, "This request stored and started nothing\\. An earlier one with the same ID may have"]] as const) {
       const { code, message: text } = (body as PublicApiErrorResponse<string>).error;
       assert.deepEqual([status, code], [503, "operatorNeeded"]);
-      assert.match(text, /^Nothing was stored or started\. .*no population.*tell whoever runs the platform/u);
+      assert.match(text, new RegExp(`^${said}.*no population.*tell whoever runs the platform`, "u"));
       assert.doesNotMatch(text, /again|wait, then/iu);
     }
     assert.equal((await send("GET", messageStartPublicationPath("first"))).status, 404, "nothing was stored that a recovery would send");
@@ -84,3 +88,45 @@ test("a deployment without the engine's population says what is so and who ends 
     assert.doesNotMatch(message, /in time|try again/iu);
   });
 });
+
+test("the local server sends stored starts by itself once the engine takes them, as it told whoever asked", { timeout: 30_000 }, async () => {
+  await withSilenceableServer(async ({ dataDirectory, deploy, engine, restart, close, send }) => {
+    const { processId, version } = await deploy("settlement.bpmn", "bpmn-2.0.2", await readFile(repositoryFile("scenarios/message-key-correlation/process.bpmn")));
+    const shipping = await deploy("shipping.bpmn", "bpmn-2.0.2", started);
+    const requests = [
+      ["PUT", definitionVersionStartPath(processId, version, "kept"), JSON.stringify({ initialVariables: [] })],
+      ["PUT", messageStartPublicationPath("kept"), JSON.stringify({ definition: { processId: shipping.processId, version: shipping.version }, messageStart: shipping.startCapabilities.messageStarts[0] })],
+    ] as const;
+    for (const request of requests) assert.equal((await send(...request)).status, 201);
+    await close();
+    // As after a crash between storing and sending; that the engine already has the start changes nothing for the platform.
+    inDatabase(dataDirectory, (database) => {
+      database.exec("UPDATE confirmed_process_instances SET state = 'reserved', operate_pending = 0, work_pending = 0 WHERE direct_start_command IS NOT NULL");
+      database.exec("UPDATE message_start_publications SET state = 'reserved'");
+    });
+    const states = () => inDatabase(dataDirectory, (database) => [
+      database.prepare("SELECT state FROM confirmed_process_instances WHERE direct_start_command IS NOT NULL").get()?.["state"],
+      database.prepare("SELECT state FROM message_start_publications").get()?.["state"],
+    ]);
+    engine.losePopulation();
+    await restart(undefined, undefined, 20);
+    for (const request of requests) {
+      const { status, body } = await send(...request);
+      assert.equal(status, 503);
+      assert.match((body as PublicApiErrorResponse<string>).error.message, /stored and was not sent.*sends the start by itself; if the population has ended, it never does/u);
+    }
+    assert.deepEqual(states(), ["reserved", "reserved"]);
+    engine.findPopulation();
+    for (const deadline = Date.now() + 5_000; states().includes("reserved") && Date.now() < deadline;) await pause(20);
+    assert.deepEqual(states(), ["confirmed", "accepted"], "nobody asked meanwhile");
+  });
+});
+
+function inDatabase<Result>(dataDirectory: string, use: (database: DatabaseSync) => Result): Result {
+  const database = new DatabaseSync(join(dataDirectory, "definitions.sqlite"));
+  try {
+    return use(database);
+  } finally {
+    database.close();
+  }
+}

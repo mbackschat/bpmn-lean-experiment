@@ -97,7 +97,7 @@ export class DefinitionStartAttempts {
       try {
         return await sent;
       } catch (cause: unknown) {
-        // The answer says itself that no instance exists and whether the start is stored.
+        // The answer says itself what is known of the start.
         if (cause instanceof DefinitionApiError && cause.code === PublicApiErrorCode.OperatorNeeded) throw cause;
         if (!isUndecided(cause)) return await adviseUnlessRefused(adviceAfter(startId), sentBefore || repeats > 0, sent);
         if (repeats === undecidedStartRepeats) throw new Error(undecidedStart(startId), { cause });

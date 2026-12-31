@@ -223,7 +223,8 @@ export type PreparedDefinitionVersionStartRequest = DefinitionVersionStartReques
 
 export type DefinitionVersionStartDescriptionRequest = Readonly<{
   processInstanceId: string;
-  expectedIntent: DefinitionStartIntent;
+  /** `null` asks only whether the instance's address is free: `missing` says so, and `divergent` is any start there. */
+  expectedIntent: DefinitionStartIntent | null;
 }>;
 
 /** A stored definition version, named as Product 2 stored it, to register with the engine's population. */

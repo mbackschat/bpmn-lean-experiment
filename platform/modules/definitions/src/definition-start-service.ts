@@ -31,6 +31,7 @@ import {
   DefinitionArtifactIntegrityError,
   DefinitionVersionStartStatus,
   HeldStartAddress,
+  KeptBackStart,
   StartKeptBackError,
 } from "./contracts.js";
 import type {
@@ -102,11 +103,33 @@ export class DefinitionStartService {
    * Starts one instance for `reference`, however often it is asked. A repeat is answered from the stored start and sends
    * nothing that an earlier request may have sent, whatever became of the instance and of its Workflow since. `actorId` is who asks,
    * kept where a timer starts instances of the version as well.
+   *
+   * Where the engine has no population to ask, another request may have stored or sent the start while this one asked, and a restored
+   * database may lack one that runs. So the engine is asked for the address and then the row is read, which is stored before a start is
+   * sent: only when neither holds one was nothing stored or started.
    */
   async start(
     reference: DefinitionStartReference,
     command: DefinitionVersionStartCommand,
     actorId: string | null = null,
+  ): Promise<DefinitionVersionStartResult> {
+    try {
+      return await this.#startAsRead(reference, command, actorId);
+    } catch (error: unknown) {
+      if (!(error instanceof StartKeptBackError) || error.start !== KeptBackStart.Unknown) throw error;
+      const processInstanceId = this.#processInstanceId(reference);
+      const { status } = await this.#starter.describeDefinitionVersionStart({ processInstanceId, expectedIntent: null });
+      const held = await this.#confirmedInstances.find(processInstanceId);
+      if (held === null) throw status === "missing" ? new StartKeptBackError(KeptBackStart.None, error.cause) : error;
+      if (lacksStartCommand(held) || !answersByItself(held, serializeDefinitionVersionStartCommand(command))) throw error;
+      return await this.#startAsRead(reference, command, actorId);
+    }
+  }
+
+  async #startAsRead(
+    reference: DefinitionStartReference,
+    command: DefinitionVersionStartCommand,
+    actorId: string | null,
   ): Promise<DefinitionVersionStartResult> {
     const startCommandBytes = serializeDefinitionVersionStartCommand(command);
     const capturedCommand = decodeCanonicalDefinitionVersionStartCommand(
@@ -149,9 +172,7 @@ export class DefinitionStartService {
       ...(sourceOverlay === null ? {} : { sourceOverlay }),
       resources,
     } satisfies DefinitionVersionStartRequest;
-    // Nothing is stored of a start without a row, whatever keeps the engine from it.
-    const asking = async <Answer>(asked: Promise<Answer>): Promise<Answer> => held === null ? await unlessKeptBack(false, asked) : await asked;
-    const prepared = await asking(this.#starter.prepareDefinitionVersion(request));
+    const prepared = await unlessKeptBack(KeptBackStart.Unknown, this.#starter.prepareDefinitionVersion(request));
     requireExactDefinitionBinding(
       prepared,
       processInstanceId,
@@ -169,7 +190,7 @@ export class DefinitionStartService {
         } satisfies DirectProcessInstanceReservation;
         if (held !== null && !uncompared) return await this.#contest(held, reservation, definition, selectedReference);
         // A stored start may be sent once only, so one that cannot be sent now is not stored.
-        const readiness = await asking(this.#starter.readyDefinitionVersionStart({
+        const readiness = await unlessKeptBack(KeptBackStart.Unknown, this.#starter.readyDefinitionVersionStart({
           ...request,
           ...decodeCanonicalDefinitionVersionStartCommand(startCommandBytes),
           expectedIntent: prepared.intent,
@@ -359,7 +380,7 @@ export class DefinitionStartService {
       throw error;
     }
     if (record.state !== ConfirmedProcessInstanceState.Confirmed) {
-      if (record.state === ConfirmedProcessInstanceState.Reserved && isKeptBack(unready)) throw new StartKeptBackError(true, unready);
+      if (record.state === ConfirmedProcessInstanceState.Reserved && isKeptBack(unready)) throw new StartKeptBackError(KeptBackStart.Unsent, unready);
       const options = dispatchFailure === undefined ? undefined : { cause: dispatchFailure };
       if (failing) throw new DefinitionStartFailingError(reference, options);
       // Why a start could not be sent, or got no answer, was told where it happened.
@@ -602,12 +623,12 @@ function assertNever(value: never): never {
   throw new TypeError(`Unsupported definition start result: ${String(value)}`);
 }
 
-/** The host telling when it sends the start, and with which failure that or the preparation ended, which still propagates unchanged. */
 /** Whether only an operator ends what kept a stored start from being sent, unlike a reading that failed for the moment. */
 function isKeptBack(unready: unknown): boolean {
   return populationTrouble(unready) !== null || (unready instanceof DiagnosedFailure && unready.diagnosis === FailureDiagnosis.EngineStartUndecided);
 }
 
+/** The host telling when it sends the start, and with which failure that or the preparation ended, which still propagates unchanged. */
 function observedDispatch(
   host: DirectProcessInstanceHost,
   observe: Readonly<{
