@@ -7,6 +7,7 @@
  * (`history.maxTotalUpdates` and `history.maxInFlightUpdates`, `common/dynamicconfig/constants.go` of Temporal 1.31.2).
  */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { after, before, test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -362,6 +363,126 @@ test("a Signal that comes while its Run continues as new is handled once, and th
     assert.equal(run, 2);
     assert.deepEqual(calls.map(({ name }) => name), ["early", "late"]);
   });
+});
+
+/** The names the ledger `workflowId` took, in their order, as a Worker without a memory finds them by the replay of its history. */
+async function replayedCalls(queue: string, workflowId: string): Promise<readonly string[]> {
+  const replaying = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle, maxCachedWorkflows: 0 });
+  return replaying.runUntil(async () => (await chain(workflowId).query(state)).calls.map(({ name }) => name));
+}
+
+const isSignal = (event: HistoryEvent): boolean => event.workflowExecutionSignaledEventAttributes != null;
+const accepts = (name: string) => (event: HistoryEvent): boolean => accepted([event]).includes(name);
+const currentEvents = async (workflowId: string) => (await chain(workflowId).fetchHistory()).events ?? [];
+
+/**
+ * A Worker of `queue` that fails every Workflow Task from the first one on that brings an Update with the argument `name`; `met` tells of that one.
+ * It cannot decode them, which fails a Task as a step does that the Workflow cannot carry out.
+ */
+async function failingWorker(queue: string, name: string): Promise<{ readonly failing: Worker; readonly met: Promise<void> }> {
+  const { promise: met, resolve } = Promise.withResolvers<void>();
+  let fails = false;
+  const failing = await Worker.create({
+    connection: environment.nativeConnection, taskQueue: queue, workflowBundle,
+    dataConverter: { payloadCodecs: [{
+      encode: (payloads) => Promise.resolve(payloads),
+      decode: async (payloads) => {
+        fails ||= payloads.some(({ data }) => Buffer.from(data ?? []).toString() === JSON.stringify(name));
+        if (!fails) return payloads;
+        resolve();
+        throw new Error("this Worker reads nothing any more");
+      },
+    }] },
+  });
+  return { failing, met };
+}
+
+// By the sources: the server lets every Update of a Task be processed behind the Events before that Task's start, whenever it was sent (Server 1.31.2,
+// `service/history/workflow/update/registry.go`, `Send`), and Core keeps to that (SDK 1.27.0, `workflow_machines.rs`). In a Run's first Task the SDK
+// holds both back until their handlers are set, so there the handler of the Signal has to be set first, as the ledger does (`setHandler`).
+for (const [when, first] of [["later", false], ["first", true]] as const) {
+  test(`a Signal is handled before an Update that was sent earlier and failed with its Task, in a Run's ${when} Task`, bounded, async () => {
+    const [workflowId, queue] = [`overtaken-${when}`, `${taskQueue}-overtaken-${when}`];
+    const { client } = environment;
+    // The server waits so long for each attempt of the failing Task but the first, and keeps the Signal back meanwhile.
+    const options = { taskQueue: queue, workflowId, workflowTaskTimeout: "2s" as const, args: [{ run: 1, applied: [], calls: [], holdsActivity: false }] as [LedgerInput] };
+    const update = { args: ["earlier"] as [string], updateId: "earlier" };
+    const { failing, met } = await failingWorker(queue, "earlier");
+    await failing.runUntil(async () => {
+      if (!first) {
+        await client.workflow.start(ledger, options);
+        assert.equal(await addNamed(workflowId, "kept"), "call 1 in run 1");
+      }
+      const sent = first
+        ? client.workflow.executeUpdateWithStart(add, { ...update, startWorkflowOperation: new WithStartWorkflowOperation(ledger, { ...options, workflowIdConflictPolicy: "FAIL" }) })
+        : chain(workflowId).executeUpdate(add, update);
+      // Whether its sender is told of the failure or its call is repeated is not what is shown here.
+      sent.catch(() => undefined);
+      await met;
+      const failed = await until("the failed Task", () => currentEvents(workflowId), (events) => events.some(({ workflowTaskFailedEventAttributes: failure }) => failure != null));
+      assert.equal(failed.some(({ workflowTaskCompletedEventAttributes: completed }) => completed != null), !first);
+    });
+    await chain(workflowId).signal(note, "withdraw");
+    await until("the Signal in the history", () => currentEvents(workflowId), (events) => events.some(isSignal));
+
+    const names = [...first ? [] : ["kept"], "withdraw", "earlier"];
+    const serving = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle });
+    await serving.runUntil(async () => {
+      assert.equal(await chain(workflowId).executeUpdate(add, update), `call ${String(names.length)} in run 1`);
+    });
+    const events = await currentEvents(workflowId);
+    assert.ok(events.findIndex(isSignal) < events.findIndex(accepts("earlier")), "the history has them in the same order");
+    assert.deepEqual(await replayedCalls(queue, workflowId), names);
+  });
+}
+
+// The server keeps the Signal back until the Task ends and gives it its number only then (Server 1.31.2, `service/history/historybuilder/event_store.go`,
+// `bufferEvent`), behind the Events of the Task's own completion (`respondworkflowtaskcompleted/api.go`).
+test("a Signal sent during a Workflow Task stands in the history only behind the Update that this Task accepted, and is handled after it", bounded, async () => {
+  const [workflowId, queue] = ["behind", `${taskQueue}-behind`];
+  const { holding, holds } = await holdingWorker(queue);
+  await holding.runUntil(async () => {
+    await environment.client.workflow.start(ledger, { taskQueue: queue, workflowId, args: [{ run: 1, applied: [], calls: [], holdsActivity: false }] });
+    assert.equal(await addNamed(workflowId, "kept"), "call 1 in run 1");
+    const hold = holds();
+    const taken = addNamed(workflowId, "taken");
+    await hold.reached.promise;
+    await chain(workflowId).signal(note, "withdraw");
+    assert.equal((await currentEvents(workflowId)).some(isSignal), false, "it is kept back");
+    hold.opened.resolve();
+    assert.equal(await taken, "call 2 in run 1");
+    const events = await until("the Signal in the history", () => currentEvents(workflowId), (found) => found.some(isSignal));
+    const [acceptedAt, signaledAt] = [events.findIndex(accepts("taken")), events.findIndex(isSignal)];
+    assert.ok(acceptedAt >= 0 && acceptedAt < signaledAt, `${String(acceptedAt)} and ${String(signaledAt)}`);
+    assert.ok(events.slice(0, acceptedAt).some(({ workflowTaskCompletedEventAttributes: completed }) => completed != null));
+  });
+  assert.deepEqual(await replayedCalls(queue, workflowId), ["kept", "taken", "withdraw"]);
+});
+
+test("a Reset to before a Signal applies it again, once, as it does the Updates taken since", bounded, async (t: TestContext) => {
+  const [workflowId, queue] = ["reset", `${taskQueue}-reset`];
+  const names = ["taken", "withdraw", "later"];
+  const serving = await Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle });
+  await serving.runUntil(async () => {
+    const { client } = environment;
+    const { firstExecutionRunId: before } = await client.workflow.start(ledger, { taskQueue: queue, workflowId, args: [{ run: 1, applied: [], calls: [], holdsActivity: false }] });
+    const point = (await until("the first Task", () => currentEvents(workflowId), (events) => events.some((event) => event.workflowTaskCompletedEventAttributes != null)))
+      .find((event) => event.workflowTaskCompletedEventAttributes != null);
+    assert.ok(point?.eventId);
+    assert.equal(await addNamed(workflowId, "taken"), "call 1 in run 1");
+    await chain(workflowId).signal(note, "withdraw");
+    assert.equal(await addNamed(workflowId, "later"), "call 3 in run 1");
+    await client.workflowService.resetWorkflowExecution({ namespace: client.options.namespace, workflowExecution: { workflowId, runId: before }, requestId: randomUUID(),
+      reason: "to before the Signal", workflowTaskFinishEventId: point.eventId });
+    const { calls } = await until("all three again", () => chain(workflowId).query(state), ({ calls: { length } }) => length >= names.length);
+    assert.notEqual(await runOf(workflowId), before);
+    assert.deepEqual(calls.map(({ name }) => name).toSorted(), names.toSorted());
+    t.diagnostic(`after a Reset the Worker that carried them out took ${JSON.stringify(calls.map(({ name }) => name))}`);
+  });
+  const replayed = await replayedCalls(queue, workflowId);
+  // Core puts an Update that it replays behind all Events of its Task, and one that a Reset brings again at its own place, so the two orders may differ.
+  t.diagnostic(`after a Reset a replay takes ${JSON.stringify(replayed)}`);
+  assert.deepEqual(replayed.toSorted(), names.toSorted());
 });
 
 test("an Update that comes while its Run continues as new is told each time that the Run is closing, and the host's client has the next Run take it", bounded, async () => {
