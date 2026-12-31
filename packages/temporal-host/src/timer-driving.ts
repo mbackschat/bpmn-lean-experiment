@@ -43,7 +43,10 @@ export async function driveTimer(args: TimerDriverArgs): Promise<TimerDriverView
   const { population, deploymentId, startEvent, config } = args;
   const name = { population, deploymentId, startEvent };
   let { driver } = args;
+  /** What the server suggested as something came last (`workflow-host.ts`, `mustEnd`). */
+  let mustEnd = false;
   setHandler(timerOrderUpdate, (order) => {
+    mustEnd = workflowInfo().continueAsNewSuggested;
     const next = ordered(driver, order, Date.now());
     if (next !== null) driver = next;
     return { taken: next !== null, view: viewOf(driver) };
@@ -53,7 +56,8 @@ export async function driveTimer(args: TimerDriverArgs): Promise<TimerDriverView
   /** Waits for `ms`, or without a time until something happens: an order ends either, and so does the word to begin a new Run. */
   const rest = async (ms?: number): Promise<void> => {
     const { revision } = driver;
-    const over = (): boolean => driver.revision !== revision || workflowInfo().continueAsNewSuggested;
+    const over = (): boolean => driver.revision !== revision || mustEnd;
+    mustEnd = workflowInfo().continueAsNewSuggested;
     if (ms === undefined) await condition(over);
     else await condition(over, ms);
   };

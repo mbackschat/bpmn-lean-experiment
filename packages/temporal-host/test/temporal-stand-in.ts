@@ -46,7 +46,8 @@
  *   (`sdk-core/crates/sdk-core/src/worker/workflow/mod.rs`, `variant_ordinal`, and a stable sort). Each job
  *   runs up to its first `await`; conditions are evaluated after each job and what they wake runs after the last one
  *   (`@temporalio/workflow` `worker-interface.js`, `activate`, `tryUnblockConditions`), so a waiter may wake to a condition
- *   a later job made false again. An activation of nothing but rejected Updates evaluates none (`worker` `vm-shared.js`).
+ *   a later job made false again. An activation of nothing but rejected Updates evaluates none (`worker` `vm-shared.js`). None may
+ *   read what each Workflow Task refreshes (`lasting-info.ts`).
  *   An Update without a handler at the end of an activation is rejected (`rejectBufferedUpdates`).
  * - A Run keeps the Task Queue it was started on, over Continue-As-New too, and an Activity goes to the queue it names or else
  *   to its Run's. One on a queue no Worker polls waits, without an attempt, until one does (`stopPolling`, `startPolling`).
@@ -74,6 +75,7 @@ import { currentTransmissions, runIsClosing } from "@bpmn-lean/temporal-host/tra
 import type { ProgramVerdict } from "../src/host-contract.ts";
 import type { JsonValue } from "../src/port.ts";
 import { milliseconds, pauseAfter, type Timed } from "./fixtures/activity-attempts.ts";
+import { infoAsRead, lasting } from "./fixtures/lasting-info.ts";
 import { overQueryService, type QueryAnswer, type ServedQuery } from "./fixtures/query-service.ts";
 
 export * from "@temporalio/workflow";
@@ -988,7 +990,7 @@ export class TemporalStandIn {
     for (let again = true; again;) {
       again = false;
       for (const waiting of run.conditions) {
-        if (!acting.run({ temporal: this, run, actor: run.info.workflowId, scope: null }, waiting.holds)) continue;
+        if (!acting.run({ temporal: this, run: lasting(run), actor: run.info.workflowId, scope: null }, waiting.holds)) continue;
         run.conditions.delete(waiting);
         waiting.resolve();
         met = again = true;
@@ -1184,7 +1186,7 @@ export class TemporalStandIn {
 export const log = {
   warn: (message: string, attributes: Readonly<Record<string, unknown>> = {}): void => { inWorkflow().temporal.logged.push({ message, attributes }); },
 };
-export const workflowInfo = (): RunInfo => ({ ...inWorkflow().run.info });
+export const workflowInfo = (): RunInfo => infoAsRead(inWorkflow().run.info);
 export const setHandler = (definition: Definition, handler: Handler, options?: Readonly<{ validator?: Handler }>): void => {
   const { temporal, run } = inWorkflow();
   run.handlers.set(definition.name, { run: handler, validator: options?.validator });

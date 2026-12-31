@@ -107,7 +107,9 @@ import {
   hostOwnsLogicalTime,
   hostScheduled,
   hostScheduledInput,
+  hasEnded,
   hostWork,
+  running,
   mayRoll,
   nextArrival,
   planHost,
@@ -215,7 +217,7 @@ import {
   type ProgramVerdict,
   type RunProcessArgs,
 } from "./protocol.js";
-import { Room, WayIn, freeingMark, runRoom, type Outright, type RoomUse } from "./run-room.js";
+import { Room, WayIn, freeingMark, frees, runRoom, type Outright, type RoomUse } from "./run-room.js";
 import { judgedWeightBytes, type RefusedStep } from "./run-weight.js";
 import { distinctAddresses, registrationSupersededCode, type RegistrationRefusalCode, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
 import { packMessageScan, packReceivers } from "./population-scan.js";
@@ -225,10 +227,6 @@ import { takenAway, waitingTimers, type TimerArrival } from "./waiting-timers.js
 import { heldBack, toldWaiting, type HeldBack } from "./waiting-told.js";
 import { internStrings } from "./wire-codec.js";
 
-/** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
-const running = "running";
-
-const hasEnded = (view: HostView): boolean => view.status !== running;
 
 function rejection(code: string, ...details: unknown[]): ApplicationFailure {
   return ApplicationFailure.create({ message: code, type: rejectionType, nonRetryable: true, details });
@@ -520,6 +518,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       return await handler(...given);
     } finally {
       answered(moment());
+      mustEnd = rolloverDue();
     }
   };
   /** `handler` as one of the caller Updates the in-flight fence bounds. */
@@ -556,10 +555,21 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     stepWeightBytes: stepsWeigh,
   });
   const used = (): RoomUse => ({ ...usage(), taken, inFlight });
+  const rolloverDue = (): boolean => chainRolloverDue(taken, usage(), budget);
+  /**
+   * What `rolloverDue` said as something came last that Event History holds. No condition asks more: the SDK asks it after the job of an
+   * Update that a validator refused too, which the server drops, and a rebuild would wake after what came with it (`refused-input.test.ts`).
+   */
+  let mustEnd = false;
+  /** Something came that Event History holds and that is no Update. */
+  const goesOn = (): void => {
+    dueList.goesOn(moment());
+    mustEnd = rolloverDue();
+  };
   setHandler(emitSettledSignal, (revision) => {
     taken += 1;
     held = { ...held, emits: held.emits.filter((emit) => emit.revision !== revision) };
-    dueList.goesOn(moment());
+    goesOn();
   });
   // A wake that is refused is not missed: the chain's own Timer offers again.
   setHandler(emitWakeUpdate, counted((wake: EmitWake) => {
@@ -635,20 +645,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   };
   /** `outcome` with the deployment whose step failed. */
   const named = <O extends { readonly kind: string }>(outcome: O): O => outcome.kind === "failed" && scope !== null ? { ...outcome, deploymentId: scope.deploymentId } : outcome;
-  /**
-   * Whether `view`, once committed, brings a full Run nearer to its end: the instance has ended, or an Activity under way
-   * that it still waits for now is wanted no more. One Activity is enough, since several services may hang side by side, each
-   * with a way out of its own. A full Run begins no further one (`reconcile`), but for the steps a person released before, so
-   * it takes at most as many such steps as Activities are under way, 32 (`pendingActivities`), also where a step leads back to its service.
-   */
-  const freesRun = (view: HostView): boolean => {
-    const underWay = ({ openWaits }: HostView): ReadonlySet<string> => new Set(openWaits.flatMap((wait) => {
-      const work = hostWork(wait);
-      return work !== null && effects.has(work.key) ? [work.key] : [];
-    }));
-    const wanted = underWay(view);
-    return hasEnded(view) || instance !== null && [...underWay(instance.view)].some((key) => !wanted.has(key));
-  };
+  const freesRun = (view: HostView): boolean => frees(instance?.view ?? null, view, effects.keys());
   /** What a delivery came to through the kernel and, where that was asked, its commit's judgement against the chain's bounds; nothing is committed. */
   type JudgedDelivery = { readonly step: PopulationStep<S> | { readonly kind: "skipped" }; readonly judged: Judged<S> | null };
   /**
@@ -906,12 +903,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     scope.run(work).then(
       (value) => {
         if (owned.get(key) !== scope) return;
-        dueList.goesOn(moment());
+        goesOn();
         outcome(value);
       },
       (error: unknown) => {
         if (owned.get(key) !== scope || isCancellation(error)) return;
-        dueList.goesOn(moment());
+        goesOn();
         failed(error);
       },
     );
@@ -1085,7 +1082,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return next;
   };
 
-  const rolloverDue = (): boolean => chainRolloverDue(taken, usage(), budget);
   const successor = (current: { readonly state: S; readonly view: HostView }): RunProcessArgs => {
     // Only the main loop registers, and it calls this between registrations, so none crosses into the next Run.
     if (registry.kind !== "acknowledged") throw new TypeError("a Run cannot continue as new before the registry acknowledged its waits");
@@ -1108,6 +1104,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       timers += 1;
       const spent = runRoom[WayIn.OwnOffer](used()).room === Room.Wait;
       if (timers % timersPerRun === 0 || spent) taken += 1;
+      mustEnd = rolloverDue();
       // The next Run offers every emit anyway, so a full one that may end now makes no further round of offers before it does.
       const ends = spent && (over() || mayRoll({ activities: effects.size, arrivals: arrivals.length, over: false }));
       if (!ends) offers = firstAgain(held.emits, offers);
@@ -1122,7 +1119,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   // A continued Run starts the work its state waits for before it may drain, or Updates that reach each Run first would
   // keep that work from ever starting.
   let planned = args.kind !== RunKind.Continue;
-  dueList.goesOn(moment());
+  goesOn();
   for (;;) {
     if (ended() || halt !== null) break;
     const draining = planned && rolloverDue();
@@ -1155,8 +1152,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       const inMs = dueList.ringInMs(moment());
       own(ring, "ring", () => sleep(inMs), () => { ring.delete("ring"); reconciled = -1; });
     }
+    mustEnd = rolloverDue();
     await condition(() => arrivals.length > 0 || ready() !== null || isOpen() && dueList.mayGo(stepsWeigh) || lacksRing() || commits !== reconciled || halt !== null || offerDue() ||
-      (draining ? effects.size === 0 : rolloverDue()));
+      (draining ? effects.size === 0 : mustEnd));
     const waited = arrivals.length === 0 ? ready() : null;
     if (waited !== null) {
       madeUp.goes(waited);
@@ -1213,7 +1211,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   for (const scope of [...timers.values(), ...effects.values(), ...ring.values()]) scope.cancel();
   await reportPopulation();
   while (scope !== null && instance !== null && held.emits.length > 0) {
-    await condition(() => offerDue() || held.emits.length === 0 || rolloverDue());
+    mustEnd = rolloverDue();
+    await condition(() => offerDue() || held.emits.length === 0 || mustEnd);
     if (!offerDue() && held.emits.length > 0) {
       // As in the drain, a handler may wait on an offer only this loop makes.
       await condition(() => allHandlersFinished() || offerDue() || held.emits.length === 0);

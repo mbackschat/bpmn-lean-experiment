@@ -1,10 +1,11 @@
 /**
  * What a nearly full Run of a process chain answers to each way in: the one place that says so. The marks and why each stands
- * where it does are in `capacity.ts`; what a Run past one still takes, an input that frees it, is judged in `workflow-host.ts`
- * (`freesRun`). An Activity's answer, which the Run waits for itself, and the Signal `emitSettled`, which the server records
- * without asking, have no line, since nothing refuses them.
+ * where it does are in `capacity.ts`; what a Run past one still takes is an input that frees it (`frees`). An Activity's answer, which
+ * the Run waits for itself, and the Signal `emitSettled`, which the server records without asking, have no line, since nothing refuses them.
  */
 import { CapacityBound, deliveryFence, fullRun, historyFence, historySpent, placeFence, populationFence, timerFence, updateFence, type RunUsage } from "./capacity.js";
+import { awaited, hasEnded } from "./host-machine.js";
+import type { HostView } from "./port.js";
 
 /** The ways into a Run that it may refuse, and the one that it holds back itself. */
 export enum WayIn {
@@ -96,3 +97,14 @@ export const runRoom = {
   [WayIn.LateTimer]: (use: RoomUse) => past(timerFence(use.taken, use, true), Room.TakeIfItFrees),
   [WayIn.OwnOffer]: (use: RoomUse) => past(historySpent(use) ? CapacityBound.History : null, Room.Wait),
 } satisfies Readonly<Record<WayIn, (use: RoomUse) => RoomAnswer>>;
+
+/**
+ * Whether the step from `before` to `after` brings a full Run nearer to its end: the instance has ended, or an Activity under way
+ * that it still waits for now is wanted no more. One Activity is enough, since several services may hang side by side, each
+ * with a way out of its own. A full Run begins no further one (`workflow-host.ts`, `reconcile`), but for the steps a person
+ * released before, so it takes at most as many such steps as Activities are under way, 32 (`pendingActivities`), also where a step leads
+ * back to its service.
+ */
+export function frees(before: HostView | null, after: HostView, underWay: Iterable<string>): boolean {
+  return hasEnded(after) || before !== null && [...underWay].some((key) => awaited(before, { key }) !== null && awaited(after, { key }) === null);
+}

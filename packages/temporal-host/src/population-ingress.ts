@@ -556,9 +556,20 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   /** The judge of everything this Run takes (`population-fence.ts`). */
   const fence = new RunFence(port, frame, state, () => ({ bytes: workflowInfo().historySize, events: workflowInfo().historyLength }));
   const counted = <A, R>(load: (given: unknown) => Load, handler: (given: A) => Promise<R> | R) => (given: A): Promise<R> =>
-    fence.accept(load(given), () => handler(given));
+    fence.accept(load(given), () => {
+      mustEnd = rolloverDue();
+      return handler(given);
+    });
   /** Whether the Run completed an action; one that began with an item in flight and did not, is resuming it. */
   let acted = false;
+  /**
+   * Whether the Run is due to end: the server suggests it, or it takes no Update of another chain any more. A Run rolls
+   * over by the override only after one action, so an override below a fresh Run's history still progresses.
+   */
+  const rolloverDue = (): boolean => workflowInfo().continueAsNewSuggested || fence.spent ||
+    (acted && args.rolloverEvents !== null && workflowInfo().historyLength >= args.rolloverEvents);
+  /** What that said as something came last that Event History holds, for the condition (`workflow-host.ts`, `mustEnd`). */
+  let mustEnd = false;
   const resumed = state.current !== null;
   /** The chain the action under way reaches, by its Workflow ID or, for a start, by its instance until it registers. */
   let reaching: { workflowId: string | null; readonly instanceId: string | null } | null = null;
@@ -862,12 +873,6 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     },
   });
 
-  /**
-   * Whether the Run is due to end: the server suggests it, or it takes no Update of another chain any more. A Run rolls
-   * over by the override only after one action, so an override below a fresh Run's history still progresses.
-   */
-  const rolloverDue = (): boolean => workflowInfo().continueAsNewSuggested || fence.spent ||
-    (acted && args.rolloverEvents !== null && workflowInfo().historyLength >= args.rolloverEvents);
   /** Whether the ingress could carry its state now, whose item in flight shrinks or grows as its receivers are reached. */
   const carriable = (): boolean => fence.fits(state);
   /**
@@ -953,7 +958,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     stampSettled();
     admitNow();
     if (action === null) {
-      await condition(() => state.queue.length > 0 || rolloverDue());
+      mustEnd = rolloverDue();
+      await condition(() => state.queue.length > 0 || mustEnd);
       continue;
     }
     const reaches = action.kind === "deliver" || action.kind === "start";
@@ -1068,9 +1074,12 @@ export function createRunKeyShard(): (args: KeyShardArgs) => Promise<void> {
     const opened = closedShard(args.carried);
     let state = args.carried ?? emptyKeyShard;
     let rolling = false;
+    /** What the server suggested with the last Update that the Run took (`workflow-host.ts`, `mustEnd`). */
+    let mustEnd = workflowInfo().continueAsNewSuggested;
     setHandler(keyShardWriteUpdate, (writes) => {
       const [next, refused] = keyShardWrite(state, writes);
       state = next;
+      mustEnd = workflowInfo().continueAsNewSuggested;
       return refused;
     }, {
       // An Update reaching a Run continuing as new fails as transport does; its Activity's retry reaches the next Run.
@@ -1083,7 +1092,7 @@ export function createRunKeyShard(): (args: KeyShardArgs) => Promise<void> {
     setHandler(keyShardNewestQuery, (keys) => opened() ? keyShardNewest(state, keys) : null);
     setHandler(keyShardRoomQuery, (writes) => opened() ? { refused: keyShardRoom(state, writes) } : null);
     setHandler(keyShardRequestQuery, (deploymentRequestId) => opened() ? { record: keyShardRequest(state, deploymentRequestId) } : null);
-    await condition(() => opened() && workflowInfo().continueAsNewSuggested);
+    await condition(() => opened() && mustEnd);
     rolling = true;
     await condition(allHandlersFinished);
     return continueAsNew<(next: KeyShardArgs) => Promise<void>>({ ...args, carried: state });
@@ -1097,6 +1106,8 @@ export function createRunRegistryShard(): (args: RegistryShardArgs) => Promise<v
     const opened = closedShard(args.carried);
     let state = args.carried ?? emptyShard;
     let rolling = false;
+    /** What the server suggested with the last Update that the Run took (`workflow-host.ts`, `mustEnd`). */
+    let mustEnd = workflowInfo().continueAsNewSuggested;
     // An Update reaching a Run continuing as new fails as transport does; its Activity's retry reaches the next Run.
     const validator = (_input: unknown): void => {
       if (!opened()) throw rejection(shardClosed);
@@ -1105,11 +1116,12 @@ export function createRunRegistryShard(): (args: RegistryShardArgs) => Promise<v
     setHandler(registryRegisterUpdate, ({ registration, admitsNew, keyRoom }) => {
       const [next, outcome] = shardRegister(frame, state, registration, admitsNew, registrationCapacityCode, keyRoom);
       state = next;
+      mustEnd = workflowInfo().continueAsNewSuggested;
       return outcome;
     }, { validator });
     setHandler(registryLookupQuery, (lookup, after) => opened() ? shardLookup(state, lookup, after) : null);
     setHandler(registryIdentityLookupQuery, (lookup, after, limit) => opened() ? shardIdentityLookup(state, lookup, after, limit) : null);
-    await condition(() => opened() && workflowInfo().continueAsNewSuggested);
+    await condition(() => opened() && mustEnd);
     rolling = true;
     await condition(allHandlersFinished);
     return continueAsNew<(next: RegistryShardArgs) => Promise<void>>({ ...args, carried: state });

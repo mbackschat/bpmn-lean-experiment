@@ -336,6 +336,10 @@ function firesAt(arrival: Arrival): number | null {
   return assertNever(arrival);
 }
 
+/** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
+export const running = "running";
+export const hasEnded = (view: HostView): boolean => view.status !== running;
+
 /**
  * The wait `arrival` is for, if `view` still has it: the Timer at that deadline, or that run of the effect. An arrival
  * whose wait is gone is stale, and only such a one is.
