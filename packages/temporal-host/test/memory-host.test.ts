@@ -163,7 +163,7 @@ const failures = ["script-error-thrown", "script-memory-exceeded", "script-name-
 
 test("a Script's step is held by the way it ended, is told as a Script's, and a handler that writes the same code is not believed", async () => {
   const ends = [["script-host-object", "scriptHostObject", "none"], ["script-result-unrepresentable", "scriptResult", "answer"],
-    ["script-value-unrepresentable", "scriptValue", "none"], ["script-variable-unnamed", "scriptVariableUnnamed", "none"], ["another", "answerRefused", "answer"]] as const;
+    ["script-value-unrepresentable", "scriptValue", "none"], ["script-variable-unnamed", "scriptVarUnnamed", "none"], ["another", "answerRefused", "answer"]] as const;
   for (const [code, reason, received] of ends) {
     const { host } = await arrivalHost(await scriptThenUser());
     assert.deepEqual([(await host.arrive("W", answered("S", { kind: "unsupported", code }))).code, (await host.hostView("W")).holds],

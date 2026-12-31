@@ -555,7 +555,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const input = arrivalInput(this.port, arrival, wait, hostInstant(this.port, chain.instance?.state ?? null, this.now()));
     const judged = this.#take(workflowId, chain, { commandId: arrivalCommandId(arrival), input }, false);
     return judged.committed ? { outcome: "committed", code: null, revision: judged.log.cursor.revision }
-      : this.#hold(chain, wait, arrivalCause(arrival, judged.capacity, this.port.scriptOf(chain.program, wait) !== null));
+      : this.#hold(chain, wait, arrivalCause(arrival, judged, this.port.scriptOf(chain.program, wait) !== null));
   }
 
   /** Holds the step whose work `wait` asks for. */

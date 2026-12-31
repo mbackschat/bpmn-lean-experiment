@@ -3,7 +3,7 @@ import type { IncidentActionResult, PublicHeldStep, PublicHeldStepId, PublicInci
 
 import { unknownIncidentOutcomeText } from "./incident-action-operation.ts";
 import type { IncidentActionOperation, IncidentActionRefusal } from "./incident-action-operation.ts";
-import { scriptEndText } from "./script-end-texts.ts";
+import { scriptEndText, tooMuchForScriptText } from "./script-end-texts.ts";
 
 export const releaseHeldStepLabel = "Allow one more attempt";
 
@@ -14,6 +14,7 @@ export const heldStepReasonText: Readonly<Record<HeldStepReason, string>> = {
   [HeldStepReason.AnswerUnreadable]: "The engine could not read the answer",
   [HeldStepReason.LimitReached]: "Going on would have passed a limit of the engine",
   [HeldStepReason.StepFailed]: "The step could not be carried out",
+  [HeldStepReason.TooMuchForScript]: `The step ${tooMuchForScriptText}`,
   [HeldStepReason.Unknown]: "The engine does not know why",
 };
 

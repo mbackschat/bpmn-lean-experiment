@@ -65,7 +65,7 @@ test("the memory host returns the kernel's result on every discovered single-ins
 // The scenario runner starts no Activity, so the bound on a Script's request is not met above. An instance that a person
 // starts has its Scripts evaluated by the host, and there the same inputs meet it.
 test("beside nine long texts the host's own scheduling runs a Script that names one of them and refuses the step to one that names all", async () => {
-  for (const [name, answer] of [["one", ["committed", null]], ["all", ["rejected", "host.capacity.effectRequest"]]] as const) {
+  for (const [name, answer] of [["one", ["committed", null]], ["all", ["rejected", "host.capacity.scriptRequest"]]] as const) {
     const relativePath = `scenarios/open-rows/script-task-javascript/long-texts-${name}-named.scenario.json`;
     const scenario = JSON.parse(await readFile(path.join(projectRoot, relativePath), "utf8")) as { bpmn: never; profile: string; stimuli: JsonValue[] };
     const input = await scenarioKernelInput(relativePath, scenario.bpmn, scenario.profile);

@@ -216,17 +216,19 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
     // Every effect counts as the Activity it needs, one whose run is due later included.
     ? planHost(view, { timers: new Set(), effects: new Set() }, (wait) => frame.port.scriptOf(frame.program, wait), true, Infinity)
     : null;
-  const activityRequestBytes = plan === null ? [] : [...plan.startEffects, ...plan.evaluateScripts].map(canonicalBytes);
+  const activityRequestBytes = (plan?.startEffects ?? []).map(canonicalBytes);
+  const scriptRequestBytes = (plan?.evaluateScripts ?? []).map(canonicalBytes);
   const timers = plan?.armTimers.length ?? 0;
   const refused = chainRefusal({
     stateBytes,
     batchBytes: lastBatchBytes(log, next),
     activityRequestBytes,
+    scriptRequestBytes,
     unservableHandlers: (plan?.startEffects ?? []).filter((request) => handlerKeyRefusal(request) !== null).length,
     handedOn: intents.map((intent) => frame.populationPort.derivedBytes(intent)),
     timers,
     continuationBytes: continuationBytes(frame, stateBytes, next.cursor, judgedPart({ ...carry, registeredAddresses }),
-      holdReserveBytes(activityRequestBytes.length + timers)) +
+      holdReserveBytes(activityRequestBytes.length + scriptRequestBytes.length + timers)) +
       inputLedgerReserveBytes + haltReserveBytes,
   });
   return refused === null ? { committed: true, state, view, log: next, carry, answer } : capacityRefusal(refused);

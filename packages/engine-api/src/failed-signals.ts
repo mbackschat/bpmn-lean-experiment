@@ -1,7 +1,7 @@
 /** Why a Signal that an instance threw failed at a receiver, in words that hold no engine code. */
 import { chainGoneCode, deploymentLostCode, instanceIdentityBoundCode, instanceIdentityInUseCode, type FailedSignal } from "@bpmn-lean/temporal-host/host";
 
-import { engineComputedValueCodes, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes } from "./completion-refusal.js";
+import { engineComputedValueCodes, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineTooMuchForScriptCode } from "./completion-refusal.js";
 
 export enum EngineSignalFailureReason {
   /** A step after the Event reads a variable, or a part of one, that the instance does not have. */
@@ -10,6 +10,8 @@ export enum EngineSignalFailureReason {
   ResultNotStorable = "resultNotStorable",
   /** The receiver would hold or pass on more data at once than the engine takes. */
   TooMuchData = "tooMuchData",
+  /** The receiver leads to a Script that names more data than the engine hands to one. */
+  TooMuchForScript = "tooMuchForScript",
   TooManySteps = "tooManySteps",
   TooManyTimers = "tooManyTimers",
   /** The new instance got no identity: it is too long, or an instance has it already. */
@@ -28,6 +30,7 @@ const reasons: ReadonlyMap<string, EngineSignalFailureReason> = new Map([
   ["juel.propertyNotFound", EngineSignalFailureReason.DataMissing],
   ...engineComputedValueCodes.map((code) => [code, EngineSignalFailureReason.ResultNotStorable] as const),
   ...engineTooMuchDataCodes.map((code) => [code, EngineSignalFailureReason.TooMuchData] as const),
+  [engineTooMuchForScriptCode, EngineSignalFailureReason.TooMuchForScript],
   ...engineTooManyStepsCodes.map((code) => [code, EngineSignalFailureReason.TooManySteps] as const),
   [engineTooManyTimersCode, EngineSignalFailureReason.TooManyTimers],
   [instanceIdentityBoundCode, EngineSignalFailureReason.NoIdentity],

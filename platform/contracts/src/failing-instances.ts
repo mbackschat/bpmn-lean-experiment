@@ -84,6 +84,8 @@ export const SignalFailureReason = {
   ResultNotStorable: "resultNotStorable",
   /** The receiver would hold or pass on more data at once than the engine takes. */
   TooMuchData: "tooMuchData",
+  /** The receiver leads to a Script that names more text than the engine hands to one, or may name any. */
+  TooMuchForScript: "tooMuchForScript",
   TooManySteps: "tooManySteps",
   TooManyTimers: "tooManyTimers",
   /** The engine could give the new instance no identity. */

@@ -658,8 +658,9 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     authorization: operationsAuthorization,
     aggregation: {
       currentSnapshot: async (find) => {
-        const { value, freshness } = await dependencies.incidentSnapshot.currentSnapshot(find === undefined ? undefined : incidentTexts.searchFor(find));
-        return { value: await incidentTexts.addTo(value, find), freshness };
+        const texts = incidentTexts.forAnswer(find);
+        const { value, freshness } = await dependencies.incidentSnapshot.currentSnapshot(texts.search);
+        return { value: await texts.addTo(value), freshness };
       },
       findIncident: async (incidentId) => await dependencies.incidentAggregation.findIncident(incidentId),
     },

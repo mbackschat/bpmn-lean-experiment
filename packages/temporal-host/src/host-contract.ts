@@ -85,6 +85,8 @@ export enum HoldReason {
   AnswerUnreadable = "answerUnreadable",
   /** The step would have taken the instance over a bound of its chain. */
   LimitReached = "limitReached",
+  /** The step leads to a Script that would have to be handed more than the bound on its request. */
+  TooMuchForScript = "tooMuchForScript",
   /** The Script ended the process it ran in. */
   ScriptEnded = "scriptEnded",
   /** The Script used `execution` or `Java`. */
@@ -103,7 +105,7 @@ export enum HoldReason {
   /** The Script read a variable whose value no Script can be handed. */
   ScriptValue = "scriptValue",
   /** The Script read a variable by a name it does not write out, and so was not handed its value (`script-variables.ts`). */
-  ScriptVariableUnnamed = "scriptVariableUnnamed",
+  ScriptVarUnnamed = "scriptVarUnnamed",
   /** What did the step failed for good, or the kernel refused to go on from a firing. */
   StepFailed = "stepFailed",
   Unknown = "unknown",

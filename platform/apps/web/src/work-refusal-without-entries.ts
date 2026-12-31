@@ -1,6 +1,8 @@
 import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 import type { WorkCompletionResult } from "@bpmn-lean/platform-contracts";
 
+import { anyVariableNamed, tooMuchForScript } from "./script-end-texts.ts";
+
 type SemanticRefusal = Extract<Extract<WorkCompletionResult, { state: "rejected" }>["engineResult"], { kind: "semantic" }>;
 
 const unchanged = "Nothing was changed, and the task stays open.";
@@ -16,6 +18,8 @@ export function refusalWithoutEntries({ outcome, reason }: SemanticRefusal): str
       return `The task was not completed, because a later step computes something from the instance's data that the engine cannot compute or store. ${unchanged} Please ${tell}`;
     case CompletionRefusalReason.TooMuchData:
       return `After this task the Process instance would hold or pass on more data at once than the engine can take. ${unchanged} Please ${tell}`;
+    case CompletionRefusalReason.TooMuchForScript:
+      return `The task was not completed, because it ${tooMuchForScript}. ${unchanged} Please ${tell.slice(0, -1)} that the script has to name fewer variables. ${anyVariableNamed}`;
     case CompletionRefusalReason.TooManySteps:
       return `After this task the Process would run more steps at once than the engine can take, as in a loop that does not end. ${unchanged} Please ${tell}`;
     case CompletionRefusalReason.TooManyTimers:
