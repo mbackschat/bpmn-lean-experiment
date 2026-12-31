@@ -33,12 +33,12 @@ function end(pid: number): void {
 
 let seen = Atomics.load(beats, 0);
 let stood = 0;
-const watching = setInterval(() => {
+setInterval(() => {
   const now = Atomics.load(beats, 0);
   stood = now === seen && Atomics.load(inspected, 0) === 0 ? stood + 1 : 0;
   seen = now;
-  if (stood < ticks) return;
-  clearInterval(watching);
+  // Once for each stand: a process that this could not end may run again and hang anew.
+  if (stood !== ticks) return;
   tell(`Evaluation BPMN Worker hangs and ends itself: its main thread has not run for ${String(ticks * tickMs / 1_000)} s, since ${new Date(ranAtMs[0]!).toISOString()}. ` +
     "Temporal repeats what it had taken. If nothing starts it again, as Compose does, start it yourself.", () => {
     // Zero is a free place. A dead one's number is nobody else's yet, since only the main thread collects it.
@@ -46,6 +46,7 @@ const watching = setInterval(() => {
     end(process.pid);
     // The first process of a container gets no such signal from inside it.
     setTimeout(() => {
+      if (Atomics.load(beats, 0) !== now) return;
       tell("Evaluation BPMN Worker still hangs: it is the first process of its container and cannot end itself. Restart the container. With an init process, as `init: true` gives it in Compose, it can.", () => undefined);
     }, goneWithinMs);
   });

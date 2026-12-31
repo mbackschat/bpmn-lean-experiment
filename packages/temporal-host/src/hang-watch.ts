@@ -21,8 +21,8 @@ export type HangLimits = Readonly<{
 
 /**
  * The longest known stand without a fault is a full garbage collection, 0.23 s for 1 GB (Apple M1, 2026-12-31), so about 1 s
- * for 4 GB. With a tenth of a processor that is 10 s, and this is six times as long. A shorter limit gains little, since
- * Temporal repeats an Activity that a Worker lost after 60 s.
+ * for 4 GB. A Worker with a tenth of a processor and deployments to check was not ended in 150 s (hosted run 53051268072,
+ * 2026-12-31). A shorter limit gains little, since Temporal repeats an Activity that a Worker lost after 60 s.
  */
 export const hangLimits: HangLimits = { tickMs: 1_000, ticks: 60 };
 
@@ -40,8 +40,8 @@ export type HangShared = Readonly<{
 
 const sharedNumber = (): Int32Array => new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
 
-/** Watches this process's main thread from now on, without keeping the process alive. `told` hears that the watch itself ended, after which nothing ends a hung process. */
-export function endWhenHung(told: (error: unknown) => void, { tickMs, ticks }: HangLimits = hangLimits): void {
+/** Watches this process's main thread from now on, without keeping the process alive. `told` hears that the watch did not begin or ended, after which nothing ends a hung process. */
+export function endWhenHung(told: (error: unknown) => void, { tickMs, ticks }: HangLimits = hangLimits, entry = new URL("./hang-watch-thread.js", import.meta.url)): void {
   // The SDK runs the Workflows' code in the main thread then, without a limit, so that a debugger can hold it (1.27.0, `worker-options.ts`, `isSet`).
   if (/^(?:1|t|true)$/iu.test(process.env["TEMPORAL_DEBUG"] ?? "")) return;
   const shared: HangShared = {
@@ -58,7 +58,12 @@ export function endWhenHung(told: (error: unknown) => void, { tickMs, ticks }: H
   beat();
   setInterval(beat, tickMs / 2).unref();
   // Without this process's own options and environment: an `--import` there would run in the thread as well.
-  const thread = new Worker(new URL("./hang-watch-thread.js", import.meta.url), { workerData: { shared, limits: { tickMs, ticks } }, execArgv: [], env: {} });
-  thread.on("error", told);
-  thread.unref();
+  try {
+    const thread = new Worker(entry, { workerData: { shared, limits: { tickMs, ticks } }, execArgv: [], env: {} });
+    thread.on("error", told);
+    thread.unref();
+  } catch (error) {
+    // Where a thread cannot even be made, the Worker still serves.
+    told(error);
+  }
 }

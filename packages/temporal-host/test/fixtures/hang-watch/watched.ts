@@ -8,9 +8,10 @@ const stand = (ms: number): void => { for (const end = performance.now() + ms; p
 
 const helper = does === "hangsWithHelper" ? new HelperProcess(new URL("../../../dist/script-process.js", import.meta.url), 64) : null;
 if (helper !== null) await new Promise((resolve) => helper.child.once("message", resolve));
-endWhenHung((error) => { process.stderr.write(`the watch ended: ${String(error)}\n`); }, { tickMs, ticks });
+const other = process.argv[5];
+endWhenHung((error) => { process.stderr.write(`the watch ended: ${String(error)}\n`); }, { tickMs, ticks }, ...other === undefined ? [] : [new URL(other)]);
 setTimeout(() => process.exit(0), 20_000);
-process.on("message", () => {
+process.on("message", (forMs: number) => {
   if (does === "busy") {
     // A hundred pieces of work one after another, together far longer than the limit, each of which lets the loop turn once.
     let left = 100;
@@ -24,7 +25,7 @@ process.on("message", () => {
   }
   // As a log driver that stands makes it: nobody takes what this process writes, and each write waits for that.
   if (does === "unheard") for (;;) process.stderr.write("x".repeat(65_536));
-  if (does !== "idle") stand(15_000);
+  if (does !== "idle") stand(forMs);
   process.send!("done");
 });
 process.send!({ helper: helper?.child.pid ?? null });
