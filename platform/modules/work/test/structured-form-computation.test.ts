@@ -372,6 +372,22 @@ test("a caller that was shown a required field's stored value may leave the fiel
 });
 
 // Before a completion was judged by what the engine takes, one of up to 65,536 bytes of values was stored, which its repeat still names.
+test("a required field left out whose proposed value nothing stores is told as changed to whoever names what they were shown", () => {
+  const issuesOf = (defaultValue: string | null, value: PublicStructuredFormFieldValueV1["currentValue"], isShown: boolean) => {
+    const task = definition([{ ...textField("reason", defaultValue), requiredForActions: ["approve"] }]);
+    const current = [{ key: "reason", currentValue: value, compatibility: "compatible" as const }];
+    const result = computeStructuredFormCompletion(task, current,
+      { ...request("approve", {}), ...(isShown ? { shownVersions: [formValueVersion(value, null, defaultValue)] } : {}) });
+    return result.kind === "accepted" ? [] : result.issues.map(({ code }) => code);
+  };
+  // One version stands for the proposed value and for the same value stored, so the one stored at opening may be gone.
+  assert.deepEqual(issuesOf("proposed", { kind: "absent" }, true), ["currentValueChanged"]);
+  assert.deepEqual(issuesOf("proposed", { kind: "absent" }, false), ["requiredFieldMissing"]);
+  assert.deepEqual(issuesOf("proposed", { kind: "null" }, true), ["requiredFieldMissing"]);
+  assert.deepEqual(issuesOf(null, { kind: "absent" }, true), ["requiredFieldMissing"]);
+  assert.deepEqual(issuesOf("proposed", { kind: "string", value: "proposed" }, true), []);
+});
+
 test("a repeat of a stored completion that would not be accepted now is the same request", () => {
   const { task, current, texts } = fullForm(8, () => "a");
   const fields = Object.fromEntries(Object.keys(texts).map((key) => [key, "b".repeat(8_070)]));

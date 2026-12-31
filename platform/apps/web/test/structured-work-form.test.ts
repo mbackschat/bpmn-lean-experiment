@@ -161,6 +161,24 @@ test("a form of 32 full texts reaches the server with what the person entered, w
   }
 });
 
+test("a long form whose shown text is only a proposal by now goes through after the task was read again", () => {
+  const proposal = "a".repeat(8_192);
+  const text = form.taskDefinition.form.fields.find(({ kind }) => kind === "text")!;
+  const keys = Array.from({ length: 9 }, (_, index) => `text${String(index)}`);
+  const holding = (first: PublicFormValue) => ({
+    ...form, valueVersions: keys.map(() => "v".repeat(22)),
+    taskDefinition: { ...form.taskDefinition, form: { ...form.taskDefinition.form,
+      fields: keys.map((key, index) => ({ ...text, key, defaultValue: index === 0 ? proposal : null, visibleForActions: "all", requiredForActions: ["approve"], minLength: 0, maxLength: 8_192 })) } },
+    fields: keys.map((key, index) => ({ key, currentValue: index === 0 ? first : { kind: "string", value: proposal }, compatibility: "compatible" })),
+  }) as unknown as PublicStructuredTaskFormV1;
+  const page = opened(holding({ kind: "string", value: proposal }));
+  page.press("Approve");
+  page.read(holding({ kind: "absent" }), [{ code: "currentValueChanged", target: { kind: "field", key: "text0" } }]);
+  assert.match(page.html, /was changed while you had this form open, and is now again as you opened it\. Submit again\./u);
+  page.press("Approve");
+  assert.deepEqual(page.sent.map(({ fields }) => Object.keys(fields)), [[], ["text0"]]);
+});
+
 test("submits every catalog key as a field of its own, also one that names a member of Object.prototype", () => {
   for (const key of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
     const renamed: PublicStructuredTaskFormV1 = {

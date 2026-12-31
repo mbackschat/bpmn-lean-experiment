@@ -142,8 +142,10 @@ function completionOf(
     // Whoever names what they were shown answers for a stored value without repeating it, as a form does that shows it.
     const isShown = request.shownVersions !== undefined && hasStoredValue(field, current);
     if (!supplied && !isShown && field.requiredForActions.includes(action.id)) {
+      // A proposed value and the same value stored have one version, so the one shown may have been stored and is gone since.
+      const mayBeGone = request.shownVersions !== undefined && current.kind === "absent" && field.defaultValue !== null;
       issues.push(issue(
-        FormValidationIssueCode.RequiredFieldMissing,
+        mayBeGone ? FormValidationIssueCode.CurrentValueChanged : FormValidationIssueCode.RequiredFieldMissing,
         { kind: "field", key: field.key },
       ));
       continue;
