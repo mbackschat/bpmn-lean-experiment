@@ -52,6 +52,7 @@ import {
   SqliteMessageStartPublicationRepository,
   definitionSqliteStore,
   EngineDeploymentVersions,
+  readCalledDefinition,
   storedVersionRegistration,
 } from "@bpmn-lean/platform-definitions";
 import {
@@ -139,6 +140,7 @@ import {
 import type { ServiceFailureReporter } from "./service-failure-reporter.js";
 import { startBusinessKeyRounds } from "./local-business-keys.js";
 import { startInstanceSearch } from "./local-instance-search.js";
+import { startRegistrationRounds } from "./local-registrations.js";
 import { startTimerRounds } from "./local-timer-starts.js";
 import { requireReadableLocalStores } from "./local-store-epochs.js";
 import {
@@ -445,19 +447,13 @@ async function createLocalPlatformServer(
       timerStarts,
       (error) => reportServiceFailure(ServiceFailureFamily.Engine, error),
     );
+    const reportRegistration = (error: unknown): void => { reportInternalFailure({ route: "definitionRegistrationRecovery", method: "START", path: "/api/v1/definitions", error }); };
     // The search for instances looks for the engine too, but only once the server is composed.
     const { failure: unseen } = await enginePopulation.look();
     if (unseen !== null) reportServiceFailure(ServiceFailureFamily.Engine, unseen.error);
     // Every start, Schedule and publication reconciled below needs its version registered with the engine; one whose
     // version is still pending when this wait ends stays as it is stored.
-    await service.reconcileAll({
-      reportFailure: (error) => reportInternalFailure({
-        route: "definitionRegistrationRecovery",
-        method: "START",
-        path: "/api/v1/definitions",
-        error,
-      }),
-    });
+    await service.reconcileAll({ reportFailure: reportRegistration });
     const startService = new DefinitionStartService(
       engineRuntime.gateway,
       artifacts,
@@ -655,6 +651,7 @@ async function createLocalPlatformServer(
       catalogs: {
         readHumanTaskCatalog: ({ processId, version }) =>
           repository.getHumanTaskCatalog({ processId, version }),
+        readCalledDefinition: async (hosting, called) => await readCalledDefinition(repository, hosting, called),
       },
       hasUnrecordedInstances: async () => await instanceSearch.hasUnrecorded(),
       reportUnread: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
@@ -669,6 +666,7 @@ async function createLocalPlatformServer(
       emptyCompletion: emptyCompletion({
         userTask: async (definition, elementId) => await definitionTasks.userTask(definition, elementId),
         gateway: engineRuntime.processWork,
+        catalogs: { readCalledDefinition: async (hosting, called) => await readCalledDefinition(repository, hosting, called) },
       }),
     });
     const workMutations = new WorkMutationService({
@@ -771,6 +769,7 @@ async function createLocalPlatformServer(
       ],
     });
     resources.push(startInstanceSearch(instanceSearch, (error) => reportServiceFailure(ServiceFailureFamily.Engine, error)));
+    resources.push(startRegistrationRounds({ service, reportFailure: reportRegistration }));
     resources.push(startBusinessKeyRounds(new BusinessKeyCollector({
       repository: processInstanceRepository,
       gateway: engineRuntime.processFlowNodeOccurrences,

@@ -451,7 +451,7 @@ test("allocates independent positive ordinals within each process", async () => 
       ["Process_A/2", "Process_B/1"],
     );
     assert.deepEqual(
-      serviceKeys(await processA.listDefinitionVersions("Process_A")),
+      serviceKeys((await processA.listDefinitionVersions("Process_A")).versions),
       ["Process_A/1", "Process_A/2"],
     );
   });

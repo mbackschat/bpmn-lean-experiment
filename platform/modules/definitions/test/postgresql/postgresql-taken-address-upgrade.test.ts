@@ -8,7 +8,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
-import { PostgresqlConfirmedProcessInstanceRepository, PostgresqlDefinitionRepository, PostgresqlMessageStartPublicationRepository } from "@bpmn-lean/platform-definitions";
+import { PostgresqlConfirmedProcessInstanceRepository, PostgresqlMessageStartPublicationRepository } from "@bpmn-lean/platform-definitions";
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 
@@ -50,13 +50,32 @@ if (baseUrl === undefined) {
     }
   });
 
+  /**
+   * The version as a server of that time stored it. A server of this release writes no version into the older schema: every process is
+   * stopped before the migrations run, and a server refuses an epoch that is not its own.
+   */
+  async function storeAsBefore(metadata: ReturnType<typeof messageMetadata>) {
+    const text = (value: string | null): Buffer | null => value === null ? null : Buffer.from(value, "utf8");
+    const { source, startCapabilities } = metadata;
+    await runtime.query({
+      text: `
+        INSERT INTO bpmn_platform.definition_versions (process_id, version, source_kind, source_id, source_sha256, source_byte_length,
+          source_declared_encoding, source_decoded_as, semantic_profile, start_capabilities_json)
+        VALUES ($1, 1, $2, $3, $4, $5, $6, $7, $8, $9)
+      `,
+      values: [text(metadata.processId), source.kind, text(source.id), source.sha256, source.byteLength, text(source.declaredEncoding), source.decodedAs,
+        text(metadata.semanticProfile), JSON.stringify(startCapabilities)],
+    });
+    return { ...metadata, version: 1 };
+  }
+
   test("every start from before the upgrade is unchanged after it, and only then may one end with its address taken or be taken up without its command", async () => {
     const direct = new PostgresqlConfirmedProcessInstanceRepository(runtime);
     const messages = new PostgresqlMessageStartPublicationRepository(runtime);
     // The repository writes the business key, which the table has only since migration 0050. Its column stands here until the upgrade.
     await runtime.query({ text: "ALTER TABLE bpmn_platform.message_start_publications ADD COLUMN business_key bytea" });
     await new PostgresqlExactArtifactStore(runtime).put({ sha256: sourceSha256, bytes: sourceBytes });
-    const definition = await new PostgresqlDefinitionRepository(runtime).allocateNext(messageMetadata(), null, []);
+    const definition = await storeAsBefore(messageMetadata());
 
     const intent = { protocol: "direct-v1", intentSha256: "4".repeat(64) };
     await direct.confirm(confirmedPublication("by schedule"));

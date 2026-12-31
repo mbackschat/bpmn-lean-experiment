@@ -507,6 +507,7 @@ function createService(
     operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     catalogs: {
       readHumanTaskCatalog: options.readHumanTaskCatalog ?? (async () => null),
+      readCalledDefinition: async () => null,
     },
     limits: options.limits ?? { maxProcesses: 10, maxTasks: 20 },
     reportUnread: (failure) => { (options.reported ?? assert.fail(failure)).push(failure); },

@@ -14,7 +14,9 @@ const decisionFileFreeDefinitionDatabaseSchemaEpoch = 8;
 const timerFreeDefinitionDatabaseSchemaEpoch = 9;
 /** Before a Message start had a business key; its tables are the current ones without that column. */
 const keylessDefinitionDatabaseSchemaEpoch = 10;
-const currentDefinitionDatabaseSchemaEpoch = 11;
+/** Before a version told what it calls; its tables are the current ones without `definition_processes` and the two that follow from it. */
+const callFreeDefinitionDatabaseSchemaEpoch = 11;
+const currentDefinitionDatabaseSchemaEpoch = 12;
 const overlayFreeDefinitionDatabaseSchemaEpoch = 4;
 const canonicalEmptyStartCommandSql = "CAST('{\"initialVariables\":[]}' AS BLOB)";
 
@@ -85,6 +87,7 @@ export const definitionSqliteStore = Object.freeze({
     decisionFileFreeDefinitionDatabaseSchemaEpoch,
     timerFreeDefinitionDatabaseSchemaEpoch,
     keylessDefinitionDatabaseSchemaEpoch,
+    callFreeDefinitionDatabaseSchemaEpoch,
     currentDefinitionDatabaseSchemaEpoch,
   ]),
   resetRequired: () => new DefinitionSchemaResetRequiredError(),
@@ -110,7 +113,7 @@ export function requireDefinitionDatabaseSchemaEpoch(
       if (epoch === legacyDefinitionDatabaseSchemaEpoch) migrateLegacyConfirmedProcessInstances(database);
       if (epoch < addressTakenFreeDefinitionDatabaseSchemaEpoch) migrateSourceOverlayIdentity(database);
       if (epoch < decisionFileFreeDefinitionDatabaseSchemaEpoch) rebuildStarts(database);
-      else addBusinessKeyColumn(database);
+      else if (epoch < callFreeDefinitionDatabaseSchemaEpoch) addBusinessKeyColumn(database);
       if (epoch < keylessDefinitionDatabaseSchemaEpoch) holdStoredTimers(database);
       database.exec(
         `PRAGMA user_version = ${currentDefinitionDatabaseSchemaEpoch}`,

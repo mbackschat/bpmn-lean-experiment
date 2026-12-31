@@ -8,6 +8,7 @@ const refusalStatus: Partial<Record<PublicApiErrorCatalogCode, number>> = {
   conflict: 409,
   versionNotRestorable: 409,
   engineDeploymentsFull: 409,
+  versionPending: 409,
   payloadTooLarge: 413,
   unsupportedMediaType: 415,
   formValueIncompatible: 422,
@@ -21,7 +22,8 @@ const refusalStatus: Partial<Record<PublicApiErrorCatalogCode, number>> = {
  * Whether an error answer proves that this submission sent nothing new, now or later, so that its action may be released.
  *
  * It does not say that nothing is stored under the action ID: 403, 404 and 409 can name an ID that another request bound,
- * and a completion refused with 409 may be reserved, but lost its claim before it was sent. The 503 answers say that
+ * and a completion refused with 409 may be reserved, but lost its claim before it was sent. A deployment answered as
+ * `versionPending` is stored, and says itself that it is not to be sent again. The 503 answers say that
  * the server got no snapshot, or not which versions the engine has, and it needs either before it reserves or stores.
  *
  * Only a first submission can be refused. The answer to a repeat says nothing about the earlier submission, which may

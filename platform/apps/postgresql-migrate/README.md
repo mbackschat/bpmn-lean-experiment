@@ -189,6 +189,17 @@ The lists of tasks, incidents and held steps have [a search](../../../docs/BPM-P
 - `GET /api/v1/work-tasks` and `GET /api/v1/incidents` take the new optional parameter `find`. An answer without it is what it was.
 - In the answer to a search the tasks have the new optional field `unsearchedBusinessKeys`, always `true`, while a business key could not be read.
 
+### Calls to processes of other files
+
+Migration 0051 adds three empty tables: what a version declares and calls, with the engine's numbers of its processes and the last reason why the engine did not take it; which version of each process is the newest; and which versions in other files each version reaches. It also adds a sequence, by which the platform tells which file it stored after which: the database user of the servers and recovery Workers needs `USAGE` on it, which [the roles of the evaluation distribution](../../../deploy/evaluation/postgresql/001_roles.sql) grant for every sequence, and without which every deployment fails. A version from before the update has no row there: it calls no process of another file, and it counts as stored before every later one. It gets its row with the first later version that calls it, and the page then tells its callers as for any other version; the processes of its file are read from the file. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch. A platform with local data adds the tables when it opens its file, and an earlier version of the platform then no longer reads it.
+
+- `POST /api/v1/definitions` has the new error code `versionPending` with status 409, where it answered 500 `internalFailure` before: the version is stored, and the platform asks the engine for it again by itself. `error.definition` names its process and number.
+- `POST /api/v1/definitions` answers 422 with a reason, and stores nothing, for an identifier or a Message or Signal name that is longer than the engine takes, where it stored the version and answered 500 before.
+- `GET /api/v1/definitions/{processId}/versions` has the new field `pending` while the engine has not taken one of the versions listed.
+- A successful deployment can hold the new notices `platform.calls` and `platform.calledHeldBack`, and `callersBehind` where processes in use call an older version of what was deployed.
+- The operator log has the new line `EngineCallsUnfit` for a version that the engine does not take with the processes it calls, once for each reason.
+- A recovery Worker makes two more reads for a process with pending versions, however many those are: the pending versions of all processes with what they declare and call, and the numbers stored for its own. For each version that it is about to ask for it makes one more, which reads by key whether a file stored later has one of its processes in force; one that has ends the version, with one statement more for the reason. An answer is recorded in one statement as before, which now writes one row for the version, one for each process of its file, one for each version in another file that it reaches and, for each file from before the update that it calls, one for that file and one for each called process of it. A reason that keeps a version back is one statement more, when it changes.
+
 ## Tests
 
 The ordinary package loop is database-free:

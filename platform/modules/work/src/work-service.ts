@@ -31,6 +31,7 @@ import type {
 import {
   readListedHumanTaskDefinition,
   readBoundHumanTaskDefinitionByIdentity,
+  readHumanTaskDefinition,
 } from "./human-task-catalog-reader.js";
 import type { EntrySearch } from "./task-business-keys.js";
 import type {
@@ -128,6 +129,8 @@ export type WorkStructuredTaskReader = Readonly<{
     identity: HumanTaskCatalogBindingIdentityV1,
     elementId: string,
   ): Promise<BoundHumanTaskDefinitionV1 | null>;
+  /** The form of an open task, read anew. */
+  readFormOf(item: Pick<SystemWorkTask, "registration" | "task">): Promise<BoundHumanTaskDefinitionV1 | null>;
 }>;
 
 export type WorkTaskAccess = WorkVisibleTaskReader & WorkStructuredTaskReader;
@@ -256,7 +259,7 @@ export class WorkService {
         hostingProcessInstanceId: registration.instance.processInstanceId,
         taskId: task.id,
       }),
-      structuredTask: await readListedHumanTaskDefinition(this.#options.catalogs, registration.instance, task.id),
+      structuredTask: await readListedHumanTaskDefinition(this.#options.catalogs, registration.instance, task),
     };
   }
 
@@ -321,6 +324,10 @@ export class WorkService {
     elementId: string,
   ): Promise<BoundHumanTaskDefinitionV1 | null> {
     return await formOrFailure(readBoundHumanTaskDefinitionByIdentity(this.#options.catalogs, identity, elementId));
+  }
+
+  async readFormOf({ registration, task }: Pick<SystemWorkTask, "registration" | "task">): Promise<BoundHumanTaskDefinitionV1 | null> {
+    return await formOrFailure(readHumanTaskDefinition(this.#options.catalogs, registration.instance, task));
   }
 }
 

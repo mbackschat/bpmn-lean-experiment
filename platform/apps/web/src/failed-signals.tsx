@@ -26,6 +26,7 @@ export function FailedSignalsSection({ view, openInstance }: Readonly<{ view: Fa
   if (shown.length === 0) return null;
   const heading = "Signals that failed at their receiver";
   const kinds = new Set(shown.map(({ receiver }) => receiver.kind));
+  const failedToBegin = shown.some(({ reason, receiver }) => receiver.kind === "start" && !outsideTheModel.has(reason));
   return (
     <section className={styles.failing} data-ui="failed-signals" aria-label={heading}>
       <h3>{heading}</h3>
@@ -44,8 +45,15 @@ export function FailedSignalsSection({ view, openInstance }: Readonly<{ view: Fa
       {kinds.has("start") ? (
         <p>
           A Process that was not started left no instance.{" "}
-          {shown.some(({ reason, receiver }) => receiver.kind === "start" && !outsideTheModel.has(reason)) ? "Where a step of it failed, deploy a corrected version, so that the next Signal starts it. " : null}
+          {failedToBegin ? "Where a step of it failed, deploy a corrected version, so that the next Signal starts it. " : null}
           If its work is needed now, start it yourself, provided that it has a start of its own beside the Signal.
+        </p>
+      ) : null}
+      {kinds.has("waits") || failedToBegin ? (
+        <p>
+          The version named here is that of the Process that was started. The step can stand in the file of a Process that it calls. Then correct that one,
+          deploy that file first, and then the files of the processes that call it, which keep the version they call until they are deployed again. The page
+          of the corrected version lists them.
         </p>
       ) : null}
       {kinds.has("mayStart") ? (

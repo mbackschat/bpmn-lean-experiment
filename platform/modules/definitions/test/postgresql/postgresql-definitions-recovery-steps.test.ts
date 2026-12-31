@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { DefinitionRegistrationStatus } from "@bpmn-lean/platform-engine-gateway";
 import {
   DefinitionsRecoveryFamily,
@@ -542,15 +543,19 @@ if (baseUrl === undefined) {
       processId: first.processId,
     });
     const calls: number[] = [];
-    let secondAnswer: "unavailable" | "undecided" | "refused" = "unavailable";
+    let secondAnswer: "unavailable" | "undecided" | "unfit" | "refused" = "unavailable";
     const recovery = new PostgresqlEngineRegistrationRecoveryStep({
       runtime,
       artifacts,
       registrar: {
+        recordedVersion: async () => null,
         registerDefinitionVersion: async (request) => {
           calls.push(request.version);
-          if (request.version === first.version) return { status: DefinitionRegistrationStatus.Registered };
+          if (request.version === first.version) {
+            return { status: DefinitionRegistrationStatus.Registered, registered: { numbers: [{ processId: first.processId, version: 1 }], calls: [] } };
+          }
           if (secondAnswer === "unavailable") throw new Error("engine transport unavailable");
+          if (secondAnswer === "unfit") return { status: DefinitionRegistrationStatus.CalledUnfit, failure: { code: "host.call.crossDeployment", evidence: "Deploy `Check` again." } };
           return secondAnswer === "undecided"
             ? { status: DefinitionRegistrationStatus.Undecided, failure: { code: "host.population.configurationConflict", evidence: "refused" } }
             : { status: DefinitionRegistrationStatus.Refused, failure: { code: "definition-host-unsupported", evidence: "refused" } };
@@ -559,6 +564,9 @@ if (baseUrl === undefined) {
     });
     const pending = async () => (await definitions.listPendingEngineRegistrations(first.processId)).map(({ version }) => version);
 
+    // The first version's answer is recorded though the second gets none, and the process is taken up again for that one alone.
+    await apply(runtime, await recovery.prepare(key));
+    assert.deepEqual([calls, await pending()], [[1, 2], [2]]);
     for (const undecided of ["unavailable", "undecided"] as const) {
       secondAnswer = undecided;
       const { cause, ...step } = settled(await recovery.prepare(key));
@@ -567,13 +575,24 @@ if (baseUrl === undefined) {
         kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
         reason: PostgresqlDefinitionsRecoveryRetryReason.HostUnavailable,
       });
-      assert.deepEqual(await pending(), [1, 2]);
+      assert.deepEqual(await pending(), [2]);
+    }
+
+    // Kept back by what it calls: the pause before the next question grows, and the operator is told the reason once.
+    secondAnswer = "unfit";
+    for (const isNews of [true, false]) {
+      const kept = settled(await recovery.prepare(key));
+      if (kept.kind !== PostgresqlDefinitionsRecoveryStepKind.Undecided) assert.fail(kept.kind);
+      assert.equal(kept.cause?.error instanceof DiagnosedFailure ? kept.cause.error.diagnosis : null, isNews ? FailureDiagnosis.EngineCallsUnfit : null);
+      await runtime.transaction(kept.apply);
+      assert.deepEqual((await definitions.pendingProcesses()).map(({ version, refusal }) => [version, refusal]),
+        [[2, { code: "host.call.crossDeployment", evidence: "Deploy `Check` again." }]]);
     }
 
     secondAnswer = "refused";
     const step = await recovery.prepare(key);
-    assert.deepEqual(calls, [1, 2, 1, 2, 1, 2]);
-    assert.deepEqual(await pending(), [1, 2]);
+    assert.deepEqual(calls, [1, 2, 2, 2, 2, 2, 2]);
+    assert.deepEqual(await pending(), [2]);
     await apply(runtime, step);
     assert.deepEqual(await pending(), []);
     assert.deepEqual((await runtime.query({
@@ -584,7 +603,7 @@ if (baseUrl === undefined) {
     ]);
 
     await apply(runtime, await recovery.prepare(key));
-    assert.deepEqual(calls, [1, 2, 1, 2, 1, 2]);
+    assert.deepEqual(calls, [1, 2, 2, 2, 2, 2, 2]);
   });
 
   const listedMessageStarts = async () =>

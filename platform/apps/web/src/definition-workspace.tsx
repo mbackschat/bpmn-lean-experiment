@@ -12,6 +12,7 @@ import type {
 import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
+import { DefinitionCalls } from "./definition-calls.tsx";
 import { DefinitionDecisionFiles } from "./definition-decision-files.tsx";
 import { DefinitionDiagram } from "./definition-diagram";
 import type { CorrelatedMessageApi } from "./correlated-message-api.ts";
@@ -48,6 +49,8 @@ export type DefinitionWorkspaceProps = Readonly<{
   scheduleApi: DefinitionScheduleApiClient;
   selected: DeployedDefinitionVersion | null;
   versions: ReadonlyArray<DeployedDefinitionVersion>;
+  /** The numbers among `versions` that the engine had not taken when they were read. */
+  pendingVersions: ReadonlyArray<number>;
 }>;
 
 export function DefinitionWorkspace({
@@ -67,6 +70,7 @@ export function DefinitionWorkspace({
   scheduleApi,
   selected,
   versions,
+  pendingVersions,
 }: DefinitionWorkspaceProps) {
   const [deployOpen, setDeployOpen] = useState(false);
   const [deploying, setDeploying] = useState(false);
@@ -117,7 +121,7 @@ export function DefinitionWorkspace({
           >
             {versions.map((version) => (
               <option key={version.version} value={version.version}>
-                Version {version.version}
+                Version {version.version}{pendingVersions.includes(version.version) ? " (not in use yet)" : null}
               </option>
             ))}
           </select>
@@ -242,6 +246,7 @@ function DefinitionDetails({
       />
       <DefinitionDiagram api={api} definition={definition} />
       <VersionNotices key={`notices:${definition.processId}:${definition.version}`} api={api} definition={definition} deployment={deployment} />
+      <DefinitionCalls key={`calls:${definition.processId}:${definition.version}`} api={api} definition={definition} />
       <DefinitionDecisionFiles key={`decision-files:${definition.processId}:${definition.version}`} api={api} definition={definition} />
       <div ref={triggers}>
         <InlineDisclosure title="Triggers" isExpanded={triggersOpen} onExpandedChange={(expanded) => {
@@ -383,6 +388,10 @@ function platformSentence({ code, element, detail }: DeploymentNotice, allRead: 
       return `Version ${detail} of ${element}, which this platform does not have, was the ${allRead ? "current" : "last readable"} one and is replaced by this one. What it had scheduled has ended and does not come back. Its instances go on, and the platform cannot show them until you restore that version.`;
     case "platform.deploymentUnreadable":
       return `The engine has deployments whose process and version nobody can read. Its own numbers for them: ${detail}. If one was a version that this platform lost, the version deployed now can have got its number.`;
+    case "platform.calls":
+      return `${element} calls ${detail}. That stays so: it calls a later version only once it is deployed again itself.`;
+    case "platform.calledHeldBack":
+      return detail;
     case "platform.engineDeploymentsRunningOut":
       return `The engine has taken ${detail} deployments that it can ever take. After the last one it refuses every new version, while the versions it has can still be started. Every deployment counts, also one of an unchanged file: deploy only what changed, and tell the operator of this installation.`;
     default:

@@ -57,7 +57,7 @@ test("the notices of a source and its tasks are read whatever admission says, an
     ({ bytes, resources: [], sourceId: "s", semanticProfile, expectedSha256: undefined });
   assert.equal((await gateway().compileDefinition(request(refused))).status, DefinitionCompilationStatus.Rejected);
   const read = await gateway().readDefinitionNotices(request(refused));
-  assert.deepEqual([read?.notices, read?.userTasks.map(({ elementId }) => elementId)], [[], ["Review"]]);
+  assert.deepEqual([read?.notices, read?.userTasks.map(({ elementId }) => elementId), read?.declared.length], [[], ["Review"], 1]);
   assert.equal(await gateway().readDefinitionNotices(request(new TextEncoder().encode("<definitions/>"))), null);
   assert.equal(await gateway().readDefinitionNotices(request(refused, "unknown")), null);
 });
@@ -76,7 +76,7 @@ test("an accepted compilation carries the engine's notices, in order and unchang
     { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" },
     { code: "reader.futureNotice", element: "Task_Review", detail: "Flow_1" },
   ];
-  const result = platformCompilationResult({ ...compiled, notices });
+  const result = platformCompilationResult({ ...compiled, notices, unbound: [] });
   assert.equal(result.status, DefinitionCompilationStatus.Accepted);
   if (result.status !== DefinitionCompilationStatus.Accepted) return;
   assert.deepEqual(result.notices, notices);

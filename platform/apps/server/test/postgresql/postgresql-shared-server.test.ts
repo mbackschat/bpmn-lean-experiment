@@ -294,7 +294,7 @@ async function databaseFacts(runtime: PostgresqlRuntime): Promise<Readonly<{
       WHERE singleton = true
     `,
   });
-  assert.deepEqual(result.rows, [{ postgresql_major: 18, schema_epoch: 50 }]);
+  assert.deepEqual(result.rows, [{ postgresql_major: 18, schema_epoch: 51 }]);
   return {
     postgresqlMajor: result.rows[0]!.postgresql_major,
     schemaEpoch: result.rows[0]!.schema_epoch,
@@ -440,6 +440,7 @@ async function completeStructuredWorkSnapshot(
     catalogs: {
       readHumanTaskCatalog: async (identity) =>
         await definitions.getHumanTaskCatalog(identity),
+      readCalledDefinition: async () => null,
     },
     maxTasks: 10,
   }).prepare(keys[0]!, { deadlineEpochMs: Date.now() + 10_000 });

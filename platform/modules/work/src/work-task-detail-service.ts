@@ -10,7 +10,6 @@ import {
 
 import { formValueVersion, publicFormValueOf } from "./engine-form-value.js";
 import type { EngineInputVariable } from "./engine-form-value.js";
-import { catalogIdentityFor } from "./human-task-catalog-reader.js";
 import {
   readStructuredCurrentFieldValues,
 } from "./structured-form-computation.js";
@@ -160,9 +159,9 @@ export class WorkTaskDetailService {
 
 /** A listed task without a form may be one whose catalog could not be read for the list (`readListedHumanTaskDefinition`). */
 async function withItsForm(listed: ActorVisibleSystemWorkTask, work: WorkStructuredTaskReader): Promise<ActorVisibleSystemWorkTask> {
-  const { registration: { instance }, task: { id }, publicTask } = listed;
-  if (listed.structuredTask !== null || id.processInstanceId !== instance.processInstanceId) return listed;
-  const structuredTask = await work.readStructuredTask(catalogIdentityFor(instance), id.elementId);
+  const { publicTask } = listed;
+  if (listed.structuredTask !== null) return listed;
+  const structuredTask = await work.readFormOf(listed);
   return structuredTask === null ? listed : {
     ...listed,
     structuredTask,

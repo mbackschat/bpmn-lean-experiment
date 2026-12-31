@@ -136,7 +136,7 @@ export function createCrossReplicaEngineRuntime(
         assert.equal(request.semanticProfile, sharedDefinitionProfile);
         assert.equal(request.version, 1);
         assert.equal(request.sourceOverlay, null);
-        return { status: DefinitionRegistrationStatus.Registered };
+        return { status: DefinitionRegistrationStatus.Registered, registered: { numbers: [], calls: [] } };
       },
       prepareDefinitionVersion: async (request: Readonly<{
         bytes: Uint8Array;

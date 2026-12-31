@@ -3,18 +3,20 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { DefinitionCompilationStatus } from "@bpmn-lean/platform-engine-gateway";
 import type {
+  DefinitionCompilationResult,
   DefinitionCompiler,
   DefinitionDecisionFile,
   DefinitionNoticesReading,
   DefinitionResourceSelection,
   DefinitionVersionRegistrar,
+  RegisteredDefinition,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
   HumanTaskCatalogProjectionBinding,
   HumanTaskCatalogProjectionResult,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
+import type { DefinitionCallersResponse, DefinitionCallsResponse, HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
@@ -24,13 +26,16 @@ import {
   DefinitionEngineRegistrationError,
   DefinitionDeploymentIntegrityError,
   DefinitionNotRestorableError,
+  DefinitionCallsUnfitError,
+  DefinitionVersionPendingError,
+  versionKey,
 } from "./contracts.js";
 import type {
   DecisionElsewhere,
+  DefinitionCallRepository,
   DefinitionDeploymentRequest,
   DefinitionDeploymentResult,
   DefinitionDiagnostic,
-  DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
   DefinitionNotice,
@@ -48,20 +53,27 @@ import {
 } from "./definition-values.js";
 import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDecisionFile, readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
+import { UnproducibleVersion, registerRetainedDefinitionVersion, type EngineAnswer } from "./definition-engine-registration.js";
+import { heldBackFailure, registerInVersionOrder, type HeldBackFailure, type RegistrationOrderOwners } from "./definition-registration-order.js";
+import { readDefinitionCallers, readDefinitionCalls } from "./definition-calls.js";
+import { callNotices, heldBackNotices } from "./call-notices.js";
+import { heldBackWords } from "./pending-version-words.js";
+import { PendingVersions } from "./pending-versions.js";
 import { contentOf, deploymentsRunningOut, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
 import { claimNotices } from "./claim-notices.js";
-import { recoverPendingRegistrations } from "./definition-registration-recovery.js";
+import { recoverPendingRegistrations, type RegistrationRecoveryMemory } from "./definition-registration-recovery.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
 const structuredHumanWorkProfile = "bpmn-2.0.2";
 
 /**
  * How long the engine has to tell which versions it has, and when after a deployment came in it must have told them, the model's
- * check included. The server gives up a request after 30 s, whose sender would then not learn that nothing was stored.
+ * check included. The server gives up a request after 30 s, whose sender would then not learn that nothing was stored, nor by
+ * `defaultAnsweredByMs` that the version was. The engine's answer is recorded after that all the same.
  */
 const engineAskedMs = 5_000;
 const engineToldByMs = 27_000;
+const defaultAnsweredByMs = 29_000;
 
 type HumanTaskCatalogProjector = Readonly<{
   project(
@@ -78,27 +90,35 @@ type HumanTaskCatalogProjector = Readonly<{
  * registration supersedes the earlier ones and numbers the key's next version (`Kernel.Population.deploy`). So the
  * versions of one process register in version order: a deploy first registers every earlier pending version, and a
  * transport failure, an engine with no room for the registration or a refusal that decides nothing about the version
- * stops the process's registrations, leaving that version and every later one pending.
+ * stops the process's registrations, leaving that version and every later one pending. A version that calls processes of other files
+ * registers after the pending versions of those (`registerInVersionOrder`). A deployment that stored its version and has no answer to
+ * record says that (`DefinitionVersionPendingError`), so that its sender does not store the file once more.
  */
 export class DefinitionDeploymentService {
   readonly #compiler: DefinitionCompiler & DefinitionVersionRegistrar;
   readonly #artifacts: ExactArtifactStore;
-  readonly #repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository;
+  readonly #repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository;
   readonly #catalogProjector: HumanTaskCatalogProjector | null;
   readonly #wait: (delayMs: number) => Promise<void>;
   readonly #timerStarts: Pick<DefinitionTimerStartService, "followRegistration" | "ofNewVersion"> | null;
   readonly #reportFailure: (error: unknown) => void;
+  readonly #answeredByMs: number;
+  /** The processes of versions from before the store kept them, by `versionKey`: such a page is read again and again, and its file never changes. */
+  readonly #declared = new Map<string, readonly string[]>();
+  readonly #recoveryMemory: RegistrationRecoveryMemory = { reported: new Set(), asking: new Set() };
 
   constructor(
     compiler: DefinitionCompiler & DefinitionVersionRegistrar,
     artifacts: ExactArtifactStore,
-    repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository,
+    repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository,
     catalogProjector: HumanTaskCatalogProjector | null = null,
     wait: (delayMs: number) => Promise<void> = async (delayMs) => { await sleep(delayMs); },
     timerStarts: Pick<DefinitionTimerStartService, "followRegistration" | "ofNewVersion"> | null = null,
     /** Tells the operator what no answer to a sender should be the only place of: that the engine's deployments run out. */
     reportFailure: (error: unknown) => void = () => undefined,
+    answeredByMs: number = defaultAnsweredByMs,
   ) {
+    this.#answeredByMs = answeredByMs;
     this.#compiler = compiler;
     this.#artifacts = artifacts;
     this.#repository = repository;
@@ -111,7 +131,8 @@ export class DefinitionDeploymentService {
   async deploy(
     request: DefinitionDeploymentRequest,
   ): Promise<DefinitionDeploymentResult> {
-    const toldByEpochMs = Date.now() + engineToldByMs;
+    const beganEpochMs = Date.now();
+    const toldByEpochMs = beganEpochMs + engineToldByMs;
     const asVersion = request.asVersion ?? null;
     const sourceBytes = Uint8Array.from(request.bytes);
     const sourceId = request.sourceId;
@@ -126,13 +147,13 @@ export class DefinitionDeploymentService {
       return { name, sha256: createHash("sha256").update(captured).digest("hex"), bytes: captured };
     });
     const capturedSourceSha256 = createHash("sha256").update(sourceBytes).digest("hex");
-    const compilation = await this.#compiler.compileDefinition({
-      bytes: Uint8Array.from(sourceBytes),
+    const { compilation, pending, failures } = await this.#compileWithCalled({
+      bytes: sourceBytes,
       sourceId,
       semanticProfile,
       expectedSha256,
-      sourceOverlay: sourceOverlay === null ? null : { ...sourceOverlay, bytes: Uint8Array.from(sourceOverlay.bytes) },
-      resources: resources.map((resource) => ({ ...resource, bytes: Uint8Array.from(resource.bytes) })),
+      sourceOverlay,
+      resources,
     });
 
     switch (compilation.status) {
@@ -178,6 +199,19 @@ export class DefinitionDeploymentService {
         const stored = await this.#repository.storedNumbers(processId);
         const plan = planNumber(content, asVersion, versions, stored);
         if (plan === null) throw new DefinitionNotRestorableError({ processId, version: asVersion! });
+        // A version waits for a called process that is on its way. It is refused now for any other that does not fit: it would wait for good.
+        // One that the platform lost is taken up as it is: the engine has it, with the versions it calls, and its instances run already.
+        const processes = compilation.processes;
+        const called = processes?.called ?? [];
+        const unfit = plan.restore !== null ? [] : (processes?.unbound ?? []).filter(({ curedBy }) => !curedBy.some((each) => pending.isAwaited(processId, each)));
+        if (unfit.length > 0) {
+          return { status: DefinitionDeploymentStatus.Rejected, source, definition: undefined, diagnostics: unfit.map(({ code, evidence, curedBy }) => ({
+            code, element: null, evidence: curedBy.reduce((words, each) => {
+              const by = pending.heldBack(processId, each);
+              return by === null ? words : `${words} ${heldBackWords(each, by)}`;
+            }, evidence),
+          })) };
+        }
         const unrecordedAfter = async (above: number): Promise<number> => await unrecordedNumber(this.#compiler, content, above, untilEpochMs);
         let unrecorded = unreadable.length === 0 ? null : await unrecordedAfter(Math.max(plan.above, ...stored.all));
         await this.#artifacts.put({
@@ -194,7 +228,7 @@ export class DefinitionDeploymentService {
         let definition: DefinitionMetadata | null = null;
         if (plan.restore !== null) {
           const place = { processId, version: plan.restore };
-          definition = await this.#repository.allocateAt(metadata, catalog.catalog, decisionFiles, plan.restore, timerStart) ?? await this.#repository.get(place);
+          definition = await this.#repository.allocateAt(metadata, catalog.catalog, decisionFiles, plan.restore, timerStart, processes) ?? await this.#repository.get(place);
           // Stored under that number already, by a request whose answer was lost or by another server: it is answered again.
           if (definition === null || !sameContent(contentOf(definition, await this.#repository.decisionFiles(place)), content)) {
             if (asVersion !== null) throw new DefinitionNotRestorableError(place);
@@ -202,14 +236,15 @@ export class DefinitionDeploymentService {
           }
         }
         while (definition === null && unrecorded !== null) {
-          definition = await this.#repository.allocateAt(metadata, catalog.catalog, decisionFiles, unrecorded, timerStart);
+          definition = await this.#repository.allocateAt(metadata, catalog.catalog, decisionFiles, unrecorded, timerStart, processes);
           // Another server took the number in the meantime.
           if (definition === null) unrecorded = await unrecordedAfter(unrecorded);
         }
-        definition ??= await this.#repository.allocateNext(metadata, catalog.catalog, decisionFiles, plan.above, timerStart);
-        const registration = await this.#registerThrough(definition);
+        definition ??= await this.#repository.allocateNext(metadata, catalog.catalog, decisionFiles, plan.above, timerStart, processes);
+        const { registration, registered } = await this.#registerStored(definition, beganEpochMs + this.#answeredByMs)
+          .catch((error: unknown) => { throw withFailureOfCalled(error, pending, failures); });
         if (registration.state === "refused") {
-          throw new DefinitionEngineRegistrationError(definition, registration.code);
+          throw new DefinitionEngineRegistrationError(definition, registration.code, registration.evidence);
         }
         const runningOut = deploymentsRunningOut(processId, engineHas, definition.version === plan.restore ? 0 : 1);
         if (runningOut !== null) this.#reportFailure(new DiagnosedFailure(FailureDiagnosis.EngineDeploymentsRunningOut));
@@ -219,8 +254,9 @@ export class DefinitionDeploymentService {
           source,
           diagnostics: [],
           notices: [...modelNotices(compilation), ...numberNotices(processId, definition.version, plan, unreadable),
-            ...runningOut === null ? [] : [runningOut]],
+            ...runningOut === null ? [] : [runningOut], ...callNotices(registered), ...heldBackNotices(processId, called, pending)],
           timerStart: followedTimer,
+          callersBehind: await this.#callersBehind(processId, registered),
           definition: cloneDefinitionMetadata(definition),
         };
       }
@@ -237,18 +273,59 @@ export class DefinitionDeploymentService {
   }
 
   /**
+   * Compiles a file with the processes it calls. The pending versions of those are asked for once more before it is bound without them or
+   * waits for them: since the last question a deployment can have ended what kept them back. `pending` is what is left of them then, and
+   * `failures` tells by process why one was not taken.
+   */
+  async #compileWithCalled(request: Parameters<DefinitionCompiler["compileDefinition"]>[0]): Promise<Readonly<{
+    compilation: DefinitionCompilationResult; pending: PendingVersions; failures: ReadonlyMap<string, unknown>;
+  }>> {
+    // The compiler gets bytes of its own each time.
+    const compile = async (): Promise<DefinitionCompilationResult> => await this.#compiler.compileDefinition({
+      ...request, bytes: Uint8Array.from(request.bytes),
+      sourceOverlay: request.sourceOverlay === null || request.sourceOverlay === undefined ? null : { ...request.sourceOverlay, bytes: Uint8Array.from(request.sourceOverlay.bytes) },
+      resources: (request.resources ?? []).map((resource) => ({ ...resource, bytes: Uint8Array.from(resource.bytes) })),
+    });
+    const compilation = await compile();
+    const called = compilation.status === DefinitionCompilationStatus.Accepted ? compilation.processes?.called ?? [] : [];
+    const held = new PendingVersions(called.length === 0 ? [] : await this.#repository.pendingProcesses());
+    const asked = compilation.status === DefinitionCompilationStatus.Accepted ? held.behind(compilation.definition.processId, called) : [];
+    if (asked.length === 0) return { compilation, pending: held, failures: new Map() };
+    const failures = await this.#askAgain(asked, Date.now() + engineAskedMs);
+    const pending = new PendingVersions(await this.#repository.pendingProcesses());
+    return { compilation: asked.some(({ processId, version }) => !pending.has(processId, version)) ? await compile() : compilation, pending, failures };
+  }
+
+  /** Asks the engine for each of `versions` in turn until `untilEpochMs`; one whose answer comes later is recorded all the same. The recovery tells the operator of the failures. */
+  async #askAgain(versions: readonly DefinitionReference[], untilEpochMs: number): Promise<ReadonlyMap<string, unknown>> {
+    const failures = new Map<string, unknown>();
+    const order = this.#order(UnproducibleVersion.LeavePending, this.#reportFailure);
+    for (const { processId, version } of versions) {
+      if (Date.now() >= untilEpochMs) break;
+      try {
+        await answeredBy(registerInVersionOrder(order, processId, version), untilEpochMs);
+      } catch (error: unknown) {
+        failures.set(processId, error);
+      }
+    }
+    return failures;
+  }
+
+  /**
    * Registers every pending version with the engine (`recoverPendingRegistrations`). A version the engine has no room for
    * or did not answer holds up only its own process, is asked for again and stays pending without failing the caller. One
    * the engine refused without deciding about the version, as for a wrong setting, or whose row or retained source cannot
    * be read or registered as it is, is not asked for again before the next recovery. One of no usable number holds up
    * every version of its process, and while one does not even tell its process, no version registers. A silent engine
-   * ends the caller's wait but not the reconciliation, which records an answer that comes later.
+   * ends the caller's wait but not the reconciliation, which records an answer that comes later. It may be repeated: of each version one
+   * failure is reported in all, and none is asked for while an earlier question is still out.
    */
   async reconcileAll(options: StartRecoveryOptions): Promise<void> {
     await recoverPendingRegistrations({
       definitions: this.#repository,
-      register: async (definition) => await this.#register(definition, UnproducibleVersion.LeavePending),
+      register: async (processId, beforeEach) => await registerInVersionOrder(this.#order(UnproducibleVersion.LeavePending, options.reportFailure), processId, undefined, beforeEach),
       wait: this.#wait,
+      memory: this.#recoveryMemory,
     }, options);
   }
 
@@ -262,12 +339,11 @@ export class DefinitionDeploymentService {
     return (await this.#repository.listLatest()).map(cloneDefinitionMetadata);
   }
 
-  async listDefinitionVersions(
-    processId: string,
-  ): Promise<ReadonlyArray<DefinitionMetadata>> {
-    return (await this.#repository.listVersions(processId)).map(
-      cloneDefinitionMetadata,
-    );
+  /** Every version but those that the engine refused, and the numbers of those it has not taken yet. */
+  async listDefinitionVersions(processId: string): Promise<Readonly<{ versions: ReadonlyArray<DefinitionMetadata>; pending: readonly number[] }>> {
+    const versions = (await this.#repository.listVersions(processId)).map(cloneDefinitionMetadata);
+    const pending = new Set((await this.#repository.listPendingEngineRegistrations(processId)).map(({ version }) => version));
+    return { versions, pending: versions.flatMap(({ version }) => pending.has(version) ? [version] : []) };
   }
 
   async getDefinitionMetadata(
@@ -294,6 +370,16 @@ export class DefinitionDeploymentService {
     return Uint8Array.from(bytes);
   }
 
+  /** What a stored version calls in other files and who calls it; `null` for a version not stored. */
+  async getCalls(reference: DefinitionReference): Promise<DefinitionCallsResponse | null> {
+    return await readDefinitionCalls(this.#repository, reference, async (earlier) => await this.#readDeclared(earlier));
+  }
+
+  /** The callers in force of the processes of a stored version's file after `cursor`; `null` for a version not stored. */
+  async getCallers(reference: DefinitionReference, cursor: string | null): Promise<DefinitionCallersResponse | null> {
+    return await readDefinitionCallers(this.#repository, reference, cursor, async (earlier) => await this.#readDeclared(earlier));
+  }
+
   /** The DMN files of a stored version with the other holders of their decisions; `null` for a version not stored. */
   async getDecisionFiles(reference: DefinitionReference): Promise<Readonly<{
     files: ReadonlyArray<StoredDecisionFile>; elsewhere: ReadonlyArray<DecisionElsewhere>;
@@ -312,13 +398,32 @@ export class DefinitionDeploymentService {
   async getNotices(reference: DefinitionReference): Promise<Readonly<{ notices: ReadonlyArray<DefinitionNotice> | null }> | null> {
     const definition = await this.#repository.get(reference);
     if (definition === null) return null;
-    const { bytes, sourceOverlay, resources } = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
-    const { semanticProfile, source } = definition;
-    const reading = await this.#compiler.readDefinitionNotices({
-      bytes, sourceId: source.id, semanticProfile, expectedSha256: source.sha256, sourceOverlay, resources,
-    });
+    const reading = await this.#readRetained(definition);
     if (reading === null) return { notices: null };
     return { notices: modelNotices(reading) };
+  }
+
+  /** What the engine tells of a stored version from its retained files, `null` where it cannot read them as it is set up now. */
+  async #readRetained(definition: DefinitionMetadata): Promise<DefinitionNoticesReading | null> {
+    const { bytes, sourceOverlay, resources } = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
+    const { semanticProfile, source } = definition;
+    return await this.#compiler.readDefinitionNotices({
+      bytes, sourceId: source.id, semanticProfile, expectedSha256: source.sha256, sourceOverlay, resources,
+    });
+  }
+
+  /** The processes of the file of a stored version, from the file itself. */
+  async #readDeclared(reference: DefinitionReference): Promise<readonly string[] | null> {
+    const known = this.#declared.get(versionKey(reference));
+    if (known !== undefined) return known;
+    const definition = await this.#repository.get(reference);
+    const reading = definition === null ? null : await this.#readRetained(definition).catch((error: unknown) => {
+      // The page tells the rest without the file, and what reads the file itself reports that it is damaged.
+      if (error instanceof DefinitionArtifactIntegrityError) return null;
+      throw error;
+    });
+    if (reading !== null) this.#declared.set(versionKey(reference), reading.declared);
+    return reading?.declared ?? null;
   }
 
   /** The exact deployed bytes of one DMN file of a version; `null` where the version has none of that name. */
@@ -328,29 +433,61 @@ export class DefinitionDeploymentService {
       : { name, sha256: file.sha256, bytes: await readRetainedDecisionFile(this.#artifacts, reference, file) };
   }
 
+  /** One read; its failure changes nothing about the version, which the engine has, so the answer says only that nobody counted. */
+  async #callersBehind(processId: string, registered: RegisteredDefinition | null): Promise<number | null> {
+    try {
+      const names = new Set([processId, ...registered?.numbers.map((number) => number.processId) ?? []]);
+      return (await this.#repository.callersInForce([...names], null, 0)).behind;
+    } catch (error: unknown) {
+      this.#reportFailure(error);
+      return null;
+    }
+  }
+
+  /** The engine's answer for a version just stored; every failure to get one in time is told as the version's being stored and pending. */
+  async #registerStored(definition: DefinitionMetadata, untilEpochMs: number): Promise<EngineAnswer> {
+    try {
+      return await answeredBy(this.#registerThrough(definition), untilEpochMs);
+    } catch (error: unknown) {
+      throw new DefinitionVersionPendingError(definition, error);
+    }
+  }
+
   /**
    * Registers the earlier pending versions of `definition`'s process, then `definition` itself, and answers its
    * registration. It registers even when a concurrent deploy of a later version registered it first, since the engine
    * answers a repeated registration as the first.
    */
-  async #registerThrough(definition: DefinitionMetadata): Promise<DefinitionEngineRegistration> {
-    for (const pending of await this.#repository.listPendingEngineRegistrations(definition.processId)) {
-      // One of no usable number comes first, and its read throws.
-      if (pending.version !== null && pending.version >= definition.version) break;
-      await this.#register(await readPendingVersion(this.#repository, pending), UnproducibleVersion.Refuse);
-    }
-    return await this.#register(definition, UnproducibleVersion.Refuse);
+  async #registerThrough(definition: DefinitionMetadata): Promise<EngineAnswer> {
+    const { processId, version } = definition;
+    let own: EngineAnswer | null = null;
+    // Its sender is told why the version itself is kept back; an earlier one of another sender is the operator's to know of.
+    const order = this.#order(UnproducibleVersion.Refuse, (error) => { if (error.cause.definition.version !== version) this.#reportFailure(error); });
+    const record: RegistrationOrderOwners["record"] = async (each, answer) => {
+      await order.record(each, answer);
+      if (each.version === version) own = answer;
+    };
+    const kept = (await registerInVersionOrder({ ...order, record }, processId, version)).get(version);
+    if (kept !== undefined) throw kept;
+    if (own === null) await record(definition, await order.ask(definition));
+    return own!;
   }
 
-  /** Registers one stored version from its retained exact bytes and records the engine's answer. */
-  async #register(definition: DefinitionMetadata, unproducible: UnproducibleVersion): Promise<DefinitionEngineRegistration> {
-    const retained = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
-    const registration = await registerRetainedDefinitionVersion(this.#compiler, definition, retained, unproducible);
-    await this.#repository.recordEngineRegistration(
-      { processId: definition.processId, version: definition.version },
-      registration,
-    );
-    return registration;
+  /** How this service asks the engine for a stored version from its retained exact bytes, and records its answer. */
+  #order(unproducible: UnproducibleVersion, reportHeldBack: (error: HeldBackFailure) => void): RegistrationOrderOwners {
+    return {
+      definitions: this.#repository,
+      engine: this.#compiler,
+      ask: async (definition) => await registerRetainedDefinitionVersion(
+        this.#compiler, definition, await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition), unproducible),
+      record: async ({ processId, version }, { registration, registered }) => {
+        await this.#repository.recordEngineRegistration({ processId, version }, registration, registered);
+      },
+      keepBack: async (definition, refusal) => {
+        await this.#repository.recordCallRefusal(definition, refusal);
+        if (refusal !== null) reportHeldBack(heldBackFailure(definition, refusal));
+      },
+    };
   }
 
   async #projectHumanTaskCatalog(
@@ -420,6 +557,31 @@ export class DefinitionDeploymentService {
 }
 
 /** What the store keeps of the files sent: each the engine answered to have read, with its decisions, and no other. */
+/** The engine's `answer`, for which its caller waits until `untilEpochMs`. A failure that comes later is the recovery's to tell. */
+async function answeredBy<Answer>(answer: Promise<Answer>, untilEpochMs: number): Promise<Answer> {
+  const ended = new AbortController();
+  try {
+    return await Promise.race([
+      answer,
+      sleep(Math.max(0, untilEpochMs - Date.now()), undefined, { signal: ended.signal })
+        .then((): never => { throw new Error("the engine did not answer the registration in time"); }),
+    ]);
+  } catch (error: unknown) {
+    answer.catch(() => undefined);
+    throw error;
+  } finally {
+    ended.abort();
+  }
+}
+
+/** `error`, which says that a version stays pending, with the failure of the one that it waits for in the end, where that was asked for just before. */
+function withFailureOfCalled(error: unknown, pending: PendingVersions, failures: ReadonlyMap<string, unknown>): unknown {
+  if (!(error instanceof DefinitionVersionPendingError) || !(error.cause instanceof DefinitionCallsUnfitError) || error.cause.unfit.kind !== "pending") return error;
+  const { definition, unfit } = error.cause;
+  const failure = failures.get(pending.lastWaitedFor(unfit.by).processId);
+  return failure === undefined ? error : new DefinitionVersionPendingError(definition, new DefinitionCallsUnfitError(definition, { ...unfit, failure }));
+}
+
 function storedDecisionFiles(
   sent: ReadonlyArray<DefinitionResourceSelection>, read: ReadonlyArray<DefinitionDecisionFile>,
 ): ReadonlyArray<StoredDecisionFile> {

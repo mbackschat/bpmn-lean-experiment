@@ -1,8 +1,10 @@
 import {
+  decodeCatalogIdentity,
   decodeHumanTaskCatalogV1,
   decodePublicWorkTask,
   decodeUnsupportedEntries,
   decodeUnsupportedTask,
+  isFormOfTask,
   parseStrictJson,
   publicUnreadInstances,
   publicUnsupportedEntries,
@@ -153,7 +155,7 @@ function compareUnicodeScalarStrings(left: string, right: string): number {
 }
 
 /** The Product 1 open-task fields the Work contract owns and republishes. */
-const ownedEngineTaskKeys = ["id", "name", "state", "metadata"] as const;
+const ownedEngineTaskKeys = ["id", "name", "state", "metadata", "calledProcess"] as const;
 
 /**
  * Narrows one engine-observed open task to the fields the Work contract owns.
@@ -225,37 +227,46 @@ export function decodeStoredUnsupportedTasks(encoded: unknown): readonly Unsuppo
   return decoded;
 }
 
+/** The stored text of a form. That of a called task names its version, which the hosting instance does not tell. */
+export function encodeStructuredTask({ task, structuredTask }: Pick<SystemWorkTask, "task" | "structuredTask">): string | null {
+  if (structuredTask === null) return null;
+  const { catalogIdentity: { processId, version, sourceSha256, semanticProfile }, taskDefinition } = structuredTask;
+  return JSON.stringify(task.calledProcess === undefined ? taskDefinition
+    : { catalogIdentity: { processId, version, sourceSha256, semanticProfile }, taskDefinition });
+}
+
 export function decodeStoredStructuredTask(
   encoded: unknown,
   item: Pick<SystemWorkTask, "registration" | "task">,
 ): SystemWorkTask["structuredTask"] {
   if (encoded === null) return null;
   const text = requireStoredJsonText(encoded, "stored Work structured task");
-  const taskDefinitionValue = parseStrictJson(new TextEncoder().encode(text));
-  const identity = item.registration.instance.definition;
+  const stored = parseStrictJson(new TextEncoder().encode(text));
+  const { definition } = item.registration.instance;
+  const catalogIdentity = item.task.calledProcess === undefined
+    ? { processId: definition.processId, version: definition.version, sourceSha256: definition.source.sha256, semanticProfile: definition.semanticProfile }
+    : decodeCatalogIdentity(ownValue(stored, "catalogIdentity"));
   const catalog = decodeHumanTaskCatalogV1({
     schemaVersion: "bpmn-lean-human-task-catalog/v1",
-    processId: identity.processId,
-    semanticProfile: identity.semanticProfile,
-    sourceSha256: identity.source.sha256,
-    tasks: [taskDefinitionValue],
+    processId: catalogIdentity.processId,
+    semanticProfile: catalogIdentity.semanticProfile,
+    sourceSha256: catalogIdentity.sourceSha256,
+    tasks: [item.task.calledProcess === undefined ? stored : ownValue(stored, "taskDefinition")],
   });
   const taskDefinition = catalog.tasks[0];
-  if (taskDefinition === undefined || taskDefinition.elementId !== item.task.id.elementId) {
+  if (taskDefinition === undefined || !isFormOfTask(item.task, definition, { catalogIdentity, elementId: taskDefinition.elementId })) {
     throw new TypeError("stored Work structured task disagrees with its task element");
   }
-  if (JSON.stringify(taskDefinition) !== text) {
+  const structuredTask = { catalogIdentity, taskDefinition };
+  if (encodeStructuredTask({ task: item.task, structuredTask }) !== text) {
     throw new TypeError("stored Work structured task is not exact canonical JSON");
   }
-  return {
-    catalogIdentity: {
-      processId: identity.processId,
-      version: identity.version,
-      sourceSha256: identity.source.sha256,
-      semanticProfile: identity.semanticProfile,
-    },
-    taskDefinition,
-  };
+  return structuredTask;
+}
+
+function ownValue(value: unknown, name: string): unknown {
+  if (typeof value !== "object" || value === null || !Object.hasOwn(value, name)) throw new TypeError(`stored Work structured task has no ${name}`);
+  return Reflect.get(value, name);
 }
 
 function priorityOf({ structuredTask }: SystemWorkTask): number {

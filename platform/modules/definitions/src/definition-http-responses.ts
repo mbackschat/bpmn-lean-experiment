@@ -7,6 +7,7 @@ import type {
   PublicApiErrorResponse,
 } from "@bpmn-lean/platform-contracts";
 
+import type { DefinitionReference } from "./contracts.js";
 import {
   HttpRequestFailure,
 } from "./http-request.js";
@@ -33,8 +34,9 @@ export function errorResponse(
   code: DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode,
   message: string,
   extraHeaders: Readonly<Record<string, string>> = {},
+  definition?: DefinitionReference,
 ): Response {
-  const body = { error: { code, message } } as const satisfies PublicApiErrorResponse<DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode>;
+  const body = { error: { code, message, ...definition === undefined ? {} : { definition } } } as const satisfies PublicApiErrorResponse<DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode>;
   return new Response(JSON.stringify(body), {
     status,
     headers: {

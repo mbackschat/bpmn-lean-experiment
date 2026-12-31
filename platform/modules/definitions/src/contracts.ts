@@ -1,10 +1,13 @@
+import type { NumberedProcess } from "./called-ways.js";
 import type {
   ArtifactPutRequest,
   ArtifactPutResult,
 } from "@bpmn-lean/platform-artifact-store";
 import type {
   DefinitionCompilationResult,
+  DefinitionProcesses,
   DefinitionSourceOverlaySelection,
+  RegisteredDefinition,
 } from "@bpmn-lean/platform-engine-gateway";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { definitionDeploymentsFullCode } from "@bpmn-lean/platform-engine-gateway";
@@ -103,6 +106,9 @@ export type StoredDecisionFile = Readonly<{
   decisions: ReadonlyArray<string>;
 }>;
 
+/** The processes a version declares, its own first, and the ones of other files that it calls. */
+export type StoredProcesses = Pick<DefinitionProcesses, "declared" | "called">;
+
 type RejectedCompilation = Extract<
   DefinitionCompilationResult,
   { status: "rejected" }
@@ -133,6 +139,8 @@ export type DeployedDefinitionDeployment = Readonly<{
   definition: DefinitionMetadata;
   /** The version's timer after the engine was asked; `null` for a version without one. */
   timerStart: PublicTimerStart | null;
+  /** The processes in use that call an older version of one of the file's, `null` where they could not be counted. */
+  callersBehind: number | null;
 }>;
 
 export type RejectedDefinitionDeployment = Readonly<{
@@ -226,6 +234,8 @@ export interface DefinitionRepository {
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     above?: number,
     timerStart?: NewTimerStart,
+    /** Absent for a version of one process that calls none of another file. */
+    processes?: StoredProcesses,
   ): Promise<DefinitionMetadata>;
   listLatest(): Promise<ReadonlyArray<DefinitionMetadata>>;
   listVersions(processId: string): Promise<ReadonlyArray<DefinitionMetadata>>;
@@ -244,10 +254,19 @@ export type DecisionElsewhere = Readonly<{ decision: string; processId: string; 
 /** The engine's recorded answer to registering a stored version: registered, or refused with the engine's code. */
 export type DefinitionEngineRegistration =
   | Readonly<{ state: "registered" }>
-  | Readonly<{ state: "refused"; code: string }>;
+  | Readonly<{ state: "refused"; code: string; /** The platform's words for a refusal of its own (`versionReplacedCode`). */ evidence?: string }>;
 
 /** A pending version by its identity; `version` is `null` where the stored number is none a version can have. */
 export type PendingDefinitionReference = Readonly<{ processId: string; version: number | null }>;
+
+/** Why the engine did not take a version with the processes it calls as they were, in the engine's words. */
+export type CallRefusal = Readonly<{ code: string; evidence: string }>;
+
+/**
+ * What a pending version declares and calls, and its `refusal` by the engine when it was last asked; `null` before, and while the version
+ * waits for another one. One stored before the store kept it declares its own process alone and calls none.
+ */
+export type PendingProcesses = PendingDefinitionReference & StoredProcesses & Readonly<{ refusal: CallRefusal | null }>;
 
 /**
  * The engine registration of stored versions. A version with no recorded answer is pending: allocated, but not yet
@@ -262,13 +281,70 @@ export interface DefinitionEngineRegistrationRepository {
    * read: that version may be of any process, and the engine takes no version of a process back behind a later one.
    */
   listPendingEngineRegistrations(processId?: string): Promise<ReadonlyArray<PendingDefinitionReference>>;
+  /** The pending versions of every process with what they declare and call, for the order in which the engine is asked. */
+  pendingProcesses(): Promise<ReadonlyArray<PendingProcesses>>;
+  /**
+   * The newest version of one of the processes `declared` of a pending version, where it came with another file saved after it (`saved_order`);
+   * `null` for none. A version from before the platform kept that order counts as saved before every other, and two such stand in none.
+   */
+  replacingFile(reference: DefinitionReference, declared: readonly string[]): Promise<StoredFileProcess | null>;
+  /** Keeps why the engine did not take a pending version for its calls, or that there is no such reason any more. */
+  recordCallRefusal(reference: DefinitionReference, refusal: CallRefusal | null): Promise<void>;
   /** The engine's recorded answer for one version, read without any other; `null` for one pending or not stored. */
   engineRegistration(reference: DefinitionReference): Promise<DefinitionEngineRegistration | null>;
   /** Whether the engine has registered any stored version, so that the store belongs to that engine. */
   hasRegisteredVersion(): Promise<boolean>;
-  /** Records the engine's answer for a stored version; an answer once recorded is kept. */
-  recordEngineRegistration(reference: DefinitionReference, registration: DefinitionEngineRegistration): Promise<void>;
+  /** Records the engine's answer for a stored version, with what it told of one it registered; an answer once recorded is kept. */
+  recordEngineRegistration(reference: DefinitionReference, registration: DefinitionEngineRegistration, registered?: RegisteredDefinition | null): Promise<void>;
 }
+
+/** A process with the version of the file it came with. */
+export type StoredFileProcess = Readonly<{ processId: string; file: DefinitionReference }>;
+
+/**
+ * A registered version with the engine's numbers of the processes of its file and the versions that its calls reach; `null` where the
+ * engine lost those. `isWhole` is false for a version from before the store kept them, of which only what a later caller calls is known.
+ */
+export type RegisteredProcesses = Readonly<{ reference: DefinitionReference; isWhole: boolean }> & RegisteredDefinition;
+
+/** A registered file by its processes and by what those call directly in other files; `null` where the engine lost the calls. */
+export type RegisteredFile = Readonly<{ reference: DefinitionReference; declared: readonly string[]; direct: readonly NumberedProcess[] | null }>;
+
+/** The version of a process with the engine's highest number, which calls and starts of the process use, and the file it came with. */
+export type NewestProcess = NumberedProcess & Readonly<{ file: RegisteredFile }>;
+
+/** A process by the engine's number that calls another, itself or through others, with the version of the file it came with. */
+export type StoredCaller = NumberedProcess & Readonly<{ file: DefinitionReference }>;
+
+/** A caller of the kind that calls and starts use. One is behind where it calls an older version than the newest of a process asked for. */
+export type CallerInForce = StoredCaller & Readonly<{ isBehind: boolean }>;
+
+/** A place in the order of the callers in force: those behind first, then by name. */
+export type CallerPlace = Readonly<{ processId: string; isBehind: boolean }>;
+
+/**
+ * What registered versions call. A version from before the store kept it calls nothing, and is in an answer once a later caller calls
+ * it. Only calls out of a file count as calls of a process.
+ */
+export interface DefinitionCallRepository {
+  registeredProcesses(reference: DefinitionReference): Promise<RegisteredProcesses | null>;
+  /** Those of several versions, in any order. */
+  registeredProcessesOf(references: readonly DefinitionReference[]): Promise<ReadonlyArray<RegisteredProcesses>>;
+  /** The newest version of each of `processIds` that has one, in any order. */
+  newestProcesses(processIds: readonly string[]): Promise<ReadonlyArray<NewestProcess>>;
+  /** Every version in another file that the newest version of each of `processIds` reaches, each once for it. */
+  reachedByNewest(processIds: readonly string[]): Promise<ReadonlyArray<Readonly<{ by: string; reached: NumberedProcess }>>>;
+  /** The first `limit` callers in force of one of `called` after `after`, and how many there are in all and behind. */
+  callersInForce(called: readonly string[], after: CallerPlace | null, limit: number): Promise<Readonly<{ callers: ReadonlyArray<CallerInForce>; total: number; behind: number }>>;
+  /** The first `limit` of all other callers of one of `called`, by process and with later versions first, and how many there are. */
+  olderCallers(called: readonly string[], limit: number): Promise<Readonly<{ callers: ReadonlyArray<StoredCaller>; total: number }>>;
+  /** The digests of the files of those of `references` that are stored, by `versionKey`. */
+  storedSources(references: readonly DefinitionReference[]): Promise<ReadonlyMap<string, string>>;
+  /** The latest stored version of a process with exactly this file, whatever the engine made of it, one with a Human Task catalog before any other. */
+  versionOfSource(processId: string, sourceSha256: string): Promise<DefinitionReference | null>;
+}
+
+export const versionKey = ({ processId, version }: DefinitionReference): string => JSON.stringify([processId, version]);
 
 export type UnregisteredVersion = DefinitionReference & Readonly<{ registration: "pending" | "refused" }>;
 
@@ -295,6 +371,7 @@ export interface DefinitionNumberRepository {
     decisionFiles: ReadonlyArray<StoredDecisionFile>,
     version: number,
     timerStart?: NewTimerStart,
+    processes?: StoredProcesses,
   ): Promise<DefinitionMetadata | null>;
 }
 
@@ -371,12 +448,16 @@ export class DefinitionEngineRegistrationError extends Error {
   readonly definition: DefinitionReference;
   readonly code: string;
 
-  constructor(definition: DefinitionReference, code: string) {
+  /** The platform's words for a refusal of its own. */
+  readonly evidence: string | null;
+
+  constructor(definition: DefinitionReference, code: string, evidence: string | null = null) {
     super(`definition ${definition.processId}/${definition.version} was not registered with the engine: ${code}`,
       code === definitionDeploymentsFullCode ? { cause: new DiagnosedFailure(FailureDiagnosis.EngineDeploymentsFull) } : undefined);
     this.name = "DefinitionEngineRegistrationError";
     this.definition = { processId: definition.processId, version: definition.version };
     this.code = code;
+    this.evidence = evidence;
   }
 }
 
@@ -411,6 +492,56 @@ export class DefinitionRegistrationUndecidedError extends DiagnosedFailure {
     this.name = "DefinitionRegistrationUndecidedError";
     this.definition = { processId: definition.processId, version: definition.version };
     this.code = code;
+  }
+}
+
+/** Raised for a pending version whose stored row cannot be read or names nothing a registration can, past which no later one of its process may register. */
+export class PendingVersionUnreadableError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "PendingVersionUnreadableError";
+  }
+}
+
+/** What keeps the engine from taking a version for the processes it calls. */
+export type UnfitCall =
+  /**
+   * An earlier sent file of a called process is not taken itself yet; `version` is `null` where its number is unreadable. `failure` is
+   * why that one, or the one it waits for in its turn, was not taken when it was asked for just now.
+   */
+  | Readonly<{ kind: "pending"; called: string; by: PendingDefinitionReference; failure?: unknown }>
+  /** The engine's own words for the ones it has now. */
+  | (Readonly<{ kind: "refused" }> & CallRefusal);
+
+/**
+ * Raised when a version cannot be registered with the processes of other files that it calls as they are now. It decides nothing
+ * about the version: a deployment of one of those can end it, and until then it is asked for again. A file saved later that contains
+ * one of its processes may pass it, which then ends it (`versionReplacedCode`).
+ */
+export class DefinitionCallsUnfitError extends Error {
+  readonly definition: DefinitionReference;
+  readonly unfit: UnfitCall;
+
+  constructor(definition: DefinitionReference, unfit: UnfitCall) {
+    super(`definition ${definition.processId}/${definition.version} is not registered with the processes it calls: ` +
+      (unfit.kind === "pending" ? `${unfit.called} is pending` : unfit.code));
+    this.name = "DefinitionCallsUnfitError";
+    this.definition = { processId: definition.processId, version: definition.version };
+    this.unfit = unfit;
+  }
+}
+
+/** The recorded end of a pending version one of whose processes came into force with a file saved later, which would lose its place to it. */
+export const versionReplacedCode = "platform.version.replaced";
+
+/** Raised after a version was stored whose registration has no answer yet, with the reason as its cause. It stays pending and is asked for again. */
+export class DefinitionVersionPendingError extends Error {
+  readonly definition: DefinitionReference;
+
+  constructor(definition: DefinitionReference, cause: unknown) {
+    super(`definition ${definition.processId}/${definition.version} is stored and not registered yet: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    this.name = "DefinitionVersionPendingError";
+    this.definition = { processId: definition.processId, version: definition.version };
   }
 }
 

@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import type { Page, Route } from "@playwright/test";
 
+import { noDefinitionCalls } from "./fixtures.ts";
+
 export enum FlowNodeMetricsFixtureFailure {
   NotFound = "notFound",
   Transport = "transport",
@@ -46,6 +48,7 @@ export async function installFlowNodeMetricsFixtures(
       return json(route, presentation(exactDefinition));
     }
     if (path.endsWith("/decision-files")) return json(route, { processId, version, files: [] });
+    if (path.endsWith("/calls")) return json(route, noDefinitionCalls(processId, version));
     if (path.endsWith("/notices")) return json(route, { processId, version, notices: [] });
     if (path.endsWith("/flow-node-metrics")) {
       metricsRequests += 1;

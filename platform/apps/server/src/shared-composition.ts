@@ -39,6 +39,7 @@ import {
   PostgresqlDefinitionTimerStartRepository,
   PostgresqlMessageStartPublicationRepository,
   EngineDeploymentVersions,
+  readCalledDefinition,
   storedVersionRegistration,
 } from "@bpmn-lean/platform-definitions";
 import {
@@ -414,6 +415,7 @@ function composeSharedPlatformServer(
     catalogs: {
       readHumanTaskCatalog: async (reference) =>
         await definitions.getHumanTaskCatalog(reference),
+      readCalledDefinition: async (hosting, called) => await readCalledDefinition(definitions, hosting, called),
     },
   });
   const definitionTasks = new DefinitionUserTaskService({
@@ -426,6 +428,7 @@ function composeSharedPlatformServer(
     emptyCompletion: emptyCompletion({
       userTask: async (definition, elementId) => await definitionTasks.userTask(definition, elementId),
       gateway: engine.processWork,
+      catalogs: { readCalledDefinition: async (hosting, called) => await readCalledDefinition(definitions, hosting, called) },
     }),
   });
   const workMutations = new WorkMutationService({

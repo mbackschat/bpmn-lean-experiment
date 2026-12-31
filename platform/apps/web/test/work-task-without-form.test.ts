@@ -196,3 +196,14 @@ async function load<Module>(source: string): Promise<Readonly<Module>> {
   }
   return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Readonly<Module>;
 }
+
+test("a task of a called version that the platform does not have names it and tells what to do before completing it", () => {
+  const calledProcess = { processId: "Check", version: 3, sourceSha256: "c".repeat(64) };
+  const of = (detail: PublicTaskDetail) => ({
+    ...detail, workTask: { ...detail.workTask, task: { ...detail.workTask.task, calledProcess } }, emptyCompletion: { kind: "calledVersionUnknown" },
+  }) as PublicTaskDetail;
+  const text = render(of(claimed)).replaceAll(/<!-- -->|<\/?code>/gu, "");
+  assert.match(text, /This task belongs to version 3 of Check, and this platform does not have the file of that version\. The file may hold a form for the task, which this page cannot show\./u);
+  assert.match(text, /have an operator add the file again under Definitions/u);
+  assert.doesNotMatch(text, /asks for no entries/u);
+});

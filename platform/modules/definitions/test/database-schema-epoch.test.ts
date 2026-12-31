@@ -78,7 +78,7 @@ test("sets one shared epoch on an empty database before either repository create
     const database = new DatabaseSync(databaseFile, { readOnly: true });
     try {
       const row = database.prepare("PRAGMA user_version").get();
-      assert.equal(row?.user_version, 11);
+      assert.equal(row?.user_version, 12);
     } finally {
       database.close();
     }
@@ -164,7 +164,7 @@ test("migrates the exact epoch-3 confirmed-instance table with canonical legacy 
     assert.equal(Reflect.get(confirmed!, "startCommandBytes"), null);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 11);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 12);
     } finally {
       migrated.close();
     }
@@ -260,6 +260,38 @@ test("opens an epoch-10 store, whose Message starts had no business key, and kee
   }
 });
 
+test("opens an epoch-11 store, whose versions tell no calls, and keeps those of later ones", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schema-epoch-eleven-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const metadata: NewDefinitionMetadata = { processId: "Order", semanticProfile: "profile", startCapabilities: { messageStarts: [], timerStarts: [] }, sourceOverlay: null,
+    source: { kind: "bpmnSource", id: "order.bpmn", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" } };
+  try {
+    new SqliteMessageStartPublicationRepository(databaseFile).close();
+    const earlier = new SqliteDefinitionRepository(databaseFile);
+    const first = await earlier.allocateNext(metadata, null, []);
+    earlier.close();
+    const prior = new DatabaseSync(databaseFile);
+    prior.exec("DROP TABLE definition_reached_processes; DROP TABLE definition_newest_processes; DROP TABLE definition_processes; PRAGMA user_version = 11");
+    prior.close();
+    const definitions = new SqliteDefinitionRepository(databaseFile);
+    try {
+      assert.deepEqual(await definitions.get(first), first);
+      await definitions.recordEngineRegistration(first, { state: "registered" });
+      assert.deepEqual(await definitions.pendingProcesses(), []);
+      await definitions.allocateNext(metadata, null, [], 0, undefined, { declared: ["Order"], called: ["Check"] });
+      assert.deepEqual(await definitions.pendingProcesses(), [{ processId: "Order", version: 2, declared: ["Order"], called: ["Check"], refusal: null }]);
+    } finally {
+      definitions.close();
+    }
+    // An earlier version of the platform would store versions without their calls into it.
+    const now = new DatabaseSync(databaseFile);
+    assert.equal(now.prepare("PRAGMA user_version").get()?.user_version, 12);
+    now.close();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 /** The table of the Message starts as it was before it had a business key. */
 function withoutBusinessKey(sql: string): string {
   return sql.replace(/,\s*business_key TEXT CHECK \([^\n]*\)(?=\s*\) STRICT)/u, "");
@@ -296,7 +328,7 @@ for (const epoch of [6, 7]) test(`keeps every start of an epoch-${String(epoch)}
     const publications = new SqliteMessageStartPublicationRepository(databaseFile);
     const migrated = new DatabaseSync(databaseFile, { readOnly: true });
     try {
-      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 11);
+      assert.equal(migrated.prepare("PRAGMA user_version").get()?.user_version, 12);
       const [directBefore = [], messageBefore = []] = before;
       assert.deepEqual(migrated.prepare("SELECT * FROM confirmed_process_instances").all(), directBefore);
       assert.deepEqual(migrated.prepare("SELECT * FROM message_start_publications").all().map((row) => ({ ...row })), messageBefore.map((row) => ({ ...row, business_key: null })));

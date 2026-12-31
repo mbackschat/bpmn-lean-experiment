@@ -361,7 +361,7 @@ async function withPlatform(
         });
         const nobody = async (): Promise<never> => assert.fail("recovery asks for no actor, task or form");
         const mutations = new WorkMutationService({
-          work: { findVisibleTask: nobody, readStructuredTask: nobody },
+          work: { findVisibleTask: nobody, readStructuredTask: nobody, readFormOf: nobody },
           details: { findVisibleTaskDetail: nobody },
           actors: { resolveActor: () => assert.fail("recovery resolves no actor") },
           reportFailure: () => undefined,

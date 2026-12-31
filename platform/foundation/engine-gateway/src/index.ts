@@ -21,6 +21,7 @@ import {
   type EngineDefinitionStartRequest,
   type EngineDefinitionStartResult,
   type EngineDefinitionNotice,
+  type EngineDeployableCompilation,
   type EngineDeploymentScope,
   type EngineDiagnostic,
   type EngineHost,
@@ -61,6 +62,7 @@ import {
   type HeldDefinition,
   type ProfileRelations,
 } from "./gateway-context.js";
+import { registeredDefinition } from "./registered-definition.js";
 import { diagnosedPopulation } from "./diagnosed-population.js";
 import {
   RegisteredVersions, recordedVersion, type NumberedDefinition, type RecordedDefinitionVersion, type RegisteredDefinitionVersion, type RegisteredDefinitionVersions,
@@ -92,6 +94,35 @@ export type {
   DefinitionIdentity, EngineHostRuntime, HeldDefinition, NumberedDefinition, ProfileRelations, RecordedDefinitionVersion, RegisteredDefinitionVersion, RegisteredDefinitionVersions,
 };
 
+/** A process that the engine has, by its key and the engine's own number, with the version that Product 2 deployed it as: `null` where the engine cannot tell. */
+export type EngineNumberedProcess = Readonly<{
+  processId: string;
+  version: number;
+  deployedAs: Readonly<{ processId: string; version: number; sourceSha256: string }> | null;
+}>;
+
+/**
+ * A Call of a registered version, or of a process it carries, with the version that it reaches for as long as the version exists. One
+ * `within` a deployment reaches a process of the caller's own file, so nobody deploys that by itself, but it can lead on to another file.
+ */
+export type DefinitionCall = Readonly<{ caller: EngineNumberedProcess; element: string; called: EngineNumberedProcess; within: boolean }>;
+
+/** What the engine tells of a version it registered: its own number of each process of the file, and the calls, `null` where it lost them. */
+export type RegisteredDefinition = Readonly<{
+  numbers: readonly Readonly<{ processId: string; version: number }>[];
+  calls: readonly DefinitionCall[] | null;
+}>;
+
+/**
+ * The processes of an accepted source, its own first, and the ones it calls and does not contain. `unbound` says why the engine would
+ * not take it as those are now, once for each that does not fit, with the processes of which a newer version can change that.
+ */
+export type DefinitionProcesses = Readonly<{
+  declared: readonly string[];
+  called: readonly string[];
+  unbound: readonly Readonly<{ code: string; evidence: string; curedBy: readonly string[] }>[];
+}>;
+
 /** The refusal of a definition whose profile the deployment's catalog does not hold. */
 export const unknownProfileCode = "platform.profileUnknown";
 
@@ -109,6 +140,8 @@ export type DefinitionCompilationResult =
       /** In the order of their names; `definition` does not tell them, so Product 2 stores them with the version. */
       resources: readonly DefinitionDecisionFile[];
       userTasks: readonly DefinitionUserTask[];
+      /** Absent for a source of one process that calls none of another file. */
+      processes?: DefinitionProcesses;
     }>
   | Readonly<{
       status: EngineDefinitionCompilationStatus.Rejected;
@@ -118,7 +151,10 @@ export type DefinitionCompilationResult =
     }>;
 
 /** The notices of a source and its User Tasks, as an accepted compilation holds them. */
-export type DefinitionNoticesReading = Pick<Extract<DefinitionCompilationResult, { status: EngineDefinitionCompilationStatus.Accepted }>, "notices" | "userTasks">;
+export type DefinitionNoticesReading = Pick<Extract<DefinitionCompilationResult, { status: EngineDefinitionCompilationStatus.Accepted }>, "notices" | "userTasks"> & Readonly<{
+  /** The processes of the source, its own first. */
+  declared: readonly string[];
+}>;
 
 /** An engine start result in Product 2's terms: the source and definition identity as Product 2 names them. */
 type PlatformStart<R> = R extends Readonly<{ definition: unknown }>
@@ -195,6 +231,9 @@ export const definitionDecisionFilesDriftCode: string = EngineDeploymentIntegrit
 /** The code of a refused registration with a Message start whose name another process has. */
 export const definitionMessageNameTakenCode = "deployment.messageStartName";
 
+/** The code of a registration in whose reading of the called processes another file was deployed each time. */
+export { engineCalledOvertakenCode as definitionCalledOvertakenCode } from "@bpmn-lean/engine-api";
+
 /** How many deployments an engine takes in all, by its own numbers, and the code of every registration after the last. */
 export { engineDeploymentCapacity, engineDeploymentCapacityCode as definitionDeploymentsFullCode } from "@bpmn-lean/engine-api";
 
@@ -211,17 +250,19 @@ export {
 
 /**
  * `registered`, or the engine's refusal for good (the population's code, or an integrity failure of the stored version).
- * Two answers decide nothing about the version: `notTaken`, for which the population had no room at that moment, and
- * `undecided`, which an operator or another deployment ends, and never waiting alone.
+ * Three answers decide nothing about the version: `notTaken`, for which the population had no room at that moment,
+ * `undecided`, which an operator or another deployment ends, and never waiting alone, and `calledUnfit`, which another deployment of
+ * a process that it calls ends.
  */
 export type DefinitionVersionRegistrationResult =
-  | Readonly<{ status: EngineDeploymentStatus.Registered }>
+  | Readonly<{ status: EngineDeploymentStatus.Registered; registered: RegisteredDefinition }>
   | Readonly<{
       status: EngineDeploymentStatus.Refused | EngineDeploymentStatus.Undecided | EngineDeploymentStatus.Unproducible |
-        EngineDeploymentStatus.IntegrityFailure;
+        EngineDeploymentStatus.CalledUnfit | EngineDeploymentStatus.IntegrityFailure;
       failure: Readonly<{ code: string; evidence: string }>;
     }>
-  | Readonly<{ status: EngineDeploymentStatus.NotTaken; code: string }>;
+  | Readonly<{ status: EngineDeploymentStatus.NotTaken; code: string }>
+  | Readonly<{ status: EngineDeploymentStatus.Passed; by: number }>;
 
 /**
  * Registers a deployed definition version with the engine, which every start of the version and every publication to
@@ -284,15 +325,19 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
         { code: unknownProfileCode, element: null, evidence: `The profile catalog does not hold ${request.semanticProfile}.` });
     }
     // Product 2 compiles a source to deploy it, so the population's registered deployments classify a Call refusal.
-    const result = await compileDefinitionForDeployment({ ...this.#compilationRequest(request, profile), host: this.#context.host });
-    return platformCompilationResult(result);
+    return platformCompilationResult(await this.compileForDeployment({ ...this.#compilationRequest(request, profile), host: this.#context.host }));
+  }
+
+  /** The one question that the double of `@bpmn-lean/platform-engine-gateway/testing` answers otherwise. */
+  protected async compileForDeployment(request: Parameters<typeof compileDefinitionForDeployment>[0]): Promise<EngineDeployableCompilation> {
+    return await compileDefinitionForDeployment(request);
   }
 
   async readDefinitionNotices(request: DefinitionCompilationRequest): Promise<DefinitionNoticesReading | null> {
     const profile = resolveProfile(this.#context, request.semanticProfile);
     if (profile === null) return null;
     const read = await readDefinitionNotices(this.#compilationRequest(request, profile));
-    return "notices" in read ? { notices: read.notices, userTasks: read.userTasks.map(definitionUserTask) } : null;
+    return "notices" in read ? { notices: read.notices, userTasks: read.userTasks.map(definitionUserTask), declared: read.declaredProcesses } : null;
   }
 
   async registerDefinitionVersion(request: DefinitionVersionRegistrationRequest): Promise<DefinitionVersionRegistrationResult> {
@@ -313,7 +358,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
       version: request.version,
       limits: this.#context.limits,
     });
-    return result.status === EngineDeploymentStatus.Registered ? { status: result.status } : result;
+    return result.status === EngineDeploymentStatus.Registered ? { status: result.status, registered: registeredDefinition(result) } : result;
   }
 
   async startDefinitionVersion(request: DefinitionVersionStartRequest): Promise<DefinitionStartResult> {

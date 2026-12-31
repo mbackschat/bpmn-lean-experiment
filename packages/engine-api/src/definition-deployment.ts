@@ -6,9 +6,8 @@
  * the first, once that one is recorded, also to an engine that compiles the version to another program since: the version
  * keeps the program it registered, and a fresh start is refused (`engineProgramChangedCode`).
  */
-import { assembleProgram, type KernelJson } from "@bpmn-lean/bpmn-source";
-import { decodeProgram, hostRequirements } from "@bpmn-lean/kernel";
-import { programAdmission } from "@bpmn-lean/temporal-host/admission";
+import { openCalls, type KernelJson } from "@bpmn-lean/bpmn-source";
+import { decodeProgram, hostRequirements, type Program } from "@bpmn-lean/kernel";
 import {
   CapacityBound,
   NotTakenError,
@@ -20,6 +19,7 @@ import {
   deploymentLostCode,
   deploymentRequestConflictCode,
   populationCapacity,
+  processKeyBoundCode,
   registrationRefusedForGood,
   sendingBefore,
   type AssembledFor,
@@ -28,7 +28,10 @@ import {
   type PopulationScope,
 } from "@bpmn-lean/temporal-host/host";
 
-import { calledProcessMissingCode, callerProgram, callsOthers, engineCrossDeploymentCallCode } from "./caller-program.js";
+import {
+  calledElsewhere, calledProcessMissingCode, callerProgram, callsOthers, declaredProcesses, engineBoundCalls, engineCrossDeploymentCallCode, identifierRefusal, toldOfCopies, type CallerProgram,
+  type EngineBoundCall, type EngineProcessVersion, type EngineUnboundCall, type UnboundCaller,
+} from "./caller-program.js";
 import {
   member,
   overlayIdentity,
@@ -62,6 +65,8 @@ import {
   withProgram,
   type CompiledDefinition,
   type EngineDefinitionCompilationRequest,
+  EngineDefinitionCompilationStatus,
+  type EngineAcceptedDefinitionCompilation,
   type EngineDefinitionCompilationResult,
   type EngineHostRequirements,
   type EngineRejectedDefinitionCompilation,
@@ -95,15 +100,25 @@ export enum EngineDeploymentStatus {
   /**
    * This engine makes no program it can register of the stored source, and the population holds no record of the version.
    * An engine that compiled it otherwise may have sent it before, and that sending may still arrive, so this is no
-   * verdict on the version either; but no repeat to this engine ends it. Of a version whose Calls name processes of other
-   * deployments it says so for the ones the population holds now: a repeat after they were deployed may register it.
+   * verdict on the version either; but no repeat to this engine ends it.
    */
   Unproducible = "unproducible",
+  /**
+   * The version calls processes of other deployments and has no program with the ones the population holds now: one is missing, is
+   * lost or does not fit, or they are refused together. It says nothing of the version, since the next deployment of a called process
+   * can change it, so the same registration may be made again then.
+   */
+  CalledUnfit = "calledUnfit",
   /**
    * The population did not take the registration at that moment, for want of room or because it calls a process of another deployment
    * and others were registered between each of its tries (`calledOvertakenCode`); the same registration may be made again.
    */
   NotTaken = "notTaken",
+  /**
+   * The population holds a later version of the same process, or another file under this number, as two platforms or a store put back
+   * twice can give it. So this one, which was kept back when that one was deployed, registers no more.
+   */
+  Passed = "passed",
   /** The bytes of the source, of its overlay or of a DMN file are not those the version was stored or registered with. */
   IntegrityFailure = "integrityFailure",
 }
@@ -130,20 +145,25 @@ export type EngineDeploymentRequest = Readonly<{
   limits: EngineLimits;
 }>;
 
-/** `deploymentId` is the population's deploy ordinal, `versions` each key's kernel version, `deployedAtMs` its time. */
+/**
+ * `deploymentId` is the population's deploy ordinal, `versions` each key's kernel version, `deployedAtMs` its time. `calls` tells which
+ * versions of other deployments' processes the version calls for good, `null` where the program it registered is lost.
+ */
 export type EngineDeploymentResult =
   | Readonly<{
       status: EngineDeploymentStatus.Registered;
       deploymentId: number;
       versions: readonly (readonly [string, number])[];
       deployedAtMs: number;
+      calls: readonly EngineBoundCall[] | null;
     }>
   | Readonly<{
       status: EngineDeploymentStatus.Refused | EngineDeploymentStatus.Undecided | EngineDeploymentStatus.Unproducible |
-        EngineDeploymentStatus.IntegrityFailure;
+        EngineDeploymentStatus.CalledUnfit | EngineDeploymentStatus.IntegrityFailure;
       failure: EngineFailure;
     }>
-  | Readonly<{ status: EngineDeploymentStatus.NotTaken; code: string }>;
+  | Readonly<{ status: EngineDeploymentStatus.NotTaken; code: string }>
+  | Readonly<{ status: EngineDeploymentStatus.Passed; by: number }>;
 
 /**
  * Recompiles the stored version, checks it is what the platform stored, and registers it with the population. A version
@@ -156,23 +176,44 @@ export type EngineDeploymentResult =
  */
 export async function registerEngineDeployment(request: EngineDeploymentRequest): Promise<EngineDeploymentResult> {
   const { host } = request;
+  const { answer, callsOthers: calls } = await registration(request);
+  return answer.status !== EngineDeploymentStatus.Registered ? answer : { ...answer, calls: calls ? await callsOf(host, answer) : [] };
+}
+
+/** What a registered deployment calls in others. An answer that does not come is thrown, since the registration can be asked for again. */
+async function callsOf(host: EngineHost, { deploymentId, versions }: RegisteredAnswer): Promise<readonly EngineBoundCall[] | null> {
+  const registered = await host.population.registered(deploymentId);
+  if (registered === null) return null;
+  return await engineBoundCalls({ deploymentId, versions, program: registered.program as KernelJson }, async (id): Promise<EngineProcessVersion["deployedAs"]> => {
+    const ref = (await engineDeployedVersion(host, id, Infinity))?.registered?.definition.ref;
+    return ref === undefined ? null : { definitionKey: ref.definitionKey, version: ref.version!, sha256: ref.sha256 };
+  });
+}
+
+type RegisteredAnswer = Omit<Extract<EngineDeploymentResult, { status: EngineDeploymentStatus.Registered }>, "calls">;
+type Registered = RegisteredAnswer | Exclude<EngineDeploymentResult, { status: EngineDeploymentStatus.Registered }>;
+
+/** The registration's answer, and whether its document can name processes of other deployments, which a document that is not read may. */
+async function registration(request: EngineDeploymentRequest): Promise<Readonly<{ answer: Registered; callsOthers: boolean }>> {
+  const { host } = request;
   const stored = snapshot(request);
   // Before the compiler or a record may answer: a record names the artifacts by their digests alone.
   const damaged = damagedArtifact(stored);
-  if (damaged !== null) return damaged;
+  if (damaged !== null) return { answer: damaged, callsOthers: false };
   const read = await readStored(stored, host);
   if ("status" in read) {
     const { profile, sourceOverlay } = stored;
     const record = await host.population.deployment(engineDeploymentRequestId({
       ref: { definitionKey: stored.expectedProcessId, version: stored.version, sha256: stored.expectedSha256 },
       profile: profile.id, sourceOverlay: overlayIdentity(sourceOverlay) }));
-    return record === null ? read : await decidedWith(host, record.answer, stored.resources);
+    return { answer: record === null ? read : await decidedWith(host, record.answer, stored.resources), callsOthers: true };
   }
   const own: Registration = { host, compiled: read.compiled, files: stored.resources };
   try {
-    return callsOthers(read.read.program) ? await registerCaller(own, read.read) : await register(own, read.read.program);
+    const calls = callsOthers(read.read.program);
+    return { answer: calls ? await registerCaller(own, read.read) : await register(own, read.read.program), callsOthers: calls };
   } catch (error) {
-    if (error instanceof NotTakenError) return { status: EngineDeploymentStatus.NotTaken, code: error.code };
+    if (error instanceof NotTakenError) return { answer: { status: EngineDeploymentStatus.NotTaken, code: error.code }, callsOthers: false };
     throw error;
   }
 }
@@ -188,25 +229,70 @@ type Registration = Readonly<{ host: EngineHost; compiled: CompiledDefinition; f
 const callerTries = 3;
 
 /** Registers a version whose Calls name processes of other deployments, unless it is registered: then its record answers for good. */
-async function registerCaller(own: Registration, read: ReadDefinition): Promise<EngineDeploymentResult> {
+async function registerCaller(own: Registration, read: ReadDefinition): Promise<Registered> {
   const { host, compiled, files } = own;
   const record = await host.population.deployment(engineDeploymentRequestId(compiled.compilation.definition));
   if (record !== null) return record.digest === programSha256(compiled) ? decided(record.answer) : await decidedWith(host, record.answer, files);
   for (let tries = 1; ; tries += 1) {
     const caller = await callerProgram(host, read.program, read.decoded);
-    if ("code" in caller) return { status: EngineDeploymentStatus.Unproducible, failure: caller };
+    // Read from the same moment as the versions this one would take, which the population compares in its turn: no later version slips in between.
+    const by = await passedBy(own, caller.follows);
+    if (by !== null) return { status: EngineDeploymentStatus.Passed, by };
+    if ("unbound" in caller) {
+      const defects = ownDefects(caller);
+      return defects.length > 0 ? { status: EngineDeploymentStatus.Unproducible, failure: together(defects) }
+        : { status: EngineDeploymentStatus.CalledUnfit, failure: together(caller.unbound) };
+    }
     const { program, assembledFor } = caller;
-    const oversized = programCapacityRefusal(program);
-    if (oversized !== null) return unproducible(oversized.code, oversized.evidence);
-    const rejection = await admissionRejection(withProgram(read, program), admissionWaitMs, (error) => { reportUnanswered(host, error); });
-    if (rejection !== null) return notCompiled(rejection);
+    const rejection = await callerRejection(host, read, caller);
+    if (rejection !== null) {
+      const { code, evidence } = rejection.diagnostics[0];
+      return { status: compilationLimitCodes.has(code) ? EngineDeploymentStatus.Undecided : EngineDeploymentStatus.CalledUnfit, failure: { code, evidence } };
+    }
     const result = await register(own, program, assembledFor);
     if (tries === callerTries || result.status !== EngineDeploymentStatus.NotTaken || result.code !== calledOvertakenCode) return result;
   }
 }
 
+/** The Calls that no deployment of another file can bind. */
+const ownDefects = ({ unbound }: UnboundCaller): readonly EngineUnboundCall[] => unbound.filter(({ curedBy }) => curedBy.length === 0);
+
+/** Several failures as one, under the code of the first. */
+function together(failures: readonly EngineFailure[]): EngineFailure {
+  const [{ code, evidence }, ...rest] = failures as readonly [EngineFailure, ...EngineFailure[]];
+  return { code, evidence: rest.reduce((words, next) => `${words} ${next.evidence}`, evidence) };
+}
+
+/**
+ * The number that the deployment `follows` was made under, where it is a later version of the same process than `own`, or another
+ * file under the number of `own`; `null` for any other, and for `own` itself, which another sending of it may just have registered.
+ */
+async function passedBy({ host, compiled }: Registration, follows: number | null): Promise<number | null> {
+  const newest = follows === null ? undefined : (await engineDeployedVersion(host, follows, Infinity))?.registered?.definition;
+  const { definition } = compiled.compilation;
+  if (newest === undefined || newest.ref.definitionKey !== definition.ref.definitionKey || newest.ref.version! < definition.ref.version!) return null;
+  return engineDeploymentRequestId(newest) === engineDeploymentRequestId(definition) ? null : newest.ref.version!;
+}
+
+/** Why a document assembled with the processes it calls is no program to register, told by the names of those processes; `null` admits it. */
+async function callerRejection(host: EngineHost, read: ReadDefinition, { program, assembledFor: { deploymentId, versions } }: CallerProgram):
+  Promise<EngineRejectedDefinitionCompilation | null> {
+  const oversized = programCapacityRefusal(program);
+  if (oversized !== null) {
+    const called = new Intl.ListFormat("en").format(calledElsewhere(read.program).map((key) => `\`${key}\``));
+    return rejected(read.source, oversized.code, null, `${oversized.evidence} The processes it calls are part of it: ${called}.`);
+  }
+  const assembled = withProgram(read, program);
+  const registered = { deploymentId, versions, program: program as KernelJson };
+  const unnamed = identifierRefusal(registered, assembled.decoded);
+  if (unnamed !== null) return rejected(read.source, unnamed.code, null, unnamed.evidence);
+  const rejection = await admissionRejection(assembled, admissionWaitMs, (error) => { reportUnanswered(host, error); });
+  return rejection === null ? null
+    : { ...rejection, diagnostics: toldOfCopies(registered, rejection.diagnostics) };
+}
+
 /** Sends the registration of a version with `program`, its own or the one assembled for `assembledFor`. */
-async function register({ host, compiled, files }: Registration, program: JsonValue, assembledFor?: AssembledFor): Promise<EngineDeploymentResult> {
+async function register({ host, compiled, files }: Registration, program: JsonValue, assembledFor?: AssembledFor): Promise<Registered> {
   const deploymentRequestId = engineDeploymentRequestId(compiled.compilation.definition);
   const answer = await host.population.registerDeployment({
     deploymentRequestId,
@@ -234,7 +320,7 @@ const otherFilesEvidence =
   "The version is registered with other DMN files than the ones sent, and it keeps those. Changed files need a new version.";
 
 /** What a record of the version answers to a sending with `files`, whose digests their bytes were found to have. */
-async function decidedWith(host: EngineHost, answer: DeploymentAnswer, files: readonly EngineResourceIdentity[]): Promise<EngineDeploymentResult> {
+async function decidedWith(host: EngineHost, answer: DeploymentAnswer, files: readonly EngineResourceIdentity[]): Promise<Registered> {
   return "deploymentId" in answer && await otherDecisionFiles(host, answer.deploymentId, files)
     ? { status: EngineDeploymentStatus.IntegrityFailure, failure: { code: EngineDeploymentIntegrityCode.DecisionFilesDrift, evidence: otherFilesEvidence } }
     : decided(answer);
@@ -297,7 +383,7 @@ export async function engineRecordedVersion(host: EngineHost, definition: Engine
 }
 
 /** The result of a registration the population decided. */
-function decided(answer: DeploymentAnswer): EngineDeploymentResult {
+function decided(answer: DeploymentAnswer): Registered {
   if ("refused" in answer) {
     return { status: EngineDeploymentStatus.Refused, failure: { code: answer.refused, evidence: `The population refused the deployment (${answer.refused}).` } };
   }
@@ -319,48 +405,71 @@ export function programCapacityRefusal(program: JsonValue): EngineFailure | null
   return { code, evidence: `The program exceeds the host's ${String(chainCapacity.programBytes)}-byte bound (${code}).${tables}` };
 }
 
+/** The code of a registration not taken because another deployment changed what the version calls at each try (`callerTries`). */
+export const engineCalledOvertakenCode: string = calledOvertakenCode;
+
+/** What a document that can be deployed compiles to. `unbound` says why it cannot register now: one entry for each process that stands for none of its Calls. */
+export type EngineDeployableCompilation =
+  | EngineAcceptedDefinitionCompilation & Readonly<{ unbound: readonly EngineUnboundCall[] }>
+  | EngineRejectedDefinitionCompilation;
+
 /**
  * Compiles a document for deployment to `host`'s population, as `compileBpmnDefinition` does, with two exceptions. A
- * program over the host's byte bound is refused before admission (`programCapacityRefusal`). A document kernel admission
- * refuses as `work.call.calledProcessMissing` is refused as `host.call.crossDeployment` when admission accepts it
- * assembled with the registered deployments' processes (`assembleProgram`). Only an admitted assembly shows that the
- * missing assembly is the one obstacle, so any other answer keeps the kernel's refusal. The assembled program only
- * classifies the refusal: it is never registered or run, and kernel admission stays the one owner of Call resolution.
+ * program over the host's byte bound is refused before admission (`programCapacityRefusal`). A document that calls processes of
+ * other deployments is refused, however they stand: as `host.call.crossDeployment` where it could be registered with them, else for
+ * what keeps it from that, in the words of `compileCaller`.
  */
 export async function compileDefinitionForDeployment(
   request: EngineDefinitionCompilationRequest & Readonly<{ host: EngineHost }>,
-): Promise<EngineDefinitionCompilationResult> {
+): Promise<EngineDeployableCompilation> {
+  const compiled = await compileCaller(request);
+  if (compiled.status === EngineDefinitionCompilationStatus.Rejected || compiled.calledElsewhere.length === 0) return compiled;
+  const { source, unbound } = compiled;
+  const [first] = unbound;
+  return first !== undefined ? rejected(source, first.code, null, first.evidence) : rejected(source, engineCrossDeploymentCallCode, null,
+    "A Call names a process only another registered deployment carries, and the host does not assemble cross-deployment callees.");
+}
+
+/**
+ * Compiles a document as its registration will: one that calls processes of other deployments with the newest of each. Where one of its
+ * Calls is bound to nothing, the document's own refusals come first, and without any it is accepted as `unbound`: a called process that
+ * is on its way can still make it a version.
+ */
+export async function compileCaller(request: EngineDefinitionCompilationRequest & Readonly<{ host: EngineHost }>): Promise<EngineDeployableCompilation> {
   const { host } = request;
   const read = await readDefinition(request);
   if (!("decoded" in read)) return read;
   const oversized = programCapacityRefusal(read.program);
   if (oversized !== null) return rejected(read.source, oversized.code, null, oversized.evidence);
-  const admitted = await admitDefinition(read, admissionWaitMs, (error) => { reportUnanswered(host, error); });
-  if ("program" in admitted) return admitted.compilation;
-  if (admitted.diagnostics[0].code !== calledProcessMissingCode || !await admittedWithRegistered(host, read.program)) {
-    return admitted;
+  // The population refuses these only at the registration, for good: the version would be stored and its number used up.
+  const unnamed = processKeyRefusal(read.decoded) ?? identifierRefusal({ deploymentId: 0, versions: [], program: read.program as KernelJson }, read.decoded);
+  if (unnamed !== null) return rejected(read.source, unnamed.code, null, unnamed.evidence);
+  const accepted = (unbound: readonly EngineUnboundCall[]): EngineDeployableCompilation => ({ ...compiledDefinition(read).compilation, unbound });
+  const own = async (): Promise<EngineRejectedDefinitionCompilation | null> =>
+    await admissionRejection(read, admissionWaitMs, (error) => { reportUnanswered(host, error); });
+  if (!callsOthers(read.program)) return await own() ?? accepted([]);
+  const caller = await callerProgram(host, read.program, read.decoded);
+  if (!("unbound" in caller)) return await callerRejection(host, read, caller) ?? accepted([]);
+  const rejection = await own();
+  const [first, ...rest] = (rejection?.diagnostics ?? []).filter(({ code, element }) =>
+    code !== calledProcessMissingCode || !openCalls(read.program as KernelJson).some((open) => open.element === element));
+  if (first === undefined && ownDefects(caller).length > 0) {
+    const { code, evidence } = together(ownDefects(caller));
+    return rejected(read.source, code, null, evidence);
   }
-  return rejected(read.source, engineCrossDeploymentCallCode, null,
-    "A Call names a process only another registered deployment carries, and the host does not assemble cross-deployment callees.");
+  return rejection === null || first === undefined ? accepted(caller.unbound)
+    : { ...rejection, diagnostics: [first, ...rest, ...caller.unbound.map(({ code, evidence }) => ({ code, element: null, evidence }))] };
+}
+
+/** The refusal of a document one of whose processes has an identifier that no population takes; it is ASCII, so its bytes are its characters. */
+function processKeyRefusal(decoded: Program): EngineFailure | null {
+  const long = declaredProcesses(decoded).find((key) => key.length > populationCapacity.processKeyBytes);
+  return long === undefined ? null : { code: processKeyBoundCode,
+    evidence: `The process identifier ${long} has ${String(long.length)} characters. The engine takes at most ${String(populationCapacity.processKeyBytes)}.` };
 }
 
 /** How long an operation waits for an admission whose answer it can do without: classifying a refusal, and whatever is asked of a stored version. */
 const dispensableWaitMs = 5_000;
-
-/**
- * Whether kernel admission accepts `program` assembled, as the population's next deployment, with every registered
- * deployment's processes, each copy stamped with the version tag its program's identity carries. The assembly has no
- * byte bound, and one that gets no verdict counts as not accepted.
- */
-async function admittedWithRegistered(host: EngineHost, program: JsonValue): Promise<boolean> {
-  const registered = await host.population.deployments();
-  if (registered.length === 0) return false;
-  const deploymentId = Math.max(...registered.map((deployment) => deployment.deploymentId)) + 1;
-  const assembled = assembleProgram([...registered, { deploymentId, program }].map((deployment) =>
-    ({ deploymentId: deployment.deploymentId, program: deployment.program as KernelJson })), deploymentId);
-  const verdict = await programAdmission.admit(assembled as unknown as JsonValue, dispensableWaitMs, (error) => { reportUnanswered(host, error); });
-  return verdict !== "undecodable" && "refusals" in verdict && verdict.refusals.length === 0;
-}
 
 export type EngineStoredCompilationRequest = EngineDefinitionCompilationRequest & Readonly<{ host: EngineHost }>;
 

@@ -616,6 +616,7 @@ test("migration and runtime database credentials stay separate", async () => {
     roles,
     /GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO bpmn_runtime;/u,
   );
+  assert.match(roles, /IN SCHEMA bpmn_platform\n  GRANT USAGE, SELECT ON SEQUENCES TO bpmn_runtime;/u, "a deployment takes its place among the stored files from a sequence");
 });
 
 function serviceBlock(compose: string, service: string): string {

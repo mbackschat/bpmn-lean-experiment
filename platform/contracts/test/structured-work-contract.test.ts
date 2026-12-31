@@ -187,6 +187,24 @@ test("decodes exact source-bound structured detail and refuses identity drift", 
   }), /exact catalog binding/u);
 });
 
+test("a called task's form is bound to the file that the engine names with the task, by its checksum", () => {
+  const calledProcess = { processId: "Check", version: 3, sourceSha256: "c".repeat(64) };
+  const called = { ...workTask, task: { ...workTask.task, id: { ...workTask.task.id, processInstanceId: "called-1" }, calledProcess } };
+  const detail = {
+    workTask: called,
+    form: {
+      schemaVersion: "bpmn-lean-structured-task-form/v1", catalogIdentity: { processId: "Check", version: 2, sourceSha256: "c".repeat(64), semanticProfile: "other" }, taskDefinition,
+      fields: [{ key: "riskFlags", currentValue: { kind: "absent" }, compatibility: "compatible" }], valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"],
+    },
+  };
+  assert.deepEqual(decodePublicTaskDetail(detail), detail);
+  const ofTheCaller = { processId: definition.processId, version: definition.version, sourceSha256: definition.source.sha256, semanticProfile: definition.semanticProfile };
+  assert.throws(() => decodePublicTaskDetail({ ...detail, form: { ...detail.form, catalogIdentity: ofTheCaller } }), /exact catalog binding/u);
+  assert.throws(() => decodePublicTaskDetail({ ...detail, workTask: { ...called, task: { ...called.task, calledProcess: { ...calledProcess, deployment: 7 } } } }), /exactly/u);
+  const unknown = { workTask: called, form: null, emptyCompletion: { kind: "calledVersionUnknown" } };
+  assert.deepEqual(decodePublicTaskDetail(unknown), unknown);
+});
+
 test("an Integer outside its field's range is of the field's type, and only another type is incompatible", () => {
   const amount = {
     key: "amount", label: "Amount", helpText: null, defaultValue: null, visibleForActions: "all", requiredForActions: [],

@@ -32,6 +32,7 @@ import {
 } from "@bpmn-lean/platform-definitions";
 import type {
   DefinitionMetadata,
+  DefinitionCallRepository,
   DefinitionNumberRepository,
   DefinitionEngineRegistrationRepository,
   DefinitionRepository,
@@ -44,6 +45,7 @@ import {
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
 import { testDeployment } from "./support/direct-start-host.ts";
+import { noCalls } from "./support/no-calls.ts";
 
 const bytes = new TextEncoder().encode("<exact-process/>");
 const storedDefinition = {
@@ -405,7 +407,7 @@ function createFixture(
   initialVariableCalls: unknown[];
 }> {
   let repositoryGets = 0;
-  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository = {
+  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository = {
     storedNumbers: async () => { throw new Error("deployment is outside this fixture"); },
     allocateAt: async () => { throw new Error("deployment is outside this fixture"); },
     allocateNext: async (_metadata: NewDefinitionMetadata) => {
@@ -415,6 +417,7 @@ function createFixture(
     decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [],
     engineRegistration: async () => { throw new Error("the search is outside this fixture"); },
     hasRegisteredVersion: async () => true,
+    ...noCalls,
     listPendingEngineRegistrations: async () => {
       throw new Error("deployment is outside this fixture");
     },

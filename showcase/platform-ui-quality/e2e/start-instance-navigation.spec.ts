@@ -4,6 +4,7 @@ import {
   executionPublicationLabels,
   installExecutionPublicationFixtures,
 } from "./execution-publication-fixtures.ts";
+import { noDefinitionCalls } from "./fixtures.ts";
 
 for (const found of [false, true]) test(`${found ? "a start answered from an instance that the platform found" : "diagram"} leads to explicit start and its exact instance without a search @responsive`, async ({ page }) => {
   await installExecutionPublicationFixtures(page);
@@ -32,6 +33,8 @@ for (const found of [false, true]) test(`${found ? "a start answered from an ins
     route.fulfill({ json: { definitions: [definition] } }));
   await page.route(`**${versionsPath}`, (route) =>
     route.fulfill({ json: { processId: definition.processId, versions: [definition] } }));
+  await page.route(`**${versionsPath}/${definition.version}/calls`, (route) =>
+    route.fulfill({ json: noDefinitionCalls(definition.processId, definition.version) }));
   await page.route(`**${startsPath}*`, (route) => {
     expect(route.request().method()).toBe("PUT");
     expect(route.request().postDataJSON()).toEqual({ initialVariables: [] });

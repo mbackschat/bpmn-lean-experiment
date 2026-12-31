@@ -5,12 +5,13 @@ import { DefinitionHttpRoutes, DefinitionDeploymentService, DefinitionStartServi
 import type { DefinitionCompilationRequest } from "@bpmn-lean/platform-engine-gateway";
 import { registeringEngine } from "./support/engine-registration.ts";
 import { recordingInternalFailures, unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
+import { noCalls } from "./support/no-calls.ts";
 
 const endpoint = "http://test/api/v1/definitions?sourceId=source&semanticProfile=profile";
 const source = new TextEncoder().encode("<bpmn/>");
 const overlay = new TextEncoder().encode("{}");
 const refuseServiceEntry = async (): Promise<never> => { assert.fail("transport refusal must precede service entry"); };
-const repository = { storedNumbers: refuseServiceEntry, allocateAt: refuseServiceEntry, allocateNext: refuseServiceEntry, listLatest: refuseServiceEntry, decisionFiles: async () => [], engineRegistration: refuseServiceEntry, decisionsElsewhere: async () => [], listVersions: refuseServiceEntry, get: refuseServiceEntry, listPendingEngineRegistrations: refuseServiceEntry, hasRegisteredVersion: refuseServiceEntry, recordEngineRegistration: refuseServiceEntry };
+const repository = { ...noCalls, storedNumbers: refuseServiceEntry, allocateAt: refuseServiceEntry, allocateNext: refuseServiceEntry, listLatest: refuseServiceEntry, decisionFiles: async () => [], engineRegistration: refuseServiceEntry, decisionsElsewhere: async () => [], listVersions: refuseServiceEntry, get: refuseServiceEntry, listPendingEngineRegistrations: refuseServiceEntry, hasRegisteredVersion: refuseServiceEntry, recordEngineRegistration: refuseServiceEntry };
 const artifacts = { put: refuseServiceEntry, get: refuseServiceEntry };
 const publication = new ConfirmedProcessInstancePublicationService({ reportFailure: () => undefined, repository: new InMemoryConfirmedProcessInstanceRepository(), operate: { recordConfirmedProcessInstance: refuseServiceEntry }, work: { recordConfirmedProcessInstance: refuseServiceEntry } });
 const deployment = new DefinitionDeploymentService({ ...registeringEngine(), compileDefinition: refuseServiceEntry }, artifacts, repository);

@@ -212,7 +212,7 @@ if (baseUrl === undefined) {
     const attempt = { deadlineEpochMs: Date.now() + 30_000 };
     const incidentStep = new PostgresqlIncidentSnapshotRecoveryStep({ runtime, maxIncidentsPerProcess: 10, gateway: { observeIncidents: observedIncidents } });
     const workStep = new PostgresqlWorkSnapshotRecoveryStep({
-      runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null },
+      runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
       gateway: {
         observeOpenWork: async ({ hostingProcessInstanceId: id }) => {
           const task = tasks.get(id);

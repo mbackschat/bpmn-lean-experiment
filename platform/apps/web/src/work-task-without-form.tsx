@@ -1,4 +1,4 @@
-import type { PublicEmptyCompletion, PublicFormValue, PublicTakenOverValue, PublicWorkTask, WorkClaimResult } from "@bpmn-lean/platform-contracts";
+import type { PublicCalledProcess, PublicEmptyCompletion, PublicFormValue, PublicTakenOverValue, PublicWorkTask, WorkClaimResult } from "@bpmn-lean/platform-contracts";
 import { Button } from "@bpmn-lean/platform-ui-kit";
 
 import { workTaskRowId } from "./task-detail-reading.ts";
@@ -8,21 +8,22 @@ import type { WorkApiClient } from "./work-tasks-api.ts";
 type CompletableMeaning = Exclude<PublicEmptyCompletion, { kind: "refused" | "missing" }>;
 
 /** Completes a task that has no form. It is one press, so nothing is sent before it, as by an Enter key in a field. */
-export function TaskWithoutEntries({ meaning, isDisabled, isPending, onComplete }: Readonly<{
+export function TaskWithoutEntries({ meaning, called, isDisabled, isPending, onComplete }: Readonly<{
   meaning: CompletableMeaning | undefined;
+  called: PublicCalledProcess | undefined;
   isDisabled: boolean;
   isPending: boolean;
   onComplete: () => void;
 }>) {
   return (
     <div className={styles.form}>
-      <Meaning meaning={meaning} />
+      <Meaning meaning={meaning} called={called} />
       {isDisabled && !isPending ? null : <Button isPending={isPending} onPress={onComplete}>Complete task</Button>}
     </div>
   );
 }
 
-function Meaning({ meaning }: Readonly<{ meaning: CompletableMeaning | undefined }>) {
+function Meaning({ meaning, called }: Readonly<{ meaning: CompletableMeaning | undefined; called: PublicCalledProcess | undefined }>) {
   switch (meaning?.kind) {
     case undefined:
       return <p>This task asks for no entries.</p>;
@@ -33,6 +34,14 @@ function Meaning({ meaning }: Readonly<{ meaning: CompletableMeaning | undefined
           <ul>{meaning.values.map((value, index) => <li key={index}>{takenOverText(value)}</li>)}</ul>
           <p>If a value is not right, do not complete the task: release it and tell whoever maintains the process model.</p>
         </>
+      );
+    case "calledVersionUnknown":
+      return (
+        <p>
+          This task belongs to version {called?.version} of <code>{called?.processId}</code>, and this platform does not have the file of that version.
+          The file may hold a form for the task, which this page cannot show. Before completing the task without its entries, have an operator add
+          the file again under Definitions, where “Add BPMN definition” names the versions that the platform lost. A completed task cannot be opened again.
+        </p>
       );
     case "notKnown":
       return (
@@ -88,6 +97,7 @@ export async function claimUnlessHopeless(api: Pick<WorkApiClient, "getTask" | "
       throw new Error(`${name} is not claimed yet. ${missingValuesText(detail.emptyCompletion.names)} If you want to wait for it under your name, choose Claim again.`);
     case undefined:
     case "takesOver":
+    case "calledVersionUnknown":
     case "notKnown":
   }
   return await api.claim(task.task.id, { actionId, expectedGeneration: task.claimGeneration });

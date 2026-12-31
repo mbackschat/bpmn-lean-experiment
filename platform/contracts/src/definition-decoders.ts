@@ -34,7 +34,9 @@ export function decodeDefinitionDeployResult(value: unknown): DefinitionDeployRe
   const status = readOwn(value, "status");
   switch (status) {
     case DefinitionDeployStatus.Deployed:
-      requireExactKeys(value, "deployment result", ["definition", "notices", "status", "timerStart"]);
+      const hasCallers = Object.hasOwn(value, "callersBehind");
+      requireExactKeys(value, "deployment result", ["definition", "notices", "status", "timerStart", ...hasCallers ? ["callersBehind"] : []]);
+      const callersBehind = hasCallers ? readOwn(value, "callersBehind") : null;
       const timerStart = readOwn(value, "timerStart");
       return {
         status,
@@ -44,6 +46,7 @@ export function decodeDefinitionDeployResult(value: unknown): DefinitionDeployRe
         ),
         notices: decodeNotices(readOwn(value, "notices")),
         timerStart: timerStart === null ? null : decodePublicTimerStart(timerStart, "timerStart"),
+        ...hasCallers ? { callersBehind: callersBehind === null ? null : requirePositiveSafeInteger(callersBehind, "callersBehind") } : {},
       };
     case DefinitionDeployStatus.Rejected:
       return decodeRejectedDefinition(value);
@@ -77,7 +80,8 @@ export function decodeDefinitionVersionListResponse(
   value: unknown,
 ): DefinitionVersionListResponse {
   requireObject(value, "definition version list");
-  requireExactKeys(value, "definition version list", ["processId", "versions"]);
+  const isPending = Object.hasOwn(value, "pending");
+  requireExactKeys(value, "definition version list", isPending ? ["pending", "processId", "versions"] : ["processId", "versions"]);
   const processId = requireNonemptyString(readOwn(value, "processId"), "processId");
   const versions = decodeDefinitionArray(readOwn(value, "versions"), "versions");
   versions.forEach((version, index) => {
@@ -85,7 +89,13 @@ export function decodeDefinitionVersionListResponse(
       throw new TypeError(`versions[${index}].processId must equal processId`);
     }
   });
-  return { processId, versions };
+  if (!isPending) return { processId, versions };
+  const pending = readOwn(value, "pending");
+  if (!Array.isArray(pending) || pending.length === 0) throw new TypeError("pending must be a nonempty array");
+  return { processId, versions, pending: pending.map((version: unknown, index) => {
+    if (!versions.some((listed) => listed.version === version)) throw new TypeError(`pending[${index}] must be a listed version`);
+    return requirePositiveSafeInteger(version, `pending[${index}]`);
+  }) };
 }
 
 /** Decodes a closed public API error response without accepting private details. */
@@ -100,16 +110,18 @@ export function decodePublicApiErrorResponse<
   requireExactKeys(value, "API error response", ["error"]);
   const error = readOwn(value, "error");
   requireObject(error, "API error");
-  requireExactKeys(error, "API error", ["code", "message"]);
-  return {
-    error: {
-      code: decodePublicApiErrorCode(
-        readOwn(error, "code"),
-        exactAllowedCodes,
-      ),
-      message: requireNonemptyString(readOwn(error, "message"), "API error.message"),
-    },
-  } as PublicApiErrorResponse<Code>;
+  const code = decodePublicApiErrorCode(readOwn(error, "code"), exactAllowedCodes);
+  const isPending = code === PublicApiErrorCode.VersionPending;
+  requireExactKeys(error, "API error", isPending ? ["code", "definition", "message"] : ["code", "message"]);
+  const message = requireNonemptyString(readOwn(error, "message"), "API error.message");
+  if (!isPending) return { error: { code, message } } as PublicApiErrorResponse<Code>;
+  const definition = readOwn(error, "definition");
+  requireObject(definition, "API error.definition");
+  requireExactKeys(definition, "API error.definition", ["processId", "version"]);
+  return { error: { code, message, definition: {
+    processId: requireNonemptyString(readOwn(definition, "processId"), "API error.definition.processId"),
+    version: requirePositiveSafeInteger(readOwn(definition, "version"), "API error.definition.version"),
+  } } } as PublicApiErrorResponse<Code>;
 }
 
 function decodePublicApiErrorCode<Code extends PublicApiErrorCatalogCode>(

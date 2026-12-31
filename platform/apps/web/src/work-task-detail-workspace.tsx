@@ -221,6 +221,7 @@ export function WorkTaskForm({
         {outdatedNotice}
         <TaskWithoutEntries
           meaning={detail.emptyCompletion}
+          called={detail.workTask.task.calledProcess}
           isDisabled={blocked}
           isPending={completionView.kind === WorkCompletionViewKind.Submitting}
           onComplete={() => { onComplete({ kind: "none" }); }}

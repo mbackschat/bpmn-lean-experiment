@@ -25,6 +25,7 @@ import {
 } from "@bpmn-lean/platform-definitions";
 import type {
   DefinitionMetadata,
+  DefinitionCallRepository,
   DefinitionNumberRepository,
   DefinitionEngineRegistrationRepository,
   DefinitionRepository,
@@ -36,6 +37,7 @@ import {
   recordingInternalFailures,
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
+import { noCalls } from "./support/no-calls.ts";
 
 const encoder = new TextEncoder();
 const compilerFailure = new Error("private compiler detail");
@@ -567,7 +569,7 @@ function createFixture(
   const definitions: DefinitionMetadata[] = [];
   const versionListProcessIds: string[] = [];
   const answered = new Set<string>();
-  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository = {
+  const repository: DefinitionRepository & DefinitionEngineRegistrationRepository & DefinitionNumberRepository & DefinitionCallRepository = {
     storedNumbers: async (requested) => ({ all: new Set(definitions.filter(({ processId: stored }) => stored === requested).map(({ version }) => version)), refused: new Set() }),
     allocateAt: async () => { throw new Error("nothing is lost in this fixture"); },
     allocateNext: async (metadata: NewDefinitionMetadata) => {
@@ -600,6 +602,7 @@ function createFixture(
     ) ?? null,
     engineRegistration: async () => { throw new Error("the search is outside this fixture"); },
     hasRegisteredVersion: async () => definitions.length > 0,
+    ...noCalls,
     listPendingEngineRegistrations: async (processId) => definitions.filter((definition) =>
       (processId === undefined || definition.processId === processId) &&
       !answered.has(`${definition.processId}/${definition.version}`)),

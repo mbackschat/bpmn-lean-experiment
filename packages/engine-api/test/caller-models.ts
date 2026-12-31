@@ -34,21 +34,23 @@ export async function carried(host: EngineHost, deploymentId: number) {
     .processes.map(({ definition: { key, version: number, deployment } }) => [key, number, deployment]);
 }
 
-/** `host` where `between` happens after each of the first `times` readings a caller is assembled from. */
-export function overtaking(host: EngineHost, times: number, between: (reading: number) => Promise<unknown>): EngineHost & { readonly readings: () => number } {
+/** `host` where `between` happens after each of the first `times` readings a caller is assembled from, or after those of another `member`. */
+export function overtaking(host: EngineHost, times: number, between: (reading: number) => Promise<unknown>,
+  member: "newestVersions" | "deployment" = "newestVersions"): EngineHost & { readonly readings: () => number } {
   let readings = 0;
   const { population } = host;
-  const newestVersions: typeof population.newestVersions = async (keys) => {
-    const read = await population.newestVersions(keys);
+  const after = <Asked, Read>(ask: (asked: Asked) => Promise<Read>) => async (asked: Asked): Promise<Read> => {
+    const read = await ask(asked);
     readings += 1;
     if (readings <= times) await between(readings);
     return read;
   };
+  const overtakenMember = member === "deployment" ? after(population.deployment.bind(population)) : after(population.newestVersions.bind(population));
   // The hosted population is a class whose methods a spread would drop, and its private fields need the instance itself.
   const overtaken = new Proxy(population, {
-    get(target, member) {
-      const value: unknown = Reflect.get(target, member, target);
-      return member === "newestVersions" ? newestVersions : typeof value === "function" ? value.bind(target) : value;
+    get(target, asked) {
+      const value: unknown = Reflect.get(target, asked, target);
+      return asked === member ? overtakenMember : typeof value === "function" ? value.bind(target) : value;
     },
   });
   return { ...host, population: overtaken, readings: () => readings };

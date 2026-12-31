@@ -97,6 +97,11 @@ export type DeployedDefinitionResult = Readonly<{
   notices: readonly DeploymentNotice[];
   /** The version's timer as it stands now, which is not always as the deployment chose: `setBy` tells why. `null` for a version without a Timer start. */
   timerStart: PublicTimerStart | null;
+  /**
+   * How many processes in use still call an older version of a process of this file, directly or through others: each has to be deployed
+   * again to call the new one. Absent where there is none, `null` where they could not be counted. The page of the version names them.
+   */
+  callersBehind?: number | null;
 }>;
 
 export type RejectedDefinitionResult = Readonly<{
@@ -119,6 +124,8 @@ export type DefinitionListResponse = Readonly<{
 export type DefinitionVersionListResponse = Readonly<{
   processId: string;
   versions: ReadonlyArray<DeployedDefinitionVersion>;
+  /** The numbers of those that the engine has not taken yet, which can be neither started nor called; absent without any. */
+  pending?: ReadonlyArray<number>;
 }>;
 
 export const PublicApiErrorCode = {
@@ -142,6 +149,7 @@ export const PublicApiErrorCode = {
   VersionNotRestorable: "versionNotRestorable",
   EngineVersionsUnavailable: "engineVersionsUnavailable",
   EngineDeploymentsFull: "engineDeploymentsFull",
+  VersionPending: "versionPending",
   EngineUnanswered: "engineUnanswered",
   StartUndecided: "startUndecided",
 } as const;
@@ -187,10 +195,13 @@ export type DefinitionStartApiErrorCode = typeof DefinitionStartApiErrorCodes[nu
 /**
  * A deployment tells besides that the engine has no such version of this very file to bring back, and that the engine did not tell
  * which versions it has. Neither stored anything. The third is that the engine takes no more deployments, for good.
+ *
+ * `versionPending`: the version is stored and the engine has not taken it yet. The platform asks for it again by itself, so sending the
+ * file again would only make one more version. It is a 409 and no 503, which a client may answer by such a repeat.
  */
 export const DefinitionDeployApiErrorCodes = [
   ...LegacyPublicApiErrorCodes, PublicApiErrorCode.VersionNotRestorable, PublicApiErrorCode.EngineVersionsUnavailable,
-  PublicApiErrorCode.EngineDeploymentsFull,
+  PublicApiErrorCode.EngineDeploymentsFull, PublicApiErrorCode.VersionPending,
 ] as const;
 
 export type DefinitionDeployApiErrorCode = typeof DefinitionDeployApiErrorCodes[number];
@@ -202,6 +213,8 @@ export type PublicApiErrorCatalogCode =
 export type PublicApiError<Code extends string = PublicApiErrorCode> = DeepReadonly<{
   code: Code;
   message: string;
+  /** With `versionPending` alone: the version that was saved, which a client asks for instead of sending the file again. */
+  definition?: { processId: string; version: number };
 }>;
 
 export type PublicApiErrorResponse<Code extends string = PublicApiErrorCode> =

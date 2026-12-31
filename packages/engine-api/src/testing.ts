@@ -20,6 +20,8 @@ import { createMemoryProcessHost, type MemoryProcessHost, type MemoryTimerHost }
 import type { EngineServedRequirements } from "./definition.js";
 import { engineHostConfig, type EngineHost } from "./host.js";
 
+/** The compilation of a document that calls processes of other deployments, which `compileDefinitionForDeployment` refuses. */
+export { compileCaller } from "./definition-deployment.js";
 export { ChainState, EndedUnreadableError, FailingReason as EngineFailingReason, PopulationPart as EnginePart, PopulationSightingKind as EngineSightingKind, PopulationStandCause as EngineStandCause } from "@bpmn-lean/temporal-host/host";
 
 /**

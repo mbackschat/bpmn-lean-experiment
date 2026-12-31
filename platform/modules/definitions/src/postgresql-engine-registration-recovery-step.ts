@@ -1,12 +1,14 @@
 import type { DefinitionVersionRegistrar } from "@bpmn-lean/platform-engine-gateway";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { DefinitionArtifactIntegrityError } from "./contracts.js";
-import type { DefinitionEngineRegistration, DefinitionMetadata, ExactArtifactStore } from "./contracts.js";
+import { DefinitionArtifactIntegrityError, PendingVersionUnreadableError } from "./contracts.js";
+import type { CallRefusal, DefinitionMetadata, ExactArtifactStore } from "./contracts.js";
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
+import { UnproducibleVersion, registerRetainedDefinitionVersion, type EngineAnswer } from "./definition-engine-registration.js";
+import { heldBackFailure, registerInVersionOrder } from "./definition-registration-order.js";
 import {
   PostgresqlDefinitionRepository,
+  recordPostgresqlCallRefusal,
   recordPostgresqlEngineRegistration,
 } from "./postgresql-definition-repository.js";
 import {
@@ -26,15 +28,18 @@ import type { PostgresqlDefinitionsRecoveryStepResult } from "./postgresql-defin
 export type PostgresqlEngineRegistrationRecoveryStepOptions = Readonly<{
   runtime: PostgresqlRuntime;
   artifacts: ExactArtifactStore;
-  registrar: Pick<DefinitionVersionRegistrar, "registerDefinitionVersion">;
+  registrar: Pick<DefinitionVersionRegistrar, "recordedVersion" | "registerDefinitionVersion">;
 }>;
 
 /**
  * Registers one process's versions that have no recorded engine answer, in version order, as a deploy whose replica
- * stopped before the answer was recorded would have. Every answer, a refusal included, is recorded in the fenced
- * transaction; a host failure, or a refusal that decides nothing about the version, records nothing and retries the whole
- * process, which the engine answers as before. So does a version that cannot be read, past which no later one of its
+ * stopped before the answer was recorded would have (`registerInVersionOrder`). Every answer, a refusal included, is recorded in the
+ * fenced transaction, those before a failure too; the process is then taken up again for its other versions. A host failure, or a refusal that
+ * decides nothing about the version, before any answer records nothing and retries the process later. So does a version that cannot be read, past which no later one of its
  * process is sent; one that does not even tell its process holds up every process, as at a local start.
+ *
+ * Versions kept back by what they call leave the process undecided: a deployment ends that and no repetition does, so the pause before
+ * the next question grows. The operator is told once for each reason, with the change that stores it.
  */
 export class PostgresqlEngineRegistrationRecoveryStep {
   readonly #options: PostgresqlEngineRegistrationRecoveryStepOptions;
@@ -50,37 +55,41 @@ export class PostgresqlEngineRegistrationRecoveryStep {
     if (candidate.family !== DefinitionsRecoveryFamily.EngineRegistration) {
       throw new TypeError("engine-registration candidate family drifted");
     }
-    const pending = (await this.#definitions.listPendingEngineRegistrations())
-      .filter(({ processId }) => processId === candidate.processId);
-    if (pending.length === 0) return completeWithoutDatabaseChange();
-    const answers: Array<Readonly<{ definition: DefinitionMetadata; registration: DefinitionEngineRegistration }>> = [];
-    for (const reference of pending) {
-      const definition = await readPendingVersion(this.#definitions, reference);
-      let retained;
-      try {
-        retained = await readRetainedDefinitionArtifacts(this.#options.artifacts, this.#definitions, definition);
-      } catch (error: unknown) {
-        if (!(error instanceof DefinitionArtifactIntegrityError)) throw error;
-        return failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact, { error });
-      }
-      try {
-        answers.push({
-          definition,
-          registration: await registerRetainedDefinitionVersion(this.#options.registrar, definition, retained, UnproducibleVersion.LeavePending),
-        });
-      } catch (error: unknown) {
-        return retryHostUnavailable({ error });
+    // Of every process: one that does not tell its process rejects here.
+    if (!(await this.#definitions.listPendingEngineRegistrations()).some(({ processId }) => processId === candidate.processId)) return completeWithoutDatabaseChange();
+    const answers: Array<Readonly<{ definition: DefinitionMetadata; answer: EngineAnswer }>> = [];
+    const refusals: Array<Readonly<{ definition: DefinitionMetadata; refusal: CallRefusal | null }>> = [];
+    let isKeptBack = false;
+    try {
+      const kept = await registerInVersionOrder({
+        definitions: this.#definitions,
+        engine: this.#options.registrar,
+        ask: async (definition) => await registerRetainedDefinitionVersion(this.#options.registrar, definition,
+          await readRetainedDefinitionArtifacts(this.#options.artifacts, this.#definitions, definition), UnproducibleVersion.LeavePending),
+        record: async (definition, answer) => { answers.push({ definition, answer }); },
+        keepBack: async (definition, refusal) => { refusals.push({ definition, refusal }); },
+      }, candidate.processId);
+      isKeptBack = kept.size > 0;
+    } catch (error: unknown) {
+      if (answers.length === 0) {
+        if (error instanceof PendingVersionUnreadableError) throw error;
+        return error instanceof DefinitionArtifactIntegrityError
+          ? failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact, { error })
+          : retryHostUnavailable({ error });
       }
     }
+    const news = refusals.flatMap(({ definition, refusal }) => refusal === null ? [] : [heldBackFailure(definition, refusal)])[0];
     return {
-      kind: PostgresqlDefinitionsRecoveryStepKind.Complete,
-      cause: null,
+      kind: answers.length === 0 && isKeptBack ? PostgresqlDefinitionsRecoveryStepKind.Undecided : PostgresqlDefinitionsRecoveryStepKind.Complete,
+      cause: news === undefined ? null : { error: news },
       apply: async (session) => {
-        for (const { definition, registration } of answers) {
+        for (const { definition, refusal } of refusals) await recordPostgresqlCallRefusal(session, definition, refusal);
+        for (const { definition, answer } of answers) {
           await recordPostgresqlEngineRegistration(
             session,
             { processId: definition.processId, version: definition.version },
-            registration,
+            answer.registration,
+            answer.registered,
           );
         }
       },

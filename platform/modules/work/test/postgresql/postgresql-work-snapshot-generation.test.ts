@@ -112,7 +112,7 @@ if (baseUrl === undefined) {
           return { status: "open", openUserTasks: [structuredClone(observedTask)], unsupportedTasks: [notice] };
         },
       },
-      catalogs: { readHumanTaskCatalog: async () => catalog("Review\u0000task") },
+      catalogs: { readHumanTaskCatalog: async () => catalog("Review\u0000task"), readCalledDefinition: async () => null },
       maxTasks: 10,
     });
     const prepared = await step.prepare(Buffer.from("é😀\u0000z", "utf8"), { deadlineEpochMs: Date.now() + 10_000 });
@@ -187,6 +187,37 @@ if (baseUrl === undefined) {
     assert.equal(counted.closes(), 0);
   });
 
+  test("a called task is stored and read back with the form of its own file, and one of a file that is not there without any", async () => {
+    await resetDatabase(runtime);
+    const repository = new PostgresqlWorkRepository(runtime);
+    await repository.recordConfirmedProcessInstance(publication("order"));
+    const ofFile = (sha: string, version: number) => ({ processId: "Check", version, sourceSha256: sha.repeat(64) });
+    const uploaded = { ...ofFile("c", 7), semanticProfile: "profile-1" };
+    const [known, lost] = [
+      { ...openTask("order/check", "Review", 1), calledProcess: ofFile("c", 3) }, { ...openTask("order/check", "Review", 2), calledProcess: ofFile("d", 4) },
+    ];
+    const step = new PostgresqlWorkSnapshotRecoveryStep({
+      ends: { hasKnownEnd: async () => false }, runtime, maxTasks: 10,
+      gateway: { observeOpenWork: async () => ({ status: "open", openUserTasks: [known, lost], unsupportedTasks: [] }) },
+      catalogs: {
+        readHumanTaskCatalog: async ({ processId, version }) => processId === "Check" && version === 7
+          ? { ...catalog("Review"), processId, sourceSha256: uploaded.sourceSha256 } : catalog("Review"),
+        readCalledDefinition: async (_hosting, called) => called.sourceSha256 === uploaded.sourceSha256 ? uploaded : null,
+      },
+    });
+    const [key] = await new PostgresqlWorkRecoveryCandidateSource(runtime).listCandidateKeys(WorkPostgresqlRecoveryFamily.WorkSnapshot, 10, 5_000);
+    const prepared = await step.prepare(key!, { deadlineEpochMs: Date.now() + 10_000 });
+    if (prepared.kind !== PostgresqlWorkSnapshotStepKind.Complete) assert.fail("the item did not complete");
+    await runtime.transaction(prepared.apply);
+
+    const { tasks } = (await new PostgresqlWorkSnapshotReader(readerOptions(runtime)).read()).value;
+    const read = new Map(tasks.map((item) => [item.task.id.activation, item]));
+    assert.deepEqual([read.get(1)?.task.calledProcess, read.get(1)?.structuredTask?.catalogIdentity], [known!.calledProcess, uploaded]);
+    assert.deepEqual([read.get(2)?.task.calledProcess, read.get(2)?.structuredTask], [lost!.calledProcess, null]);
+    const found = await new PostgresqlWorkTaskLookup({ runtime, maxAgeMs: 30_000 }).find(known!.id);
+    assert.deepEqual(found?.structuredTask?.catalogIdentity, uploaded);
+  });
+
   test("closed registrations are neither asked nor told", async () => {
     await resetDatabase(runtime);
     const repository = new PostgresqlWorkRepository(runtime);
@@ -252,7 +283,7 @@ if (baseUrl === undefined) {
         ends: { hasKnownEnd: async () => false },
         runtime,
         gateway: { observeOpenWork: async () => ({ status: "open", openUserTasks: tasks, unsupportedTasks: notices }) },
-        catalogs: { readHumanTaskCatalog: async () => null },
+        catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
         maxTasks: 10,
       }).prepare(key, { deadlineEpochMs: Date.now() + 10_000 });
       if (step.kind !== PostgresqlWorkSnapshotStepKind.Complete) assert.fail("the item did not complete");
@@ -351,7 +382,7 @@ if (baseUrl === undefined) {
       ends: { hasKnownEnd: async () => false },
       runtime,
       gateway: { observeOpenWork: async () => ({ status: "unknown" }) },
-      catalogs: { readHumanTaskCatalog: async () => null },
+      catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
       maxTasks: 10,
     }).prepare(key, { deadlineEpochMs: Date.now() + 10_000 });
     assert.equal(unanswered.kind, PostgresqlWorkSnapshotStepKind.Undecided);
@@ -359,7 +390,7 @@ if (baseUrl === undefined) {
       ends: { hasKnownEnd: async () => false },
       runtime,
       gateway: { observeOpenWork: async () => ({ status: "unreadable", cause: new TypeError("damaged") }) },
-      catalogs: { readHumanTaskCatalog: async () => null },
+      catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
       maxTasks: 10,
     }).prepare(key, { deadlineEpochMs: Date.now() + 10_000 });
     assert.equal(damaged.kind, PostgresqlWorkSnapshotStepKind.Complete, "an unreadable answer is an answer");
@@ -540,7 +571,7 @@ async function openStep(runtime: PostgresqlRuntime, key: Uint8Array, name: strin
         unsupportedTasks,
       }),
     },
-    catalogs: { readHumanTaskCatalog: async () => null },
+    catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
     maxTasks: 10,
   }).prepare(key, { deadlineEpochMs: Date.now() + 10_000 });
 }

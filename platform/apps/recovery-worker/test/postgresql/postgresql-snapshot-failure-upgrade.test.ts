@@ -110,7 +110,7 @@ if (baseUrl === undefined) {
     const work = new PostgresqlWorkRecoveryCandidateSource(runtime);
     const workStep = new PostgresqlWorkSnapshotRecoveryStep({
       ends: { hasKnownEnd: async () => false },
-      runtime, maxTasks: 10, catalogs: { readHumanTaskCatalog: async () => null },
+      runtime, maxTasks: 10, catalogs: { readHumanTaskCatalog: async () => null, readCalledDefinition: async () => null },
       gateway: {
         observeOpenWork: async ({ hostingProcessInstanceId }) => hostingProcessInstanceId === damaged ? unreadable
           : { status: "open", openUserTasks: [], unsupportedTasks: [unshowableTask] },
@@ -175,7 +175,7 @@ if (baseUrl === undefined) {
     await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases WHERE state = 'leased'" });
 
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
-    assert.deepEqual(await epoch(), [{ epoch: 50 }]);
+    assert.deepEqual(await epoch(), [{ epoch: 51 }]);
     assert.deepEqual(await leases(snapshotFamilies), []);
     const setAside = snapshotFamilies.map((family) => `${family}.before-epoch-26`);
     const diagnoses = failedBefore.map((row) => ({ ...row, family: `${String(row.family)}.before-epoch-26` }));
