@@ -82,9 +82,10 @@ export function StandingEngineSection({ view }: Readonly<{ view: FailingInstance
         them one after the other, so one that waits holds up all behind it. Steps that need none of this go on.
       </p>
       <p>
-        Completing a task can need it too, where the Process then waits for other Messages or Signals or sends a Signal. The engine carries that
-        completion out and it counts, but the answer does not come: the page of the task says after 30 seconds that the delivery is unknown, says
-        so again after each retry, and leads back to the tasks only once an answer came. Nobody should do that work a second time.
+        Completing a task may get no answer: where the Process then waits for other Messages or Signals or sends a Signal, and after that for
+        every task of the same instance. The page of the task says after 30 seconds that the delivery is unknown, says so again after each
+        retry, and leads back to the tasks only once an answer came. The list of tasks tells the outcome: the completion counts if the task is
+        gone from the list. If it is still there, it was not taken.
       </p>
       {stands.map(({ cause, since }) => (
         <p key={cause}>
