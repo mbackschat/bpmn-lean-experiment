@@ -71,6 +71,8 @@ export type EngineDefinitionMessageStartPreparationRequest = Readonly<{
   version: number;
   expectedStarts: readonly EngineStartCapability[];
   messageStart: EngineMessageStartSelection;
+  /** What the caller's business calls the instance. It belongs to the intent, so a repeat with another one is another start. */
+  businessKey?: string | null;
   processInstanceId: string;
   commandId: string;
   workflowId: string;
@@ -182,10 +184,11 @@ export async function describeBpmnDefinitionMessageStart(
   });
 }
 
-type Snapshot = Omit<EngineDefinitionMessageStartPreparationRequest, "host" | "sourceOverlay" | "resources" | "expectedStarts"> & Readonly<{
+type Snapshot = Omit<EngineDefinitionMessageStartPreparationRequest, "host" | "sourceOverlay" | "resources" | "expectedStarts" | "businessKey"> & Readonly<{
   sourceOverlay: EngineSourceOverlaySelection | null;
   resources: readonly EngineResourceSelection[];
   expectedStarts: readonly EngineStartCapability[] | null;
+  businessKey: string | null;
 }>;
 
 function snapshot(request: Omit<EngineDefinitionMessageStartPreparationRequest, "expectedStarts"> &
@@ -203,6 +206,7 @@ function snapshot(request: Omit<EngineDefinitionMessageStartPreparationRequest, 
     version: request.version,
     expectedStarts: structuredClone(request.expectedStarts ?? null),
     messageStart: structuredClone(request.messageStart),
+    businessKey: request.businessKey == null ? null : requireWireString(request.businessKey, "businessKey"),
     processInstanceId: requireWireString(request.processInstanceId, "processInstanceId"),
     commandId: requireWireString(request.commandId, "commandId"),
     workflowId: requireWireString(request.workflowId, "workflowId"),
@@ -248,6 +252,7 @@ async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedSt
     startEvent: snapshot.messageStart.startEventId,
     trigger: { kind: "message", channel: snapshot.messageStart.channel },
     variables: [],
+    ...(snapshot.businessKey === null ? {} : { businessKey: snapshot.businessKey }),
   };
   const runnable = await runnableProgram(host, compiled);
   if ("code" in runnable) return { status: EngineDefinitionMessageStartStatus.Rejected, failure: runnable };

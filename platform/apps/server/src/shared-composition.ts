@@ -565,10 +565,12 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     dependencies.correlatedMessageService,
     reportInternalFailure,
   );
-  const processRoutes = new ProcessInstanceHttpRoutes(
-    dependencies.processInstances,
+  const processRoutes = new ProcessInstanceHttpRoutes({
+    actors,
+    authorization: operationsAuthorization,
+    search: dependencies.processInstances,
     reportInternalFailure,
-  );
+  });
   const executionRoutes = new ExecutionPublicationHttpRoutes({
     actors,
     authorization: operationsAuthorization,

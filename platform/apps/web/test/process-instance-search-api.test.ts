@@ -261,3 +261,18 @@ test("accepts only HTTP 200 JSON and canonical public API errors", async () => {
       error.status === 404 && error.code === PublicApiErrorCode.NotFound,
   );
 });
+
+test("searches by a business key and tells a person without the right to in the platform's words", async () => {
+  const requested: string[] = [];
+  const page = { instances: [instance], takenUp: [], released: [], businessKeys: [{ processInstanceId: instance.processInstanceId, businessKey: "A&B" }], nextCursor: null };
+  const permitted = createClient(async (url) => {
+    requested.push(String(url));
+    return jsonResponse(200, page);
+  });
+  assert.deepEqual(await permitted.search({ businessKey: "A&B" }), page);
+  assert.deepEqual(requested, ["https://platform.test/api/v1/process-instances?businessKey=A%26B"]);
+  const message = "Only the operations group can see business keys and search by them.";
+  const refused = createClient(async () => jsonResponse(403, { error: { code: "forbidden", message } }));
+  await assert.rejects(refused.search({ businessKey: "A&B" }), (error: unknown) =>
+    error instanceof DefinitionApiError && error.code === PublicApiErrorCode.Forbidden && error.message === message);
+});

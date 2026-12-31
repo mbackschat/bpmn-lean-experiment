@@ -14,6 +14,7 @@ export enum OperationsAuthorizationSurface {
   Timers = "timers",
   UnknownInstanceList = "unknownInstanceList",
   UnknownInstanceRelease = "unknownInstanceRelease",
+  BusinessKeys = "businessKeys",
 }
 
 export enum OperationsAuthorizationDecision {
@@ -58,6 +59,7 @@ export class OperationsAuthorizationPolicy {
       case OperationsAuthorizationSurface.Timers:
       case OperationsAuthorizationSurface.UnknownInstanceList:
       case OperationsAuthorizationSurface.UnknownInstanceRelease:
+      case OperationsAuthorizationSurface.BusinessKeys:
         return actor.groups.includes(this.#operationsGroupId)
           ? OperationsAuthorizationDecision.Permitted
           : OperationsAuthorizationDecision.Forbidden;

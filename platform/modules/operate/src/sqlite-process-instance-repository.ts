@@ -3,8 +3,8 @@ import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 import { decodeDeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
-import { readSqliteBusinessKeys, storeSqliteBusinessKeys } from "./business-keys.js";
-import type { BusinessKeyReading, HostedInstance } from "./business-keys.js";
+import { findCalledWithSqliteBusinessKey, readSqliteBusinessKeys, storeSqliteBusinessKeys } from "./business-keys.js";
+import type { BusinessKeyReading, HostedInstance, StoredBusinessKey } from "./business-keys.js";
 import {
   ProcessInstanceIdentityIntegrityError,
   ProcessInstanceStoredValueError,
@@ -113,6 +113,10 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     return readSqliteBusinessKeys(this.#database, instances);
   }
 
+  async findCalledWithBusinessKey(hosts: readonly string[], businessKey: string): Promise<readonly StoredBusinessKey[]> {
+    return findCalledWithSqliteBusinessKey(this.#database, hosts, businessKey);
+  }
+
   async getRegistration(
     processInstanceId: string,
   ): Promise<OperateProcessRegistration | null> {
@@ -144,6 +148,26 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     `).all(after?.ordinal ?? 0, limit).map(decodeRegistrationRow);
   }
 
+  /** The place of the registration made last, 0 before the first. */
+  newestOrdinal(): number {
+    return Number(this.#database.prepare("SELECT coalesce(max(ordinal), 0) AS newest FROM process_instances").get()?.newest);
+  }
+
+  /** The registrations that are not closed, and the closed ones behind `ordinal`. */
+  listOpenOrBegunAfter(ordinal: number): readonly OperateProcessRegistration[] {
+    return this.#database.prepare(`
+      SELECT ordinal, process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation
+      FROM process_instances
+      WHERE observation != 'closed' OR ordinal > ?
+      ORDER BY ordinal
+    `).all(ordinal).map(decodeRegistrationRow);
+  }
+
+  /** Keeps keys that the steps of an instance told; one that is kept already stays. */
+  keepBusinessKeys(keys: readonly StoredBusinessKey[]): void {
+    if (keys.length > 0) this.#transaction(() => { storeSqliteBusinessKeys(this.#database, keys); });
+  }
+
   async recordObservation(
     processInstanceId: string,
     observation: OperateProcessObservation,
@@ -173,6 +197,10 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     where = addFilter(where, parameters, "process_id", query.processId);
     where = addFilter(where, parameters, "definition_version", query.version);
     where = addFilter(where, parameters, "source_sha256", query.sourceSha256);
+    if (query.businessKey !== undefined) {
+      where = appendSqlPredicate(where, "process_instance_id IN (SELECT hosting_process_instance_id FROM business_keys WHERE business_key = ?)");
+      parameters.push(query.businessKey);
+    }
     if (query.beforeOrdinal !== undefined) {
       where = appendSqlPredicate(where, "ordinal < ?");
       parameters.push(query.beforeOrdinal);

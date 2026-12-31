@@ -43,6 +43,18 @@ test("round-trips an immutable exact-definition publication snapshot", async () 
   });
 });
 
+test("keeps the business key exactly, also through a take-over, and none where there is none", async () => {
+  await withRepository(async (repository) => {
+    const businessKey = "\u0000 A 1 \u{1F680}";
+    const { record: reserved } = await repository.reserve({ ...record("publication-1", 1), businessKey });
+    assert.equal(reserved.businessKey, businessKey);
+    assert.equal((await repository.compareAndSet(reserved, MessageStartPublicationState.Starting))?.businessKey, businessKey);
+    const { record: without } = await repository.reserve(record("publication-2", 2));
+    assert.equal(Object.hasOwn(without, "businessKey"), false);
+    assert.equal((await repository.takeOver(without, { ...record("publication-2", 2), businessKey: "4711" }))?.businessKey, "4711");
+  });
+});
+
 test("enforces independent uniqueness for every generated private identity", async () => {
   await withRepository(async (repository) => {
     await repository.reserve(record("first", 1));

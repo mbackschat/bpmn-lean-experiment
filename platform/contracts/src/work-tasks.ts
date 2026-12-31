@@ -7,6 +7,7 @@ import type {
   PublicApiErrorCode as LegacyPublicApiErrorCode,
   PublicApiErrorResponse,
 } from "./definitions.js";
+import type { PublicInstanceBusinessKey } from "./instance-business-keys.js";
 import type { LaterActionMark } from "./later-action-mark.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import type { PublicUnreadInstances } from "./unread-instances.js";
@@ -73,9 +74,6 @@ export type PublicWorkTaskMetadata =
 export type PublicWorkTaskCatalogPresentation = DeepReadonly<{
   worklistPriority: number;
 }>;
-
-/** What a business calls an instance, with the process that instance runs. Several instances may have the same key. */
-export type PublicInstanceBusinessKey = DeepReadonly<{ processId: string; businessKey: string }>;
 
 /**
  * One current actor-visible task with its distinct semantic and hosting identities. The list of tasks names the business keys

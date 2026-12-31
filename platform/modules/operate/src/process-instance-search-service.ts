@@ -1,7 +1,10 @@
 import {
   decodeProcessInstanceSearchRequest,
+  DiagnosedFailure,
+  FailureDiagnosis,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  ListedInstanceBusinessKeys,
   ProcessInstanceSearchPage,
   ProcessInstanceSearchRequest,
   PublicProcessInstanceIdentity,
@@ -20,6 +23,9 @@ const defaultLimit = 50;
 const cursorPrefix = "v1.";
 const canonicalPositiveInteger = /^[1-9][0-9]*$/u;
 
+/** Given for a person who may see business keys, with who is told of the ones that could not be read. */
+export type BusinessKeysShown = Readonly<{ reportUnread(failure: DiagnosedFailure): void }>;
+
 /** Records and searches the exact confirmed-start registry without adding state. */
 export class ProcessInstanceSearchService {
   constructor(private readonly repository: ProcessInstanceRepository) {}
@@ -35,11 +41,16 @@ export class ProcessInstanceSearchService {
     });
   }
 
-  /** Returns at most 50 by default or the requested maximum of 100 exact identities. */
+  /**
+   * Returns at most 50 by default or the requested maximum of 100 exact identities, with their business keys only where `keys` is
+   * given. A search by a key without it is refused before anything is read.
+   */
   async searchProcessInstances(
     request: ProcessInstanceSearchRequest,
+    keys?: BusinessKeysShown,
   ): Promise<ProcessInstanceSearchPage> {
     const decoded = decodeProcessInstanceSearchRequest(request);
+    if (decoded.businessKey !== undefined && keys === undefined) throw new TypeError("a search by a business key needs the right to see it");
     const limit = decoded.limit ?? defaultLimit;
     const rows = await this.repository.search(repositoryQuery(
       decoded,
@@ -48,6 +59,7 @@ export class ProcessInstanceSearchService {
     const pageRows = rows.slice(0, limit);
     const hasMore = rows.length > limit;
     const last = pageRows.at(-1);
+    const businessKeys = keys === undefined ? null : await this.#keysOf(pageRows.map(({ instance }) => instance.processInstanceId), decoded.businessKey, keys);
     return {
       instances: pageRows.map(({ instance }) =>
         snapshotProcessInstanceIdentity(instance)
@@ -57,10 +69,33 @@ export class ProcessInstanceSearchService {
         processInstanceId: instance.processInstanceId, releasedAt: new Date(released.recordedAtEpochMs).toISOString(),
         lastReadAt: released.lastReadAtEpochMs === null ? null : new Date(released.lastReadAtEpochMs).toISOString(),
       }]),
+      ...(businessKeys === null ? {} : { businessKeys }),
       nextCursor: hasMore && last !== undefined
         ? encodeCursor(last.ordinal)
         : null,
     };
+  }
+
+  /** `null` where the keys cannot be read: they only help to recognize an instance, and the list goes on without them. */
+  async #keysOf(listed: readonly string[], searched: string | undefined, { reportUnread }: BusinessKeysShown): Promise<readonly ListedInstanceBusinessKeys[] | null> {
+    try {
+      const { keys, damaged } = await this.repository.readBusinessKeys(listed.map((id) => ({ hostingProcessInstanceId: id, processInstanceId: id })));
+      if (damaged > 0) reportUnread(new DiagnosedFailure(FailureDiagnosis.BusinessKeysUnreadable));
+      const own = new Map(keys.map(({ processInstanceId, businessKey }) => [processInstanceId, businessKey]));
+      const others = searched === undefined ? [] : listed.filter((id) => own.get(id) !== searched);
+      const called = new Map(searched === undefined || others.length === 0 ? [] : (await this.repository.findCalledWithBusinessKey(others, searched))
+        .map(({ hostingProcessInstanceId, processId, businessKey }) => [hostingProcessInstanceId, { processId, businessKey }]));
+      return listed.flatMap((processInstanceId) => {
+        const businessKey = own.get(processInstanceId);
+        const held = called.get(processInstanceId);
+        return businessKey === undefined && held === undefined ? [] : [{
+          processInstanceId, ...(businessKey === undefined ? {} : { businessKey }), ...(held === undefined ? {} : { called: held }),
+        }];
+      });
+    } catch (cause: unknown) {
+      reportUnread(new DiagnosedFailure(FailureDiagnosis.BusinessKeysUnreadable, { cause }));
+      return null;
+    }
   }
 }
 
@@ -79,6 +114,7 @@ function repositoryQuery(
     ...(request.sourceSha256 === undefined
       ? {}
       : { sourceSha256: request.sourceSha256 }),
+    ...(request.businessKey === undefined ? {} : { businessKey: request.businessKey }),
     ...(request.cursor === undefined
       ? {}
       : { beforeOrdinal: decodeCursor(request.cursor) }),

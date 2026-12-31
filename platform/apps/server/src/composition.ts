@@ -77,6 +77,8 @@ import {
   InstanceSearchService,
   takingUp,
   enginePopulationLines,
+  BusinessKeyCollector,
+  businessKeyRoundEveryMs,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
   StoppedInstancesHttpRoutes,
@@ -135,6 +137,7 @@ import {
   createStderrServiceFailureReporter,
 } from "./service-failure-reporter.js";
 import type { ServiceFailureReporter } from "./service-failure-reporter.js";
+import { startBusinessKeyRounds } from "./local-business-keys.js";
 import { startInstanceSearch } from "./local-instance-search.js";
 import { startTimerRounds } from "./local-timer-starts.js";
 import { requireReadableLocalStores } from "./local-store-epochs.js";
@@ -184,6 +187,8 @@ export type PlatformServerCompositionOverrides = Readonly<{
   answerLimitMs?: number;
   /** By which local mode measures how long one request has read on in a history; the system's clock when absent. */
   now?: () => number;
+  /** How often local mode asks the engine for the business keys of called instances; `businessKeyRoundEveryMs` when absent. */
+  businessKeyRoundEveryMs?: number;
 }>;
 
 /** Selects exactly one complete local or shared storage composition. */
@@ -198,7 +203,7 @@ export async function createPlatformServer(
   const answerLimitMs = overrides.answerLimitMs ?? defaultAnswerLimitMs;
   switch (snapshot.storageMode) {
     case PlatformStorageMode.Local:
-      return await (overrides.createLocalServer ?? ((local) => createLocalPlatformServer(local, overrides.engineHostRuntime, reportInternalFailure, reportServiceFailure, answerLimitMs, overrides.now ?? Date.now, writeEngineLine)))(snapshot);
+      return await (overrides.createLocalServer ?? ((local) => createLocalPlatformServer(local, overrides.engineHostRuntime, reportInternalFailure, reportServiceFailure, answerLimitMs, overrides.now ?? Date.now, writeEngineLine, overrides.businessKeyRoundEveryMs ?? businessKeyRoundEveryMs)))(snapshot);
     case PlatformStorageMode.Shared:
       return await (overrides.createSharedServer ?? ((shared) => createSharedPlatformServer(shared, { reportInternalFailure, reportServiceFailure, answerLimitMs, writeEngineLine })))(snapshot);
   }
@@ -213,6 +218,7 @@ async function createLocalPlatformServer(
   answerLimitMs: number,
   now: () => number,
   writeEngineLine: (line: string) => void,
+  keyRoundEveryMs: number,
 ): Promise<PlatformServerRuntime> {
   const staticAssets = snapshot.webAssetDirectory === null
     ? []
@@ -551,10 +557,12 @@ async function createLocalPlatformServer(
       correlatedMessageService,
       reportInternalFailure,
     );
-    const processInstanceRoutes = new ProcessInstanceHttpRoutes(
-      processInstances,
+    const processInstanceRoutes = new ProcessInstanceHttpRoutes({
+      actors,
+      authorization: operationsAuthorization,
+      search: processInstances,
       reportInternalFailure,
-    );
+    });
     const executionPublicationRoutes = new ExecutionPublicationHttpRoutes({
       actors,
       authorization: operationsAuthorization,
@@ -763,6 +771,12 @@ async function createLocalPlatformServer(
       ],
     });
     resources.push(startInstanceSearch(instanceSearch, (error) => reportServiceFailure(ServiceFailureFamily.Engine, error)));
+    resources.push(startBusinessKeyRounds(new BusinessKeyCollector({
+      repository: processInstanceRepository,
+      gateway: engineRuntime.processFlowNodeOccurrences,
+      source: async (sha256) => await artifacts.get(sha256),
+      reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.Engine, error),
+    }), keyRoundEveryMs, (error) => reportServiceFailure(ServiceFailureFamily.Engine, error)));
     resources.push(startTimerRounds({
       timers: timerStarts,
       due: timerStartRepository,

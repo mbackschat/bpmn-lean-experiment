@@ -1,6 +1,6 @@
 import { definitionTimerStartsTableSql, holdStoredTimerStartsSql } from "./definition-timer-start-sqlite-table.js";
 import {
-  definitionEngineRegistrationsTableSql, definitionSourceOverlaySqliteColumns, definitionSqliteTables, messageStartPublicationsTableSql, priorDefinitionSqliteTableSql, withoutAddressTaken,
+  definitionEngineRegistrationsTableSql, definitionSourceOverlaySqliteColumns, definitionSqliteTables, messageStartBusinessKeySqliteColumn, messageStartPublicationsTableSql, priorDefinitionSqliteTableSql, withoutAddressTaken,
 } from "./definition-sqlite-tables.js";
 import { decodePublicProcessInstanceIdentity, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DatabaseSync } from "node:sqlite";
@@ -12,7 +12,9 @@ const commandBoundIntentDefinitionDatabaseSchemaEpoch = 7;
 const decisionFileFreeDefinitionDatabaseSchemaEpoch = 8;
 /** Before timers started instances by themselves; its tables are the current ones without `definition_timer_starts`. */
 const timerFreeDefinitionDatabaseSchemaEpoch = 9;
-const currentDefinitionDatabaseSchemaEpoch = 10;
+/** Before a Message start had a business key; its tables are the current ones without that column. */
+const keylessDefinitionDatabaseSchemaEpoch = 10;
+const currentDefinitionDatabaseSchemaEpoch = 11;
 const overlayFreeDefinitionDatabaseSchemaEpoch = 4;
 const canonicalEmptyStartCommandSql = "CAST('{\"initialVariables\":[]}' AS BLOB)";
 
@@ -82,6 +84,7 @@ export const definitionSqliteStore = Object.freeze({
     commandBoundIntentDefinitionDatabaseSchemaEpoch,
     decisionFileFreeDefinitionDatabaseSchemaEpoch,
     timerFreeDefinitionDatabaseSchemaEpoch,
+    keylessDefinitionDatabaseSchemaEpoch,
     currentDefinitionDatabaseSchemaEpoch,
   ]),
   resetRequired: () => new DefinitionSchemaResetRequiredError(),
@@ -107,7 +110,8 @@ export function requireDefinitionDatabaseSchemaEpoch(
       if (epoch === legacyDefinitionDatabaseSchemaEpoch) migrateLegacyConfirmedProcessInstances(database);
       if (epoch < addressTakenFreeDefinitionDatabaseSchemaEpoch) migrateSourceOverlayIdentity(database);
       if (epoch < decisionFileFreeDefinitionDatabaseSchemaEpoch) rebuildStarts(database);
-      holdStoredTimers(database);
+      else addBusinessKeyColumn(database);
+      if (epoch < keylessDefinitionDatabaseSchemaEpoch) holdStoredTimers(database);
       database.exec(
         `PRAGMA user_version = ${currentDefinitionDatabaseSchemaEpoch}`,
       );
@@ -232,7 +236,12 @@ function rebuildStarts(database: DatabaseSync): void {
   }
 }
 
-/** Every earlier epoch is one from before timers started instances. */
+function addBusinessKeyColumn(database: DatabaseSync): void {
+  if (database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'message_start_publications'").get() === undefined) return;
+  database.exec(`ALTER TABLE message_start_publications ADD COLUMN ${messageStartBusinessKeySqliteColumn}`);
+}
+
+/** For a store from before timers started instances. */
 function holdStoredTimers(database: DatabaseSync): void {
   if (database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'definition_versions'").get() === undefined) return;
   database.exec(definitionEngineRegistrationsTableSql);

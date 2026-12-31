@@ -169,6 +169,27 @@ test("keeps the business key of a started instance, which several may share, and
   });
 });
 
+test("finds by the exact key the instances that have it or call one that has it, page by page and with the other filters", async () => {
+  await withRepository(async (repository, databaseFile) => {
+    for (const [id, businessKey] of [["order", "4711"], ["again", "4711"], ["longer", "47110"], ["calls", "4712"]] as const) {
+      await repository.recordConfirmed({ ...publication(instance(id, 1)), businessKey });
+    }
+    await repository.recordConfirmed(publication(instance("without", 1)));
+    const database = new DatabaseSync(databaseFile);
+    for (const id of ["item-2", "item-1"]) database.prepare("INSERT INTO business_keys VALUES ('calls', ?, 'Items', '4711')").run(id);
+    database.close();
+    const search = async (query: object) => (await repository.search({ limit: 10, ...query })).map(({ instance: { processInstanceId } }) => processInstanceId);
+    assert.deepEqual(await search({ businessKey: "4711" }), ["calls", "again", "order"]);
+    assert.deepEqual(await search({ businessKey: "4711", processInstanceId: "order" }), ["order"]);
+    const [first] = await repository.search({ businessKey: "4711", limit: 1 });
+    assert.deepEqual(await search({ businessKey: "4711", beforeOrdinal: first?.ordinal }), ["again", "order"]);
+    for (const businessKey of ["471", "4711 ", "x".repeat(1_024)]) assert.deepEqual(await search({ businessKey }), []);
+    assert.deepEqual(await repository.findCalledWithBusinessKey(["order", "calls", "without"], "4711"), [
+      { hostingProcessInstanceId: "calls", processInstanceId: "item-1", processId: "Items", businessKey: "4711" },
+    ]);
+  });
+});
+
 test("a key whose stored bytes are no text is counted and never shown, and keeps nobody from the others", async () => {
   await withRepository(async (repository, databaseFile) => {
     await repository.recordConfirmed({ ...publication(instance("damaged", 1)), businessKey: "4711" });

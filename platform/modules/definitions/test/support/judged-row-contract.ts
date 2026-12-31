@@ -95,8 +95,9 @@ const writes: Readonly<Record<string, ConditionalWrite>> = {
     judge: async (store, id) => {
       const { record } = await store.publications.reserve(publicationOf(store, id, "1"));
       return async () => {
-        const taken = await store.publications.takeOver(record, publicationOf(store, id, "3"));
-        if (taken !== null) assert.deepEqual(taken, { ...publicationOf(store, id, "3"), state: "accepted" });
+        const held = { ...publicationOf(store, id, "3"), businessKey: "4711" };
+        const taken = await store.publications.takeOver(record, held);
+        if (taken !== null) assert.deepEqual(taken, { ...held, state: "accepted" });
         return taken;
       };
     },

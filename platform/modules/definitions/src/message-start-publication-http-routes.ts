@@ -1,5 +1,6 @@
 import {
   decodePutMessageStartPublicationRequest,
+  InvalidBusinessKeyError,
   matchMessageStartPublicationPath,
   MessageStartPublicationStatus,
   parseWireJson,
@@ -14,7 +15,7 @@ import type {
 
 import { definitionProgramChangedCode } from "@bpmn-lean/platform-engine-gateway";
 
-import { HeldStartAddress } from "./contracts.js";
+import { heldStartMessage } from "./held-start-message.js";
 import {
   MessageStartPublicationConflictError,
   MessageStartPublicationNotFoundError,
@@ -38,7 +39,8 @@ import type {
   MessageStartPublicationService,
 } from "./message-start-publication-service.js";
 
-const publicationRequestBodyLimit = 4_096;
+/** 4,096 for the target and 3,072 for a business key of 255 characters, each written as an escape of twelve bytes. */
+const publicationRequestBodyLimit = 7_168;
 
 type PublicationOperations = Pick<
   MessageStartPublicationService,
@@ -98,7 +100,7 @@ export class MessageStartPublicationHttpRoutes {
       return errorResponse(
         409,
         PublicApiErrorCode.Conflict,
-        heldPublicationMessage(error.held),
+        heldStartMessage(error.held, "publication ID"),
       );
     }
     if (error instanceof MessageStartPublicationNotFoundError) {
@@ -175,7 +177,7 @@ async function readPublicationRequest(
   }
   const bytes = await readBoundedBody(request, publicationRequestBodyLimit, {
     empty: "The Message Start publication request body must not be empty.",
-    tooLarge: "The Message Start publication request exceeds 4096 bytes.",
+    tooLarge: "The Message Start publication request exceeds 7168 bytes.",
   });
   let value: unknown;
   try {
@@ -188,25 +190,13 @@ async function readPublicationRequest(
   try {
     return decodePutMessageStartPublicationRequest(value);
   } catch (error: unknown) {
+    if (error instanceof InvalidBusinessKeyError) throw new HttpRequestFailure(422, PublicApiErrorCode.InvalidRequest, error.message);
     if (error instanceof TypeError) {
       throw invalidRequest(
         "The Message Start publication request shape is invalid.",
       );
     }
     throw error;
-  }
-}
-
-function heldPublicationMessage(held: HeldStartAddress): string {
-  switch (held) {
-    case HeldStartAddress.OtherStart:
-      return "The publication identity already belongs to another start. Nothing was started now.";
-    case HeldStartAddress.OtherDefinition:
-      return "The publication identity belongs to a start made when the definition version had another file, semantic profile or overlay. Nothing was started now. Use a new publication identity to start the present version.";
-    case HeldStartAddress.Gone:
-      return "The publication identity belongs to an earlier start that the engine no longer keeps. Nothing was started now. Use a new publication identity.";
-    default:
-      return assertNever(held);
   }
 }
 

@@ -83,13 +83,13 @@
 
 .form {
   display: grid;
-  grid-template-columns: minmax(22rem, 1fr) auto;
-  align-items: end;
+  justify-items: start;
   gap: var(--ui-space-4);
 }
 
 .form label {
   display: grid;
+  width: 100%;
   gap: var(--ui-space-2);
   color: var(--ui-color-text);
   font: var(--ui-font-label);
@@ -103,6 +103,11 @@
   padding: var(--ui-space-3);
   background: var(--ui-color-surface);
   color: var(--ui-color-text);
+}
+
+.form p {
+  margin: 0;
+  color: var(--ui-color-muted);
 }
 
 .form small {

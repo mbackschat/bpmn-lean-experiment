@@ -167,7 +167,7 @@ async function afterTheLoss({ before, lost, search, repeated, later = async () =
 
 const started = (status: number) => ({ status, body: "started" });
 const refused = (body: string) => ({ status: 409, body });
-const anotherStart = "The start identity already belongs to another start. Nothing was started now.";
+const anotherStart = "This start ID was already used with different details. You can't add or change a business key by retrying. This request started nothing. To retry, send the original details. Use a new start ID only if you want to start another instance.";
 const answer = ({ status, body }: Started) => ({ status, body: body.error?.message ?? body.status ?? "" });
 
 test("a start repeated after the loss of its row is found again, and answers for the instance it began", async () => {
@@ -215,7 +215,7 @@ test("a start whose version number holds another file since the loss is told so,
     await deploy(`${source}\n<!-- another second -->\n`);
     const { status, body } = await start(2, "since", "one");
     assert.equal(status, 409);
-    assert.match(body.error?.message ?? "", /made when version 2 of the definition had another file/u);
+    assert.match(body.error?.message ?? "", /made when this version number had another file/u);
   } }), { told: 1, takenUp: 0, chains: 1 });
 });
 
