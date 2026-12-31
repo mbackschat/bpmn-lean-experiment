@@ -203,6 +203,7 @@ import {
   type CommandResult,
   type Halt,
   type DeliveryRefusalCode,
+  type FullRunDetail,
   type HoldRelease,
   type HostActivities,
   type HostConfig,
@@ -756,9 +757,14 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const takes = (route: Route, stimulus: JsonValue, full: CapacityBound | null): void => {
     const verdict = judgeCallers(admitted(route, stimulus));
     if (!verdict.committed && (verdict.capacity || (verdict.rejected && full === null))) throw rejection(verdict.code);
-    if (full !== null && (!verdict.committed || !freesRun(verdict.view))) throw rejection(capacityCode(full));
+    if (full !== null && (!verdict.committed || !freesRun(verdict.view))) throw rejection(capacityCode(full), { waitsForService: serviceUnderWay() } satisfies FullRunDetail);
     judgedInput.keep(verdict);
   };
+  /** A Script does not count, since the engine ends it within minutes. */
+  const serviceUnderWay = (): boolean => instance !== null && instance.view.openWaits.some((wait) => {
+    const work = isScript(wait) ? null : hostWork(wait);
+    return work !== null && effects.has(work.key);
+  });
   const judgedInput = judgedOnce<Judged<S>>(judgementStandsOn);
   const submitted = (route: Route, stimulus: JsonValue): CommandResult => {
     const judged = judgedInput.take() ?? judgeCallers(admitted(route, stimulus));

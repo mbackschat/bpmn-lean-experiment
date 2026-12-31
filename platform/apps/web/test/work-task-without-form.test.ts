@@ -177,7 +177,7 @@ test("a refusal never asks a person who entered nothing for other entries, and n
   const messages = [
     ...Object.values(CompletionRefusalReason).map((reason) => semantic("rejected", reason)),
     ...["rolledBack", "semanticFailure", "unsupported", "rejected"].map((outcome) => semantic(outcome)),
-    messageOf({ kind: "notTaken" }), messageOf({ kind: "processClosed" }),
+    messageOf({ kind: "notTaken" }), messageOf({ kind: "notTaken", waitsForService: true }), messageOf({ kind: "processClosed" }),
   ];
   for (const message of messages) {
     assert.doesNotMatch(message, /entries|you entered|horter|horten|undefined/u);

@@ -209,6 +209,11 @@ export enum DeliveryRefusal {
    */
   Unknown = "unknown",
 }
+/** What a full Run says beside its refusal of a caller's new input. */
+export interface FullRunDetail {
+  /** Whether a service step is under way, which the Run waits for before it goes on: it takes the input after that. */
+  readonly waitsForService: boolean;
+}
 /** A code that this version's chain refuses a delivery with. */
 export type DeliveryRefusalCode = typeof earlierEmitOwed | typeof runGoesOn | "host.capacity.updates" | "host.capacity.history";
 /** Each of them with its meaning; a further one does not compile without a line. */

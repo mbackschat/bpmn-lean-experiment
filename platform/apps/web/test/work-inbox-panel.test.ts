@@ -849,6 +849,19 @@ test("clears a committed operation and closes detail while rendering rejection h
   }
 });
 
+test("tells the user that an instance which waits for a service took nothing, and when the task can be completed", async () => {
+  const detail = claimedBooleanDetail();
+  const operation = createRetainedCompletionOperation(detail, { kind: "boolean", value: true }, () => "completion-waits");
+  const { operation: retained, closeDetail, view } = resolveCompletionResult(operation, {
+    state: "rejected", actionId: operation.actionId, taskId: task.task.id, engineResult: { kind: "notTaken", waitsForService: true },
+  });
+  assert.deepEqual([retained, closeDetail], [null, false]);
+  const html = await renderWholePage(view, detail);
+  assert.match(html, /This instance waits for a service and has done very much meanwhile\. Nothing was changed\. You can complete the task once the service has answered\. If that takes long, tell an operator\./u);
+  assert.match(html, />Complete task</u);
+  assert.doesNotMatch(html, /busy|rejected/u);
+});
+
 test("tells the user plainly that a busy instance took nothing and lets the task be completed again", async () => {
   const detail = claimedBooleanDetail();
   const operation = createRetainedCompletionOperation(detail, { kind: "boolean", value: true }, () => "completion-busy");

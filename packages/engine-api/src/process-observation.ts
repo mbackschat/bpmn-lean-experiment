@@ -200,7 +200,13 @@ export type EngineCommandResult =
       receipt: Readonly<{ processInstanceId: string; status: string | null }>;
     }>
   | Readonly<{ kind: "processUnknown"; commandId: string; processInstanceId: string }>
-  | Readonly<{ kind: "notTaken"; commandId: string; code: string }>;
+  | Readonly<{
+      kind: "notTaken";
+      commandId: string;
+      code: string;
+      /** There only where the chain takes no input before a service that it waits for answers. */
+      waitsForService?: true;
+    }>;
 
 /**
  * Submits one command stimulus to the chain behind `locator`, under the name of its content: sent again, by a caller who
@@ -232,7 +238,7 @@ export async function submitCommand(
   try {
     result = await host.processes.command(workflowId, stimulus, inputUpdateId("command", stimulus), sendBeforeEpochMs);
   } catch (error) {
-    if (error instanceof NotTakenError) return { kind: "notTaken", commandId: stimulus.commandId, code: error.code };
+    if (error instanceof NotTakenError) return { kind: "notTaken", commandId: stimulus.commandId, code: error.code, ...(error.waitsForService ? { waitsForService: true } : {}) };
     throw error;
   }
   if (result.outcome === "rejected" && result.code === workflowClosed) {

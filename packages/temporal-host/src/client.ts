@@ -60,6 +60,7 @@ import {
   workflowType,
   workflowUnknown,
   type CommandResult,
+  type FullRunDetail,
   type HoldRelease,
   type ReleaseReceipt,
   type HostSnapshot,
@@ -218,13 +219,13 @@ async function rememberedBy<Told, Answer>(client: Client, workflowId: string, fi
  * is what that says, or is thrown as still owed.
  */
 async function notTaken<Told, Answer>(client: Client, workflowId: string, firstRunId: string | null, submission: Submission<Told, Answer>,
-  name: string, code: string): Promise<Answer> {
+  name: string, code: string, waitsForService = false): Promise<Answer> {
   const { recorded } = await rememberedBy(client, workflowId, firstRunId, submission, name);
   if (recorded !== null) {
     if (!submission.owes) return recorded;
     throw new Error(`the input committed and its answer is still owed: ${workflowId} did not take it again (${code})`);
   }
-  throw new NotTakenError(code);
+  throw new NotTakenError(code, waitsForService);
 }
 
 /** The Run of the chain `workflowId` that is current now, a closed one included, `null` when Temporal holds none. */
@@ -270,7 +271,10 @@ async function toldByRun<Told, Answer>(client: Client, workflowId: string, { run
     if (error instanceof WorkflowUpdateFailedError && error.cause instanceof ApplicationFailure &&
         error.cause.type === rejectionType) {
       transmissions.requireWholeAnswer(error.cause.message);
-      if (endsByItself(Refuser.Chain, error.cause.message)) return await notTaken(client, workflowId, firstRunId, submission, name, error.cause.message);
+      if (endsByItself(Refuser.Chain, error.cause.message)) {
+        const [full] = (error.cause.details ?? []) as readonly (FullRunDetail | undefined)[];
+        return await notTaken(client, workflowId, firstRunId, submission, name, error.cause.message, full?.waitsForService);
+      }
       return submission.refused(error.cause.message);
     }
     if (updatesSpent(error)) {

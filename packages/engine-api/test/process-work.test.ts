@@ -117,6 +117,9 @@ test("a completion the chain has no room for at that moment is not taken, and a 
   assert.deepEqual(await completeWork({
     host: refusing(new NotTakenError("host.capacity.updatesInFlight")), locator, hostingProcessInstanceId: "work-instance", completion }, Infinity),
     { kind: "notTaken", commandId: "complete-1", code: "host.capacity.updatesInFlight" });
+  assert.deepEqual(await completeWork({
+    host: refusing(new NotTakenError("host.capacity.history", true)), locator, hostingProcessInstanceId: "work-instance", completion }, Infinity),
+    { kind: "notTaken", commandId: "complete-1", code: "host.capacity.history", waitsForService: true });
   await assert.rejects(completeWork({
     host: refusing(new Error("connection lost")), locator, hostingProcessInstanceId: "work-instance", completion }, Infinity), /connection lost/u);
 });
