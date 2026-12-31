@@ -21,6 +21,11 @@ import { deploying, repositoryFile, withSilenceableServer } from "./support/sile
 import type { Sent } from "./support/silenceable-server.ts";
 
 const answerLimitMs = 400;
+/** What a publication to the settlement version names (`message-key-correlation/process.bpmn`). */
+const settlementMessage = {
+  channel: { kind: "operationMessage", interfaceId: "Interface_ClearingHouse", interfaceOperationId: "Operation_ConfirmSettlement", messageId: "Message_SettlementConfirmed" },
+  correlationKeyId: "CorrelationKey_SettlementReference",
+};
 
 test("every entry is answered in time while the engine answers nothing, and the server closes", { timeout: 30_000 }, async () => {
   await withSilenceableServer(async ({ engine, failures, send, deploy, close, restart }) => {
@@ -45,8 +50,8 @@ test("every entry is answered in time while the engine answers nothing, and the 
         definition: { processId: messageStart.processId, version: messageStart.version }, messageStart: messageStart.startCapabilities.messageStarts[0],
       })],
       "correlated Message": ["PUT",
-        definitionCorrelatedMessagePublicationPath(settlement.processId, settlement.version, "MessageCatch_CorrelatedSettlement", "command"),
-        JSON.stringify({ payload: { kind: "string", value: "settlement" } })],
+        definitionCorrelatedMessagePublicationPath(settlement.processId, settlement.version, "command"),
+        JSON.stringify({ ...settlementMessage, payload: { kind: "string", value: "settlement" } })],
       "incident action": ["PUT", incidentActionPath("retry"), JSON.stringify({ kind: "retryIncident", incidentId: { effectId: occurrence, generation: 1 } })],
       "one more attempt": ["PUT", incidentActionPath("release"), JSON.stringify({ kind: "releaseHeldStep", heldStepId: { life: "life", number: 1, occurrence } })],
       cancellation: ["PUT", incidentActionPath("cancel"), JSON.stringify({ kind: "cancelInstance", processInstanceId })],

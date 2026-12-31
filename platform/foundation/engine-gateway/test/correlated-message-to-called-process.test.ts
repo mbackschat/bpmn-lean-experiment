@@ -9,6 +9,7 @@ import {
 } from "@bpmn-lean/platform-engine-gateway";
 import { engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
 import { decodeDefinitionCorrelatedMessageCapabilities } from "@bpmn-lean/platform-contracts";
+import type { PublicCorrelatedMessageCapability } from "@bpmn-lean/platform-contracts";
 
 import { correlationProfile, limits, profileRelations, register, scenarioBytes, testContext, testHost } from "./support.ts";
 
@@ -23,7 +24,8 @@ function calling(processId: string, ...called: readonly [name: string, processId
   ${steps.slice(1).map((step, index) => `<bpmn:sequenceFlow id="Flow_${index}" sourceRef="${steps[index]}" targetRef="${step}"/>`).join("")}</bpmn:process></bpmn:definitions>`);
 }
 const channel = { kind: "operationMessage", interfaceId: "Interface_ClearingHouse", interfaceOperationId: "Operation_ConfirmSettlement", messageId: "Message_SettlementConfirmed" } as const;
-const message = { catchEventIds: ["MessageCatch_CorrelatedSettlement"], channel, correlationKeyId: "CorrelationKey_SettlementReference" };
+const message: PublicCorrelatedMessageCapability =
+  { catchEventIds: ["MessageCatch_CorrelatedSettlement"], channel, correlationKeyId: "CorrelationKey_SettlementReference" };
 
 function deployment() {
   const host = testHost();
@@ -82,8 +84,8 @@ test("a version offers one Message for each channel and key, however many of the
   const described = await gateway.describe(top);
   assert.ok(described.status === DefinitionCorrelatedMessageCapabilityStatus.Available);
   const refundMessage = { ...message, channel: { ...channel, messageId: "Message_RefundConfirmed" } };
-  const byMessage = (left: typeof message, right: typeof message) => left.channel.messageId < right.channel.messageId ? -1 : 1;
-  assert.deepEqual([...described.messages as readonly typeof message[]].sort(byMessage), [refundMessage, message]);
+  const byMessage = (left: PublicCorrelatedMessageCapability, right: PublicCorrelatedMessageCapability) => left.channel.messageId < right.channel.messageId ? -1 : 1;
+  assert.deepEqual([...described.messages].sort(byMessage), [refundMessage, message]);
   const { definition } = top;
   const stored = { ...definition, source: { kind: "bpmnSource", ...definition.source, declaredEncoding: "UTF-8", decodedAs: "UTF-8" }, sourceOverlay: null };
   assert.equal(decodeDefinitionCorrelatedMessageCapabilities({ definition: stored, messages: described.messages }).messages.length, 2);

@@ -325,7 +325,7 @@ test("a correlated Message is described from the definition and delivered to the
   const gateway = new BpmnDefinitionCorrelatedMessageGateway(testContext(host));
   const described = await gateway.describe({ bytes, resources: [], definition });
   const message = { catchEventIds: ["MessageCatch_CorrelatedSettlement"], channel: settlementChannel,
-    correlationKeyId: "CorrelationKey_SettlementReference" };
+    correlationKeyId: "CorrelationKey_SettlementReference" } as const;
   assert.deepEqual(described, { status: DefinitionCorrelatedMessageCapabilityStatus.Available, messages: [message] });
 
   const started = await new BpmnEngineGateway({ ...limits, host, profileRelations }).startDefinitionVersion({
