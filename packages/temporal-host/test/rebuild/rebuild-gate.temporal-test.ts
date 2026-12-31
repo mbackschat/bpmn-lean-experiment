@@ -255,13 +255,13 @@ test("one that cannot be built lets the next one pass, a Worker told to stop doe
 });
 
 /**
- * They rest at about 1,440 Events, and an Event took 0.75 to 1.65 ms (hosted runs 53009814220, 53016230607 and 53035204726, 2026-12-31).
- * So side by side the ten would be under way for 11 to 24 s, longer than the ten seconds, and the simulation of `rebuild-gate.test.ts`
- * has them home after 12 to 26 s, built 10 or 11 times. Eight of 3,150 Events were built 11 times on the slower machine, and one half as
- * fast would not bring all of them home by that simulation, but these ten after 62 s, built 13 times.
+ * They rest at about 960 Events, and an Event took 1.4 to 2.5 ms (hosted run 53050287023, 2026-12-31, in which ten of 1,440 were built 11 and
+ * 12 times). So side by side the ten would be under way for 13 to 24 s, longer than the ten seconds, and the simulation of
+ * `rebuild-gate.test.ts` has ten that take as long home after at most 26 s, built 10 or 11 times, and on a machine half as fast after 62 s,
+ * built 13 times.
  */
 test("ten long Runs get home, of which none would in the time of a Workflow Task beside the others", { timeout: 175_000 }, async (context) => {
-  const { queue, chains } = await longOnes(10, 1_300);
+  const { queue, chains } = await longOnes(10, 820);
   await rebuiltBy(queue, async (warned) => {
     const from = performance.now();
     for (const chain of chains) await wake(chain);
@@ -279,16 +279,15 @@ test("ten long Runs get home, of which none would in the time of a Workflow Task
 
 /**
  * How many dates 10 ms from each other each of the 40 Timers of an instance misses. An instance makes up for 12 of them in a second at the
- * most (`due-steps.ts`), so for these in 30 s, and the step of a date takes 7 to 8 ms (hosted run 53035204726, 2026-12-31). So those of the four
- * keep a third of the thread busy meanwhile (calculated).
+ * most (`due-steps.ts`), so for these in 20 s.
  */
-const dates = 9;
+const dates = 6;
 const reminders = 4;
 /**
- * By when all is made up for, from the test's start. An instance takes 12 Timers a second, which make about 30 Events, so the long ones have
- * grown after about 60 s (calculated), the Worker is gone after 63 and the next one comes after 75; their rebuilds take 9 to 13 s, the dates
- * 30 s, and the Signals 1 to 2 s each beside them. That makes 122 to 134 s if none goes on beside another. The 25 s behind it are for the
- * reading of a failure and the Worker's end.
+ * By when all is made up for, from the test's start. An instance takes 12 Timers a second, which make about 22 Events (hosted run
+ * 53050287023, 2026-12-31), so the long ones have grown after about 50 s, the Worker is gone after 53 and the next one comes after 65; it
+ * takes about 30 s for the rebuilds, the dates and the Signals beside each other. That makes about 95 s (calculated from that run, in which
+ * 1,800 Events and 9 dates took 139). The 25 s behind the bound are for the reading of a failure and the Worker's end.
  */
 const madeUpMs = 150_000;
 
@@ -314,7 +313,7 @@ test("after an outage ten instances make up for what they missed beside each oth
     };
     await begin("long", 4, await looping(true));
     // At 7 MiB, near 3,400 Events, a Run goes on in the next one (`capacity.ts`).
-    await grown(client, chains.long, 1_800, ({ id }) => id);
+    await grown(client, chains.long, 1_100, ({ id }) => id);
     // From here on all dates lie ahead, and the Worker stops before the first deadline.
     const pausedAt = Date.now();
     for (const chain of chains.long) await completed(client, chain, "Rest", [], chain.id);
