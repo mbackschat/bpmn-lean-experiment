@@ -68,6 +68,8 @@ test("a Message refused for an instance that did not answer is told with that in
   for (const text of [`A Message of <code>Order</code> version 3 was refused once, last at ${time(last)}. Since ${time(answered)} the engine is past it: whoever sent the Messages can send them again as new ones.`,
     "An instance that the platform cannot name did not answer. Message <code>Message_Paid</code> was refused 4 times"]) assert.ok(past.includes(text), `${text} in ${past}`);
   assert.doesNotMatch(past, /ended in Temporal|refused too|broken/u);
+  assert.doesNotMatch(open, /only the newest/u);
+  assert.match(render(UnansweredMessagesSection, told(...Array.from({ length: 16 }, () => line))), /The engine keeps only the newest 16 lines, so there may be more instances\./u);
   const old = { ...line, first: "2026-01-01T00:00:00.000Z", last: "2026-01-01T00:00:00.000Z" };
   assert.match(render(UnansweredMessagesSection, told(old)), /refused too until it answers/u, "it still holds them up");
   for (const quiet of [null, "unknown" as const, saying({}), saying({ unansweredSince: since }), told({ ...old, answered: old.last })]) assert.equal(render(UnansweredMessagesSection, quiet), "");

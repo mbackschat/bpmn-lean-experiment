@@ -625,7 +625,7 @@ The engine can stand without failing at a step, as where it waits for a part tha
   - The engine keeps the lines in memory and begins anew with each new Run of its ingress, so an empty list proves nothing about the time before `unansweredSince`, which the page tells.
   - The key, the value, the command ID and the name of the Message are not told. The ID is told only where the Message was sent by its channel, as the platform sends it: a name can come from an instance's data ([CIB-INT-0024](CIB-BPMN-RELATION-REGISTER.md#cib-int-0024--a-message-name-given-by-an-expression-is-resolved-when-its-subscription-opens)). Such a line says "A Message".
   - Whether an instance answers again shows only once the engine asks it, as with the next such Message, or once the instance reaches the engine by itself.
-  - Only the newest 16 lines are kept. Where a release broke many instances, the list shows that it is the release, and helps nobody to a delivery.
+  - Only the newest 16 lines are kept, which the page says once there are as many. Where a release broke many instances, the list shows that it is the release, and helps nobody to a delivery.
   - A line whose instance the engine is past goes 30 days after the last refusal; one that still holds Messages up stays.
 
 The page does not say that there are no incidents while it shows such a line or a Signal of either list. Unlike a [stopped instance](#an-instance-that-stopped-without-an-end), which stands for ever, a Signal's line goes after 30 days.

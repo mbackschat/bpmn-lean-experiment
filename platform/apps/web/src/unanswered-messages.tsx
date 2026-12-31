@@ -1,3 +1,4 @@
+import { unansweredMessagesShown } from "@bpmn-lean/platform-contracts";
 import type { PublicToldMessage, PublicUnansweredMessage } from "@bpmn-lean/platform-contracts";
 
 import styles from "./failing-instances.module.css";
@@ -29,7 +30,7 @@ export function ToldMessage({ message: { process, messageId } }: Readonly<{ mess
 export function UnansweredMessagesSection({ view, openInstance }: Readonly<{ view: FailingInstancesView; openInstance?: OpenInstance }>) {
   const shown = shownIn(view);
   if (shown.length === 0 || view === null || view === "unknown") return null;
-  const { unansweredSince } = view.engine.ingress;
+  const { unansweredMessages, unansweredSince } = view.engine.ingress;
   const heading = "Messages refused because an instance did not answer";
   return (
     <section className={styles.failing} data-ui="unanswered-messages" aria-label={heading}>
@@ -48,6 +49,7 @@ export function UnansweredMessagesSection({ view, openInstance }: Readonly<{ vie
           </li>
         ))}
       </ul>
+      {unansweredMessages.length < unansweredMessagesShown ? null : <p>The engine keeps only the newest {unansweredMessagesShown} lines, so there may be more instances.</p>}
       {shown.every(({ answered }) => answered !== null) ? null : (
         <p>
           Whether an instance answers again shows here only once the engine asks it, as with the next such Message. If only one instance is concerned, it can be
