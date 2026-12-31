@@ -1,4 +1,4 @@
-import { agedReadingsNow, decodeUnreadCause, DiagnosedFailure, everyInstanceAskedSince, FailureDiagnosis, nowOfReadings, UnreadCause } from "@bpmn-lean/platform-contracts";
+import { agedReadingsNow, decodeUnreadCause, DiagnosedFailure, everyInstanceAskedSince, FailureDiagnosis, nowOfReadings, UndecodableValueError, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { AgeOfReadings, ProjectionRead, PublicUnreadInstance, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -23,6 +23,7 @@ import {
   decodeStoredUnsupportedTasks,
 } from "./work-task-projection.js";
 import {
+  leftOutTasks,
   requireNonnegativeSafeInteger,
   requirePositiveSafeInteger,
 } from "./work-repository-values.js";
@@ -48,7 +49,7 @@ export function requireMaximumAge(value: number): number {
  *
  * What is open is decided by the registrations as this statement sees them: an instance that ended since it was read is not delivered.
  * Every other one is either read or told as missing, never left out unnoticed: one that was never read as not read yet or without an
- * answer, and one whose stored rows are damaged as unreadable, whose damage takes no other from the list. Registrations that are gone are
+ * answer, and one whose stored rows cannot be read as unreadable, which takes no other from the list. Registrations that are gone are
  * counted, since the population head says how many there were.
  *
  * An action that the engine committed after an instance was read makes that reading out of date (`laterActionsValueSql`). What was read
@@ -62,8 +63,8 @@ export function requireMaximumAge(value: number): number {
  */
 export class PostgresqlWorkSnapshotReader {
   readonly #options: PostgresqlWorkSnapshotReaderOptions;
-  /** The instances whose damage has been reported and lasts, by their place in the population. */
-  #reported: ReadonlySet<string> = new Set();
+  /** The instances that were reported as not readable and still are, by their key, and how many records were lost. */
+  readonly #reported = new Set<string>();
   #hasToldNothingRead = false;
   readonly #shared: SharedReading<DecodedRead> | null;
 
@@ -79,7 +80,14 @@ export class PostgresqlWorkSnapshotReader {
     const { value, isEarlier } = await this.#shared.look();
     if (!isEarlier) return asOfNow(value, maxAgeMs);
     const { rows } = await this.#options.runtime.query<ChangeRow>({ text: changesSql, values: [value.actionHeads.work, value.actionHeads.operate] });
-    return asOfNow(withChanges(value, rows) ?? await this.#shared.renew(), maxAgeMs);
+    return asOfNow(withChanges(value, rows, (key, failure) => { this.#report(key, failure); }) ?? await this.#shared.renew(), maxAgeMs);
+  }
+
+  /** Once for as long as it lasts, whether the whole list or a look at what changed since finds it. */
+  #report(key: string, failure: DiagnosedFailure): void {
+    if (this.#reported.has(key)) return;
+    this.#reported.add(key);
+    this.#options.reportUnread(failure);
   }
 
   async #readAll(): Promise<DecodedRead> {
@@ -93,8 +101,8 @@ export class PostgresqlWorkSnapshotReader {
     }
     try {
       const decoded = decodeRead(result.rows, this.#options.maxAgeMs, askedAtMs);
-      for (const [key, failure] of decoded.damaged) if (!this.#reported.has(key)) this.#options.reportUnread(failure);
-      this.#reported = new Set(decoded.damaged.keys());
+      for (const key of this.#reported) if (!decoded.damaged.has(key)) this.#reported.delete(key);
+      for (const [key, failure] of decoded.damaged) this.#report(key, failure);
       return decoded;
     } catch (error: unknown) {
       throw error instanceof WorkSnapshotUnavailableError ? error : new WorkSnapshotUnavailableError(error);
@@ -197,7 +205,7 @@ type ChangeRow = PostgresqlRow & Readonly<{
  * The reading with the claims of `rows` and without what ended or was completed, or `null` where only a new reading can tell: readings of
  * ended instances were deleted since, or a claim was damaged, which a reading tells of its instance.
  */
-function withChanges(earlier: DecodedRead, rows: readonly ChangeRow[]): DecodedRead | null {
+function withChanges(earlier: DecodedRead, rows: readonly ChangeRow[], report: (key: string, failure: DiagnosedFailure) => void): DecodedRead | null {
   const { read, deletedReadings } = earlier;
   if (rows[0] === undefined || countOrZero(rows[0].deleted_readings) !== deletedReadings) return null;
   const { value } = read;
@@ -228,9 +236,11 @@ function withChanges(earlier: DecodedRead, rows: readonly ChangeRow[]): DecodedR
         elementId: decodePostgresqlWorkText(row.element_id, "claimed task element_id"),
         activation: positive(row.activation, "claimed task activation"),
       }), decodePostgresqlClaim(row));
-    } catch {
-      // A reading that knows of the damage has no task of the instance. Reading again for each look would help nobody.
+    } catch (cause: unknown) {
       if (value.tasks.some(({ registration }) => registration.instance.processInstanceId === hosting)) return null;
+      // This reading shows no task of the instance that the claim could belong to, so reading again for each look would help nobody.
+      const processInstanceId = storedKey(row.process_instance_id);
+      report(instanceKey(processInstanceId), leftOutTasks(processInstanceId, cause));
     }
   }
   const isOpen = (instance: PublicUnreadInstance["hostingInstance"]) => !ended.has(instance.processInstanceId);
@@ -337,7 +347,7 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number, askedAtM
   const damaged = new Map<string, DiagnosedFailure>();
   // Reported again when more are lost.
   if (lostRecords > 0) damaged.set(`lost ${String(lostRecords)}`, new DiagnosedFailure(FailureDiagnosis.RecordsLost));
-  for (const [ordinal, [row, ...others]] of instances) {
+  for (const [row, ...others] of instances.values()) {
     try {
       const instance = decodeInstance([row!, ...others], nowEpochMs, observedAfterEpochMs);
       if ("unread" in instance) {
@@ -348,13 +358,12 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number, askedAtM
       unsupportedTasks.push(...instance.unsupportedTasks);
       read.set(instance.hostingInstance.processInstanceId, instance);
     } catch (cause: unknown) {
-      const hostingInstance = damagedInstance(row!);
+      const hostingInstance = registeredInstance(row!);
       const sinceEpochMs = damagedSince(row!, nowEpochMs);
       if (hostingInstance === null) unnamedSinceEpochMs.push(sinceEpochMs);
       else unread.push({ hostingInstance, cause: UnreadCause.Unreadable, sinceEpochMs });
-      damaged.set(String(ordinal), new DiagnosedFailure(FailureDiagnosis.OpenTasksUnreadable, {
-        ...(hostingInstance === null ? {} : { processInstanceId: hostingInstance.processInstanceId }), cause,
-      }));
+      const processInstanceId = storedKey(row!.process_instance_id);
+      damaged.set(instanceKey(processInstanceId), leftOutTasks(processInstanceId, cause));
     }
   }
   const askedSince = everyInstanceAskedSince([...read.values()].map(({ askedEpochMs }) => askedEpochMs));
@@ -390,7 +399,7 @@ function decodeInstance(
   const registration = decodePostgresqlRegistration(row);
   const { instance: hostingInstance } = registration;
   if (row.unread_cause !== null) {
-    if (row.task_json !== null) throw new TypeError("an instance that could not be read has a task");
+    if (row.task_json !== null) throw new UndecodableValueError("an instance that could not be read has a task");
     return { unread: { hostingInstance, cause: decodeUnreadCause(row.unread_cause, "stored unread cause"), sinceEpochMs: Math.min(nowEpochMs, safeCount(row.unread_since_epoch_ms, "unread since")) } };
   }
   if (row.fresh_at_epoch_ms === null || row.unsupported_tasks_json === null) {
@@ -410,12 +419,26 @@ function decodeInstance(
   };
 }
 
-/** Which instance the damaged rows are of, as far as its registration still tells. The damage itself is reported with its own cause. */
-function damagedInstance(row: SnapshotReadRow): PublicUnreadInstance["hostingInstance"] | null {
+/** Which instance the rows are of that could not be read, as far as its registration still tells. Why is reported with its own cause. */
+function registeredInstance(row: SnapshotReadRow): PublicUnreadInstance["hostingInstance"] | null {
   try {
     return decodePostgresqlRegistration(row).instance;
   } catch {
     return null;
+  }
+}
+
+/** What was reported of an instance, apart from what was reported of lost records. */
+function instanceKey(processInstanceId: string): string {
+  return `instance ${processInstanceId}`;
+}
+
+/** The key that the rows of an instance are stored under, for the log: its bytes in hexadecimal digits where they are no text. */
+function storedKey(key: unknown): string {
+  try {
+    return decodePostgresqlWorkText(key, "process_instance_id");
+  } catch {
+    return `bytes ${Buffer.from(key as Uint8Array).toString("hex")}`;
   }
 }
 
@@ -445,11 +468,11 @@ export function decodeSnapshotTask(row: SnapshotTaskRow, registration: SystemWor
   ) !== task.id.processInstanceId ||
       decodePostgresqlWorkText(row.element_id, "snapshot task element_id") !== task.id.elementId ||
       positive(row.activation, "snapshot task activation") !== task.id.activation) {
-    throw new TypeError("snapshot task disagrees with redundant columns");
+    throw new UndecodableValueError("snapshot task disagrees with redundant columns");
   }
   const structuredTask = decodeStoredStructuredTask(row.structured_task_json, { registration, task });
   if ((structuredTask?.taskDefinition.worklistPriority ?? null) !== nullableNumber(row.worklist_priority)) {
-    throw new TypeError("snapshot priority disagrees with structured task");
+    throw new UndecodableValueError("snapshot priority disagrees with structured task");
   }
   const claim = row.claim_generation === null
     ? unclaimed

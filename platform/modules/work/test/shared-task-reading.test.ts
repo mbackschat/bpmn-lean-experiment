@@ -2,9 +2,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { FakeActorResolver, OperationsAuthorizationPolicy, TaskAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
 import { PostgresqlWorkSnapshotReader, PostgresqlWorkSnapshotService } from "@bpmn-lean/platform-work";
 
+import { mistake } from "../../../contracts/test/support/mistaken-decoder.ts";
 import { completionAudit, completionBinding, publication } from "./support/work-repository-contract.ts";
 
 type Claim = Readonly<{ generation: number; actor: string | null }>;
@@ -21,6 +23,8 @@ function store(...groups: readonly string[]) {
     /** The kinds of the actions that the engine committed for an instance after it was read. */
     later: new Map<string, readonly string[]>(),
     claims: new Map<string, Claim>(), ended: new Set<string>(), damagedClaims: new Set<string>(),
+    /** The instances with a claim at which the program makes a mistake, none of which has a task in a reading. */
+    mistakenClaims: [] as string[], reported: [] as unknown[],
     /** Runs while the store reads the tasks, after it has decided what it returns. */
     during: async (): Promise<void> => undefined,
   };
@@ -61,7 +65,11 @@ function store(...groups: readonly string[]) {
       ...[...state.claims.keys()].map((id) => ({ ...none, process_instance_id: Buffer.from(id), ...taskColumns(id), ...claimOf(id) })),
       ...state.committed.slice(auditHead).map((event) => ({ ...none, event_json: event })),
     ];
-    return rows.map((row) => ({ deleted_readings: String(state.deleted), ...row }));
+    const deleted_readings = String(state.deleted);
+    return [
+      ...rows.map((row) => ({ deleted_readings, ...row })),
+      ...state.mistakenClaims.map((id) => Object.defineProperty({ ...none, deleted_readings, process_instance_id: Buffer.from(id), claim_generation: "1" }, "task_process_instance_id", { get: () => { throw mistake; } })),
+    ];
   };
   const reader = new PostgresqlWorkSnapshotReader({
     runtime: { query: async ({ text, values }: { text: string; values?: readonly unknown[] }) => {
@@ -72,7 +80,7 @@ function store(...groups: readonly string[]) {
       if (isAway) throw new Error("the store is away");
       return { rows };
     } } as never,
-    maxAgeMs: 60_000, sharedForMs: 60_000, reportUnread: () => undefined,
+    maxAgeMs: 60_000, sharedForMs: 60_000, reportUnread: ({ diagnosis, processInstanceId, cause }) => { state.reported.push([diagnosis, processInstanceId, (cause as Error).name]); },
   });
   const complete = (id: string) => {
     const binding = { ...completionBinding(`complete-${id}`), task: { hostingProcessInstanceId: id, taskId: { processInstanceId: id, elementId: "Review", activation: 1 } } };
@@ -247,6 +255,19 @@ test("reads again where the readings of ended instances were deleted or a claim 
   assert.deepEqual(await ada(), others, "the damage takes its own instance only");
   assert.deepEqual(await ada(), others);
   assert.equal(state.readings, 5, "and is shared as well");
+});
+
+test("a claim that no task of the reading could belong to is reported once if it cannot be read, by damage or by a mistake", async () => {
+  const { state, seenBy } = store("reviewers", "reviewers");
+  const ada = seenBy("ada", "reviewers");
+  await ada();
+  // The store has such a claim of an instance whose key is no text at every look.
+  const nameless = [FailureDiagnosis.OpenTasksUnreadable, "bytes ff", "UndecodableValueError"];
+  await ada();
+  assert.deepEqual(state.reported, [nameless]);
+  state.mistakenClaims.push("registered-since");
+  for (let look = 0; look < 2; look += 1) assert.equal((await ada()).length, 2);
+  assert.deepEqual([state.reported, state.readings], [[nameless, [FailureDiagnosis.RecordNotUnderstood, "registered-since", "RangeError"]], 1]);
 });
 
 test("a failed reading reaches only those who waited for it", async () => {

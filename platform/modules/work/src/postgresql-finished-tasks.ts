@@ -21,7 +21,7 @@ export const finishedSinceSql = (head: string) => `
   WHERE ordinal > ${head}::bigint AND action_outcome = 'committed'
 `;
 
-/** The task that a stored event of `finishedSinceSql` completed, or `null` for a damaged one, which must not take the list. */
+/** The task that a stored event of `finishedSinceSql` completed, or `null` for one that cannot be read, which must not take the list. The delivery of the same event to the audit store fails and tells the log. */
 export function finishedTask(eventJson: unknown): WorkTaskReference | null {
   try {
     const { hostingProcessInstanceId, taskId } = decodeStoredAuditEvent(eventJson);

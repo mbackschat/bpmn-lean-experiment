@@ -33,6 +33,7 @@ import type {
   PublicFormValue,
   PublicTaskDetail,
 } from "./work-tasks.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 const lowercaseSha256 = /^[0-9a-f]{64}$/u;
 const valueVersion = /^[\w-]{22}$/u;
@@ -50,7 +51,7 @@ export function decodePublicTaskDetail(value: unknown): PublicTaskDetail {
   const workTask = decodePublicWorkTask(readOwn(value, "workTask"));
   if (formValue === null) {
     if (hasLegacyForm(workTask.task.metadata)) {
-      throw new TypeError("Work task detail.form must preserve published form metadata");
+      throw new UndecodableValueError("Work task detail.form must preserve published form metadata");
     }
     return { workTask, form: null, ...(hasEmptyCompletion ? { emptyCompletion: decodePublicEmptyCompletion(readOwn(value, "emptyCompletion")) } : {}) };
   }
@@ -59,19 +60,19 @@ export function decodePublicTaskDetail(value: unknown): PublicTaskDetail {
     return decodeStructuredTaskDetail(workTask, formValue);
   }
   if (!hasLegacyForm(workTask.task.metadata)) {
-    throw new TypeError(workTask.task.metadata === undefined
+    throw new UndecodableValueError(workTask.task.metadata === undefined
       ? "Work task detail.form must be null without published form metadata"
       : "Legacy Work task detail.form requires published form metadata");
   }
   requireExactKeys(formValue, "Work task detail.form", ["fields", "valueVersions"]);
   const fields = readOwn(formValue, "fields");
   if (!Array.isArray(fields) || fields.length !== 1) {
-    throw new TypeError("Work task detail.form.fields must contain exactly one field");
+    throw new UndecodableValueError("Work task detail.form.fields must contain exactly one field");
   }
   const field = decodePublicFormField(fields[0], "Work task detail.form.fields[0]");
   const metadataField = workTask.task.metadata.form.fields[0];
   if (field.key !== metadataField.key || field.type !== metadataField.type) {
-    throw new TypeError("Work task detail field must match the published metadata field");
+    throw new UndecodableValueError("Work task detail field must match the published metadata field");
   }
   const [version] = decodeValueVersions(readOwn(formValue, "valueVersions"), 1, "Work task detail.form.valueVersions");
   return { workTask, form: { fields: [field], valueVersions: [version!] } };
@@ -80,10 +81,10 @@ export function decodePublicTaskDetail(value: unknown): PublicTaskDetail {
 /** Decodes the versions of a form's values, `count` of them, or as many as a form can have fields. */
 export function decodeValueVersions(value: unknown, count: number | null, label: string): string[] {
   if (!Array.isArray(value) || (count === null ? value.length > StructuredFormMaximumFields : value.length !== count)) {
-    throw new TypeError(`${label} must have one version per field`);
+    throw new UndecodableValueError(`${label} must have one version per field`);
   }
   return value.map((version: unknown) => {
-    if (typeof version !== "string" || !valueVersion.test(version)) throw new TypeError(`${label} must be versions of values`);
+    if (typeof version !== "string" || !valueVersion.test(version)) throw new UndecodableValueError(`${label} must be versions of values`);
     return version;
   });
 }
@@ -111,22 +112,22 @@ export function decodePublicFormValue(
       requireExactKeys(value, label, ["kind", "value"]);
       const decoded = readOwn(value, "value");
       if (typeof decoded !== "number" || !Number.isSafeInteger(decoded) || Object.is(decoded, -0)) {
-        throw new TypeError(`${label}.value must be a safe integer other than negative zero`);
+        throw new UndecodableValueError(`${label}.value must be a safe integer other than negative zero`);
       }
       return { kind, value: decoded };
     }
     case "stringList": {
       requireExactKeys(value, label, ["kind", "value"]);
       const items = readOwn(value, "value");
-      if (!Array.isArray(items)) throw new TypeError(`${label}.value must be a list of strings`);
+      if (!Array.isArray(items)) throw new UndecodableValueError(`${label}.value must be a list of strings`);
       const decoded = items.map((item, index) => requireWireString(item, `${label}.value[${index}]`, true));
       if (!isPublicStringList(decoded)) {
-        throw new TypeError(`${label} must have at most ${engineListMaximumMembers} strings of at most ${engineTextMaximumBytes} UTF-8 bytes and ${engineValueMaximumBytes} canonical bytes`);
+        throw new UndecodableValueError(`${label} must have at most ${engineListMaximumMembers} strings of at most ${engineTextMaximumBytes} UTF-8 bytes and ${engineValueMaximumBytes} canonical bytes`);
       }
       return { kind, value: decoded };
     }
     default:
-      throw new TypeError(`${label}.kind is not a public form value kind`);
+      throw new UndecodableValueError(`${label}.kind is not a public form value kind`);
   }
 }
 
@@ -149,10 +150,10 @@ function decodeStructuredTaskDetail(
     "valueVersions",
   ]);
   if (readOwn(formValue, "schemaVersion") !== structuredTaskFormSchemaVersion) {
-    throw new TypeError("Work task detail.form.schemaVersion is unsupported");
+    throw new UndecodableValueError("Work task detail.form.schemaVersion is unsupported");
   }
   if (workTask.task.metadata === undefined || hasLegacyForm(workTask.task.metadata)) {
-    throw new TypeError("Structured Work task detail requires assignment-only metadata");
+    throw new UndecodableValueError("Structured Work task detail requires assignment-only metadata");
   }
   const catalogIdentity = decodeCatalogIdentity(readOwn(formValue, "catalogIdentity"));
   const catalog = decodeHumanTaskCatalogV1({
@@ -165,11 +166,11 @@ function decodeStructuredTaskDetail(
   const taskDefinition = catalog.tasks[0]!;
   requireExactCatalogBinding(workTask, catalogIdentity, taskDefinition.elementId);
   if (workTask.catalogPresentation?.worklistPriority !== taskDefinition.worklistPriority) {
-    throw new TypeError("Structured Work task presentation must match its task definition");
+    throw new UndecodableValueError("Structured Work task presentation must match its task definition");
   }
   const fieldsValue = readOwn(formValue, "fields");
   if (!Array.isArray(fieldsValue) || fieldsValue.length !== taskDefinition.form.fields.length) {
-    throw new TypeError("Structured Work task detail must contain one value per catalog field");
+    throw new UndecodableValueError("Structured Work task detail must contain one value per catalog field");
   }
   const fields = fieldsValue.map((fieldValue, index) =>
     decodeStructuredFieldValue(
@@ -204,7 +205,7 @@ export function decodeCatalogIdentity(value: unknown): HumanTaskCatalogBindingId
     false,
   );
   if (!lowercaseSha256.test(sourceSha256)) {
-    throw new TypeError("Work task detail.form.catalogIdentity.sourceSha256 must be lowercase SHA-256");
+    throw new UndecodableValueError("Work task detail.form.catalogIdentity.sourceSha256 must be lowercase SHA-256");
   }
   return {
     processId: requireMetadataIdentity(
@@ -231,11 +232,11 @@ function decodeStructuredFieldValue(
   requireObject(value, label);
   requireExactKeys(value, label, ["compatibility", "currentValue", "key"]);
   const key = requireMetadataIdentity(readOwn(value, "key"), `${label}.key`);
-  if (key !== field.key) throw new TypeError(`${label}.key must preserve catalog field order`);
+  if (key !== field.key) throw new UndecodableValueError(`${label}.key must preserve catalog field order`);
   const currentValue = decodePublicFormValue(readOwn(value, "currentValue"), `${label}.currentValue`);
   const compatibility = isCompatible(field, currentValue) ? "compatible" : "incompatible";
   if (readOwn(value, "compatibility") !== compatibility) {
-    throw new TypeError(`${label}.compatibility must preserve the catalog/value relationship`);
+    throw new UndecodableValueError(`${label}.compatibility must preserve the catalog/value relationship`);
   }
   return { key, currentValue, compatibility };
 }
@@ -249,7 +250,7 @@ function decodePublicFormField(value: unknown, label: string): PublicFormField {
   const expectedCompatibility = currentValue.kind === "absent" || currentValue.kind === "null" ||
     currentValue.kind === type ? "compatible" : "incompatible";
   if (readOwn(value, "compatibility") !== expectedCompatibility) {
-    throw new TypeError(`${label}.compatibility must preserve the declared type/value relationship`);
+    throw new UndecodableValueError(`${label}.compatibility must preserve the declared type/value relationship`);
   }
   switch (type) {
     case "string":
@@ -300,7 +301,7 @@ function requireExactCatalogBinding(
   elementId: string,
 ): void {
   if (!isFormOfTask(workTask.task, workTask.hostingInstance.definition, { catalogIdentity: identity, elementId })) {
-    throw new TypeError("Structured Work task detail must preserve exact catalog binding");
+    throw new UndecodableValueError("Structured Work task detail must preserve exact catalog binding");
   }
 }
 

@@ -25,7 +25,10 @@ export function finishedIncidentOf(event: IncidentAuditEvent): FinishedIncident 
   return outcome === "committed" && "incidentId" in event ? { hostingProcessInstanceId, incidentId: event.incidentId } : null;
 }
 
-/** The incident that a stored event of `incidentsFinishedSinceSql` ended. A damaged event has none, and must not take the list. */
+/**
+ * The incident that a stored event of `incidentsFinishedSinceSql` ended. One that cannot be read has none, and must not take the list. The
+ * delivery of the same event to the audit store fails and tells the log.
+ */
 export function storedFinishedIncident(eventJson: unknown): FinishedIncident | null {
   try {
     return finishedIncidentOf(snapshotAuditEvent(JSON.parse(String(eventJson))));

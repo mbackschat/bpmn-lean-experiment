@@ -29,7 +29,7 @@ export type PublicStoppedInstances = DeepReadonly<{
   count: number;
   /** The one that was noticed last first. */
   named: PublicStoppedInstance[];
-  /** How many of this answer cannot be named because their record is damaged; absent without any. */
+  /** How many of this answer cannot be named because their record cannot be read; absent without any. */
   unnamed?: number;
   /** Names the ones noticed before these, `null` where there are none. */
   nextCursor: string | null;

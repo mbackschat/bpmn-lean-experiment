@@ -1,8 +1,9 @@
 import { Buffer } from "node:buffer";
 
-import { DiagnosedFailure, FailureDiagnosis, UndecodableValueError, decodeProcessStop, decodePublicProcessInstanceIdentity, maximumNamedStoppedInstances, parseStoredJson } from "@bpmn-lean/platform-contracts";
-import type { PublicStoppedInstance } from "@bpmn-lean/platform-contracts";
+import { FailureDiagnosis, decodeProcessStop, decodePublicProcessInstanceIdentity, maximumNamedStoppedInstances, parseStoredJson } from "@bpmn-lean/platform-contracts";
+import type { DiagnosedFailure, PublicStoppedInstance } from "@bpmn-lean/platform-contracts";
 
+import { leftOutInstance } from "./process-instance-values.js";
 import type { StoppedInstancesReading } from "./stopped-instances-http-routes.js";
 
 /** One stopped instance as either database gives it. */
@@ -39,7 +40,7 @@ function cursorOf({ noticedAtEpochMs, processInstanceId }: StoppedInstancesPosit
   return `v1.${Buffer.from(JSON.stringify([noticedAtEpochMs, processInstanceId])).toString("base64url")}`;
 }
 
-/** The answer of `count` stopped instances and `rows`, which holds one more than an answer names where there is one. A damaged row leaves out only its own. */
+/** The answer of `count` stopped instances and `rows`, which holds one more than an answer names where there is one. A row that cannot be read leaves out only its own. */
 export function stoppedInstancesPage(count: number, rows: readonly StoppedInstanceRow[]): StoppedInstancesReading {
   const page = rows.slice(0, maximumNamedStoppedInstances);
   const last = page.at(-1);
@@ -49,8 +50,7 @@ export function stoppedInstancesPage(count: number, rows: readonly StoppedInstan
     try {
       named.push(storedStoppedInstance(row));
     } catch (cause: unknown) {
-      if (!(cause instanceof UndecodableValueError)) throw cause;
-      damaged.push(new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId: row.processInstanceId, cause }));
+      damaged.push(leftOutInstance(FailureDiagnosis.InstanceRecordDamaged, row.processInstanceId, cause));
     }
   }
   return { count, named, ...damaged.length === 0 ? {} : { damaged }, nextCursor: last === undefined || rows.length === page.length ? null : cursorOf(last) };

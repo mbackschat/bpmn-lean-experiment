@@ -7,6 +7,8 @@ import { test } from "node:test";
 
 import { SqliteWorkRepository } from "@bpmn-lean/platform-work";
 
+import { mistake, withMistakeAt } from "../../../contracts/test/support/mistaken-decoder.ts";
+
 test("an exact duplicate confirmed registration is retained", async () => {
   await withRepository(async (repository) => {
     const publication = confirmedPublication("duplicate");
@@ -100,6 +102,35 @@ test("a readable registration that contradicts its confirmed start is refused li
     repository.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("a mistake anywhere in the comparison with a confirmed start is told as one, and leaves the registration uncompared", async () => {
+  await withRepository(async (repository) => {
+    await repository.recordConfirmedProcessInstance(confirmedPublication("hit"));
+    let sound = 0;
+    for (; ; sound += 1) {
+      const found = await withMistakeAt("hit", async () => await repository.replayConfirmed(confirmedPublication("hit")), sound);
+      if (found === null) break;
+      assert.deepEqual(found, { damage: mistake, mayBeSound: true });
+    }
+    assert.ok(sound > 1, "the comparison was met too");
+    // Nobody compared it, so it may contradict its start: it is held back until a start compares it, and not as damaged.
+    repository.refuse("hit", mistake);
+    assert.deepEqual([await repository.listNonclosed(10), await repository.listUnreadable()], [[], [{ processInstanceId: "hit", cause: mistake }]]);
+    await assert.rejects(repository.getProcessRegistration("hit"), mistake);
+  });
+});
+
+test("a mistake while one registration is decoded leaves it alone out of the list, and fails who asks for it", async () => {
+  await withRepository(async (repository) => {
+    for (const id of ["first", "hit", "last"]) await repository.recordConfirmedProcessInstance(confirmedPublication(id));
+    await withMistakeAt("hit", async () => {
+      assert.deepEqual((await repository.listNonclosed(2)).map(({ instance }) => instance.processInstanceId), ["first", "last"]);
+      assert.deepEqual(await repository.listUnreadable(), [{ processInstanceId: "hit", cause: mistake }]);
+      await assert.rejects(repository.getProcessRegistration("hit"), mistake);
+    });
+    assert.deepEqual(await repository.listUnreadable(), []);
+  });
 });
 
 async function assertClosedAbsorbs(

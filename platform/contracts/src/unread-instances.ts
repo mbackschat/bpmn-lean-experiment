@@ -9,6 +9,7 @@ import {
 import { currentListSizes } from "./list-size.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 /** Why a list lacks an open instance, or may lack a part of what it has. */
 export const UnreadCause = {
@@ -98,14 +99,14 @@ export function decodePublicUnreadInstances(value: unknown, label: string): Publ
   requireExactKeys(value, label, ["causes", ...(named ? ["instances"] : []), ...(omits ? ["omittedInstances"] : []), ...(lacksNames ? ["unnamed"] : [])]);
   const causes = decodeItems(readOwn(value, "causes"), `${label}.causes`, decodePublicUnreadCause);
   if (!isNonempty(causes) || !isStrictlyAscending(causes, (left, right) => compareStrings(left.cause, right.cause))) {
-    throw new TypeError(`${label}.causes must be nonempty, in canonical strict ascending order`);
+    throw new UndecodableValueError(`${label}.causes must be nonempty, in canonical strict ascending order`);
   }
   if (!named && !omits && !lacksNames) return { causes };
   const omittedInstances = omits ? requirePositiveSafeInteger(readOwn(value, "omittedInstances"), `${label}.omittedInstances`) : 0;
   const unnamed = lacksNames ? requirePositiveSafeInteger(readOwn(value, "unnamed"), `${label}.unnamed`) : 0;
   const instances = named ? decodeItems(readOwn(value, "instances"), `${label}.instances`, decodePublicUnreadInstance) : [];
   if (isNonempty(instances) !== named || (omits && !named) || !isStrictlyAscending(instances, compareUnread) || !agree(causes, instances, unnamed, omittedInstances)) {
-    throw new TypeError(`${label}.instances must be in canonical strict ascending order and agree with the causes`);
+    throw new UndecodableValueError(`${label}.instances must be in canonical strict ascending order and agree with the causes`);
   }
   return { causes, ...(isNonempty(instances) ? { instances } : {}), ...(omits ? { omittedInstances } : {}), ...(lacksNames ? { unnamed } : {}) };
 }
@@ -129,7 +130,7 @@ function agree(causes: readonly PublicUnreadCause[], instances: readonly PublicU
 
 export function decodeUnreadCause(value: unknown, label: string): UnreadCause {
   const cause = Object.values(UnreadCause).find((known) => known === value);
-  if (cause === undefined) throw new TypeError(`${label} is not a known cause`);
+  if (cause === undefined) throw new UndecodableValueError(`${label} is not a known cause`);
   return cause;
 }
 
@@ -152,7 +153,7 @@ function decodePublicUnreadInstance(value: object, label: string): PublicUnreadI
 }
 
 function decodeItems<Item>(value: unknown, label: string, decode: (value: object, label: string) => Item): readonly Item[] {
-  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  if (!Array.isArray(value)) throw new UndecodableValueError(`${label} must be an array`);
   return Array.from(value, (item: unknown, index) => {
     const itemLabel = `${label}[${index}]`;
     requireObject(item, itemLabel);

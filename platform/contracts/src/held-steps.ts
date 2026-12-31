@@ -17,6 +17,7 @@ import type { ListedStepTexts } from "./listed-step-texts.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { ScriptFailure } from "./script-failures.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 /** What part of a step's work an occurrence names besides the step itself, which has none. */
 export const HeldStepRole = {
@@ -113,10 +114,10 @@ export function decodePublicHeldStepId(value: unknown, label = "held step identi
 
 /** Decodes the held steps of one instance as its engine observation and its stored image carry them, by ascending number. */
 export function decodeHeldSteps(value: unknown, label = "held steps"): readonly HeldStep[] {
-  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  if (!Array.isArray(value)) throw new UndecodableValueError(`${label} must be an array`);
   const steps = Array.from(value, (step: unknown, index) => decodeHeldStep(step, `${label}[${index}]`));
   if (steps.some((step, index) => index > 0 && steps[index - 1]!.id.number >= step.id.number)) {
-    throw new TypeError(`${label} must ascend by number`);
+    throw new UndecodableValueError(`${label} must ascend by number`);
   }
   return steps;
 }
@@ -134,14 +135,14 @@ export function comparePublicHeldSteps(left: PublicHeldStep, right: PublicHeldSt
 
 /** Decodes a snapshot's held steps, which the snapshot carries only when it has some. */
 export function decodePublicHeldSteps(value: unknown, label: string): readonly [PublicListedHeldStep, ...PublicListedHeldStep[]] {
-  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  if (!Array.isArray(value)) throw new UndecodableValueError(`${label} must be an array`);
   const [first, ...rest] = Array.from(value, (item: unknown, index) => decodeListedStep(item, `${label}[${index}]`,
     (entry, own) => decodeListEntry(entry, own, decodePublicHeldStep),
     ({ hostingInstance, heldStep }) => heldStep.id.occurrence.processInstanceId !== hostingInstance.processInstanceId));
-  if (first === undefined) throw new TypeError(`${label} must not be empty`);
+  if (first === undefined) throw new UndecodableValueError(`${label} must not be empty`);
   let previous = first;
   for (const current of rest) {
-    if (comparePublicHeldSteps(previous, current) >= 0) throw new TypeError(`${label} must use canonical strict ascending order`);
+    if (comparePublicHeldSteps(previous, current) >= 0) throw new UndecodableValueError(`${label} must use canonical strict ascending order`);
     previous = current;
   }
   return [first, ...rest];
@@ -165,7 +166,7 @@ function decodeHeldStep(value: unknown, label: string): HeldStep {
   requireObject(value, label);
   const isScript = Object.hasOwn(value, "script");
   requireExactKeys(value, label, ["heldAt", "id", "reason", "received", ...(isScript ? ["script"] : [])]);
-  if (isScript && readOwn(value, "script") !== true) throw new TypeError(`${label}.script must be true where it is present`);
+  if (isScript && readOwn(value, "script") !== true) throw new UndecodableValueError(`${label}.script must be true where it is present`);
   return {
     id: decodePublicHeldStepId(readOwn(value, "id"), `${label}.id`),
     heldAt: decodeCanonicalUtcInstant(readOwn(value, "heldAt"), `${label}.heldAt`),
@@ -177,6 +178,6 @@ function decodeHeldStep(value: unknown, label: string): HeldStep {
 
 function requireMember<Member extends string>(members: Readonly<Record<string, Member>>, value: unknown, label: string): Member {
   const member = Object.values(members).find((candidate) => candidate === value);
-  if (member === undefined) throw new TypeError(`${label} is not public`);
+  if (member === undefined) throw new UndecodableValueError(`${label} is not public`);
   return member;
 }

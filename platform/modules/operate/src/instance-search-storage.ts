@@ -54,12 +54,11 @@ function readDefinition(text: unknown): PublicationDefinitionIdentity {
 
 type Row = Readonly<Record<string, unknown>>;
 
-/** What `read` makes of `row`, nothing for a row that cannot be read, of which `passOver` is told. */
-function readableRow<Read>(row: Row, read: (row: Row) => Read, passOver: (cause: UndecodableValueError) => void): readonly Read[] {
+/** What `read` makes of `row`, nothing for a row that cannot be read, whatever the reason, of which `passOver` is told. */
+function readableRow<Read>(row: Row, read: (row: Row) => Read, passOver: (cause: unknown) => void): readonly Read[] {
   try {
     return [read(row)];
   } catch (error: unknown) {
-    if (!(error instanceof UndecodableValueError)) throw error;
     passOver(error);
     return [];
   }
@@ -82,7 +81,7 @@ export async function readDue(limit: number, page: (from: number) => Promise<rea
   const due: DueInstance[] = [];
   for (let from = 0; ; from += limit) {
     const rows = await page(from);
-    due.push(...rows.flatMap((row) => readableRow(row, readDueRow, (cause) => { passOver(damagedInstance(row, cause)); })));
+    due.push(...rows.flatMap((row) => readableRow(row, readDueRow, (cause) => { passOver(unreadableInstance(row, cause)); })));
     if (due.length >= limit || rows.length < limit) return due.slice(0, limit);
   }
 }
@@ -94,9 +93,9 @@ const readDueRow = (row: Row): DueInstance => ({
   definition: row.definition_json === null ? null : readDefinition(row.definition_json), deploymentId: wholeOrNull(row.deployment_id), begun: row.begun === true || row.begun === 1,
 });
 
-function damagedInstance(row: Row, cause: UndecodableValueError): DiagnosedFailure {
+function unreadableInstance(row: Row, cause: unknown): DiagnosedFailure {
   const [processInstanceId] = readableRow(row, (one) => requirePostgresqlByteText(one, "process_instance_id"), () => undefined);
-  return new DiagnosedFailure(FailureDiagnosis.InstanceSearchDamaged, { ...(processInstanceId === undefined ? {} : { processInstanceId }), cause });
+  return new DiagnosedFailure(cause instanceof UndecodableValueError ? FailureDiagnosis.InstanceSearchDamaged : FailureDiagnosis.RecordNotUnderstood, { ...(processInstanceId === undefined ? {} : { processInstanceId }), cause });
 }
 
 export function readDeploymentRow(row: Readonly<Record<string, unknown>>): UnrecordedInstancesReading["deployments"][number] {

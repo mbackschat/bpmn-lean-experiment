@@ -12,7 +12,7 @@ import type {
   StoredBusinessKey,
   UnreadableProcessInstance,
 } from "@bpmn-lean/platform-operate";
-import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { FailureDiagnosis, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 import type {
   DiagnosedFailure,
   PublicProcessInstanceIdentity,
@@ -144,7 +144,7 @@ test("a damaged row between two pages neither ends the paging nor comes twice, a
     search: async ({ beforeOrdinal = Infinity, limit }: ProcessInstanceRepositoryQuery, passOver?: (row: UnreadableProcessInstance) => void) =>
       [6, 5, 4, 3, 2, 1].filter((ordinal) => ordinal < beforeOrdinal).slice(0, limit).flatMap((ordinal) => {
         if (![5, 4, 3].includes(ordinal)) return [{ ordinal, instance: instance(`sound-${String(ordinal)}`, 1), takenUp: false, released: null }];
-        const cause = new Error("cut");
+        const cause = new UndecodableValueError("cut");
         if (passOver === undefined) throw cause;
         passOver({ ordinal, processInstanceId: `damaged-${String(ordinal)}`, cause });
         return [];

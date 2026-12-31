@@ -169,7 +169,7 @@ The aggregate is ordered by hosting Process-instance ID, effect Process-instance
 
 The existing Definitions durable publication lifecycle retains its independent Operate and Work acknowledgement markers. Its Operate subscriber changes from `recordProcessInstance(instance)` to `recordConfirmedProcessInstance({ instance, locator })`; no new subscriber or delivery state is added. Operate persists the immutable locator with the existing exact public identity. Re-recording equivalent bytes is idempotent and any identity or locator drift is integrity failure.
 
-Changing the subscriber alone cannot repair registrations whose existing Operate delivery was already acknowledged. Definitions therefore adds one read-only enumeration of every retained `confirmed` publication, including rows whose Operate and Work acknowledgement markers are both false. Before incident handlers, producer reconciliation, or the public server become ready, the composition root runs one bootstrap sweep that idempotently delivers every enumerated `{ instance, locator }` to Operate. A delivery that Operate refuses aborts readiness, while a row that cannot be read is reported to the operator log and passed over, so that one damaged row does not keep every later start from the others; restart repeats the complete sweep, and already-delivered equivalent publications remain idempotent. The sweep has no acknowledgement marker because every startup repeats it. An existing Operate row with identity or locator drift fails startup as an integrity error. Once the bootstrap completes, newly confirmed publications continue through the ordinary acknowledged delivery lifecycle.
+Changing the subscriber alone cannot repair registrations whose existing Operate delivery was already acknowledged. Definitions therefore adds one read-only enumeration of every retained `confirmed` publication, including rows whose Operate and Work acknowledgement markers are both false. Before incident handlers, producer reconciliation, or the public server become ready, the composition root runs one bootstrap sweep that idempotently delivers every enumerated `{ instance, locator }` to Operate. A failure of the database, such as a locked file, aborts readiness, while a row that cannot be read is reported to the operator log and passed over, so that one row does not keep every later start from the others; restart repeats the complete sweep, and already-delivered equivalent publications remain idempotent. The sweep has no acknowledgement marker because every startup repeats it. An existing row with identity or locator drift is reported and [shown and used nowhere](BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md#instances-whose-record-is-damaged), and since 2026-12-31 so is a row that a mistake in the program kept from the comparison. Once the bootstrap completes, newly confirmed publications continue through the ordinary acknowledged delivery lifecycle.
 
 Operate classifies each registration privately as active, closed, or indeterminate. Initial confirmed registration is active. `observed`, including an empty incident set, records active; an instance that ended by BPMN or stopped without a BPMN end records closed and contributes no incident; unknown or unavailable records indeterminate, which decides nothing, keeps the registration one that is not closed, and makes the list incomplete. A later successful observation may recover indeterminate to active or closed. Process-instance search remains identity-only and byte-identical.
 
@@ -184,7 +184,7 @@ One instance that cannot be read keeps neither the incident list nor the work li
 | `causes` | for each cause the number of instances and the time since when | everyone who may read the list |
 | `instances` | for each instance whose reading failed its public identity, the cause and the time since when; at most 100, those that failed the longest ago | the operations group |
 | `omittedInstances` | how many more instances failed than are named; absent where there is none | the operations group |
-| `unnamed` | how many of the unreadable instances cannot be named, because the stored record of their identity is damaged too; absent where there is none | the operations group |
+| `unnamed` | how many of the unreadable instances cannot be named, because the stored record of their identity cannot be read either; absent where there is none | the operations group |
 
 | Cause | Meaning |
 |---|---|
@@ -192,9 +192,9 @@ One instance that cannot be read keeps neither the incident list nor the work li
 | `taskCompleted` | in shared mode, somebody completed a task of the instance after it was read, and nothing else was done with it; the time is that of its last reading |
 | `unanswered` | the engine did not answer |
 | `unknown` | the engine does not know the instance |
-| `unreadable` | the engine answered, and the answer does not follow its published schema or cannot be stored; or two recovery Workers in a row ended while they read the instance; or what the platform stored of the instance is damaged |
+| `unreadable` | the engine answered, and the answer does not follow its published schema or cannot be stored; or two recovery Workers in a row ended while they read the instance; or the platform cannot read what it stored of the instance |
 
-Both storage modes tell a damaged record in this way. The note holds no message, no value and no damaged place; those stay in the operator's records. The detail of one entry and the actions on it [need no list](#one-entry-without-the-list). The page says above the entries that the list is incomplete, and never calls it empty while something is missing. If the engine stops answering for everybody, the list stays [as it was](#how-old-a-list-is). It is unavailable as a whole only where nothing was ever read.
+Both storage modes tell a record that cannot be read in this way, whatever the reason: one that is damaged, or a sound one at which the program makes a mistake. Only the server's log says which it is, once for each instance: damage by the diagnosis of the list, a mistake by one of its own that asks to repair nothing and names the class of the error. The same holds for the search, the unknown and the stopped instances, the incomplete histories and the past releases. Whoever asks for a single instance at which the program makes a mistake gets 500 `internalFailure`. The note holds no message, no value and no damaged place; those stay in the operator's records. The detail of one entry and the actions on it [need no list](#one-entry-without-the-list). The page says above the entries that the list is incomplete, and never calls it empty while something is missing. If the engine stops answering for everybody, the list stays [as it was](#how-old-a-list-is). It is unavailable as a whole only where nothing was ever read.
 
 Instances whose reading is to come are no failure, so the pages tell them apart from the others in one line behind the entries: "Updating 2 Process instances. Some entries may have changed." On an empty page it is "Checking 2 Process instances for new tasks.", and on the Incidents page "for incidents, held steps and untaken steps". The cause does not tell a new instance from one that an operator acted on, so the line does not say that an instance was never read. Instances with a completed task count in it only where the page shows no entry. Beside entries the line would else come and go with everybody's work; there each entry of such an instance [says it of itself](#how-much-a-list-covers). The line names no instance and is not announced to assistive technology, because it can change with every reading.
 
@@ -415,7 +415,7 @@ type PublicStoppedInstances = DeepReadonly<{
     /** When the platform read for the first time that it stopped. */
     noticedAt: string;
   }[];
-  /** How many of this answer cannot be named because their record is damaged; absent without any. The log names each once. */
+  /** How many of this answer cannot be named because their record cannot be read; absent without any. The log names each once. */
   unnamed?: number;
   /** Asks for the ones before the last one named, as `?cursor=`; `null` where there are none. */
   nextCursor: string | null;
@@ -754,7 +754,7 @@ Temporal keeps a section (Run) of an instance that ended for a limited time, the
 type PublicHistoryInstances = DeepReadonly<{
   count: number;
   first: PublicProcessInstanceIdentity[];
-  /** How many would stand among `first` and cannot be named because their record is damaged; absent without any. */
+  /** How many would stand among `first` and cannot be named because their record cannot be read; absent without any. */
   unnamed?: number;
 }>;
 

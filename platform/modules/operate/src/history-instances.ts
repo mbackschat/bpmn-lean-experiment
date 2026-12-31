@@ -1,7 +1,7 @@
-import { DiagnosedFailure, FailureDiagnosis, UndecodableValueError, parseStoredJson } from "@bpmn-lean/platform-contracts";
-import type { PublicHistoryInstances, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import { FailureDiagnosis, UndecodableValueError, parseStoredJson } from "@bpmn-lean/platform-contracts";
+import type { DiagnosedFailure, PublicHistoryInstances, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
-import { decodeStoredProcessInstanceIdentity } from "./process-instance-values.js";
+import { decodeStoredProcessInstanceIdentity, leftOutInstance } from "./process-instance-values.js";
 
 /** How many instances the store counted, the ones it names of them, and one failure for each that would stand among these and cannot be read. */
 export type HistoryInstancesReading = Readonly<{ count: number; first: readonly PublicProcessInstanceIdentity[]; damaged?: readonly DiagnosedFailure[] }>;
@@ -9,7 +9,7 @@ export type HistoryInstancesReading = Readonly<{ count: number; first: readonly 
 /** One instance by the store's own key, with the stored identity, or nothing where the record is missing. */
 export type HistoryInstanceRow = Readonly<{ processInstanceId: string; identityJson: unknown }>;
 
-/** The first of `count` instances. A damaged record leaves out only its own instance. */
+/** The first of `count` instances. A record that cannot be read leaves out only its own instance. */
 export function readHistoryInstances(count: number, rows: readonly HistoryInstanceRow[]): HistoryInstancesReading {
   const first: PublicProcessInstanceIdentity[] = [];
   const damaged: DiagnosedFailure[] = [];
@@ -20,8 +20,7 @@ export function readHistoryInstances(count: number, rows: readonly HistoryInstan
       if (instance.processInstanceId !== processInstanceId) throw new UndecodableValueError("the stored identity is that of another instance");
       first.push(instance);
     } catch (cause: unknown) {
-      if (!(cause instanceof UndecodableValueError)) throw cause;
-      damaged.push(new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId, cause }));
+      damaged.push(leftOutInstance(FailureDiagnosis.InstanceRecordDamaged, processInstanceId, cause));
     }
   }
   return { count, first, ...damaged.length === 0 ? {} : { damaged } };

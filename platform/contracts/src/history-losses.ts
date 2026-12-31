@@ -20,7 +20,7 @@ export const assumedRetentionMs = 86_400_000;
 export type PublicHistoryInstances = DeepReadonly<{
   count: number;
   first: PublicProcessInstanceIdentity[];
-  /** How many would stand among `first` and cannot be named because their record is damaged; absent without any. */
+  /** How many would stand among `first` and cannot be named because their record cannot be read; absent without any. */
   unnamed?: number;
 }>;
 

@@ -192,7 +192,7 @@ export function UnreadInstances({ unread, entries }: Readonly<{ unread: PublicUn
           ))}
         </ul>
         {unread.unnamed === undefined ? null : (
-          <p>{unread.unnamed === 1 ? "The record of 1 of them is damaged, so that it cannot be named here." : `The records of ${unread.unnamed} of them are damaged, so that they cannot be named here.`}</p>
+          <p>{unread.unnamed === 1 ? "The platform cannot read its record of 1 of them, so it cannot be named here." : `The platform cannot read its records of ${unread.unnamed} of them, so they cannot be named here.`}</p>
         )}
       </div>
       {instances === undefined || unread.omittedInstances === undefined ? null : (

@@ -7,7 +7,7 @@ import {
   TaskAuthorizationPolicy,
 } from "@bpmn-lean/platform-identity-policy";
 
-import { decodeWorkTaskSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { decodeWorkTaskSnapshot, DiagnosedFailure, FailureDiagnosis, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 
 import {
   WorkService,
@@ -93,6 +93,14 @@ test("counts an open instance whose own registration is damaged without a name, 
   }
   await assert.rejects(service.findVisibleTask({ processInstanceId: "called", elementId: "Task", activation: 0 }), WorkTaskNotFoundError);
   assert.deepEqual(reported.map((failure) => [(failure as DiagnosedFailure).diagnosis, (failure as DiagnosedFailure).processInstanceId]), [[FailureDiagnosis.OpenTasksUnreadable, "host-c"]]);
+});
+
+test("tells a mistake at a registration apart from damage, and lists the tasks of the others", async () => {
+  const reported: Error[] = [];
+  const damage = new RangeError("a mistake in a decoder");
+  const service = createService({ "host-a": { status: "open", openUserTasks: [openTask("Review", "reviewers", 1)] }, "host-b": { status: "open", openUserTasks: [] } }, { damaged: ["host-c"], damage, reported });
+  for (const { tasks, unread } of [await service.listTasks(), await service.listTasks()]) assert.deepEqual([tasks.length, unread?.causes.map(({ processInstances }) => processInstances)], [1, [1]]);
+  assert.deepEqual(reported.map((failure) => [(failure as DiagnosedFailure).diagnosis, (failure as DiagnosedFailure).processInstanceId, failure.cause]), [[FailureDiagnosis.RecordNotUnderstood, "host-c", damage]]);
 });
 
 test("reports the instance whose tasks could not be read once and keeps the cause", async () => {
@@ -486,6 +494,8 @@ type ServiceOptions = Readonly<{
   unrecorded?: boolean;
   /** The IDs of open instances whose own registration cannot be read. */
   damaged?: readonly string[];
+  /** Why they cannot be read; without it, by damage. */
+  damage?: Error;
   /** The element whose tasks demo-user has claimed. */
   claimedElement?: string;
 }>;
@@ -502,7 +512,7 @@ function createService(
         const from = open.findIndex(({ instance }) => instance.processInstanceId === after?.instance.processInstanceId) + 1;
         return structuredClone(open.slice(from, from + limit));
       },
-      listUnreadable: async () => (options.damaged ?? []).map((processInstanceId) => ({ processInstanceId, cause: new Error("cut") })),
+      listUnreadable: async () => (options.damaged ?? []).map((processInstanceId) => ({ processInstanceId, cause: options.damage ?? new UndecodableValueError("cut") })),
       getProcessRegistration: async (id) => structuredClone(registrations.find(({ instance }) => instance.processInstanceId === id) ?? null),
       recordObservation: options.recordObservation ?? (async () => undefined),
       getClaim: async ({ taskId }) => taskId.elementId === options.claimedElement

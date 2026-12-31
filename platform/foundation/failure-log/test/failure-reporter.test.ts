@@ -12,7 +12,7 @@ type Line = Readonly<{
   family: string;
   repeated?: number;
   others?: number;
-  error: Readonly<{ name: string; code?: unknown; stack?: readonly string[]; entry?: unknown; processInstanceId?: string; cause?: Line["error"] }>;
+  error: Readonly<{ name: string; message?: string; code?: unknown; stack?: readonly string[]; entry?: unknown; processInstanceId?: string; cause?: Line["error"] }>;
 }>;
 
 function reporter() {
@@ -60,6 +60,17 @@ test("each entry that cannot be read has one line that names it by its identity 
   assert.deepEqual(told(), []);
   report("b", new Error("a version could not be registered", { cause: damaged({ kind: DamagedEntryKind.DefinitionVersion, processId: "Order", version: 4 }) }));
   assert.deepEqual(told().map(({ error }) => error.cause?.entry), [{ kind: "definitionVersion", processId: "Order", version: 4 }]);
+});
+
+test("a record at which the program makes a mistake has one line that says so, with the class of the error alone", () => {
+  const { clock, report, told } = reporter();
+  for (const family of ["a", "b"] as const) {
+    for (const processInstanceId of ["i-1", "i-2"]) report(family, new DiagnosedFailure(FailureDiagnosis.RecordNotUnderstood, { processInstanceId, cause: new RangeError("the customer's name") }));
+    clock.now += 5 * minute;
+  }
+  const lines = told();
+  assert.deepEqual(lines.map(({ error }) => [error.message, error.processInstanceId, error.cause?.name]), ["i-1", "i-2"].map((id) => [FailureDiagnosis.RecordNotUnderstood, id, "RangeError"]));
+  assert.ok(!JSON.stringify(lines).includes("customer"));
 });
 
 test("a past release that cannot be read has one line, by its ID", () => {

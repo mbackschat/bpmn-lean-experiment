@@ -556,6 +556,11 @@ test("an incomplete inbox says so beside its tasks, and never that it is empty; 
   assert.doesNotMatch(operations, /are named/u);
   assert.ok(render({ tasks: [], unread: { causes, instances, omittedInstances: 2 } }).replaceAll("<!-- -->", "")
     .includes("1 of 3 are named: those that could not be read for the longest time."));
+  for (const [unnamed, told] of [[1, "The platform cannot read its record of 1 of them, so it cannot be named here."], [2, "The platform cannot read its records of 2 of them, so they cannot be named here."]]) {
+    const html = render({ tasks: [], unread: { causes, unnamed } });
+    assert.ok(html.replaceAll("<!-- -->", "").includes(String(told)));
+    assert.doesNotMatch(html, /damaged/u, "the page cannot tell damage from a mistake in the program");
+  }
 });
 
 test("instances whose reading is to come are told in a line behind the tasks, without alarm, table or time", () => {

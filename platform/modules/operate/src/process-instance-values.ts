@@ -1,4 +1,6 @@
 import {
+  DiagnosedFailure,
+  FailureDiagnosis,
   UndecodableValueError,
   decodePublicProcessInstanceIdentity,
   parseStoredJson,
@@ -16,6 +18,16 @@ export function storedValue<Value>(decode: () => Value): Value {
   } catch (error: unknown) {
     throw error instanceof UndecodableValueError ? new ProcessInstanceStoredValueError(error) : error;
   }
+}
+
+/** Whether `error` tells of damage in what is stored of an instance, and of no mistake in the program. */
+export function isStoredInstanceDamage(error: unknown): boolean {
+  return error instanceof ProcessInstanceStoredValueError || error instanceof UndecodableValueError;
+}
+
+/** What the log tells of an instance that a list goes on without: `damage` where its record is known to be damaged, and otherwise a mistake in the program. */
+export function leftOutInstance(damage: FailureDiagnosis, processInstanceId: string, cause: unknown): DiagnosedFailure {
+  return new DiagnosedFailure(isStoredInstanceDamage(cause) ? damage : FailureDiagnosis.RecordNotUnderstood, { processInstanceId, cause });
 }
 
 /** Produces the closed defensive public value used at every Operate boundary. */

@@ -11,6 +11,8 @@ import {
   FailureDiagnosis,
   everyInstanceAskedSince,
   nowOfReadings,
+  parseStoredJson,
+  UndecodableValueError,
   UnreadCause,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -28,7 +30,6 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
-import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 import { actionsSinceSql, decodeLaterActions, endsInstance, freshWithActivitiesSql, joinByKeySql, laterActionsValueSql, onlyCompletesTasks, readingsContextSql } from "@bpmn-lean/platform-recovery-runtime";
 import type { ActionHeads, LaterAction } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -39,8 +40,10 @@ import { incidentKey, incidentsFinishedSinceSql, storedFinishedIncident, storedR
 import { sameJson } from "./incident-values.js";
 import {
   decodePostgresqlOperateRegistration,
+  storedKey,
 } from "./postgresql-process-instance-repository.js";
 import { requireProjectionMaximumAge } from "./postgresql-projection-read.js";
+import { leftOutInstance, requirePostgresqlByteText } from "./process-instance-values.js";
 
 export type PostgresqlIncidentSnapshotReaderOptions = Readonly<{
   runtime: PostgresqlRuntime;
@@ -61,7 +64,7 @@ export type PostgresqlIncidentSnapshotReaderOptions = Readonly<{
  *
  * What is open is decided by the registrations as this statement sees them: an instance that ended since it was read is not delivered.
  * Every other one is either read or told as missing, never left out unnoticed: one that was never read as not read yet or without an
- * answer, and one whose stored rows are damaged as unreadable, whose damage takes no other from the list. Registrations that are gone are
+ * answer, and one whose stored rows cannot be read as unreadable, which takes no other from the list. Registrations that are gone are
  * counted, since the population head says how many there were.
  *
  * An action that the engine committed after an instance was read makes that reading out of date, as at the open tasks. What it ended is
@@ -291,13 +294,11 @@ function decodeRead(
       read.push(instance.read);
       readings.set(instance.read.hostingInstance.processInstanceId, instance);
     } catch (cause: unknown) {
-      const hostingInstance = damagedInstance(row!);
+      const hostingInstance = registeredInstance(row!);
       const sinceEpochMs = damagedSince(row!, nowEpochMs);
       if (hostingInstance === null) unnamedSinceEpochMs.push(sinceEpochMs);
       else unread.push({ hostingInstance, cause: UnreadCause.Unreadable, sinceEpochMs });
-      damaged.set(String(ordinal), new DiagnosedFailure(FailureDiagnosis.IncidentsUnreadable, {
-        ...(hostingInstance === null ? {} : { processInstanceId: hostingInstance.processInstanceId }), cause,
-      }));
+      damaged.set(String(ordinal), leftOutInstance(FailureDiagnosis.IncidentsUnreadable, storedKey(row!), cause));
     }
   }
   const askedSince = everyInstanceAskedSince([...readings.values()].map(({ askedEpochMs }) => askedEpochMs));
@@ -327,7 +328,7 @@ function decodeInstance(
   const [row] = rows;
   const { instance: hostingInstance } = decodePostgresqlOperateRegistration(row);
   if (row.unread_cause !== null) {
-    if (row.incident_json !== null) throw new TypeError("an instance that could not be read has an incident");
+    if (row.incident_json !== null) throw new UndecodableValueError("an instance that could not be read has an incident");
     return { unread: { hostingInstance, cause: decodeUnreadCause(row.unread_cause, "stored unread cause"), sinceEpochMs: Math.min(nowEpochMs, safeCount(row.unread_since_epoch_ms)) } };
   }
   if (row.fresh_at_epoch_ms === null || row.held_steps_json === null) {
@@ -340,7 +341,7 @@ function decodeInstance(
   const unsupportedIncidents = decodeStoredUnsupportedIncidents(row.unsupported_incidents_json);
   const heldSteps = decodeStoredHeldSteps(row.held_steps_json);
   if (incidents.length + unsupportedIncidents.length + heldSteps.length > maxIncidentsPerProcess) {
-    throw new TypeError("snapshot per-Process ceiling exceeded");
+    throw new UndecodableValueError("snapshot per-Process ceiling exceeded");
   }
   return {
     readEpochMs: Math.min(nowEpochMs, safeCount(row.fresh_at_epoch_ms)),
@@ -350,8 +351,8 @@ function decodeInstance(
   };
 }
 
-/** Which instance the damaged rows are of, as far as its registration still tells. The damage itself is reported with its own cause. */
-function damagedInstance(row: SnapshotReadRow): PublicUnreadInstance["hostingInstance"] | null {
+/** Which instance the rows are of that could not be read, as far as its registration still tells. Why is reported with its own cause. */
+function registeredInstance(row: SnapshotReadRow): PublicUnreadInstance["hostingInstance"] | null {
   try {
     return decodePostgresqlOperateRegistration(row).instance;
   } catch {
@@ -375,38 +376,35 @@ export type SnapshotIncidentRow = PostgresqlRow & Readonly<{
 
 /** Decodes one stored incident of `hostingInstance`, and refuses columns that contradict each other. */
 export function decodeSnapshotIncident(row: SnapshotIncidentRow, hostingInstance: PublicIncident["hostingInstance"]): PublicIncident {
-  const encoded = requireString(row.incident_json);
-  const incident = decodePublicIncident(JSON.parse(encoded));
+  const encoded = row.incident_json;
+  const incident = decodePublicIncident(parseStoredJson(encoded, "stored incident"));
   const { effectId, generation } = incident.incident.id;
   if (JSON.stringify(incident) !== encoded ||
       !sameJson(incident.hostingInstance, hostingInstance) ||
-      decodeByteText(row.incident_process_instance_id) !== effectId.processInstanceId ||
-      decodeByteText(row.incident_element_id) !== effectId.elementId ||
+      requirePostgresqlByteText(row, "incident_process_instance_id") !== effectId.processInstanceId ||
+      requirePostgresqlByteText(row, "incident_element_id") !== effectId.elementId ||
       positive(row.incident_activation) !== effectId.activation ||
       positive(row.incident_generation) !== generation) {
-    throw new TypeError("snapshot incident redundant values drifted");
+    throw new UndecodableValueError("snapshot incident redundant values drifted");
   }
   return incident;
 }
 
 function decodeStoredUnsupportedIncidents(encoded: unknown): readonly UnsupportedIncident[] {
-  const text = requireString(encoded);
-  const decoded = decodeUnsupportedEntries(JSON.parse(text), "stored incident notices", decodeUnsupportedIncident);
-  if (JSON.stringify(decoded) !== text) throw new TypeError("stored incident notices are not exact canonical JSON");
+  const decoded = decodeUnsupportedEntries(parseStoredJson(encoded, "stored incident notices"), "stored incident notices", decodeUnsupportedIncident);
+  if (JSON.stringify(decoded) !== encoded) throw new UndecodableValueError("stored incident notices are not exact canonical JSON");
   return decoded;
 }
 
 export function decodeStoredHeldSteps(encoded: unknown): readonly HeldStep[] {
-  const text = requireString(encoded);
-  const decoded = decodeHeldSteps(JSON.parse(text), "stored held steps");
-  if (JSON.stringify(decoded) !== text) throw new TypeError("stored held steps are not exact canonical JSON");
+  const decoded = decodeHeldSteps(parseStoredJson(encoded, "stored held steps"), "stored held steps");
+  if (JSON.stringify(decoded) !== encoded) throw new UndecodableValueError("stored held steps are not exact canonical JSON");
   return decoded;
 }
 
 function decodeStoredUntakenSteps(encoded: unknown): UntakenStepsReading {
-  const text = requireString(encoded);
-  const decoded = decodeUntakenStepsReading(JSON.parse(text), "stored untaken steps");
-  if (JSON.stringify(decoded) !== text) throw new TypeError("stored untaken steps are not exact canonical JSON");
+  const decoded = decodeUntakenStepsReading(parseStoredJson(encoded, "stored untaken steps"), "stored untaken steps");
+  if (JSON.stringify(decoded) !== encoded) throw new UndecodableValueError("stored untaken steps are not exact canonical JSON");
   return decoded;
 }
 
@@ -414,12 +412,12 @@ function numeric(value: unknown): number {
   if (typeof value === "number") return value;
   if (typeof value === "bigint") return Number(value);
   if (typeof value === "string" && /^[0-9]+$/u.test(value)) return Number(value);
-  throw new TypeError("stored incident snapshot number is invalid");
+  throw new UndecodableValueError("stored incident snapshot number is invalid");
 }
 
 function safeCount(value: unknown): number {
   const decoded = numeric(value);
-  if (!Number.isSafeInteger(decoded) || decoded < 0) throw new TypeError("unsafe count");
+  if (!Number.isSafeInteger(decoded) || decoded < 0) throw new UndecodableValueError("unsafe count");
   return decoded;
 }
 
@@ -429,20 +427,8 @@ function countOrZero(value: unknown): number {
 
 function positive(value: unknown): number {
   const decoded = safeCount(value);
-  if (decoded < 1) throw new TypeError("nonpositive count");
+  if (decoded < 1) throw new UndecodableValueError("nonpositive count");
   return decoded;
-}
-
-function decodeByteText(value: unknown): string {
-  if (!(value instanceof Uint8Array) || value.byteLength === 0) {
-    throw new TypeError("stored incident snapshot byte text is invalid");
-  }
-  return decodeExactText(value);
-}
-
-function requireString(value: unknown): string {
-  if (typeof value !== "string" || value.length === 0) throw new TypeError("invalid text");
-  return value;
 }
 
 function requirePositive(value: number, label: string): void {

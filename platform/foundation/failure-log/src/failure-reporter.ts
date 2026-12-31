@@ -15,6 +15,7 @@ const entriesToldApart = 1_000;
 /** What says of one stored entry that it cannot be read. Every reading of its list meets it again, and it stays so until somebody acts. */
 const damagedEntries: ReadonlySet<unknown> = new Set([
   FailureDiagnosis.DefinitionEntryDamaged, FailureDiagnosis.InstanceRecordDamaged, FailureDiagnosis.InstanceReleaseDamaged, FailureDiagnosis.InstanceSearchDamaged,
+  FailureDiagnosis.RecordNotUnderstood,
 ]);
 
 type Told = { atMs: number; untold: number };

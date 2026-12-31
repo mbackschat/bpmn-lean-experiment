@@ -11,7 +11,7 @@ import type { InstanceReleaseWritten } from "@bpmn-lean/platform-operate";
 import { completedPage, firstPage, pageOf, registration } from "../execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "../flow-node-occurrence-fixture.ts";
 import { knownEngine } from "../support/engine-population-repository-contract.ts";
-import { day, exerciseContradictedInstance, exerciseDamagedCounts, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId, write } from "../support/instance-release-repository-contract.ts";
+import { day, exerciseContradictedInstance, exerciseDamagedCounts, exerciseMistakenDecoder, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId, write } from "../support/instance-release-repository-contract.ts";
 import type { InstanceReleaseStore } from "../support/instance-release-repository-contract.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
 import { assertListsAreWhole, candidateKey, confirmedLongAgo, observeExecution, observeOccurrence, prepareExecution, prepareOccurrence, readExecution, readOccurrences, unsettledHistories } from "./postgresql-projection-fixture.ts";
@@ -96,6 +96,7 @@ if (baseUrl === undefined) {
 
   test("PostgreSQL tells which instances are unknown, and which of them too early", async () => { await exerciseUnknownInstances(store); });
   test("PostgreSQL offers for release what a release can read", async () => { await exerciseContradictedInstance(store); });
+  test("PostgreSQL hides one instance alone at a mistake in the program", async () => { await exerciseMistakenDecoder(store); });
   test("PostgreSQL releases no instance that would leave a wrong sum", async () => { await exerciseDamagedCounts(store); });
   test("PostgreSQL releases every named instance or none", async () => { await exerciseRefusedReleases(store); });
   test("PostgreSQL ends a released instance for good and looks for it again", async () => { await exerciseRelease(store); });

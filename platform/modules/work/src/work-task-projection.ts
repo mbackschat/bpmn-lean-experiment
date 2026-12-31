@@ -10,6 +10,7 @@ import {
   parseStrictJson,
   publicUnreadInstances,
   publicUnsupportedEntries,
+  UndecodableValueError,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PublicWorkTask,
@@ -215,7 +216,7 @@ export function decodeStoredOpenWorkTask(
     hostingInstance,
   );
   if (JSON.stringify(decoded) !== text) {
-    throw new TypeError("stored Work snapshot task is not exact canonical JSON");
+    throw new UndecodableValueError("stored Work snapshot task is not exact canonical JSON");
   }
   return decoded;
 }
@@ -228,7 +229,7 @@ export function decodeStoredUnsupportedTasks(encoded: unknown): readonly Unsuppo
     decodeUnsupportedTask,
   );
   if (JSON.stringify(decoded) !== text) {
-    throw new TypeError("stored Work snapshot notices are not exact canonical JSON");
+    throw new UndecodableValueError("stored Work snapshot notices are not exact canonical JSON");
   }
   return decoded;
 }
@@ -261,17 +262,17 @@ export function decodeStoredStructuredTask(
   });
   const taskDefinition = catalog.tasks[0];
   if (taskDefinition === undefined || !isFormOfTask(item.task, definition, { catalogIdentity, elementId: taskDefinition.elementId })) {
-    throw new TypeError("stored Work structured task disagrees with its task element");
+    throw new UndecodableValueError("stored Work structured task disagrees with its task element");
   }
   const structuredTask = { catalogIdentity, taskDefinition };
   if (encodeStructuredTask({ task: item.task, structuredTask }) !== text) {
-    throw new TypeError("stored Work structured task is not exact canonical JSON");
+    throw new UndecodableValueError("stored Work structured task is not exact canonical JSON");
   }
   return structuredTask;
 }
 
 function ownValue(value: unknown, name: string): unknown {
-  if (typeof value !== "object" || value === null || !Object.hasOwn(value, name)) throw new TypeError(`stored Work structured task has no ${name}`);
+  if (typeof value !== "object" || value === null || !Object.hasOwn(value, name)) throw new UndecodableValueError(`stored Work structured task has no ${name}`);
   return Reflect.get(value, name);
 }
 
@@ -288,7 +289,7 @@ function compareWithinInstance(left: SystemWorkTask, right: SystemWorkTask): num
 
 function requireStoredJsonText(value: unknown, label: string): string {
   if (typeof value !== "string" || value.length === 0) {
-    throw new TypeError(`${label} must be nonempty text`);
+    throw new UndecodableValueError(`${label} must be nonempty text`);
   }
   return value;
 }

@@ -156,9 +156,9 @@ async function withLocalData(
 }
 
 // The audit outboxes are delivered in order, so an event that cannot be read stops the start instead of being passed over.
-for (const [file, table, thrownIn] of [
-  ["work.sqlite", "work_audit_outbox", "sqlite-work-repository.js"],
-  ["process-instances.sqlite", "incident_action_audit_outbox", "sqlite-incident-action-repository.js"],
+for (const [file, table, wrapper, thrownIn] of [
+  ["work.sqlite", "work_audit_outbox", "WorkRepositoryStoredValueError", "sqlite-work-repository.js"],
+  ["process-instances.sqlite", "incident_action_audit_outbox", "OperateIncidentStoredValueError", "sqlite-incident-action-repository.js"],
 ] as const) {
   test(`a stored value of ${table} that fails the start stays out of the log, and the process exits with 1`, async () => {
     await withLocalData((insert) => {
@@ -168,8 +168,10 @@ for (const [file, table, thrownIn] of [
       assert.deepEqual([status, stdout], [1, ""]);
       const { message, error } = toldFailure(stderr);
       assert.equal(message, "The platform server could not start");
-      assert.equal(error.cause?.name ?? error.name, "SyntaxError");
-      assert.ok((error.cause ?? error).stack!.some((site) => site.includes(thrownIn)), stderr);
+      const { cause } = error;
+      assert.deepEqual([error.name, cause?.name, cause?.cause], [wrapper, "SyntaxError", undefined]);
+      assert.ok(!("message" in error) && !("message" in cause!), stderr);
+      assert.ok(error.stack!.some((site) => site.includes(thrownIn)), stderr);
     });
   });
 }
