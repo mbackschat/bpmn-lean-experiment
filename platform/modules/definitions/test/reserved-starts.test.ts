@@ -395,11 +395,11 @@ for (const [family, model, caller] of callers) {
     assert.ok(restored.isStarted(await restored.ask(needing, good)), "the same request finds the instance");
   });
 
-  test(`${family} that nobody stored and the engine does not hold is told as nothing stored or started`, async () => {
+  test(`${family} that nobody stored and the engine does not hold is told as one that neither knows`, async () => {
     const { good, stored, needing } = await deployed(model);
     const { status, body } = await caller(stored).ask(needing, gone(good));
     assert.equal(status, 503);
-    assert.match(JSON.stringify(body), /"operatorNeeded".*Nothing was stored or started\. .*no population/u);
+    assert.match(JSON.stringify(body), /"operatorNeeded".*neither the platform nor the engine knows a start with this ID\. Use the same ID.*no population/u);
   });
 }
 

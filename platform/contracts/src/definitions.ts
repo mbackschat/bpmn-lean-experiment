@@ -190,7 +190,7 @@ export const LegacyPublicApiErrorCodes = [
  *
  * `operatorNeeded`: this request started no instance, and none will be before whoever runs the platform acts. It is a 503 without
  * `Retry-After`, because waiting ends nothing. The message says what was then looked up: that the start is stored, so that the platform sends
- * it later by itself and another `startId` would give a second instance; that nothing was stored or started; or that an earlier request may have.
+ * it later by itself and another `startId` would give a second instance; that neither the platform nor the engine knows it; or that an earlier request may have begun it.
  */
 export const DefinitionStartApiErrorCodes = [
   ...LegacyPublicApiErrorCodes, PublicApiErrorCode.StartFailing, PublicApiErrorCode.StartUndecided, PublicApiErrorCode.OperatorNeeded,

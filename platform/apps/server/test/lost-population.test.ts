@@ -35,8 +35,9 @@ test("without the engine's population no answer asks for a repeat that cannot he
     const messageStart = await send("PUT", messageStartPublicationPath("first"),
       JSON.stringify({ definition: { processId: shipping.processId, version: shipping.version }, messageStart: shipping.startCapabilities.messageStarts[0] }));
     const date = await send("PUT", definitionSchedulePath(planned.processId, planned.version, "first"), JSON.stringify({ dueAt: "2100-01-01T00:00:00.000Z" }));
+    const unknownStart = "This request stored and started nothing, and neither the platform nor the engine knows a start with this ID\\. Use the same ID";
     // The engine cannot be asked for a planned date without its population, so nothing is said of an earlier request.
-    for (const [{ status, body }, said] of [[start, "Nothing was stored or started\\."], [messageStart, "Nothing was stored or started\\."], [date, "This request stored and started nothing\\. An earlier one with the same ID may have"]] as const) {
+    for (const [{ status, body }, said] of [[start, unknownStart], [messageStart, unknownStart], [date, "This request stored and started nothing\\. An earlier one with the same ID may have"]] as const) {
       const { code, message: text } = (body as PublicApiErrorResponse<string>).error;
       assert.deepEqual([status, code], [503, "operatorNeeded"]);
       assert.match(text, new RegExp(`^${said}.*no population.*tell whoever runs the platform`, "u"));

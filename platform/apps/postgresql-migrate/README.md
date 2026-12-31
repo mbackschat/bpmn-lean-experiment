@@ -235,7 +235,7 @@ Migration 0051 adds three empty tables: what a version declares and calls, with 
 
 ### Starts that wait for an operator
 
-Starts, Message starts and planned dates have the new error code `operatorNeeded`, with the status 503 and without `Retry-After`. It means that the engine cannot take the start before whoever runs the platform acts, so a program that repeats requests by itself should stop and tell somebody. The message says what is known of the start: that it is stored and is sent once the engine takes it, that nothing was stored or started, or only that this request stored and started nothing. No migration belongs to it.
+Starts, Message starts and planned dates have the new error code `operatorNeeded`, with the status 503 and without `Retry-After`. It means that the engine cannot take the start before whoever runs the platform acts, so a program that repeats requests by itself should stop and tell somebody. The message says what is known of the start: that it is stored and is sent once the engine takes it, that neither the platform nor the engine knows it, or only that this request stored and started nothing. No migration belongs to it.
 
 - Without a population, or while the engine stands still, `PUT` of a start, of a Message start and of a planned date was 500 `internalFailure`, and so was `GET` of a Message start.
 - A stored start that the settings of the server keep back, or whose version the engine has not registered, was 503 `startUndecided` with `Retry-After`. A stored Message start in that state was told as `pending`, by `PUT` with 202 and by `GET` with 200.
