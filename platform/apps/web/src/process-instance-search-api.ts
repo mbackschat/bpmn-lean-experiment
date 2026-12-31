@@ -12,6 +12,7 @@ import type {
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
+import { browserFetch } from "./browser-fetch.ts";
 import {
   DefinitionApiError,
   DefinitionProtocolError,
@@ -37,7 +38,7 @@ export class ProcessInstanceSearchApiClient implements ProcessInstanceSearchApi 
       throw new TypeError("Process-instance search API base URL must use HTTP or HTTPS");
     }
     this.#origin = url.origin;
-    this.#fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetcher ?? browserFetch;
   }
 
   async search(

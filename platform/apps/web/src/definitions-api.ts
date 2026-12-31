@@ -40,6 +40,7 @@ import type {
   TimerStartWish,
 } from "@bpmn-lean/platform-contracts";
 
+import { browserFetch } from "./browser-fetch.ts";
 import {
   sameExactDefinition,
   snapshotExactDefinition,
@@ -90,7 +91,7 @@ export class DefinitionApiClient {
       throw new TypeError("definition API base URL must use HTTP or HTTPS");
     }
     this.#origin = url.origin;
-    this.#fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetcher ?? browserFetch;
   }
 
   async deploy(input: DefinitionDeploymentInput): Promise<DefinitionDeployResult> {

@@ -1,0 +1,87 @@
+/** A server that falls silent: what the page reads ends as a failure and is asked anew, and what a person does is never ended. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+
+import { IncidentOperationsApiClient } from "../src/incident-operations-api.ts";
+import { WorkApiClient } from "../src/work-tasks-api.ts";
+
+const silent = /The server has not answered for 45 seconds\./u;
+const origin = "https://platform.test/";
+
+/** A browser at whose requests `answer` decides, and whose time stands still. */
+function browser(t: TestContext, answer: (send: (body: BodyInit) => Response) => Response | null) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sent: { method: string; signal: AbortSignal | null }[] = [];
+  t.mock.method(globalThis, "fetch", (_input: unknown, init: RequestInit = {}) => new Promise<Response>((resolve, reject) => {
+    const signal = init.signal ?? null;
+    sent.push({ method: init.method ?? "GET", signal });
+    signal?.addEventListener("abort", () => { reject(signal.reason); });
+    const response = answer((body) => new Response(body, { headers: { "content-type": "application/json" } }));
+    if (response !== null) resolve(response);
+  }));
+  const pass = async (ms: number) => { t.mock.timers.tick(ms); await new Promise(setImmediate); };
+  return { sent, pass };
+}
+
+/** How `work` stands: `null` while it is under way, else its failure or its answer. */
+function followed(work: Promise<unknown>) {
+  const state: { end: unknown } = { end: null };
+  work.then((value) => { state.end = value; }, (error: unknown) => { state.end = error; });
+  return state;
+}
+
+test("a reading that gets no answer ends after 45 seconds, longer than a server takes, and the next one is a new request", async (t) => {
+  let isBack = false;
+  const { sent, pass } = browser(t, (send) => isBack ? send('{"tasks":[]}') : null);
+  const api = new WorkApiClient(origin);
+  const first = followed(api.listTasks());
+  const incidents = followed(new IncidentOperationsApiClient(origin).listIncidents());
+  await pass(44_999);
+  assert.deepEqual([first.end, incidents.end], [null, null]);
+  await pass(1);
+  assert.match(String(first.end), silent);
+  assert.match(String(incidents.end), silent);
+  isBack = true;
+  assert.deepEqual(await api.listTasks(), { tasks: [] });
+  assert.equal(sent.length, 3);
+});
+
+test("an answer that stops half way ends too, and one that goes on is never cut off", async (t) => {
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  const { pass } = browser(t, (send) => send(new ReadableStream<Uint8Array>({ start: (controller) => { body = controller; } })));
+  const bytes = new TextEncoder().encode('{"tasks":[]}');
+  const slow = followed(new WorkApiClient(origin).listTasks());
+  await pass(0);
+  for (const byte of bytes) {
+    await pass(40_000);
+    body.enqueue(Uint8Array.of(byte));
+    await pass(0);
+  }
+  assert.equal(slow.end, null);
+  body.close();
+  for (let turn = 0; turn < 5; turn += 1) await pass(0);
+  assert.deepEqual(slow.end, { tasks: [] });
+
+  const stopped = followed(new WorkApiClient(origin).listTasks());
+  await pass(0);
+  body.enqueue(bytes.slice(0, 5));
+  await pass(45_000);
+  for (let turn = 0; turn < 5; turn += 1) await pass(0);
+  assert.ok(stopped.end instanceof Error, "nobody waits for the rest");
+});
+
+test("a claim, a release and a completion wait for their answer however long it takes, since nobody could tell what became of them", async (t) => {
+  const { sent, pass } = browser(t, () => null);
+  const api = new WorkApiClient(origin);
+  const taskId = { processInstanceId: "order-1", elementId: "Review", activation: 1 };
+  const all = [
+    api.claim(taskId, { actionId: "claim", expectedGeneration: 0 }), api.release(taskId, { actionId: "release", generation: 1 }),
+    api.complete("complete", { taskId, expectedClaimGeneration: 1, submittedValues: [] }),
+  ].map(followed);
+  for (let turn = 0; turn < 5; turn += 1) await pass(0);
+  assert.deepEqual(sent.map(({ method }) => method).toSorted(), ["DELETE", "PUT", "PUT"]);
+  await pass(600_000);
+  assert.deepEqual(all.map(({ end }) => end), [null, null, null]);
+  assert.ok(sent.every(({ signal }) => signal === null));
+});

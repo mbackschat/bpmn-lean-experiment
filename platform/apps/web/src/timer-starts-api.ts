@@ -6,6 +6,8 @@ import type {
   PostTimerStartDoneRequest, PublicApiErrorResponse, PublicTimerStart, PutTimerStartRequest, TimerStartChangeResponse, TimerStartResponse, TimerStartListResponse,
 } from "@bpmn-lean/platform-contracts";
 
+import { browserFetch } from "./browser-fetch.ts";
+
 export type TimerStartsApi = Readonly<{
   list(): Promise<TimerStartListResponse>;
   change(timer: Pick<PublicTimerStart, "processId" | "version">, request: PutTimerStartRequest): Promise<TimerStartChangeResponse>;
@@ -44,7 +46,7 @@ export class TimerStartsApiClient implements TimerStartsApi {
 
   constructor(baseUrl: string | URL, fetcher?: typeof fetch) {
     this.#origin = new URL(baseUrl).origin;
-    this.#fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetcher ?? browserFetch;
   }
 
   async list(): Promise<TimerStartListResponse> {

@@ -47,6 +47,8 @@ import type {
   PublicUnknownInstances,
 } from "@bpmn-lean/platform-contracts";
 
+import { browserFetch } from "./browser-fetch.ts";
+
 export type IncidentOperationsApi = Readonly<{
   listIncidents(): Promise<PublicIncidentSnapshot>;
   /** The instances the engine itself fails to carry on, which it is asked for with every call. */
@@ -101,7 +103,7 @@ export class IncidentOperationsApiClient implements IncidentOperationsApi {
       throw new TypeError("Incident Operations API base URL must use HTTP or HTTPS");
     }
     this.#origin = url.origin;
-    this.#fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetcher ?? browserFetch;
   }
 
   async listIncidents(): Promise<PublicIncidentSnapshot> {

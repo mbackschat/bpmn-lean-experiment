@@ -12,6 +12,7 @@ import type {
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
+import { browserFetch } from "./browser-fetch.ts";
 import { LatestRequest } from "./latest-request.ts";
 
 const jsonMediaType = "application/json";
@@ -65,7 +66,7 @@ export class OperatorAuditApiClient implements OperatorAuditApi {
       throw new TypeError("Operator audit API base URL must use HTTP or HTTPS");
     }
     this.#origin = url.origin;
-    this.#fetch = fetcher ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetcher ?? browserFetch;
   }
 
   async get(requestedInstance: PublicProcessInstanceIdentity): Promise<OperatorAuditDownload> {
