@@ -202,9 +202,14 @@ test("a current Integer below the field's minimum leaves the form open and the f
   assert.doesNotMatch(html, /unavailable/u);
 });
 
+/** The largest maximum a field can declare (`human-task-catalog-decoders.ts`), so that what the engine stores is the limit met. */
+const widestMaximum = 8_192;
+
 test("a text field says how much still fits, by its own maximum or by what the engine stores, and never cuts a text silently", () => {
   assert.match(reasonField(""), /<p[^>]*>Room for 8,192 more characters, fewer with letters such as ä or é and with symbols\.<\/p>/u);
   assert.match(reasonField("a".repeat(8_191)), />Room for 1 more character, fewer/u);
+  assert.match(reasonField("", 2_048), />Room for 2,048 more characters\.</u, "the example form's own maximum, which the engine stores in any letters");
+  assert.match(reasonField("a".repeat(8_193), 2_048), /Too long by 6,145 characters\. Shorten the text\./u, "the lower maximum counts");
   assert.match(reasonField("", 200), />Room for 200 more characters\.</u, "a number no letter can lower stands alone");
   assert.match(reasonField("a".repeat(8_192)), />Room for 0 more characters\.</u);
   assert.doesNotMatch(reasonField(""), /maxlength/iu);
@@ -213,19 +218,20 @@ test("a text field says how much still fits, by its own maximum or by what the e
 });
 
 test("a text above what the engine stores is told at the field while one types, is not submitted, and names what to do", () => {
+  const roomy = withReason(null, widestMaximum);
   for (const [value, excess] of [["a".repeat(8_193), "1 character"], ["ä".repeat(4_097), "1 character"], ["a".repeat(9_000), "808 characters"]] as const) {
     const html = reasonField(value);
     assert.match(html, new RegExp(`Too long by ${excess}\\. Shorten the text\\.`, "u"));
     assert.match(html, /<textarea[^>]*aria-invalid="true"/u);
-    const prepared = module.prepareStructuredFormSubmission(form, "abort", {
-      ...module.initialStructuredFormDraft(form), requestReference: "EXP-17", expenseDate: "2026-08-16", resolutionReason: value,
+    const prepared = module.prepareStructuredFormSubmission(roomy, "abort", {
+      ...module.initialStructuredFormDraft(roomy), requestReference: "EXP-17", expenseDate: "2026-08-16", resolutionReason: value,
     });
     assert.deepEqual(prepared, { kind: "rejected", issues: [{ code: "valueTooLarge", target: { kind: "field", key: "resolutionReason" } }] });
-    const refused = reasonField(value, 2_048, [{ code: "valueTooLarge", target: { kind: "field", key: "resolutionReason" } }]);
+    const refused = reasonField(value, widestMaximum, [{ code: "valueTooLarge", target: { kind: "field", key: "resolutionReason" } }]);
     assert.equal(refused.match(new RegExp(`Too long by ${excess}`, "gu"))?.length, 2, "in the summary and at the field");
   }
-  const fits = module.prepareStructuredFormSubmission(form, "abort", {
-    ...module.initialStructuredFormDraft(form), requestReference: "EXP-17", expenseDate: "2026-08-16", resolutionReason: "a".repeat(8_192),
+  const fits = module.prepareStructuredFormSubmission(roomy, "abort", {
+    ...module.initialStructuredFormDraft(roomy), requestReference: "EXP-17", expenseDate: "2026-08-16", resolutionReason: "a".repeat(8_192),
   });
   assert.equal(fits.kind, "accepted");
 });
@@ -618,13 +624,17 @@ test("changes the state key when exact task or catalog identity changes", () => 
   }));
 });
 
-/** The rendered form whose *Resolution reason*, shown for every action, starts with `value`. */
-function reasonField(value: string, maxLength = 2_048, issues: readonly FormValidationIssue[] = []): string {
+/** The form with its *Resolution reason* shown for every action, starting with `value` and at most `maxLength` characters long. */
+function withReason(value: string | null, maxLength: number): PublicStructuredTaskFormV1 {
   const { taskDefinition } = form;
   const fields = taskDefinition.form.fields.map((field) =>
     field.kind === "text" && field.key === "resolutionReason" ? { ...field, visibleForActions: "all" as const, defaultValue: value, maxLength } : field);
-  const started = { ...form, taskDefinition: { ...taskDefinition, form: { ...taskDefinition.form, fields } } } as PublicStructuredTaskFormV1;
-  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, { form: started, issues, onSubmit: () => undefined }));
+  return { ...form, taskDefinition: { ...taskDefinition, form: { ...taskDefinition.form, fields } } } as PublicStructuredTaskFormV1;
+}
+
+/** The *Resolution reason* of the rendered `withReason`, whose own maximum is by default the largest one. */
+function reasonField(value: string, maxLength = widestMaximum, issues: readonly FormValidationIssue[] = []): string {
+  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, { form: withReason(value, maxLength), issues, onSubmit: () => undefined }));
   return html.slice(0, html.indexOf('data-validation-target="requestReference"')) + html.slice(html.indexOf('data-validation-target="resolutionReason"'));
 }
 
