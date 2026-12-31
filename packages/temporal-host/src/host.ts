@@ -81,6 +81,7 @@ export {
   SchedulePhase,
   assessSchedule,
   scheduleActionAtMs,
+  isForeignSchedule,
   scheduleHold,
   scheduleCatchupWindowMs,
   type ExpectedSchedule,

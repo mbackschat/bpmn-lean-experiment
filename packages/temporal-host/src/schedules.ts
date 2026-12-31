@@ -122,15 +122,23 @@ function sameJson(left: unknown, right: unknown): boolean {
     sameJson((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]));
 }
 
+/**
+ * Whether the Schedule belongs to an installation on another Task Queue than `taskQueue`. A Schedule ID names neither, so two
+ * installations in one Namespace meet at it when both plan the same process, version and schedule.
+ */
+export const isForeignSchedule = (stored: StoredSchedule, taskQueue: string): boolean => stored.taskQueue !== taskQueue;
+
 function immutableDrift(stored: StoredSchedule, expected: ExpectedSchedule): string | null {
+  if (isForeignSchedule(stored, expected.taskQueue)) {
+    return "Another installation in this Namespace uses this Schedule ID: its Schedule starts Workflows on another Task Queue.";
+  }
   const actionAt = scheduleActionAtMs(expected.dueAtEpochMs);
   if (stored.scheduleId !== expected.scheduleId) return "Schedule identity drifted.";
   if (stored.startAtEpochMs !== actionAt || stored.endAtEpochMs !== actionAt) {
     return "Schedule occurrence drifted.";
   }
   if (!stored.overlapSkip || stored.catchupWindowMs !== scheduleCatchupWindowMs) return "Schedule policy drifted.";
-  if (stored.workflowType !== timerFiringWorkflowType || stored.taskQueue !== expected.taskQueue ||
-      stored.workflowId !== expected.workflowIdBase || !sameJson(stored.memo, expected.memo)) {
+  if (stored.workflowType !== timerFiringWorkflowType || stored.workflowId !== expected.workflowIdBase || !sameJson(stored.memo, expected.memo)) {
     return "Schedule action drifted.";
   }
   return null;

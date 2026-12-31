@@ -246,6 +246,11 @@ test("a retry cycle at a Sub-Process or Call Activity is told with where it coun
   assert.doesNotMatch(html, /three times/u);
 });
 
+test("a retry cycle that counts for a Sub-Process's own job alone is told with what CIB Seven does and where to write it", () => {
+  assert.match(deployedWorkspace([{ code: "reader.retryCycleOwnJobOnly", element: "Billing", detail: "R5/PT10M" }]),
+    /<li>Step <code>Billing<\/code>: the retry cycle <code>R5\/PT10M<\/code> counts here only for entering or leaving the step, not for work inside it or in the called Process\. In CIB Seven it also counts [^<]*\. Write the cycle at each of those steps that may fail as well, together with <code>camunda:asyncBefore=&quot;true&quot;<\/code>\.<\/li>/u);
+});
+
 test("a list that no repetition fills is told with what is stored instead, how to keep all, and the step that names it", () => {
   const html = deployedWorkspace([
     { code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }, { code: "reader.ignoredCollectionNamed", element: "Report", detail: "Results" },

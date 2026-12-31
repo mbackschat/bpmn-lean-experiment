@@ -25,7 +25,7 @@ Set the new version up as a second installation and let the first one finish **w
 - Give the second one a Namespace and an empty database of its own. Deploy the current files there, and send new starts and Messages there.
 - Hold the timers of the first one, delete the starts planned for a date there, and let it run with its own servers and Workers until its last instance has ended. Nothing moves an instance, a task or a list from one to the other.
 - **Never let Workers of two versions poll one Task Queue.** That includes the queue of the Scripts and those of your own handlers. The engine names all of these after its own Task Queue, so two engines on different Task Queues, or in different Namespaces, never share one. Run your own handlers once for each of the two engines, built with its version.
-- A Task Queue of its own in the same Namespace is enough as well, with one exception. A program that plans starts for a date must not use one `scheduleId` in both installations for the same process and version number: Temporal holds only one of them, and the later installation reports the other as damage.
+- A Task Queue of its own in the same Namespace is enough as well, with one exception. A program that plans starts for a date must not use one `scheduleId` in both installations for the same process and version number: Temporal holds only one of them, and the later installation reports the other as damage. Neither stops or deletes the Schedule of the other.
 
 ### If you go on all the same
 

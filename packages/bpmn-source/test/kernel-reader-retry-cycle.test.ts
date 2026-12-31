@@ -96,7 +96,32 @@ test("a retry cycle at an Activity or a loop that is not asynchronous is told, s
   for (const [tag, attributes, body] of [["subProcess", "", inside], ["callActivity", `calledElement="Other"`, ""]] as const) {
     const around = (marks: string, looped = "") => model(`<bpmn:${tag} id="T" ${attributes} ${marks}>${cycle}${looped}${body}</bpmn:${tag}>`);
     assert.deepEqual(await noticesOf(around("")), [{ code: "reader.retryCycleNotInside", element: "T", detail: "R5/PT10M" }], tag);
-    assert.deepEqual(await noticesOf(around(`camunda:asyncBefore="true"`)), [], tag);
+    // Nobody can tell from here what the called Process runs.
+    assert.deepEqual(await noticesOf(around(`camunda:asyncBefore="true"`)),
+      tag === "callActivity" ? [{ code: "reader.retryCycleOwnJobOnly", element: "T", detail: "R5/PT10M" }] : [], tag);
     assert.deepEqual(await noticesOf(around(`camunda:asyncBefore="true"`, loop("", kept("R2/PT1M")))), [{ code: "reader.retryCycleNotInside", element: "T", detail: "R2/PT1M" }], tag);
   }
+});
+
+test("a retry cycle at an asynchronous Sub-Process is told where a step inside fails by itself, which CIB counts by that cycle", async () => {
+  const kept = (text: string): string => `<bpmn:extensionElements><camunda:failedJobRetryTimeCycle>${text}</camunda:failedJobRetryTimeCycle></bpmn:extensionElements>`;
+  const around = (inside: string, marks = `camunda:asyncBefore="true"`, cycle = kept("R5/PT10M")) => model(`<bpmn:subProcess id="T" ${marks}>${cycle}
+    <bpmn:startEvent id="In"/><bpmn:sequenceFlow id="A" sourceRef="In" targetRef="W"/>${inside}<bpmn:sequenceFlow id="B" sourceRef="W" targetRef="Out"/><bpmn:endEvent id="Out"/></bpmn:subProcess>`);
+  const noticesOf = async (xml: string) => {
+    const result = await read(xml);
+    assert.equal(result.kind, "read", JSON.stringify(result));
+    return (result as Extract<KernelRead, { kind: "read" }>).notices;
+  };
+  const service = (marks: string, loop = ""): string => `<bpmn:serviceTask id="W" ${marks} camunda:expression="\${true}">${loop}</bpmn:serviceTask>`;
+  const repeated = (marks: string): string => `<bpmn:multiInstanceLoopCharacteristics ${marks}><bpmn:loopCardinality>2</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>`;
+  const deeper = `<bpmn:subProcess id="W"><bpmn:startEvent id="In2"/><bpmn:sequenceFlow id="A2" sourceRef="In2" targetRef="W2"/><bpmn:scriptTask id="W2" scriptFormat="javascript"><bpmn:script>1</bpmn:script></bpmn:scriptTask><bpmn:sequenceFlow id="B2" sourceRef="W2" targetRef="Out2"/><bpmn:endEvent id="Out2"/></bpmn:subProcess>`;
+  const sent = `<bpmn:intermediateThrowEvent id="W"><bpmn:messageEventDefinition camunda:expression="\${true}"/></bpmn:intermediateThrowEvent>`;
+  const told = [{ code: "reader.retryCycleOwnJobOnly", element: "T", detail: "R5/PT10M" }];
+  for (const inside of [service(""), service(`camunda:asyncAfter="true"`), service("", repeated("")), deeper, sent]) assert.deepEqual(await noticesOf(around(inside)), told, inside);
+  assert.deepEqual(await noticesOf(around(service(""), `camunda:asyncAfter="true"`)), told);
+  // A job of the step's own keeps the outer cycle away from it in CIB as well, and a User Task or a plain one fails nothing.
+  for (const inside of [service(`camunda:asyncBefore="true"`), service("", repeated(`camunda:asyncBefore="true"`)), `<bpmn:userTask id="W"/>`, `<bpmn:task id="W"/>`]) {
+    assert.deepEqual(await noticesOf(around(inside)), [], inside);
+  }
+  assert.deepEqual(await noticesOf(around(service(""), `camunda:asyncBefore="true"`, kept(" "))), []);
 });

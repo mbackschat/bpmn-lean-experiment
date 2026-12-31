@@ -35,6 +35,7 @@ function unansweredClient(): Client {
   });
   return {
     withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
+    withDeadline: <R>(_until: number, fn: () => Promise<R>): Promise<R> => fn(),
     workflow: unanswered,
     workflowService: unanswered,
     options: { namespace: "default" },
@@ -60,6 +61,20 @@ for (const name of Object.keys(requests) as (keyof PopulationActivities)[]) {
     assert.ok(outcome instanceof CancelledFailure, `${name} answered ${String(outcome)}`);
   });
 }
+
+// Without a time of its own a wake that no chain takes holds its place until the Worker gives it up, five seconds after
+// Temporal did (`local_timeout_buffer_for_activities` of the Core in SDK 1.27.0), and one that waited for a place behind a
+// hundred others holds it for as long again. The next Run of the ingress needs these places.
+test("a wake gives its place back before Temporal gives it up, one that waited for a place soon, and none for a clock that is wrong", async () => {
+  const now = Date.now();
+  for (const [scheduledMs, least, most] of [[now, 8_000, 9_000], [now - 9_500, 900, 1_100], [now - 3_600_000, 900, 1_100], [now + 3_600_000, 8_900, 9_100]] as const) {
+    const until: number[] = [];
+    const client = { ...unansweredClient(), withDeadline: async (deadline: number) => { until.push(deadline - Date.now()); } } as unknown as Client;
+    const wake = new MockActivityEnvironment({ currentAttemptScheduledTimestampMs: scheduledMs }, { client }).run(createPopulationActivities().wakePopulationEmit, requests.wakePopulationEmit);
+    await Promise.race([wake, new Promise((resolve) => { setTimeout(resolve, 100); })]);
+    assert.ok(until.length === 1 && until[0]! >= least && until[0]! <= most, `${String(scheduledMs - now)}: ${String(until)}`);
+  }
+});
 
 /** A client that records each Update ID a call names and answers `answer`. */
 function updateIdClient(answer: unknown): { readonly client: Client; readonly updateIds: (string | undefined)[] } {
