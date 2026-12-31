@@ -214,6 +214,7 @@ function runtime(log: string[], finished: Promise<void>): Runtime {
     finished,
     assertHealthy: () => undefined,
     assertNamespace: async () => undefined,
+    assertScripts: () => undefined,
     shutdown: async () => void log.push("shutdown"),
   };
 }
@@ -287,8 +288,8 @@ test("a health endpoint that cannot start still shuts the runtime down", async (
   assert.deepEqual(log, ["connect", "shutdown"]);
 });
 
-test("liveness needs a polling Worker, readiness also its Namespace, and nothing else is served", async () => {
-  const healthy = { assertHealthy: () => undefined, assertNamespace: async () => undefined };
+test("liveness needs a polling Worker, readiness also its Namespace and a process for Scripts, and nothing else is served", async () => {
+  const healthy = { assertHealthy: () => undefined, assertNamespace: async () => undefined, assertScripts: () => undefined };
   const stopped = { ...healthy, assertHealthy: () => { throw new Error("the Worker is STOPPED"); } };
   const unregistered = { ...healthy, assertNamespace: async () => { throw new Error("NOT_FOUND"); } };
   assert.equal(await evaluationHealthStatus("GET", "/healthz", healthy), 204);
@@ -297,6 +298,9 @@ test("liveness needs a polling Worker, readiness also its Namespace, and nothing
   assert.equal(await evaluationHealthStatus("GET", "/readyz", stopped), 503);
   assert.equal(await evaluationHealthStatus("GET", "/healthz", unregistered), 204);
   assert.equal(await evaluationHealthStatus("GET", "/readyz", unregistered), 503);
+  const scriptless = { ...healthy, assertScripts: () => { throw new Error("no process for Scripts can be started here: EAGAIN"); } };
+  assert.equal(await evaluationHealthStatus("GET", "/healthz", scriptless), 204, "a restart would not cure it, and the Worker does all else");
+  assert.equal(await evaluationHealthStatus("GET", "/readyz", scriptless), 503);
   assert.equal(await evaluationHealthStatus("POST", "/healthz", healthy), 404);
   assert.equal(await evaluationHealthStatus("GET", "/metrics", healthy), 404);
   assert.equal(await evaluationHealthStatus(undefined, undefined, healthy), 404);

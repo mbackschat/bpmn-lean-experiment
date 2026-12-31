@@ -6,16 +6,16 @@
 import type { ActivityOptions } from "@temporalio/workflow";
 
 import { longestAttemptMs } from "./handler-contract.js";
+import { retryPauses } from "./retry-pauses.js";
 
 /** The type of an Activity's failure whose request the service will never take (`population-activities.ts`). */
 export const invalidRequestType = "TemporalInvalidArgument";
 
+/** The type of the failure of a Script's attempt that got no process (`ScriptNotBegun`), since Temporal takes an error's name for it. */
+export const scriptNotBegunType = "ScriptNotBegun";
+
 /** Repeats every failure but one that is final by itself. */
-export const transportRetry = {
-  initialInterval: "1s",
-  backoffCoefficient: 2,
-  maximumInterval: "1m",
-} satisfies NonNullable<ActivityOptions["retry"]>;
+export const transportRetry = retryPauses satisfies NonNullable<ActivityOptions["retry"]>;
 
 /** The same, but a request the service refuses as invalid fails the Activity at once. */
 export const refusableRetry = {
@@ -33,7 +33,7 @@ export const effectActivityOptions = {
   retry: transportRetry,
 } satisfies ActivityOptions;
 
-/** A Script's Activity, the wait for a process included (`script-activity.ts`). Without a heartbeat timeout a Worker that was lost is noticed only by this time. */
+/** A Script's Activity (`script-activity.ts`), which waits for a process before it is taken (`scriptQueue`) and seldom after. Without a heartbeat timeout a Worker that was lost is noticed only by this time. */
 export const scriptActivityOptions = { startToCloseTimeout: 60_000, retry: transportRetry } satisfies ActivityOptions;
 
 /** What an attempt of a Script keeps of that time to begin it, to end one that overruns its limit and to report the result. */

@@ -129,8 +129,10 @@ services:
       PLATFORM_TIMER_START_DEFAULT: ${BPMN_EVALUATION_TIMER_START_DEFAULT:-active}
       PLATFORM_WEB_ASSET_DIRECTORY: /app/platform-web
     depends_on:
+      # Not until it is healthy: the pages are what tells why it is not. The dependency itself has this service stop first,
+      # so that its last requests still find the engine.
       bpmn-worker:
-        condition: service_healthy
+        condition: service_started
       platform-migrate:
         condition: service_completed_successfully
       postgresql:

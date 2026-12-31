@@ -125,6 +125,8 @@ test("evaluation distribution has the closed healthy topology", async () => {
     serviceBlock(compose, "platform-api"),
     /platform-migrate:\n\s+condition: service_completed_successfully/u,
   );
+  // Its pages tell why the Worker is not ready, so it does not wait for that; that it depends on it at all has it stop first.
+  assert.match(serviceBlock(compose, "platform-api"), /bpmn-worker:\n\s+condition: service_started/u);
   assert.match(
     serviceBlock(compose, "platform-recovery-worker"),
     /platform-migrate:\n\s+condition: service_completed_successfully/u,

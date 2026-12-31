@@ -89,7 +89,7 @@ test("what is not known of an instance is counted and never passes for none, a r
 });
 
 test("a reading has fixed words and exact fields", () => {
-  const valid = { known: false, untaken: [steps(), steps({ handler: null, reason: "nextAttemptNotTaken" })] };
+  const valid = { known: false, untaken: [steps(), steps({ handler: null, reason: "nextAttemptNotTaken" }), steps({ handler: null, reason: "notBegun" })] };
   assert.deepEqual(decodeUntakenStepsReading(valid), valid);
   for (const invalid of [
     null, [], { untaken: [] }, { known: 1, untaken: [] },

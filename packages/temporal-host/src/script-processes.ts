@@ -9,6 +9,7 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+import { scriptNotBegunType } from "./activity-retry.js";
 import type { ScriptRequest } from "./host-machine.js";
 import { ScriptFailure, type ScriptResult } from "./port.js";
 import type { ScriptOrder, ScriptReply } from "./script-process.js";
@@ -20,14 +21,21 @@ export type ScriptProcessLimits = Readonly<{
   heapMb: number;
   /** How long a process without a Script is kept for the next one. */
   idleMs: number;
+  /** The pause after a start that failed. */
+  startAgainMs: number;
+  /**
+   * How long a Script waits here at least while no further process can be started. Refused at once, one after the other would
+   * go through the places and into pauses of up to a minute, though a process here or at another Worker is soon free.
+   */
+  giveUpMs: number;
 }>;
 
 /** A new process takes about 0.1 s to begin, a standing one answers a small Script within about 1 ms (2026-12-31). */
-export const scriptProcessLimits: ScriptProcessLimits = { places: 4, heapMb: 64, idleMs: 60_000 };
+export const scriptProcessLimits: ScriptProcessLimits = { places: 4, heapMb: 64, idleMs: 60_000, startAgainMs: 1_000, giveUpMs: 10_000 };
 
 /** No process could take the Script in time: none was free or none could be started. That says nothing about the Script. */
 export class ScriptNotBegun extends Error {
-  override readonly name = "ScriptNotBegun";
+  override readonly name = scriptNotBegunType;
 }
 
 /** The Script's process was ended from outside, as by an operating system short of memory. */
@@ -88,10 +96,14 @@ export class ScriptProcesses {
   /** Every process that has not ended yet. */
   readonly #places = new Set<Place>();
   readonly #idle: Place[] = [];
-  readonly #line: { readonly take: (place: Place | Error) => void }[] = [];
+  readonly #line: { readonly sinceMs: number; readonly take: (place: Place | Error) => void }[] = [];
   #starting = 0;
+  /** Why the last start failed, `null` once one succeeded. */
+  #refused: ScriptNotBegun | null = null;
+  /** Set during the pause after a start that failed, in which nothing else starts one. */
+  #again: ReturnType<typeof setTimeout> | undefined;
 
-  /** Starts no process before the first Script. */
+  /** Starts no process before the first Script or `begin`. */
   constructor(limits: ScriptProcessLimits = scriptProcessLimits, entry = new URL("./script-process.js", import.meta.url)) {
     this.#limits = limits;
     this.#entry = fileURLToPath(entry);
@@ -128,10 +140,25 @@ export class ScriptProcesses {
     throw Object.assign(new Error(message), { name });
   }
 
+  /** Settles once a process stands ready, which is kept for the next Script, and fails with why none could be started for `giveUpMs`. */
+  async begin(): Promise<void> {
+    if (this.#places.size > this.#starting) return;
+    // Longer than a start may take, so its own end tells why it failed.
+    this.#free(await this.#place(2 * startMs, new AbortController().signal));
+  }
+
+  /** Throws while no further process can be started, as the last start showed, and tries another one, whose success the next call sees. */
+  assertStarts(): void {
+    if (this.#refused === null) return;
+    const refused = this.#refused;
+    if (this.#starting === 0 && this.#again === undefined) this.#start();
+    throw refused;
+  }
+
   /** A process that is free, which the caller has from then on. */
   #place(withinMs: number, signal: AbortSignal): Promise<Place> {
     return new Promise((resolve, reject) => {
-      const waiter = { take: (place: Place | Error): void => {
+      const waiter = { sinceMs: performance.now(), take: (place: Place | Error): void => {
         clearTimeout(late);
         signal.removeEventListener("abort", stop);
         const at = this.#line.indexOf(waiter);
@@ -141,7 +168,7 @@ export class ScriptProcesses {
       } };
       const stop = (): void => { waiter.take(signal.reason as Error); };
       const late = setTimeout(() => {
-        waiter.take(new ScriptNotBegun(`no process for Scripts was free within ${String(withinMs)} ms, of ${String(this.#limits.places)} at most`));
+        waiter.take(this.#refused ?? new ScriptNotBegun(`no process for Scripts was free within ${String(withinMs)} ms, of ${String(this.#limits.places)} at most`));
       }, withinMs);
       this.#line.push(waiter);
       if (signal.aborted) return stop();
@@ -158,23 +185,47 @@ export class ScriptProcesses {
       hold(place, true);
       this.#line[0]!.take(place);
     }
-    while (this.#line.length > this.#starting && this.#places.size < this.#limits.places) {
-      try {
-        this.#start();
-      } catch (cause) {
-        this.#line[0]!.take(new ScriptNotBegun("no process for a Script could be started", { cause }));
-      }
+    // One at a time while the last one failed, since each costs what may be short.
+    while (this.#again === undefined && this.#starting < (this.#refused === null ? this.#line.length : Math.min(1, this.#line.length)) && this.#places.size < this.#limits.places) {
+      this.#start();
     }
   }
 
+  /** Notes a start that failed with `cause`, by the system's code where there is one, since its message may hold a path. */
+  #failed(cause: unknown): void {
+    const { code, message } = cause as NodeJS.ErrnoException;
+    const refused = new ScriptNotBegun(`no process for Scripts can be started here: ${code ?? message}`, { cause });
+    this.#refused = refused;
+    for (const waiter of [...this.#line]) {
+      if (performance.now() - waiter.sinceMs >= this.#limits.giveUpMs) waiter.take(refused);
+    }
+    this.#again ??= setTimeout(() => {
+      this.#again = undefined;
+      this.#goOn();
+    }, this.#limits.startAgainMs).unref();
+  }
+
+  /** Starts a process, or notes why that failed. */
   #start(): void {
+    try {
+      this.#fork();
+    } catch (cause) {
+      this.#failed(cause);
+    }
+  }
+
+  #fork(): void {
     const child = fork(this.#entry, [], {
       // Without the Worker's own: its `--max-old-space-size`, here or in `NODE_OPTIONS`, would take the place of this limit.
       execArgv: [`--max-old-space-size=${String(this.#limits.heapMb)}`],
       env: Object.fromEntries(localeVariables.flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]]])),
       stdio: ["ignore", "ignore", "pipe", "ipc"],
     });
-    const place: Place = { child, run: null, told: "", timer: setTimeout(() => { child.kill("SIGKILL"); }, startMs) };
+    let late = false;
+    const place: Place = { child, run: null, told: "", timer: setTimeout(() => {
+      late = true;
+      child.kill("SIGKILL");
+    }, startMs) };
     let starting = true;
     const started = (): void => {
       if (!starting) return;
@@ -187,8 +238,10 @@ export class ScriptProcesses {
     this.#starting += 1;
     child.stderr?.on("data", (text: Buffer) => { place.told = (place.told + text.toString()).slice(-65_536); });
     child.on("message", (reply: ScriptReply) => {
-      if ("ready" in reply) started();
-      else place.run?.settle(reply);
+      if ("ready" in reply) {
+        this.#refused = null;
+        started();
+      } else place.run?.settle(reply);
       if (child.connected && !child.killed) this.#free(place);
     });
     const ended = (reason: Error): void => {
@@ -197,7 +250,7 @@ export class ScriptProcesses {
       clearTimeout(place.timer);
       const at = this.#idle.indexOf(place);
       if (at >= 0) this.#idle.splice(at, 1);
-      if (starting) this.#line[0]?.take(new ScriptNotBegun("a process for Scripts ended before it could take one", { cause: reason }));
+      if (starting) this.#failed(reason);
       started();
       place.run?.settle(reason);
       this.#goOn();
@@ -205,7 +258,10 @@ export class ScriptProcesses {
     // A process that never began has no other end; an error of one that runs, as of a message it can no longer take, comes before its end.
     child.on("error", (error) => { if (child.pid === undefined) ended(error); });
     // Once its error output is read as well.
-    child.on("close", (code, signal) => { ended(this.#endOf(place, code, signal)); });
+    child.on("close", (code, signal) => {
+      if (!starting) return ended(this.#endOf(place, code, signal));
+      ended(new Error(late ? `it was not ready within ${String(startMs / 1_000)} s` : `it ended ${signal === null ? `with code ${String(code)}` : `by ${signal}`} before it was ready`));
+    });
   }
 
   #endOf({ told }: Place, code: number | null, signal: NodeJS.Signals | null): Error {
