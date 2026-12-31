@@ -167,11 +167,13 @@ A start can give its instance a [business key](../../../docs/BPM-PLATFORM-HUMAN-
 
 ### Calls to processes of other files
 
-Migration 0049 adds an empty table for what a version declares and calls, and for the engine's numbers of its processes. A version from before the update has no row there and needs none: it calls no process of another file. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch.
+Migration 0049 adds three empty tables: what a version declares and calls, with the engine's numbers of its processes and the last reason why the engine did not take it; which version of each process is the newest; and which versions in other files each version reaches. A version from before the update has no row there: it calls no process of another file. Where its file has two processes, the page of that version does not show who calls the second one until the file is deployed again. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch.
 
-- `POST /api/v1/definitions` has the new error code `versionPending` with status 409, where it answered 500 `internalFailure` before: the version is stored, and the platform asks the engine for it again by itself.
-- A successful deployment can hold the new notice `platform.calls`.
-- A recovery Worker makes two more reads for a process with pending versions, however many those are, and no more statements for each: the pending versions of all processes with what they declare and call, and the numbers stored for its own. An answer is recorded in one statement as before.
+- `POST /api/v1/definitions` has the new error code `versionPending` with status 409, where it answered 500 `internalFailure` before: the version is stored, and the platform asks the engine for it again by itself. `error.definition` names its process and number.
+- `GET /api/v1/definitions/{processId}/versions` has the new field `pending` while the engine has not taken one of the versions listed.
+- A successful deployment can hold the new notices `platform.calls` and `platform.calledHeldBack`, and `callersBehind` where processes in use call an older version of what was deployed.
+- The operator log has the new line `EngineCallsUnfit` for a version that the engine does not take with the processes it calls, once for each reason.
+- A recovery Worker makes two more reads for a process with pending versions, however many those are, and no more statements for each: the pending versions of all processes with what they declare and call, and the numbers stored for its own. An answer is recorded in one statement as before, which now writes one row for the version, one for each process of its file and one for each version in another file that it reaches. A reason that keeps a version back is one statement more, when it changes.
 
 ## Tests
 

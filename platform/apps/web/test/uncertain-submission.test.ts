@@ -10,7 +10,7 @@ import { adviseUnlessRefused, lookBeforeDeployingAgain } from "../src/definition
 
 const input = { bytes: new Uint8Array([1]), sourceId: "a.bpmn", semanticProfile: "profile" };
 const answering = (status: number, code: string) => new DefinitionApiClient("http://localhost", async () =>
-  new Response(JSON.stringify({ error: { code, message: "The server's message." } }), { status, headers: { "content-type": "application/json" } }));
+  new Response(JSON.stringify({ error: { code, message: "The server's message.", ...code === "versionPending" ? { definition: { processId: "Process", version: 1 } } : {} } }), { status, headers: { "content-type": "application/json" } }));
 const deploying = (api: DefinitionApiClient) => adviseUnlessRefused(lookBeforeDeployingAgain, false, api.deploy(input));
 const messageOf = (error: unknown): string => (error as Error).message;
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  DefinitionDeployApiErrorCodes,
   decodeDefinitionDeployResult,
   decodeDefinitionListResponse,
   decodeDefinitionVersionListResponse,
@@ -308,6 +309,19 @@ test("legacy Definition, Schedule, Message, and Search sets reject every later r
       );
     }
   }
+});
+
+test("a pending version is named beside the message, and in the list of versions", () => {
+  const error = { code: PublicApiErrorCode.VersionPending, message: "Version 2 of `Order` is saved." };
+  const decode = (value: unknown) => decodePublicApiErrorResponse({ error: value }, DefinitionDeployApiErrorCodes);
+  const named = { ...error, definition: { processId: "Order", version: 2 } };
+  assert.deepEqual(decode(named), { error: named });
+  for (const wrong of [error, { ...named, definition: { processId: "Order", version: 0 } }, { ...named, definition: { ...named.definition, deployment: 7 } }, { ...named, code: PublicApiErrorCode.Conflict }]) {
+    assert.throws(() => decode(wrong), TypeError);
+  }
+  const versions = decodeDefinitionVersionListResponse({ processId: "Order", versions: [] });
+  assert.equal("pending" in versions, false);
+  for (const pending of [[], [3]]) assert.throws(() => decodeDefinitionVersionListResponse({ processId: "Order", versions: [], pending }), TypeError);
 });
 
 test("only the start of a definition tells that its outcome is open, and that the engine keeps failing at it", () => {

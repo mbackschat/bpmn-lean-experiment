@@ -435,16 +435,16 @@ test("an open page reads the calls again by itself, sooner while the engine has 
   assert.equal(asked, 5);
 });
 
-test("a process says first how many still use an older version and what that means, then who calls the newest and what starts can still name", () => {
+test("a process says first how many still use an older version and what that means, then what deploying again changes", () => {
   assert.equal(callsText({}), "", "one that calls nothing and is not called shows nothing");
   const text = callsText({
     callersInForce: inForce(
-      { caller: process("Order", 4), path: [process("Check", 2)], available: 3, steps: steps(step("Order")) },
-      { caller: process("Return", 1), path: [process("Check", 3)], available: null, steps: steps() },
+      { caller: process("Order", 4), path: [process("Check", 2)], available: 3, changes: all({ processId: "Check", from: [2], to: [3] }), steps: steps(step("Order")) },
+      { caller: process("Return", 1), path: [process("Check", 3)], available: null, changes: all(), steps: steps() },
     ),
     olderCallers: { listed: [{ caller: process("Order", 3), called: [process("Check", 1)] }], more: 7 },
   });
-  assert.match(text, /^Calls between processes\nProcesses that call it\n1 process still uses an older version of Check\.\nCheck version 3 is deployed\. Order version 4 still calls Check version 2, even for instances started tomorrow\. Deploy a new version of Order to use version 3\. Existing instances of Order, and starts that name version 4, keep version 2\.\nNow: Order version 4 →calls Check version 2\n/u);
+  assert.match(text, /^Calls between processes\nProcesses that call it\n1 process still uses an older version of Check\.\nCheck version 3 is deployed\. Order version 4 still calls Check version 2, even for instances started tomorrow\. Deploy a new version of Order to use version 3\. Existing instances of Order, and starts that name version 4, keep version 2\.\nDeploying Order again would change now:\nCheck: version 3 instead of version 2\n/u);
   assert.match(text, /This process calls the newest version:\nReturn version 1 →calls Check version 3\n/u);
   assert.match(text, /Older versions that call it\nOnly starts that name one of these versions use it\.\nOrder version 3 calls Check version 1\n7 more older versions are not listed\./u);
   assert.match(text, /Instances that wait inside a calling process are not reached from here\. Open the calling process\./u);
@@ -467,7 +467,7 @@ test("files that need each other are told as that, without a list of deployments
 });
 
 test("the processes in use that call it are counted whole and listed part by part", async () => {
-  const caller = (at: number, available: number | null = null) => ({ caller: process(`Caller_${String(at)}`, 1), path: [process("Check", available === null ? 3 : 2)], available, steps: steps() });
+  const caller = (at: number, available: number | null = null) => ({ caller: process(`Caller_${String(at)}`, 1), path: [process("Check", available === null ? 3 : 2)], available, changes: all(), steps: steps() });
   const first = { listed: [caller(1, 3), caller(2, 3)], total: 5, behind: 3, nextCursor: "v1.first" };
   const text = callsText({ callersInForce: first }, { ...noneFurther, nextCursor: "v1.first", hasFailed: true });
   assert.match(text, /3 processes still use an older version of Check\.\n/u);
@@ -517,6 +517,6 @@ test("an older version gives no advice, a waiting one says for what it waits, an
   assert.match(waiting, /The engine has not taken this version yet[\s\S]*It waits for Score, which it calls: version 1 of Score was sent earlier and is not taken yet either\./u);
   assert.match(callsText({ calls: null }), /The engine no longer tells which versions this one calls\./u);
   const numbered = callsText({ numbers: [{ processId: "Check", version: 5, newest: 5 }], callersInForce: inForce({
-    caller: { ...process("Order", 2), upload: { processId: "Credit", version: 1 } }, path: [{ ...process("Check", 5), upload: { processId: "Check", version: 3 } }], available: null, steps: steps() }) });
+    caller: { ...process("Order", 2), upload: { processId: "Credit", version: 1 } }, path: [{ ...process("Check", 5), upload: { processId: "Check", version: 3 } }], available: null, changes: all(), steps: steps() }) });
   assert.match(numbered, /In the engine this upload is Check version 5\.[\s\S]*Order version 2 \(your upload 1 of Credit\) →calls Check version 5 \(your upload 3\)/u);
 });

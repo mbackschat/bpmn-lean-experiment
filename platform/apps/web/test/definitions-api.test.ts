@@ -195,11 +195,12 @@ test("reads what a version calls and who calls it only as that version's", async
   const { definition } = deployedResult(encoder.encode("<definitions/>"));
   const version = (number: number) => ({ processId: "Check", version: number, upload: null });
   const steps = { listed: [{ processId: "Order", file: "Order" }], more: 3, cycle: { processId: "Check", file: "Order", calledFrom: "Check" } };
-  const callersInForce = { listed: [{ caller: version(4), path: [version(1)], available: null, steps }], total: 51, behind: 2, nextCursor: "v1.next" };
+  const changes = { listed: [{ processId: "Check", from: [1], to: [] }], more: 0 };
+  const callersInForce = { listed: [{ caller: version(4), path: [version(1)], available: null, changes, steps }], total: 51, behind: 2, nextCursor: "v1.next" };
   const answer = {
     processId: definition.processId, version: definition.version as number, state: "registered", waitsFor: null, refusal: { code: "x", evidence: null }, pendingCallers: { listed: [{ processId: "Shop", version: 2 }], more: 1 },
     numbers: [{ processId: "Order", version: 1, newest: 2 }],
-    calls: { listed: [{ caller: version(9), path: [version(1)], available: 2 }], more: 1, changes: { listed: [{ processId: "Check", from: [1], to: [] }], more: 0 }, steps },
+    calls: { listed: [{ caller: version(9), path: [version(1)], available: 2 }], more: 1, changes, steps },
     callersInForce,
     olderCallers: { listed: [{ caller: version(3), called: [version(1)] }], more: 0 },
   };

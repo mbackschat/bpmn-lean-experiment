@@ -306,7 +306,7 @@ export class PostgresqlDefinitionRepository implements
     return rows.map((row) => decodeNewest(row, requireNonemptyByteText(row, "process_id")));
   }
 
-  async reachedByNewest(processIds: readonly string[]): Promise<ReadonlyArray<NumberedProcess>> {
+  async reachedByNewest(processIds: readonly string[]): Promise<ReadonlyArray<Readonly<{ by: string; reached: NumberedProcess }>>> {
     return (await this.#runtime.query({ text: reachedByNewestSql(postgresqlCalls, "$1"), values: [processIds.map(storedName)] })).rows.map(decodeReached);
   }
 

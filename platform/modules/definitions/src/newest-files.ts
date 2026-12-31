@@ -1,5 +1,5 @@
-/** The files that calls reach now, and which of them to deploy again before a caller uses the newest version of everything. */
-import type { PublicDeploymentStep, PublicFileCycle } from "@bpmn-lean/platform-contracts";
+/** The files that calls reach now, what deploying one again would change, and which of them to deploy before a caller uses the newest version of everything. */
+import type { PublicCallChange, PublicDeploymentStep, PublicFileCycle } from "@bpmn-lean/platform-contracts";
 
 import type { NumberedProcess } from "./called-ways.js";
 import { versionKey } from "./contracts.js";
@@ -14,8 +14,10 @@ export type Steps = Readonly<{ steps: readonly PublicDeploymentStep[]; cycle: Pu
 type Standing = { readonly file: RegisteredFile; readonly isBehind: boolean; readonly cycle: PublicFileCycle | null; readonly behind: readonly (readonly [Standing, string])[]; seenBy: number };
 
 export class NewestFiles {
-  readonly #owners: Pick<DefinitionCallRepository, "newestProcesses">;
+  readonly #owners: Pick<DefinitionCallRepository, "newestProcesses" | "reachedByNewest">;
   readonly #newest = new Map<string, NewestProcess | null>();
+  /** What the newest version of a process that a file calls reaches. */
+  readonly #reached = new Map<string, readonly NumberedProcess[]>();
   readonly #standing = new Map<string, Standing>();
   /** The files on the way to the one being judged, by each process they declare: they are deployed after it. */
   readonly #later = new Map<string, RegisteredFile>();
@@ -23,7 +25,7 @@ export class NewestFiles {
   readonly #way: Readonly<{ processId: string; from: RegisteredFile; to: RegisteredFile }>[] = [];
   #searches = 0;
 
-  constructor(owners: Pick<DefinitionCallRepository, "newestProcesses">) {
+  constructor(owners: Pick<DefinitionCallRepository, "newestProcesses" | "reachedByNewest">) {
     this.#owners = owners;
   }
 
@@ -35,8 +37,12 @@ export class NewestFiles {
     for (const newest of await this.#owners.newestProcesses(asked)) this.#newest.set(newest.processId, newest);
   }
 
-  /** Reads what `stepsOf` needs of these files: the newest versions of all that they call, themselves and through others, one question for each step of the way. */
+  /** Reads what `changesOf` and `stepsOf` need of these files: the newest versions of all that they call, themselves and through others, one question for each step of the way. */
   async readCalledBy(files: readonly RegisteredFile[]): Promise<void> {
+    const direct = [...new Set(files.flatMap((file) => (file.direct ?? []).map(({ processId }) => processId)))];
+    if (direct.length > 0) {
+      for (const [by, ways] of Map.groupBy(await this.#owners.reachedByNewest(direct), (one) => one.by)) this.#reached.set(by, ways.map(({ reached }) => reached));
+    }
     const read = new Set<string>();
     for (let next = files; next.length > 0;) {
       const called = new Set(next.flatMap(({ direct }) => (direct ?? []).map(({ processId }) => processId)).filter((processId) => !read.has(processId)));
@@ -54,6 +60,15 @@ export class NewestFiles {
   available({ processId, version }: NumberedProcess): number | null {
     const newest = this.newest(processId)?.version ?? 0;
     return newest > version ? newest : null;
+  }
+
+  /** What `file`, which reaches `now`, would call instead if it were deployed again as it is, and nothing else before it. */
+  changesOf({ direct }: RegisteredFile, now: readonly NumberedProcess[]): readonly PublicCallChange[] {
+    const from = numbersOf(now);
+    const to = numbersOf((direct ?? []).flatMap((called) => [this.newest(called.processId) ?? called, ...this.#reached.get(called.processId) ?? []]));
+    return [...new Set([...from.keys(), ...to.keys()])].sort((left, right) => left < right ? -1 : 1)
+      .map((processId) => ({ processId, from: from.get(processId) ?? [], to: to.get(processId) ?? [] }))
+      .filter((change) => change.from.length !== change.to.length || change.from.some((version, at) => version !== change.to[at]));
   }
 
   /**
@@ -111,4 +126,10 @@ export class NewestFiles {
     this.#standing.set(key, standing);
     return standing;
   }
+}
+
+/** The numbers of each process in ascending order, each once. */
+function numbersOf(versions: readonly NumberedProcess[]): ReadonlyMap<string, readonly number[]> {
+  return new Map([...Map.groupBy(versions, ({ processId }) => processId)]
+    .map(([processId, held]) => [processId, [...new Set(held.map(({ version }) => version))].sort((left, right) => left - right)]));
 }

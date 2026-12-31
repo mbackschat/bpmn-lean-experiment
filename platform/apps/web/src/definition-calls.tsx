@@ -191,7 +191,7 @@ function CallerBehind({ entry }: Readonly<{ entry: PublicCallerInForce }>) {
   return (
     <li>
       <Effect caller={entry.caller} path={entry.path} available={entry.available} steps={entry.steps} />
-      <Steps steps={entry.steps} />
+      {entry.steps.cycle === null ? <Update caller={entry.caller} update={entry} /> : null}
       <p>Now: <Way path={[entry.caller, ...entry.path]} /></p>
     </li>
   );

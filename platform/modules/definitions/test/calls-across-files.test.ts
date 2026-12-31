@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DiagnosedFailure, FailureDiagnosis, decodeDefinitionCallersResponse, decodeDefinitionCallsResponse, decodeDefinitionDeployResult, definitionCallersPath, definitionCallsPath } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, decodeDefinitionCallersResponse, decodeDefinitionCallsResponse, decodeDefinitionDeployResult, decodeDefinitionVersionListResponse, definitionCallersPath, definitionCallsPath, definitionVersionsPath } from "@bpmn-lean/platform-contracts";
 import type { DefinitionCallsResponse, DeploymentNotice, PublicCallersInForce, PublicProcessVersion } from "@bpmn-lean/platform-contracts";
 import { CallerGateway } from "@bpmn-lean/platform-engine-gateway/testing";
 import { DefinitionRegistrationStatus, definitionCalledOvertakenCode } from "@bpmn-lean/platform-engine-gateway";
@@ -132,8 +132,10 @@ async function heldBack(isFirst: boolean) {
 const otherOptions = (caller: string) => "`Score` version 1 was deployed with other profile options than `" + caller + "` has now. Deploy `Score` again with the profile of `" + caller + "`, then `" + caller + "`.";
 
 test("a version refused for its calls tells the last reason, once to the operator, and nothing waits for it", async () => {
-  const { deploy, calls, told, round, asked, version, answer } = await heldBack(true);
+  const { deploy, calls, told, round, asked, version, answer, routes } = await heldBack(true);
   const { state, waitsFor, refusal } = await calls("Check", version);
+  const listed = decodeDefinitionVersionListResponse(await (await routes.handle(new Request(`http://localhost${definitionVersionsPath("Check")}`)))!.json());
+  assert.deepEqual([listed.versions.map((one) => one.version), listed.pending], [[1, 2], [2]]);
   assert.deepEqual([state, waitsFor, refusal], ["pending", null, { code: "host.call.crossDeployment", evidence: otherOptions("Check") }]);
   assert.deepEqual(told.map((error) => error instanceof DiagnosedFailure && error.diagnosis), [FailureDiagnosis.EngineCallsUnfit]);
   asked.length = 0;
@@ -317,14 +319,15 @@ test("a process tells the versions in use that call it, those behind first, apar
   const { calls, deploy } = await chain();
   const callers = async (processId: string, version: number) => {
     const { callersInForce, olderCallers } = await calls(processId, version);
-    return [callersInForce.listed.map(({ caller, path, available, steps }) => [name(caller), way(path), available, steps.listed.map((step) => step.processId)]),
+    return [callersInForce.listed.map(({ caller, path, available, changes, steps }) =>
+      [name(caller), way(path), available, changes.listed.map(({ processId: changed, from, to }) => `${changed} ${String(from)}>${String(to)}`), steps.listed.map((step) => step.processId)]),
       olderCallers.listed.map(({ caller, called }) => [name(caller), called.map(name)]), callersInForce.behind, olderCallers.more];
   };
-  const behind = [[["Check 1", "Score 1", 2, ["Check"]], ["Order 1", "Check 1 > Score 1", 2, ["Check", "Order"]]], [], 2, 0];
+  const behind = [[["Check 1", "Score 1", 2, ["Score 1>2"], ["Check"]], ["Order 1", "Check 1 > Score 1", 2, [], ["Check", "Order"]]], [], 2, 0];
   assert.deepEqual(await callers("Score", 2), behind);
   assert.deepEqual(await callers("Score", 1), behind, "the same on every version of the process");
   await deploy(file({ id: "Check", calls: ["Score"] }));
-  assert.deepEqual(await callers("Score", 2), [[["Order 1", "Check 1 > Score 1", 2, ["Order"]], ["Check 2", "Score 2", null, []]], [["Check 1", ["Score 1"]]], 1, 0]);
+  assert.deepEqual(await callers("Score", 2), [[["Order 1", "Check 1 > Score 1", 2, ["Check 1>2", "Score 1>2"], ["Order"]], ["Check 2", "Score 2", null, [], []]], [["Check 1", ["Score 1"]]], 1, 0]);
   assert.deepEqual(await callers("Order", 1), [[], [], 0, 0]);
 });
 
@@ -339,6 +342,7 @@ test("a call through a neighbour in the called file is told as the way, in both 
   assert.deepEqual([shop.changes.listed, shop.steps.listed], [[], [{ processId: "P", file: "P" }, { processId: "Shop", file: "Shop" }]]);
   const p = (await calls("P", 1)).calls!;
   assert.deepEqual(p.listed.map(({ caller, path }) => [name(caller), way(path)]), [["Q 1 (P 1)", "Score 1"]], "told as the call of the process that makes it");
+  assert.deepEqual(p.steps, { listed: [{ processId: "P", file: "P" }], more: 0, cycle: null }, "a call within the file goes round nothing");
   assert.deepEqual((await calls("Score", 1)).callersInForce.listed.map(({ caller, path }) => [name(caller), way(path)]),
     [["P 1", "Q 1 (P 1) > Score 1"], ["Q 1 (P 1)", "Score 1"], ["Shop 1", "P 1 > Q 1 (P 1) > Score 1"]]);
 });
@@ -364,6 +368,7 @@ test("files that call each other are told as such, since no order of deployments
   assert.deepEqual((await calls("Order", 1)).calls!.steps, { listed: [], more: 0, cycle });
   const [check] = (await calls("Order", 1)).callersInForce.listed;
   assert.deepEqual([name(check!.caller), check!.available, check!.steps.listed, check!.steps.cycle], ["Check 1", 2, [], cycle], "the same advice from the other side");
+  assert.deepEqual((await calls("Check", 1)).calls!.steps.cycle, cycle);
 });
 
 test("a file with two processes that are behind is one step", async () => {
@@ -445,6 +450,7 @@ test("the version that the engine names with a called task leads to the file it 
   assert.deepEqual(await readCalledDefinition(definitions, order, named("Check", 1, check.source.sha256)), identityOf(check));
   assert.deepEqual(await readCalledDefinition(definitions, order, named("Score", 1, score.source.sha256)), identityOf(score), "a call of the called one");
   assert.deepEqual(await readCalledDefinition(definitions, order, named("Inner", 1, check.source.sha256)), identityOf(check), "another process of that file");
+  assert.deepEqual(await readCalledDefinition(definitions, order, named("Inner", 1, score.source.sha256)), identityOf(score), "of each called file by its checksum");
   assert.equal(await readCalledDefinition(definitions, order, named("Check", 1, "f".repeat(64))), null);
   assert.equal(await readCalledDefinition(definitions, order, named("Check", 2, "f".repeat(64))), null);
   assert.equal(await readCalledDefinition(definitions, { processId: "Order", version: 9 }, named("Check", 1, check.source.sha256)), null);

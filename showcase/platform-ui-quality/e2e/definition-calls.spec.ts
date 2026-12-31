@@ -12,9 +12,9 @@ const caller = "Order_Handling_Across_All_Subsidiaries_With_A_Long_Identifier";
 const calledByOlder: DefinitionCallsResponse = {
   ...noDefinitionCalls(called, 7),
   callersInForce: { total: 51, behind: 1, nextCursor: "v1.next", listed: [
-    { caller: upload(caller, 4), path: [upload("Check", 2), upload(called, 5)], available: 7,
+    { caller: upload(caller, 4), path: [upload("Check", 2), upload(called, 5)], available: 7, changes: { listed: [{ processId: called, from: [5], to: [7] }], more: 0 },
       steps: { listed: [{ processId: "Check", file: "Check" }, { processId: caller, file: caller }], more: 0, cycle: null } },
-    { caller: upload("Return", 1), path: [upload(called, 7)], available: null, steps: noSteps },
+    { caller: upload("Return", 1), path: [upload(called, 7)], available: null, changes: { listed: [], more: 0 }, steps: noSteps },
   ] },
   olderCallers: { listed: [{ caller: upload(caller, 3), called: [upload(called, 4)] }], more: 7 },
 };
@@ -38,7 +38,7 @@ test("the processes in use that call a version are listed part by part", async (
   await installPublicApiFixtures(page);
   await page.route("**/versions/7/calls", (route) => route.fulfill({ json: calledByOlder }));
   await page.route("**/versions/7/calls/callers-in-force?cursor=v1.next", (route) => route.fulfill({ json: { processId: called, version: 7, callersInForce: {
-    total: 51, behind: 1, nextCursor: null, listed: [{ caller: upload("Zone", 2), path: [upload(called, 7)], available: null, steps: noSteps }] } } }));
+    total: 51, behind: 1, nextCursor: null, listed: [{ caller: upload("Zone", 2), path: [upload(called, 7)], available: null, changes: { listed: [], more: 0 }, steps: noSteps }] } } }));
   await page.goto("/#/definitions");
   const calls = page.getByRole("region", { name: "Calls between processes", exact: true });
   await expect(calls).toContainText("2 of 51 processes are listed");

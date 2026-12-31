@@ -49,8 +49,8 @@ export type PublicDeploymentSteps = PublicPart<PublicDeploymentStep> & Readonly<
 /** What deploying again would change and in which order; both are empty where the version already calls the newest of all. */
 export type PublicCallUpdate = Readonly<{ changes: PublicPart<PublicCallChange>; steps: PublicDeploymentSteps }>;
 
-/** The version of a process that new starts use, which calls a process of the file asked about; `steps` where it calls an older one of it. */
-export type PublicCallerInForce = Readonly<{ caller: PublicProcessVersion; path: readonly PublicProcessVersion[]; available: number | null; steps: PublicDeploymentSteps }>;
+/** The version of a process that new starts use, which calls a process of the file asked about; with its update where it calls an older one of it. */
+export type PublicCallerInForce = PublicCallUpdate & Readonly<{ caller: PublicProcessVersion; path: readonly PublicProcessVersion[]; available: number | null }>;
 
 /** Those behind come first, then by name; `total` and `behind` count all, listed or not. `nextCursor` asks `definitionCallersPath` for the next ones. */
 export type PublicCallersInForce = Readonly<{ listed: readonly PublicCallerInForce[]; total: number; behind: number; nextCursor: string | null }>;
@@ -188,12 +188,12 @@ function decodeCalls(value: unknown): NonNullable<DefinitionCallsResponse["calls
     requireExactKeys(entry, label, ["available", "caller", "path"]);
     return decodeWay(entry, label);
   });
-  return { listed, more, changes: decodeChanges(readOwn(value, "changes"), "calls.calls.changes"), steps: decodeSteps(readOwn(value, "steps"), "calls.calls.steps") };
+  return { listed, more, ...decodeUpdate(value, "calls.calls") };
 }
 
 function decodeCaller(entry: object, label: string): PublicCallerInForce {
-  requireExactKeys(entry, label, ["available", "caller", "path", "steps"]);
-  return { ...decodeWay(entry, label), steps: decodeSteps(readOwn(entry, "steps"), `${label}.steps`) };
+  requireExactKeys(entry, label, ["available", "caller", "changes", "path", "steps"]);
+  return { ...decodeWay(entry, label), ...decodeUpdate(entry, label) };
 }
 
 function decodeWay(entry: object, label: string): PublicCalledVersion {
@@ -202,6 +202,9 @@ function decodeWay(entry: object, label: string): PublicCalledVersion {
   if (path.length === 0) throw new TypeError(`${label}.path must not be empty`);
   return { caller: decodeProcessVersion(readOwn(entry, "caller"), `${label}.caller`), path, available: available === null ? null : requirePositiveSafeInteger(available, `${label}.available`) };
 }
+
+const decodeUpdate = (entry: object, label: string): PublicCallUpdate =>
+  ({ changes: decodeChanges(readOwn(entry, "changes"), `${label}.changes`), steps: decodeSteps(readOwn(entry, "steps"), `${label}.steps`) });
 
 function decodeChanges(value: unknown, label: string): PublicPart<PublicCallChange> {
   return decodePart(value, label, (change, where) => {

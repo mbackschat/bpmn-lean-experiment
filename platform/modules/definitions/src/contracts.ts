@@ -318,8 +318,8 @@ export interface DefinitionCallRepository {
   registeredProcessesOf(references: readonly DefinitionReference[]): Promise<ReadonlyArray<RegisteredProcesses>>;
   /** The newest version of each of `processIds` that has one, in any order. */
   newestProcesses(processIds: readonly string[]): Promise<ReadonlyArray<NewestProcess>>;
-  /** Every version in another file that the newest versions of `processIds` reach, each once. */
-  reachedByNewest(processIds: readonly string[]): Promise<ReadonlyArray<NumberedProcess>>;
+  /** Every version in another file that the newest version of each of `processIds` reaches, each once for it. */
+  reachedByNewest(processIds: readonly string[]): Promise<ReadonlyArray<Readonly<{ by: string; reached: NumberedProcess }>>>;
   /** The first `limit` callers in force of one of `called` after `after`, and how many there are in all and behind. */
   callersInForce(called: readonly string[], after: CallerPlace | null, limit: number): Promise<Readonly<{ callers: ReadonlyArray<CallerInForce>; total: number; behind: number }>>;
   /** The first `limit` of all other callers of one of `called`, by process and with later versions first, and how many there are. */

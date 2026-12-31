@@ -99,7 +99,8 @@ function decodeDirect(json: unknown): readonly NumberedProcess[] {
   return direct;
 }
 
-export const decodeReached = (row: Row): NumberedProcess => ({ processId: readName(String(row.called)), version: requireNumber(Number(row.called_number)) });
+export const decodeReached = (row: Row): Readonly<{ by: string; reached: NumberedProcess }> =>
+  ({ by: readName(String(row.name)), reached: { processId: readName(String(row.called)), version: requireNumber(Number(row.called_number)) } });
 
 export const decodeCaller = (row: Row, processId: string): StoredCaller => ({
   processId: readName(String(row.caller)), version: requireNumber(Number(row.caller_number)), file: { processId, version: requireNumber(Number(row.version)) },

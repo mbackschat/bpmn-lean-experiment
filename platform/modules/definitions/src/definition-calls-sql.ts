@@ -24,7 +24,7 @@ export const newestProcessesSql = ({ schema, names }: Dialect, asked: string): s
 `;
 
 export const reachedByNewestSql = ({ schema, names }: Dialect, asked: string): string => `
-  SELECT DISTINCT reached.called, reached.called_number FROM ${schema}definition_newest_processes AS newest
+  SELECT DISTINCT newest.name, reached.called, reached.called_number FROM ${schema}definition_newest_processes AS newest
   INNER JOIN ${schema}definition_reached_processes AS reached
     ON reached.process_id = newest.process_id AND reached.version = newest.version AND reached.caller = newest.name
   WHERE newest.name IN (${names(asked)})

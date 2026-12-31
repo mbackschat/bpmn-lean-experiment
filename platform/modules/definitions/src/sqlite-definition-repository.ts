@@ -376,7 +376,7 @@ export class SqliteDefinitionRepository implements
     return this.#database.prepare(newestProcessesSql(sqliteCalls, "?")).all(namesParameter(processIds)).map((row) => decodeNewest(row, requireStringField(row, "process_id")));
   }
 
-  async reachedByNewest(processIds: readonly string[]): Promise<ReadonlyArray<NumberedProcess>> {
+  async reachedByNewest(processIds: readonly string[]): Promise<ReadonlyArray<Readonly<{ by: string; reached: NumberedProcess }>>> {
     return this.#database.prepare(reachedByNewestSql(sqliteCalls, "?")).all(namesParameter(processIds)).map(decodeReached);
   }
 
