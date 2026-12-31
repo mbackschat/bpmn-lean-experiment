@@ -23,7 +23,7 @@ export type StepOfInstance = Readonly<{
 }>;
 
 /** How many characters of identifiers and names are held, so that the next reading of a list parses no file. */
-const heldCharacters = 10_000_000;
+const heldCharacters = 20_000_000;
 /** What an entry of a map takes besides its texts, as characters. */
 const entryCharacters = 50;
 const heldCalledProcesses = 10_000;
@@ -160,7 +160,7 @@ async function stepsIn(bytes: Uint8Array): Promise<StepsOfFile> {
 }
 
 function charactersOf({ names, calls }: StepsOfFile): number {
-  return [...names, ...calls].reduce((sum, [id, text]) => sum + entryCharacters + id.length + (text?.length ?? 0), 0);
+  return [...names, ...calls].reduce((sum, [id, text]) => sum + entryCharacters + id.length + text.length, entryCharacters);
 }
 
 /** What was read, up to `maximum` by `sizeOf`, after which what nobody asked for the longest goes. What failed is not kept, and what nobody can tell for a while. */

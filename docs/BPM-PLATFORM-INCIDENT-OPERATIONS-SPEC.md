@@ -154,7 +154,7 @@ type PublicIncidentSnapshot = DeepReadonly<{
 
 In the list each incident, notice and held step also has the `ListedStepTexts` that are known; [finding an entry](#finding-an-incident-or-a-held-step) says which. A single incident has none.
 
-`unread`, `lostRecords` and `lostTaskRecords` say [what the lists lack](#instances-a-list-could-not-read), `aged` [how old it is](#how-old-a-list-is), `omittedIncidents` and `omittedHeldSteps` [how many entries it does not show](#how-much-a-list-covers). The last two are only in the answer to a search.
+`unread`, `lostRecords` and `lostTaskRecords` say [what the lists lack](#instances-a-list-could-not-read), `aged` [how old it is](#how-old-a-list-is), `omittedIncidents` and `omittedHeldSteps` [how many entries it does not show](#how-much-a-list-covers). `unsearchedBusinessKeys` and `unsearchedStepNames` are only in the answer to a search.
 
 The incident ID, nested effect ID, effect ID, hosting public Process identity, and Cancel Process identity must all agree exactly for these root-hosted profiles. The complete interaction is copied from the engine publication. The client chooses one published interaction but never constructs an occurrence or broad cancellation request.
 
