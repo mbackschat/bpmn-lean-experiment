@@ -19,9 +19,9 @@ export const engineComputedValueCodes: readonly string[] = [
   "decision-result-outside-domain", "decision-conversion-range", "identifier-bound",
 ];
 
-/** The instance would hold more data, or hand a handler more at once, than the engine takes. */
+/** The instance would hold more data, or hand a handler or the receivers of a Signal more at once, than the engine takes. */
 export const engineTooMuchDataCodes: readonly string[] =
-  [CapacityBound.State, CapacityBound.Continuation, CapacityBound.EffectRequest].map(capacityCode);
+  [CapacityBound.State, CapacityBound.Continuation, CapacityBound.EffectRequest, CapacityBound.HandOff].map(capacityCode);
 
 /**
  * The completion would run more steps at once than the engine publishes or runs. A publication holds steps, occurrences and the

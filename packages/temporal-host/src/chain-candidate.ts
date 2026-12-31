@@ -13,13 +13,13 @@ import { holdReserveBytes } from "./held-steps.js";
 import { answeredInput, carriedInputs, inputLedgerReserveBytes, type RecordedInput } from "./input-ledger.js";
 import type { PopulationCarry, PopulationScope } from "./population-contract.js";
 import { distinctAddresses } from "./population-registry.js";
-import type { HostView, JsonValue, KernelPort, PopulationPort, ReachOutcome, StepRefusal } from "./port.js";
+import type { HostView, JsonValue, KernelPort, PopulationPort, ReachOutcome, StepRefusal, Wire } from "./port.js";
 import { appendJournal, lastBatchBytes, type PublicationCursor, type PublicationLog } from "./publication.js";
 
 /** What every candidate of one Run shares; `programBytes` is the wire program's, measured once. */
 export interface ChainFrame<P, S, I> {
   readonly port: KernelPort<P, S, I>;
-  readonly populationPort: Pick<PopulationPort<P, S, never>, "intentsOf" | "instanceIdOf" | "publishedWithinBound" | "capacityFailure">;
+  readonly populationPort: Pick<PopulationPort<P, S, never>, "intentsOf" | "derivedBytes" | "instanceIdOf" | "publishedWithinBound" | "capacityFailure">;
   readonly program: P;
   readonly programBytes: number;
   readonly config: HostConfig;
@@ -104,21 +104,24 @@ export function answerIn({ deliveries, inputs }: Pick<PopulationCarry, "deliveri
 
 /** What the population is told of its input that left `state`: the Signals it threw, which its fan-out goes on with. */
 export function committedOutcome<P, S, I>(frame: ChainFrame<P, S, I>, state: S): ReachOutcome {
-  return { kind: "committed", instanceId: frame.populationPort.instanceIdOf(state), intents: frame.populationPort.intentsOf(frame.program, state) };
+  return reached(frame, state, frame.populationPort.intentsOf(frame.program, state));
 }
 
-/** What a chain that held `held` holds once the input `commandId` of `origin` left `state` at `revision`. */
-function carryAfter<P, S, I>(frame: ChainFrame<P, S, I>, held: HeldCarry, origin: Origin, commandId: string, state: S, revision: number): HeldCarry {
+function reached<P, S, I>(frame: ChainFrame<P, S, I>, state: S, intents: readonly Wire[]): ReachOutcome {
+  return { kind: "committed", instanceId: frame.populationPort.instanceIdOf(state), intents };
+}
+
+/** What a chain that held `held` holds once the input `commandId` of `origin` left `state` at `revision` with `intents` for the population. */
+function carryAfter<P, S, I>(frame: ChainFrame<P, S, I>, held: HeldCarry, origin: Origin, commandId: string, state: S, intents: readonly Wire[],
+  revision: number): HeldCarry {
   switch (origin.kind) {
-    case InputOrigin.Chain: {
-      const intents = frame.population === null ? [] : frame.populationPort.intentsOf(frame.program, state);
+    case InputOrigin.Chain:
       return intents.length === 0 ? held : { ...held,
         emits: [...held.emits, { revision, commandId, held: { instanceId: frame.populationPort.instanceIdOf(state), intents }, accepted: false }] };
-    }
     case InputOrigin.PopulationStart:
-      return { ...held, startOutcome: committedOutcome(frame, state) };
+      return { ...held, startOutcome: reached(frame, state, intents) };
     case InputOrigin.Delivery:
-      return withDelivery(held, origin.deliveryId, committedOutcome(frame, state));
+      return withDelivery(held, origin.deliveryId, reached(frame, state, intents));
   }
 }
 
@@ -131,7 +134,8 @@ export function startBound<P, S, I>(frame: ChainFrame<P, S, I>, start: JsonValue
 
 /**
  * The answer of an input of `origin` that breaks a bound before the kernel sees it, `null` for none. The population derived
- * it from a command within the command's own bound, but adds a target or an identity, so it can still be too long.
+ * it from a command within the command's own bound, but adds a target or an identity, so it can still be too long, which the
+ * command's answer tells. A Signal that an instance threw was measured with both before the throw committed (`judgeCommitted`).
  */
 export function derivedRefusal<P, S, I>(frame: ChainFrame<P, S, I>, origin: PopulationOrigin, input: JsonValue): ReachOutcome | null {
   const bound = origin.kind === InputOrigin.PopulationStart ? startBound(frame, input)
@@ -199,13 +203,16 @@ export function successorCarry<P, S, I>(frame: ChainFrame<P, S, I>, stateBytes: 
  * constant width, so no input is refused for what the chain remembers (`input-ledger.ts`), and so does the halt that may
  * follow (`haltReserveBytes`). Each work the host does for the state counts as held, since a hold comes unjudged as well
  * (`holdReserveBytes`). Activities and Timers count only under durable scheduling, the only one that starts them.
+ * What the state throws to its population is judged as its receivers would be handed it (`derivedBytes`), whether one waits
+ * or not: once the step committed, only the ingress would learn that it is too large, and whoever acted is never told.
  * The caller passes the view it took when the step committed (`applyInput`): a view renders the whole input's journal, and
  * taking it again here was a long closure's second largest host cost (`automatic-loop-tail-at-closure-bound`, 2026-11-29).
  */
 export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: PublicationLog, held: HeldCarry, origin: Origin,
   commandId: string, state: S, view: HostView): Judged<S> {
   const next = appendJournal(log, commandId, view.journal);
-  const carry = carryAfter(frame, held, origin, commandId, state, next.cursor.revision);
+  const intents = frame.population === null ? [] : frame.populationPort.intentsOf(frame.program, state);
+  const carry = carryAfter(frame, held, origin, commandId, state, intents, next.cursor.revision);
   const registeredAddresses = frame.population === null || view.status !== running ? []
     : distinctAddresses(view.addresses ?? []) as unknown as JsonValue;
   const stateBytes = canonicalBytes(frame.port.encodeState(state));
@@ -220,6 +227,7 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
     batchBytes: lastBatchBytes(log, next),
     activityRequestBytes,
     unservableHandlers: (plan?.startEffects ?? []).filter((request) => handlerKeyRefusal(request) !== null).length,
+    handedOn: intents.map((intent) => frame.populationPort.derivedBytes(intent)),
     timers,
     continuationBytes: continuationBytes(frame, stateBytes, next.cursor, judgedPart({ ...carry, registeredAddresses }),
       holdReserveBytes(activityRequestBytes.length + timers)) +

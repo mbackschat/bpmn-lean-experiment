@@ -20,11 +20,11 @@ const flow = (from: string, to: string, condition = "") =>
 const task = (id = "Task", extension = "") => `<bpmn:userTask id="${id}">${extension}</bpmn:userTask>`;
 const text = (value: string): ProcessWorkCompletionValue => ({ kind: "string", value });
 
-/** An instance of the process with `body`, which begins at the event `Start`, and how one completes its tasks. */
-async function started(body: string) {
+/** An instance of the process with `body`, which begins at the event `Start` beside the `declared` root elements, and how one completes its tasks. */
+async function started(body: string, declared = "") {
   const bytes = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
-  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions" targetNamespace="urn:refused">
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions" targetNamespace="urn:refused">${declared}
   <bpmn:process id="Refused" isExecutable="true"><bpmn:startEvent id="Start"/>${body}</bpmn:process></bpmn:definitions>`);
   const host = testHost();
   const gateway = new BpmnEngineGateway({ ...limits, host, profileRelations: () => relations });
@@ -103,6 +103,16 @@ test("entries that would make the instance hold more data than the engine takes"
   }
   assert.ok(answers.length > 1);
   assert.equal(answers.at(-1), CompletionRefusalReason.TooMuchData);
+});
+
+test("entries that a Signal would pass on with more data than the engine hands its receivers", async () => {
+  const { complete } = await started(`${task("First")}${task()}<bpmn:intermediateThrowEvent id="Throw"><bpmn:signalEventDefinition signalRef="Told">
+    <bpmn:extensionElements><camunda:in variables="all"/></bpmn:extensionElements></bpmn:signalEventDefinition></bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="End"/>${flow("Start", "First")}${flow("First", "Task")}${flow("Task", "Throw")}${flow("Throw", "End")}`, '<bpmn:signal id="Told" name="told"/>');
+  const texts = (letters: string) => Object.fromEntries([...letters].map((letter) => [letter, text(letter.repeat(8_192))]));
+  assert.equal(await complete("first", texts("abcd"), "First"), "committed");
+  assert.equal(await complete("eight", texts("efgh")), CompletionRefusalReason.TooMuchData, "whether an instance waits for the Signal or not");
+  assert.equal(await complete("seven", texts("efg")), "committed");
 });
 
 test("a refusal is told once with what an operator looks for, the engine's code included and no submitted value", async () => {

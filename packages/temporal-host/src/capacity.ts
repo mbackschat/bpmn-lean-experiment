@@ -9,6 +9,7 @@
  * never a meaning of the construct. Rollover triggers are no refusals: they make the Run continue as new.
  */
 import { canonicalJson } from "./canonical-json.js";
+import type { DerivedBytes } from "./port.js";
 
 const KiB = 1_024;
 const MiB = 1_024 * KiB;
@@ -93,6 +94,8 @@ export enum CapacityBound {
   HandlerKey = "handlerKey",
   PendingTimers = "pendingTimers",
   EffectResult = "effectResult",
+  /** What a step throws to the population, as its receivers would be handed it: a delivery is a stimulus, a start a start. */
+  HandOff = "handOff",
   Continuation = "continuation",
   History = "history",
   Updates = "updates",
@@ -130,6 +133,7 @@ export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.HandlerKey]: null,
   [CapacityBound.PendingTimers]: null,
   [CapacityBound.EffectResult]: null,
+  [CapacityBound.HandOff]: null,
   [CapacityBound.Continuation]: Refuser.Ingress,
   [CapacityBound.History]: Refuser.Chain,
   [CapacityBound.Updates]: Refuser.Chain,
@@ -175,6 +179,8 @@ export interface ChainMeasures {
   readonly activityRequestBytes: readonly number[];
   /** The effects among them whose handler no Worker can register (`handlerKeyRefusal`), over `handlerKeyBytes` or no text. */
   readonly unservableHandlers: number;
+  /** Of each Signal it throws to the population, the largest inputs that are derived of it. */
+  readonly handedOn: readonly DerivedBytes[];
   /** The durable Timers its open waits need, under durable scheduling; 0 otherwise. */
   readonly timers: number;
   readonly continuationBytes: number;
@@ -186,6 +192,7 @@ export function chainRefusal(measures: ChainMeasures): CapacityBound | null {
   if (measures.batchBytes > chainCapacity.publicationBatchBytes) return CapacityBound.PublicationBatch;
   if (measures.activityRequestBytes.some((bytes) => bytes > chainCapacity.effectRequestBytes)) return CapacityBound.EffectRequest;
   if (measures.unservableHandlers > 0) return CapacityBound.HandlerKey;
+  if (measures.handedOn.some(({ delivery, start }) => delivery > chainCapacity.stimulusBytes || start > chainCapacity.startBytes)) return CapacityBound.HandOff;
   if (measures.timers > chainCapacity.pendingTimers) return CapacityBound.PendingTimers;
   if (measures.continuationBytes > chainCapacity.continuationBytes) return CapacityBound.Continuation;
   return null;
