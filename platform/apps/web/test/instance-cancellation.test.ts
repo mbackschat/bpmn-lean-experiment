@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
+import { AuditDeliveryStandsStillMessage } from "@bpmn-lean/platform-contracts";
 import type {
   CurrentCommittedExecution,
   IncidentActionResult,
@@ -69,6 +70,8 @@ test("a known end offers no second cancellation though the page still shows an o
   assert.doesNotMatch(told({ notice }), /<button/u);
 });
 
+const standsStill = new IncidentOperationsApiError(503, "operatorNeeded", AuditDeliveryStandsStillMessage);
+
 test("each answer is told for what it proves", async () => {
   const closed = (status: string) => async () => answered({ state: "rejected", engineResult: { kind: "processClosed", status } });
   const refusal = (status: number, code: IncidentOperationsApiError["code"]) => async () => { throw new IncidentOperationsApiError(status, code, "The incident text of the server."); };
@@ -85,6 +88,8 @@ test("each answer is told for what it proves", async () => {
       "The cancellation was refused, and this submission sent nothing to the Process. You may not cancel this instance. Ask someone who may operate it."],
     [refusal(400, "invalidRequest"), "error", "none",
       "The cancellation was refused, and this submission sent nothing to the Process. Reload the page before you cancel again."],
+    [async () => { throw standsStill; }, "error", "none",
+      `The cancellation was refused, and this submission sent nothing to the Process. ${AuditDeliveryStandsStillMessage} Cancel again once that is done.`],
     [async () => answered({ state: "rejected", engineResult: { kind: "tooManyOpenSteps" } }), "error", "none",
       "Too many steps are open to end the instance at once. Nothing was changed. Complete some of them, then cancel again."],
     [async () => answered({ state: "rejected", engineResult: { kind: "semantic", outcome: "rejected" } }), "error", "none",
@@ -119,6 +124,7 @@ test("an uncertain cancellation says that the platform sends it by itself and it
     () => { throw new TypeError("network unavailable"); },
     () => { throw new IncidentOperationsApiError(500, "internalFailure", "The incident request could not be completed."); },
     () => answered({ state: "indeterminate" }),
+    () => { throw standsStill; },
     () => answered({ state: "committed" }),
   ];
   const operation = new IncidentActionOperation({ submitAction: async (actionId, request) => {
@@ -128,15 +134,16 @@ test("an uncertain cancellation says that the platform sends it by itself and it
   operation.begin("cancel", interaction);
   const later = "so the instance may still end later, also when it has been repaired by then. The cancellation cannot be withdrawn. Ask again to see how it stands: it never cancels twice.";
   for (const known of [
-    "No usable answer arrived. If the cancellation was recorded, the platform goes on sending it by itself,",
-    "The server answered without an outcome. If the cancellation was recorded, the platform goes on sending it by itself,",
+    "No usable answer arrived. If the cancellation was recorded and nothing stands in its way, the platform goes on sending it by itself,",
+    "The server answered without an outcome. If the cancellation was recorded and nothing stands in its way, the platform goes on sending it by itself,",
     "The cancellation is recorded, and the platform goes on sending it by itself, at the latest after its next start,",
+    `${AuditDeliveryStandsStillMessage} If the cancellation was recorded before, the platform goes on sending it only once it can read the event,`,
   ]) {
     assert.deepEqual(await submitCancellation(operation),
       { message: `It is not known yet whether the instance is cancelled. ${known} ${later}`, tone: "status", resubmit: true, end: "open" });
   }
   assert.equal((await submitCancellation(operation)).tone, "success");
-  assert.deepEqual([sent.length, new Set(sent).size], [4, 1]);
+  assert.deepEqual([sent.length, new Set(sent).size], [5, 1]);
 });
 
 test("an end that is known or still open is read again ever less often while no status shows it, and an open question goes once one does", () => {

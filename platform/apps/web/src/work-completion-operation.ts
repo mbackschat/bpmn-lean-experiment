@@ -28,7 +28,11 @@ export const WorkCompletionViewKind = {
 export type WorkCompletionView =
   | Readonly<{ kind: typeof WorkCompletionViewKind.Idle }>
   | Readonly<{ kind: typeof WorkCompletionViewKind.Submitting }>
-  | Readonly<{ kind: typeof WorkCompletionViewKind.TransportFailed }>
+  | Readonly<{
+      kind: typeof WorkCompletionViewKind.TransportFailed;
+      /** The server's sentence where a repeat gets no answer before somebody has done what it says. */
+      reason?: string;
+    }>
   | Readonly<{ kind: typeof WorkCompletionViewKind.Indeterminate }>
   | Readonly<{
       kind: typeof WorkCompletionViewKind.NotAccepted;
@@ -235,7 +239,10 @@ export function resolveCompletionError(
     return {
       operation: retainForRepeat(operation),
       closeDetail: false,
-      view: { kind: WorkCompletionViewKind.TransportFailed },
+      view: {
+        kind: WorkCompletionViewKind.TransportFailed,
+        ...error instanceof WorkApiError && error.status === 503 && error.code === "operatorNeeded" ? { reason: error.message } : {},
+      },
     };
   }
   return {
