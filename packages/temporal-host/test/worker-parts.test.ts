@@ -63,7 +63,7 @@ test("the Worker that runs the Workflows polls every partition of the engine's q
   const [runs, ...others] = opened.filter(({ workflowBundle }) => workflowBundle !== undefined);
   assert.ok(runs !== undefined && others.length === 0);
   // The defaults and the split of the SDK's core 1.27.0 (`worker/mod.rs`, `resolve_effective_behavior`; `pollers/sticky.rs`, `sticky_poller_behavior`).
-  const [unsetPolls, unsetRatio, places] = [5, 0.2, 40];
+  const [unsetPolls, unsetRatio] = [5, 0.2];
   const split = (polls = unsetPolls, ratio = unsetRatio) => {
     const common = Math.max(1, Math.floor(polls * ratio));
     return { polls, common, own: Math.max(1, polls - common) };
@@ -72,7 +72,7 @@ test("the Worker that runs the Workflows polls every partition of the engine's q
   const { polls, common, own } = split(runs.maxConcurrentWorkflowTaskPolls, runs.nonStickyToStickyPollRatio);
   assert.ok(common >= 2 * partitions, `${String(common)} polls on the common queue`);
   assert.ok(own >= split().own, `${String(own)} polls for the instances the Worker holds`);
-  assert.ok(polls <= places / 2, "a poll holds a place while it waits, and most places are for work");
+  assert.ok(polls + 40 <= runs.maxConcurrentWorkflowTaskExecutions!, "forty instances may wait to be rebuilt beside every poll, and others still get their places");
 });
 
 test("a list no process can serve is refused before a Worker exists", () => {
