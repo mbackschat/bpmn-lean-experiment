@@ -6,7 +6,8 @@
  *
  * **A Task's time runs while its Run stands in the line.** So the server is asked as the Run joins the line and again as its turn comes.
  * When another attempt is under way by then, or too little time is left, the Task is given back without any work, and the core goes on
- * with the next one. Nothing waits long for these questions, and a server that does not answer them takes nobody's turn.
+ * with the next one. Nothing waits long for these questions. Where the server does not answer them, the gate's own clock counts from
+ * when the Task came here.
  *
  * **The order.** Whoever waited `longestWaitMs` since its last turn goes first, then whoever had the fewest turns in vain, then whoever
  * came first. Turns alone would let newcomers pass one that lost a turn again and again: with twelve Runs of 5.6 s and a new one every
@@ -83,6 +84,8 @@ interface Rank {
   sinceMs: number;
   seenMs: number;
   vain: number;
+  /** That the gate was opened over a turn of it, which may never end. */
+  opened: boolean;
   /** That its last Task was given back for want of time. The next one gets its turn whatever its time, so that no error about the time keeps a Run out. */
   short: boolean;
   /** That it stands in the line or has its turn. */
@@ -137,7 +140,7 @@ export class RebuildGate {
   enter(rebuild: Rebuild): Promise<Leave> {
     const now = performance.now();
     const rank: Rank = this.#ranks.get(rebuild.runId) ??
-      { workflowId: rebuild.workflowId, taskMs: rebuild.taskMs, came: this.#came += 1, sinceMs: now, seenMs: now, vain: 0, short: false, here: true };
+      { workflowId: rebuild.workflowId, taskMs: rebuild.taskMs, came: this.#came += 1, sinceMs: now, seenMs: now, vain: 0, opened: false, short: false, here: true };
     rank.here = true;
     this.#ranks.set(rebuild.runId, rank);
     return new Promise((pass, refuse) => {
@@ -154,11 +157,11 @@ export class RebuildGate {
     });
   }
 
-  /** Whether an instance of this Worker only waits for its turn, or for the end of the turn it has. One whose turns were in vain does not. */
+  /** Whether an instance of this Worker only waits for its turn, or for the end of the turn it has. One whose turns were in vain, or over which the gate was opened, does not. */
   awaits(workflowId: string): boolean {
     const now = performance.now();
     // A Task that was given back comes again within the time of one.
-    return [...this.#ranks.values()].some((rank) => rank.workflowId === workflowId && rank.vain < vainTurns && (rank.here || now - rank.seenMs < rank.taskMs));
+    return [...this.#ranks.values()].some((rank) => rank.workflowId === workflowId && rank.vain < vainTurns && !rank.opened && (rank.here || now - rank.seenMs < rank.taskMs));
   }
 
   async #asked(rebuild: Rebuild): Promise<Word> {
@@ -207,6 +210,7 @@ export class RebuildGate {
     let opened = false;
     const tooLong = setTimeout(() => {
       opened = true;
+      rank.opened = true;
       this.#hear(GateEvent.OpenedOverIt, rebuild);
       over(true);
     }, taskMs);
@@ -253,15 +257,21 @@ export class RebuildGate {
   async #leftMs({ rebuild, rank, joined, joinedMs }: Waiting): Promise<number | null> {
     const { taskMs } = rebuild;
     const word = await joined;
+    const now = word === null || word === unknown ? word : await this.#asked(rebuild);
+    let leftMs = taskMs - (performance.now() - joinedMs);
     // Whoever asked by a Query alone is gone after the time of a Task.
-    if (word === null) return performance.now() - joinedMs > taskMs ? null : taskMs;
-    if (word === unknown) return taskMs;
-    const now = await this.#asked(rebuild);
-    if (now === unknown) return taskMs;
-    if (now === null || now.number !== word.number || now.startedMs !== word.startedMs) return null;
-    // Of a late attempt this may be too little, and then a turn counts as in vain that was not.
-    const leftMs = taskMs - (performance.now() - this.#aheadMs - now.startedMs);
-    if (now.number > attemptsOfOneLength || rank.short || leftMs >= this.#lastMs) return leftMs;
+    if (word === null) return leftMs < 0 ? null : taskMs;
+    let late = false;
+    if (word === unknown || now === unknown) {
+      // Given its whole time instead, a Task long over would be rebuilt as well, for nobody, and those behind it would wait for that.
+      if (leftMs < 0) return null;
+    } else {
+      if (now === null || now.number !== word.number || now.startedMs !== word.startedMs) return null;
+      // Of a late attempt this may be too little, and then a turn counts as in vain that was not.
+      leftMs = taskMs - (performance.now() - this.#aheadMs - now.startedMs);
+      late = now.number > attemptsOfOneLength;
+    }
+    if (late || rank.short || leftMs >= this.#lastMs) return leftMs;
     rank.short = true;
     return null;
   }

@@ -91,6 +91,43 @@ for (const skewMs of [0, 3_600_000, -3_600_000]) {
   });
 }
 
+test("a Task of which the server does not say when it began has the time from when it came here, as its Run came or as its turn does", async (context) => {
+  const { said, come, leave, tick, heard } = gate(context);
+  await come("a");
+  await come("early", "fails");
+  await come("known");
+  await tick(20_000);
+  await come("late", "fails");
+  said.set("known", "fails");
+  await tick(8_000);
+  await leave("a", false);
+  await tick(3_000);
+  heard();
+  await leave("early", false);
+  assert.deepEqual(heard(), ["early left", "known given back", "known fails as given back", "late passed"], "one came 31 s ago, and the other has 19 s left");
+});
+
+test("one that once had too little time gets the next turn whatever its time, but none once its Task is over by the gate's clock", async (context) => {
+  const { said, attempt, come, leave, tick, heard } = gate(context);
+  await come("a");
+  await come("before");
+  await come("known", "fails");
+  said.set("before", attempt(2));
+  await tick(25_000);
+  heard();
+  await leave("a");
+  assert.deepEqual(heard(), ["a left", "before given back", "before fails as given back", "known given back", "known fails as given back"], "5 s are less than the last one took");
+  await come("b");
+  await come("before", attempt(2));
+  await come("known");
+  await tick(4_000);
+  await leave("b", false);
+  await tick(28_000);
+  heard();
+  await leave("before");
+  assert.deepEqual(heard(), ["before left", "known given back", "known fails as given back"], "it came 32 s ago");
+});
+
 test("a Run for which the server does not say keeps its turn, and the first such answer is told", async (context) => {
   const { said, attempt, come, leave, heard } = gate(context);
   await come("a");
@@ -203,19 +240,37 @@ test("an instance awaits its turn until its second one was in vain", async (cont
   assert.equal(awaits("b"), false, "it may be broken");
 });
 
+test("an instance over which the gate was opened awaits nothing any more, though its turn may never end", async (context) => {
+  const { at, attempt, come, leave, tick } = gate(context);
+  await come("a");
+  await come("b");
+  await tick(taskMs - 1);
+  assert.equal(at.awaits("W-a"), true);
+  await tick(1);
+  assert.deepEqual([at.awaits("W-a"), at.awaits("W-b")], [false, true]);
+  await tick(1_000);
+  await leave("a");
+  await come("a", attempt(2));
+  assert.equal(at.awaits("W-a"), false, "it may take as long again");
+  await leave("b");
+  await leave("a");
+  await come("a");
+  assert.equal(at.awaits("W-a"), true, "it was rebuilt in time");
+});
+
 /**
  * When each of a crowd of Runs is rebuilt, `null` for never: `first` at once, each of so many ms of the Worker's one thread, and later
  * one of `newcomer.costMs` every `newcomer.everyMs`. The server begins the next attempt once a Task's time ran out, and gives it more
- * time from the fourth on; of a Task that was given back early it learns at once for the first attempt alone.
+ * time from the fourth on; of a Task that was given back early it learns at once for the first attempt alone. It `answers` the gate or not.
  */
-async function rebuilt(context: TestContext, first: readonly number[], untilMs: number, newcomer?: Readonly<{ costMs: number; everyMs: number }>): Promise<readonly (number | null)[]> {
+async function rebuilt(context: TestContext, first: readonly number[], untilMs: number, newcomer?: Readonly<{ costMs: number; everyMs: number }>, answers = true): Promise<readonly (number | null)[]> {
   const { said, come, leave, tick, now, heard } = gate(context);
   interface Run { readonly id: string; readonly costMs: number; attempt: Attempt; held: Attempt; leftMs: number; homeMs: number | null }
   const runs = new Map<string, Run>();
   const [working, away] = [new Set<Run>(), new Set<Run>()];
   const endMs = ({ attempt: { number, startedMs } }: Run): number => startedMs + (number <= 3 ? taskMs : taskMs + 5_000 * 2 ** (number - 4));
-  const next = (run: Run, startedMs: number): void => { run.attempt = { number: run.attempt.number + 1, startedMs }; said.set(run.id, run.attempt); };
-  const comes = (run: Run): Promise<void> => { run.held = run.attempt; return come(run.id, run.attempt); };
+  const next = (run: Run, startedMs: number): void => { run.attempt = { number: run.attempt.number + 1, startedMs }; said.set(run.id, answers ? run.attempt : "fails"); };
+  const comes = (run: Run): Promise<void> => { run.held = run.attempt; return come(run.id, answers ? run.attempt : "fails"); };
   const born = (costMs: number): Promise<void> => {
     const attempt = { number: 1, startedMs: now() };
     const run: Run = { id: String(runs.size), costMs, attempt, held: attempt, leftMs: costMs, homeMs: null };
@@ -262,6 +317,11 @@ test("no Run starves among newcomers", async (context) => {
     const last = lastOf((await rebuilt(inner, Array<number>(6).fill(17_000), 600_000, { costMs: 17_000, everyMs: 20_000 })).slice(0, 6));
     assert.ok(last <= 360_000, String(last));
   });
+});
+
+test("twelve get home about as fast where the server says nothing of their Tasks", async (context) => {
+  const last = lastOf(await rebuilt(context, Array<number>(12).fill(5_600), 600_000, undefined, false));
+  assert.ok(last <= 130_000, String(last));
 });
 
 test("one that takes longer than its Task may costs eleven good ones little, and gets home once the server gives it the time", async (context) => {
