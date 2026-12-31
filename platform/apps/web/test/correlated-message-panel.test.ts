@@ -87,7 +87,7 @@ const base = {
     startCapabilities: { messageStarts: [], timerStarts: [] },
   },
   correlatedMessage: {
-    catchEventId: "Catch_Settlement",
+    catchEventIds: ["Catch_Settlement"],
     channel: {
       kind: "operationMessage",
       interfaceId: "SettlementInterface",

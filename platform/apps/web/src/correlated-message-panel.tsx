@@ -4,6 +4,7 @@ import type { FormEvent, ReactNode } from "react";
 import {
   DefinitionCorrelatedMessageResolutionKind,
   DefinitionCorrelatedMessageSemanticOutcomeKind,
+  isSameCorrelatedMessageAddress,
 } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionCorrelatedMessageCapabilities,
@@ -39,7 +40,7 @@ export function CorrelatedMessagePanel({
 }: CorrelatedMessagePanelProps) {
   const [capabilities, setCapabilities] =
     useState<DefinitionCorrelatedMessageCapabilities | null>(null);
-  const [selectedCatchEventId, setSelectedCatchEventId] = useState("");
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const [commandId, setCommandId] = useState<string>(
     () => globalThis.crypto.randomUUID(),
   );
@@ -52,14 +53,13 @@ export function CorrelatedMessagePanel({
   useEffect(() => {
     let current = true;
     setCapabilities(null);
-    setSelectedCatchEventId("");
+    setSelectedIndex(0);
     setPublication(null);
     setFailure(null);
     setBusy("load");
     void api.getCapabilities(definition).then((result) => {
       if (!current) return;
       setCapabilities(result);
-      setSelectedCatchEventId(result.messages[0]?.catchEventId ?? "");
     }).catch((cause: unknown) => {
       if (current) setFailure(failureOf(cause));
     }).finally(() => {
@@ -70,9 +70,7 @@ export function CorrelatedMessagePanel({
     };
   }, [api, definition]);
 
-  const selected = capabilities?.messages.find(
-    ({ catchEventId }) => catchEventId === selectedCatchEventId,
-  );
+  const selected = capabilities?.messages[selectedIndex];
 
   async function publish(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -84,7 +82,7 @@ export function CorrelatedMessagePanel({
         commandId,
         capabilities,
         selected,
-        { payload: { kind: "string", value: messageValue } },
+        { kind: "string", value: messageValue },
       ));
     } catch (cause: unknown) {
       setFailure(failureOf(cause));
@@ -99,11 +97,8 @@ export function CorrelatedMessagePanel({
     try {
       const result = await api.getCapabilities(definition);
       setCapabilities(result);
-      setSelectedCatchEventId((current) =>
-        result.messages.some(({ catchEventId }) => catchEventId === current)
-          ? current
-          : result.messages[0]?.catchEventId ?? ""
-      );
+      setSelectedIndex(selected === undefined ? 0
+        : Math.max(0, result.messages.findIndex((message) => isSameCorrelatedMessageAddress(message, selected))));
     } catch (cause: unknown) {
       setFailure(failureOf(cause));
     } finally {
@@ -143,29 +138,29 @@ export function CorrelatedMessagePanel({
       ) : (
         <>
           <div className={styles.capabilities} aria-label="Published correlated Message capabilities">
-            {capabilities.messages.map((capability) => (
+            {capabilities.messages.map((capability, index) => (
               <CorrelatedMessageCapability
-                key={capability.catchEventId}
+                key={index}
                 capability={capability}
-                selected={capability.catchEventId === selectedCatchEventId}
+                selected={index === selectedIndex}
               />
             ))}
           </div>
           <form className={styles.form} onSubmit={(event) => { void publish(event); }}>
             {capabilities.messages.length > 1 ? (
               <label>
-                Catch Event
+                Message
                 <select
-                  name="catchEventId"
-                  value={selectedCatchEventId}
+                  name="message"
+                  value={selectedIndex}
                   onChange={(event) => {
-                    setSelectedCatchEventId(event.currentTarget.value);
+                    setSelectedIndex(Number(event.currentTarget.value));
                     setPublication(null);
                   }}
                 >
-                  {capabilities.messages.map((capability) => (
-                    <option key={capability.catchEventId} value={capability.catchEventId}>
-                      {capability.catchEventId}
+                  {capabilities.messages.map(({ channel, correlationKeyId }, index) => (
+                    <option key={index} value={index}>
+                      {`${channel.messageId} (${channel.interfaceId} / ${channel.interfaceOperationId}), key ${correlationKeyId}`}
                     </option>
                   ))}
                 </select>
@@ -223,6 +218,10 @@ export function CorrelatedMessagePanel({
   );
 }
 
+function ElementIds({ ids }: Readonly<{ ids: readonly string[] }>) {
+  return ids.map((id, index) => <span key={id}>{index === 0 ? null : ", "}<code>{id}</code></span>);
+}
+
 function CorrelatedMessageCapability({
   capability,
   selected,
@@ -233,8 +232,8 @@ function CorrelatedMessageCapability({
   return (
     <dl aria-current={selected ? "true" : undefined}>
       <div>
-        <dt>Catch Event</dt>
-        <dd><code>{capability.catchEventId}</code></dd>
+        <dt>Awaited at</dt>
+        <dd><ElementIds ids={capability.catchEventIds} /></dd>
       </div>
       <div>
         <dt>Interface Operation</dt>
@@ -325,8 +324,8 @@ function ResultFrame({
           <dd>{publication.resolution.ingressOrdinal ?? "Not assigned"}</dd>
         </div>
         <div>
-          <dt>Catch Event</dt>
-          <dd><code>{publication.correlatedMessage.catchEventId}</code></dd>
+          <dt>Message</dt>
+          <dd><code>{publication.correlatedMessage.channel.messageId}</code></dd>
         </div>
       </dl>
     </div>

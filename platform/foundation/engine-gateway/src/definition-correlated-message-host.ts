@@ -2,9 +2,9 @@
  * The port Product 2's correlated Message service consumes: target-free capability discovery and publication over
  * exact admitted definition bytes, and its realization over the engine's Message publication.
  *
- * Discovery lists each correlated catch the engine publishes for the definition (`correlatedChannels`) on an operation
- * channel with its one correlation key. A publication is the engine's executions-only publication on that channel to the
- * stored version's deployment, with the catch's key as its one criterion, which the engine delivers to the one instance
+ * Discovery lists each operation channel and correlation key that a correlated catch of the definition waits for
+ * (`correlatedChannels`) once, with the elements that do. A publication is the engine's executions-only publication on that channel to the
+ * stored version's deployment, with that key as its one criterion, which the engine delivers to the one instance
  * whose key matches at delivery time. A deployment that serves no Messages answers both operations `unavailable` with
  * its host refusal code.
  */
@@ -33,7 +33,8 @@ export type DefinitionCorrelationIdentity = StoredDefinitionVersion & Readonly<{
 }>;
 
 export type DefinitionCorrelatedMessageCapability = Readonly<{
-  catchEventId: string;
+  /** The elements that wait for it, each named once; two called files may give the same name to an element each. */
+  catchEventIds: readonly [string, ...string[]];
   channel: Readonly<{
     kind: "operationMessage";
     interfaceId: string;
@@ -197,19 +198,25 @@ const unserved: DefinitionCorrelationUnavailable = {
 };
 
 /**
- * Every correlated catch on an operation channel with exactly one criterion, the shape admission admits
+ * What every correlated catch waits for, an operation channel with exactly one criterion, the shape admission admits
  * (`message.correlation.channel`, `message.correlation.keys`); `null` when the engine publishes another.
  */
 function correlatedMessages(correlatedChannels: EngineDefinitionCapabilities["correlatedChannels"]): DefinitionCorrelatedMessageCapability[] | null {
-  const messages: DefinitionCorrelatedMessageCapability[] = [];
+  const messages = new Map<string, DefinitionCorrelatedMessageCapability>();
   for (const { channel, catches } of correlatedChannels) {
     for (const { elementId, criteria } of catches) {
       const [criterion] = criteria;
       if (channel.kind !== "operationMessage" || criterion === undefined || criteria.length !== 1) return null;
-      messages.push({ catchEventId: elementId, channel: { ...channel }, correlationKeyId: criterion.key });
+      const key = JSON.stringify([channel.interfaceId, channel.interfaceOperationId, channel.messageId, criterion.key]);
+      const { catchEventIds } = messages.get(key) ?? { catchEventIds: [elementId] };
+      messages.set(key, {
+        catchEventIds: catchEventIds.includes(elementId) ? catchEventIds : [...catchEventIds, elementId],
+        channel: { ...channel },
+        correlationKeyId: criterion.key,
+      });
     }
   }
-  return messages;
+  return [...messages.values()];
 }
 
 function semantic(commandId: string, ingressOrdinal: number,
@@ -309,8 +316,7 @@ export class BpmnDefinitionCorrelatedMessageGateway implements DefinitionCorrela
       return { status: DefinitionCorrelatedMessagePublicationStatus.IntegrityFailure, evidence: resolved.evidence };
     }
     const messages = correlatedMessages(await this.#channels(resolved.compilation, request.definition.version)) ?? [];
-    if (!messages.some((message) => message.catchEventId === request.message.catchEventId &&
-        message.correlationKeyId === request.message.correlationKeyId &&
+    if (!messages.some((message) => message.correlationKeyId === request.message.correlationKeyId &&
         message.channel.messageId === request.message.channel.messageId &&
         message.channel.interfaceId === request.message.channel.interfaceId &&
         message.channel.interfaceOperationId === request.message.channel.interfaceOperationId)) {

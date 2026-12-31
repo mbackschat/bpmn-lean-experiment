@@ -3,6 +3,7 @@ import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import {
   DefinitionCorrelatedMessageResolutionKind,
   DefinitionCorrelatedMessageSemanticOutcomeKind,
+  isSameCorrelatedMessageAddress,
 } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionCorrelatedMessageCapabilities,
@@ -73,16 +74,14 @@ export class DefinitionCorrelatedMessageService
       return { status: DefinitionCorrelatedMessagePublishStatus.DefinitionNotFound };
     }
     const messages = await this.#describeMessages(loaded);
-    const matches = messages.filter(
-      ({ catchEventId }) => catchEventId === snapshot.catchEventId,
-    );
+    const matches = messages.filter((message) => isSameCorrelatedMessageAddress(message, snapshot));
     if (matches.length === 0) {
       return { status: DefinitionCorrelatedMessagePublishStatus.CapabilityNotFound };
     }
     const selected = matches[0];
     if (matches.length !== 1 || selected === undefined) {
       throw new DefinitionCorrelatedMessageIntegrityError(
-        "reconstructed definition repeated one correlated Message Catch Event identity",
+        "reconstructed definition repeated one correlated Message channel and key",
       );
     }
     const result = await this.#dependencies.host.publish({
@@ -185,7 +184,7 @@ function cloneCapability(
   capability: DefinitionCorrelatedMessageCapability,
 ): PublicCorrelatedMessageCapability {
   return {
-    catchEventId: capability.catchEventId,
+    catchEventIds: [...capability.catchEventIds],
     channel: { ...capability.channel },
     correlationKeyId: capability.correlationKeyId,
   };
@@ -203,7 +202,7 @@ function snapshotCommand(
   command: DefinitionCorrelatedMessagePublishCommand,
 ): DefinitionCorrelatedMessagePublishCommand {
   const definition = snapshotReference(command.definition);
-  requireNonempty(command.catchEventId, "catchEventId");
+  requireNonempty(command.correlationKeyId, "correlationKeyId");
   requireNonempty(command.commandId, "commandId");
   if (command.payload.kind !== "string") {
     throw new TypeError("payload.kind must be string");
@@ -211,8 +210,9 @@ function snapshotCommand(
   requireNonempty(command.payload.value, "payload.value");
   return {
     definition,
-    catchEventId: command.catchEventId,
     commandId: command.commandId,
+    channel: { ...command.channel },
+    correlationKeyId: command.correlationKeyId,
     payload: { kind: command.payload.kind, value: command.payload.value },
   };
 }

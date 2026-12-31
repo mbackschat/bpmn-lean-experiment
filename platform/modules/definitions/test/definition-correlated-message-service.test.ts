@@ -9,6 +9,7 @@ import {
   DefinitionCorrelatedMessageSemanticOutcomeKind as GatewayOutcomeKind,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
+  DefinitionCorrelatedMessageCapability,
   DefinitionCorrelatedMessageDescribeRequest,
   DefinitionCorrelatedMessageHost,
   DefinitionCorrelatedMessagePublishRequest,
@@ -44,7 +45,7 @@ const definition = {
   sourceOverlay: null,
 } as const satisfies DefinitionMetadata;
 const capability = {
-  catchEventId: "Catch_Settlement",
+  catchEventIds: ["Catch_Settlement"],
   channel: {
     kind: "operationMessage",
     interfaceId: "SettlementInterface",
@@ -59,7 +60,8 @@ const reference = {
 } as const satisfies DefinitionReference;
 const command = {
   definition: reference,
-  catchEventId: capability.catchEventId,
+  channel: capability.channel,
+  correlationKeyId: capability.correlationKeyId,
   commandId: "publish/invoice-42",
   payload: { kind: "string", value: "invoice-42" },
 } as const satisfies DefinitionCorrelatedMessagePublishCommand;
@@ -164,6 +166,9 @@ test("returns public absence and conflict states without dispatching another tar
   assert.equal(missingDefinition.describes.length, 0);
   assert.equal(missingDefinition.publishes.length, 0);
 
+  const otherChannel = createFixture({ describedMessages: [{ ...capability, channel: { ...capability.channel, messageId: "RefundReceived" } }] });
+  assert.deepEqual(await otherChannel.service.publish(command), { status: DefinitionCorrelatedMessagePublishStatus.CapabilityNotFound });
+
   const missingCapability = createFixture({ describedMessages: [] });
   assert.deepEqual(await missingCapability.service.publish(command), {
     status: DefinitionCorrelatedMessagePublishStatus.CapabilityNotFound,
@@ -248,7 +253,7 @@ test("a deployment that serves no Messages is unavailable, never a semantic outc
 type FixtureOptions = Readonly<{
   storedDefinition?: DefinitionMetadata | null;
   artifact?: Uint8Array | null;
-  describedMessages?: readonly typeof capability[];
+  describedMessages?: readonly DefinitionCorrelatedMessageCapability[];
   describeResult?: Awaited<ReturnType<DefinitionCorrelatedMessageHost["describe"]>>;
   publishResult?: Awaited<ReturnType<DefinitionCorrelatedMessageHost["publish"]>>;
 }>;

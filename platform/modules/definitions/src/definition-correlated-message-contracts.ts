@@ -1,7 +1,7 @@
 import type {
   DefinitionCorrelatedMessageCapabilities,
   DefinitionCorrelatedMessagePublication,
-  PublicCorrelatedMessagePayload,
+  PutDefinitionCorrelatedMessagePublicationRequest,
 } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionCorrelatedMessageHost,
@@ -13,11 +13,9 @@ import type {
   ExactArtifactStore,
 } from "./contracts.js";
 
-export type DefinitionCorrelatedMessagePublishCommand = Readonly<{
+export type DefinitionCorrelatedMessagePublishCommand = PutDefinitionCorrelatedMessagePublicationRequest & Readonly<{
   definition: DefinitionReference;
-  catchEventId: string;
   commandId: string;
-  payload: PublicCorrelatedMessagePayload;
 }>;
 
 export const DefinitionCorrelatedMessagePublishStatus = {

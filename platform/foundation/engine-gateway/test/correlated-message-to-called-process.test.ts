@@ -8,31 +8,42 @@ import {
   DefinitionCorrelatedMessagePublicationStatus, DefinitionStartStatus,
 } from "@bpmn-lean/platform-engine-gateway";
 import { engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
+import { decodeDefinitionCorrelatedMessageCapabilities } from "@bpmn-lean/platform-contracts";
 
 import { correlationProfile, limits, profileRelations, register, scenarioBytes, testContext, testHost } from "./support.ts";
 
-const caller = new TextEncoder().encode(`<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions_Order"
-  targetNamespace="https://bpmn-lean.org/scenarios/message-key-correlation"><bpmn:process id="Order" isExecutable="true">
-  <bpmn:startEvent id="Start"/><bpmn:callActivity id="Settle" calledElement="Process_SettlementCorrelation"/><bpmn:endEvent id="End"/>
-  <bpmn:sequenceFlow id="In" sourceRef="Start" targetRef="Settle"/><bpmn:sequenceFlow id="Out" sourceRef="Settle" targetRef="End"/></bpmn:process></bpmn:definitions>`);
-const channel = { kind: "operationMessage", interfaceId: "Interface_ClearingHouse", interfaceOperationId: "Operation_ConfirmSettlement", messageId: "Message_SettlementConfirmed" } as const;
-const message = { catchEventId: "MessageCatch_CorrelatedSettlement", channel, correlationKeyId: "CorrelationKey_SettlementReference" };
+const settlement = "Process_SettlementCorrelation";
 
-test("the version that calls the process offers its Message and delivers it, and the called version's own page reaches no called instance", async () => {
+/** A file whose one process calls these, one after the other. */
+function calling(processId: string, ...called: readonly [name: string, processId: string][]): Uint8Array {
+  const steps = ["Start", ...called.map(([name]) => name), "End"];
+  return new TextEncoder().encode(`<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="Definitions_${processId}"
+  targetNamespace="https://bpmn-lean.org/scenarios/message-key-correlation"><bpmn:process id="${processId}" isExecutable="true">
+  <bpmn:startEvent id="Start"/>${called.map(([name, element]) => `<bpmn:callActivity id="${name}" calledElement="${element}"/>`).join("")}<bpmn:endEvent id="End"/>
+  ${steps.slice(1).map((step, index) => `<bpmn:sequenceFlow id="Flow_${index}" sourceRef="${steps[index]}" targetRef="${step}"/>`).join("")}</bpmn:process></bpmn:definitions>`);
+}
+const channel = { kind: "operationMessage", interfaceId: "Interface_ClearingHouse", interfaceOperationId: "Operation_ConfirmSettlement", messageId: "Message_SettlementConfirmed" } as const;
+const message = { catchEventIds: ["MessageCatch_CorrelatedSettlement"], channel, correlationKeyId: "CorrelationKey_SettlementReference" };
+
+function deployment() {
   const host = testHost();
   const engine = new BpmnEngineGateway({ ...limits, host, profileRelations });
-  const deploy = async (bytes: Uint8Array, processId: string) => {
+  const deploy = async (bytes: Uint8Array, processId: string, version = 1) => {
     const sha256 = createHash("sha256").update(bytes).digest("hex");
-    await register(engine, { bytes, resources: [], sourceId: "s", expectedSha256: sha256, semanticProfile: correlationProfile, expectedProcessId: processId, version: 1 });
+    await register(engine, { bytes, resources: [], sourceId: "s", expectedSha256: sha256, semanticProfile: correlationProfile, expectedProcessId: processId, version });
     const compiled = await engine.compileDefinition({ bytes, resources: [], sourceId: "s", semanticProfile: correlationProfile, expectedSha256: undefined });
     assert.ok(compiled.status === DefinitionCompilationStatus.Accepted);
     return { bytes, resources: [], definition: {
-      processId, version: 1, source: { id: "s", sha256, byteLength: bytes.byteLength }, semanticProfile: correlationProfile, startCapabilities: compiled.startCapabilities,
+      processId, version, source: { id: "s", sha256, byteLength: bytes.byteLength }, semanticProfile: correlationProfile, startCapabilities: compiled.startCapabilities,
     } };
   };
-  const called = await deploy(await scenarioBytes("message-key-correlation/process.bpmn"), "Process_SettlementCorrelation");
-  const order = await deploy(caller, "Order");
-  const gateway = new BpmnDefinitionCorrelatedMessageGateway(testContext(host));
+  return { host, engine, deploy, gateway: new BpmnDefinitionCorrelatedMessageGateway(testContext(host)) };
+}
+
+test("the version that calls the process offers its Message and delivers it, and the called version's own page reaches no called instance", async () => {
+  const { host, engine, deploy, gateway } = deployment();
+  const called = await deploy(await scenarioBytes("message-key-correlation/process.bpmn"), settlement);
+  const order = await deploy(calling("Order", ["Settle", settlement]), "Order");
   for (const version of [called, order]) {
     assert.deepEqual(await gateway.describe(version), { status: DefinitionCorrelatedMessageCapabilityStatus.Available, messages: [message] });
   }
@@ -54,4 +65,31 @@ test("the version that calls the process offers its Message and delivers it, and
   };
   assert.deepEqual(await publish(called, "to-the-called-version"), { kind: "rejectedNoMatch" });
   assert.deepEqual(await publish(order, "to-the-calling-version"), { kind: "committed", target: { processInstanceId: calledInstance } });
+});
+
+test("a version offers one Message for each channel and key, however many of the files it calls wait with one element ID", async () => {
+  const { deploy, gateway } = deployment();
+  const settle = new TextDecoder().decode(await scenarioBytes("message-key-correlation/process.bpmn"));
+  const edited = (from: string, to: string) => new TextEncoder().encode(settle.replaceAll(from, to));
+  await deploy(edited("", ""), settlement);
+  await deploy(calling("Middle", ["Settle", settlement]), "Middle");
+  // The correction of the called file, and another file from the same template with a Message of its own.
+  await deploy(edited("Review settlement", "Review the settlement"), settlement, 2);
+  const refund = new TextDecoder().decode(edited(settlement, "Process_Refund")).replaceAll("Message_SettlementConfirmed", "Message_RefundConfirmed");
+  await deploy(new TextEncoder().encode(refund), "Process_Refund");
+  const top = await deploy(calling("Top", ["Middle_Call", "Middle"], ["Settle", settlement], ["Refund", "Process_Refund"]), "Top");
+
+  const described = await gateway.describe(top);
+  assert.ok(described.status === DefinitionCorrelatedMessageCapabilityStatus.Available);
+  const refundMessage = { ...message, channel: { ...channel, messageId: "Message_RefundConfirmed" } };
+  const byMessage = (left: typeof message, right: typeof message) => left.channel.messageId < right.channel.messageId ? -1 : 1;
+  assert.deepEqual([...described.messages as readonly typeof message[]].sort(byMessage), [refundMessage, message]);
+  const { definition } = top;
+  const stored = { ...definition, source: { kind: "bpmnSource", ...definition.source, declaredEncoding: "UTF-8", decodedAs: "UTF-8" }, sourceOverlay: null };
+  assert.equal(decodeDefinitionCorrelatedMessageCapabilities({ definition: stored, messages: described.messages }).messages.length, 2);
+  for (const each of described.messages) {
+    const answer = await gateway.publish({ ...top, message: each, commandId: each.channel.messageId, payload: { kind: "string", value: "ref-1" } });
+    assert.ok(answer.status === DefinitionCorrelatedMessagePublicationStatus.Resolved && "outcome" in answer.resolution, JSON.stringify(answer));
+    assert.deepEqual(answer.resolution.outcome, { kind: "rejectedNoMatch" });
+  }
 });

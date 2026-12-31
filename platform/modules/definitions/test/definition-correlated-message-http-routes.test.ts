@@ -45,7 +45,7 @@ const definition = {
   sourceOverlay: null,
 } as const;
 const correlatedMessage = {
-  catchEventId: "Catch/Settlement",
+  catchEventIds: ["Catch/Settlement"],
   channel: {
     kind: "operationMessage",
     interfaceId: "SettlementInterface",
@@ -71,6 +71,8 @@ const publication = {
   },
 } as const satisfies DefinitionCorrelatedMessagePublication;
 const putBody = {
+  channel: correlatedMessage.channel,
+  correlationKeyId: correlatedMessage.correlationKeyId,
   payload: { kind: "string", value: "invoice-42" },
 } as const satisfies PutDefinitionCorrelatedMessagePublicationRequest;
 
@@ -95,9 +97,8 @@ test("returns exact capabilities and every resolved publication as 200", async (
       processId: definition.processId,
       version: definition.version,
     },
-    catchEventId: correlatedMessage.catchEventId,
     commandId: publication.resolution.commandId,
-    payload: putBody.payload,
+    ...putBody,
   }]);
 });
 
@@ -106,7 +107,7 @@ test("rejects target smuggling and malformed bodies before service entry", async
     putRequest("{"),
     putRequest("{}"),
     putRequest(JSON.stringify({ ...putBody, processInstanceId: "caller-target" })),
-    putRequest(JSON.stringify({ payload: { ...putBody.payload, value: "" } })),
+    putRequest(JSON.stringify({ ...putBody, payload: { ...putBody.payload, value: "" } })),
     putRequest(
       '{"payload":{"kind":"string","value":"one","\\u0076alue":"two"}}',
     ),
@@ -315,7 +316,7 @@ function collectionUrl(): string {
 }
 
 function publicationUrl(): string {
-  return `${collectionUrl()}/Catch%2FSettlement/publications/command%2F42`;
+  return `${collectionUrl()}/publications/command%2F42`;
 }
 
 function validPutRequest(): Request {
@@ -341,7 +342,7 @@ async function responseCode(response: Response | null): Promise<string> {
 }
 
 test("a correlated Message is taken under a commandId of 1,024 bytes, and refused under a longer one with a sentence before service entry", async () => {
-  const under = (commandId: string) => putRequest(JSON.stringify(putBody), `${collectionUrl()}/Catch%2FSettlement/publications/${commandId}`);
+  const under = (commandId: string) => putRequest(JSON.stringify(putBody), `${collectionUrl()}/publications/${commandId}`);
   const longest = "c".repeat(1_024);
   const fixture = createFixture();
   assert.equal((await fixture.routes.handle(under(longest)))?.status, 200);
