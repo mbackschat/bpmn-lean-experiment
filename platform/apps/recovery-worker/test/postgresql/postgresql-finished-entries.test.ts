@@ -46,7 +46,8 @@ if (baseUrl === undefined) {
 
   function retryOf(id: string): BoundIncidentAction {
     const { instance: hostingInstance, locator } = processPublication(id);
-    const { incident } = failedEffect(id);
+    const { incident: { effect: { id: effectId, descriptor }, ...failure } } = failedEffect(id);
+    const incident = { ...failure, effect: { id: effectId, descriptor, arguments: [] } } as const;
     return { actionId: `retry-${id}`, actorId: "otto", hostingInstance, locator, incident, interaction: { kind: "retryIncident", incidentId: incident.id } };
   }
 
