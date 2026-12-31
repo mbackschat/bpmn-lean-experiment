@@ -29,15 +29,17 @@ const looks = [
 
 for (const path of looks) {
   test(`${path.split("?")[0]} stops waiting for a delivery when its client leaves`, { timeout: 5_000 }, async () => {
-    const { server, failures, waiting, statements } = await undeliveredServer();
+    const { server, reported, waiting, statements } = await undeliveredServer();
     try {
       const client = await sent(server.port, path);
       await waiting();
       client.destroy();
-      await failures.until(1);
-      const after = statements();
-      await new Promise((resolve) => setTimeout(resolve, 10 * wait.intervalMs));
-      assert.equal(statements(), after);
+      let before: number;
+      do {
+        before = statements();
+        await new Promise((resolve) => setTimeout(resolve, 10 * wait.intervalMs));
+      } while (statements() !== before);
+      assert.equal(reported(), 0, "a client that left is no failure of the server");
     } finally {
       await server.close();
     }
@@ -96,7 +98,7 @@ async function undeliveredServer() {
   assert.ok(address !== null && typeof address === "object");
   return {
     server: { port: address.port, close: () => new Promise<void>((resolve, reject) => { server.close((error) => error === undefined ? resolve() : reject(error)); }) },
-    failures: { until: (count: number) => until(() => recorded.reports.length >= count) },
+    reported: () => recorded.reports.length,
     statements: () => statements,
     waiting: () => until(() => statements >= 3),
   };

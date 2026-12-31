@@ -150,9 +150,11 @@ function hosted(sources: readonly unknown[], document: PopulationScenarioDocumen
         assert.ok("answer" in answered, "the ingress refuses no command in a scenario");
         const answer = answered.answer;
         const { atMs, chain, ...rest } = answer as Json;
-        // A Message delivery names its chain, which holds the target's instance; nothing else names one.
-        const target = (rest["resolution"] as Json)["target"] as Json | undefined;
-        assert.equal(chain !== null, target !== undefined && (rest["resolution"] as Json)["kind"] !== "fanOut");
+        // A Message names the chain it was delivered to, or the one whose unreadable key kept it from all; nothing else names one.
+        const resolution = rest["resolution"] as Json;
+        const delivered = resolution["target"] !== undefined && resolution["kind"] !== "fanOut";
+        const unreadable = typeof resolution["code"] === "string" && resolution["code"].startsWith("correlation-key-");
+        assert.equal(chain !== null, delivered || unreadable, `${String(json["commandId"])}: ${JSON.stringify(resolution).slice(0, 200)}`);
         if (typeof chain === "string") assert.ok(chains.has(chain), `${String(json["commandId"])}: chain ${chain}`);
         results.push({ ...rest, at: atMs } as JsonValue);
         break;
