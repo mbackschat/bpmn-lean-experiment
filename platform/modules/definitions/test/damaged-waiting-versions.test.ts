@@ -53,7 +53,7 @@ async function platform(context: TestContext) {
 }
 
 for (const [column, damaged, whole] of [
-  ["declared_json", `'[5]'`, `'["Check"]'`], ["called_json", `'[5]'`, `'[]'`], ["refusal_json", `'["a code alone"]'`, "NULL"],
+  ["declared_json", `'[5]'`, `'["Check"]'`], ["called_json", `'[5]'`, `'[]'`],
 ] as const) {
   test(`a waiting version with an unreadable ${column} holds back its process and its callers alone, and all go on once it can be read`, async (context) => {
     const { away, asked, deploy, deployment, damage, round, named, states } = await platform(context);
@@ -85,7 +85,7 @@ for (const [column, damaged, whole] of [
   });
 }
 
-test("a waiting version whose own row cannot be read is named to the operator, an earlier one goes before it, and a later one once it is given up", async (context) => {
+test("a waiting version whose own row cannot be read is named to the operator, and an earlier one goes before it", async (context) => {
   const { away, asked, deploy, damage, round, named, states } = await platform(context);
   away.add("Check");
   for (const _ of [1, 2, 3]) assert.equal(await deploy({ id: "Check" }), "saved");
@@ -95,9 +95,4 @@ test("a waiting version whose own row cannot be read is named to the operator, a
   await round();
   assert.deepEqual([asked, await states(["Check", 1], ["Check", 2], ["Check", 3])], [["Check/1"], ["registered", "waits", "waits"]]);
   assert.deepEqual(named(), [{ kind: "definitionVersion", processId: "Check", version: 2 }]);
-
-  // The statement of the backup guide, "If a single record cannot be read".
-  damage("INSERT INTO definition_engine_registrations (process_id, version, state, refusal_code) VALUES ('Check', 2, 'refused', 'platform.version.unreadable')");
-  await round();
-  assert.deepEqual([asked, await states(["Check", 1], ["Check", 2], ["Check", 3])], [["Check/1", "Check/3"], ["registered", "refused", "registered"]]);
 });

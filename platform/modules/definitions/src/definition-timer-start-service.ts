@@ -1,22 +1,22 @@
 import {
-  DiagnosedFailure, FailureDiagnosis, TimerStartEngineLack, TimerStartSetter, TimerStartState, TimerStartWish, maximumListedTimerStarts, publicationDefinition,
+  DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, TimerStartEngineLack, TimerStartSetter, TimerStartState, TimerStartWish, UndecodableValueError, maximumListedTimerStarts,
 } from "@bpmn-lean/platform-contracts";
-import type { PublicTimerStart, TimerStartListResponse, TimerStartSchedule } from "@bpmn-lean/platform-contracts";
+import type { PublicTimerStart, PublicationDefinitionIdentity, TimerStartListResponse, TimerStartSchedule } from "@bpmn-lean/platform-contracts";
 import type { DefinitionTimerHost, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
 
-import type { DefinitionReference, DefinitionRepository } from "./contracts.js";
-import { countingDamaged } from "./damaged-entries.js";
+import type { DefinitionEngineNames, DefinitionReference, DefinitionRepository } from "./contracts.js";
+import { countingDamaged, damagedEntry, type PassOver } from "./damaged-entries.js";
 import type {
   DefinitionTimerStartRepository, NewTimerStart, ProcessTimerStarts, StartByHand, StoredTimerStart, TimerStartChange, TimerStartChangeOutcome, TimerStartMark,
 } from "./definition-timer-start-contracts.js";
 import {
   DefinitionTimerRejectedError, answered, hasEnded, heldAfterLoss, heldByEngine, isHeldIn, isKnownLoss, markedTimer, needsNewAttention, nextOrder, standingIn,
-  toPublicTimerStart, wasReplacedByOrder, withoutActors,
+  toPublicTimerStart, wasReplacedByOrder, wishWithoutRecord, withoutActors,
 } from "./definition-timer-start-rules.js";
 
 type DefinitionTimerStartServiceOptions = Readonly<{
   repository: DefinitionTimerStartRepository;
-  definitions: Pick<DefinitionRepository, "get">;
+  definitions: Pick<DefinitionRepository, "get"> & DefinitionEngineNames;
   host: DefinitionTimerHost;
   now: () => number;
   /** What the installation wants of the timer of a process deployed for the first time without a choice. */
@@ -124,22 +124,32 @@ export class DefinitionTimerStartService {
   /**
    * Brings the timers of one process to what is wanted, the running version's first and then the end of those it replaced. A version that
    * waits for the engine or was refused leaves the timer of the running one alone. It throws when the engine cannot be asked, and when it
-   * lacks the running version, whose earlier ones then start nothing either. A timer that cannot be read stops the pass: what it was held or
-   * replaced by decides about the others.
+   * lacks the running version, whose earlier ones then start nothing either. Where the timer of the running version cannot be read, nothing is
+   * done. Any other record that cannot be read is thrown only once all others are settled.
    */
   async settle(processId: string): Promise<void> {
-    const stored = await this.options.repository.ofProcess(processId);
-    if (stored.running === null) return;
+    const damaged: DiagnosedFailure[] = [];
+    const passOver: PassOver = (one) => { damaged.push(one); };
+    const stored = await this.options.repository.ofProcess(processId, passOver);
+    const stopping = damaged.find(({ entry }) => entry?.version === undefined || entry.version === stored.running);
+    if (stopping !== undefined) throw stopping;
+    if (stored.running !== null) await this.#settleReadable(stored, damaged.flatMap(({ entry }) => entry?.version ?? []), passOver);
+    const [first, ...others] = damaged;
+    for (const other of others) this.options.reportFailure(other);
+    if (first !== undefined) throw first;
+  }
+
+  async #settleReadable(stored: ProcessTimerStarts, withoutRecord: readonly number[], passOver: PassOver): Promise<void> {
     const running = stored.timers.find(({ reference }) => reference.version === stored.running);
     const earlier = stored.timers.filter(({ reference }) => stored.running !== null && reference.version < stored.running);
     if (running !== undefined) {
       try {
-        const timer = await this.#asBefore(running, stored);
-        if (timer !== null) await this.#carry(timer, false);
+        const timer = await this.#asBefore(running, stored, withoutRecord);
+        if (timer !== null) await this.#carry(timer, false, passOver);
       } catch (error: unknown) {
         if (error instanceof DefinitionTimerRejectedError) {
           try {
-            await this.#holdNewest(earlier);
+            await this.#holdNewest(earlier, passOver);
           } catch (standInError: unknown) {
             // The caller is told this one, and the loss counts as known from now on.
             if (!isKnownLoss(error)) this.options.reportFailure(error);
@@ -154,7 +164,7 @@ export class DefinitionTimerStartService {
     let isFound = running !== undefined;
     for (const timer of earlier.toReversed()) {
       if (isFound && hasEnded(timer)) continue;
-      const isKnown = await this.#carry(timer, true);
+      const isKnown = await this.#carry(timer, true, passOver);
       isFound ||= isKnown;
     }
   }
@@ -163,14 +173,15 @@ export class DefinitionTimerStartService {
    * Holds the timer that an engine without the running version has of the newest earlier one, which runs there whatever these records say
    * of it. It is asked at every reading for as long as the engine lacks the running version, since it can be put back again.
    */
-  async #holdNewest(earlier: readonly StoredTimerStart[]): Promise<void> {
-    for (const timer of earlier.toReversed()) if (await this.#standIn(timer)) return;
+  async #holdNewest(earlier: readonly StoredTimerStart[], passOver: PassOver): Promise<void> {
+    for (const timer of earlier.toReversed()) if (await this.#standIn(timer, passOver)) return;
   }
 
-  /** `false` where the engine lacks this version as well. */
-  async #standIn(stored: StoredTimerStart): Promise<boolean> {
+  /** `false` where the engine lacks this version as well, or cannot be asked of it. */
+  async #standIn(stored: StoredTimerStart, passOver: PassOver): Promise<boolean> {
     const { host, now, repository } = this.options;
-    const definition = await this.#identity(stored.reference);
+    const definition = await this.#engineName(stored.reference, passOver);
+    if (definition === null) return false;
     let timer = stored;
     let order: DefinitionTimerOrder | null = null;
     for (let orders = 0; orders < ordersInOnePass; orders += 1) {
@@ -196,17 +207,26 @@ export class DefinitionTimerStartService {
   /**
    * A timer whose `active` was taken over is not begun before the engine told the timer it was taken over from, which an operator may
    * hold although these records do not know it (`isHeldIn`). Where that one was replaced and no stored version did it, the platform lost
-   * the version that did, whose state nobody knows. `null` when somebody wrote the row meanwhile.
+   * the version that did, whose state nobody knows. Nobody knows it either where the engine has none for a version `withoutRecord`, or cannot
+   * be asked because the version's own record cannot be read. `null` when somebody wrote the row meanwhile.
    */
-  async #asBefore(timer: StoredTimerStart, { replaced, timers }: ProcessTimerStarts): Promise<StoredTimerStart | null> {
+  async #asBefore(timer: StoredTimerStart, { replaced, timers }: ProcessTimerStarts, withoutRecord: readonly number[]): Promise<StoredTimerStart | null> {
     const { host, now } = this.options;
     if (timer.engine !== null || timer.beginsHeld) return timer;
     let taker = timer;
     while (taker.setBy === TimerStartSetter.Inherited) {
-      const before = timers.findLast(({ reference }) => reference.version < taker.reference.version);
+      const { version } = taker.reference;
+      const before = timers.findLast(({ reference }) => reference.version < version);
+      const unread = withoutRecord.findLast((other) => other < version);
+      if (unread !== undefined && unread > (before?.reference.version ?? 0)) {
+        const wish = await this.#wishInEngine({ processId: timer.reference.processId, version: unread });
+        return wish === TimerStartWish.Active ? timer : await this.#held(timer, wish === null ? heldAfterLoss : heldByEngine);
+      }
       if (before === undefined) return timer;
       if (hasEnded(before)) return before.wanted === TimerStartWish.Held ? await this.#held(timer, heldByEngine) : timer;
-      const answer = await host.read(await this.#identity(before.reference), before.startEventId);
+      const definition = await this.#engineName(before.reference, () => undefined);
+      if (definition === null) return await this.#held(timer, heldAfterLoss);
+      const answer = await host.read(definition, before.startEventId);
       if (answer.kind === "known") {
         if (before.reference.version === replaced && wasReplacedByOrder(answer.timer, before)) return await this.#held(timer, heldAfterLoss);
         return isHeldIn(answer.timer, before, now()) ? await this.#held(timer, heldByEngine) : timer;
@@ -217,15 +237,37 @@ export class DefinitionTimerStartService {
     return timer;
   }
 
+  /** What the engine tells of a version whose timer has no record that can be read, `null` where it tells nothing. */
+  async #wishInEngine(reference: DefinitionReference): Promise<TimerStartWish | null> {
+    const { definitions, host } = this.options;
+    try {
+      const [name, definition] = [await definitions.engineName(reference), await definitions.get(reference)];
+      const start = definition?.startCapabilities.timerStarts[0];
+      if (name === null || start === undefined) return null;
+      const answer = await host.read(name, start.startEventId);
+      return answer.kind === "known" ? wishWithoutRecord(answer.timer) : null;
+    } catch (error: unknown) {
+      if (error instanceof UndecodableValueError) return null;
+      throw error;
+    }
+  }
+
   async #held(timer: StoredTimerStart, held: typeof heldByEngine): Promise<StoredTimerStart | null> {
     const next = held(timer, this.options.now());
     return await this.options.repository.replace(timer, next) ? { ...next, writes: timer.writes + 1 } : null;
   }
 
-  /** `false` where the engine lacks the version of a superseded timer; a running one that it lacks is thrown. */
-  async #carry(stored: StoredTimerStart, isSuperseded: boolean): Promise<boolean> {
+  /**
+   * `false` where the engine lacks the version of a superseded timer or cannot be asked of it; a running one that it lacks is thrown. The
+   * engine ends a superseded timer by itself before its next date, so one that nobody can name to it starts nothing more.
+   */
+  async #carry(stored: StoredTimerStart, isSuperseded: boolean, passOver: PassOver): Promise<boolean> {
     const { host, now, repository } = this.options;
-    const definition = await this.#identity(stored.reference);
+    const definition = await this.#engineName(stored.reference, passOver);
+    if (definition === null) {
+      if (isSuperseded) await repository.replace(stored, answered(stored, null, { kind: "missing" }, now(), true));
+      return false;
+    }
     let timer = stored;
     for (let orders = 0; orders < ordersInOnePass; orders += 1) {
       const next = nextOrder(timer, isSuperseded);
@@ -247,9 +289,16 @@ export class DefinitionTimerStartService {
     throw new Error("the engine's timer of a definition version changed at every order");
   }
 
-  async #identity(reference: DefinitionReference) {
-    const definition = await this.options.definitions.get(reference);
-    if (definition === null) throw new TypeError("a stored timer belongs to no stored definition version");
-    return publicationDefinition(definition);
+  /** `null` where the record of the version cannot be read, which `passOver` is told. */
+  async #engineName(reference: DefinitionReference, passOver: PassOver): Promise<PublicationDefinitionIdentity | null> {
+    try {
+      const name = await this.options.definitions.engineName(reference);
+      if (name === null) throw new TypeError("a stored timer belongs to no stored definition version");
+      return name;
+    } catch (error: unknown) {
+      if (!(error instanceof UndecodableValueError)) throw error;
+      passOver(damagedEntry(DamagedEntryKind.DefinitionVersion, { process_id: reference.processId, version: reference.version }, error));
+      return null;
+    }
   }
 }

@@ -220,8 +220,8 @@ test("a version that a standing engine does not take asks for whoever operates t
 });
 
 /** A pending caller whose called process then came with other profile options, which the engine refuses for that alone. */
-async function unfitCaller() {
-  const made = platform();
+async function unfitCaller(databaseFile?: string) {
+  const made = platform(undefined, databaseFile);
   made.failing.set("Check", [made.down, made.down]);
   await made.deploy(file({ id: "Check" }), standardReading);
   assert.equal((await made.deploy(file({ id: "Order", calls: ["Check"] })))[0], 409);
@@ -232,6 +232,27 @@ async function unfitCaller() {
 
 test("a version refused for what it calls stays pending, and a deployment that ends the reason brings it into use", async () => {
   const { deploy, deployment, state } = await unfitCaller();
+  assert.equal((await deploy(file({ id: "Check" })))[0], 201);
+  await deployment.reconcileAll(unreported);
+  assert.deepEqual(await state("Order", 1), { state: "registered" });
+});
+
+test("stored words of a refusal that cannot be read count as none, and the next question to the engine writes them again", async (context) => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-refusal-"));
+  context.after(async () => { await rm(root, { recursive: true, force: true }); });
+  const databaseFile = join(root, "definitions.sqlite");
+  const { asked, calls, deploy, deployment, state } = await unfitCaller(databaseFile);
+  const { refusal } = await calls("Order", 1);
+  assert.equal(refusal?.code, "host.call.options");
+  const database = new DatabaseSync(databaseFile);
+  database.exec(`UPDATE definition_processes SET refusal_json = '["a code alone"]' WHERE process_id = 'Order'`);
+  database.close();
+  assert.equal((await calls("Order", 1)).refusal, null);
+  asked.length = 0;
+  const told: unknown[] = [];
+  await deployment.reconcileAll({ reportFailure: (error) => { told.push(error); } });
+  assert.deepEqual([asked, (await calls("Order", 1)).refusal], [["Order/1"], refusal]);
+  assert.ok(told.every((error) => !(error instanceof DiagnosedFailure) || error.diagnosis === FailureDiagnosis.EngineCallsUnfit), "no damage is told");
   assert.equal((await deploy(file({ id: "Check" })))[0], 201);
   await deployment.reconcileAll(unreported);
   assert.deepEqual(await state("Order", 1), { state: "registered" });

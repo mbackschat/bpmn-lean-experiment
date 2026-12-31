@@ -1,5 +1,5 @@
-import { DamagedEntryKind } from "@bpmn-lean/platform-contracts";
-import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, publicationDefinition } from "@bpmn-lean/platform-contracts";
+import type { HumanTaskCatalogV1, PublicationDefinitionIdentity } from "@bpmn-lean/platform-contracts";
 import type { RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 import type {
   PostgresqlRuntime,
@@ -46,6 +46,7 @@ import { insertPostgresqlTimerStart } from "./postgresql-definition-timer-start-
 import {
   decodeBoundHumanTaskCatalog,
   decodeDefinitionMetadata,
+  decodeEngineName,
   encodePostgresqlText,
   encodeBoundHumanTaskCatalog,
   metadataSqlValues,
@@ -423,6 +424,17 @@ export class PostgresqlDefinitionRepository implements
     });
     const row = result.rows[0];
     return row === undefined ? null : decodeDefinitionMetadata(row);
+  }
+
+  async engineName(reference: DefinitionReference): Promise<PublicationDefinitionIdentity | null> {
+    const { rows: [row] } = await this.#runtime.query({
+      text: `
+        SELECT source_sha256, semantic_profile, source_overlay_id, source_overlay_sha256 FROM bpmn_platform.definition_versions
+        WHERE process_id = $1 AND version = $2
+      `,
+      values: [encodePostgresqlText(reference.processId), reference.version],
+    });
+    return row === undefined ? null : publicationDefinition({ ...reference, ...decodeEngineName(row) });
   }
 
   async getHumanTaskCatalog(

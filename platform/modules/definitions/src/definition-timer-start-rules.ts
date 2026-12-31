@@ -216,6 +216,15 @@ export function wasReplacedByOrder({ state, revision }: DefinitionTimer, { engin
   return state === TimerStartState.Replaced && revision > (engine?.revision ?? 1);
 }
 
+/**
+ * What a new version takes over from the engine's timer `before` where the record of that one cannot be read: `null` where nobody knows.
+ * Of the ends, only the one by an order tells nothing: a held timer has no dates, so one that ended by itself was active.
+ */
+export function wishWithoutRecord({ state, revision }: DefinitionTimer): TimerStartWish | null {
+  if (state === TimerStartState.Held) return TimerStartWish.Held;
+  return state === TimerStartState.Replaced && revision > 1 ? null : TimerStartWish.Active;
+}
+
 /** A timer wanted `active` from before the platform lost a version, whose own state nobody knows. */
 export function heldAfterLoss(timer: StoredTimerStart, nowEpochMs: number): StoredTimerStart {
   return wishing(timer, TimerStartWish.Held, TimerStartSetter.Recovered, null, nowEpochMs);

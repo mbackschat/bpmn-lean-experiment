@@ -352,7 +352,7 @@ if (baseUrl === undefined) {
     };
     const entry = { kind: "definitionVersion", processId: "Check", version: 1 };
     const order = ["Order", 1, ["Order", "Order_2"], ["Score"], null, undefined];
-    assert.deepEqual(await damaged("refusal_json", '["a code alone"]'), [["Check", 1, ["Check", "Check_2"], ["Score"], null, entry], order]);
+    assert.deepEqual(await damaged("refusal_json", '["a code alone"]'), [["Check", 1, ["Check", "Check_2"], ["Score"], null, undefined], order], "words for the page alone");
     assert.deepEqual(await damaged("called_json", "[5]"), [["Check", 1, ["Check", "Check_2"], [], null, entry], order]);
     assert.deepEqual(await damaged("declared_json", "[5]"), [["Check", 1, ["Check"], [], null, entry], order]);
   });

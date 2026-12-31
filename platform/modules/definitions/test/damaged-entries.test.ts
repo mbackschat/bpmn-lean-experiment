@@ -5,6 +5,7 @@ import test from "node:test";
 
 import { DefinitionHttpRoutes } from "@bpmn-lean/platform-definitions";
 
+import { guide, inLocalMode, printedBlocks } from "../../../../scripts/backup-guide-commands.ts";
 import { nightly, timerEngine, timerInstallation } from "./support/timer-start-platform.ts";
 
 test("the lists of the processes, of the versions and of the timers go on without a damaged one and count it", async (context) => {
@@ -38,7 +39,7 @@ test("the lists of the processes, of the versions and of the timers go on withou
   assert.deepEqual(platform.damaged, [version, version, timer], "each reading that lacks one names it");
 });
 
-test("a deployment beside an earlier timer that cannot be read is answered, and the timers of its process wait until it can", async (context) => {
+test("the timer of a version deployed after one whose timer cannot be read goes on as the engine tells of that one, which is replaced once it can be read", async (context) => {
   const clock = { nowMs: Date.parse("2027-01-01T00:00:00.000Z") };
   const installation = await timerInstallation(context, clock);
   const engine = timerEngine(clock);
@@ -49,14 +50,12 @@ test("a deployment beside an earlier timer that cannot be read is answered, and 
   database.exec("UPDATE definition_timer_starts SET engine_timer_json = 'no timer'");
   engine.calls.length = 0;
 
-  assert.equal((await platform.deploy(nightly("two")))?.pending, true);
-  assert.deepEqual([engine.calls, platform.damaged], [[], [{ kind: "timerStart", processId: "Nightly", version: 1 }]]);
-  assert.equal((await platform.service.get({ processId: "Nightly", version: 2 }))?.pending, true);
+  assert.deepEqual([(await platform.deploy(nightly("two")))?.state, (await platform.service.get({ processId: "Nightly", version: 2 }))?.pending], ["active", false]);
+  assert.deepEqual([engine.calls, platform.damaged], [["read Nightly/1", "active Nightly/2@0"], [{ kind: "timerStart", processId: "Nightly", version: 1 }]]);
   await assert.rejects(platform.service.get({ processId: "Nightly", version: 1 }), "nobody may take it for a version without a timer");
 
-  // The statement of the backup guide, "If a single record cannot be read": the engine is asked for all of it anew.
-  database.exec(`UPDATE definition_timer_starts SET schedule_json = NULL, engine_state = NULL, engine_timer_json = NULL, next_due_epoch_ms = NULL,
-    read_at_epoch_ms = NULL, confirmed = 0, writes = writes + 1 WHERE version = 1`);
+  const [readAnew] = await printedBlocks(guide, "Having a timer read anew", "sql");
+  database.exec(inLocalMode(readAnew!));
   await platform.service.settle("Nightly");
   assert.equal((await platform.service.get({ processId: "Nightly", version: 2 }))?.pending, false);
   assert.equal((await platform.service.get({ processId: "Nightly", version: 1 }))?.state, "replaced", "it starts nothing beside the new one");

@@ -3,7 +3,7 @@ import type { SQLOutputValue } from "node:sqlite";
 import { DamagedEntryKind, UndecodableValueError, decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
 import { storedTexts } from "./definition-values.js";
 
-import { failTheList, readableEntries, type PassOver } from "./damaged-entries.js";
+import { failTheList, passOverBefore, readableEntries, type PassOver } from "./damaged-entries.js";
 import type { NewDefinitionMetadata } from "./contracts.js";
 import { confirmedProcessInstancesTableSql, requireDefinitionDatabaseSchemaEpoch } from "./database-schema-epoch.js";
 import { timerReadIntervals } from "./definition-timer-start-contracts.js";
@@ -64,7 +64,7 @@ export class SqliteDefinitionTimerStartRepository implements DefinitionTimerStar
 
   async change(change: TimerStartChange): Promise<TimerStartChangeOutcome> {
     return immediately(this.#database, () => {
-      const { outcome, writes } = changedTimers(this.#ofProcess(change.reference.processId), change);
+      const { outcome, writes } = changedTimers(this.#ofProcess(change.reference.processId, passOverBefore(change.reference.version)), change);
       for (const { read, next } of writes) this.#replace(read, next);
       return outcome;
     });

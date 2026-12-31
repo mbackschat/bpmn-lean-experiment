@@ -103,7 +103,7 @@ export function sourceText({ setBy: { by, actorId, fromVersion } }: Pick<PublicT
     case TimerStartSetter.Update:
       return "Held by an update of this platform, since the version never started anything by itself before";
     case TimerStartSetter.Recovered:
-      return "Decided after this platform had lost a version of the process";
+      return "Decided after this platform had lost a version of the process or could not read its record";
   }
 }
 

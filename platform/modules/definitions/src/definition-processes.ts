@@ -45,10 +45,9 @@ export function decodePending(reference: PendingDefinitionReference, row: Row): 
   };
   const declared = read(() => decodeProcesses(processId, row.declared_json, "[]").declared, [processId]);
   const called = read(() => decodeProcesses(processId, row.declared_json == null ? null : "[]", row.called_json).called, []);
-  const refusal = read(() => decodeRefusal(row.refusal_json), null);
-  const error = declared.error ?? called.error ?? refusal.error;
+  const error = declared.error ?? called.error;
   return {
-    ...reference, declared: declared.value, called: called.value, refusal: refusal.value,
+    ...reference, declared: declared.value, called: called.value, refusal: decodeRefusal(row.refusal_json),
     ...error === undefined ? {} : { unreadable: damagedEntry(DamagedEntryKind.DefinitionVersion, { process_id: processId, version }, error) },
   };
 }
@@ -165,10 +164,16 @@ export const decodeFileProcess = (row: Row, processId: string): StoredFileProces
 
 export const refusalSqlValue = (refusal: CallRefusal | null): string | null => refusal === null ? null : JSON.stringify([refusal.code, refusal.evidence]);
 
+/** Words for the page alone, so ones that cannot be read are as good as none: the next asking of the engine writes them again. */
 export function decodeRefusal(json: unknown): CallRefusal | null {
   if (json === null || json === undefined) return null;
-  const [code, evidence] = listOf(parseStoredJson(json, "stored refusal"));
-  return { code: requireName(code), evidence: requireName(evidence) };
+  try {
+    const [code, evidence] = listOf(parseStoredJson(json, "stored refusal"));
+    return { code: requireName(code), evidence: requireName(evidence) };
+  } catch (error: unknown) {
+    if (error instanceof UndecodableValueError) return null;
+    throw error;
+  }
 }
 
 function requireEntry<Entry>(entries: readonly Entry[], place: unknown): Entry {

@@ -42,7 +42,7 @@ export const TimerStartSetter = {
   Engine: "engine",
   /** The version was deployed before timers started instances by themselves. */
   Update: "update",
-  /** The platform had lost this version or the one before it: the engine's state, and held where the engine had no timer for it. */
+  /** The platform had lost this version or the one before it, or could not read the record of that one: the engine's state, and held where the engine had no timer for it. */
   Recovered: "recovered",
 } as const;
 

@@ -94,6 +94,14 @@ export function decodeDefinitionMetadata(
   };
 }
 
+export function decodeEngineName(row: PostgresqlRow): Readonly<{ source: Pick<DefinitionMetadata["source"], "sha256"> }> & Pick<DefinitionMetadata, "semanticProfile" | "sourceOverlay"> {
+  return {
+    source: { sha256: requireSha256(row, "source_sha256") },
+    semanticProfile: requireByteText(row, "semantic_profile"),
+    sourceOverlay: decodeStoredSourceOverlayIdentity(requireNullableByteText(row, "source_overlay_id"), requireNullableString(row, "source_overlay_sha256")),
+  };
+}
+
 export function decodeNonemptyDefinitionMetadata(
   row: PostgresqlRow,
 ): DefinitionMetadata {

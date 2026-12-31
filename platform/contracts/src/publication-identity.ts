@@ -46,7 +46,9 @@ export function publicationIdentityForPublicProcessInstance(
 }
 
 /** The deployed version `definition` as the engine names it. */
-export function publicationDefinition(definition: DeployedDefinitionVersion): PublicationDefinitionIdentity {
+export function publicationDefinition(
+  definition: Pick<DeployedDefinitionVersion, "processId" | "version" | "semanticProfile" | "sourceOverlay"> & Readonly<{ source: Pick<DeployedDefinitionVersion["source"], "sha256"> }>,
+): PublicationDefinitionIdentity {
   return {
     ref: { definitionKey: definition.processId, version: definition.version, sha256: definition.source.sha256 },
     profile: definition.semanticProfile,

@@ -35,6 +35,7 @@ export type {
   DefinitionMetadata,
   DefinitionReference,
   PendingDefinitionReference,
+  DefinitionEngineNames,
   DefinitionRepository,
   DefinitionStartCapabilities,
   DefinitionSourceIdentity,
