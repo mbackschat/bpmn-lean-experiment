@@ -141,12 +141,17 @@ function Stand({ stand, openInstance }: Readonly<{ stand: PublicEngineStand; ope
         {others === 0 ? null : `, and at least ${others.toLocaleString("en")} more that ${others === 1 ? "does" : "do"} not answer`}.{began}
       </p>
       <p>
-        If this began with a new release of the engine, that release probably cannot continue what the one before began: go back to the release before, as told below.
-        Otherwise wait. The engine goes on by itself once the instance answers, and else gives it up, after at least ten minutes and later if there are many. The log of
-        the engine Worker tells why it does not answer. Cancel Process on its page gets no answer either.
+        First wait: an instance also answers late after a new start of the engine Workers, or while they have much to do. The engine goes on by itself once the instance
+        answers, and else gives it up, after at least ten minutes and later if there are many. Until the instance answers, Cancel Process on its page gets no answer either.
       </p>
       <p>
-        A Message from outside is refused then: send it again as a new one once the instance answers. A Signal that an instance sent goes to all others, and this page names the last instance that may have missed it.
+        If a Message from outside asks the instance, it waits as well, and is refused once the engine gives the instance up: send it again as a new one once the instance answers.
+        If it is a Signal that an instance sent, it then goes to all others, and this page names the last instance that may have missed it.
+      </p>
+      <p>
+        If the present release cannot continue the instance, the log of the engine Worker says so. That happens where the release was changed and the engine kept with
+        its instances, which is not supported. Only then go back to the release before, as told below. If the new one changed the database, the servers of the one before
+        need the copy from before the change.
       </p>
     </>
   );
