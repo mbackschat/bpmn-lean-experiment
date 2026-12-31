@@ -133,7 +133,8 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
   }
   /** By queue, how many Activities a Worker had, or may have had, while the instance answered. */
   const taken = new Map<string, number>();
-  const others = second.filter(({ stand }) => stand !== PendingStand.Waiting);
+  // One that waits for a later attempt had a Worker for the one before, and is untaken only once this one has waited long too.
+  const others = second.filter(({ stand, attempt, scheduledAtMs }) => stand !== PendingStand.Waiting || (attempt > 1 && nowMs - scheduledAtMs < untakenAfterMs));
   for (const step of [...others, ...first.filter(({ id, stand }) => !others.some((other) => other.id === id) &&
     (stand !== PendingStand.Waiting || !second.some((other) => other.id === id)))]) {
     const at = place(step.activity, step.taskQueue);

@@ -162,6 +162,16 @@ test("a step that a Worker had before it gave its slot back never reads as one t
   assert.deepEqual(await told([true], [pending("1", { activity: "evaluateScript", taskQueue: scriptQueue("engine") })], [open("Ship", { protocol: scriptProtocol, operation: "javascript" })]), [[NextAttemptNotTaken, 1, old - 100]]);
 });
 
+test("a step that nobody took once is untaken no more when its new Activity had a first attempt, though it waits for the next", async () => {
+  const waits = [open("Ship")];
+  const back = [{ occurrence: waits[0]!.id, sinceMs: old - 100, taken: false }];
+  const told = async (over: Partial<PendingStep>) => (await readUntakenSteps([pending("1", over)], snapshot(waits, [], back), "engine", now, async () => [pending("1", over)])).untaken
+    .map(({ reason, sinceMs }) => [reason, sinceMs]);
+  assert.deepEqual(await told({ scheduledAtMs: now }), [[UntakenReason.NotTaken, old - 100]]);
+  assert.deepEqual(await told({ scheduledAtMs: now + 50_000, attempt: 2 }), [], "it is in the pause after an attempt");
+  assert.deepEqual(await told({ attempt: 2 }), [[UntakenReason.NextAttemptNotTaken, old]], "and untaken since that one, once it lasted");
+});
+
 test("a step that gave its slot back for lack of an answer is untaken only once nobody took its new Activity for five minutes, and reads as one that a Worker had", async () => {
   const waits = [open("Ship"), open("Pack")];
   const back = [{ occurrence: waits[0]!.id, sinceMs: null, taken: true }];
