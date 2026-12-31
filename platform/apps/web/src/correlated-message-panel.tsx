@@ -342,6 +342,14 @@ export function CorrelatedMessagePublicationResult({
           </p>
         </ResultFrame>
       );
+    case DefinitionCorrelatedMessageResolutionKind.Held:
+      return (
+        <ResultFrame publication={publication} tone="indeterminate" title="Taken, but not decided">
+          <p>
+            The engine took the Message and stands still, so it is not decided yet whether it will be delivered. A repeat does not change that: tell whoever runs the platform the engine&apos;s code, <code>{resolution.code}</code>. Once the engine goes on, send the Message again with the same command ID and Message value: the engine then tells what became of it and does not deliver it twice.
+          </p>
+        </ResultFrame>
+      );
     case DefinitionCorrelatedMessageResolutionKind.Indeterminate:
       return (
         <ResultFrame publication={publication} tone="indeterminate" title="Delivery indeterminate">

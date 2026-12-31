@@ -156,6 +156,7 @@ function decodeResolution(value: unknown): DefinitionCorrelatedMessageResolution
       };
     case DefinitionCorrelatedMessageResolutionKind.NotTaken:
     case DefinitionCorrelatedMessageResolutionKind.NotAccepted:
+    case DefinitionCorrelatedMessageResolutionKind.Held:
       requireExactKeys(value, `${kind} resolution`, ["code", "commandId", "kind"]);
       return { kind, commandId: commandId(), code: requireNonemptyString(readOwn(value, "code"), "code") };
     case DefinitionCorrelatedMessageResolutionKind.Indeterminate:

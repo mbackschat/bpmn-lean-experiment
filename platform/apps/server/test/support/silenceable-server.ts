@@ -5,6 +5,7 @@ import { createServer, request as sendNodeRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { PopulationGoneError } from "@bpmn-lean/engine-api";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
@@ -85,6 +86,9 @@ function request(port: number, method: string, path: string, body?: string | Uin
   });
 }
 
+/** What of a population its ingress answers or is asked for first, so that it fails once that has ended. */
+const ingressCalls: ReadonlySet<string | symbol> = new Set(["registerDeployment", "deployment", "deployments", "deploymentIds", "newestVersions", "command", "result"]);
+
 /** What the engine is asked while it is silent waits until it answers again. */
 function silenceable() {
   const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" });
@@ -95,6 +99,7 @@ function silenceable() {
   let nowMs = 0;
   let pages = 0;
   let forgotten = false;
+  let lost = false;
   const wrap = <Host extends object>(host: Host): Host => new Proxy(host, {
     get: (target, name) => {
       const value: unknown = Reflect.get(target, name);
@@ -106,6 +111,7 @@ function silenceable() {
           return Reflect.apply(value, target, [given[0], given[1], 1]);
         }
         if (forgotten && name === "describe") return Promise.resolve(null);
+        if (lost && ingressCalls.has(name)) return Promise.reject(new PopulationGoneError("host.population.ended", "bpmn-semantic"));
         if (silent === null || !silent.asked(String(name))) return Reflect.apply(value, target, given);
         unanswered += 1;
         return silent.answered.then(() => Reflect.apply(value, target, given) as unknown);
@@ -141,6 +147,8 @@ function silenceable() {
     unanswered: () => unanswered,
     /** From now on the engine has no Workflow of any instance, as after the retention period of ended ones. */
     forget: () => { forgotten = true; },
+    /** From now on the ingress of the engine's population has ended, as when somebody terminated it. */
+    losePopulation: () => { lost = true; },
   };
 }
 
