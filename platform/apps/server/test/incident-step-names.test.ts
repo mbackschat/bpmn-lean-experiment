@@ -15,12 +15,19 @@ const order = `<bpmn:process id="Order" isExecutable="true"><bpmn:startEvent id=
   <bpmn:callActivity id="Pay" name="Collect money" calledElement="Payment"><bpmn:extensionElements><camunda:in businessKey="PAY-22"/></bpmn:extensionElements></bpmn:callActivity><bpmn:endEvent id="Done"/>${flow("Start", "Pay")}${flow("Pay", "Done")}</bpmn:process>`;
 const when = (id: string, to: string, condition: string) => `<bpmn:sequenceFlow id="${id}" sourceRef="Decide" targetRef="${to}"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">\${${condition}}</bpmn:conditionExpression></bpmn:sequenceFlow>`;
 /** `Decide` fails for good, because nothing gives it the variable of its condition. */
-const model = (name: string) => file(`${order}<bpmn:process id="Payment" isExecutable="true"><bpmn:startEvent id="Begin"/>
+const payment = (name: string) => `<bpmn:process id="Payment" isExecutable="true"><bpmn:startEvent id="Begin"/>
   <bpmn:exclusiveGateway id="Decide" name="${name}" camunda:asyncBefore="true"/><bpmn:endEvent id="End"/>
-  <bpmn:endEvent id="Unpaid"/>${flow("Begin", "Decide")}${when("Paid", "End", "amount > 1")}${when("Not", "Unpaid", "amount &lt; 2")}</bpmn:process>`);
-test("an incident in a called process is found by the step's name in the version that runs, and by a business key", async () => {
+  <bpmn:endEvent id="Unpaid"/>${flow("Begin", "Decide")}${when("Paid", "End", "amount > 1")}${when("Not", "Unpaid", "amount &lt; 2")}</bpmn:process>`;
+const name = "Is the amount paid?";
+
+const cases = {
+  "of the same file": [["order.bpmn", file(order + payment(name))], ["order.bpmn", file(order + payment("A newer name"))]],
+  "of another file": [["payment.bpmn", file(payment(name))], ["order.bpmn", file(order)], ["payment.bpmn", file(payment("A newer name"))]],
+} as const;
+
+for (const [where, files] of Object.entries(cases)) test(`an incident in a called process ${where} is found by the step's name in the version that runs, and by a business key`, async () => {
   await withSilenceableServer(async ({ dataDirectory, deploy, engine, send, failures }) => {
-    for (const name of ["Is the amount paid?", "A newer name"]) await deploy("order.bpmn", "cibseven-2.2.0", model(name));
+    for (const [fileName, source] of files) await deploy(fileName, "cibseven-2.2.0", source);
     const started = await send("PUT", definitionVersionStartPath("Order", 1, "start"), JSON.stringify({ initialVariables: [], businessKey: "ORDER-1" }));
     assert.equal(started.status, 201, JSON.stringify(started.body));
     const list = async (find?: string) => decodePublicIncidentSnapshot((await send("GET", incidentsPath(find))).body);
@@ -35,7 +42,6 @@ test("an incident in a called process is found by the step's name in the version
       assert.equal(outcome, "committed");
     }
     const named = async (find?: string) => (await list(find)).unsupportedIncidents?.map(({ entry, stepName, businessKeys }) => [entry.elementId, stepName, businessKeys]);
-    const name = "Is the amount paid?";
     assert.deepEqual(await named(), [["Decide", name, undefined]]);
     assert.deepEqual(await named("PAID amount"), [["Decide", name, undefined]]);
     assert.deepEqual(await named("order-1"), [["Decide", name, { originalProcess: { processId: "Order", businessKey: "ORDER-1" } }]]);
