@@ -6,8 +6,8 @@ const longestBackoffMs = 300_000;
 
 /**
  * The longest pause of a family that could not list or claim its items. It holds no slot of another, and every item of it
- * waits. A projection is read again after 5 s and shown up to an age of 30 s in the delivered deployment, so with 5 s more a
- * fault of up to about 15 s stays unseen, and after a longer one the family goes on within one such reading.
+ * waits. In the delivered deployment Temporal's list is looked at every 5 s and a state counts as current up to an age of 30 s, so with
+ * 5 s more a fault of up to about 15 s stays unseen, and after a longer one the family goes on within one such look.
  */
 export const longestFamilyPauseMs = 5_000;
 
