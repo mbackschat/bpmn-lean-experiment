@@ -36,11 +36,13 @@ test("the instances of one handler are one line: its steps, its longest wait and
     ["a", reading(steps({ steps: 2 }), steps({ handler: null, since: at(20), elements: own("Sum") }))],
     ["b", reading(steps({ since: at(10), elements: own("Pack", "Ship"), among: true })), 2],
     ["c", reading(steps({ since: at(10), reason: "nextAttemptNotTaken" }))],
+    ["d", reading(steps({ since: at(25), reason: "unanswered" }))],
   )!;
   assert.deepEqual(told.handlers.map(({ handler, reason, steps: count, instances, since, example }) => [handler?.operation ?? null, reason, count, instances, since, example.processInstanceId]), [
     ["ship", "nextAttemptNotTaken", 1, 1, at(10), "c"],
     ["ship", "notTaken", 3, 2, at(10), "b"],
     [null, "notTaken", 1, 1, at(20), "a"],
+    ["ship", "unanswered", 1, 1, at(25), "d"],
   ]);
   const place = { processId: "Order", version: 2, calledProcessId: null, among: true };
   assert.deepEqual(told.handlers[1]?.places, [{ ...place, version: 1, elementId: "Ship", among: false }, { ...place, elementId: "Pack" }, { ...place, elementId: "Ship" }]);
@@ -86,14 +88,16 @@ test("what is not known of an instance is counted and never passes for none, a r
   const partly = of(["a", { known: false, untaken: [steps()] }])!;
   assert.deepEqual([partly.handlers.length, partly.unknownInstances], [1, 1]);
   assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], untakenSteps: { handlers: [], moreHandlers: 0, unknownInstances: 0 } }), TypeError);
+  const scripts = { ...partly.handlers[0], handler: null, reason: "unanswered" };
+  assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], untakenSteps: { ...partly, handlers: [scripts] } }), /must name who does not answer/u);
 });
 
 test("a reading has fixed words and exact fields", () => {
-  const valid = { known: false, untaken: [steps(), steps({ handler: null, reason: "nextAttemptNotTaken" }), steps({ handler: null, reason: "notBegun" })] };
+  const valid = { known: false, untaken: [steps(), steps({ handler: null, reason: "nextAttemptNotTaken" }), steps({ handler: null, reason: "notBegun" }), steps({ reason: "unanswered" })] };
   assert.deepEqual(decodeUntakenStepsReading(valid), valid);
   for (const invalid of [
     null, [], { untaken: [] }, { known: 1, untaken: [] },
-    ...[{ reason: "busy" }, { steps: 0 }, { since: "today" }, { elements: [] }, { elements: own("A", "A") }, { elements: ["A"] }, { elements: [{ elementId: "A" }] }, { handler: { protocol: "p" } }, { worker: "w" }]
+    ...[{ reason: "busy" }, { reason: "unanswered", handler: null }, { steps: 0 }, { since: "today" }, { elements: [] }, { elements: own("A", "A") }, { elements: ["A"] }, { elements: [{ elementId: "A" }] }, { handler: { protocol: "p" } }, { worker: "w" }]
       .map((over) => ({ known: true, untaken: [{ ...steps(), ...over }] })),
   ]) assert.throws(() => decodeUntakenStepsReading(invalid), TypeError, JSON.stringify(invalid));
 });

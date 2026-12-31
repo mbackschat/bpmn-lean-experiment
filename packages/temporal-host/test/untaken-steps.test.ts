@@ -22,7 +22,7 @@ const old = now - untakenAfterMs;
 const [ship, bill] = ["ship", "bill"].map((operation) => ({ protocol: "urn:p", operation })) as [{ protocol: string; operation: string }, { protocol: string; operation: string }];
 
 const pending = (id: string, over: Partial<PendingStep> = {}): PendingStep =>
-  ({ id, activity: "executeEffect", taskQueue: handlerQueue("engine", ship), stand: PendingStand.Waiting, attempt: 1, scheduledAtMs: old, notBegun: false, ...over });
+  ({ id, activity: "executeEffect", taskQueue: handlerQueue("engine", ship), stand: PendingStand.Waiting, attempt: 1, scheduledAtMs: old, notBegun: false, unanswered: false, ...over });
 const open = (elementId: string, key = ship, dueMs: number | null = null, activation = 1, called: string | null = null) => ({
   id: { processInstanceId: called ?? "I", elementId, activation }, ...(called === null ? {} : { definition: { key: called, version: activation } }),
   ends: { by: "host", input: "effectResult", effect: { ...key, arguments: [], failures: 0, retries: null, dueMs } } });
@@ -56,7 +56,7 @@ test("each state of the server reads as what it says of the Workers, and one it 
   const stands = [null, 0, 1, 2, 3, 4, 5, 99].map((state) => pendingSteps([raw(state)] as never)?.[0]?.stand);
   const { Unknown, Waiting, Taken, Over } = PendingStand;
   assert.deepEqual(stands, [Unknown, Unknown, Waiting, Taken, Over, Unknown, Taken, Unknown]);
-  assert.deepEqual(pendingSteps([raw(1)] as never), [{ id: "7", activity: "executeEffect", taskQueue: "q", stand: Waiting, attempt: 2, scheduledAtMs: 1_700_000_000_005, notBegun: false }]);
+  assert.deepEqual(pendingSteps([raw(1)] as never), [{ id: "7", activity: "executeEffect", taskQueue: "q", stand: Waiting, attempt: 2, scheduledAtMs: 1_700_000_000_005, notBegun: false, unanswered: false }]);
   assert.deepEqual(await read([pending("1", { stand: Taken }), pending("2", { stand: Over })], [open("Ship")]), none);
   assert.deepEqual(await read([pending("1", { stand: Unknown }), pending("2")], [open("Ship")]), { known: false, untaken: [line] }, "a paused step hides no other");
   assert.deepEqual(await readUntakenSteps([pending("1", { stand: Unknown })], snapshot([open("Ship")]), "engine", now, never), { known: false, untaken: [] }, "and alone it does not pass for none");
@@ -172,17 +172,16 @@ test("a step that nobody took once is untaken no more when its new Activity had 
   assert.deepEqual(await told({ attempt: 2 }), [[UntakenReason.NextAttemptNotTaken, old]], "and untaken since that one, once it lasted");
 });
 
-test("a step that gave its slot back for lack of an answer is untaken only once nobody took its new Activity for five minutes, and reads as one that a Worker had", async () => {
+test("a step that gave its slot back for lack of an answer reads as one that nobody takes only once its new Activity waited for five minutes", async () => {
   const waits = [open("Ship"), open("Pack")];
   const back = [{ occurrence: waits[0]!.id, sinceMs: null, taken: true }];
   const told = async (first: readonly PendingStep[]) => (await readUntakenSteps(first, snapshot(waits, [], back), "engine", now, async () => first)).untaken
     .map(({ reason, steps, sinceMs }) => [reason, steps, sinceMs]);
-  const { NotTaken, NextAttemptNotTaken } = UntakenReason;
-  assert.deepEqual(await told([]), [], "it waits for a slot");
-  assert.deepEqual(await told([pending("1", { scheduledAtMs: old + 1 })]), []);
+  const { NotTaken, NextAttemptNotTaken, Unanswered } = UntakenReason;
+  assert.deepEqual((await told([pending("1", { scheduledAtMs: old + 1 })])).map(([reason]) => reason), [Unanswered]);
   assert.deepEqual(await told([pending("1")]), [[NextAttemptNotTaken, 1, old]]);
   assert.deepEqual(await told([pending("1"), pending("2", { scheduledAtMs: old - 7 })]), [[NotTaken, 1, old - 7], [NextAttemptNotTaken, 1, old]], "one of the two, and the time told is not too early");
-  assert.deepEqual(await readUntakenSteps([], snapshot(waits, [], back), "engine", now, never), none, "and the server is not asked again for it alone");
+  assert.equal((await readUntakenSteps([], snapshot(waits, [], back), "engine", now, never)).untaken.length, 1, "and the server is not asked again for it alone");
 });
 
 test("a step that nobody took is told beside one that gave its slot back for lack of an answer, and never disappears behind it", async () => {
@@ -197,7 +196,36 @@ test("a step that nobody took is told beside one that gave its slot back for lac
   assert.deepEqual(await told(called), both, "the first waits in the line");
   assert.deepEqual(await told(called, pending("3", { scheduledAtMs: old + 60_000 })), both, "it has a new Activity");
   assert.deepEqual(await told(called, pending("3", { scheduledAtMs: old - 120_000 })), both, "and so for long, which counts it once");
-  assert.deepEqual(await told(), [[NotTaken, 1, since]]);
+  assert.deepEqual(await told(), [[NotTaken, 1, since], [UntakenReason.Unanswered, 1, now - 3_600_000]], "neither has an Activity");
+});
+
+test("a step whose handler lets call after call run out is told from the sixth on, while one is under way as in the pause before it", async () => {
+  // The pauses before the sixth attempt: 1, 2, 4, 8 and 16 s.
+  const silent = pending("1", { attempt: 6, scheduledAtMs: now + 5_000, unanswered: true });
+  const told = async (step: PendingStep, waits = [open("Ship")]) => readUntakenSteps([step], snapshot(waits), "engine", now, never);
+  const row = { ...line, reason: UntakenReason.Unanswered, sinceMs: now - 26_000 };
+  assert.deepEqual(await told(silent), { known: true, untaken: [row] }, "and the server is not asked again for it");
+  assert.deepEqual(await told({ ...silent, stand: PendingStand.Taken, scheduledAtMs: now - 5_000 }), { known: true, untaken: [{ ...row, sinceMs: now - 36_000 }] });
+  assert.deepEqual(await told(silent, [open("Ship"), open("Pack")]), { known: true, untaken: [{ ...row, elements: own("Pack", "Ship"), among: true }] });
+  for (const over of [{ attempt: 5 }, { unanswered: false }, { stand: PendingStand.Over }]) assert.deepEqual(await told({ ...silent, ...over }), none, JSON.stringify(over));
+  assert.deepEqual(await told(silent, []), none, "it ended between the two answers");
+  assert.deepEqual((await read([{ ...silent, scheduledAtMs: old }], [open("Ship")])).untaken, [{ ...line, reason: UntakenReason.NextAttemptNotTaken }], "nobody takes it any more");
+  assert.deepEqual((await read([silent, pending("2")], [open("Ship"), open("Pack")])).untaken.map(({ reason, steps }) => [reason, steps]), [[UntakenReason.NotTaken, 1], [UntakenReason.Unanswered, 1]]);
+});
+
+test("a step that gave its slot back for lack of an answer stays told, by its new Activity's time and the hour before it", async () => {
+  const waits = [open("Ship")];
+  const hour = 3_600_000;
+  const told = async (first: readonly PendingStep[], of = waits) => (await readUntakenSteps(first,
+    snapshot(of, [], waits.map(({ id }) => ({ occurrence: id, sinceMs: null, taken: true }))), "engine", now, async () => first)).untaken.map(({ reason, steps, sinceMs }) => [reason, steps, sinceMs]);
+  const { NotTaken, NextAttemptNotTaken, Unanswered } = UntakenReason;
+  assert.deepEqual(await told([pending("1", { stand: PendingStand.Taken, scheduledAtMs: now - 9_000 })]), [[Unanswered, 1, now - 9_000 - hour]]);
+  assert.deepEqual(await told([pending("1", { attempt: 3, scheduledAtMs: now + 1_000 })]), [[Unanswered, 1, now - 2_000 - hour]], "before the pauses of a second and of two");
+  assert.deepEqual(await told([]), [[Unanswered, 1, now - hour]], "it waits for a slot, and when it gave the last one back is not known");
+  assert.deepEqual(await told([pending("1", { attempt: 7, unanswered: true, scheduledAtMs: now })]), [[Unanswered, 1, now - 63_000 - hour]], "counted once");
+  assert.deepEqual(await told([pending("1", { attempt: 2, unanswered: true })]), [[NextAttemptNotTaken, 1, old]], "one line for a step that nobody takes any more");
+  assert.deepEqual(await told([pending("2", { scheduledAtMs: old - 7 }), pending("1")], [...waits, open("Pack")]), [[NotTaken, 1, old - 7], [NextAttemptNotTaken, 1, old]]);
+  assert.deepEqual(await told([pending("2", { scheduledAtMs: now })], [...waits, open("Pack")]), [[Unanswered, 1, now - hour]], "the Activity may be the other's");
 });
 
 const notBegun = (attempt: number, scheduledAtMs: number): PendingStep =>
@@ -218,10 +246,11 @@ test("a Script that Workers take again and again without a process for it is tol
   assert.deepEqual(await at(due + untakenAfterMs), { known: true, untaken: [{ ...told, reason: UntakenReason.NextAttemptNotTaken, sinceMs: due }] }, "and nobody takes it any more");
 });
 
-test("only the last failure of a Script's own Activity says that it was not begun", () => {
+test("only the last failure of an Activity says how the attempt before ended, and only that of its own kind", () => {
   const raw = (name: string, type: string | null) => pendingSteps([{ activityId: "7", activityType: { name }, state: 1, attempt: 2, scheduledTime: { seconds: { toNumber: () => 1 } },
-    activityOptions: { taskQueue: { name: "q" } }, lastFailure: type === null ? null : { applicationFailureInfo: { type } } }] as never)?.[0]?.notBegun;
-  assert.deepEqual([raw("evaluateScript", "ScriptNotBegun"), raw("evaluateScript", "WorkerStopped"), raw("evaluateScript", null), raw("executeEffect", "ScriptNotBegun")], [true, false, false, false]);
+    activityOptions: { taskQueue: { name: "q" } }, lastFailure: type === null ? null : { applicationFailureInfo: { type } } }] as never)?.[0];
+  assert.deepEqual([raw("evaluateScript", "ScriptNotBegun"), raw("evaluateScript", "WorkerStopped"), raw("evaluateScript", null), raw("executeEffect", "ScriptNotBegun")].map((step) => step?.notBegun), [true, false, false, false]);
+  assert.deepEqual([raw("executeEffect", "HandlerTimeout"), raw("executeEffect", "Error"), raw("executeEffect", null), raw("evaluateScript", "HandlerTimeout")].map((step) => step?.unanswered), [true, false, false, false]);
 });
 
 test("the pauses reckoned with are those Temporal is told to make", () => {

@@ -25,7 +25,7 @@ const { EngineWorker } = await import(new URL("../../dist/engine-worker.js", imp
 const { createEffectActivities } = await import(new URL("../../dist/effect-activities.js", import.meta.url).href) as typeof import("../../src/effect-activities.ts");
 const { unansweredType } = await import(new URL("../../dist/handler-failures.js", import.meta.url).href) as typeof import("../../src/handler-failures.ts");
 const { handlerQueue } = await import(new URL("../../dist/handler-queue.js", import.meta.url).href) as typeof import("../../src/handler-queue.ts");
-const { PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs } = await import(new URL("../../dist/untaken-steps.js", import.meta.url).href) as typeof import("../../src/untaken-steps.ts");
+const { PendingStand, UntakenReason, readUntakenSteps, unansweredCalls, untakenAfterMs } = await import(new URL("../../dist/untaken-steps.js", import.meta.url).href) as typeof import("../../src/untaken-steps.ts");
 
 /** `temporal.api.enums.v1.PendingActivityState`, an Activity no Worker has taken. */
 const pendingScheduled = 1;
@@ -108,7 +108,12 @@ test("a handler's time: one that is changed reaches the step already open, at th
   await servedBy(environment.nativeConnection, queue, [{ ...probe, timeoutMs: 1_000, handler: slow }], async () => {
     assert.equal((await processes.start({ workflowId: id, program, config, start: firstStart })).outcome, "committed");
     const described = await until("the third attempt", () => processes.describe(id), (value) => value?.pending?.some(({ attempt }) => attempt >= 3) ?? false);
-    assert.equal(described?.pending?.length, 1);
+    const [step, ...others] = described?.pending ?? [];
+    assert.ok(step !== undefined && others.length === 0);
+    // The server names the end of the attempt before, also while the next is under way. Three more would take half a minute.
+    const late = { ...step, attempt: unansweredCalls + 1 };
+    const { known, untaken } = await readUntakenSteps([late], await processes.hostView(id), queue, Date.now(), async () => [late]);
+    assert.deepEqual([known, untaken.map(({ handler, reason, steps }) => [handler, reason, steps])], [true, [[probe, UntakenReason.Unanswered, 1]]]);
   });
   assert.ok(aborted.length > 0 && aborted.every(Boolean), "the handler was told that its time was over");
   await servedBy(environment.nativeConnection, queue, [{ ...probe, timeoutMs: 20_000, handler: slow }], async () => {

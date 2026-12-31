@@ -9,6 +9,7 @@ const reasonText: Readonly<Record<UntakenStepReason, string>> = {
   notTaken: "No Worker has taken this step since it became due",
   nextAttemptNotTaken: "No Worker has taken the next attempt of this step",
   notBegun: "Workers take this step again and again, but cannot begin it",
+  unanswered: "This step's service is called again and again, but has not answered in time",
 };
 
 /** No Worker of the engine is missing where a Script is told, since one had to answer for its instance just before. */
@@ -16,13 +17,17 @@ const scriptReasonText: Readonly<Record<UntakenStepReason, string>> = {
   notTaken: "No Worker has taken this Script since it became due. All Workers of the engine are busy with other Scripts, or one has only just started. Another engine Worker evaluates four more at a time.",
   nextAttemptNotTaken: "No Worker has taken the next attempt of this Script. All Workers of the engine are busy with other Scripts, or one has only just started. Another engine Worker evaluates four more at a time.",
   notBegun: "This Script is taken again and again, but gets no process to evaluate it in. The Worker that took it may lack memory, or may not be allowed to start processes. The Worker's log names the reason.",
+  unanswered: reasonText.unanswered,
 };
 
-const heading = "Steps waiting for a Worker";
+const heading = "Steps waiting for a Worker or a service";
+
+/** The reasons whose time is the latest at which the wait can have begun. */
+const beginsUnknown: ReadonlySet<UntakenStepReason> = new Set(["notBegun", "unanswered"]);
 
 /**
- * The steps that wait for a Worker, by the handler they wait for. They are no failures and there is no operation on them:
- * they go on by themselves once a Worker takes them. A step the engine has not handed out yet is missing from every count,
+ * The steps that wait for a Worker or for the answer of a service, by the handler they wait for. They are no failures and there is no
+ * operation on them: they go on by themselves once a Worker takes them and gets an answer. A step the engine has not handed out yet is missing from every count,
  * so each is told as a minimum.
  */
 export function UntakenStepsSection({ untaken, openInstance }: Readonly<{ untaken: PublicUntakenSteps; openInstance?: (processInstanceId: string) => void }>) {
@@ -33,8 +38,8 @@ export function UntakenStepsSection({ untaken, openInstance }: Readonly<{ untake
       {handlers.length === 0 ? null : (
         <>
           <p>
-            These steps have waited for five minutes or longer. Their Worker may be missing, stopped or busy, or unable to begin them.
-            Each one goes on by itself once a Worker begins it.
+            These steps have waited for a Worker for five minutes or longer, or the service they call does not answer. The Worker may be missing, stopped or busy, or unable to begin them.
+            Each one goes on by itself once a Worker begins it and the service it calls, if any, answers.
           </p>
           <DataTable
             aria-label={heading}
@@ -69,7 +74,7 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
     ),
   }, {
     id: "since", header: "Longest since", responsiveLabel: "Longest since",
-    cell: ({ since }) => <time dateTime={since}>{new Date(since).toLocaleString()}</time>,
+    cell: ({ reason, since }) => <>{beginsUnknown.has(reason) ? "At least since " : null}<time dateTime={since}>{new Date(since).toLocaleString()}</time></>,
   }, {
     id: "places", header: "Where", responsiveLabel: "Where", cardWidth: DataTableCardWidth.Full,
     cell: ({ places, morePlaces }) => (

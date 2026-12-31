@@ -329,19 +329,19 @@ test("lists the held steps of every instance by instance and number, shows as ma
 test("tells the steps no Worker has taken by handler, outside what the list shows of the incidents, and counts where it is not known", async () => {
   await withRepository(async (repository) => {
     for (const id of ["second", "first"]) await repository.recordConfirmed(publication(id));
-    const steps = (operation: string, since: string) =>
-      ({ handler: { protocol: "urn:p", operation }, reason: "notTaken", steps: 1, since, elements: [{ elementId: "Task", calledProcessId: null }], among: false });
+    const steps = (operation: string, since: string, reason = "notTaken") =>
+      ({ handler: { protocol: "urn:p", operation }, reason, steps: 1, since, elements: [{ elementId: "Task", calledProcessId: null }], among: false });
     const [early, late] = ["2026-12-28T00:00:00.000Z", "2026-12-28T00:01:00.000Z"] as const;
     const gateway = {
       observeIncidents: async ({ hostingProcessInstanceId }: { hostingProcessInstanceId: string }) => ({
         status: "observed", incidents: [], heldSteps: [], unsupportedIncidents: [],
         untakenSteps: hostingProcessInstanceId === "first" ? { known: true, untaken: [steps("ship", late)] }
-          : { known: false, untaken: [steps("ship", early), steps("bill", late)] },
+          : { known: false, untaken: [steps("ship", early), steps("bill", late, "unanswered")] },
       }),
     };
     const snapshot = await aggregation({ repository, gateway, shownEntries: 1 }).currentSnapshot();
-    assert.deepEqual(snapshot.untakenSteps?.handlers.map(({ handler, steps: count, instances, since, example }) =>
-      [handler?.operation, count, instances, since, example.processInstanceId]), [["ship", 2, 2, early, "second"], ["bill", 1, 1, late, "second"]]);
+    assert.deepEqual(snapshot.untakenSteps?.handlers.map(({ handler, reason, steps: count, instances, since, example }) =>
+      [handler?.operation, reason, count, instances, since, example.processInstanceId]), [["ship", "notTaken", 2, 2, early, "second"], ["bill", "unanswered", 1, 1, late, "second"]]);
     assert.equal(snapshot.untakenSteps?.unknownInstances, 1);
     assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
   });

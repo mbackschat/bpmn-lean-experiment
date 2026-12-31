@@ -136,17 +136,24 @@ test("a step no Worker has taken is handed over by the handler it waits for, in 
   assert.ok(described !== null && ends?.by === "host" && ends.input === "effectResult");
   const { protocol, operation } = ends.effect;
   const scheduledAtMs = Date.now() - 600_000;
-  const pending = [{ id: "1", activity: "executeEffect", taskQueue: JSON.stringify(["bpmn-lean-effect", described.taskQueue, protocol, operation]),
-    stand: "waiting", attempt: 2, scheduledAtMs }];
+  const step = { id: "1", activity: "executeEffect", taskQueue: JSON.stringify(["bpmn-lean-effect", described.taskQueue, protocol, operation]),
+    stand: "waiting", attempt: 2, scheduledAtMs, unanswered: false };
+  let pending = [step];
   const answering = { ...host, processes: {
     describe: async () => ({ ...described, pending }),
     observation: (id: string) => host.processes.observation(id), hostView: (id: string) => host.processes.hostView(id),
   } } as unknown as MemoryEngineHost;
-  const observed = await new BpmnProcessOperationsGateway(answering).observeIncidents({ locator, hostingProcessInstanceId: processInstanceId });
-  assert.ok(observed.status === ProcessIncidentObservationStatus.Observed);
-  assert.deepEqual(observed.untakenSteps, { known: true, untaken: [{ handler: { protocol, operation }, reason: "nextAttemptNotTaken", steps: 1,
-    since: new Date(scheduledAtMs).toISOString(), elements: [{ elementId: "ServiceTask_Record", calledProcessId: null }], among: false }] });
-  assert.deepEqual(decodeUntakenStepsReading(observed.untakenSteps), observed.untakenSteps);
+  const told = async () => {
+    const observed = await new BpmnProcessOperationsGateway(answering).observeIncidents({ locator, hostingProcessInstanceId: processInstanceId });
+    assert.ok(observed.status === ProcessIncidentObservationStatus.Observed);
+    assert.deepEqual(decodeUntakenStepsReading(observed.untakenSteps), observed.untakenSteps);
+    return observed.untakenSteps;
+  };
+  const line = { handler: { protocol, operation }, steps: 1, since: new Date(scheduledAtMs).toISOString(), elements: [{ elementId: "ServiceTask_Record", calledProcessId: null }], among: false };
+  assert.deepEqual(await told(), { known: true, untaken: [{ ...line, reason: "nextAttemptNotTaken" }] });
+  // The pauses before the sixth attempt are 31 seconds together.
+  pending = [{ ...step, stand: "taken", attempt: 6, scheduledAtMs: scheduledAtMs + 31_000, unanswered: true }];
+  assert.deepEqual(await told(), { known: true, untaken: [{ ...line, reason: "unanswered" }] }, "a service that does not answer");
 });
 
 test("a running instance is cancelled once, a repeat is answered as the first, and an ended one tells how it ended", async () => {
