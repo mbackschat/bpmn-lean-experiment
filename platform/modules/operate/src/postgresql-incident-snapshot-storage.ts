@@ -5,10 +5,11 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
+import { actionHeadsSql } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { sameJson } from "./incident-values.js";
-import { incidentAuditHeadSql, wasIncidentFinishedSince } from "./postgresql-finished-incidents.js";
+import { wasIncidentFinishedSince } from "./postgresql-finished-incidents.js";
 import {
   completeIncidentSnapshotGenerationIfReady,
   PostgresqlIncidentSnapshotStoredValueError,
@@ -23,8 +24,8 @@ export type PreparedIncidentSnapshotItem = Readonly<{
   populationOrdinal: number;
   expectedRegistration: OperateProcessRegistration;
   currentRegistration: OperateProcessRegistration;
-  /** The number of the newest audit event before the engine was asked. */
-  auditHead: number;
+  /** The numbers of the newest audit events of both modules before the engine was asked. */
+  actionHeads: Readonly<{ work: number; operate: number }>;
 }>;
 
 /**
@@ -81,7 +82,7 @@ export async function readPreparedIncidentSnapshotItem(
         process.process_locator,
         process.observation,
         process.population_ordinal AS current_population_ordinal,
-        ${incidentAuditHeadSql} AS audit_head
+        ${actionHeadsSql}
       FROM bpmn_platform.operate_incident_snapshot_control AS control
       JOIN bpmn_platform.operate_incident_snapshot_generation_items AS item
         ON item.generation = COALESCE(control.building_generation, control.completed_generation)
@@ -112,7 +113,7 @@ export async function readPreparedIncidentSnapshotItem(
       populationOrdinal,
       expectedRegistration,
       currentRegistration,
-      auditHead: safeCount(row.audit_head),
+      actionHeads: { work: safeCount(row.work_action_head), operate: safeCount(row.operate_action_head) },
     };
   } catch (error: unknown) {
     if (error instanceof PostgresqlIncidentSnapshotStoredValueError) throw error;
@@ -222,7 +223,7 @@ export async function applyPreparedIncidentSnapshot(
   const normalized = normalizeIncidents(incidents, current, maximumIncidents);
   const { processInstanceId: hostingProcessInstanceId } = current.instance;
   // The answer is from before a commit, so the instance is asked again.
-  if (await wasIncidentFinishedSince(session, prepared.auditHead, normalized.map(({ incident: { id } }) => ({ hostingProcessInstanceId, incidentId: id })))) return;
+  if (await wasIncidentFinishedSince(session, prepared.actionHeads.operate, normalized.map(({ incident: { id } }) => ({ hostingProcessInstanceId, incidentId: id })))) return;
 
   await session.query({
     text: `
@@ -273,6 +274,8 @@ export async function applyPreparedIncidentSnapshot(
       UPDATE bpmn_platform.operate_incident_snapshot_generation_items
       SET state = $6,
           observed_at = CASE WHEN $3 THEN clock_timestamp() ELSE NULL END,
+          work_action_head = CASE WHEN $3 THEN $10::bigint END,
+          operate_action_head = CASE WHEN $3 THEN $11::bigint END,
           expected_observation = $4,
           unsupported_incidents_json = $5,
           held_steps_json = $8,
@@ -291,6 +294,8 @@ export async function applyPreparedIncidentSnapshot(
       unreadable ? UnreadCause.Unreadable : null,
       JSON.stringify(heldSteps),
       untakenSteps === null ? null : JSON.stringify(untakenSteps),
+      prepared.actionHeads.work,
+      prepared.actionHeads.operate,
     ],
   });
   if (settled.rowCount !== 1) throw new PostgresqlIncidentSnapshotStoredValueError();

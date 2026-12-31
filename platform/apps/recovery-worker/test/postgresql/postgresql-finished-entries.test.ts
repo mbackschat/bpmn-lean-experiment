@@ -1,10 +1,10 @@
-/** A task or an incident that somebody dealt with leaves the shared list at once, not only when its instance is read again. */
+/** What somebody dealt with leaves both shared lists at once, and its instance is told as not read yet until it is read again. */
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 
 import { PostgresqlIncidentActionRepository } from "@bpmn-lean/platform-operate";
-import type { BoundIncidentAction, IncidentActionResult } from "@bpmn-lean/platform-operate";
+import type { BoundIncidentAction, IncidentActionBinding, IncidentActionResult } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { PostgresqlWorkRepository } from "@bpmn-lean/platform-work";
 import type { WorkCompletionBinding, WorkTaskReference } from "@bpmn-lean/platform-work";
@@ -13,7 +13,7 @@ import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test
 import { incidentAudit } from "../../../../modules/operate/test/support/incident-action-repository-contract.ts";
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
 import { claimInput, completionAudit, completionBinding } from "../../../../modules/work/test/support/work-repository-contract.ts";
-import { failedEffect, snapshotLists } from "./support/snapshot-lists.ts";
+import { failedEffect, heldStep, snapshotLists } from "./support/snapshot-lists.ts";
 
 type Outcome = "committed" | "rejected" | "indeterminate";
 
@@ -51,8 +51,11 @@ if (baseUrl === undefined) {
 
   /** Sends Retry for the instance's incident and records what the engine answered. */
   async function retry(id: string, outcome: Outcome, over: PostgresqlRuntime = runtime): Promise<void> {
+    await operate(retryOf(id), outcome, over);
+  }
+
+  async function operate(binding: IncidentActionBinding, outcome: Outcome, over: PostgresqlRuntime = runtime): Promise<void> {
     const repository = new PostgresqlIncidentActionRepository(over);
-    const binding = retryOf(id);
     const { actionId, interaction } = binding;
     await repository.reserve(binding, incidentAudit(binding, "reserved"));
     await repository.beginSubmission(actionId, binding);
@@ -178,6 +181,45 @@ if (baseUrl === undefined) {
       await finish("refused", "rejected");
       await finish("unknown", "indeterminate");
       for (const server of [list, shared]) assert.deepEqual(await told(server), ["refused", "unknown"]);
+    });
+  }
+
+  const act = async (id: string, interaction: Exclude<IncidentActionBinding["interaction"], { kind: "retryIncident" }>) => {
+    const { incident, interaction: _retry, ...common } = retryOf(id);
+    await operate((interaction.kind === "cancelIncidentProcess" ? { ...common, incident, interaction } : { ...common, interaction }) as IncidentActionBinding, "committed");
+  };
+  const [both, held] = [["held-1", "held-2"], ["held-2"]];
+  for (const [name, action, cause, incidents, steps, tasks] of [
+    ["a Retry", async (id) => { await retry(id, "committed"); }, "notReadYet", held, both, both],
+    ["a completed task", async (id) => { await complete(id, "committed"); }, "taskCompleted", both, both, held],
+    ["the release of a held step", async (id) => { await act(id, { kind: "releaseHeldStep", heldStepId: heldStep(id).id }); }, "notReadYet", both, held, both],
+    ["the Cancel of an instance", async (id) => { await act(id, { kind: "cancelInstance", processInstanceId: id }); }, "notReadYet", held, held, held],
+    ["the Cancel at an incident", async (id) => { await act(id, { kind: "cancelIncidentProcess", incidentId: failedEffect(id).incident.id, processInstanceId: id }); }, "notReadYet", held, held, held],
+  ] as const satisfies readonly (readonly [string, (id: string) => Promise<void>, string, readonly string[], readonly string[], readonly string[]])[]) {
+    test(`${name} is seen in both lists at the next look, and its instance is told as not read yet until a reading that began afterwards`, async () => {
+      const [own, shared] = [lists(), lists({ sharedForMs: 60_000 })];
+      await start("held-1", "held-2");
+      for (const list of own) await turn(list);
+      const seen = async ([incidentList, workList]: typeof own) => {
+        const [first, second] = [await incidentList.read(), await workList.read()];
+        const causes = [first, second].map(({ unread }) => unread.map(({ cause, processInstances }) => [cause, processInstances]));
+        return [first.told.toSorted(), first.held.toSorted(), second.told.toSorted(), ...causes];
+      };
+      const whole = [both, both, both, [], []];
+      const outdated = [incidents, steps, tasks, [[cause, 1]], [[cause, 1]]];
+      assert.deepEqual(await seen(shared), whole);
+      // Their readings begin before the action and are stored after it.
+      await runtime.query({ text: "SELECT pg_sleep(0.003)" });
+      const early = [];
+      for (const list of own) for (const key of await list.list(1)) early.push(await list.prepare(key));
+      await action("held-1");
+      for (const each of [own, shared]) assert.deepEqual(await seen(each), outdated);
+      for (const answer of early) if ("apply" in answer && answer.apply !== undefined) await runtime.transaction(answer.apply);
+      for (const each of [own, shared]) assert.deepEqual(await seen(each), outdated, "a reading from before the action does not end it");
+      await runtime.query({ text: "SELECT pg_sleep(0.003)" });
+      for (const list of own) await turn(list, 1);
+      // The engine of this test still has everything open.
+      for (const each of [own, shared]) assert.deepEqual(await seen(each), whole);
     });
   }
 

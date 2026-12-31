@@ -119,9 +119,11 @@ function standing({ hostingInstance, heldStep: { id } }: PublicHeldStep, snapsho
   if (unread?.instances?.some((instance) => instance.hostingInstance.processInstanceId === hostingInstance.processInstanceId)) {
     return "Its Process instance could not be read, so whether the step is still held is not known.";
   }
-  const isAllTold = lostRecords === undefined && (unread === undefined ||
-    unread.instances !== undefined && unread.omittedInstances === undefined && unread.unnamed === undefined &&
-    unread.causes.every(({ cause }) => cause !== UnreadCause.NotReadYet));
+  // A completed task ends no hold, so what was read of such an instance still tells about its holds.
+  const causes = (unread?.causes ?? []).filter(({ cause }) => cause !== UnreadCause.TaskCompleted);
+  const isAllTold = lostRecords === undefined && (causes.length === 0 ||
+    unread?.instances !== undefined && unread.omittedInstances === undefined && unread.unnamed === undefined &&
+    causes.every(({ cause }) => cause !== UnreadCause.NotReadYet));
   return !isAllTold
     ? "Its Process instance is perhaps one of those that this list lacks, so whether the step is still held is not known."
     : "The step is not held in that way any more: the attempt was allowed, or the step went on or ended. If it was held again, the list shows it as a new entry.";

@@ -56,7 +56,7 @@ test("a step counts the ordinals it passed over, closed or lost, and fails when 
 test("a list says how many registrations are lost, and is told only when its own rows are there", async () => {
   // Three instances that ended.
   const row = {
-    sound: true, audit_head: 0, now_epoch_ms: 1_000, population_head: 3, served_generation: 1, target_population_head: 3, completed_at: new Date(999), registration_count: 3,
+    sound: true, audit_head: 0, now_epoch_ms: 1_000, population_head: 3, served_generation: 1, target_population_head: 3, completed_at: new Date(999), registration_count: 3, lost_records: 0, lost_task_records: 0,
     open_item_count: 0, not_read_yet_count: 0, not_read_yet: null, incident_count: 0, observed_after_at: new Date(999), last_reading_at: new Date(999),
     told_population_ordinal: null, incident_json: null,
   };
@@ -66,8 +66,12 @@ test("a list says how many registrations are lost, and is told only when its own
   }).read()).value;
   assert.deepEqual(await read({}), { incidents: [] });
   reported.length = 0;
-  assert.deepEqual(await read({ registration_count: 1 }), { incidents: [], lostRecords: 2 });
+  assert.deepEqual(await read({ registration_count: 1, lost_records: 2 }), { incidents: [], lostRecords: 2 });
   assert.deepEqual(reported.map((failure) => (failure as DiagnosedFailure).diagnosis), [FailureDiagnosis.RecordsLost]);
+  reported.length = 0;
+  assert.deepEqual(await read({ registration_count: 1 }), { incidents: [] }, "somebody has dealt with the loss");
+  assert.deepEqual(await read({ lost_task_records: 1 }), { incidents: [], lostTaskRecords: 1 }, "the list of the tasks lacks one");
+  assert.equal(reported.length, 0, "whoever reads that list reports it");
   for (const over of [
     { sound: false }, { sound: null }, { registration_count: 4 }, { open_item_count: 1 }, { incident_count: 1 },
   ]) await assert.rejects(read(over), IncidentSnapshotUnavailableError, JSON.stringify(over));
@@ -76,7 +80,7 @@ test("a list says how many registrations are lost, and is told only when its own
 /** Registrations that came after the list, which covers the first `through`, as the statement delivers them. */
 function newcomers(through: number, ...ordinals: readonly number[]) {
   return ordinals.map((ordinal) => ({
-    sound: true, audit_head: 0, now_epoch_ms: 1_000, population_head: through + 2, served_generation: 1, completed_at: new Date(700), target_population_head: through, registration_count: through + 2,
+    sound: true, audit_head: 0, now_epoch_ms: 1_000, population_head: through + 2, served_generation: 1, completed_at: new Date(700), target_population_head: through, registration_count: through + 2, lost_records: 0, lost_task_records: 0,
     open_item_count: 0, not_read_yet_count: ordinals.length, incident_count: 0, incident_json: null,
     observed_after_at: null as Date | null, last_reading_at: null, told_population_ordinal: ordinal as number | null, item_state: null, not_read_yet: true as boolean | null,
     ordinal, process_instance_id: Buffer.from(`new-${String(ordinal)}`), process_id: Buffer.from("Order"), definition_version: 1, source_sha256: "a".repeat(64),

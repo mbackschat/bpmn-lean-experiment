@@ -93,6 +93,8 @@ test("a stored PostgreSQL value never reaches the log line of the instance that 
     target_population_head: 1,
     completed_at: new Date(999),
     registration_count: 1,
+    lost_records: 0,
+    lost_task_records: 0,
     open_item_count: 1,
     not_read_yet_count: 0,
     not_read_yet: false,

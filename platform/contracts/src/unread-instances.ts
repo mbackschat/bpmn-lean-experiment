@@ -10,10 +10,19 @@ import { currentListSizes } from "./list-size.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
-/** Why a list lacks an open instance. */
+/** Why a list lacks an open instance, or may lack a part of what it has. */
 export const UnreadCause = {
-  /** The instance was registered after the list was read, and the next reading, which is under way, asks for it. */
+  /**
+   * The instance was registered after the list was read, or an operator did something with it after it was read: a Retry, a
+   * Cancel or the release of a held step. One of the next readings asks for it. What was read before is in the list, without what
+   * the action ended.
+   */
   NotReadYet: "notReadYet",
+  /**
+   * One of its tasks was completed after it was read, and nothing else was done with it. The list has everything else that was read of
+   * it. This happens all the time where people work, so it has a cause of its own.
+   */
+  TaskCompleted: "taskCompleted",
   /** The engine did not answer. */
   Unanswered: "unanswered",
   /** The engine does not know the instance. */
@@ -24,7 +33,17 @@ export const UnreadCause = {
 
 export type UnreadCause = typeof UnreadCause[keyof typeof UnreadCause];
 
-/** One open instance a list lacks. `sinceEpochMs` is its first failed reading after the last good one, and for one not read yet the time the list is from. */
+/** The causes that only mean that a reading is to come. The others are failures. */
+export type AwaitedReading = typeof UnreadCause.NotReadYet | typeof UnreadCause.TaskCompleted;
+
+export function isFailedReading(cause: UnreadCause): cause is Exclude<UnreadCause, AwaitedReading> {
+  return cause !== UnreadCause.NotReadYet && cause !== UnreadCause.TaskCompleted;
+}
+
+/**
+ * One open instance a list lacks. `sinceEpochMs` is its first failed reading after the last good one, for one that something was
+ * done with the last reading before, and for one that was never read the time the list is from.
+ */
 export type PublicUnreadInstance = Readonly<{
   hostingInstance: PublicProcessInstanceIdentity;
   cause: UnreadCause;
@@ -57,7 +76,7 @@ export function publicUnreadInstances(
   unread: readonly PublicUnreadInstance[],
   unnamedSinceEpochMs: readonly number[] = [],
 ): PublicUnreadInstances | null {
-  const failed = unread.filter(({ cause }) => cause !== UnreadCause.NotReadYet);
+  const failed = unread.filter(({ cause }) => isFailedReading(cause));
   const instances = failed.toSorted((left, right) => left.sinceEpochMs - right.sinceEpochMs || compareUnread(left, right))
     .slice(0, currentListSizes.namedInstances).toSorted(compareUnread);
   const omitted = failed.length - instances.length;
@@ -96,7 +115,7 @@ export function decodePublicUnreadInstances(value: unknown, label: string): Publ
  * which nothing else tells the cause and the time.
  */
 function agree(causes: readonly PublicUnreadCause[], instances: readonly PublicUnreadInstance[], unnamed: number, omitted: number): boolean {
-  const failed = causes.filter(({ cause }) => cause !== UnreadCause.NotReadYet);
+  const failed = causes.filter(({ cause }) => isFailedReading(cause));
   if (failed.reduce((sum, { processInstances }) => sum + processInstances, 0) !== instances.length + unnamed + omitted) return false;
   if (unnamed > 0 && !failed.some(({ cause }) => cause === UnreadCause.Unreadable)) return false;
   if (!instances.every((instance) => failed.some(({ cause }) => cause === instance.cause))) return false;

@@ -232,6 +232,7 @@ export function decodePublicIncidentSnapshot(
   const omitsIncidents = Object.hasOwn(value, "omittedIncidents");
   const omitsHeldSteps = Object.hasOwn(value, "omittedHeldSteps");
   const lostRecords = Object.hasOwn(value, "lostRecords");
+  const lostTaskRecords = Object.hasOwn(value, "lostTaskRecords");
   const hasUnsupported = Object.hasOwn(value, "unsupportedIncidents");
   const hasUnread = Object.hasOwn(value, "unread");
   const hasHeldSteps = Object.hasOwn(value, "heldSteps");
@@ -241,6 +242,7 @@ export function decodePublicIncidentSnapshot(
     ...(hasHeldSteps ? ["heldSteps"] : []),
     "incidents",
     ...(lostRecords ? ["lostRecords"] : []),
+    ...(lostTaskRecords ? ["lostTaskRecords"] : []),
     ...(omitsHeldSteps ? ["omittedHeldSteps"] : []),
     ...(omitsIncidents ? ["omittedIncidents"] : []),
     ...(hasUnread ? ["unread"] : []),
@@ -271,6 +273,7 @@ export function decodePublicIncidentSnapshot(
     ...(omitsIncidents ? { omittedIncidents: requirePositiveSafeInteger(readOwn(value, "omittedIncidents"), "public incident snapshot.omittedIncidents") } : {}),
     ...(omitsHeldSteps ? { omittedHeldSteps: requirePositiveSafeInteger(readOwn(value, "omittedHeldSteps"), "public incident snapshot.omittedHeldSteps") } : {}),
     ...(lostRecords ? { lostRecords: requirePositiveSafeInteger(readOwn(value, "lostRecords"), "public incident snapshot.lostRecords") } : {}),
+    ...(lostTaskRecords ? { lostTaskRecords: requirePositiveSafeInteger(readOwn(value, "lostTaskRecords"), "public incident snapshot.lostTaskRecords") } : {}),
     ...(hasAged ? { aged: decodePublicAgedReadings(readOwn(value, "aged"), "public incident snapshot.aged") } : {}),
     ...(hasUnsupported
       ? { unsupportedIncidents: decodePublicUnsupportedEntries(

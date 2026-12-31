@@ -69,9 +69,9 @@ if (baseUrl === undefined) {
     await runtime.query({ text: `UPDATE ${tables.items} SET observed_at = observed_at - ($1::bigint * interval '1 millisecond')`, values: [milliseconds] });
   };
 
-  test("the statement of the backup guide has lost instances recorded again from their starts, and their entries come back", async () => {
+  test("the statement of the backup guide has lost instances recorded again from their starts, and their entries come back, and the next one ends the notice", async () => {
     const guide = await readFile(new URL("../../../../../docs/BACKUP-AND-RESTORE-GUIDE.md", import.meta.url), "utf8");
-    const [, statement] = /^## If records of instances are lost\n[^]*?```sql\n([^]*?)```/mu.exec(guide)!;
+    const [, statement, settle] = /^## If records of instances are lost\n[^]*?```sql\n([^]*?)```[^]*?```sql\n([^]*?)```/mu.exec(guide)!;
     const [starts, operate, work] = [new PostgresqlConfirmedProcessInstanceRepository(runtime), new PostgresqlProcessInstanceRepository(runtime), new PostgresqlWorkRepository(runtime)];
     const delivery = new PostgresqlConfirmedRegistrationRecoveryStep({
       runtime, work, operate: { recordConfirmedProcessInstance: async (session, publication) => { await operate.recordConfirmed(session, publication); } },
@@ -105,6 +105,18 @@ if (baseUrl === undefined) {
     await runtime.query({ text: "SELECT pg_sleep(0.003)" });
     assert.deepEqual(await told(), [[ids, 1], [ids, 1]], "how many were lost stays known");
     assert.deepEqual((await runtime.query({ text: statement! })).rows, []);
+    const lostTasks = async () => (await lists()[0].read()).lostTasks;
+    assert.equal(await lostTasks(), 1, "the incidents tell what the tasks lack");
+    await runtime.query({ text: settle! });
+    assert.deepEqual([await told(), await lostTasks()], [[[ids, 0], [ids, 0]], 0]);
+    await start("later");
+    await runtime.query({ text: "SELECT pg_sleep(0.003)" });
+    const all = [...ids, "later"].toSorted();
+    assert.deepEqual(await told(), [[all, 0], [all, 0]], "new instances change nothing in it");
+    await runtime.query({ text: "DELETE FROM bpmn_platform.work_processes WHERE process_instance_id = 'kept'" });
+    await runtime.query({ text: "SELECT pg_sleep(0.003)" });
+    assert.deepEqual(await told(), [[all, 0], [all.filter((id) => id !== "kept"), 1]], "the next loss is told again");
+    assert.equal(await lostTasks(), 1);
   });
 
   test("a shared reading of the tasks has the claims of now, also those another server took", async () => {

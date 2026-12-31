@@ -50,7 +50,8 @@ export type FlowNodeMetricsSnapshot = DeepReadonly<{
     released: number;
     /**
      * How many instances of any version the platform lost its own record of. Every count here can be wrong by as many: they lack such
-     * an instance, or count it twice where it was counted before the loss and registered again since. Present exactly when there are some.
+     * an instance, or count it twice where it was counted before the loss and registered again since. Present exactly when there are some
+     * that nobody has dealt with, or that the counts of this version still hold.
      */
     lostRecords?: number;
   };

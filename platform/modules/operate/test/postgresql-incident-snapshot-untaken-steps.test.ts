@@ -26,7 +26,7 @@ const row = {
   ...columns,
   ...Object.fromEntries(Object.entries(columns).map(([name, value]) => [`expected_${name}`, value])),
   sound: true, audit_head: 0, now_epoch_ms: 1_000, population_head: 1, served_generation: 1, incident_count: 0, completed_at: new Date(999),
-  target_population_head: 1, registration_count: 1, open_item_count: 1, not_read_yet_count: 0, not_read_yet: false,
+  target_population_head: 1, registration_count: 1, lost_records: 0, lost_task_records: 0, open_item_count: 1, not_read_yet_count: 0, not_read_yet: false,
   observed_after_at: new Date(999), last_reading_at: new Date(999), item_state: "succeeded", told_population_ordinal: 1, current_population_ordinal: 1,
   item_observed_at: new Date(999), item_process_instance_id: columns.process_instance_id, unsupported_incidents_json: "[]", held_steps_json: "[]",
   unread_cause: null, unread_since_at: null, incident_json: null,
@@ -78,7 +78,7 @@ test("exactly an observed instance is stored with a reading, so that a forgotten
     ];
     const session = { query: async () => ({ rows: [answers.shift() ?? {}], rowCount: 1 }) } as never;
     const stored = applyPreparedIncidentSnapshot(session,
-      { generation: 1, populationOrdinal: 1, expectedRegistration: registration, currentRegistration: registration, auditHead: 0 },
+      { generation: 1, populationOrdinal: 1, expectedRegistration: registration, currentRegistration: registration, actionHeads: { work: 0, operate: 0 } },
       kind, { incidents: [], unsupportedIncidents: [], heldSteps: [], untakenSteps }, 10, true);
     if (fits) await stored;
     else await assert.rejects(stored, PostgresqlIncidentSnapshotStoredValueError, kind);

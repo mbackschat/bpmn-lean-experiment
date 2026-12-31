@@ -23,7 +23,7 @@ const engine = { parts: [], more: false, ingress: { known: true, stands: [] } };
 const failing = { instances: [{ instance, start: false, reason: "failed", since: null }], unnamed: 0, more: false, engine };
 
 const render = (over: object): string => renderToStaticMarkup(createElement(IncidentsOverview, {
-  incidents: [], unsupported: [], held: [], untaken: null, unread: null, aged: null, lostRecords: null, omitted: {}, failing: { ...failing, instances: [] }, losses: whole, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
+  incidents: [], unsupported: [], held: [], untaken: null, unread: null, aged: null, lostRecords: null, lostTaskRecords: null, omitted: {}, failing: { ...failing, instances: [] }, losses: whole, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
   heading: { current: null }, releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined },
   onSelect: () => undefined, rowRef: () => ({ current: null }), ...over,
 })).replaceAll("<!-- -->", "");
@@ -51,10 +51,19 @@ test("instances without a record keep the page from calling itself empty and sta
 
 test("lost records are told before the incidents with what can be done, and keep the page from calling itself empty", () => {
   const html = render({ lostRecords: 2, incidents: [incident] });
-  const line = html.indexOf("The platform has lost its record of 2 Process instances and cannot tell which. Where one of them is still running, its incidents, held steps and untaken steps are missing here.");
+  const line = html.indexOf("The platform lost its record of 2 Process instances and cannot tell which. Their incidents, held steps and untaken steps may be missing here.");
   assert.ok(0 < line && line < html.indexOf("Charge"));
-  assert.match(html, /backup and restore guide describes how their records can be brought back/u);
+  assert.match(html, /backup and restore guide describes how their records can be brought back, and how this notice ends afterwards/u);
   assert.doesNotMatch(render({ lostRecords: 1 }), /No current incidents\./u);
+});
+
+test("lost records of the open tasks alone are told where operators look, and the incidents are whole without them", () => {
+  const line = "The platform lost its record of 1 Process instance and cannot tell which. Its tasks may be missing on the Work page.";
+  const html = render({ lostTaskRecords: 1 });
+  assert.ok(html.includes(line) && html.includes("No current incidents."));
+  const both = render({ lostRecords: 2, lostTaskRecords: 1 });
+  assert.ok(both.indexOf("may be missing here.") < both.indexOf(line));
+  assert.equal(both.split("backup and restore guide").length, 2, "what can be done is said once");
 });
 
 test("unknown instances and released ones that run again stand before the incidents, and past releases behind them", () => {
@@ -76,6 +85,10 @@ test("new instances that were not read yet keep the page from calling itself emp
   const line = "2 Process instances have not been read yet. If they have incidents, held steps or untaken steps, these are added here by themselves.";
   assert.ok(html.indexOf("Charge") < html.indexOf(line));
   assert.doesNotMatch(render({ unread }), /No current incidents\.|incomplete|role="alert"/u);
+  const completed = { causes: [...unread.causes, { cause: "taskCompleted", processInstances: 1, sinceEpochMs: 1 }] };
+  assert.ok(render({ unread: completed, incidents: [incident] }).includes(line), "a completed task is no reason for a line beside entries");
+  assert.ok(render({ unread: completed }).includes("3 Process instances have not been read yet."), "but no page is empty while an answer is to come");
+  assert.doesNotMatch(render({ unread: completed }), /No current incidents\.|incomplete/u);
 });
 
 test("the losses with a deadline stand before the incidents, and those without one behind what goes wrong now", () => {

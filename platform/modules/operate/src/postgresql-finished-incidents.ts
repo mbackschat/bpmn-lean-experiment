@@ -4,7 +4,7 @@
  * known without comparing clocks. A step that fails again opens an incident of another generation, so none is missed, and an
  * instance read anew after the commit is believed: an engine that has the incident open was restored from a time before it.
  */
-import type { PublicIncident } from "@bpmn-lean/platform-contracts";
+import type { PublicHeldStepId, PublicIncident } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { IncidentAuditEvent } from "./incident-contracts.js";
@@ -33,6 +33,16 @@ export function finishedIncidentOf(event: IncidentAuditEvent): FinishedIncident 
 export function storedFinishedIncident(eventJson: unknown): FinishedIncident | null {
   try {
     return finishedIncidentOf(snapshotAuditEvent(JSON.parse(String(eventJson))));
+  } catch {
+    return null;
+  }
+}
+
+/** The hold that the stored event of a committed release was about, or `null` for a damaged event. */
+export function storedReleasedStep(eventJson: string): PublicHeldStepId | null {
+  try {
+    const event = snapshotAuditEvent(JSON.parse(eventJson));
+    return "heldStepId" in event ? event.heldStepId : null;
   } catch {
     return null;
   }

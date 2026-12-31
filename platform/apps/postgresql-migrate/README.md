@@ -88,6 +88,16 @@ Migration 0044 marks the Message starts whose instance is confirmed, for the sam
 
 Migration 0045 adds the empty table of the [instances somebody looks at](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#instances-somebody-looks-at) and reads no other. In an installation with many running instances the execution page of one of them is available again after a few seconds where it was not for most of the time. A page that stays unavailable is read again every eight seconds and no longer only once a minute, so that a damaged instance whose page is left open causes more `internalFailure` lines.
 
+### Lists after an action, and lost records
+
+After a Retry, a Cancel, the release of a held step or the completion of a task both lists [tell the instance as not read yet](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers) until they have read it again, and the notice about lost records can end. Migration 0047 belongs to this.
+
+- Stop all servers and recovery Workers, as for every migration that raises the epoch. The migration writes two numbers into every stored item of the two lists, which are at most two rounds over the open instances, and reads nothing else of size. It adds one number to the control row of each list and three views.
+- What somebody did before the migration is taken as known to the stored lists. The next round replaces them.
+- The task list and the incident list have a new cause in `unread`, `taskCompleted`, and the cause `notReadYet` now also stands for instances whose entries are partly shown. A program that counts the causes as missing instances counts these too.
+- `GET /api/v1/incidents` has the new optional field `lostTaskRecords`, the number of records that the task list lost.
+- If records were lost before the upgrade, the notice stays until somebody says that [the loss is dealt with](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#if-records-of-instances-are-lost).
+
 ### Versions that come back
 
 A version that the platform lost, as after a restore, [comes back under its number](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database), and no other file gets that number. No migration belongs to this, but the engine keeps something new with each deployment.

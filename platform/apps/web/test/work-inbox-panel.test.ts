@@ -562,6 +562,11 @@ test("new instances that were not read yet are told in a line behind the tasks, 
   } });
   assert.match(both, /This list is incomplete[\s\S]*1 Process instance does not answer/u);
   assert.ok(both.includes(one));
+  const completed = { causes: [{ cause: "taskCompleted", processInstances: 1, sinceEpochMs }] };
+  assert.doesNotMatch(render({ tasks: [task], unread: completed }), /not been read yet|incomplete/u, "the line does not come and go with everybody's work");
+  const last = render({ tasks: [], unread: completed });
+  assert.ok(last.includes(one), "whoever completed the last task learns that the next one may follow");
+  assert.doesNotMatch(last, /No current tasks|incomplete/u);
 });
 
 test("an inbox whose platform lost records says how many above its tasks, and does not call itself empty", () => {
@@ -570,7 +575,7 @@ test("an inbox whose platform lost records says how many above its tasks, and do
     client.setQueryData(["work", "tasks"], snapshot);
     return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) })).replaceAll("<!-- -->", "");
   };
-  const line = "The platform has lost its record of 1 Process instance and cannot tell which. If that one is still running, its tasks are missing here. Operators find on the Incidents page what can be done.";
+  const line = "The platform lost its record of 1 Process instance and cannot tell which. Its tasks may be missing here. Operators find on the Incidents page what can be done.";
   const empty = render({ tasks: [], lostRecords: 1 });
   assert.ok(empty.includes(line));
   assert.doesNotMatch(empty, /No current tasks/u);

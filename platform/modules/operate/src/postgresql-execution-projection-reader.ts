@@ -194,6 +194,7 @@ const executionReadSql = `
     clock.now_epoch_ms::text,
     control.population_head::text,
     (SELECT count(*)::text FROM bpmn_platform.operate_process_instances) AS registration_count,
+    (SELECT operate_records::text FROM bpmn_platform.lost_instance_records) AS lost_records,
     p.ordinal::text AS registration_ordinal,
     p.population_ordinal::text,
     p.process_instance_id,
@@ -262,7 +263,7 @@ function decodeRead(
     const registrationCount = nonnegative(first.registration_count, "registration count");
     if (registrationCount > populationHead) throw new TypeError("projection population control drifted");
     // Whether it is one of those whose record is lost, nobody can tell. The incident list reports the loss.
-    if (registrationCount < populationHead) throw new ProjectionNotCurrentError("the instance may be one whose record is lost");
+    if (nonnegative(first.lost_records, "lost records") > 0) throw new ProjectionNotCurrentError("the instance may be one whose record is lost");
     return { kind: PostgresqlProjectionReadKind.NotFound };
   }
   const instance = decodeExactRegistration(first, populationHead);
@@ -558,6 +559,7 @@ type ExecutionReadRow = PostgresqlRow & Readonly<{
   now_epoch_ms: unknown;
   population_head: unknown;
   registration_count: unknown;
+  lost_records: unknown;
   registration_ordinal: unknown;
   population_ordinal: unknown;
   process_instance_id: unknown;

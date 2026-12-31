@@ -45,7 +45,7 @@ test("a reading is wished for where the page has none that is current, or soon w
 test("the page wishes for what it could not show by the time of its own statement, but not for what is damaged or absent", async () => {
   const { instance, locator } = registration;
   const unread = {
-    now_epoch_ms: "1000", population_head: "1", registration_count: "1", registration_ordinal: "1", population_ordinal: "1",
+    now_epoch_ms: "1000", population_head: "1", registration_count: "1", lost_records: "0", registration_ordinal: "1", population_ordinal: "1",
     process_instance_id: Buffer.from(instance.processInstanceId), process_id: Buffer.from(instance.definition.processId), definition_version: "1",
     source_sha256: instance.definition.source.sha256, public_identity_json: JSON.stringify(instance), process_locator: Buffer.from(locator),
     observation: "active", is_unknown_to_engine: false, wished_at_epoch_ms: null, identity_json: null, status: null, head_revision: null,

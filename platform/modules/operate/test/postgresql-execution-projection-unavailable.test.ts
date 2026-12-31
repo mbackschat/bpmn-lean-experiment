@@ -156,12 +156,13 @@ test("reports a gap and a projection that no writer leaves", async () => {
 
 // The incident list tells and logs a loss (`postgresql-incident-snapshot-reader.ts`), so no request for a history does it again.
 test("serves the history of every instance whose own record is there, and calls none unknown while records are lost", async () => {
-  const lost = { population_head: "3" };
+  const lost = { population_head: "3", lost_records: "1" };
   for (const read of ["/export", "?afterRevision=0"]) {
     assert.deepEqual(await answer(rowsOf([first!, second!], lost), `${path}${read}`), [200, 0], read);
-    const unknown = Object.fromEntries(Object.keys(context).filter((name) => !["now_epoch_ms", "population_head", "registration_count"].includes(name)).map((name) => [name, null]));
+    const unknown = Object.fromEntries(Object.keys(context).filter((name) => !["now_epoch_ms", "population_head", "registration_count", "lost_records"].includes(name)).map((name) => [name, null]));
     assert.deepEqual(await answer(rowsOf([], unknown), `${path}${read}`), [404, 0], read);
     assert.deepEqual(await answer(rowsOf([], { ...unknown, ...lost }), `${path}${read}`), [503, 0], `${read}: it may be one of the lost ones`);
+    assert.deepEqual(await answer(rowsOf([], { ...unknown, population_head: "3" }), `${path}${read}`), [404, 0], `${read}: somebody has dealt with the loss`);
     assert.deepEqual(await answer(rowsOf([], { ...unknown, registration_count: "2" }), `${path}${read}`), [503, 1], `${read}: more are registered than were ever counted`);
   }
 });

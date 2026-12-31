@@ -373,7 +373,7 @@ export function WorkInboxPanel({
       </OmittedEntries>
       {tasks.data?.unread === undefined ? null : <UnreadInstances unread={tasks.data.unread} entries="Tasks" />}
       {tasks.data?.unrecordedInstances === undefined ? null : <UnrecordedInstances />}
-      <LostRecords count={tasks.data?.lostRecords} entries="tasks">Operators find on the Incidents page what can be done.</LostRecords>
+      <LostRecords count={tasks.data?.lostRecords} entries="tasks may be missing here">Operators find on the Incidents page what can be done.</LostRecords>
       {tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined && tasks.data.unread === undefined && tasks.data.unrecordedInstances === undefined && tasks.data.lostRecords === undefined
         ? <p>{tasks.data.aged === undefined ? "No current tasks." : "There were no open tasks then."}</p>
         : null}
@@ -388,7 +388,7 @@ export function WorkInboxPanel({
           />
         </div>
       )}
-      <NewInstances unread={tasks.data?.unread} entries="open tasks" />
+      <NewInstances unread={tasks.data?.unread} entries="open tasks" isEmpty={tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined} />
       {tasks.data?.unsupportedTasks === undefined ? null : <UnsupportedTasks entries={tasks.data.unsupportedTasks} />}
     </section>
   );

@@ -42,9 +42,9 @@ export class PostgresqlWorkTaskLookup {
 
   /**
    * Whether the newest complete generation proves that no open instance has the task: it is within the permitted age, holds
-   * a reading of every instance that is open now, none of them has it, and no registration is lost. One statement, so that no
-   * newer generation can bring the task between the two questions. It looks at every open instance, so only an absent task
-   * of an unregistered instance is worth it.
+   * a reading of every instance that is open now, none of them has it, and no registration is lost, except such as
+   * somebody has dealt with. One statement, so that no newer generation can bring the task between the two questions. It
+   * looks at every open instance, so only an absent task of an unregistered instance is worth it.
    */
   async isKnownAbsent(taskId: PublicWorkTaskId): Promise<boolean> {
     const { rows } = await this.#runtime.query({ text: knownAbsentSql, values: [...keyValues(taskId), this.#maxAgeMs] });
@@ -119,7 +119,7 @@ const knownAbsentSql = `
       ELSE true
     END
     -- An instance whose registration is gone may have it.
-    AND control.population_head = (SELECT count(*) FROM bpmn_platform.work_processes)
+    AND (SELECT work_records FROM bpmn_platform.lost_instance_records) = 0
     AND NOT EXISTS (
       SELECT 1
       FROM bpmn_platform.work_processes AS process

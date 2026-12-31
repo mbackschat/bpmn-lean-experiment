@@ -25,7 +25,7 @@ const attempt = { get deadlineEpochMs() { return Date.now() + 10_000; } };
 
 /**
  * Each list as its Workers and its reader have it. The engine answers with one incident and one task for every instance but the
- * ones named `silent…`.
+ * ones named `silent…`, and with a held step for those named `held…`.
  */
 function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanceRepository, work: PostgresqlWorkRepository, sharing: Readonly<{ sharedForMs?: number }>) {
   const incidents = new PostgresqlOperateRecoveryCandidateSource(runtime);
@@ -33,7 +33,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     runtime, maxIncidentsPerProcess: 10,
     gateway: {
       observeIncidents: async ({ hostingProcessInstanceId: id }) => id.startsWith("silent") ? { status: "unavailable" } : {
-        status: "observed", incidents: [failedEffect(id)], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [],
+        status: "observed", incidents: [failedEffect(id)], heldSteps: id.startsWith("held") ? [heldStep(id)] : [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [],
       },
     },
   });
@@ -58,7 +58,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     end: async (id: string) => { await operate.recordObservation(id, "closed"); },
     read: async () => {
       const { value, freshness } = await incidentReader.read();
-      return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.causes ?? [], lost: value.lostRecords ?? 0, aged: value.aged, from: freshness!.observedAfterEpochMs };
+      return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.causes ?? [], lost: value.lostRecords ?? 0, lostTasks: value.lostTaskRecords ?? 0, held: (value.heldSteps ?? []).map(({ hostingInstance }) => hostingInstance.processInstanceId), aged: value.aged, from: freshness!.observedAfterEpochMs };
     },
   }, {
     name: "work", tables: workSnapshotTables, registrations: "bpmn_platform.work_processes",
@@ -111,6 +111,13 @@ export function snapshotLists(runtime: PostgresqlRuntime) {
     `,
   })).rows;
   return { start, lists, turn, round, rounds };
+}
+
+export function heldStep(processInstanceId: string) {
+  return {
+    id: { life: "life", number: 1, occurrence: { processInstanceId, elementId: "Ship", activation: 1 } },
+    heldAt: "2026-12-28T00:00:00.000Z", reason: "answerRefused", received: "answer",
+  } as const;
 }
 
 /** The incident that the engine tells of every instance. */
