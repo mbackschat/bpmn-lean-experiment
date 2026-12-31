@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import {
+  PublicApiErrorCode,
+  StructuredWorkCompletionRequestBodyByteLimit,
+  WorkApiErrorCodes,
+  decodeWorkApiErrorResponse,
+  singleTextBodyByteLimit,
   type InternalFailureReporter,
   type PublicWorkTaskId,
-  singleTextBodyByteLimit,
-  StructuredWorkCompletionRequestBodyByteLimit,
   type WorkClaimRequest,
   workCompletionPatchByteLimit,
 } from "@bpmn-lean/platform-contracts";
@@ -21,6 +25,7 @@ import {
   recordingInternalFailures,
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
+import { withTakenErrors } from "../../../contracts/test/support/taken-errors.ts";
 
 const taskId = {
   processInstanceId: "process-1",
@@ -497,13 +502,20 @@ test("a completion takes one full text however its JSON is escaped, and a struct
   assert.equal(structuredCalls, 2);
 });
 
+test("the page takes every code that the Work routes name", async () => {
+  const source = await readFile(new URL("../src/work-http-routes.ts", import.meta.url), "utf8");
+  const named = [...source.matchAll(/PublicApiErrorCode\.(\w+)/gu)].map(([, name]) => PublicApiErrorCode[name as keyof typeof PublicApiErrorCode]);
+  assert.deepEqual(WorkApiErrorCodes.filter((code) => !named.includes(code)), [], "a code that no route sends any more");
+  assert.deepEqual(named.filter((code) => !(WorkApiErrorCodes as readonly string[]).includes(code)), []);
+});
+
 function createRoutes(
   overrides: Record<string, unknown>,
   reconcileAll: () => Promise<void> = async () => undefined,
   reportInternalFailure: InternalFailureReporter = unexpectedInternalFailure,
   hasUnrecordedInstances: () => Promise<boolean> = async () => false,
 ): WorkHttpRoutes {
-  return new WorkHttpRoutes({
+  return withTakenErrors(new WorkHttpRoutes({
     tasks: {
       listTasks: async () => ({ value: { tasks: [] }, freshness: null }),
       ...overrides,
@@ -512,7 +524,7 @@ function createRoutes(
     outbox: { reconcileAll },
     hasUnrecordedInstances,
     reportInternalFailure,
-  });
+  }), () => decodeWorkApiErrorResponse);
 }
 
 function taskUrl(): string {
