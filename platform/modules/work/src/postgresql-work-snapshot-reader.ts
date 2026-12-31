@@ -1,4 +1,4 @@
-import { agedReadingsNow, decodeUnreadCause, DiagnosedFailure, everyInstanceAskedSince, FailureDiagnosis, nowOfReadings, UnreadCause } from "@bpmn-lean/platform-contracts";
+import { agedReadingsNow, decodeUnreadCause, DiagnosedFailure, everyInstanceAskedSince, FailureDiagnosis, nowOfReadings, UndecodableValueError, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { AgeOfReadings, ProjectionRead, PublicUnreadInstance, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -23,6 +23,7 @@ import {
   decodeStoredUnsupportedTasks,
 } from "./work-task-projection.js";
 import {
+  isStoredWorkDamage,
   requireNonnegativeSafeInteger,
   requirePositiveSafeInteger,
 } from "./work-repository-values.js";
@@ -348,6 +349,7 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number, askedAtM
       unsupportedTasks.push(...instance.unsupportedTasks);
       read.set(instance.hostingInstance.processInstanceId, instance);
     } catch (cause: unknown) {
+      if (!isStoredWorkDamage(cause)) throw cause;
       const hostingInstance = damagedInstance(row!);
       const sinceEpochMs = damagedSince(row!, nowEpochMs);
       if (hostingInstance === null) unnamedSinceEpochMs.push(sinceEpochMs);
@@ -390,7 +392,7 @@ function decodeInstance(
   const registration = decodePostgresqlRegistration(row);
   const { instance: hostingInstance } = registration;
   if (row.unread_cause !== null) {
-    if (row.task_json !== null) throw new TypeError("an instance that could not be read has a task");
+    if (row.task_json !== null) throw new UndecodableValueError("an instance that could not be read has a task");
     return { unread: { hostingInstance, cause: decodeUnreadCause(row.unread_cause, "stored unread cause"), sinceEpochMs: Math.min(nowEpochMs, safeCount(row.unread_since_epoch_ms, "unread since")) } };
   }
   if (row.fresh_at_epoch_ms === null || row.unsupported_tasks_json === null) {
@@ -414,7 +416,8 @@ function decodeInstance(
 function damagedInstance(row: SnapshotReadRow): PublicUnreadInstance["hostingInstance"] | null {
   try {
     return decodePostgresqlRegistration(row).instance;
-  } catch {
+  } catch (cause: unknown) {
+    if (!isStoredWorkDamage(cause)) throw cause;
     return null;
   }
 }
@@ -445,11 +448,11 @@ export function decodeSnapshotTask(row: SnapshotTaskRow, registration: SystemWor
   ) !== task.id.processInstanceId ||
       decodePostgresqlWorkText(row.element_id, "snapshot task element_id") !== task.id.elementId ||
       positive(row.activation, "snapshot task activation") !== task.id.activation) {
-    throw new TypeError("snapshot task disagrees with redundant columns");
+    throw new UndecodableValueError("snapshot task disagrees with redundant columns");
   }
   const structuredTask = decodeStoredStructuredTask(row.structured_task_json, { registration, task });
   if ((structuredTask?.taskDefinition.worklistPriority ?? null) !== nullableNumber(row.worklist_priority)) {
-    throw new TypeError("snapshot priority disagrees with structured task");
+    throw new UndecodableValueError("snapshot priority disagrees with structured task");
   }
   const claim = row.claim_generation === null
     ? unclaimed

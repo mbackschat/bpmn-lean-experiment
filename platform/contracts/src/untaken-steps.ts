@@ -15,6 +15,7 @@ import type { LaterActionMark } from "./later-action-mark.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { requireBoolean } from "./work-task-snapshot-decoders.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 /** What is missing. */
 export const UntakenStepReason = {
@@ -87,7 +88,7 @@ export function decodeUntakenStepsReading(value: unknown, label = "untaken steps
   requireObject(value, label);
   requireExactKeys(value, label, ["known", "untaken"]);
   const untaken = readOwn(value, "untaken");
-  if (!Array.isArray(untaken)) throw new TypeError(`${label}.untaken must be an array`);
+  if (!Array.isArray(untaken)) throw new UndecodableValueError(`${label}.untaken must be an array`);
   return {
     known: requireBoolean(readOwn(value, "known"), `${label}.known`),
     untaken: Array.from(untaken, (item: unknown, index) => decodeUntakenSteps(item, `${label}.untaken[${index}]`)),
@@ -123,17 +124,17 @@ export function decodePublicUntakenSteps(value: unknown, label: string): PublicU
   requireObject(value, label);
   requireExactKeys(value, label, ["handlers", "moreHandlers", "unknownInstances"]);
   const items = readOwn(value, "handlers");
-  if (!Array.isArray(items)) throw new TypeError(`${label}.handlers must be an array`);
+  if (!Array.isArray(items)) throw new UndecodableValueError(`${label}.handlers must be an array`);
   const handlers = Array.from(items, (item: unknown, index) => decodePublicHandler(item, `${label}.handlers[${index}]`));
   const moreHandlers = requireNonnegativeSafeInteger(readOwn(value, "moreHandlers"), `${label}.moreHandlers`);
   const unknownInstances = requireNonnegativeSafeInteger(readOwn(value, "unknownInstances"), `${label}.unknownInstances`);
   if (handlers.some((handler, index) => index > 0 && compareHandlers(handlers[index - 1]!, handler) >= 0)) {
-    throw new TypeError(`${label}.handlers must begin with the longest wait, in canonical strict order`);
+    throw new UndecodableValueError(`${label}.handlers must begin with the longest wait, in canonical strict order`);
   }
   if (handlers.length > untakenHandlersShown || (moreHandlers > 0 && handlers.length < untakenHandlersShown)) {
-    throw new TypeError(`${label}.handlers must name the first ${untakenHandlersShown} handlers`);
+    throw new UndecodableValueError(`${label}.handlers must name the first ${untakenHandlersShown} handlers`);
   }
-  if (handlers.length === 0 && unknownInstances === 0) throw new TypeError(`${label} must not be empty`);
+  if (handlers.length === 0 && unknownInstances === 0) throw new UndecodableValueError(`${label} must not be empty`);
   return { handlers, moreHandlers, unknownInstances };
 }
 
@@ -186,10 +187,10 @@ function decodeUntakenSteps(value: unknown, label: string): UntakenSteps {
   requireObject(value, label);
   requireExactKeys(value, label, ["among", "elements", "handler", "reason", "since", "steps"]);
   const items = readOwn(value, "elements");
-  if (!Array.isArray(items)) throw new TypeError(`${label}.elements must be an array`);
+  if (!Array.isArray(items)) throw new UndecodableValueError(`${label}.elements must be an array`);
   const [first, ...rest] = Array.from(items, (item: unknown, index) => decodeElement(item, `${label}.elements[${index}]`));
   if (first === undefined || new Set([first, ...rest].map((element) => JSON.stringify(element))).size !== items.length) {
-    throw new TypeError(`${label}.elements must name each step once`);
+    throw new UndecodableValueError(`${label}.elements must name each step once`);
   }
   return {
     handler: decodeHandler(readOwn(value, "handler"), `${label}.handler`),
@@ -206,18 +207,18 @@ function decodePublicHandler(value: unknown, label: string): PublicUntakenHandle
   const isMarked = Object.hasOwn(value, "mayBeOverInstances");
   requireExactKeys(value, label, ["example", "handler", "instances", ...(isMarked ? ["mayBeOverInstances"] : []), "morePlaces", "places", "reason", "since", "steps"]);
   const items = readOwn(value, "places");
-  if (!Array.isArray(items)) throw new TypeError(`${label}.places must be an array`);
+  if (!Array.isArray(items)) throw new UndecodableValueError(`${label}.places must be an array`);
   const [first, ...rest] = Array.from(items, (item: unknown, index) => decodePlace(item, `${label}.places[${index}]`));
-  if (first === undefined || rest.length >= untakenPlacesShown) throw new TypeError(`${label}.places must name one to ${untakenPlacesShown} steps`);
+  if (first === undefined || rest.length >= untakenPlacesShown) throw new UndecodableValueError(`${label}.places must name one to ${untakenPlacesShown} steps`);
   const places = [first, ...rest] as const;
   if (places.some((place, index) => index > 0 && comparePlaces(places[index - 1]!, place) >= 0)) {
-    throw new TypeError(`${label}.places must use canonical strict ascending order`);
+    throw new UndecodableValueError(`${label}.places must use canonical strict ascending order`);
   }
   const steps = requirePositiveSafeInteger(readOwn(value, "steps"), `${label}.steps`);
   const instances = requirePositiveSafeInteger(readOwn(value, "instances"), `${label}.instances`);
-  if (instances > steps) throw new TypeError(`${label}.instances must have a step each`);
+  if (instances > steps) throw new UndecodableValueError(`${label}.instances must have a step each`);
   const mayBeOverInstances = isMarked ? requirePositiveSafeInteger(readOwn(value, "mayBeOverInstances"), `${label}.mayBeOverInstances`) : 0;
-  if (mayBeOverInstances > instances) throw new TypeError(`${label}.mayBeOverInstances must be among its instances`);
+  if (mayBeOverInstances > instances) throw new UndecodableValueError(`${label}.mayBeOverInstances must be among its instances`);
   return {
     handler: decodeHandler(readOwn(value, "handler"), `${label}.handler`),
     reason: decodeReason(readOwn(value, "reason"), `${label}.reason`),
@@ -264,6 +265,6 @@ function decodeHandler(value: unknown, label: string): UntakenStepHandler {
 
 function decodeReason(value: unknown, label: string): UntakenStepReason {
   const reason = Object.values(UntakenStepReason).find((known) => known === value);
-  if (reason === undefined) throw new TypeError(`${label} is not public`);
+  if (reason === undefined) throw new UndecodableValueError(`${label} is not public`);
   return reason;
 }

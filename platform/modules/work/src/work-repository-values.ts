@@ -62,9 +62,18 @@ export function storedWorkValue<Value>(decode: () => Value): Value {
   try {
     return decode();
   } catch (error: unknown) {
-    // `parseStrictJson` tells a text that is no JSON as a SyntaxError.
-    throw error instanceof UndecodableValueError || error instanceof SyntaxError ? new WorkRepositoryStoredValueError(error) : error;
+    throw isUndecodable(error) ? new WorkRepositoryStoredValueError(error) : error;
   }
+}
+
+/** Whether `error` tells of damage in what is stored, and of no mistake in the program. */
+export function isStoredWorkDamage(error: unknown): boolean {
+  return isUndecodable(error) || error instanceof WorkRepositoryStoredValueError || error instanceof WorkRepositoryIntegrityError;
+}
+
+/** `parseStrictJson` tells a text that is no JSON as a SyntaxError. */
+function isUndecodable(error: unknown): boolean {
+  return error instanceof UndecodableValueError || error instanceof SyntaxError;
 }
 
 export function decodeStoredPublicInstance(value: unknown): PublicProcessInstanceIdentity {
@@ -85,6 +94,7 @@ export function snapshotTaskReference(task: WorkTaskReference): WorkTaskReferenc
 export function snapshotCompletionBinding(
   binding: WorkCompletionBinding,
 ): WorkCompletionBinding {
+  requireRecord(binding, "Work completion binding");
   const common = snapshotCompletionBindingBase(binding);
   if ("submittedField" in binding) {
     requireExactKeys(binding, "Work completion binding", [
@@ -124,6 +134,7 @@ function snapshotCompletionBindingBase(binding: WorkCompletionBinding) {
 function snapshotStructuredCompletion(
   completion: Extract<WorkCompletionBinding, { structuredCompletion: unknown }>["structuredCompletion"],
 ): Extract<WorkCompletionBinding, { structuredCompletion: unknown }>["structuredCompletion"] {
+  requireRecord(completion, "structured completion");
   requireExactKeys(completion, "structured completion", [
     "catalogIdentity",
     "resolutionActionId",
@@ -140,10 +151,10 @@ function snapshotStructuredCompletion(
   ]);
   const sourceSha256 = requireString(identity.sourceSha256, "catalog sourceSha256");
   if (!/^[0-9a-f]{64}$/u.test(sourceSha256)) {
-    throw new TypeError("catalog sourceSha256 must be lowercase SHA-256");
+    throw new UndecodableValueError("catalog sourceSha256 must be lowercase SHA-256");
   }
   if (!Array.isArray(completion.submittedValues) || completion.submittedValues.length === 0) {
-    throw new TypeError("structured completion patch must be nonempty");
+    throw new UndecodableValueError("structured completion patch must be nonempty");
   }
   const submittedValues = completion.submittedValues.map((binding, index) => {
     requireExactKeys(binding, `structured completion binding ${index}`, ["key", "value"]);
@@ -153,18 +164,18 @@ function snapshotStructuredCompletion(
     }
     const value = decodePublicFormValue(binding.value, `structured completion binding ${index}.value`);
     if (value.kind === "absent" || value.kind === "unsupported") {
-      throw new TypeError("structured completion patch must contain submitted values");
+      throw new UndecodableValueError("structured completion patch must contain submitted values");
     }
     const exact = { key: requireString(binding.key, "structured completion key"), value };
     if (workCompletionCanonicalJsonByteLength(value) > engineValueMaximumBytes ||
         workCompletionCanonicalJsonByteLength(exact) > 20_480) {
-      throw new TypeError("structured completion binding exceeds its canonical ceiling");
+      throw new UndecodableValueError("structured completion binding exceeds its canonical ceiling");
     }
     return exact;
   });
   requireCanonicalOrder(submittedValues.map(({ key }) => key), "structured completion patch");
   if (workCompletionCanonicalJsonByteLength(submittedValues) > workCompletionPatchByteLimit) {
-    throw new TypeError("structured completion patch exceeds its canonical ceiling");
+    throw new UndecodableValueError("structured completion patch exceeds its canonical ceiling");
   }
   return {
     catalogIdentity: {
@@ -188,11 +199,11 @@ function isKeptValue(value: unknown): value is WorkKeptValue {
 }
 
 function snapshotSubmittedKeys(value: unknown, submittedValues: readonly Readonly<{ key: string }>[]): string[] {
-  if (!Array.isArray(value)) throw new TypeError("structured completion submitted fields must be a list");
+  if (!Array.isArray(value)) throw new UndecodableValueError("structured completion submitted fields must be a list");
   const keys = value.map((key: unknown) => requireString(key, "structured completion submitted field"));
   requireCanonicalOrder(keys, "structured completion submitted fields");
   if (keys.some((key) => !submittedValues.some((binding) => binding.key === key))) {
-    throw new TypeError("a submitted field of a structured completion has no value in its patch");
+    throw new UndecodableValueError("a submitted field of a structured completion has no value in its patch");
   }
   return keys;
 }
@@ -200,7 +211,7 @@ function snapshotSubmittedKeys(value: unknown, submittedValues: readonly Readonl
 function requireCanonicalOrder(keys: readonly string[], name: string): void {
   for (let index = 1; index < keys.length; index += 1) {
     if (compareStrings(keys[index - 1]!, keys[index]!) >= 0) {
-      throw new TypeError(`${name} must be canonically ordered and unique`);
+      throw new UndecodableValueError(`${name} must be canonically ordered and unique`);
     }
   }
 }
@@ -211,6 +222,7 @@ function snapshotSubmittedField(
   requireExactKeys(field, "submitted field", ["declaredType", "key", "value"]);
   const key = requireString(field.key, "submitted field key");
   const { value } = field;
+  requireRecord(value, "submitted value");
   if ((value.kind === "null" || value.kind === "kept") && (field.declaredType === "string" || field.declaredType === "boolean")) {
     requireExactKeys(value, "submitted decision", ["kind"]);
     return { key, declaredType: field.declaredType, value: { kind: value.kind } };
@@ -218,7 +230,7 @@ function snapshotSubmittedField(
   if (field.declaredType === "string") {
     requireExactKeys(field.value, "submitted string value", ["kind", "value"]);
     if (field.value.kind !== "string") {
-      throw new TypeError("submitted string field must carry a string value");
+      throw new UndecodableValueError("submitted string field must carry a string value");
     }
     return {
       key,
@@ -232,7 +244,7 @@ function snapshotSubmittedField(
   if (field.declaredType === "boolean") {
     requireExactKeys(field.value, "submitted Boolean value", ["kind", "value"]);
     if (field.value.kind !== "boolean" || typeof field.value.value !== "boolean") {
-      throw new TypeError("submitted Boolean field must carry a Boolean value");
+      throw new UndecodableValueError("submitted Boolean field must carry a Boolean value");
     }
     return {
       key,
@@ -240,7 +252,7 @@ function snapshotSubmittedField(
       value: { kind: "boolean", value: field.value.value },
     };
   }
-  throw new TypeError("submitted field declaredType is unsupported");
+  throw new UndecodableValueError("submitted field declaredType is unsupported");
 }
 
 export function snapshotAuditEvent(event: WorkAuditEvent): WorkAuditEvent {
@@ -248,12 +260,7 @@ export function snapshotAuditEvent(event: WorkAuditEvent): WorkAuditEvent {
 }
 
 export function decodeStoredAuditEvent(value: unknown): WorkAuditEvent {
-  try {
-    return decodeCanonicalStoredJson(value, "event_json", decodeWorkAuditEvent);
-  } catch (error: unknown) {
-    if (error instanceof WorkRepositoryStoredValueError) throw error;
-    throw new WorkRepositoryStoredValueError(error);
-  }
+  return storedWorkValue(() => decodeCanonicalStoredJson(value, "event_json", decodeWorkAuditEvent));
 }
 
 export function requireAuditMatches(
@@ -318,7 +325,7 @@ export function decodeStoredCompletionAction(
   stateValue: unknown,
   resultJson: unknown,
 ): StoredWorkCompletionAction {
-  try {
+  return storedWorkValue(() => {
     const binding = decodeCanonicalStoredJson(
       bindingJson,
       "binding_json",
@@ -341,13 +348,10 @@ export function decodeStoredCompletionAction(
       (result !== null &&
         (result.actionId !== binding.actionId || !sameJson(result.taskId, binding.task.taskId)))
     ) {
-      throw new TypeError("stored completion result disagrees with its lifecycle state");
+      throw new UndecodableValueError("stored completion result disagrees with its lifecycle state");
     }
     return { binding, state, result };
-  } catch (error: unknown) {
-    if (error instanceof WorkRepositoryStoredValueError) throw error;
-    throw new WorkRepositoryStoredValueError(error);
-  }
+  });
 }
 
 /**
@@ -392,7 +396,7 @@ export function decodeStoredClaimReleaseAction(
   generationValue: unknown,
   resultJson: unknown,
 ): StoredWorkClaimReleaseAction {
-  try {
+  return storedWorkValue(() => {
     const actionId = requireString(actionIdValue, "stored action_id");
     const actorId = requireString(actorIdValue, "stored action actor_id");
     const task = snapshotTaskReference({
@@ -428,7 +432,7 @@ export function decodeStoredClaimReleaseAction(
           result.claim.actorId !== actorId ||
           result.claim.generation !== generation + 1
         ) {
-          throw new TypeError("stored claim result disagrees with its binding");
+          throw new UndecodableValueError("stored claim result disagrees with its binding");
         }
         return {
           binding: { actionId, actorId, task, kind: "claim", expectedGeneration: generation },
@@ -446,7 +450,7 @@ export function decodeStoredClaimReleaseAction(
           result.claimGeneration !== generation + 1 ||
           result.released !== true
         ) {
-          throw new TypeError("stored release result disagrees with its binding");
+          throw new UndecodableValueError("stored release result disagrees with its binding");
         }
         return {
           binding: { actionId, actorId, task, kind: "release", generation },
@@ -454,12 +458,9 @@ export function decodeStoredClaimReleaseAction(
         };
       }
       default:
-        throw new TypeError("stored action kind is invalid");
+        throw new UndecodableValueError("stored action kind is invalid");
     }
-  } catch (error: unknown) {
-    if (error instanceof WorkRepositoryStoredValueError) throw error;
-    throw new WorkRepositoryStoredValueError(error);
-  }
+  });
 }
 
 export function requireObservation(value: unknown): WorkProcessObservation {
@@ -478,14 +479,14 @@ export function requireString(value: unknown, label: string): string {
 
 export function requireWireString(value: unknown, label: string): string {
   if (typeof value !== "string" || !value.isWellFormed()) {
-    throw new TypeError(`${label} must be well-formed Unicode`);
+    throw new UndecodableValueError(`${label} must be well-formed Unicode`);
   }
   return value;
 }
 
 export function requireNonnegativeSafeInteger(value: unknown, label: string): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw new TypeError(`${label} must be a nonnegative safe integer`);
+    throw new UndecodableValueError(`${label} must be a nonnegative safe integer`);
   }
   return value;
 }
@@ -493,7 +494,7 @@ export function requireNonnegativeSafeInteger(value: unknown, label: string): nu
 export function requirePositiveSafeInteger(value: unknown, label: string): number {
   if (typeof value === "bigint") value = Number(value);
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
-    throw new TypeError(`${label} must be a positive safe integer`);
+    throw new UndecodableValueError(`${label} must be a positive safe integer`);
   }
   return value;
 }
@@ -517,9 +518,15 @@ function decodeCanonicalStoredJson<Value>(
 
 function requireCompletionState(value: unknown): StoredWorkCompletionAction["state"] {
   if (typeof value !== "string" || !completionStates.has(value)) {
-    throw new TypeError("stored completion state is invalid");
+    throw new UndecodableValueError("stored completion state is invalid");
   }
   return value as StoredWorkCompletionAction["state"];
+}
+
+function requireRecord(value: unknown, label: string): asserts value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new UndecodableValueError(`${label} must be an object`);
+  }
 }
 
 function requireExactKeys(
@@ -527,13 +534,11 @@ function requireExactKeys(
   label: string,
   expected: readonly string[],
 ): asserts value is Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new TypeError(`${label} must be an object`);
-  }
+  requireRecord(value, label);
   const actual = Object.keys(value).sort();
   const sortedExpected = [...expected].sort();
   if (!sameJson(actual, sortedExpected)) {
-    throw new TypeError(`${label} has a nonexact field set`);
+    throw new UndecodableValueError(`${label} has a nonexact field set`);
   }
 }
 

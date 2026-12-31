@@ -13,6 +13,7 @@ import type {
   StructuredFormDefinitionV1,
 } from "./human-task-catalog.js";
 import type { WirePosition } from "./strict-json.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 export const HumanTaskCatalogMaximumCanonicalBytes = 524_288;
 export const StructuredFormMaximumFields = 32;
@@ -204,9 +205,10 @@ export function structuredFormSignedPositions(form: WirePosition): readonly Wire
 
 /** Strictly decodes a complete source-bound catalog and enforces its canonical byte ceiling. */
 export function decodeHumanTaskCatalogV1(value: unknown): HumanTaskCatalogV1 {
-  const catalog = humanTaskCatalogSchema.parse(value);
+  const { data: catalog, error } = humanTaskCatalogSchema.safeParse(value);
+  if (catalog === undefined) throw new UndecodableValueError("Human Task catalog is invalid", { cause: error });
   if (serializeCanonicalJsonValue(catalog).length > HumanTaskCatalogMaximumCanonicalBytes) {
-    throw new TypeError("Human Task catalog exceeds its canonical byte ceiling");
+    throw new UndecodableValueError("Human Task catalog exceeds its canonical byte ceiling");
   }
   return deepFreeze(catalog);
 }

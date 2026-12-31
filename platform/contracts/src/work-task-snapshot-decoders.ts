@@ -95,18 +95,18 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
     ...(hasUnsupported ? ["unsupportedTasks"] : []),
   ]);
   for (const [mark, isPresent] of [["unrecordedInstances", lacksUnrecorded], ["unsearchedBusinessKeys", lacksKeys]] as const) {
-    if (isPresent && readOwn(value, mark) !== true) throw new TypeError(`Work task snapshot.${mark} must be true where it is present`);
+    if (isPresent && readOwn(value, mark) !== true) throw new UndecodableValueError(`Work task snapshot.${mark} must be true where it is present`);
   }
   const tasksValue = readOwn(value, "tasks");
   if (!Array.isArray(tasksValue)) {
-    throw new TypeError("Work task snapshot.tasks must be an array");
+    throw new UndecodableValueError("Work task snapshot.tasks must be an array");
   }
   const tasks = tasksValue.map((task, index) =>
     decodeListEntry(task, `Work task snapshot.tasks[${index}]`, decodePublicWorkTask)
   );
   const identities = tasks.map(({ hostingInstance, task: { id } }) =>
     JSON.stringify([hostingInstance.processInstanceId, id.processInstanceId, id.elementId, id.activation]));
-  if (new Set(identities).size !== tasks.length) throw new TypeError("Work task snapshot.tasks must hold each task once");
+  if (new Set(identities).size !== tasks.length) throw new UndecodableValueError("Work task snapshot.tasks must hold each task once");
   return {
     tasks,
     ...(omits ? { omittedTasks: requirePositiveSafeInteger(readOwn(value, "omittedTasks"), "Work task snapshot.omittedTasks") } : {}),
@@ -148,7 +148,7 @@ function decodeTask(value: unknown, label: string): PublicWorkTask["task"] {
   const isCalled = Object.hasOwn(value, "calledProcess");
   requireExactKeys(value, label, [...(isCalled ? ["calledProcess"] : []), "id", ...(hasMetadata ? ["metadata"] : []), "name", "state"]);
   if (readOwn(value, "state") !== "active") {
-    throw new TypeError(`${label}.state must be active`);
+    throw new UndecodableValueError(`${label}.state must be active`);
   }
   const name = readOwn(value, "name");
   return {
@@ -171,13 +171,13 @@ function decodeMetadata(value: unknown, label: string): PublicWorkTaskMetadata {
   requireExactKeys(assignment, `${label}.assignment`, ["candidates"]);
   const candidates = readOwn(assignment, "candidates");
   if (!Array.isArray(candidates) || candidates.length !== 1) {
-    throw new TypeError(`${label}.assignment.candidates must contain exactly one group`);
+    throw new UndecodableValueError(`${label}.assignment.candidates must contain exactly one group`);
   }
   const candidate = candidates[0];
   requireObject(candidate, `${label}.assignment.candidates[0]`);
   requireExactKeys(candidate, `${label}.assignment.candidates[0]`, ["id", "kind"]);
   if (readOwn(candidate, "kind") !== "group") {
-    throw new TypeError(`${label}.assignment.candidates[0].kind must be group`);
+    throw new UndecodableValueError(`${label}.assignment.candidates[0].kind must be group`);
   }
   const exactAssignment = { candidates: [{
     kind: "group" as const,
@@ -192,7 +192,7 @@ function decodeMetadata(value: unknown, label: string): PublicWorkTaskMetadata {
   requireExactKeys(form, `${label}.form`, ["fields"]);
   const fields = readOwn(form, "fields");
   if (!Array.isArray(fields) || fields.length !== 1) {
-    throw new TypeError(`${label}.form.fields must contain exactly one field`);
+    throw new UndecodableValueError(`${label}.form.fields must contain exactly one field`);
   }
   const field = fields[0];
   requireObject(field, `${label}.form.fields[0]`);
@@ -217,7 +217,7 @@ function decodeCatalogPresentation(
     `${label}.worklistPriority`,
   );
   if (worklistPriority > 100) {
-    throw new TypeError(`${label}.worklistPriority must be at most 100`);
+    throw new UndecodableValueError(`${label}.worklistPriority must be at most 100`);
   }
   return { worklistPriority };
 }
@@ -232,7 +232,7 @@ function decodeClaim(
   requireExactKeys(value, label, ["actorId", "generation"]);
   const generation = requirePositiveSafeInteger(readOwn(value, "generation"), `${label}.generation`);
   if (generation !== claimGeneration) {
-    throw new TypeError(`${label}.generation must equal claimGeneration`);
+    throw new UndecodableValueError(`${label}.generation must equal claimGeneration`);
   }
   return {
     actorId: requireNonemptyString(readOwn(value, "actorId"), `${label}.actorId`),
@@ -246,14 +246,14 @@ export function decodeFieldType(value: unknown, label: string): "string" | "bool
     case "boolean":
       return value;
     default:
-      throw new TypeError(`${label} must be string or boolean`);
+      throw new UndecodableValueError(`${label} must be string or boolean`);
   }
 }
 
 function requireCandidateGroupId(value: unknown, label: string): string {
   const id = requireMetadataIdentity(value, label);
   if (!isLiteralCandidateGroup(id)) {
-    throw new TypeError(`${label} must be one literal candidate group`);
+    throw new UndecodableValueError(`${label} must be one literal candidate group`);
   }
   return id;
 }
@@ -275,7 +275,7 @@ function isLiteralCandidateGroup(id: string): boolean {
 export function requireMetadataIdentity(value: unknown, label: string): string {
   const decoded = requireWireString(value, label, false);
   if (hasBoundarySpace(decoded)) {
-    throw new TypeError(`${label} must not have boundary space`);
+    throw new UndecodableValueError(`${label} must not have boundary space`);
   }
   return decoded;
 }
@@ -286,10 +286,10 @@ export function requireWireString(
   allowEmpty: boolean,
 ): string {
   if (typeof value !== "string" || (!allowEmpty && value.length === 0)) {
-    throw new TypeError(`${label} must be ${allowEmpty ? "a" : "a nonempty"} string`);
+    throw new UndecodableValueError(`${label} must be ${allowEmpty ? "a" : "a nonempty"} string`);
   }
   if (!value.isWellFormed()) {
-    throw new TypeError(`${label} must contain well-formed Unicode`);
+    throw new UndecodableValueError(`${label} must contain well-formed Unicode`);
   }
   return value;
 }

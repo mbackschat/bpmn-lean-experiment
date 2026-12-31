@@ -1,10 +1,10 @@
 import type { InstanceReleaseAudit, PublicInstanceRelease } from "@bpmn-lean/platform-contracts";
 import { DamagedEntryKind, decodePublicInstanceRelease, decodeUnknownInstanceCause, DiagnosedFailure, FailureDiagnosis, parseStoredJson, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 
-import { ProcessInstanceStoredValueError } from "./contracts.js";
 import type { FoundProcessInstance } from "./contracts.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import type { InstanceEndReading, UnknownInstanceReading, UnknownInstancesReading } from "./instance-release.js";
+import { isStoredInstanceDamage } from "./process-instance-values.js";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -34,7 +34,7 @@ export function heldInstance(kind: () => InstanceEndReading, readHeld: () => Hel
     const reading = kind();
     return { reading, held: reading.kind === "unknown" ? readHeld() : null };
   } catch (cause: unknown) {
-    if (!isDamage(cause)) throw cause;
+    if (!isStoredInstanceDamage(cause)) throw cause;
     return { reading: { kind: "unreadable" }, held: null };
   }
 }
@@ -45,10 +45,6 @@ export function unknownInstances(rows: Iterable<HeldInstance>): (HeldRegistratio
     if (reading.kind !== "unknown" || held === null) throw new Error("a release goes on with an instance that is not unknown");
     return { ...held, reading };
   });
-}
-
-function isDamage(cause: unknown): boolean {
-  return cause instanceof ProcessInstanceStoredValueError || cause instanceof UndecodableValueError;
 }
 
 /**
@@ -67,7 +63,7 @@ export function readUnknownInstances<Stored extends Row>(
         unknownSinceEpochMs: time(row.unknown_since_epoch_ms), lastReadAtEpochMs: row.last_read_at_epoch_ms === null ? null : time(row.last_read_at_epoch_ms),
       });
     } catch (cause: unknown) {
-      if (!isDamage(cause)) throw cause;
+      if (!isStoredInstanceDamage(cause)) throw cause;
       unreadable.push(new DiagnosedFailure(FailureDiagnosis.InstanceIdentityUnreadable, { processInstanceId, cause }));
     }
   }

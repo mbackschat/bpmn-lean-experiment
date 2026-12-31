@@ -31,6 +31,7 @@ import type {
   WorkCompletionResult,
   WorkApiErrorResponse,
 } from "./work-tasks.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 const ordinaryWorkErrorCodes = [
   PublicApiErrorCode.InvalidRequest,
@@ -68,7 +69,7 @@ export function decodeWorkCompletionRequest(value: unknown): WorkCompletionReque
   ]);
   const submittedValues = readOwn(value, "submittedValues");
   if (!Array.isArray(submittedValues) || submittedValues.length !== 1) {
-    throw new TypeError("Work completion request.submittedValues must contain exactly one value");
+    throw new UndecodableValueError("Work completion request.submittedValues must contain exactly one value");
   }
   const submitted = submittedValues[0];
   requireObject(submitted, "Work completion request.submittedValues[0]");
@@ -102,7 +103,7 @@ function decodeLegacySubmittedValue(value: unknown): LegacyWorkCompletionRequest
   }
   const decoded = decodePublicFormValue(value, label);
   if (decoded.kind !== "string" && decoded.kind !== "boolean" && decoded.kind !== "null") {
-    throw new TypeError("Work completion request value must be a string or Boolean submission, null or kept");
+    throw new UndecodableValueError("Work completion request value must be a string or Boolean submission, null or kept");
   }
   return decoded;
 }
@@ -133,7 +134,7 @@ export function decodeWorkCompletionResult(value: unknown): WorkCompletionResult
         engineResult: decodeRejectedEngineResult(readOwn(value, "engineResult")),
       };
     default:
-      throw new TypeError("Work completion result.state is not a public completion state");
+      throw new UndecodableValueError("Work completion result.state is not a public completion state");
   }
 }
 
@@ -149,7 +150,7 @@ export function decodeWorkApiErrorResponse(value: unknown): WorkApiErrorResponse
   requireExactKeys(error, "Work form validation error", ["code", "issues", "message"]);
   const issuesValue = readOwn(error, "issues");
   if (!Array.isArray(issuesValue) || issuesValue.length === 0) {
-    throw new TypeError("Work form validation error.issues must be nonempty");
+    throw new UndecodableValueError("Work form validation error.issues must be nonempty");
   }
   const issues = issuesValue.map((issueValue, index) => {
     const label = `Work form validation error.issues[${index}]`;
@@ -166,7 +167,7 @@ export function decodeWorkApiErrorResponse(value: unknown): WorkApiErrorResponse
     };
   });
   const [first, ...rest] = issues;
-  if (first === undefined) throw new TypeError("Work form validation issues are unreachable empty");
+  if (first === undefined) throw new UndecodableValueError("Work form validation issues are unreachable empty");
   return {
     error: {
       code: PublicApiErrorCode.FormValidationFailed,
@@ -181,7 +182,7 @@ function decodeFormValidationIssueCode(
   label: string,
 ): typeof FormValidationIssueCode[keyof typeof FormValidationIssueCode] {
   if (typeof value !== "string" || !formValidationIssueCodes.has(value)) {
-    throw new TypeError(`${label}.code is unsupported`);
+    throw new UndecodableValueError(`${label}.code is unsupported`);
   }
   switch (value) {
     case FormValidationIssueCode.UnknownResolutionAction:
@@ -199,7 +200,7 @@ function decodeFormValidationIssueCode(
     case FormValidationIssueCode.ComputedPatchTooLarge:
       return value;
   }
-  throw new TypeError(`${label}.code is unsupported`);
+  throw new UndecodableValueError(`${label}.code is unsupported`);
 }
 
 function decodeStructuredWorkCompletionRequest(
@@ -214,14 +215,14 @@ function decodeStructuredWorkCompletionRequest(
     ...shownVersionsKey(value),
   ]);
   if (readOwn(value, "schemaVersion") !== structuredWorkCompletionRequestSchemaVersion) {
-    throw new TypeError("Structured Work completion request.schemaVersion is unsupported");
+    throw new UndecodableValueError("Structured Work completion request.schemaVersion is unsupported");
   }
   const fields = readOwn(value, "fields");
   requireObject(fields, "Structured Work completion request.fields");
   const detachedFields: Record<string, unknown> = {};
   for (const key of Reflect.ownKeys(fields)) {
     if (typeof key !== "string") {
-      throw new TypeError("Structured Work completion request.fields keys must be strings");
+      throw new UndecodableValueError("Structured Work completion request.fields keys must be strings");
     }
     requireWireString(key, "Structured Work completion request field key", false);
     Object.defineProperty(detachedFields, key, {
@@ -282,23 +283,23 @@ function decodeRejectedEngineResult(
             ...(isNamed ? { names: decodeMissingNames(readOwn(value, "names"), readOwn(value, "reason")) } : {}),
           };
         default:
-          throw new TypeError("Work completion result.engineResult.outcome is not public");
+          throw new UndecodableValueError("Work completion result.engineResult.outcome is not public");
       }
     }
     default:
-      throw new TypeError("Work completion result.engineResult.kind is not public");
+      throw new UndecodableValueError("Work completion result.engineResult.kind is not public");
   }
 }
 
 function decodeMissingNames(value: unknown, reason: unknown): string[] {
   const label = "Work completion result.engineResult.names";
-  if (reason !== CompletionRefusalReason.EntriesExpected || !Array.isArray(value) || value.length === 0) throw new TypeError(`${label} must name the missing values of ${CompletionRefusalReason.EntriesExpected}`);
+  if (reason !== CompletionRefusalReason.EntriesExpected || !Array.isArray(value) || value.length === 0) throw new UndecodableValueError(`${label} must name the missing values of ${CompletionRefusalReason.EntriesExpected}`);
   return value.map((name, index) => requireWireString(name, `${label}[${String(index)}]`, false));
 }
 
 function decodeRefusalReason(value: unknown): CompletionRefusalReason {
   const reason = Object.values(CompletionRefusalReason).find((known) => known === value);
-  if (reason === undefined) throw new TypeError("Work completion result.engineResult.reason is not public");
+  if (reason === undefined) throw new UndecodableValueError("Work completion result.engineResult.reason is not public");
   return reason;
 }
 
@@ -317,7 +318,7 @@ function decodeValidationTarget(value: unknown, label: string) {
       requireExactKeys(value, label, ["kind"]);
       return { kind };
     default:
-      throw new TypeError(`${label}.kind is unsupported`);
+      throw new UndecodableValueError(`${label}.kind is unsupported`);
   }
 }
 
@@ -347,5 +348,5 @@ function requireIssueTarget(
       if (target.kind === "field") return;
       break;
   }
-  throw new TypeError(`${label}.target does not match its issue code`);
+  throw new UndecodableValueError(`${label}.target does not match its issue code`);
 }

@@ -102,6 +102,16 @@ test("a readable registration that contradicts its confirmed start is refused li
   }
 });
 
+test("a mistake while a registration is decoded is not told as damage", async (t) => {
+  await withRepository(async (repository) => {
+    await repository.recordConfirmedProcessInstance(confirmedPublication("sound"));
+    const mistake = new RangeError("a mistake in a decoder");
+    t.mock.method(JSON, "stringify", () => { throw mistake; });
+    await assert.rejects(repository.listUnreadable(), mistake);
+    await assert.rejects(repository.listNonclosed(1), mistake);
+  });
+});
+
 async function assertClosedAbsorbs(
   delayed: "active" | "indeterminate",
 ): Promise<void> {

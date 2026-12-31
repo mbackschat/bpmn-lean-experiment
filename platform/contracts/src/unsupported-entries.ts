@@ -13,6 +13,7 @@ import { decodePublicProcessInstanceIdentity } from "./process-instance-identity
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { decodeScriptFailure } from "./script-failures.js";
 import type { ScriptFailure } from "./script-failures.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 /** Why the Work contract cannot present an open User Task the engine admits. */
 export const UnsupportedTaskReason = {
@@ -80,7 +81,7 @@ export function decodeUnsupportedEntries<Entry extends UnsupportedEntry<string>>
   label: string,
   decode: (value: unknown, label: string) => Entry,
 ): readonly Entry[] {
-  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  if (!Array.isArray(value)) throw new UndecodableValueError(`${label} must be an array`);
   return Array.from(value, (entry: unknown, index) => decode(entry, `${label}[${index}]`));
 }
 
@@ -128,12 +129,12 @@ function decodeCanonical<Listed extends PublicUnsupportedEntry<UnsupportedEntry<
   label: string,
   decode: (value: unknown, label: string) => Listed,
 ): readonly [Listed, ...Listed[]] {
-  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  if (!Array.isArray(value)) throw new UndecodableValueError(`${label} must be an array`);
   const [first, ...rest] = value.map((item: unknown, index) => decode(item, `${label}[${index}]`));
-  if (first === undefined) throw new TypeError(`${label} must not be empty`);
+  if (first === undefined) throw new UndecodableValueError(`${label} must not be empty`);
   let previous = first;
   for (const current of rest) {
-    if (comparePublicUnsupportedEntries(previous, current) > 0) throw new TypeError(`${label} must use canonical order`);
+    if (comparePublicUnsupportedEntries(previous, current) > 0) throw new UndecodableValueError(`${label} must use canonical order`);
     previous = current;
   }
   return [first, ...rest];
@@ -148,7 +149,7 @@ function decodeEntry<Reason extends string>(
   const isCalled = Object.hasOwn(value, "calledProcess");
   requireExactKeys(value, label, [...(isCalled ? ["calledProcess"] : []), "elementId", "processInstanceId", "reason"]);
   const reason = Object.values(reasons).find((candidate) => candidate === readOwn(value, "reason"));
-  if (reason === undefined) throw new TypeError(`${label}.reason is not a public reason`);
+  if (reason === undefined) throw new UndecodableValueError(`${label}.reason is not a public reason`);
   return {
     processInstanceId: requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`),
     elementId: requireNonemptyString(readOwn(value, "elementId"), `${label}.elementId`),

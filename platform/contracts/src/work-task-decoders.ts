@@ -16,6 +16,7 @@ import type {
   WorkClaimResult,
   WorkReleaseResult,
 } from "./work-tasks.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 export {
   decodeWorkApiErrorResponse,
@@ -83,7 +84,7 @@ export function decodeWorkReleaseResult(value: unknown): WorkReleaseResult {
     "taskId",
   ]);
   if (readOwn(value, "released") !== true) {
-    throw new TypeError("Work release result.released must be true");
+    throw new UndecodableValueError("Work release result.released must be true");
   }
   return {
     taskId: decodePublicWorkTaskId(readOwn(value, "taskId"), "Work release result.taskId"),
@@ -100,13 +101,13 @@ export function decodeWorkAuditPage(value: unknown): WorkAuditPage {
   requireExactKeys(value, "Work audit page", ["events", "nextCursor"]);
   const eventsValue = readOwn(value, "events");
   if (!Array.isArray(eventsValue)) {
-    throw new TypeError("Work audit page.events must be an array");
+    throw new UndecodableValueError("Work audit page.events must be an array");
   }
   const events = eventsValue.map((event, index) =>
     decodeWorkAuditEvent(event, `Work audit page.events[${index}]`)
   );
   if (new Set(events.map(({ eventId }) => eventId)).size !== events.length) {
-    throw new TypeError("Work audit page.events must not repeat an event identity");
+    throw new UndecodableValueError("Work audit page.events must not repeat an event identity");
   }
   const nextCursor = readOwn(value, "nextCursor");
   return {
@@ -152,7 +153,7 @@ export function decodeOpaqueWorkAuditCursor(
   label = "Work audit cursor",
 ): string {
   if (typeof value !== "string" || !opaqueAuditCursor.test(value)) {
-    throw new TypeError(`${label} must be a nonempty unpadded v1 base64url cursor`);
+    throw new UndecodableValueError(`${label} must be a nonempty unpadded v1 base64url cursor`);
   }
   return value;
 }
@@ -167,7 +168,7 @@ export function decodeCanonicalWorkAuditTimestamp(
     !Number.isFinite(Date.parse(value)) ||
     new Date(value).toISOString() !== value
   ) {
-    throw new TypeError(`${label} must be a canonical millisecond UTC instant`);
+    throw new UndecodableValueError(`${label} must be a canonical millisecond UTC instant`);
   }
   return value;
 }
@@ -186,7 +187,7 @@ function decodeWorkAuditAction(value: unknown, label: string): WorkAuditAction {
         case "conflict":
           return { kind, actionId, outcome };
         default:
-          throw new TypeError(`${label}.outcome is not a claim outcome`);
+          throw new UndecodableValueError(`${label}.outcome is not a claim outcome`);
       }
     case "release":
       switch (outcome) {
@@ -195,7 +196,7 @@ function decodeWorkAuditAction(value: unknown, label: string): WorkAuditAction {
         case "conflict":
           return { kind, actionId, outcome };
         default:
-          throw new TypeError(`${label}.outcome is not a release outcome`);
+          throw new UndecodableValueError(`${label}.outcome is not a release outcome`);
       }
     case "completion":
       switch (outcome) {
@@ -205,9 +206,9 @@ function decodeWorkAuditAction(value: unknown, label: string): WorkAuditAction {
         case "indeterminate":
           return { kind, actionId, outcome };
         default:
-          throw new TypeError(`${label}.outcome is not a completion outcome`);
+          throw new UndecodableValueError(`${label}.outcome is not a completion outcome`);
       }
     default:
-      throw new TypeError(`${label}.kind is not a public audit action kind`);
+      throw new UndecodableValueError(`${label}.kind is not a public audit action kind`);
   }
 }

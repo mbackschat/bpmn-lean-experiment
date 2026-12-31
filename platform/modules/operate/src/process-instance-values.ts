@@ -18,6 +18,11 @@ export function storedValue<Value>(decode: () => Value): Value {
   }
 }
 
+/** Whether `error` tells of damage in what is stored of an instance, and of no mistake in the program. */
+export function isStoredInstanceDamage(error: unknown): boolean {
+  return error instanceof ProcessInstanceStoredValueError || error instanceof UndecodableValueError;
+}
+
 /** Produces the closed defensive public value used at every Operate boundary. */
 export function snapshotProcessInstanceIdentity(
   value: unknown,

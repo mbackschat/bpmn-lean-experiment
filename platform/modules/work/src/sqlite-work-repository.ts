@@ -33,6 +33,7 @@ import {
   decodeStoredClaimReleaseAction,
   completionResult,
   decodeStoredCompletionAction,
+  isStoredWorkDamage,
   requireCompletionColumns,
   requireNonnegativeSafeInteger,
   requireObservation,
@@ -162,10 +163,14 @@ export class SqliteWorkRepository {
 
   #readRegistrationRow(row: Record<string, SQLOutputValue>): WorkProcessRegistration | UnreadableRegistration {
     const { process_instance_id: key } = row;
+    const processInstanceId = typeof key === "string" ? key : "";
+    const contradiction = this.#contradicted.get(processInstanceId);
+    if (contradiction !== undefined) return { processInstanceId, cause: contradiction };
     try {
-      return this.#decodeRegistration(requireString(key, "process_instance_id"), row);
+      return decodeRegistrationRow(requireString(key, "process_instance_id"), row);
     } catch (cause: unknown) {
-      return { processInstanceId: typeof key === "string" ? key : "", cause };
+      if (!isStoredWorkDamage(cause)) throw cause;
+      return { processInstanceId, cause };
     }
   }
 

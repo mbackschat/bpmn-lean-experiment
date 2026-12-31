@@ -45,6 +45,7 @@ import { decodePublicUnreadInstances } from "./unread-instances.js";
 import { decodeScriptFailure } from "./script-failures.js";
 import { decodePublicUnsupportedIncidents } from "./unsupported-entries.js";
 import { decodePublicUntakenSteps } from "./untaken-steps.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 /** Decodes one complete public incident identity. */
 export function decodePublicEffectOccurrenceId(
@@ -95,9 +96,9 @@ export function decodePublicEffectIncident(
   const isScript = failed || Object.hasOwn(value, "script");
   const isCalled = Object.hasOwn(value, "calledProcess");
   requireExactKeys(value, label, [...(isCalled ? ["calledProcess"] : []), "effect", "id", "kind", ...(isScript ? ["script"] : []), ...(failed ? ["scriptFailure"] : [])]);
-  if (isScript && readOwn(value, "script") !== true) throw new TypeError(`${label}.script must be true where it is present`);
+  if (isScript && readOwn(value, "script") !== true) throw new UndecodableValueError(`${label}.script must be true where it is present`);
   if (readOwn(value, "kind") !== "effectExecutionFailed") {
-    throw new TypeError(`${label}.kind must be effectExecutionFailed`);
+    throw new UndecodableValueError(`${label}.kind must be effectExecutionFailed`);
   }
   const id = decodePublicEffectIncidentId(readOwn(value, "id"), `${label}.id`);
   const effect = readOwn(value, "effect");
@@ -108,7 +109,7 @@ export function decodePublicEffectIncident(
     `${label}.effect.id`,
   );
   if (!effectOccurrenceIdsEqual(effectId, id.effectId)) {
-    throw new TypeError(`${label}.effect identity must equal incident identity`);
+    throw new UndecodableValueError(`${label}.effect identity must equal incident identity`);
   }
   const descriptor = readOwn(effect, "descriptor");
   requireObject(descriptor, `${label}.effect.descriptor`);
@@ -172,7 +173,7 @@ export function decodeIncidentActionRequest(
       requireExactKeys(value, label, ["heldStepId", "kind"]);
       return { kind, heldStepId: decodePublicHeldStepId(readOwn(value, "heldStepId"), `${label}.heldStepId`) };
     default:
-      throw new TypeError(`${label}.kind is not a public incident action`);
+      throw new UndecodableValueError(`${label}.kind is not a public incident action`);
   }
 }
 
@@ -200,7 +201,7 @@ export function decodePublicIncident(
     !Array.isArray(availableInteractions) ||
     (availableInteractions.length !== 1 && availableInteractions.length !== 2)
   ) {
-    throw new TypeError(`${label}.availableInteractions must contain Retry and optional Cancel`);
+    throw new UndecodableValueError(`${label}.availableInteractions must contain Retry and optional Cancel`);
   }
   const retry = decodeRetryInteraction(
     availableInteractions[0],
@@ -216,7 +217,7 @@ export function decodePublicIncident(
   );
   requireIncidentIdEqual(cancel.incidentId, incident.id, `${label} Cancel`);
   if (cancel.processInstanceId !== hostingInstance.processInstanceId) {
-    throw new TypeError(
+    throw new UndecodableValueError(
       `${label}.Cancel Process identity must equal the hosting Process identity`,
     );
   }
@@ -253,10 +254,10 @@ export function decodePublicIncidentSnapshot(
     ...(hasUnsupported ? ["unsupportedIncidents"] : []),
     ...(hasUntakenSteps ? ["untakenSteps"] : []),
   ]);
-  for (const mark of unsearched) if (readOwn(value, mark) !== true) throw new TypeError(`public incident snapshot.${mark} must be true where it is present`);
+  for (const mark of unsearched) if (readOwn(value, mark) !== true) throw new UndecodableValueError(`public incident snapshot.${mark} must be true where it is present`);
   const incidentsValue = readOwn(value, "incidents");
   if (!Array.isArray(incidentsValue)) {
-    throw new TypeError("public incident snapshot.incidents must be an array");
+    throw new UndecodableValueError("public incident snapshot.incidents must be an array");
   }
   const incidents = incidentsValue.map((incident, index) =>
     decodeListedStep(incident, `public incident snapshot.incidents[${index}]`, (entry, label) => decodeListEntry(entry, label, decodePublicIncident),
@@ -266,10 +267,10 @@ export function decodePublicIncidentSnapshot(
     const previous = incidents[index - 1];
     const current = incidents[index];
     if (previous === undefined || current === undefined) {
-      throw new TypeError("public incident snapshot contains an unreachable sparse position");
+      throw new UndecodableValueError("public incident snapshot contains an unreachable sparse position");
     }
     if (comparePublicIncidents(previous, current) >= 0) {
-      throw new TypeError(
+      throw new UndecodableValueError(
         "public incident snapshot.incidents must use canonical strict ascending order",
       );
     }
@@ -339,7 +340,7 @@ export function decodeIncidentActionResult(value: unknown): IncidentActionResult
       );
       const engineResult = decodeRejectedEngineResult(readOwn(value, "engineResult"));
       if (!isEngineResultOf(engineResult.kind, interaction.kind)) {
-        throw new TypeError("incident action engine result.kind tells of something the action does not name");
+        throw new UndecodableValueError("incident action engine result.kind tells of something the action does not name");
       }
       return {
         state,
@@ -352,7 +353,7 @@ export function decodeIncidentActionResult(value: unknown): IncidentActionResult
       };
     }
     default:
-      throw new TypeError("incident action result.state is not public");
+      throw new UndecodableValueError("incident action result.state is not public");
   }
 }
 
@@ -386,7 +387,7 @@ function decodeRetryInteraction(
 ): PublicRetryIncidentInteraction {
   const interaction = decodeIncidentActionRequest(value, label);
   if (interaction.kind !== "retryIncident") {
-    throw new TypeError(`${label} must be Retry`);
+    throw new UndecodableValueError(`${label} must be Retry`);
   }
   return interaction;
 }
@@ -397,7 +398,7 @@ function decodeCancelInteraction(
 ): PublicCancelIncidentProcessInteraction {
   const interaction = decodeIncidentActionRequest(value, label);
   if (interaction.kind !== "cancelIncidentProcess") {
-    throw new TypeError(`${label} must be Cancel`);
+    throw new UndecodableValueError(`${label} must be Cancel`);
   }
   return interaction;
 }
@@ -434,7 +435,7 @@ function decodeRejectedEngineResult(
         case "unsupported":
           return { kind, outcome };
         default:
-          throw new TypeError("incident action engine result.outcome is not public");
+          throw new UndecodableValueError("incident action engine result.outcome is not public");
       }
     }
     case "processClosed": {
@@ -447,7 +448,7 @@ function decodeRejectedEngineResult(
         case "terminated":
           return { kind, status };
         default:
-          throw new TypeError("incident action engine result.status is not terminal");
+          throw new UndecodableValueError("incident action engine result.status is not terminal");
       }
     }
     case "processStopped":
@@ -456,7 +457,7 @@ function decodeRejectedEngineResult(
       requireExactKeys(value, "incident action engine result", ["kind"]);
       return { kind };
     default:
-      throw new TypeError("incident action engine result.kind is not public");
+      throw new UndecodableValueError("incident action engine result.kind is not public");
   }
 }
 
@@ -473,7 +474,7 @@ function decodeIncidentError<Code extends PublicApiErrorCatalogCode>(
     decoded.error.code === PublicApiErrorCode.IncidentSnapshotUnavailable &&
     decoded.error.message !== IncidentSnapshotUnavailableMessage
   ) {
-    throw new TypeError(
+    throw new UndecodableValueError(
       "incidentSnapshotUnavailable must use its canonical message",
     );
   }
@@ -489,7 +490,7 @@ function requireIncidentIdEqual(
     actual.generation !== expected.generation ||
     !effectOccurrenceIdsEqual(actual.effectId, expected.effectId)
   ) {
-    throw new TypeError(`${label} incident identity must equal the published incident`);
+    throw new UndecodableValueError(`${label} incident identity must equal the published incident`);
   }
 }
 
