@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { FileArtifactStore } from "@bpmn-lean/platform-artifact-store";
-import { incidentsPath, workTasksPath } from "@bpmn-lean/platform-contracts";
+import { incidentsPath, isUnreadableAuditEvent, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   BpmnAutoLayoutPresentationAdapter,
@@ -378,12 +378,10 @@ async function createLocalPlatformServer(
       occurrences: flowNodeOccurrenceReconciliation,
       now,
     });
-    const auditOutbox = new WorkAuditOutboxService(work, auditRepository);
-    await auditOutbox.reconcileAll();
-    const incidentAuditOutbox = new IncidentActionAuditOutboxService(
-      incidentActions,
-      incidentAuditRepository,
-    );
+    const auditOutbox = toldDelivery(new WorkAuditOutboxService(work, auditRepository),
+      (error) => reportServiceFailure(ServiceFailureFamily.WorkCompletion, error));
+    const incidentAuditOutbox = toldDelivery(new IncidentActionAuditOutboxService(incidentActions, incidentAuditRepository),
+      (error) => reportServiceFailure(ServiceFailureFamily.IncidentAction, error));
     const isReleased = async (processInstanceId: string) => await instanceReleases.audit(processInstanceId) !== null;
     const incidentMutations = new IncidentMutationService({
       isReleased,
@@ -816,4 +814,18 @@ async function createLocalPlatformServer(
   } catch (error: unknown) {
     return await closeAfterFailure(error, () => closeResources(resources));
   }
+}
+
+/** The delivery of `outbox`, which tells `report` of an event that cannot be read, whoever asked for the delivery. */
+function toldDelivery(outbox: Readonly<{ reconcileAll(): Promise<void> }>, report: (failure: unknown) => void): Readonly<{ reconcileAll(): Promise<void> }> {
+  return {
+    reconcileAll: async () => {
+      try {
+        await outbox.reconcileAll();
+      } catch (error: unknown) {
+        if (isUnreadableAuditEvent(error)) report(error);
+        throw error;
+      }
+    },
+  };
 }

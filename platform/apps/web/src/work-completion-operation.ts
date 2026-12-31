@@ -12,7 +12,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 
 import { characters } from "./character-count.ts";
-import { refusesSubmission, submitOnce } from "./submission-refusal.ts";
+import { refusesAction, submitOnce } from "./submission-refusal.ts";
 import { WorkApiError } from "./work-tasks-api.ts";
 
 export const WorkCompletionViewKind = {
@@ -231,7 +231,7 @@ export function resolveCompletionError(
       : null;
     if (view !== null) return { operation: null, closeDetail: false, view, earlierMayComplete: true };
   }
-  if (!(error instanceof WorkApiError) || !refusesSubmission(error, operation.submittedBefore)) {
+  if (!(error instanceof WorkApiError) || !refusesAction(error, operation.submittedBefore)) {
     return {
       operation: retainForRepeat(operation),
       closeDetail: false,
@@ -287,6 +287,7 @@ function completionRefusalMessage(error: WorkApiError, request: WorkCompletionRe
     case 422:
       return "Completion was not accepted because the form value is no longer compatible.";
     case 503:
+      if (error.code === "operatorNeeded") return `Completion was not accepted. ${error.message}`;
       return "Completion was not accepted because the current state of this task cannot be read now. Nothing was sent; try again in a moment.";
     default:
       return "Completion was not accepted by the Work API.";

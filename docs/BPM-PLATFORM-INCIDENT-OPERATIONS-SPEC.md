@@ -993,7 +993,7 @@ type IncidentAuditEvent = DeepReadonly<{
 }> & IncidentAuditSubject;
 ```
 
-Action transition and exact event snapshot commit in one `BEGIN IMMEDIATE` transaction. A globally unique `eventId` makes sink insertion idempotent and changed content under the same ID an integrity failure. Unique `(actionId, outcome)` prevents equivalent retries or repeated indeterminate reconciliation from adding another logical event, while a later terminal outcome remains distinct. The reserved event is delivered and acknowledged before the first Product 1 call; a sink failure therefore suppresses the call and public reservation success. Startup and every incident or audit handler reconcile pending events before exposing success or current state. Authorization denial and pre-reservation conflict create no event.
+Action transition and exact event snapshot commit in one `BEGIN IMMEDIATE` transaction. A globally unique `eventId` makes sink insertion idempotent and changed content under the same ID an integrity failure. Unique `(actionId, outcome)` prevents equivalent retries or repeated indeterminate reconciliation from adding another logical event, while a later terminal outcome remains distinct. The reserved event is delivered and acknowledged before the first Product 1 call; a sink failure therefore suppresses the call and public reservation success. Startup and every handler of an action or of the audit reconcile pending events first; the list and the detail wait for no delivery, and an event that cannot be read holds back the actions and the audit alone, as [for tasks](BPM-PLATFORM-HUMAN-WORK-SPEC.md#platform-audit) (decided 2026-12-31). Authorization denial and pre-reservation conflict create no event.
 
 The strict public audit transport is:
 
@@ -1036,7 +1036,7 @@ The public routes are:
 - `GET /api/v1/stopped-instances` for the [instances that stopped without an end](#an-instance-that-stopped-without-an-end), the ones noticed last first and with `?cursor=` the ones before them, with the error codes of the audit route.
 - `GET /api/v1/failing-instances` for the [steps the engine fails to carry out](#steps-the-engine-fails-to-carry-out), with the error codes of the audit route.
 
-List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident that is [certainly gone](#one-entry-without-the-list) is 404, as is the cancellation of an instance the platform does not hold, changed action content or a requested interaction that its instance certainly does not publish is 409, and an unavailable snapshot, or an entry of which nobody can tell, is 503 `incidentSnapshotUnavailable`. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
+List, detail, audit pages, committed, rejected, and `outcomeUnknown` results use HTTP 200. Indeterminate uses 202. Authorization denial is 403, an incident that is [certainly gone](#one-entry-without-the-list) is 404, as is the cancellation of an instance the platform does not hold, changed action content or a requested interaction that its instance certainly does not publish is 409, and an unavailable snapshot, or an entry of which nobody can tell, is 503 `incidentSnapshotUnavailable`. An action or a look at the audit is 503 `operatorNeeded` while an event of the audit cannot be read; it did nothing, and waiting ends nothing. Bodies reject missing, extra, duplicate, malformed, noncanonical, wrong-generation, cross-Process, and mismatched nested identity fields.
 
 The single public error catalog gains `incidentSnapshotUnavailable`; existing codes and envelopes stay byte-identical. The exact route-owned unions are:
 
@@ -1061,12 +1061,14 @@ type IncidentActionApiErrorCode =
   | "forbidden"
   | "notFound"
   | "incidentSnapshotUnavailable"
+  | "operatorNeeded"
   | "internalFailure";
 
 type IncidentAuditApiErrorCode =
   | "invalidRequest"
   | "methodNotAllowed"
   | "forbidden"
+  | "operatorNeeded"
   | "internalFailure";
 ```
 

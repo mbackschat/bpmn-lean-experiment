@@ -14,7 +14,7 @@ import type {
 
 import { IncidentOperationsApiError } from "./incident-operations-api.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
-import { refusesSubmission, submitOnce } from "./submission-refusal.ts";
+import { refusesAction, submitOnce } from "./submission-refusal.ts";
 
 export const IncidentActionView = {
   Committed: "committed",
@@ -84,7 +84,7 @@ export class IncidentActionOperation {
     } catch (cause: unknown) {
       if (
         !(cause instanceof IncidentOperationsApiError) ||
-        !refusesSubmission(cause, submittedBefore)
+        !refusesAction(cause, submittedBefore)
       ) throw cause;
       this.#retained = null;
       return { ...retained, state: "refused", code: cause.code, reason: cause.message };
@@ -164,6 +164,8 @@ function refusalAdvice(code: IncidentActionRefusal["code"]): string {
       return "Ask someone who may operate this incident.";
     case "incidentSnapshotUnavailable":
       return "Whether it is still current is not known now: try again in a moment.";
+    case "operatorNeeded":
+      return "Choose the action again once that is done.";
     default:
       return "Reload the page before you choose an action again.";
   }

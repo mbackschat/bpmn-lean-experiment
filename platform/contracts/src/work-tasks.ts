@@ -306,7 +306,8 @@ export type WorkApiErrorCode =
   | typeof PublicApiErrorCode.Forbidden
   | typeof PublicApiErrorCode.FormValidationFailed
   | typeof PublicApiErrorCode.FormValueIncompatible
-  | typeof PublicApiErrorCode.WorkSnapshotUnavailable;
+  | typeof PublicApiErrorCode.WorkSnapshotUnavailable
+  | typeof PublicApiErrorCode.OperatorNeeded;
 
 /** Exact route-owned error set accepted by Work clients. */
 export const WorkApiErrorCodes = [
@@ -321,6 +322,7 @@ export const WorkApiErrorCodes = [
   PublicApiErrorCode.FormValidationFailed,
   PublicApiErrorCode.FormValueIncompatible,
   PublicApiErrorCode.WorkSnapshotUnavailable,
+  PublicApiErrorCode.OperatorNeeded,
 ] as const satisfies readonly WorkApiErrorCode[];
 
 export type WorkApiErrorResponse =

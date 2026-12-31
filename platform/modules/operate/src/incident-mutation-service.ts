@@ -48,7 +48,7 @@ export type IncidentMutationServiceOptions = Readonly<{
   aggregation: IncidentMutationAggregation;
   repository: IncidentActionRepository;
   gateway: Pick<IncidentOperationsGateway, "submitIncidentOperation" | "releaseHeldStep" | "cancelInstance">;
-  outbox: IncidentActionAuditOutboxService;
+  outbox: Pick<IncidentActionAuditOutboxService, "reconcileAll">;
   auditEvents: IncidentAuditEventFactory;
   recovery?: IncidentActionRecoveryRepository;
   deliveryMode?: IncidentMutationDeliveryMode;

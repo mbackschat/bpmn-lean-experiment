@@ -37,6 +37,14 @@ export function refusesSubmission(
   return !submittedBefore && refusalStatus[error.code] === error.status;
 }
 
+/**
+ * `refusesSubmission` for an action on a task or an incident. There `operatorNeeded` is answered before anything is stored, unlike to a
+ * start, which may be stored all the same.
+ */
+export function refusesAction(error: Readonly<{ status: number; code: PublicApiErrorCatalogCode }>, submittedBefore: boolean): boolean {
+  return refusesSubmission(error, submittedBefore) || (!submittedBefore && error.code === "operatorNeeded" && error.status === 503);
+}
+
 const inFlight = new WeakMap<object, Promise<unknown>>();
 
 /** Sends an action once at a time: whoever submits it meanwhile gets the same answer, so no late one undoes another. */

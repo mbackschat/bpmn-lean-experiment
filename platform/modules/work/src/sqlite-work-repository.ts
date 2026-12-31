@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
+import { DamagedEntryKind, readableAuditEvents } from "@bpmn-lean/platform-contracts";
 import type { WorkAuditEvent } from "@bpmn-lean/platform-contracts";
 import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -491,18 +492,20 @@ export class SqliteWorkRepository {
     });
   }
 
+  /** The next events in their order, up to the first that cannot be read. That one is thrown where it is the next, named by its place. */
   async listUndeliveredAuditEvents(limitValue?: number): Promise<ReadonlyArray<WorkAuditOutboxItem>> {
     const limit = requireWorkAuditDeliveryLimit(limitValue);
     const statement = this.#database.prepare(`
-      SELECT ordinal, event_json FROM work_audit_outbox
+      SELECT ordinal, event_id, event_json FROM work_audit_outbox
       WHERE delivered = 0 ORDER BY ordinal ASC
       ${limit === undefined ? "" : "LIMIT ?"}
     `);
     const rows = limit === undefined ? statement.all() : statement.all(limit);
-    return rows.map((row) => ({
-      ordinal: requirePositiveSafeInteger(row.ordinal, "outbox ordinal"),
-      event: decodeStoredAuditEvent(row.event_json),
-    }));
+    return readableAuditEvents(DamagedEntryKind.WorkAuditEvent, rows, (row) => {
+      const event = decodeStoredAuditEvent(row.event_json);
+      if (event.eventId !== row.event_id) throw new WorkRepositoryIntegrityError("a stored audit event disagrees with its key");
+      return { ordinal: requirePositiveSafeInteger(row.ordinal, "outbox ordinal"), event };
+    }, isStoredWorkDamage);
   }
 
   async acknowledgeAuditEvent(eventId: string): Promise<void> {

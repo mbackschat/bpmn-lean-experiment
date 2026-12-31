@@ -388,12 +388,14 @@ test("keeps exact route error subsets and the unavailable canonical message", ()
     "forbidden",
     "notFound",
     "incidentSnapshotUnavailable",
+    "operatorNeeded",
     "internalFailure",
   ]);
   assert.deepEqual(IncidentAuditApiErrorCodes, [
     "invalidRequest",
     "methodNotAllowed",
     "forbidden",
+    "operatorNeeded",
     "internalFailure",
   ]);
 

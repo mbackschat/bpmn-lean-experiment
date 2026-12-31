@@ -7,6 +7,7 @@
  */
 export const FailureDiagnosis = {
   ActionHistoryUndelivered: "A look at the action history was refused, because the recovery Worker had not delivered an action two seconds after the look began; nothing is lost; check that the recovery Worker runs and what it reports",
+  AuditEventDamaged: "The platform cannot read an event that it has stored for the action history and not delivered yet, which entry names by its number, so it delivers none after it either; nothing of it is lost and everything can be read except the action history, but every action of the kind that entry names, on tasks or on incidents, is refused until the event can be read; the backup and restore guide says under \"If a single record cannot be read\" what to do",
   BusinessKeysUnreadable: "Business keys of instances could not be read, so a list of tasks, of process instances or, in a search, of incidents shows some entries or all of them without their keys; nothing else is missing from the list, and nothing keeps a task from being worked on; the lists of tasks and of incidents say so once while that lasts, the one of process instances each time; the keys are in the table bpmn_platform.operate_business_keys, in local mode in business_keys",
   DirectStartUndecided: "A start was answered with startUndecided, because its outcome was neither stored nor told by the engine in time; its instance may exist, and nothing was sent again; the same request, or the recovery Worker of the shared platform, asks the engine again; check that the engine runs with a Worker; if it stays so, the README of the platform server says how to look this instance up in Temporal and when a new start is safe",
   DefinitionEntryDamaged: "This release cannot read what the platform stored of the definition version, timer, planned start or calls that entry names, so lists only count it and what needs it waits; what the engine has of it, as its timer or the planned start, can go on starting instances; everything else goes on; this line comes once for each entry since the start; the backup and restore guide says under \"If a single record cannot be read\" what to do",
@@ -53,7 +54,7 @@ export const FailureDiagnosis = {
   SharedDatabaseVersion: "The shared database is not PostgreSQL 18",
   StepHistoryUnknown: "The engine does not know an ended Process instance whose steps the platform has not read whole; once it has found its engine for an hour, and Temporal shows no older state than before, the platform gives these steps up for good and marks them as missing; until then it asks again",
   StepHistoryRefused: "The retained step history of the Process instance cannot be continued from the engine",
-  RecordNotUnderstood: "The program could not read a stored record that may be sound, which looks like a mistake in the program and not like damage; everything else goes on, but a list that needs the record only counts it, without what it holds; repair nothing in the database, and report this line, which names the class of the error under cause; it comes once for each record since the start; the backup and restore guide says under \"If a single record cannot be read\" what to do",
+  RecordNotUnderstood: "The program could not read a stored record that may be sound, which looks like a mistake in the program and not like damage; everything else goes on, but a list that needs the record only counts it, without what it holds, and where entry names an audit event, actions are refused; repair nothing in the database, and report this line, which names the class of the error under cause; it comes once for each record since the start; the backup and restore guide says under \"If a single record cannot be read\" what to do",
   StepCountsDamaged: "The step counts that the platform stored of a Process instance could not be read when an operator released it; the release took place, the step metrics are right and nobody needs these counts any more; but something damaged the shared database, so check its disk and copy the database as it is now, as the backup and restore guide says under \"If a single record cannot be read\"",
   StepNamesUnreadable: "Names of steps could not be read from the stored files of definition versions, so the list of incidents shows entries without them and a search there may miss an entry by its name; nothing else is missing from the list; it says so once while the shared database or the file store does not answer, and once for each file that is damaged or gone",
   TimerStartMissed: "The timer of a definition version has a date for which no instance is known, or it stopped and starts nothing more; the page Operations, Timers, names the process and says why; this line comes once for each reason and again after somebody marked it as done",
@@ -69,11 +70,14 @@ export const DamagedEntryKind = {
   TimerStart: "timerStart",
   /** An operator's release of instances that the engine did not know. */
   InstanceRelease: "instanceRelease",
+  /** An event of the action history that is not delivered yet: of an action on a task, or on an incident. */
+  WorkAuditEvent: "workAuditEvent",
+  IncidentAuditEvent: "incidentAuditEvent",
 } as const;
 export type DamagedEntryKind = typeof DamagedEntryKind[keyof typeof DamagedEntryKind];
 
 /** Which stored entry cannot be read, by its identity alone; a part of it that cannot be read itself is absent. */
-export type DamagedEntry = Readonly<{ kind: DamagedEntryKind; processId?: string; version?: number; scheduleId?: string; releaseId?: string }>;
+export type DamagedEntry = Readonly<{ kind: DamagedEntryKind; processId?: string; version?: number; scheduleId?: string; releaseId?: string; ordinal?: number }>;
 
 /** A failure whose message the operator log shows, with the Process instance or the stored entry it concerns. */
 export class DiagnosedFailure extends Error {

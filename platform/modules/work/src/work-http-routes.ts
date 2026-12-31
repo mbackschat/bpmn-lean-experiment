@@ -1,4 +1,5 @@
 import {
+  AuditDeliveryStandsStillMessage,
   CallerIdentifierTooLongError,
   FindTextError,
   InvalidAuditCursorError,
@@ -14,6 +15,7 @@ import {
   decodeWorkCompletionResult,
   decodeWorkReleaseResult,
   decodeWorkTaskSnapshot,
+  isUnreadableAuditEvent,
   matchWorkAuditPath,
   matchWorkTaskClaimPath,
   matchWorkTaskCompletionPath,
@@ -86,6 +88,7 @@ type WorkAuditOperations = Readonly<{
 type WorkHttpRoutesOptions = Readonly<{
   tasks: WorkTaskOperations;
   audit: WorkAuditOperations;
+  /** Delivers what was done before, ahead of an action and of the action history. It tells itself of an event that cannot be read. */
   outbox: Readonly<{ reconcileAll(): Promise<void> }>;
   /** Whether the platform found instances in the engine that it has not taken up, so that the list lacks their tasks. */
   hasUnrecordedInstances(): Promise<boolean>;
@@ -137,8 +140,15 @@ export class WorkHttpRoutes {
         : this.#internalFailure(request, error);
     }
     if (route === null) return null;
+    // What only reads the tasks goes on, whatever keeps the delivery.
+    if (route.kind !== RouteKind.Tasks && route.kind !== RouteKind.Detail) {
+      try {
+        await this.options.outbox.reconcileAll();
+      } catch (error: unknown) {
+        return isUnreadableAuditEvent(error) ? operatorNeeded() : this.#internalFailure(request, error);
+      }
+    }
     try {
-      await this.options.outbox.reconcileAll();
       return await this.#dispatch(route, request);
     } catch (error: unknown) {
       if (error instanceof WorkHttpRequestError) {
@@ -408,6 +418,10 @@ function forbidden(): Response {
 
 function snapshotUnavailable(message: string): Response {
   return errorResponse(503, PublicApiErrorCode.WorkSnapshotUnavailable, message);
+}
+
+function operatorNeeded(): Response {
+  return errorResponse(503, PublicApiErrorCode.OperatorNeeded, AuditDeliveryStandsStillMessage);
 }
 
 function unavailableMessage(error: WorkSnapshotUnavailableError): string {

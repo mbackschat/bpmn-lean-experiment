@@ -1,3 +1,4 @@
+import { isUnreadableAuditEvent } from "@bpmn-lean/platform-contracts";
 import type { WorkCompletionResult } from "@bpmn-lean/platform-contracts";
 import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
@@ -41,7 +42,13 @@ export class WorkCompletionReconciliationService {
 
   async reconcileAll(): Promise<void> {
     const { repository, mutations, outbox } = this.options;
-    await outbox.reconcileAll();
+    try {
+      await outbox.reconcileAll();
+    } catch (error: unknown) {
+      if (!isUnreadableAuditEvent(error)) throw error;
+      // No completion is sent before its earlier events are delivered, so the open ones wait for a later start.
+      return;
+    }
     await recoverAtStart(
       await repository.listOpenCompletionActionIds(this.options.reportFailure),
       (actionId) => mutations.recoverCompletion(actionId),
