@@ -114,11 +114,22 @@ test("a publication whose earlier part is being read, or is tried again only aft
   }
 });
 
-test("an answer is no failure: neither a read that succeeds nor a terminated chain's missing publication is told", async () => {
+test("a read that succeeds is told to nobody", async () => {
   const { at, publication } = await started();
   const read = await at({}, (host) => observeEngineProcessExecution({ ...publication, host }));
   assert.deepEqual([read.answer.status, read.told], [EnginePublicationStatus.Available, []]);
-  const ended = await at({ publication: () => Promise.reject(new EndedUnreadableError("chain", new Error("refused"))) },
-    (host) => observeEngineProcessExecution({ ...publication, host }));
-  assert.deepEqual(ended, { answer: { status: EnginePublicationStatus.Unavailable, stopped: EngineStop.EndedOutsideEngine }, told: [] });
+});
+
+// The answer says what a reader can go on with; only the report holds why the chain answers no Query, as a replay that fails.
+test("a terminated chain that answers no more is unavailable as ended, and tells why once", async () => {
+  const { at, publication } = await started();
+  const ended = new EndedUnreadableError("chain", new Error("[TMPRL1100] Nondeterminism error"));
+  for (const reports of [true, false]) {
+    for (const observe of [observeEngineProcessExecution, observeEngineProcessFlowNodeOccurrences]) {
+      const { answer, told } = await at({ publication: () => Promise.reject(ended) }, async (host) => await observe({ ...publication, host }), reports);
+      assert.deepEqual(answer, { status: EnginePublicationStatus.Unavailable, stopped: EngineStop.EndedOutsideEngine });
+      assert.equal(told.length, 1);
+      assert.equal(told[0], ended);
+    }
+  }
 });
