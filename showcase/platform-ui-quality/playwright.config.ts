@@ -15,7 +15,9 @@ export default defineConfig({
   fullyParallel: false,
   forbidOnly: process.env.CI === "true",
   retries: process.env.CI === "true" ? 1 : 0,
-  workers: 1,
+  // The tests share only the static preview server, since each answers its page's requests itself. A hosted runner takes two
+  // files at once: one after the other, 290 tests took 6.5 of the job's 10 minutes (2026-12-31).
+  workers: process.env.CI === "true" ? 2 : 1,
   timeout: 30_000,
   expect: { timeout: 5_000 },
   reporter: process.env.CI === "true"

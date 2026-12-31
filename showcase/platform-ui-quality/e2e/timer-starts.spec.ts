@@ -86,6 +86,18 @@ test("dates without an instance leave their list once somebody is done with them
   expect(sent).toEqual([{ reason: "skipped", refusal: null, count: 3 }]);
 });
 
+test("what somebody did is told with the focus on it also where the browser's next frame comes before the notice", async ({ page }) => {
+  await openTimers(page);
+  await page.evaluate(() => {
+    window.requestAnimationFrame = (callback) => {
+      callback(performance.now());
+      return 0;
+    };
+  });
+  await page.getByRole("button", { name: `Mark as done: skipped dates of ${processId}, version 4`, exact: true }).click();
+  await expect(told(page, "The entry comes back at the next date without an instance.")).toBeFocused();
+});
+
 test("a change that somebody else made first is told, and the timer is read again", async ({ page }) => {
   await openTimers(page);
   await page.route("**/timer-start", (route) => route.fulfill({
