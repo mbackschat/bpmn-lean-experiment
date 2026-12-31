@@ -2,6 +2,7 @@ module
 
 public import Kernel.Laws.Correlation
 public import Kernel.Laws.Step.Inputs
+public import Kernel.Laws.Step.Settled
 import Kernel.Laws.State.Criteria
 
 /-! # Proofs: no committed step makes a wait refuse a publication
