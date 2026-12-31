@@ -176,7 +176,7 @@ import { populationResult, takeAnswer } from "./population-record.js";
 import {
   emptyShard, registryCapacity, registryShardOf, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration, type RegistrationVerdict,
 } from "./population-registry.js";
-import { carriedSilence, receiverUnansweredCode, remembered, silencesOf, stillSilent, type EndedFor, type PassedOver } from "./population-silent.js";
+import { carriedSilence, heldAt, receiverUnansweredCode, remembered, silencesOf, stillSilent, type EndedFor, type PassedOver } from "./population-silent.js";
 import { WaitEnd, waitEnds } from "./population-waits.js";
 import { isLost, isOpen, shardLostCode, withOpen, type AtShard, type ShardName } from "./population-shards.js";
 import { RunFence, loads, noLoad, updateBudget, type Load, type Sender } from "./population-fence.js";
@@ -504,6 +504,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   const stepped = (): void => { steppedMs = Date.now(); };
   /** The instances that did not answer and for which this Run ended a wait; of an earlier Run's only the time of the last one. */
   let silences: readonly EndedFor[] = silencesOf(args);
+  /** Those that have not lapsed. The Run keeps them so, or a time to come would be cut to now again and again and never lapse. */
+  const held = (): readonly EndedFor[] => silences = heldAt(silences, Date.now());
   /** That a thrown Signal passed instances over, of which only the last is named. */
   const passedOver = (over: PassedOver | undefined): void => {
     if (over === undefined) return;
@@ -865,7 +867,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     }
   };
   const scanRun: ScanRun = { room: (bytes, events) => fence.scanHolds(state, bytes, events), holding: (bytes, events, read) => fence.holding({ bytes, events }, read), mayRoll: () => acted && carriable(),
-    silent: () => stillSilent(silences, Date.now()), ahead: () => thrownAhead(port, state) };
+    silent: () => stillSilent(held()), ahead: () => thrownAhead(port, state) };
   /** The action under way needs more than this Run has left, and runs again in the next Run. */
   let rollsFirst = false;
   /** Whether the next Run would hold more than this one, which then is not as good as fresh. */
@@ -915,7 +917,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
         if (staysMs <= 0) {
           const { silentMs: _earlier, ...same } = args;
           return continueAsNew<(next: PopulationIngressArgs) => Promise<void>>({
-            ...same, ...carriedSilence(silences, Date.now()), continuationBytes: loweredContinuation(frame), historyBytes: loweredHistory(frame.historyBytes),
+            ...same, ...carriedSilence(held()), continuationBytes: loweredContinuation(frame), historyBytes: loweredHistory(frame.historyBytes),
             carried: carriedState(port, withoutAnswers(fitted)),
           });
         }

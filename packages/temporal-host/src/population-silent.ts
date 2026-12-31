@@ -30,6 +30,9 @@ export const silenceLimit = { ms: 600_000 };
  */
 export const silenceGapMs = 180_000;
 
+/** Whether a silence last found at `seenMs` goes on at `nowMs`; not once the clock was set back, or it would last until the clock comes there again. */
+const goesOn = (seenMs: number, nowMs: number): boolean => seenMs <= nowMs && nowMs - seenMs <= silenceGapMs;
+
 /** How many instances it ended a wait for an ingress Run remembers, the newest. */
 export const silencesKept = 16;
 
@@ -64,9 +67,12 @@ export interface Silent {
   readonly lately?: true;
 }
 
-/** What `kept` tells a look at `nowMs`, without what has lapsed by then. */
-export function stillSilent(kept: readonly EndedFor[], nowMs: number): Silent {
-  const held = kept.filter(({ atMs }) => nowMs - atMs < silenceKeptMs);
+/** `kept` at `nowMs` without what has lapsed, and a time to come cut to now: a clock that ran ahead would keep it until it comes there again. */
+export const heldAt = (kept: readonly EndedFor[], nowMs: number): readonly EndedFor[] =>
+  kept.map(({ workflowId, atMs }) => ({ workflowId, atMs: Math.min(atMs, nowMs) })).filter(({ atMs }) => nowMs - atMs < silenceKeptMs);
+
+/** What `held` tells a look. */
+export function stillSilent(held: readonly EndedFor[]): Silent {
   const silent = held.flatMap(({ workflowId }) => workflowId === null ? [] : [workflowId]);
   return silent.length === held.length ? { silent } : { silent, lately: true };
 }
@@ -76,11 +82,8 @@ export interface CarriedSilence {
   readonly silentMs?: number;
 }
 
-/** What goes along of `kept` at `nowMs`; nothing once all of it lapsed. */
-export function carriedSilence(kept: readonly EndedFor[], nowMs: number): CarriedSilence {
-  const held = kept.map(({ atMs }) => atMs).filter((atMs) => nowMs - atMs < silenceKeptMs);
-  return held.length === 0 ? {} : { silentMs: Math.max(...held) };
-}
+/** What goes along of `held`. */
+export const carriedSilence = (held: readonly EndedFor[]): CarriedSilence => held.length === 0 ? {} : { silentMs: Math.max(...held.map(({ atMs }) => atMs)) };
 
 /** What a Run knows at its beginning: with the time alone it ends the wait for any instance that fails twice, until an hour after it. */
 export const silencesOf = ({ silentMs }: CarriedSilence): readonly EndedFor[] => silentMs === undefined ? [] : [{ workflowId: null, atMs: silentMs }];
@@ -161,7 +164,7 @@ export class Silences {
 
   /** That `workflowId` did not answer, however often this attempt asked it. */
   found(workflowId: string): Silence {
-    const before = this.left?.workflowId === workflowId && this.nowMs - this.left.seenMs <= silenceGapMs ? this.left : null;
+    const before = this.left?.workflowId === workflowId && goesOn(this.left.seenMs, this.nowMs) ? this.left : null;
     if (before?.seenMs === this.nowMs) return before;
     this.left = { workflowId, sinceMs: before === null ? null : before.sinceMs ?? this.nowMs, seenMs: this.nowMs };
     return this.left;
@@ -207,9 +210,9 @@ export class Rounds {
     return { sinceMs: this.sinceMs, seenMs: this.seenMs, heard: this.known.heard };
   }
 
-  /** Whether nobody asked for so long before this attempt that the first round has to be made again. */
+  /** Whether nobody asked for so long before this attempt, or the clock was set back, that the first round has to be made again. */
   get interrupted(): boolean {
-    return this.nowMs - this.seenMs > silenceGapMs;
+    return !goesOn(this.seenMs, this.nowMs);
   }
 
   isKnown(workflowId: string): boolean {

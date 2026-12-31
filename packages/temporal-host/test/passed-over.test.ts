@@ -107,6 +107,25 @@ test("the ingress's next Run does not begin the ten minutes anew, for an hour af
   assert.ok(anew >= 10, String(anew));
 });
 
+test("a wait that ended by a clock a day ahead counts for an hour from now on, in this Run and in the next", async () => {
+  for (const continues of [false, true]) {
+    const { temporal, thrown, passes } = await listened("A", "B", "C");
+    temporal.now += 24 * 60 * minute;
+    temporal.breaks("A");
+    temporal.breaks("B");
+    assert.deepEqual((await thrown("first"))[0], ["C"]);
+    // Only that there was another one besides B keeps the time of then: B answers, and A is found silent anew.
+    temporal.mends("B");
+    temporal.now -= 24 * 60 * minute;
+    if (continues) temporal.run(ingressId)!.info.continueAsNewSuggested = true;
+    const [, lately] = await thrown("second");
+    assert.ok(lately < 0.1, String(lately));
+    await passes(61);
+    const [, anew] = await thrown("third");
+    assert.ok(anew >= 10, `${String(anew)} minutes, ${continues ? "the next Run" : "the same Run"}`);
+  }
+});
+
 test("time in which the registry shard did not answer either passes nobody over", async () => {
   const { temporal, publishing, waitsAt, passes, failed } = await listened("A");
   const shard = registryShardWorkflowId("P", 0);
@@ -145,6 +164,7 @@ test("a silence counts from the second round, over any number of attempts, and b
   over.asks(3);
   assert.equal(over.over(false), true);
   assert.equal(new Rounds(nobody, last.left.seenMs + silenceGapMs + 1, last.left).interrupted, true);
+  assert.equal(new Rounds(nobody, last.left.seenMs - 1, last.left).interrupted, true, "the clock was set back");
 
   const told = new Rounds({ silent: ["X", "Y"] }, 5_000, first.left);
   told.asks(1);
