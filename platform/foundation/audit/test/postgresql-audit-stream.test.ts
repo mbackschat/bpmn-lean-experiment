@@ -64,18 +64,21 @@ for (const [name, look, rows] of looks) {
 
   test(`${name} does not wait for what no delivery repairs`, async () => {
     const { database, asked } = databaseWith(rows, [{ source: 1, sink: 2 }]);
-    await assert.rejects(look(database), /unavailable/u);
+    await assert.rejects(look(database), standsAtOdds);
     assert.deepEqual(asked, [null]);
   });
 
   test(`${name} is unavailable where it did not get the very events that it asked for, or where an event stands twice for a missing one`, async () => {
     for (const damage of [...[[1], [1, 2, 3], [1, 3], [2, 1]].map((asked) => ({ page_ordinals: digest(asked) })), { source_sum: "2" }, { sink_sum: "4" }]) {
       const { database, asked } = databaseWith(rows, [{ source: 2, sink: 2 }], undefined, damage);
-      await assert.rejects(look(database), /unavailable/u);
+      await assert.rejects(look(database), standsAtOdds);
       assert.deepEqual(asked, [null]);
     }
   });
 }
+
+const standsAtOdds = (error: Error) =>
+  /unavailable/u.test(error.message) && error.cause instanceof DiagnosedFailure && error.cause.diagnosis === FailureDiagnosis.ActionHistoryDisagrees;
 
 /** Answers the first statement with the first of `heads` and so on, the last of them for ever. It has no session to hold between two statements. */
 function databaseWith(

@@ -6,6 +6,7 @@
  * takes no value in.
  */
 export const FailureDiagnosis = {
+  ActionHistoryDisagrees: "The action history does not agree with the actions that the platform stored, or cannot be read itself, so it cannot be shown and may take over nothing more; that does not pass by itself; every action goes on and stays stored beside it, so nothing of it is lost; the backup and restore guide says under \"If a single record cannot be read\" what to do",
   ActionHistoryUndelivered: "A look at the action history was refused, because the recovery Worker had not delivered an action two seconds after the look began; nothing is lost; check that the recovery Worker runs and what it reports",
   AuditEventDamaged: "The platform cannot read an event that it has stored for the action history and not delivered yet, which entry names by its number, so it delivers none after it either; nothing of it is lost, and until the event can be read, the action history cannot be shown; everything else goes on; the backup and restore guide says under \"If a single record cannot be read\" what to do",
   BusinessKeysUnreadable: "Business keys of instances could not be read, so a list of tasks, of process instances or, in a search, of incidents shows some entries or all of them without their keys; nothing else is missing from the list, and nothing keeps a task from being worked on; the lists of tasks and of incidents say so once while that lasts, the one of process instances each time; the keys are in the table bpmn_platform.operate_business_keys, in local mode in business_keys",

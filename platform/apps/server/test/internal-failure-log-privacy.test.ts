@@ -57,10 +57,10 @@ test("a stored SQLite value never reaches the log line of the request it fails",
           hasUnrecordedInstances: async () => false,
           reportInternalFailure,
         }).handle(new Request("http://platform.test/api/v1/work-audit"));
-        assert.equal(response?.status, 500);
+        assert.equal(response?.status, 503);
         assert.equal((await response!.text()).includes(marker), false);
       });
-      assertPrivate(lines, ["AuditStoredValueError", "SyntaxError"]);
+      assertPrivate(lines, ["AuditStoredValueError", "DiagnosedFailure", "SyntaxError"]);
     } finally {
       repository.close();
     }

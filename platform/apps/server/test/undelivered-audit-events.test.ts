@@ -225,6 +225,22 @@ test("the local server starts and shows its lists beside an audit event that can
     for (const [path, body, status] of actions) assert.equal((await ask(path, body))[0], status, path);
     for (const path of [workAuditPath(), incidentAuditPath()]) assert.equal((await ask(path))[0], 200, path);
     assert.deepEqual(stores.map((one, index) => undelivered(files[index]!, one)), [[], []]);
+
+    // The history keeps another text of an event than the platform stored, so it never takes it over again.
+    for (const [file, table] of [["audit.sqlite", "work_audit_events"], ["incident-audit.sqlite", "incident_audit_events"]] as const) {
+      const database = new DatabaseSync(join(dataDirectory, file));
+      database.exec(`UPDATE ${table} SET event_json = replace(event_json, '10:00', '11:00')`);
+      database.close();
+    }
+    for (const [index, { table }] of stores.entries()) {
+      const database = new DatabaseSync(files[index]!);
+      database.exec(`UPDATE ${table} SET delivered = 0`);
+      database.close();
+    }
+    told.length = 0;
+    for (const [path, body, status] of actions) assert.equal((await ask(path, body))[0], status, path);
+    for (const path of [workAuditPath(), incidentAuditPath()]) assert.deepEqual(await ask(path), refused, path);
+    assert.deepEqual(told.map((error) => ((error as Error).cause as DiagnosedFailure).diagnosis), Array(2).fill(FailureDiagnosis.ActionHistoryDisagrees));
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });

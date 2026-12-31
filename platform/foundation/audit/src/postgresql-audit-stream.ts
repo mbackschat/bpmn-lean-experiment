@@ -5,6 +5,7 @@ import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contract
 import type { AuditOrder } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { historyDisagrees } from "./audit-contracts.js";
 import { auditPageSql, contradictsFiltersSql, selectsByFiltersSql } from "./audit-filter.js";
 import type { AuditFilter } from "./audit-filter.js";
 import { decodeAuditInteger, encodeAuditText, requireAuditOrdinal } from "./postgresql-audit-values.js";
@@ -163,7 +164,7 @@ function decodeHeads(stream: PostgresqlAuditStream, status: Status): Heads {
   try {
     return { source: decodeAuditInteger(status.source_head, `${stream.name} source head`), sink: decodeAuditInteger(status.sink_head, `${stream.name} sink head`) };
   } catch (error: unknown) {
-    throw stream.unavailable(error);
+    throw stream.unavailable(historyDisagrees(error));
   }
 }
 
@@ -175,7 +176,7 @@ function requireWhole(stream: PostgresqlAuditStream, heads: Heads, status: Statu
       !isPrefix(heads.sink, status.sink_count, status.sink_first, status.sink_last, status.sink_sum)
     ) throw new TypeError(`${stream.name} sink is not an exact source prefix`);
   } catch (error: unknown) {
-    throw stream.unavailable(error);
+    throw stream.unavailable(historyDisagrees(error));
   }
   if (status.filter_contradicted !== false) {
     throw stream.contradicted(new TypeError(`stored ${stream.name} columns disagree with event JSON`));
@@ -196,7 +197,7 @@ function isPrefix(head: number, count: unknown, first: unknown, last: unknown, s
 function requireEverySelected(stream: PostgresqlAuditStream, status: Status, selected: readonly Readonly<{ ordinal: unknown }>[]): void {
   const ordinals = JSON.stringify(selected.map(({ ordinal }) => Number(ordinal)));
   if (status.page_ordinals !== createHash("sha256").update(ordinals).digest("hex")) {
-    throw stream.unavailable(new TypeError(`the key of the ${stream.name} does not lead to each event it was asked for`));
+    throw stream.unavailable(historyDisagrees(new TypeError(`the key of the ${stream.name} does not lead to each event it was asked for`)));
   }
 }
 

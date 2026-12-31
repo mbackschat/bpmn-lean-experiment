@@ -392,7 +392,7 @@ The Incidents page now names the steps whose service is called again and again [
 
 ### A look at the action history that cannot be answered
 
-`GET` of the incident audit and of the Work audit answer 503 `operatorNeeded` where the history lacks something that was done before, with a shared database after two seconds. That was 500 `internalFailure`. In local mode claims, releases and completions no longer get this 503. No migration belongs to it.
+`GET` of the incident audit and of the Work audit answer 503 `operatorNeeded` where the history lacks something that was done before, with a shared database after two seconds, and where it is damaged or says something else than the stored actions. That was 500 `internalFailure`. In local mode claims, releases and completions no longer get this 503. No migration belongs to it.
 
 ## Tests
 

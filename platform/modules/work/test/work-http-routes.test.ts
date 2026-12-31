@@ -505,9 +505,9 @@ test("a completion takes one full text however its JSON is escaped, and a struct
   assert.equal(structuredCalls, 2);
 });
 
-test("a look that waited in vain for the delivery is told as the history standing still, and names its reason in the log", async () => {
+for (const [why, diagnosis] of [["waited in vain for the delivery", FailureDiagnosis.ActionHistoryUndelivered], ["found the history at odds with the actions", FailureDiagnosis.ActionHistoryDisagrees]] as const) test(`a look that ${why} is told as the history standing still, and names its reason in the log`, async () => {
   const recorded = recordingInternalFailures();
-  const failure = new Error("unavailable", { cause: new DiagnosedFailure(FailureDiagnosis.ActionHistoryUndelivered) });
+  const failure = new Error("unavailable", { cause: new DiagnosedFailure(diagnosis) });
   const response = await createRoutes({}, async () => { throw failure; }, recorded.reporter).handle(new Request("http://platform.test/api/v1/work-audit"));
   assert.deepEqual([response?.status, await response?.json()], [503, { error: { code: "operatorNeeded", message: AuditDeliveryStandsStillMessage } }]);
   assert.deepEqual(recorded.reports.map(({ error }) => error), [failure]);

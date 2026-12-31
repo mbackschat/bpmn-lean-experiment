@@ -42,16 +42,21 @@ export type AuthorizedAuditSearchRequest = WorkAuditRequest & Readonly<{
   limit: number;
 }>;
 
+/** Why a history is of no use whose own rows are damaged or differ from the actions that the platform stored. A database that fails is none of these. */
+export function historyDisagrees(...cause: readonly [cause?: unknown]): DiagnosedFailure {
+  return new DiagnosedFailure(FailureDiagnosis.ActionHistoryDisagrees, cause.length === 0 ? {} : { cause: cause[0] });
+}
+
 export class AuditEventIntegrityError extends Error {
   constructor(eventId: string) {
-    super(`audit event ${eventId} conflicts`);
+    super(`audit event ${eventId} conflicts`, { cause: historyDisagrees() });
     this.name = "AuditEventIntegrityError";
   }
 }
 
 export class AuditStoredValueError extends Error {
   constructor(cause: unknown) {
-    super("stored audit event is invalid", { cause });
+    super("stored audit event is invalid", { cause: historyDisagrees(cause) });
     this.name = "AuditStoredValueError";
   }
 }

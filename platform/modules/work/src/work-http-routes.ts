@@ -15,7 +15,7 @@ import {
   decodeWorkCompletionResult,
   decodeWorkReleaseResult,
   decodeWorkTaskSnapshot,
-  isUndeliveredHistory,
+  isHistoryStandingStill,
   isUnreadableAuditEvent,
   matchWorkAuditPath,
   matchWorkTaskClaimPath,
@@ -151,9 +151,9 @@ export class WorkHttpRoutes {
       }
       if (error instanceof WorkAuditForbiddenError) return forbidden();
       if (error instanceof InvalidAuditCursorError) return invalidRequest();
-      if (isUndeliveredHistory(error)) this.#report(request, error);
+      if (isHistoryStandingStill(error)) this.#report(request, error);
       // Who delivers tells of the event, so it is no internal failure of this request.
-      if (isUndeliveredHistory(error) || isUnreadableAuditEvent(error)) return operatorNeeded();
+      if (isHistoryStandingStill(error) || isUnreadableAuditEvent(error)) return operatorNeeded();
       return this.#internalFailure(request, error);
     }
   }
