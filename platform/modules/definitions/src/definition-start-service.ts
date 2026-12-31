@@ -137,7 +137,7 @@ export class DefinitionStartService {
       version: definition.version,
       processInstanceId,
       ...namedTimerStart(definition),
-      initialVariables: capturedCommand.initialVariables,
+      ...capturedCommand,
       ...(sourceOverlay === null ? {} : { sourceOverlay }),
       resources,
     } satisfies DefinitionVersionStartRequest;
@@ -161,7 +161,7 @@ export class DefinitionStartService {
         // A stored start may be sent once only, so one that cannot be sent now is not stored.
         const readiness = await this.#starter.readyDefinitionVersionStart({
           ...request,
-          initialVariables: decodeCanonicalDefinitionVersionStartCommand(startCommandBytes).initialVariables,
+          ...decodeCanonicalDefinitionVersionStartCommand(startCommandBytes),
           expectedIntent: prepared.intent,
           deployment: prepared.deployment,
         });
@@ -374,11 +374,11 @@ export class DefinitionStartService {
   directStartRecoveryHost(): DirectProcessInstanceHost {
     return {
       ready: async (reservation) => {
-        let initialVariables;
+        let command: DefinitionVersionStartCommand;
         try {
-          initialVariables = decodeCanonicalDefinitionVersionStartCommand(
+          command = decodeCanonicalDefinitionVersionStartCommand(
             Uint8Array.from(reservation.startCommandBytes),
-          ).initialVariables;
+          );
         } catch {
           return {
             status: "integrityFailure",
@@ -412,7 +412,7 @@ export class DefinitionStartService {
           version: definition.version,
           processInstanceId: reservation.instance.processInstanceId,
           ...namedTimerStart(definition),
-          initialVariables,
+          ...command,
           expectedIntent: { ...reservation.intent },
           deployment: null,
         });

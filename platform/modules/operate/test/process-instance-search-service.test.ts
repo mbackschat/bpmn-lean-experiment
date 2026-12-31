@@ -117,6 +117,10 @@ class MemoryRepository implements ProcessInstanceRepository {
     throw new Error("no test takes an instance up through the search");
   }
 
+  async readBusinessKeys(): Promise<never> {
+    throw new Error("no test reads business keys through the search");
+  }
+
   async getRegistration(processInstanceId: string) {
     return structuredClone(this.rows.find(({ instance: value }) =>
       value.processInstanceId === processInstanceId

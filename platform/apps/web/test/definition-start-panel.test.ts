@@ -43,8 +43,16 @@ test("offers explicit string input without creating a default row or model-speci
   assert.match(html, /Add input/u);
   assert.match(html, /String/u);
   assert.match(html, /Start version 1/u);
-  assert.doesNotMatch(html, /<(?:input|textarea)\b/u);
+  assert.doesNotMatch(html, /<(?:fieldset|textarea)\b/u);
+  assert.equal(html.match(/<input\b/gu)?.length, 1, "the business key alone");
   assert.doesNotMatch(html, /invoiceValidator|policyChecker|JSON editor/u);
+});
+
+test("says beside the business key who sees it, for a preset as well", () => {
+  const html = renderToStaticMarkup(createElement(module.DefinitionStartPanel, { api: {}, attempts: new DefinitionStartAttempts(), definition }));
+  const id = /<p[^>]* id="([^"]+)">An order number or another reference\. Everybody who sees a task of this instance, or of a process it calls, sees the key\./u.exec(html)?.[1];
+  assert.ok(id !== undefined);
+  assert.match(html, new RegExp(`<label>Business key \\(optional\\)<input[^>]*aria-describedby="${id}"`, "u"));
 });
 
 test("warns before a start by hand where a timer starts the process as well", () => {
@@ -56,11 +64,11 @@ test("warns before a start by hand where a timer starts the process as well", ()
   assert.doesNotMatch(render(definition), /timer/iu);
 });
 
-test("asks to check the variables of an instance only where its start data could not be compared", () => {
+test("warns that key and values of an instance are not verified only where its start data could not be compared", () => {
   for (const contentCompared of [true, false]) {
     const html = renderToStaticMarkup(createElement(module.StartResult, { result: { status: "started", contentCompared, instance: { processInstanceId: "found", definition } } }));
-    assert.match(html, /Process instance started/u);
-    assert.equal(/check the variables of the instance/u.test(html), !contentCompared);
+    assert.equal(/Process instance started/u.test(html), contentCompared);
+    assert.equal(/This instance already exists[\s\S]*could not verify its original business key or starting values\. Check the instance ID against your records before you go on\./u.test(html), !contentCompared);
   }
 });
 

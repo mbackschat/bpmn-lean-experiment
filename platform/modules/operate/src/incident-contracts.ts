@@ -35,6 +35,9 @@ export type ConfirmedProcessOperationsPublication = Readonly<{
 
 export type OperateProcessObservation = "active" | "closed" | "indeterminate";
 
+/** `businessKey` is what the platform's own start named the instance; the engine's record of its beginning tells it of any other. */
+export type ConfirmedProcessStart = ConfirmedProcessOperationsPublication & Readonly<{ businessKey?: string }>;
+
 export type OperateProcessRegistration = ConfirmedProcessOperationsPublication & Readonly<{
   ordinal: number;
   observation: OperateProcessObservation;

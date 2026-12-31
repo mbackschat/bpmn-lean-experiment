@@ -24,7 +24,9 @@ export function decodePublicWorkTask(
 ): PublicWorkTask {
   requireObject(value, label);
   const hasPresentation = Object.hasOwn(value, "catalogPresentation");
+  const hasKeys = Object.hasOwn(value, "businessKeys");
   requireExactKeys(value, label, [
+    ...(hasKeys ? ["businessKeys"] : []),
     ...(hasPresentation ? ["catalogPresentation"] : []),
     "claim",
     "claimGeneration",
@@ -36,18 +38,27 @@ export function decodePublicWorkTask(
     readOwn(value, "claimGeneration"),
     `${label}.claimGeneration`,
   );
+  const task = decodeTask(readOwn(value, "task"), `${label}.task`);
+  const hostingInstance = decodePublicProcessInstanceIdentity(
+    readOwn(value, "hostingInstance"),
+    `${label}.hostingInstance`,
+  );
   return {
-    task: decodeTask(readOwn(value, "task"), `${label}.task`),
-    hostingInstance: decodePublicProcessInstanceIdentity(
-      readOwn(value, "hostingInstance"),
-      `${label}.hostingInstance`,
-    ),
+    task,
+    hostingInstance,
     claimGeneration,
     claim: decodeClaim(readOwn(value, "claim"), claimGeneration, `${label}.claim`),
     claimableByCurrentActor: requireBoolean(
       readOwn(value, "claimableByCurrentActor"),
       `${label}.claimableByCurrentActor`,
     ),
+    ...(hasKeys
+      ? { businessKeys: decodeBusinessKeys(
+          readOwn(value, "businessKeys"),
+          task.id.processInstanceId !== hostingInstance.processInstanceId,
+          `${label}.businessKeys`,
+        ) }
+      : {}),
     ...(hasPresentation
       ? { catalogPresentation: decodeCatalogPresentation(
           readOwn(value, "catalogPresentation"),
@@ -55,6 +66,23 @@ export function decodePublicWorkTask(
         ) }
       : {}),
   };
+}
+
+function decodeBusinessKeys(value: unknown, isCalled: boolean, label: string): NonNullable<PublicWorkTask["businessKeys"]> {
+  requireObject(value, label);
+  const members = (["originalProcess", "thisProcess"] as const).filter((member) => Object.hasOwn(value, member));
+  requireExactKeys(value, label, members);
+  if (members.length === 0) throw new TypeError(`${label} must name a key`);
+  if (!isCalled && members.includes("originalProcess")) throw new TypeError(`${label} names the original process of a task that belongs to it`);
+  return Object.fromEntries(members.map((member) => {
+    const named = readOwn(value, member);
+    requireObject(named, `${label}.${member}`);
+    requireExactKeys(named, `${label}.${member}`, ["businessKey", "processId"]);
+    return [member, {
+      processId: requireNonemptyString(readOwn(named, "processId"), `${label}.${member}.processId`),
+      businessKey: requireNonemptyString(readOwn(named, "businessKey"), `${label}.${member}.businessKey`),
+    }];
+  }));
 }
 
 /** Decodes the Work snapshot. The order of its tasks is the server's, which alone knows how long each one waits. */

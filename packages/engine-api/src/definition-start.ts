@@ -82,6 +82,8 @@ export type EngineDefinitionStartPreparationRequest = Readonly<{
    * the engine never chooses a triggered start for its caller.
    */
   startEventId?: string | null;
+  /** The business key of the instance, as CIB's start takes one. Several instances may have the same; absent or `null` gives none. */
+  businessKey?: string | null;
   initialVariables: readonly EngineBinding[];
   limits: EngineLimits;
 }>;
@@ -226,10 +228,11 @@ export function describeBpmnDefinitionVersionStart(
   });
 }
 
-type Snapshot = Omit<EngineDefinitionStartPreparationRequest, "sourceOverlay" | "resources" | "startEventId"> & Readonly<{
+type Snapshot = Omit<EngineDefinitionStartPreparationRequest, "sourceOverlay" | "resources" | "startEventId" | "businessKey"> & Readonly<{
   sourceOverlay: EngineSourceOverlaySelection | null;
   resources: readonly EngineResourceSelection[];
   startEventId: string | null;
+  businessKey: string | null;
 }>;
 
 function snapshot(request: EngineDefinitionStartPreparationRequest): Snapshot {
@@ -245,6 +248,7 @@ function snapshot(request: EngineDefinitionStartPreparationRequest): Snapshot {
     version: request.version,
     processInstanceId: requireWireString(request.processInstanceId, "processInstanceId"),
     startEventId: request.startEventId == null ? null : requireWireString(request.startEventId, "startEventId"),
+    businessKey: request.businessKey == null ? null : requireWireString(request.businessKey, "businessKey"),
     initialVariables: request.initialVariables.map((binding) => ({
       name: requireWireString(binding.name, "initialVariables.name"),
       value: snapshotValue(binding.value, "initialVariables.value"),
@@ -285,6 +289,7 @@ async function prepare(snapshot: Snapshot, host: EngineHost): Promise<PreparedSt
     commandId: `start:${snapshot.processInstanceId}`,
     instanceId: snapshot.processInstanceId,
     ...(startEventId === null ? {} : { startEvent: startEventId }),
+    ...(snapshot.businessKey === null ? {} : { businessKey: snapshot.businessKey }),
     variables: snapshot.initialVariables as unknown as JsonValue,
   };
   const runnable = await runnableProgram(host, compiled);

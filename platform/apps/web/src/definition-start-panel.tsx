@@ -28,6 +28,9 @@ export type DefinitionStartPanelProps = Readonly<{
   onOpenInstance?: (instance: PublicProcessInstanceIdentity, found: boolean) => void;
 }>;
 
+/** Who sees the key belongs beside the field, since nobody can take a key back from an instance. */
+const businessKeyHelpText = "An order number or another reference. Everybody who sees a task of this instance, or of a process it calls, sees the key. Enter nothing confidential. Several instances may have the same key, and it cannot be changed later. Spaces before and after it are left out.";
+
 export function DefinitionStartPanel({
   api,
   attempts,
@@ -39,6 +42,8 @@ export function DefinitionStartPanel({
   const [undecided, setUndecided] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inputs, setInputs] = useState<readonly (DefinitionStartInput & Readonly<{ id: number }>)[]>([]);
+  const [businessKey, setBusinessKey] = useState("");
+  const businessKeyHelp = useId();
   const nextInputId = useRef(0);
   const besideTimer = useId();
   const isTimed = definition.startCapabilities.timerStarts.length > 0;
@@ -58,11 +63,12 @@ export function DefinitionStartPanel({
     setError(null);
     setResult(null);
     try {
-      const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset), () => { setUndecided(true); });
+      const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset, businessKey), () => { setUndecided(true); });
       setResult(started);
-      if (started.status === ProcessInstanceStartStatus.Started && showcase?.showcase?.mode === "guided"
+      // An instance whose start data could not be verified is not opened by itself: its warning stands here.
+      if (started.status === ProcessInstanceStartStatus.Started && started.contentCompared && showcase?.showcase?.mode === "guided"
         && automaticNavigation.current.isCurrent(navigationGeneration)) {
-        onOpenInstance?.(started.instance, !started.contentCompared);
+        onOpenInstance?.(started.instance, false);
       }
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Unknown platform failure");
@@ -80,7 +86,6 @@ export function DefinitionStartPanel({
           <h2 id="start-heading" tabIndex={-1}>Ready to start</h2>
           <p>
             Start a new instance of {showcase?.title ?? definition.processId}, version {definition.version}.
-            {" "}Each start creates a separate instance.
           </p>
         </div>
         <Button variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} {...(isTimed ? { "aria-describedby": besideTimer } : {})} onPress={() => { void start(); }}>
@@ -89,6 +94,13 @@ export function DefinitionStartPanel({
       </div>
       {undecided ? <p role="status">{stillAsking}</p> : null}
       {isTimed ? <p className={styles.besideTimer} id={besideTimer}>{startBesideTimerText} Operations, Timers, shows the timer&apos;s next start and whether it is held.</p> : null}
+      <div className={styles.businessKey}>
+        <label>
+          Business key (optional)
+          <input type="text" value={businessKey} disabled={starting} aria-describedby={businessKeyHelp} onChange={(event) => { setBusinessKey(event.currentTarget.value); }} />
+        </label>
+        <p id={businessKeyHelp}>{businessKeyHelpText}</p>
+      </div>
       {preset === null ? (
         <div className={styles.inputs}>
           <h3>Start inputs</h3>
@@ -167,12 +179,12 @@ export function StartResult({ result }: Readonly<{ result: ProcessInstanceStartR
     case ProcessInstanceStartStatus.Started:
       return (
         <div className={`${styles.result} ${styles.accepted}`} aria-live="polite">
-          <strong>Process instance started</strong>
+          <strong>{result.contentCompared ? "Process instance started" : "This instance already exists"}</strong>
           <span data-testid="started-instance-definition">
             {result.instance.definition.processId}, version {result.instance.definition.version}
           </span>
           <code data-testid="started-instance-id">{result.instance.processInstanceId}</code>
-          {result.contentCompared ? null : <p>This start had already begun the instance. The platform no longer knows the start data of that request, so check the variables of the instance.</p>}
+          {result.contentCompared ? null : <p>An earlier request of this start began it. The platform could not verify its original business key or starting values. Check the instance ID against your records before you go on.</p>}
         </div>
       );
     case ProcessInstanceStartStatus.Rejected:

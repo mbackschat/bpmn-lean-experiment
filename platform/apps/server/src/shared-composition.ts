@@ -108,6 +108,7 @@ import {
   PostgresqlWorkSnapshotReader,
   PostgresqlWorkSnapshotService,
   PostgresqlWorkTaskLookup,
+  TaskBusinessKeys,
   WorkAuditService,
   WorkHttpRoutes,
   WorkMutationService,
@@ -462,6 +463,7 @@ function composeSharedPlatformServer(
     messageStartService,
     correlatedMessageService,
     processInstances,
+    processRepository,
     incidentSnapshot,
     incidentAggregation,
     incidentMutations,
@@ -505,6 +507,7 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   messageStartService: MessageStartPublicationService;
   correlatedMessageService: DefinitionCorrelatedMessageService;
   processInstances: ProcessInstanceSearchService;
+  processRepository: PostgresqlProcessInstanceRepository;
   incidentSnapshot: PostgresqlIncidentSnapshotService;
   incidentAggregation: PostgresqlIncidentMutationAggregation;
   incidentMutations: IncidentMutationService;
@@ -641,9 +644,16 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     outbox: backgroundAuditDelivery,
     audit: new AuditSearchService(workAuditRepository),
   });
+  const taskKeys = new TaskBusinessKeys({
+    reader: dependencies.processRepository,
+    reportFailure: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
+  });
   const workRoutes = new WorkHttpRoutes({
     tasks: {
-      listTasks: () => dependencies.workSnapshot.listTasks(),
+      listTasks: async () => {
+        const { value, freshness } = await dependencies.workSnapshot.listTasks();
+        return { value: await taskKeys.addTo(value), freshness };
+      },
       getTaskDetail: (taskId) => dependencies.workDetails.getTaskDetail(taskId),
       claimTask: (taskId, request) =>
         dependencies.workMutations.claimTask(taskId, request),

@@ -115,6 +115,7 @@ test("persists private classification across independent connections without a c
           ORDER BY name
         `).all().map(({ name }) => name);
         assert.deepEqual(tables, [
+          "business_keys",
           "engine_population",
           "engine_readings",
           "execution_history_gaps",
@@ -146,6 +147,36 @@ test("persists private classification across independent connections without a c
       second.close();
       first.close();
     }
+  });
+});
+
+test("keeps the business key of a started instance, which several may share, and adds it where the instance was found before its start was told", async () => {
+  await withRepository(async (repository) => {
+    const keysOf = async (...ids: string[]) => await repository.readBusinessKeys(ids.map((id) => ({ hostingProcessInstanceId: id, processInstanceId: id })));
+    const start = (id: string) => ({ ...publication(instance(id, 1)), businessKey: "4711" });
+    const { processId } = instance("first", 1).definition;
+    const stored = (id: string) => ({ hostingProcessInstanceId: id, processInstanceId: id, processId, businessKey: "4711" });
+    await repository.recordConfirmed(start("first"));
+    await repository.recordConfirmed(start("first"));
+    await repository.takeUp(publication(instance("second", 1)), false, false);
+    await repository.recordConfirmed(publication(instance("without", 1)));
+    assert.deepEqual(await keysOf("first", "second", "without", "unknown"), { keys: [stored("first")], damaged: 0 });
+    await repository.recordConfirmed(start("second"));
+    assert.deepEqual(await keysOf("first", "second"), { keys: [stored("first"), stored("second")], damaged: 0 });
+    assert.deepEqual(await keysOf(), { keys: [], damaged: 0 });
+    await assert.rejects(repository.recordConfirmed({ ...start("third"), businessKey: "" }), TypeError);
+  });
+});
+
+test("a key whose stored bytes are no text is counted and never shown, and keeps nobody from the others", async () => {
+  await withRepository(async (repository, databaseFile) => {
+    await repository.recordConfirmed({ ...publication(instance("damaged", 1)), businessKey: "4711" });
+    await repository.recordConfirmed({ ...publication(instance("whole", 1)), businessKey: "\u0000 \u{1F680}" });
+    const database = new DatabaseSync(databaseFile);
+    database.exec("UPDATE business_keys SET business_key = CAST(X'ff' AS TEXT) WHERE process_instance_id = 'damaged'");
+    database.close();
+    const { keys, damaged } = await repository.readBusinessKeys(["damaged", "whole"].map((id) => ({ hostingProcessInstanceId: id, processInstanceId: id })));
+    assert.deepEqual([keys.map(({ businessKey }) => businessKey), damaged], [["\u0000 \u{1F680}"], 1]);
   });
 });
 

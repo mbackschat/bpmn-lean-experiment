@@ -318,6 +318,8 @@ test("String drafts survive permitted navigation and a failed Start without edit
   await first.getByLabel("Name", { exact: true }).fill("request");
   await second.getByLabel("Name", { exact: true }).fill("correlationId");
   await second.getByLabel("String value", { exact: true }).fill("");
+  const businessKey = panel.getByLabel("Business key (optional)", { exact: true });
+  await businessKey.fill(" Order 4711 ");
   const navigation = page.getByRole("navigation", { name: "Primary navigation" });
   await navigation.getByRole("link", { name: "About", exact: true }).click();
   await navigation.getByRole("link", { name: "Definitions", exact: true }).click();
@@ -331,6 +333,7 @@ test("String drafts survive permitted navigation and a failed Start without edit
   await panel.getByRole("button", { name: "Start version 7", exact: true }).click();
   await requested.promise;
   try {
+    await expect(businessKey).toBeDisabled();
     for (const row of [first, second]) {
       await expect(row.getByLabel("Name", { exact: true })).toBeDisabled();
       await expect(row.getByLabel("String value", { exact: true })).toBeDisabled();
@@ -349,7 +352,7 @@ test("String drafts survive permitted navigation and a failed Start without edit
   await expect(add).toBeEnabled();
   await panel.getByRole("button", { name: "Start version 7", exact: true }).click();
   await expect(page.getByTestId("started-instance-id")).toHaveText("literal-input-instance");
-  const expected = { initialVariables: [
+  const expected = { businessKey: "Order 4711", initialVariables: [
     { name: "correlationId", value: { kind: "string", value: "" } },
     { name: "request", value: { kind: "string", value: " Invoice 17 · Δ " } },
   ] };
@@ -357,6 +360,7 @@ test("String drafts survive permitted navigation and a failed Start without edit
   await panel.getByRole("button", { name: "Remove input 1", exact: true }).click();
   await panel.getByRole("button", { name: "Remove input 1", exact: true }).click();
   await expect(panel.getByRole("group")).toHaveCount(0);
+  await businessKey.fill("");
   await panel.getByRole("button", { name: "Start version 7", exact: true }).click();
   await expect.poll(() => commands.length).toBe(3);
   expect(commands[2]).toEqual({ initialVariables: [] });

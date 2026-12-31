@@ -155,6 +155,15 @@ UPDATE bpmn_platform.recovery_leases SET family = family || '.earlier'
 WHERE family IN ('work.snapshot', 'operate.incident-snapshot') AND state = 'failed';
 ```
 
+### Business keys
+
+A start can give its instance a [business key](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys), and the list of tasks shows it. Migration 0048 adds an empty table for the keys and changes nothing else. Whoever creates a table that refers to another one locks that one for a moment, so run it with all servers and recovery Workers stopped, as always.
+
+- `PUT /api/v1/definitions/{processId}/versions/{version}/starts/{startId}` takes the new optional field `businessKey`. A start without it is what it was, and a repeat of one from before the update is still recognized.
+- A task in the answer of `GET /api/v1/work-tasks` has the new optional field `businessKeys`, which a strict reader of the former answer refuses.
+- Instances that began before the update show no key, also where a Call Activity had given them one.
+- A recovery Worker stores the keys of called instances with their steps, in one more statement for a page of steps that has such keys.
+
 ## Tests
 
 The ordinary package loop is database-free:

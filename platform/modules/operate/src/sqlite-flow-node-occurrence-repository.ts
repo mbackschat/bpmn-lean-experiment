@@ -8,9 +8,11 @@ import {
 import type {
   FlowNodeOccurrenceBatch,
   FlowNodeOccurrencePage,
+  PublicationIdentity,
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
+import { businessKeysOf, storeSqliteBusinessKeys } from "./business-keys.js";
 import { tellsWhatIsGone } from "./engine-population.js";
 import { enginePopulationColumns, readEnginePopulationRow } from "./engine-population-storage.js";
 import type {
@@ -316,7 +318,7 @@ export class SqliteFlowNodeOccurrenceRepository
     this.#database.prepare(`
       DELETE FROM flow_node_occurrences WHERE hosting_process_instance_id = ?
     `).run(processInstanceId);
-    this.#insertBatches(processInstanceId, image.batches);
+    this.#insertBatches(image.identity, image.batches);
     this.#insertOccurrences(processInstanceId, image.occurrences);
   }
 
@@ -326,7 +328,7 @@ export class SqliteFlowNodeOccurrenceRepository
   ): void {
     const processInstanceId = next.identity.processInstanceId;
     this.#insertBatches(
-      processInstanceId,
+      next.identity,
       next.batches.slice(prior.batches.length),
     );
     const priorById = new Map(prior.occurrences.map((occurrence) => [
@@ -373,7 +375,7 @@ export class SqliteFlowNodeOccurrenceRepository
   }
 
   #insertBatches(
-    processInstanceId: string,
+    identity: PublicationIdentity,
     batches: readonly FlowNodeOccurrenceBatch[],
   ): void {
     const insertBatch = this.#database.prepare(`
@@ -387,13 +389,14 @@ export class SqliteFlowNodeOccurrenceRepository
     `);
     for (const batch of batches) {
       insertBatch.run(
-        processInstanceId,
+        identity.processInstanceId,
         batch.fromRevision,
         batch.throughRevision,
         batch.commandId,
         canonicalBatchText(batch),
       );
     }
+    storeSqliteBusinessKeys(this.#database, businessKeysOf(identity, batches));
   }
 
   #insertOccurrences(

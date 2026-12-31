@@ -8,7 +8,7 @@ import {
   incidentAuditSubjectKeys,
   isEngineResultOf,
 } from "@bpmn-lean/platform-contracts";
-import type { IncidentAuditSubject } from "@bpmn-lean/platform-contracts";
+import type { IncidentAuditSubject, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import type {
   BoundIncidentAction,
@@ -24,6 +24,7 @@ import type {
   OperateProcessObservation,
   StoredIncidentAction,
 } from "./incident-contracts.js";
+import type { StoredBusinessKey } from "./business-keys.js";
 import {
   decodeStoredProcessInstanceIdentity,
   encodeProcessInstanceIdentity,
@@ -44,6 +45,16 @@ export function snapshotConfirmedPublication(
     instance,
     locator: requireNonemptyString(value.locator, "locator"),
   };
+}
+
+/** The key of the started instance in the form in which it is stored, for none an empty list. */
+export function startedBusinessKey(instance: PublicProcessInstanceIdentity, businessKey: string | undefined): readonly StoredBusinessKey[] {
+  if (businessKey === undefined) return [];
+  const { processInstanceId } = instance;
+  return [{
+    hostingProcessInstanceId: processInstanceId, processInstanceId, processId: instance.definition.processId,
+    businessKey: requireNonemptyString(businessKey, "businessKey"),
+  }];
 }
 
 export function snapshotObservationResult(
