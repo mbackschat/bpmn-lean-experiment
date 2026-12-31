@@ -3,7 +3,6 @@ import test from "node:test";
 
 import {
   IncidentActionApiErrorCodes,
-  IncidentSnapshotUnavailableMessage,
 } from "@bpmn-lean/platform-contracts";
 import type {
   IncidentActionApiErrorCode,
@@ -277,7 +276,7 @@ test("a refusal says that nothing was sent, why, and what the operator can do", 
   );
   assert.equal(
     message("incidentSnapshotUnavailable"),
-    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. Whether it is still current is not known now: try again in a moment.",
+    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason.",
   );
   assert.equal(
     message("operatorNeeded"),
@@ -296,9 +295,7 @@ function errorAnswer(status: number, code: string): Answer {
 }
 
 function serverReason(code: string): string {
-  return code === "incidentSnapshotUnavailable"
-    ? IncidentSnapshotUnavailableMessage
-    : `server reason for ${code}`;
+  return `server reason for ${code}`;
 }
 
 function committed(actionId: string): Answer {

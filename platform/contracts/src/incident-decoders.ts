@@ -9,17 +9,11 @@ import {
 import { decodePublicAgedReadings } from "./aged-readings.js";
 import { decodeCalledProcess } from "./called-process.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
-import { PublicApiErrorCode } from "./definitions.js";
-import type {
-  PublicApiErrorCatalogCode,
-  PublicApiErrorResponse,
-} from "./definitions.js";
 import { decodePublicHeldStepId, decodePublicHeldSteps } from "./held-steps.js";
 import {
   IncidentActionApiErrorCodes,
   IncidentDetailApiErrorCodes,
   IncidentListApiErrorCodes,
-  IncidentSnapshotUnavailableMessage,
 } from "./incident-errors.js";
 import { decodeListEntry } from "./later-action-mark.js";
 import { decodeListedStep } from "./listed-step-texts.js";
@@ -361,7 +355,7 @@ export function decodeIncidentListApiResponse(
   value: unknown,
 ): IncidentListApiResponse {
   return hasError(value)
-    ? decodeIncidentError(value, IncidentListApiErrorCodes)
+    ? decodePublicApiErrorResponse(value, IncidentListApiErrorCodes)
     : decodePublicIncidentSnapshot(value);
 }
 
@@ -369,7 +363,7 @@ export function decodeIncidentDetailApiResponse(
   value: unknown,
 ): IncidentDetailApiResponse {
   return hasError(value)
-    ? decodeIncidentError(value, IncidentDetailApiErrorCodes)
+    ? decodePublicApiErrorResponse(value, IncidentDetailApiErrorCodes)
     : decodePublicIncident(value);
 }
 
@@ -377,7 +371,7 @@ export function decodeIncidentActionApiResponse(
   value: unknown,
 ): IncidentActionApiResponse {
   return hasError(value)
-    ? decodeIncidentError(value, IncidentActionApiErrorCodes)
+    ? decodePublicApiErrorResponse(value, IncidentActionApiErrorCodes)
     : decodeIncidentActionResult(value);
 }
 
@@ -463,22 +457,6 @@ function decodeRejectedEngineResult(
 
 function hasError(value: unknown): boolean {
   return value !== null && typeof value === "object" && Object.hasOwn(value, "error");
-}
-
-function decodeIncidentError<Code extends PublicApiErrorCatalogCode>(
-  value: unknown,
-  allowedCodes: readonly Code[],
-): PublicApiErrorResponse<Code> {
-  const decoded = decodePublicApiErrorResponse(value, allowedCodes);
-  if (
-    decoded.error.code === PublicApiErrorCode.IncidentSnapshotUnavailable &&
-    decoded.error.message !== IncidentSnapshotUnavailableMessage
-  ) {
-    throw new UndecodableValueError(
-      "incidentSnapshotUnavailable must use its canonical message",
-    );
-  }
-  return decoded;
 }
 
 function requireIncidentIdEqual(

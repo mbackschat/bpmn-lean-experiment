@@ -196,10 +196,13 @@ test("rejects escaped-equivalent duplicate keys in a nested public response", as
   await assert.rejects(client.listIncidents(), IncidentOperationsProtocolError);
 });
 
-test("keeps the code and the words of an unavailable list, for the page shows them as they are", async () => {
+test("keeps the code and the words of an unavailable list, incident or action, for the page shows them as they are", async () => {
   const error = { code: "incidentSnapshotUnavailable", message: "The current incident snapshot is unavailable." };
   await assert.rejects(clientReturning(503, { error }).listIncidents(), error);
   await assert.rejects(clientReturning(500, { error }).listIncidents(), IncidentOperationsProtocolError);
+  const entry = { ...error, message: "Whether this incident or held step is still current is not known at the moment. Try again in a moment." };
+  await assert.rejects(clientReturning(503, { error: entry }).getIncident(retry.incidentId), entry);
+  await assert.rejects(clientReturning(503, { error: entry }).submitAction("action-1", retry), entry);
 });
 
 test("rejects wrong route-specific error codes and status/result disagreements", async () => {

@@ -153,7 +153,7 @@ export function auditedIncidentOutcomeLabel(
 }
 
 export function refusedIncidentActionMessage(refusal: IncidentActionRefusal): string {
-  return `${incidentActionLabel(refusal.interaction.kind)} was refused, and this submission sent nothing to the Process. ${refusal.reason} ${refusalAdvice(refusal.code)}`;
+  return `${incidentActionLabel(refusal.interaction.kind)} was refused, and this submission sent nothing to the Process. ${refusal.reason} ${refusalAdvice(refusal.code)}`.trimEnd();
 }
 
 function refusalAdvice(code: IncidentActionRefusal["code"]): string {
@@ -163,7 +163,7 @@ function refusalAdvice(code: IncidentActionRefusal["code"]): string {
     case "forbidden":
       return "Ask someone who may operate this incident.";
     case "incidentSnapshotUnavailable":
-      return "Whether it is still current is not known now: try again in a moment.";
+      return ""; // The server's sentence says when to try again.
     case "operatorNeeded":
       return "Choose the action again once that is done.";
     default:

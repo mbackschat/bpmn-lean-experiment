@@ -21,6 +21,9 @@ import type {
   PublicIncidentSnapshot,
 } from "@bpmn-lean/platform-contracts";
 import {
+  decodeIncidentActionApiResponse, decodeIncidentAuditApiResponse, decodeIncidentDetailApiResponse, decodeIncidentListApiResponse,
+} from "@bpmn-lean/platform-contracts";
+import {
   OperationsAuthorizationDecision,
 } from "@bpmn-lean/platform-identity-policy";
 import {
@@ -554,7 +557,7 @@ function createRoutes(options: Readonly<{
     ...options.unread === undefined ? {} : { unread: options.unread },
   };
   const freshness = options.freshness === undefined ? null : { ...options.freshness };
-  return new IncidentHttpRoutes({
+  return withReadableRefusals(new IncidentHttpRoutes({
     actors: {
       resolveActor: () => {
         if (options.actorFailure !== undefined) throw options.actorFailure;
@@ -604,7 +607,25 @@ function createRoutes(options: Readonly<{
       },
     },
     reportInternalFailure: options.reportInternalFailure ?? unexpectedInternalFailure,
-  });
+  }));
+}
+
+/** The routes, each refusal of which must be one that the page's decoder of that route takes: code and sentence. */
+function withReadableRefusals(routes: IncidentHttpRoutes): IncidentHttpRoutes {
+  const handle = routes.handle.bind(routes);
+  routes.handle = async (asked) => {
+    const response = await handle(asked);
+    if (response !== null && response.status >= 400) {
+      const { pathname } = new URL(asked.url);
+      const decode = pathname.startsWith("/api/v1/incident-actions/") ? decodeIncidentActionApiResponse
+        : pathname === "/api/v1/incident-audit" ? decodeIncidentAuditApiResponse
+        : pathname === "/api/v1/incidents" ? decodeIncidentListApiResponse : decodeIncidentDetailApiResponse;
+      const body: unknown = await response.clone().json();
+      assert.deepEqual(decode(body), body);
+    }
+    return response;
+  };
+  return routes;
 }
 
 function request(path: string, init?: RequestInit): Request {

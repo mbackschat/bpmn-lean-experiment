@@ -367,7 +367,7 @@ test("decodes canonical incident audit and rejects partial exact identity filter
   );
 });
 
-test("keeps exact route error subsets and the unavailable canonical message", () => {
+test("keeps exact route error subsets, and takes every sentence with a code of the route", () => {
   assert.deepEqual(IncidentListApiErrorCodes, [
     "invalidRequest",
     "methodNotAllowed",
@@ -406,15 +406,10 @@ test("keeps exact route error subsets and the unavailable canonical message", ()
     },
   } as const;
   assert.deepEqual(decodeIncidentListApiResponse(unavailable), unavailable);
-  assert.throws(
-    () => decodeIncidentListApiResponse({
-      error: {
-        code: PublicApiErrorCode.IncidentSnapshotUnavailable,
-        message: "drifted",
-      },
-    }),
-    /canonical message/u,
-  );
+  const entryNotKnown = { error: { ...unavailable.error, message: "Whether this incident is still current is not known." } };
+  for (const decode of [decodeIncidentListApiResponse, decodeIncidentDetailApiResponse, decodeIncidentActionApiResponse]) {
+    assert.deepEqual(decode(entryNotKnown), entryNotKnown);
+  }
   assert.throws(
     () => decodeIncidentDetailApiResponse({
       error: { code: "payloadTooLarge", message: "not a detail error" },
