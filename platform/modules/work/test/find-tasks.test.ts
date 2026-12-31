@@ -71,6 +71,12 @@ test("a task of a called process is found by that process's ID, also where no in
   assert.deepEqual([await found("credit"), await found("credit order"), await found("order")], [["Check"], ["Check"], ["Check", "Pack"]]);
 });
 
+test("a task that the list cannot show is found by the ID of the called process that its notice names", async () => {
+  const calledProcess = { processId: "Credit", version: 1, sourceSha256: "b".repeat(64) };
+  const { answer } = listOf([], { groups: ["operators"], unsupportedTasks: [{ hostingInstance: instance("order"), entry: { processInstanceId: "called", elementId: "Assigned", reason: "assignee", calledProcess } }] });
+  assert.deepEqual((await answer("credit order")).unsupportedTasks?.map(({ entry }) => entry.elementId), ["Assigned"]);
+});
+
 test("a task is found by its own process's business key and the original one's, also in the part that its row cuts away", async () => {
   const long = `${"x".repeat(300)}-END`;
   const { found, answer } = listOf([

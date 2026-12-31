@@ -57,7 +57,7 @@ export async function findWorkTasks(system: SystemWorkSnapshot, policies: WorkTa
     ...visible.tasks.map(({ registration: { instance }, task }) => searchedTask(task, instance)),
     ...visible.unsupportedTasks.map(({ hostingInstance, entry }) => ({
       hostingProcessInstanceId: hostingInstance.processInstanceId, processInstanceId: entry.processInstanceId,
-      texts: [entry.elementId, hostingInstance.definition.processId, hostingInstance.processInstanceId, entry.processInstanceId],
+      texts: [entry.elementId, hostingInstance.definition.processId, entry.calledProcess?.processId, hostingInstance.processInstanceId, entry.processInstanceId],
     })),
   ]);
   return {

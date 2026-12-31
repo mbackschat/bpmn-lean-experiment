@@ -16,7 +16,7 @@ import type {
   HumanTaskCatalogProjectionResult,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import type { DefinitionCallersResponse, DefinitionCallsResponse, HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
+import type { DefinitionCallersResponse, DefinitionCallsResponse, HumanTaskCatalogV1, PublicCalledProcess } from "@bpmn-lean/platform-contracts";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
@@ -55,7 +55,7 @@ import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDecisionFile, readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { UnproducibleVersion, registerRetainedDefinitionVersion, type EngineAnswer } from "./definition-engine-registration.js";
 import { heldBackFailure, registerInVersionOrder, type HeldBackFailure, type RegistrationOrderOwners } from "./definition-registration-order.js";
-import { readDefinitionCallers, readDefinitionCalls } from "./definition-calls.js";
+import { readCalledDefinition, readDefinitionCallers, readDefinitionCalls } from "./definition-calls.js";
 import { callNotices, heldBackNotices } from "./call-notices.js";
 import { heldBackWords } from "./pending-version-words.js";
 import { PendingVersions } from "./pending-versions.js";
@@ -374,6 +374,13 @@ export class DefinitionDeploymentService {
   /** What a stored version calls in other files and who calls it; `null` for a version not stored. */
   async getCalls(reference: DefinitionReference): Promise<DefinitionCallsResponse | null> {
     return await readDefinitionCalls(this.#repository, reference, async (earlier) => await this.#readDeclared(earlier));
+  }
+
+  /** The version whose file brought `called` into the program of `hosting`, `null` where the store does not have it; `undefined` for a `hosting` not stored. */
+  async getCalledDefinition(hosting: DefinitionReference, called: PublicCalledProcess): Promise<DefinitionMetadata | null | undefined> {
+    if (await this.#repository.get(hosting) === null) return undefined;
+    const file = await readCalledDefinition(this.#repository, hosting, called);
+    return file === null ? null : await this.getDefinitionMetadata(file);
   }
 
   /** The callers in force of the processes of a stored version's file after `cursor`; `null` for a version not stored. */

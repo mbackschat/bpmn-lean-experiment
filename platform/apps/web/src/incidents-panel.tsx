@@ -48,7 +48,7 @@ import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-s
 
 export type IncidentsPanelProps = Readonly<{
   api: IncidentOperationsApi;
-  definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation">;
   isActive: boolean;
   navigation?: WorkspaceNavigation<OperationsSearch>;
 }>;

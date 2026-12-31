@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 
-import { DiagnosedFailure, FailureDiagnosis, decodeDefinitionCallersResponse, decodeDefinitionCallsResponse, decodeDefinitionDeployResult, decodeDefinitionVersionListResponse, definitionCallersPath, definitionCallsPath, definitionVersionsPath } from "@bpmn-lean/platform-contracts";
-import type { DefinitionCallsResponse, DeploymentNotice, PublicCallersInForce, PublicProcessVersion } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, calledDefinitionPath, decodeCalledDefinitionResponse, decodeDefinitionCallersResponse, decodeDefinitionCallsResponse, decodeDefinitionDeployResult, decodeDefinitionVersionListResponse, definitionCallersPath, definitionCallsPath, definitionVersionsPath } from "@bpmn-lean/platform-contracts";
+import type { DefinitionCallsResponse, DeploymentNotice, PublicCalledProcess, PublicCallersInForce, PublicProcessVersion } from "@bpmn-lean/platform-contracts";
 import { DefinitionRegistrationStatus, definitionCalledOvertakenCode } from "@bpmn-lean/platform-engine-gateway";
 import { DefinitionHttpRoutes, DefinitionStartService, readCalledDefinition, versionReplacedCode } from "@bpmn-lean/platform-definitions";
 
@@ -467,6 +467,36 @@ test("the version that the engine names with a called task leads to the file it 
   await deploy(file({ id: "Return", calls: ["Rate"] }));
   const credit = (await definitions.get({ processId: "Credit", version: 1 }))!;
   assert.deepEqual(await readCalledDefinition(definitions, { processId: "Return", version: 1 }, named("Rate", 1, credit.source.sha256)), identityOf(credit));
+});
+
+test("the page of a step in a called process gets the version whose file it came with, by its checksum, and learns where the platform has none", async () => {
+  const { deploy, definitions, routes } = await chain();
+  const [check, score] = [(await definitions.get({ processId: "Check", version: 1 }))!, (await definitions.get({ processId: "Score", version: 1 }))!];
+  const ask = async (called: PublicCalledProcess, processId = "Order", version = 1) => {
+    const response = (await routes.handle(new Request(`http://localhost${calledDefinitionPath(processId, version, called)}`)))!;
+    return response.status === 200 ? decodeCalledDefinitionResponse(await response.json()) : response.status;
+  };
+  const found = async (called: PublicCalledProcess) => {
+    const answer = await ask(called);
+    assert.ok(typeof answer === "object");
+    assert.deepEqual(answer.called, called);
+    return answer.definition === null ? null : [answer.definition.processId, answer.definition.version, answer.definition.source.sha256];
+  };
+  const [ofCheck, ofScore] = [check.source.sha256, score.source.sha256];
+  assert.deepEqual(await found({ processId: "Check", version: 1, sourceSha256: ofCheck }), ["Check", 1, ofCheck]);
+  await deploy(file({ id: "Check" }));
+  assert.deepEqual(await found({ processId: "Check", version: 1, sourceSha256: ofCheck }), ["Check", 1, ofCheck], "a newer version changes nothing");
+  assert.deepEqual(await found({ processId: "Inner", version: 1, sourceSha256: ofCheck }), ["Check", 1, ofCheck], "another process of that file");
+  assert.deepEqual(await found({ processId: "Score", version: 1, sourceSha256: ofScore }), ["Score", 1, ofScore], "called by the called one");
+  assert.equal(await found({ processId: "Check", version: 1, sourceSha256: "f".repeat(64) }), null);
+  assert.equal(await ask({ processId: "Check", version: 1, sourceSha256: ofCheck }, "Order", 9), 404);
+  const get = definitions.get.bind(definitions);
+  definitions.get = async (reference) => reference.processId === "Check" ? null : await get(reference);
+  assert.equal(await found({ processId: "Check", version: 1, sourceSha256: ofCheck }), null, "a lost file");
+  const path = calledDefinitionPath("Order", 1, { processId: "Check", version: 1, sourceSha256: ofCheck });
+  for (const [method, url, status] of [["POST", path, 405], ["GET", `${path}?find=x`, 400], ["GET", path.replace("/1/" + ofCheck, "/0/" + ofCheck), 400]] as const) {
+    assert.equal((await routes.handle(new Request(`http://localhost${url}`, { method })))!.status, status, url);
+  }
 });
 
 test("a caller sent right after the way was cleared calls the version that was held back until then", async () => {

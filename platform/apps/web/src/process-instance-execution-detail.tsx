@@ -50,7 +50,7 @@ export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
   navigation?: WorkspaceNavigation<OperationsSearch>;
   /** The export alone: whoever loads the instance also owns that reading, and this page ends no more than its download. */
   api: Pick<ProcessExecutionApi, "getExport">;
-  definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation">;
   incidentApi: Pick<IncidentOperationsApi, "submitAction" | "listFailingInstances">;
   /** Whether the reader is at this page, which stays mounted behind another tab. */
   isActive: boolean;
@@ -107,7 +107,7 @@ type ProcessInstanceExecutionDetailProps = Readonly<{
   navigation?: WorkspaceNavigation<OperationsSearch>;
   /** The export alone: whoever loads the instance also owns that reading, and this page ends no more than its download. */
   api: Pick<ProcessExecutionApi, "getExport">;
-  definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation">;
   incidentApi: Pick<IncidentOperationsApi, "submitAction" | "listFailingInstances">;
   isActive: boolean;
   instance: PublicProcessInstanceIdentity;
