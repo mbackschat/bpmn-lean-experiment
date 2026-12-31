@@ -28,6 +28,9 @@ export type DefinitionStartPanelProps = Readonly<{
   onOpenInstance?: (instance: PublicProcessInstanceIdentity, found: boolean) => void;
 }>;
 
+/** Who sees the key belongs beside the field, since nobody can take a key back from an instance. */
+const businessKeyHelpText = "What your business calls this instance, such as an order number. Everybody who sees a task of the instance sees the key too, so enter nothing confidential. Several instances may have the same key, and it cannot be changed later.";
+
 export function DefinitionStartPanel({
   api,
   attempts,
@@ -39,6 +42,8 @@ export function DefinitionStartPanel({
   const [undecided, setUndecided] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inputs, setInputs] = useState<readonly (DefinitionStartInput & Readonly<{ id: number }>)[]>([]);
+  const [businessKey, setBusinessKey] = useState("");
+  const businessKeyHelp = useId();
   const nextInputId = useRef(0);
   const besideTimer = useId();
   const isTimed = definition.startCapabilities.timerStarts.length > 0;
@@ -58,7 +63,7 @@ export function DefinitionStartPanel({
     setError(null);
     setResult(null);
     try {
-      const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset), () => { setUndecided(true); });
+      const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset, businessKey), () => { setUndecided(true); });
       setResult(started);
       if (started.status === ProcessInstanceStartStatus.Started && showcase?.showcase?.mode === "guided"
         && automaticNavigation.current.isCurrent(navigationGeneration)) {
@@ -89,6 +94,13 @@ export function DefinitionStartPanel({
       </div>
       {undecided ? <p role="status">{stillAsking}</p> : null}
       {isTimed ? <p className={styles.besideTimer} id={besideTimer}>{startBesideTimerText} Operations, Timers, shows the timer&apos;s next start and whether it is held.</p> : null}
+      <div className={styles.businessKey}>
+        <label>
+          Business key (optional)
+          <input type="text" value={businessKey} disabled={starting} aria-describedby={businessKeyHelp} onChange={(event) => { setBusinessKey(event.currentTarget.value); }} />
+        </label>
+        <p id={businessKeyHelp}>{businessKeyHelpText}</p>
+      </div>
       {preset === null ? (
         <div className={styles.inputs}>
           <h3>Start inputs</h3>

@@ -23,6 +23,17 @@
   color: var(--ui-color-warning);
 }
 
+.businessKey {
+  display: grid;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.businessKey p {
+  margin: 0;
+  color: var(--ui-color-muted);
+}
+
 .inputs {
   display: grid;
   justify-items: start;
@@ -53,6 +64,7 @@
   font: var(--ui-font-label);
 }
 
+.businessKey label,
 .inputRow label {
   display: grid;
   gap: var(--ui-space-2);
@@ -60,6 +72,7 @@
   font: var(--ui-font-label);
 }
 
+.businessKey input,
 .inputRow input {
   width: 100%;
   min-width: 0;
@@ -71,11 +84,13 @@
   color: var(--ui-color-text);
 }
 
+.businessKey input:focus-visible,
 .inputRow input:focus-visible {
   outline: 2px solid var(--ui-color-focus);
   outline-offset: 2px;
 }
 
+.businessKey input:disabled,
 .inputRow:disabled input {
   background: var(--ui-color-inset);
   color: var(--ui-color-muted);

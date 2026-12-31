@@ -24,9 +24,12 @@ The Product 2 exact-version start request requires this body:
 
 ```ts
 type DefinitionVersionStartCommand = DeepReadonly<{
+  businessKey?: string;
   initialVariables: VariableBinding[];
 }>;
 ```
+
+`businessKey` gives the instance a [business key](BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys) of 1 to 255 characters; an instance without one leaves the member out, and an empty key is refused with 422 and a sentence. The key belongs to what a repeated start is compared by: the same `startId` with another key is a conflict. A start without a key has the bytes it had before there were keys, so a start from before is still recognized.
 
 The HTTP decoder is closed and recursively validates the existing Product 1 `VariableValue` variants, safe integers, Unicode wire strings, unique names, and canonical variable-name order. Existing callers send `{ initialVariables: [] }`. Alpha's browser supplies exactly one `stringList` binding named `DataObject_InputItems` with `contract`, `invoice`, and `receipt`; this is the exact retained scenario input, not a new data type or semantic default.
 

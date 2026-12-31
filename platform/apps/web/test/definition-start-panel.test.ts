@@ -43,8 +43,16 @@ test("offers explicit string input without creating a default row or model-speci
   assert.match(html, /Add input/u);
   assert.match(html, /String/u);
   assert.match(html, /Start version 1/u);
-  assert.doesNotMatch(html, /<(?:input|textarea)\b/u);
+  assert.doesNotMatch(html, /<(?:fieldset|textarea)\b/u);
+  assert.equal(html.match(/<input\b/gu)?.length, 1, "the business key alone");
   assert.doesNotMatch(html, /invoiceValidator|policyChecker|JSON editor/u);
+});
+
+test("says beside the business key who sees it, for a preset as well", () => {
+  const html = renderToStaticMarkup(createElement(module.DefinitionStartPanel, { api: {}, attempts: new DefinitionStartAttempts(), definition }));
+  const id = /<p[^>]* id="([^"]+)">What your business calls this instance[^<]*Everybody who sees a task of the instance sees the key too/u.exec(html)?.[1];
+  assert.ok(id !== undefined);
+  assert.match(html, new RegExp(`<label>Business key \\(optional\\)<input[^>]*aria-describedby="${id}"`, "u"));
 });
 
 test("warns before a start by hand where a timer starts the process as well", () => {
