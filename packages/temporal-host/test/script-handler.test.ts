@@ -175,6 +175,106 @@ test("the context offers no host object, and eval reaches only the context", () 
     "result", listed), written({ kind: "boolean", value: true }));
 });
 
+/**
+ * Declares `reached`: every object that can be reached from its arguments, from an accessor of the global object, from the errors of the
+ * engine, from what a stack trace offers and from `import()`, each with the way to it.
+ */
+const reachable = `function reached(...from) {
+  const seen = new Map(), queue = [];
+  const add = (value, path) => {
+    if ((typeof value === "object" && value !== null || typeof value === "function") && !seen.has(value)) { seen.set(value, path); queue.push(value); }
+  };
+  from.forEach((value, at) => add(value, String(at)));
+  Object.defineProperty(globalThis, "receiver", { get() { return this; }, configurable: true });
+  add(receiver, "receiver");
+  for (const name of ["constructor", "toString", "valueOf", "hasOwnProperty"]) add(globalThis[name], "globalThis." + name);
+  add((function () { return this; })(), "this of a function");
+  const again = () => again();
+  for (const fails of [again, () => null.x, () => missing, () => eval("("), () => new Function("("), () => new Array(-1), () => decodeURIComponent("%"), () => 1n + 1, () => JSON.parse("{"),
+    () => Symbol() + "", () => { "use strict"; Object.freeze([]).push(1); }, () => { throw new Proxy({}, {}); }]) {
+    try { fails(); } catch (error) { add(error, "error of " + fails); }
+  }
+  for (const [name, load] of [["import", () => import("node:fs")], ["Function", new Function("return import('node:fs')")]]) {
+    const loading = load(); loading.catch(() => undefined); add(loading, name);
+  }
+  const before = Error.prepareStackTrace;
+  Error.prepareStackTrace = (error, sites) => {
+    add(error, "error of a stack"); add(sites, "sites");
+    for (const site of sites) for (const name of Reflect.ownKeys(Object.getPrototypeOf(site))) {
+      try { add(site[name](), "site." + String(name)); } catch (thrown) { add(thrown, "error of site." + String(name)); }
+    }
+    return "";
+  };
+  new Error().stack; const captured = {}; Error.captureStackTrace(captured); captured.stack;
+  Error.prepareStackTrace = before;
+  for (let at = 0; at < queue.length; at += 1) {
+    const value = queue[at], path = seen.get(value);
+    add(Object.getPrototypeOf(value), path + ".__proto__");
+    for (const key of Reflect.ownKeys(value)) {
+      const found = Object.getOwnPropertyDescriptor(value, key);
+      for (const part of ["value", "get", "set"]) add(found[part], path + "." + String(key));
+    }
+  }
+  return [...seen];
+}`;
+
+test("nothing a Script can reach belongs to the process around it", () => {
+  // Every object made outside the context inherits this name.
+  Object.defineProperty(Object.prototype, "ofTheProcess", { value: true, configurable: true });
+  try {
+    const listed: Binding[] = [{ name: "items", value: { kind: "list", value: [{ kind: "integer", value: 1 }] } }, { name: "rate", value: { kind: "decimal", coefficient: "1", scale: 0 } }];
+    assert.deepEqual(run(`${reachable} reached(this, items).filter(([value]) => "ofTheProcess" in value).map(([, path]) => path).join()`, "result", listed), written({ kind: "string", value: "" }));
+    assert.deepEqual(run(`${reachable} reached(this).length > 500`), written({ kind: "boolean", value: true }));
+    for (const name of ["constructor", "ofTheProcess", "toString", "valueOf"]) {
+      assert.deepEqual(run(`this.${name} === Object.prototype.${name} && globalThis.${name} === Object.prototype.${name}`), written({ kind: "boolean", value: true }), name);
+    }
+  } finally {
+    Reflect.deleteProperty(Object.prototype, "ofTheProcess");
+  }
+});
+
+test("what a Script leaves behind is gone for the next one, wherever it writes it", () => {
+  const context: Binding[] = [{ name: "items", value: { kind: "list", value: [] } }];
+  // `kept` stands for the place: the first Script writes to it, the second one reads it.
+  for (const place of ["this", "globalThis", "this.constructor", "this.constructor.prototype", "this.toString", "this.__proto__", "Object.getPrototypeOf(this)", "Object.getPrototypeOf(Object.getPrototypeOf(this)) || this",
+    "Object.prototype", "Function.prototype", "this.constructor.constructor.prototype", "items.constructor.prototype", "Array.prototype", "Error", "Error.prototype", "Promise.prototype", "(() => { const loading = import('x'); loading.catch(() => undefined); return loading; })().constructor.prototype",
+    "(async () => 0).constructor.prototype", "(function* () {}).constructor.prototype", "Math", "JSON", "Reflect", "Atomics", "Intl", "Intl.DateTimeFormat.prototype", "Symbol.for('kept').constructor.prototype", "RegExp.prototype",
+    "FinalizationRegistry", "FinalizationRegistry.prototype", "WeakRef.prototype", "eval", "(() => { try { null.x; } catch (error) { return error.constructor.prototype; } })()",
+    "(() => { try { undefined(); } catch (error) { return error.constructor.constructor.prototype; } })()"]) {
+    assert.deepEqual(run(`(${place}).leftBehind = 1; (${place}).leftBehind`, "result", context), written({ kind: "integer", value: 1 }), place);
+    assert.deepEqual(run(`typeof (${place}).leftBehind + typeof ({}).leftBehind + typeof (() => 0).leftBehind`, "result", context), written({ kind: "string", value: "undefinedundefinedundefined" }), place);
+  }
+  for (const [leaves, reads, value] of [
+    ["var a = 1; let b = 2; const c = 3; class D {} function e() {} f = 4", "[typeof a, typeof b, typeof c, typeof D, typeof e, typeof f].join()", "undefined,undefined,undefined,undefined,undefined,undefined"],
+    ["/(secret)/.exec('a secret'); RegExp.$1", "RegExp.$1 + RegExp.lastMatch + RegExp.input", ""],
+    ["Error.stackTraceLimit = 1; Error.prepareStackTrace = () => 'mine'", "[Error.stackTraceLimit, typeof Error.prepareStackTrace, new Error().stack === 'mine'].join()", "10,undefined,false"],
+    ["Math.max = () => 9; Array.prototype.map = 1; JSON.stringify = 1; delete Object.keys; Date.now = () => 1", "[Math.max(1, 2), typeof [].map, typeof JSON.stringify, typeof Object.keys, Date.now() > 1].join()", "2,function,function,function,true"],
+    ["Object.freeze(Object.prototype); Object.freeze(Array.prototype); Object.freeze(globalThis)", "[Object.isFrozen(Object.prototype), Object.isFrozen(Array.prototype), Object.isFrozen(this)].join()", "false,false,false"],
+  ] as const) {
+    run(leaves);
+    assert.deepEqual(run(reads), written({ kind: "string", value }), leaves);
+  }
+  assert.equal("leftBehind" in {}, false, "nor for the process around them");
+});
+
+test("nothing of a Script goes on after its evaluation, so what it began to import never answers it", async () => {
+  run("import('node:fs').catch(() => { for (;;); }); (async () => { try { await import('x'); } finally { for (;;); } })(); 1");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(run("price"), written({ kind: "integer", value: 3 }));
+});
+
+test("a FinalizationRegistry is there with everything it has but the calls of its callback, and leads to no other one", () => {
+  for (const [source, value] of [
+    ["typeof FinalizationRegistry + FinalizationRegistry.name + FinalizationRegistry.length", "functionFinalizationRegistry1"],
+    ["FinalizationRegistry.prototype.constructor === FinalizationRegistry && new FinalizationRegistry(() => 0).constructor === FinalizationRegistry", "true"],
+    ["Object.getOwnPropertyDescriptor(globalThis, 'FinalizationRegistry').enumerable || Object.keys(FinalizationRegistry.prototype).length > 0", "false"],
+    ["const registry = new FinalizationRegistry(() => 0), token = {}; registry.register({}, 1, token); [registry instanceof FinalizationRegistry, registry.unregister(token), registry.unregister(token), String(registry)].join()", "true,true,false,[object FinalizationRegistry]"],
+    ["class Mine extends FinalizationRegistry { hold(value) { return this.register(value, 1); } } const mine = new Mine(() => 0); [mine instanceof Mine, mine instanceof FinalizationRegistry, typeof mine.hold({})].join()", "true,true,undefined"],
+    ["[() => FinalizationRegistry(() => 0), () => new FinalizationRegistry(), () => new FinalizationRegistry({}), () => { const held = {}; new FinalizationRegistry(() => 0).register(held, held); }]" +
+      ".map((fails) => { try { fails(); return 'none'; } catch (error) { return error.constructor === TypeError; } }).join()", "true,true,true,true"],
+  ] as const) assert.deepEqual(run(`String(${/^(?:const|class)/u.test(source) ? `eval(${JSON.stringify(source)})` : source})`), written({ kind: "string", value }), source);
+});
+
 test("the built-ins of later editions are taken out, so calling one fails as on GraalJS 21.3.12", () => {
   assert.deepEqual(run("[typeof String.prototype.replaceAll, typeof Array.prototype.at, typeof Object.hasOwn, typeof Array.prototype.findLast].join('|')"),
     written({ kind: "string", value: "function|undefined|undefined|undefined" }));

@@ -43,6 +43,8 @@ const failing = (work: Promise<unknown>): Promise<Error> => work.then((answer) =
 interface Told { readonly pid: number; readonly heapLimit: number; readonly flags: readonly string[]; readonly given: readonly string[]; readonly env: Readonly<Record<string, string>> }
 const told = (result: EffectResult): Told => JSON.parse(String((result as unknown as { outputs: { value: { value: string } }[] }).outputs[0]!.value.value)) as Told;
 
+const pidIn = (result: EffectResult): number => (result as unknown as { outputs: { value: { value: number } }[] }).outputs[0]!.value.value;
+
 const lives = (pid: number): boolean => {
   try {
     return process.kill(pid, 0);
@@ -164,6 +166,31 @@ test("a process without a Script ends after a while, and the next Script gets a 
   const { pid } = told(await processes.evaluate(scripted("tell"), patient));
   assert.ok(await ends(pid, 10_000));
   assert.notEqual(told(await processes.evaluate(scripted("tell"), patient)).pid, pid);
+});
+
+for (const [what, callback] of [["never ends", "for (;;);"], ["throws", "throw new Error('late')"], ["fills its memory", "const kept = []; for (;;) kept.push(kept.length + 0.5);"]] as const) {
+  test(`a Script whose FinalizationRegistry has a callback that ${what} gets its answer, and the next one too`, async () => {
+    const processes = own({ places: 1 });
+    const source = `const registry = new FinalizationRegistry(() => { ${callback} }); for (let i = 0; i < 300; i += 1) registry.register({ i }, i);
+      let garbage = []; for (let i = 0; i < 300000; i += 1) garbage = [i, String(i)]; 7`;
+    assert.deepEqual(await processes.evaluate(scripted(source), patient), written(7));
+    assert.deepEqual(await processes.evaluate(scripted("1 + 1"), { ...patient, overrunMs: 1_000 }), written(2));
+  });
+}
+
+test("an idle process is ended and its place is free again, also where it hears nothing any more", async () => {
+  const processes = own({ places: 1, idleMs: 50 }, standIn);
+  const pid = pidIn(await processes.evaluate(scripted("lingers"), patient));
+  after(() => { if (lives(pid)) process.kill(pid, "SIGKILL"); });
+  assert.ok(await ends(pid, 10_000));
+  assert.notEqual(told(await processes.evaluate(scripted("tell"), patient)).pid, pid);
+});
+
+test("a Worker that ends takes its idle processes with it, also one that hears nothing any more", async () => {
+  const { stdout } = await promisify(execFile)(process.execPath, [fileURLToPath(new URL("./fixtures/script-processes/owner.ts", import.meta.url))]);
+  const pid = pidIn(JSON.parse(stdout) as EffectResult);
+  after(() => { if (lives(pid)) process.kill(pid, "SIGKILL"); });
+  assert.ok(await ends(pid, 10_000));
 });
 
 const childrenOf = async (pid: number): Promise<number[]> =>
