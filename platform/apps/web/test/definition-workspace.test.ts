@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { UnsupportedTaskReason } from "@bpmn-lean/platform-contracts";
-import type { DefinitionCallsResponse, DefinitionDecisionFilesResponse, DefinitionDeployResult, DefinitionNoticesResponse, DeployedDefinitionVersion, DeploymentNotice, LostDefinitionVersionsResponse, PublicTimerStart } from "@bpmn-lean/platform-contracts";
+import type { DefinitionCallsResponse, DefinitionDecisionFilesResponse, DefinitionDeployResult, DefinitionNoticesResponse, DeployedDefinitionVersion, DeploymentNotice, LostDefinitionVersionsResponse, PublicCallerInForce, PublicTimerStart } from "@bpmn-lean/platform-contracts";
 import { RouterContextProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { createElement } from "react";
 import type { ComponentType } from "react";
@@ -467,7 +467,7 @@ test("files that need each other are told as that, without a list of deployments
 });
 
 test("the processes in use that call it are counted whole and listed part by part", async () => {
-  const caller = (at: number, available: number | null = null) => ({ caller: process(`Caller_${String(at)}`, 1), path: [process("Check", available === null ? 3 : 2)], available, changes: all(), steps: steps() });
+  const caller = (at: number, available: number | null = null): PublicCallerInForce => ({ caller: process(`Caller_${String(at)}`, 1), path: [process("Check", available === null ? 3 : 2)], available, changes: all(), steps: steps() });
   const first = { listed: [caller(1, 3), caller(2, 3)], total: 5, behind: 3, nextCursor: "v1.first" };
   const text = callsText({ callersInForce: first }, { ...noneFurther, nextCursor: "v1.first", hasFailed: true });
   assert.match(text, /3 processes still use an older version of Check\.\n/u);
