@@ -9,9 +9,10 @@
  * 0.2 s (2026-12-28), so only a machine that stands still for longer than that could reverse an order.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
+import childProcess, { spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
 import { readFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -107,11 +108,13 @@ test("a caller that cannot wait gets no verdict, and the admission goes on for t
   assert.deepEqual(await service.admit(ordinary, patientMs, assert.fail), { refusals: [], skipped: [] });
 });
 
-for (const [what, file, cause] of [
-  ["cannot start", "unstartable", /ended with code 1$/u],
-  ["dies", "exiting", /ended with code 3$/u],
-  ["has no file", "missing", /ended with code 1$/u],
-  ["finds a mistake of its own", "faulty", /^Maximum call stack size exceeded$/u],
+/** `facts` are what the server's log may say of the cause, beside its class: it leaves out every message. */
+for (const [what, file, cause, facts] of [
+  ["cannot start", "unstartable", /ended with code 1$/u, { type: "HelperEnded", exitCode: 1, signal: undefined }],
+  ["dies", "exiting", /ended with code 3$/u, { type: "HelperEnded", exitCode: 3, signal: undefined }],
+  ["is killed from outside", "killed", /ended by SIGKILL$/u, { type: "HelperEnded", exitCode: undefined, signal: "SIGKILL" }],
+  ["has no file", "missing", /ended with code 1$/u, { type: "HelperEnded", exitCode: 1, signal: undefined }],
+  ["finds a mistake of its own", "faulty", /^Maximum call stack size exceeded$/u, { type: "RangeError", exitCode: undefined, signal: undefined }],
 ] as const) {
   test(`a process that ${what} is no verdict, told once with its cause`, async () => {
     const service = new AdmissionService(admissionLimits, standIn(file));
@@ -122,8 +125,32 @@ for (const [what, file, cause] of [
     assert.deepEqual(reported, [unfinished]);
     assert.ok(unfinished.cause instanceof Error);
     assert.match(unfinished.cause.message, cause);
+    const { exitCode, signal } = unfinished.cause as { exitCode?: unknown; signal?: unknown };
+    assert.deepEqual({ type: unfinished.cause.constructor.name, exitCode, signal }, facts);
   });
 }
+
+test("a process that the system has no file handle for is told by the system's code", async () => {
+  const { fork } = childProcess;
+  const missing = Object.assign(new Error("spawn EMFILE"), { code: "EMFILE" });
+  // Node returns such a child without a `pid` and without `send`, and tells the failure in the next tick.
+  childProcess.fork = () => {
+    const child = Object.assign(new EventEmitter(), { pid: undefined, ref: () => undefined, unref: () => undefined, kill: () => false });
+    process.nextTick(() => { child.emit("error", missing); });
+    return child as unknown as ReturnType<typeof fork>;
+  };
+  syncBuiltinESMExports();
+  try {
+    const { reported, report } = errors();
+    const unfinished = unfinishedOf(await new AdmissionService().admit(ordinary, patientMs, report));
+    assert.ok(unfinished instanceof AdmissionProcessFailed);
+    assert.equal(unfinished.cause, missing);
+    assert.deepEqual(reported, [unfinished]);
+  } finally {
+    childProcess.fork = fork;
+    syncBuiltinESMExports();
+  }
+});
 
 for (const [how, program] of [["bit by bit", {}], ["with one array far past the limit", { atOnce: true }]] as const) {
   test(`an admission that fills its heap ${how} ends alone, and the program gets that answer again at once`, async () => {
