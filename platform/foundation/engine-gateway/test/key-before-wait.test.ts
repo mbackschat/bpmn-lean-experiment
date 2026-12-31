@@ -15,6 +15,7 @@ const [wait, property, keyed] = ["MessageCatch_CorrelatedSettlement", "Property_
 /** Modeled key correlation, beside a Service Task whose handler the host calls. */
 const relations = ["CIB-AGR-0001", "CIB-OP-0001", "CIB-LIM-0002", "CIB-EXT-0013", "CIB-OP-0016"];
 const text = (value: string) => ({ kind: "string", value }) as const;
+const occurrence = { processInstanceId: "I", elementId: "Step", activation: 1 };
 const flow = (from: string, to: string) => `<bpmn:sequenceFlow id="${from}_${to}" sourceRef="${from}" targetRef="${to}"/>`;
 
 /** The process that waits for the settlement as its first step, or after `step`. */
@@ -69,11 +70,51 @@ test("a task whose completion leads into a called process that waits without its
   assert.deepEqual(await host.processes.state(workflowId), before, "the caller's own value of that name is not the called process's");
 });
 
+/** A step's output `Out` written into the property that the key reads. */
+const output = `<bpmn:ioSpecification><bpmn:dataOutput id="Out" itemSubjectRef="ItemDefinition_SettlementReference"/><bpmn:inputSet/><bpmn:outputSet><bpmn:dataOutputRefs>Out</bpmn:dataOutputRefs></bpmn:outputSet></bpmn:ioSpecification>
+  <bpmn:dataOutputAssociation><bpmn:sourceRef>Out</bpmn:sourceRef><bpmn:targetRef>${property}</bpmn:targetRef></bpmn:dataOutputAssociation>`;
+
+test("a task that itself submits an empty value or a number stays open and is told which, and the text completes it", async () => {
+  const bytes = await keyedWait(`<bpmn:userTask id="Step">${output}</bpmn:userTask>`, "Step");
+  const { host, deploy, start, at, workflowId } = engine();
+  await deploy(bytes, keyed);
+  assert.equal((await start(bytes, keyed)).status, DefinitionStartStatus.Started);
+  const submit = async (commandId: string, value: Readonly<{ kind: "string"; value: string }> | Readonly<{ kind: "integer"; value: number }>) =>
+    await new BpmnProcessWorkGateway(host).completeWork({ ...at, stimulus: { kind: "completeUserTaskInstance", commandId, taskId: occurrence,
+      submittedValues: [{ name: "Out", value }] } }, Infinity);
+  const before = await host.processes.state(workflowId);
+  for (const [value, reason] of [[text(""), "keyEmpty"], [{ kind: "integer", value: 4_711 }, "keyNotText"]] as const) {
+    assert.deepEqual(await submit(reason, value), { kind: "semantic", commandId: reason, outcome: "unsupported", reason });
+    assert.deepEqual(await host.processes.state(workflowId), before, "nothing of the refused completion stands");
+  }
+  assert.deepEqual(await submit("text", text("4711")), { kind: "semantic", commandId: "text", outcome: "committed", reason: null });
+  assert.deepEqual((await host.processes.hostView(workflowId)).view?.openWaits.map(({ id }) => id.elementId), [wait]);
+});
+
 const timer = `<bpmn:intermediateCatchEvent id="Step"><bpmn:timerEventDefinition><bpmn:timeDuration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xsi:type="bpmn:tFormalExpression">PT1H</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>`;
 const service = `<bpmn:serviceTask id="Step" implementation="urn:bpmn-lean:effect:probe-v1" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
   camunda:delegateExpression="\${bpmnLeanEffectHandler}"/>`;
-const occurrence = { processInstanceId: "I", elementId: "Step", activation: 1 };
+
+test("a service whose handler answered with an empty value goes on after one more attempt that answers with a text, and nobody sets a variable", async () => {
+  const bytes = await keyedWait(`${service.slice(0, -"/>".length)}>${output}</bpmn:serviceTask>`, "Step");
+  const { host, deploy, start, at, workflowId } = engine();
+  await deploy(bytes, keyed);
+  assert.equal((await start(bytes, keyed)).status, DefinitionStartStatus.Started);
+  const operations = new BpmnProcessOperationsGateway(host);
+  const answer = async (value: string) => {
+    await host.processes.arrive(workflowId, { kind: "effectResult", commandId: "answer", occurrence, outcome: { kind: "success", outputs: [{ name: "Out", value: text(value) }] } });
+    const seen = await operations.observeIncidents(at);
+    assert.ok(seen.status === ProcessIncidentObservationStatus.Observed);
+    return seen.heldSteps;
+  };
+  const held = await answer("");
+  assert.deepEqual(held.map(({ reason, received }) => [reason, received]), [["keyUnusable", "answer"]]);
+  assert.equal((await operations.releaseHeldStep({ ...at, commandId: "corrected", heldStepId: held[0]!.id }, Infinity)).kind, "released");
+  assert.deepEqual(await answer("4711"), []);
+  assert.deepEqual((await host.processes.hostView(workflowId)).view?.openWaits.map(({ id }) => id.elementId), [wait]);
+});
+
 for (const [name, step, arrival, received] of [
   ["a Timer", timer, { kind: "timerFire", commandId: "fire", occurrence, logicalTimeMs: 3_601_000 }, "none"],
   ["a service's answer", service, { kind: "effectResult", commandId: "answer", occurrence, outcome: { kind: "success", outputs: [] } }, "answer"],

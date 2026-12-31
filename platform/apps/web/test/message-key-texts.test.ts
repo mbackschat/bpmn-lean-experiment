@@ -24,6 +24,6 @@ test("each refusal says that the value is missing, empty or no text, and what ha
   }
 });
 
-test("a held step says when one more attempt helps, and what is left where nobody can set the value", () => {
-  assert.match(heldStepReasonText.keyUnusable, /that value is missing, empty or no text\. One more attempt helps only once the instance has the value.*No page of the platform sets it.*cancel the Process instance under Operations/u);
+test("a held step names its own answer first, then another task, and cancelling only as what is left", () => {
+  assert.match(heldStepReasonText.keyUnusable, /that value is missing, empty or no text\. If this step itself brings the value, have its handler corrected and then allow one more attempt\. If another open task of the instance sets it, complete that task first.*only if neither can bring it, cancel the Process instance under Operations/u);
 });
