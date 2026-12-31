@@ -137,7 +137,7 @@ export async function migrate(connectionString: string): Promise<void> {
   }
 }
 
-export type Answer = Readonly<{ status: number; body: unknown }>;
+export type Answer = Readonly<{ status: number; body: unknown; headers: Headers }>;
 type Body = Readonly<{ type: string; content: string }>;
 export type Platform = Readonly<{
   ask: (method: "GET" | "POST" | "PUT", path: string, body?: Body) => Promise<Answer>;
@@ -162,7 +162,7 @@ export async function withPlatform<Result>(connectionString: string, temporal: T
     const response = await fetch(`http://127.0.0.1:${String(port)}${path}`, {
       method, signal: AbortSignal.timeout(waitMs), ...(body === undefined ? {} : { headers: { "content-type": body.type }, body: body.content }),
     });
-    return { status: response.status, body: await response.json() };
+    return { status: response.status, body: await response.json(), headers: response.headers };
   };
   const until: Platform["until"] = async (path, what, holds, between) => {
     const endsAt = Date.now() + waitMs;

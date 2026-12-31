@@ -270,6 +270,7 @@ match = [
   "**/postgresql-*.test.ts",
   "platform/apps/server/test/{composition,operator-audit-composition,static-assets,http-adapter}.test.ts",
   "showcase/m3-human-work/test/definition-overlay-transport.test.ts",
+  "showcase/m4-incident-operations/test/{restore,calls,lists}/**",
 ]
 category = "integration"
 reason = "test:*:postgresql lanes, Lean-spawning parity tests and loopback HTTP servers"
