@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
-import { DefaultLogger, Worker, bundleWorkflowCode } from "@temporalio/worker";
+import { Worker } from "@temporalio/worker";
 
 import { PopulationClient, ProcessClient, ResultKind, Scheduling, type JsonValue } from "@bpmn-lean/temporal-host/client";
 import { chainHistories, createCachedLocalEnvironment, replayClosedRuns } from "@bpmn-lean/temporal-host/testing";
@@ -18,6 +18,7 @@ import { createHostWorker } from "@bpmn-lean/temporal-host/worker";
 
 import { completeTask, instanceId } from "../fixtures/capacity-journey.ts";
 import { hasUserTask, servedBy, until } from "../fixtures/live-instance.ts";
+import { bundleOfRelease } from "../fixtures/other-release.ts";
 import { meshed } from "../fixtures/programs.ts";
 import { flows, model, user } from "../fixtures/service-tasks.ts";
 
@@ -54,7 +55,7 @@ const undecodableProgram = (): Promise<JsonValue> => changed((program) => { prog
 
 /** The Worker of the release that takes them (`admitting-workflows.ts`). */
 async function admittingWorker(queue: string): Promise<Worker> {
-  const workflowBundle = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("../fixtures/admitting-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
+  const workflowBundle = await bundleOfRelease("admitting-workflows");
   return Worker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle });
 }
 

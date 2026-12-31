@@ -13,7 +13,7 @@ import { after, before, test } from "node:test";
 
 import { Client, WorkflowUpdateRPCTimeoutOrCancelledError } from "@temporalio/client";
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
-import { DefaultLogger, Worker, bundleWorkflowCode, type WorkflowBundleWithSourceMap } from "@temporalio/worker";
+import { Worker, type WorkflowBundleWithSourceMap } from "@temporalio/worker";
 
 import { PopulationClient, ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
 import { ChainState, FailingReason, PopulationPart, PopulationSightingKind, PopulationStandCause, workflowType } from "@bpmn-lean/temporal-host/host";
@@ -21,6 +21,7 @@ import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 
 import { createdPopulation } from "../fixtures/created-population.ts";
 import { servedBy, until } from "../fixtures/live-instance.ts";
+import { bundleOfRelease } from "../fixtures/other-release.ts";
 import { startedBy } from "../fixtures/boundary-sequence.ts";
 import { flows, model, user } from "../fixtures/service-tasks.ts";
 
@@ -37,8 +38,7 @@ let unreplayable: WorkflowBundleWithSourceMap;
 before(async () => {
   environment = await createCachedLocalEnvironment({ identity: "standing-population",
     downloadDirectory: fileURLToPath(new URL("../../../../.cache/temporal-cli/", import.meta.url)) });
-  unreplayable = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("../fixtures/unreplayable-workflows.ts", import.meta.url)),
-    logger: new DefaultLogger("ERROR") });
+  unreplayable = await bundleOfRelease("unreplayable-workflows");
 }, { timeout: 60_000 });
 after(async () => { await environment.teardown(); }, { timeout: 60_000 });
 

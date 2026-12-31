@@ -9,7 +9,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
-import { DefaultLogger, Worker, bundleWorkflowCode, type WorkflowBundleWithSourceMap } from "@temporalio/worker";
+import { Worker, type WorkflowBundleWithSourceMap } from "@temporalio/worker";
 
 import { ProcessClient, Scheduling, TimerClient, processInstanceWorkflowId } from "@bpmn-lean/temporal-host/client";
 import { TimerDriverState, timerDriverWorkflowId, type TimerDriverView, type TimerName, type TimerOrderState } from "@bpmn-lean/temporal-host/host";
@@ -20,6 +20,7 @@ import { timerInstanceId } from "@bpmn-lean/kernel";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
 import { createdPopulation } from "./fixtures/created-population.ts";
 import { servedBy, until } from "./fixtures/live-instance.ts";
+import { bundleOfRelease } from "./fixtures/other-release.ts";
 
 const { openEngineWorker } = await import(new URL("../dist/engine-worker.js", import.meta.url).href) as typeof import("../src/engine-worker.ts");
 const { workerParts } = await import(new URL("../dist/worker.js", import.meta.url).href) as typeof import("../src/worker.ts");
@@ -33,8 +34,7 @@ before(async () => {
   environment = await createCachedLocalEnvironment({ identity: "timer-driver",
     downloadDirectory: fileURLToPath(new URL("../../../.cache/temporal-cli/", import.meta.url)) });
   // Another bundle than the engine's own, whose driver is the engine's.
-  laterRelease = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("./fixtures/unreplayable-workflows.ts", import.meta.url)),
-    logger: new DefaultLogger("ERROR") });
+  laterRelease = await bundleOfRelease("unreplayable-workflows");
 }, { timeout: 60_000 });
 after(async () => { await environment.teardown(); }, { timeout: 60_000 });
 

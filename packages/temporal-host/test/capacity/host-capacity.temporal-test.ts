@@ -41,6 +41,7 @@ import * as fx from "../fixtures/capacity-journey.ts";
 import type { PageName, readPage } from "../fixtures/page-caller.ts";
 import { Order, inAWord, orderInstances, orderProgram, orderPublication, reachedBy, reachedTask, recall } from "../fixtures/order-burst.ts";
 import { createdPopulation } from "../fixtures/created-population.ts";
+import { bundleOfRelease } from "../fixtures/other-release.ts";
 import { listener } from "../fixtures/closed-receiver.ts";
 import { openShards } from "../fixtures/population-requests.ts";
 
@@ -850,7 +851,7 @@ test("instances their Worker cannot replay: the commands that ask them are refus
   const usual = silenceLimit.ms;
   silenceLimit.ms = 25_000;
   try {
-    const unreplayable = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("../fixtures/unreplayable-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
+    const unreplayable = await bundleOfRelease("unreplayable-workflows");
     await served(unreplayable, async () => {
       const asked = performance.now();
       const failure = await within("a Query of the instance", environment.client.workflow.getHandle(silent).query("messageReceivers", orderPublication(0))

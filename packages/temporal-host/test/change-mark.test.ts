@@ -6,9 +6,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { JsonValue } from "../src/port.ts";
+import { bundleOfRelease } from "./fixtures/other-release.ts";
 import { programOf } from "./fixtures/programs.ts";
 
 const { isStep } = await import(new URL("../dist/change-mark.js", import.meta.url).href) as typeof import("../src/change-mark.ts");
+const { EngineWorker } = await import(new URL("../dist/engine-worker.js", import.meta.url).href) as typeof import("../src/engine-worker.ts");
 const { replayHistory } = await import(new URL("../dist/worker.js", import.meta.url).href) as typeof import("../src/worker.ts");
 
 const [query, update, timer, resolved, begin] = [{ queryWorkflow: {} }, { doUpdate: {} }, { fireTimer: {} }, { resolveActivity: {} }, { initializeWorkflow: {} }];
@@ -64,4 +66,11 @@ test("the installed SDK has the first step of a process chain leave one mark", a
   // Without a command for it the SDK refuses the Event as one the Workflow never made.
   await replayHistory(await waiting([marked]), "W");
   await assert.rejects(replayHistory(await waiting([marked, marked]), "W"), /No command scheduled for event HistoryEvent\(id: 6, WorkflowPropertiesModified\)/u);
+});
+
+test("the release that the fixtures ship fails at the instances it names, and at no other for its marks", async () => {
+  const workflowBundle = await bundleOfRelease("unreplayable-workflows");
+  const history = await waiting([marked]);
+  await EngineWorker.runReplayHistory({ workflowBundle }, history, "an-instance-beside");
+  await assert.rejects(EngineWorker.runReplayHistory({ workflowBundle }, history, "a-silent-instance"), /Nondeterminism/u);
 });

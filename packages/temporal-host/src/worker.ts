@@ -37,7 +37,7 @@ export {
 
 const workflowsPath = fileURLToPath(new URL("./workflows.js", import.meta.url));
 /** Part of the bundle and not of one Worker, so a replay writes the same marks as the Worker that wrote the history. */
-const changeMarkPath = fileURLToPath(new URL("./change-mark.js", import.meta.url));
+export const workflowInterceptorModules: readonly string[] = [fileURLToPath(new URL("./change-mark.js", import.meta.url))];
 
 let bundle: Promise<WorkflowBundleWithSourceMap> | undefined;
 
@@ -47,7 +47,7 @@ let bundle: Promise<WorkflowBundleWithSourceMap> | undefined;
  */
 export function loadWorkflowBundle(): Promise<WorkflowBundleWithSourceMap> {
   // Successful Webpack progress is noise; compilation errors stay visible.
-  bundle ??= bundleWorkflowCode({ workflowsPath, workflowInterceptorModules: [changeMarkPath], logger: new DefaultLogger("ERROR"), webpackConfigHook: concatenateModules })
+  bundle ??= bundleWorkflowCode({ workflowsPath, workflowInterceptorModules: [...workflowInterceptorModules], logger: new DefaultLogger("ERROR"), webpackConfigHook: concatenateModules })
     .then(bindBuiltIns);
   return bundle;
 }

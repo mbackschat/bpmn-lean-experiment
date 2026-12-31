@@ -10,7 +10,7 @@ import { after, before, test } from "node:test";
 
 import { ApplicationFailure, activityInfo, heartbeat } from "@temporalio/activity";
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
-import { DefaultLogger, Worker, bundleWorkflowCode } from "@temporalio/worker";
+import { Worker } from "@temporalio/worker";
 
 import { ProcessClient, ResultKind, Scheduling, type HostConfig, type JsonValue } from "@bpmn-lean/temporal-host/client";
 import { chainHistories, createCachedLocalEnvironment, replayClosedRuns } from "@bpmn-lean/temporal-host/testing";
@@ -18,6 +18,7 @@ import { EffectResultKind, type EffectHandler } from "@bpmn-lean/temporal-host/w
 
 import { completeTask, instanceId } from "../fixtures/capacity-journey.ts";
 import { hasUserTask, probe, servedBy, until } from "../fixtures/live-instance.ts";
+import { bundleOfRelease } from "../fixtures/other-release.ts";
 import { flows, model, service, user } from "../fixtures/service-tasks.ts";
 
 const { EngineWorker } = await import(new URL("../../dist/engine-worker.js", import.meta.url).href) as typeof import("../../src/engine-worker.ts");
@@ -267,7 +268,7 @@ test("forty parallel steps, thirty-two of which nobody serves: the eight others 
     flows(["Start", "Split"], ["Split", "U"], ["U", "Then"], ...beside("Split", away), ...beside("Then", here), ["Join", "End"]));
   const processes = new ProcessClient(environment.client, queue);
   const id = `served-${randomUUID()}`;
-  const workflowBundle = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("../fixtures/quick-loans.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
+  const workflowBundle = await bundleOfRelease("quick-loans");
   const connection = environment.nativeConnection;
   const called: string[] = [];
   const serving = (topic: string) => Worker.create({ connection, taskQueue: handlerQueue(queue, { protocol: "urn:bpmn-lean:effect-protocol:camunda-external-task-v1", operation: topic }),

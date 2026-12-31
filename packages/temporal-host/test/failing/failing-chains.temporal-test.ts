@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 
 import type { TestWorkflowEnvironment } from "@temporalio/testing";
-import { DefaultLogger, bundleWorkflowCode } from "@temporalio/worker";
 
 import { ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
 import { loadWorkflowBundle } from "@bpmn-lean/temporal-host/worker";
@@ -17,6 +16,7 @@ import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 
 import { instanceId } from "../fixtures/capacity-journey.ts";
 import { hasUserTask, servedBy, until } from "../fixtures/live-instance.ts";
+import { bundleOfRelease } from "../fixtures/other-release.ts";
 import { flows, model, timer, user } from "../fixtures/service-tasks.ts";
 
 const { EngineWorker } = await import(new URL("../../dist/engine-worker.js", import.meta.url).href) as typeof import("../../src/engine-worker.ts");
@@ -62,8 +62,7 @@ test("failing chains: a step that five attempts fail is marked, listed and forgo
   assert.equal(await failing(), null, "the Timer has fired, and no Worker is there");
   assert.deepEqual(await processes.failing(queue), { chains: [], more: false, population: { parts: [], more: false } });
 
-  const other = await EngineWorker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await bundleWorkflowCode({
-    workflowsPath: fileURLToPath(new URL("../fixtures/unreplayable-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") }) });
+  const other = await EngineWorker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await bundleOfRelease("unreplayable-workflows") });
   const over = other.run();
   try {
     assert.equal(await inTime("the mark", failing, (reason) => reason !== null), FailingReason.OtherRelease);
