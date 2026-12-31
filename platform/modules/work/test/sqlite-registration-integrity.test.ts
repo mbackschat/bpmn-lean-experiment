@@ -85,7 +85,10 @@ test("a readable registration that contradicts its confirmed start is refused li
     assert.ok((await repository.replayConfirmed(confirmedPublication("cut")))?.damage instanceof TypeError);
 
     for (const id of ["sound", "absent"]) assert.equal(await repository.replayConfirmed(confirmedPublication(id)), null);
-    assert.match(String((await repository.replayConfirmed(confirmedPublication("wrong")))?.damage), /contradicts its confirmed start/u);
+    const contradicting = await repository.replayConfirmed(confirmedPublication("wrong"));
+    assert.match(String(contradicting?.damage), /contradicts its confirmed start/u);
+    assert.equal(contradicting?.held?.locator, "another");
+    repository.refuse("wrong", contradicting?.damage);
     await assert.rejects(repository.getProcessRegistration("wrong"), /contradicts its confirmed start/u);
     assert.deepEqual((await repository.listNonclosed(10)).map(({ instance }) => instance.processInstanceId), ["sound"]);
     assert.deepEqual((await repository.listUnreadable()).map(({ processInstanceId }) => processInstanceId), ["wrong", "cut"]);

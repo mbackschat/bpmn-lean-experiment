@@ -65,7 +65,7 @@ const defaultBusyTimeoutMs = 5_000;
 export class SqliteWorkRepository {
   readonly #database: DatabaseSync;
   /** What contradicts the confirmed start of an instance, by the ID, as the start of this process found it. */
-  readonly #contradicted = new Map<string, WorkRepositoryIntegrityError>();
+  readonly #contradicted = new Map<string, unknown>();
 
   constructor(databaseFile: string, busyTimeoutMs = defaultBusyTimeoutMs) {
     requirePositiveSafeInteger(busyTimeoutMs, "busyTimeoutMs");
@@ -106,10 +106,10 @@ export class SqliteWorkRepository {
   }
 
   /**
-   * Compares the registration of an instance with its confirmed start and records nothing, which the delivery does. A registration
-   * that says something else could be read as right, so this object refuses it from then on like one that cannot be read.
+   * Compares the registration of an instance with its confirmed start and records nothing, which the delivery does. It tells what is
+   * wrong where the registration cannot be read or says something else, in the latter case with what it says.
    */
-  async replayConfirmed({ instance, locator }: ConfirmedProcessWorkPublication): Promise<Readonly<{ damage: unknown }> | null> {
+  async replayConfirmed({ instance, locator }: ConfirmedProcessWorkPublication): Promise<Readonly<{ damage: unknown; held?: ConfirmedProcessWorkPublication }> | null> {
     const exact = snapshotPublication({ instance, locator });
     const { processInstanceId } = exact.instance;
     const row = this.#registrationRow(processInstanceId);
@@ -118,8 +118,12 @@ export class SqliteWorkRepository {
     if ("cause" in stored) return { damage: stored.cause };
     if (sameJson(stored.instance, exact.instance) && stored.locator === exact.locator) return null;
     const damage = new WorkRepositoryIntegrityError(`Work registration ${processInstanceId} contradicts its confirmed start`);
+    return { damage, held: { instance: stored.instance, locator: stored.locator } };
+  }
+
+  /** A registration that contradicts its start could be read as right, so this object refuses it from now on like one that cannot be read. */
+  refuse(processInstanceId: string, damage: unknown): void {
     this.#contradicted.set(processInstanceId, damage);
-    return { damage };
   }
 
   /** At most `limit` registrations that are not closed and can be read, as they were registered, from the one behind `after` on. */

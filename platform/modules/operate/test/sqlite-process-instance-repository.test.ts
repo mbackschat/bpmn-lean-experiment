@@ -351,7 +351,11 @@ test("a readable record that contradicts its confirmed start is refused like a d
       assert.equal((await repository.getRegistration("wrong"))?.instance.definition.version, 2, "it can be read as right");
 
       assert.equal(await repository.replayConfirmed(publication(instance("sound", 1))), null);
-      assert.ok((await repository.replayConfirmed(publication(instance("wrong", 1))))?.damage instanceof ProcessInstanceIdentityIntegrityError);
+      const contradicting = await repository.replayConfirmed(publication(instance("wrong", 1)));
+      assert.ok(contradicting?.damage instanceof ProcessInstanceIdentityIntegrityError);
+      assert.equal(contradicting.held?.instance.definition.version, 2);
+      assert.equal((await repository.getRegistration("wrong"))?.instance.definition.version, 2, "only who has heard all records decides");
+      repository.refuse("wrong", contradicting.damage);
       assert.ok((await repository.replayConfirmed(publication(instance("cut", 1))))?.damage instanceof ProcessInstanceStoredValueError);
 
       await assert.rejects(repository.getRegistration("wrong"), ProcessInstanceStoredValueError);

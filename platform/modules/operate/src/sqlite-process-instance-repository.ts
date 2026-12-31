@@ -44,7 +44,7 @@ const defaultBusyTimeoutMs = 5_000;
 export class SqliteProcessInstanceRepository implements ProcessInstanceRepository {
   readonly #database: DatabaseSync;
   /** What contradicts the confirmed start of an instance, by the ID, as the start of this process found it. */
-  readonly #contradicted = new Map<string, ProcessInstanceIdentityIntegrityError>();
+  readonly #contradicted = new Map<string, unknown>();
 
   constructor(databaseFile: string, busyTimeoutMs: number = defaultBusyTimeoutMs) {
     requirePositiveSafeInteger(busyTimeoutMs, "busyTimeoutMs");
@@ -105,18 +105,24 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
   }
 
   /**
-   * Records an instance like `recordConfirmed` and tells what is wrong where its record cannot be read or says something else. The
-   * latter could be read as right, so this object refuses it from then on like one that cannot be read. Every other failure rejects.
+   * Records an instance like `recordConfirmed` and tells what is wrong where its record cannot be read or says something else, in the
+   * latter case with what it says. Every other failure rejects.
    */
-  async replayConfirmed(start: ConfirmedProcessStart): Promise<Readonly<{ damage: unknown }> | null> {
+  async replayConfirmed(start: ConfirmedProcessStart): Promise<Readonly<{ damage: unknown; held?: ConfirmedProcessOperationsPublication }> | null> {
     try {
       await this.recordConfirmed(start);
       return null;
     } catch (damage: unknown) {
-      if (damage instanceof ProcessInstanceIdentityIntegrityError) this.#contradicted.set(start.instance.processInstanceId, damage);
-      else if (!(damage instanceof ProcessInstanceStoredValueError)) throw damage;
-      return { damage };
+      if (damage instanceof ProcessInstanceStoredValueError) return { damage };
+      if (!(damage instanceof ProcessInstanceIdentityIntegrityError)) throw damage;
+      const { instance, locator } = decodeRegistrationRow(this.#registrationRow(start.instance.processInstanceId)!);
+      return { damage, held: { instance, locator } };
     }
+  }
+
+  /** A record that contradicts its start could be read as right, so this object refuses it from now on like one that cannot be read. */
+  refuse(processInstanceId: string, damage: unknown): void {
+    this.#contradicted.set(processInstanceId, damage);
   }
 
   async takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean, lost: boolean): Promise<void> {
