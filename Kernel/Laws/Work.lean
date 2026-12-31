@@ -635,6 +635,19 @@ theorem completionLocals_keeps {inv : State → Prop} (ops : WorkOps program inv
   · obtain ⟨kept, scopes, occurrences, items⟩ := writes holds (fun _ => standing) wrote
     exact ⟨kept, scopes, occurrences, fun _ inside => by rw [items]; exact inside⟩
 
+/-- A technical failure keeps `inv`: the effect waits for its next run, or its incident opens. -/
+theorem technicalFailure_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}
+    {message : Option String} {state after : State} (holds : inv state) (member : item ∈ itemList state.openItems)
+    (effect : item.kind.view.effect.isSome = true)
+    (ran : Feature.Work.technicalFailure ctx item message state = .ok after) : inv after := by
+  unfold Feature.Work.technicalFailure at ran
+  simp only [bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals (try cases ran)
+  all_goals first
+    | exact ops.rekindEffect _ _ _ holds (rekindItem_only ops holds member (.inl effect))
+    | exact ops.rekindIncident _ _ _ holds (rekindItem_only ops holds member (.inl effect))
+
 /-- `Hooks.effectResult` keeps `inv` for an open item, with an applier of a script's operations (`Feature.Data.applyOps`)
 that keeps `inv` and every open item. -/
 theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
@@ -649,7 +662,7 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
     (effect : item.kind.view.effect.isSome = true)
     (ran : Feature.Work.effectResult apply write ctx item outcome state = .ok after) : inv after := by
   have unstarted := ops.workKind _ _ holds member (.inl effect)
-  unfold Feature.Work.effectResult Feature.Work.effectCompletion Feature.Work.technicalFailure at ran
+  unfold Feature.Work.effectResult Feature.Work.effectCompletion at ran
   simp only [bind, Except.bind] at ran
   repeat' split at ran
   all_goals (try cases ran)
@@ -660,6 +673,7 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
          fun _ same => by cases same)
     | exact raiseFrom_keeps ops writes holds member effect (by assumption)
     | exact raiseFrom_keeps ops writes holds member effect ran
+    | exact technicalFailure_keeps ops holds member effect ran
     | exact ops.rekindEffect _ _ _ holds (rekindItem_only ops holds member (.inl effect))
     | exact ops.rekindIncident _ _ _ holds (rekindItem_only ops holds member (.inl effect))
     | (have wrote := installedLocals_keeps ops holds member (by assumption)
