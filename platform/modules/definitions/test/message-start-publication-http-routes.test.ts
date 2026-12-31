@@ -112,7 +112,7 @@ test("returns every public GET state as 200 and returns missing as route-owned 4
   );
   assert.equal(missing?.status, 404);
   assert.deepEqual(await responseJson(missing), { error: { code: PublicApiErrorCode.NotFound, message:
-    "The Message Start publication was not found. If its request was sent, it may still be under way, also at another server. Send the same request again, with the same publication ID: that tells what became of it, whereas another ID can start a second instance." } });
+    "The Message Start publication was not found. If its request was sent, it may still be under way, also at another server. Send the same PUT again, with the same publication ID: that tells what became of it, whereas another ID can start a second instance." } });
 
   // Nothing failed, so nothing is reported, which the fixture would refuse.
   const underWay = await createFixture({ getError: new MessageStartPublicationUnderWayError() }).routes.handle(publicationRequest("GET"));

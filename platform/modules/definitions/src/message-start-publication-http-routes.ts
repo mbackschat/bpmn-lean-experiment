@@ -66,7 +66,7 @@ function undecidedPublication(): Response {
   return errorResponse(
     503,
     PublicApiErrorCode.StartUndecided,
-    "It cannot be confirmed yet whether this publication started an instance; one may already exist. Wait, then send exactly the same request again: that cannot start a second instance. Another publication ID can.",
+    "It cannot be confirmed yet whether this publication started an instance; one may already exist. Wait, then send exactly the same PUT again: that cannot start a second instance. Another publication ID can.",
     { "retry-after": String(undecidedStartRetrySeconds) },
   );
 }
@@ -189,7 +189,7 @@ export class MessageStartPublicationHttpRoutes {
     const publication = await this.#publications.get(publicationId);
     // Another server may have the request under way, which this one cannot know.
     return publication === null
-      ? notFound("The Message Start publication was not found. If its request was sent, it may still be under way, also at another server. Send the same request again, with the same publication ID: that tells what became of it, whereas another ID can start a second instance.")
+      ? notFound("The Message Start publication was not found. If its request was sent, it may still be under way, also at another server. Send the same PUT again, with the same publication ID: that tells what became of it, whereas another ID can start a second instance.")
       : jsonResponse(200, publication);
   }
 }
