@@ -3,7 +3,8 @@
  * promises: the Worker waits for `createWorkflow` without holding up other Runs, and an error of it fails the Workflow Task alone; the core
  * marks a Run that comes back from its history as one that replays, and a new one not; it keeps the next attempt at a Task whose
  * time ran out while its Workflow is still being built, and goes on with it once the old one fails; and the server tells of the
- * attempt under way which one it is and when it began. So several full Runs get home of which none would beside the others. The order
+ * attempt under way which one it is and when it began. So several full Runs get home of which none would beside the others, and no
+ * Signal misses one of them, also while others make up on the same thread for the dates that their Timers missed. The order
  * of the turns is a test of its own (`rebuild-gate.test.ts`).
  */
 import assert from "node:assert/strict";
@@ -17,12 +18,14 @@ import { Worker, type Logger } from "@temporalio/worker";
 
 import { ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment, type RunHistoryEvent } from "@bpmn-lean/temporal-host/testing";
-import { loadWorkflowBundle, workflowPolls } from "@bpmn-lean/temporal-host/worker";
+import { loadWorkflowBundle, workerParts } from "@bpmn-lean/temporal-host/worker";
 
 import type { JsonValue } from "../../src/port.ts";
 import { completeTask, instanceId } from "../fixtures/capacity-journey.ts";
+import { createdPopulation } from "../fixtures/created-population.ts";
 import { hasUserTask, servedBy, until } from "../fixtures/live-instance.ts";
-import { flows, model, timer, user } from "../fixtures/service-tasks.ts";
+import { deadlined, looping, manyDates } from "../fixtures/missed-dates.ts";
+import { flows, model, user } from "../fixtures/service-tasks.ts";
 
 const load = (name: string): Promise<unknown> => import(new URL(`../../dist/${name}.js`, import.meta.url).href);
 const { RunKind, workflowType } = await load("host-contract") as typeof import("../../src/host-contract.ts");
@@ -35,9 +38,10 @@ const leftAloneMs = 12_000;
 type Built = (activation: Readonly<{ runId?: string | null }>, ...rest: unknown[]) => Promise<unknown>;
 const sdk = Worker.prototype as unknown as { createWorkflow: Built };
 const build = sdk.createWorkflow;
-/** The Runs whose building waits here, behind the gate, or fails, and those that were built, in order. */
+/** The Runs whose building waits here, behind the gate, or fails, and those that were built, in order, with when each began last. */
 const held = new Map<string, Promise<void>>();
 const built: string[] = [];
+const begunMs = new Map<string, number>();
 
 let environment: TestWorkflowEnvironment;
 
@@ -46,6 +50,7 @@ before(async () => {
     downloadDirectory: fileURLToPath(new URL("../../../../.cache/temporal-cli/", import.meta.url)) });
   sdk.createWorkflow = async function (activation, ...rest) {
     built.push(activation.runId!);
+    begunMs.set(activation.runId!, performance.now());
     await held.get(activation.runId!);
     return build.call(this, activation, ...rest);
   };
@@ -76,16 +81,22 @@ async function cold(count: number): Promise<Readonly<{ queue: string; program: J
   return { queue, program, client, chains };
 }
 
-/** An instance of 40 loops, each of nothing but a Timer of 10 ms, until the User Task `Stop` is completed with `quiet`: then all of them end at the User Task `Rest`. */
-function looping(): Promise<JsonValue> {
-  const loops = Array.from({ length: 40 }, (_, index) => String(index));
-  return model(`<bpmn:parallelGateway id="Split"/><bpmn:endEvent id="Stopped"/><bpmn:endEvent id="Rested"/>`, user("Stop"), user("Rest"),
-    ...loops.map((n) => `<bpmn:exclusiveGateway id="Again${n}" default="On${n}"/><bpmn:intermediateCatchEvent id="Wait${n}">${timer("PT0.01S")}</bpmn:intermediateCatchEvent>
-      <bpmn:sequenceFlow id="On${n}" sourceRef="Again${n}" targetRef="Wait${n}"/>
-      <bpmn:sequenceFlow id="Off${n}" sourceRef="Again${n}" targetRef="Rest"><bpmn:conditionExpression>\${quiet}</bpmn:conditionExpression></bpmn:sequenceFlow>`),
-    flows(["Start", "Split"], ["Split", "Stop"], ["Stop", "Stopped"], ["Rest", "Rested"], ...loops.flatMap((n) => [["Split", `Again${n}`], [`Wait${n}`, `Again${n}`]] as const)));
-}
 const quiet = (value: boolean): readonly JsonValue[] => [{ name: "quiet", value: { kind: "boolean", value } }];
+
+const lengthOf = async ({ id }: Chain): Promise<number> => (await environment.client.workflow.getHandle(id).describe()).historyLength;
+/** Lets `chains` of `looping` run until each has a Run of `events` Events, and then come to rest; `instanceOf` names the instance of each. */
+async function grown(client: ProcessClient, chains: readonly Chain[], events: number, instanceOf: (chain: Chain) => string = () => instanceId): Promise<void> {
+  await Promise.all(chains.map(async (chain) => {
+    await until(`${String(events)} Events`, () => lengthOf(chain), (length) => length >= events, 90_000);
+    await completed(client, chain, "Stop", quiet(true), instanceOf(chain));
+    // The loops end one after the other, each when its Timer fired.
+    for (let [last, now] = [-1, await lengthOf(chain)]; now !== last; [last, now] = [now, await lengthOf(chain)]) await sleep(1_000);
+  }));
+}
+async function completed(client: ProcessClient, { id }: Chain, elementId: string, values: readonly JsonValue[], processInstanceId: string): Promise<void> {
+  const command = { ...completeTask(elementId, elementId, 1, values) as Record<string, JsonValue>, occurrence: { processInstanceId, elementId, activation: 1 } };
+  assert.equal((await client.command(id, command)).outcome, "committed");
+}
 
 /** `count` instances with a Run of `events` Events at least, a Workflow Task of which may take ten seconds, and which no Worker has in memory any more. */
 async function full(count: number, events: number): Promise<Readonly<{ queue: string; chains: readonly Chain[] }>> {
@@ -93,7 +104,6 @@ async function full(count: number, events: number): Promise<Readonly<{ queue: st
   const client = new ProcessClient(environment.client, queue);
   const program = await looping();
   const chains: Chain[] = [];
-  const lengthOf = async ({ id }: Chain): Promise<number> => (await environment.client.workflow.getHandle(id).describe()).historyLength;
   await servedBy(environment.nativeConnection, queue, [], async () => {
     for (let index = 0; index < count; index += 1) {
       const id = `rebuilt-${randomUUID()}`;
@@ -104,12 +114,7 @@ async function full(count: number, events: number): Promise<Readonly<{ queue: st
       }] });
       chains.push({ id, runId });
     }
-    await Promise.all(chains.map(async (chain) => {
-      await until(`${String(events)} Events`, () => lengthOf(chain), (length) => length >= events, 90_000);
-      assert.equal((await client.command(chain.id, completeTask("quiet", "Stop", 1, quiet(true)))).outcome, "committed");
-      // The loops end one after the other, each when its Timer fired.
-      for (let [last, now] = [-1, await lengthOf(chain)]; now !== last; [last, now] = [now, await lengthOf(chain)]) await sleep(1_000);
-    }));
+    await grown(client, chains, events);
   });
   await sleep(leftAloneMs);
   built.length = 0;
@@ -121,9 +126,10 @@ async function started(client: ProcessClient, workflowId: string, program: JsonV
   assert.equal(outcome, "committed");
 }
 
+const partsOf = (taskQueue: string) => workerParts({ taskQueue, effects: [], scriptTimeoutMs: 1_000 });
 /** Lets one engine Worker with nothing in memory serve `queue`, whose warnings `work` hears. */
 async function rebuiltBy(queue: string, work: (warned: readonly Readonly<{ message: string; workflowId: unknown }>[], worker: Worker) => Promise<void>): Promise<void> {
-  const worker = await EngineWorker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(), ...workflowPolls });
+  const worker = await EngineWorker.create({ connection: environment.nativeConnection, workflowBundle: await loadWorkflowBundle(), ...partsOf(queue).engine });
   assert.equal(worker.options.workflowThreadPoolSize, 1, "one thread for all Workflows is why one is rebuilt at a time");
   const warned: { message: string; workflowId: unknown }[] = [];
   const { logger } = worker as unknown as { readonly logger: Logger };
@@ -249,7 +255,7 @@ test("one that cannot be built lets the next one pass, a Worker told to stop doe
 
 // Measured for one Run of 3,400 Events: 2.6 to 5.2 s (hosted runs 53009814220 and 53016230607, 2026-12-31). Side by side all eight would be under way for longer than the ten seconds.
 test("eight full Runs get home, of which none would in the time of a Workflow Task beside the others", { timeout: 175_000 }, async (context) => {
-  // Below the marks at which such a Run goes on in the next one (`capacity.ts`), or it would never have so many Events.
+  // Such a Run weighs 7 MiB, at which it goes on in the next one (`capacity.ts`), near 3,400 Events, and about 150 follow before it rests (calculated 2026-12-31).
   const { queue, chains } = await full(8, 3_000);
   await rebuiltBy(queue, async (warned) => {
     const from = performance.now();
@@ -263,5 +269,79 @@ test("eight full Runs get home, of which none would in the time of a Workflow Ta
     // Beside each other all would be built again for each Task that ran out.
     assert.ok(built.length <= chains.length + 3, `${String(built.length)} times built`);
     assert.deepEqual(warned, []);
+  });
+});
+
+/** How many dates 10 ms from each other an instance misses here: as many as one of each minute in a day. */
+const dates = 1_440;
+const reminders = 4;
+/**
+ * In which all is made up for after the Worker's start. By the hosted runs of 2026-12-31 (53009814220, 53016230607) a rebuild takes 2.6
+ * to 5.6 s, so four take 10 to 22 s, and the 19,700 steps of twelve Runs that grew beside each other took 54 to 75 s, 3 to 4 ms for
+ * each. A missed date is a step with a Workflow Task of its own, taken for twice that: 35 to 46 s for the 5,760. Each of the eight
+ * Signals takes a look at eight instances and as many deliveries, 1 to 2 s. That makes 53 to 84 s if nothing goes on beside another.
+ */
+const madeUpMs = 120_000;
+
+test("after an outage ten instances make up for what they missed beside each other: each deadline comes after its reminders, every Signal reaches every instance, and no rebuild takes as long as a Workflow Task", { timeout: 175_000 }, async (context) => {
+  const [queue, population] = [`rebuild-gate-${randomUUID()}`, `rebuild-gate-${randomUUID()}`];
+  const config = { scheduling: Scheduling.Durable, historyEventBudget: null };
+  const client = new ProcessClient(environment.client, queue);
+  const chains: Record<"long" | "busy" | "bounded", Chain[]> = { long: [], busy: [], bounded: [] };
+  await servedBy(environment.nativeConnection, queue, [], async () => {
+    const ingress = await createdPopulation(environment.client, queue, population, config);
+    const begin = async (kind: keyof typeof chains, count: number, program: JsonValue): Promise<void> => {
+      const deployed = await ingress.registerDeployment({ deploymentRequestId: kind, label: null, digest: kind, program });
+      assert.ok("deploymentId" in deployed, JSON.stringify(deployed));
+      for (let index = 0; index < count; index += 1) {
+        const id = `${kind}-${randomUUID()}`;
+        const { outcome } = await client.start({ workflowId: id, program, config, population: { population, deploymentId: deployed.deploymentId },
+          start: { kind: "start", commandId: "start", instanceId: id, variables: quiet(false) } });
+        assert.equal(outcome, "committed");
+        chains[kind].push({ id, runId: (await environment.client.workflow.getHandle(id).describe()).runId });
+      }
+    };
+    await begin("long", 4, await looping(true));
+    // Fewer than the eight above, since their registrations and the last Timer take Events as well.
+    await grown(client, chains.long, 2_800, ({ id }) => id);
+    // From here on all dates lie ahead, and the Worker stops before the first deadline.
+    const pausedAt = Date.now();
+    for (const chain of chains.long) await completed(client, chain, "Rest", [], chain.id);
+    await begin("busy", 4, await manyDates(dates));
+    await begin("bounded", 2, await deadlined(reminders));
+    assert.ok(Date.now() - pausedAt < 2_000 * reminders, "nobody misses a deadline, since the Worker stops too late");
+  });
+  // The last date of all is the last one of the instance that began last.
+  await sleep(Math.max(leftAloneMs, 10 * dates));
+  built.length = 0;
+
+  await rebuiltBy(queue, async (warned) => {
+    const from = performance.now();
+    const sinceStart = (): number => Math.round(performance.now() - from);
+    const waiting = await Worker.create({ connection: environment.nativeConnection, ...partsOf(queue).waiting });
+    await waiting.runUntil(async () => {
+      const tookMs = await Promise.all(Object.values(chains).flat().map(async ({ id, runId }) => {
+        await until("its turn is over", async () => built.includes(runId) && !awaitsRebuild(id), (value) => value, madeUpMs);
+        return Math.round(performance.now() - begunMs.get(runId)!);
+      }));
+      const homeMs = sinceStart();
+      /** How often each element of `chain` waits, once `done` says so. */
+      const waitsOf = async ({ id }: Chain, done: (waits: Readonly<Record<string, number>>) => boolean): Promise<Readonly<Record<string, number>>> =>
+        until(`the waits of ${id}`, async () => {
+          const waits: Record<string, number> = {};
+          for (const { id: { elementId } } of (await client.hostView(id)).view?.openWaits ?? []) waits[elementId] = (waits[elementId] ?? 0) + 1;
+          return waits;
+        }, done, Math.max(1, madeUpMs - sinceStart()));
+      const thrown = chains.bounded.length * reminders;
+      await Promise.all(chains.bounded.map(async (chain) => {
+        // The deadline ends the reminders, so one that came before its turn would leave fewer.
+        assert.deepEqual(await waitsOf(chain, ({ Late }) => Late !== undefined), { Reminded: reminders, Late: 1 });
+      }));
+      const lateMs = sinceStart();
+      await Promise.all([...chains.long, ...chains.busy].map((chain) => waitsOf(chain, ({ Heard = 0, Often, Pause }) => Heard >= thrown && Often === undefined && Pause === undefined)));
+      context.diagnostic(`the ten were rebuilt after ${String(homeMs)} ms, each in ${tookMs.join(", ")} ms, the four long ones first; both deadlines had passed after ${String(lateMs)} ms and all was made up for after ${String(sinceStart())} ms`);
+      for (const chain of [...chains.long, ...chains.busy]) assert.equal((await waitsOf(chain, () => true))["Heard"], thrown, "each Signal once");
+      assert.deepEqual(warned.filter(({ message }) => message.includes("rebuilt")), []);
+    });
   });
 });
