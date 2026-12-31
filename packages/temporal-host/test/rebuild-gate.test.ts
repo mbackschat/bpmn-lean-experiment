@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
 import type { Attempt, Leave } from "../src/rebuild-gate.ts";
+import { deadlined, looping, manyDates } from "./fixtures/missed-dates.ts";
 
 const { GateEvent, GivenBack, RebuildGate } = await import(new URL("../dist/rebuild-gate.js", import.meta.url).href) as typeof import("../src/rebuild-gate.ts");
 
@@ -338,4 +339,8 @@ test("one that takes longer than its Task may costs eleven good ones little, and
   const last = lastOf(good);
   assert.ok(last <= 160_000, String(last));
   assert.ok(long !== null && long! > last && long! <= 300_000, String(long));
+});
+
+test("the engine takes each model that `rebuild-gate.temporal-test.ts` runs", async () => {
+  for (const model of [looping(), looping(true), manyDates(1), deadlined(1)]) await model;
 });
