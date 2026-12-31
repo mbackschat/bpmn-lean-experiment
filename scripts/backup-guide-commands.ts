@@ -56,7 +56,7 @@ export async function printedBlocks(file: URL, heading: string, language = "sh")
 export function inLocalMode(statement: string): string {
   return statement.replaceAll("bpmn_platform.operate_", "").replaceAll("bpmn_platform.", "")
     .replace(/convert_(?:to|from)\(('[^']*'|[\w.]+), 'UTF8'\)/gu, "$1")
-    .replace(/encode\(([\w.]+), 'hex'\)/gu, "lower(hex($1))").replace(/encode\(([\w.]+), 'escape'\)/gu, "$1").replace(/\bfalse\b/gu, "0");
+    .replace(/encode\(([\w.]+), 'hex'\)/gu, "lower(hex($1))").replace(/encode\(([\w.]+), 'escape'\)/gu, "$1").replace("REINDEX TABLE ", "REINDEX ").replace(/\bfalse\b/gu, "0");
 }
 
 /** The blocks that `file` prints under `headings` and that stand in none of `scripts`; a block that only sets values is a reader's own. */

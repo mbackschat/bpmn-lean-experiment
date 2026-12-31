@@ -158,7 +158,7 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 | `incidentAuditEvent` or `workAuditEvent`, with a shared database | The recovery Worker cannot read an audit event. It delivers every event before it, and none after it. The action history cannot be shown. Tasks are claimed, released and completed as before. With `incidentAuditEvent` the pages also take what an operator does with incidents and held steps, and the cancellation of an instance, and answer that the outcome is not known yet. **But the platform sends none of it to the engine** when its request stands behind the event. It sends all of it once the event can be read, however late that is: a cancellation then ends its instance, also when somebody has repaired it meanwhile, and nobody can withdraw it. | Ask the operators to act on no incident or held step and to cancel no instance until this is over. Repair nothing in the database, for the reason in the row above. After an update, report the line, or go back to the former release. Otherwise [put back Product 2's database](#putting-back-product-2s-database) from a backup from before the damage, which also loses the actions recorded since, or report the line. |
 | `processInstanceId`, and the line speaks of the search | An instance found without a record is not taken up. The lists go on saying that instances are missing. | [Begin the search anew](#beginning-the-search-for-instances-anew). |
 
-In local mode, stop the server first and copy the data directory. The tables are in `definitions.sqlite`, without `bpmn_platform.` before their names, and that of the search is `instance_search` in `operate.sqlite`. Write `'Check'` for `convert_to('Check', 'UTF8')`, `host_schedule_id` for `convert_from(host_schedule_id, 'UTF8')`, `lower(hex(process_id))` for `encode(process_id, 'hex')`, `source_id` for `encode(source_id, 'escape')` and `0` for `false`.
+In local mode, stop the server first and copy the data directory. The tables are in `definitions.sqlite`, without `bpmn_platform.` before their names, and that of the search is `instance_search` in `operate.sqlite`. Write `'Check'` for `convert_to('Check', 'UTF8')`, `host_schedule_id` for `convert_from(host_schedule_id, 'UTF8')`, `kept.process_id` for `convert_from(kept.process_id, 'UTF8')`, `REINDEX` for `REINDEX TABLE`, `lower(hex(process_id))` for `encode(process_id, 'hex')`, `source_id` for `encode(source_id, 'escape')` and `0` for `false`.
 
 If the log still names the record after you started the server and the recovery Workers again, repair nothing more by hand and report the line.
 
@@ -182,7 +182,13 @@ It is in no list any more, its number is not given out again, and the later vers
 
 ### Giving a waiting version its process back
 
-Only the row of the version lost the name of its process, and its other records still have it. This query only reads. For each version that waits without such a record it shows what stands in the place of the name, the name that the other records have, and the name of the file that was sent:
+The database keeps the name of the process in the row of the version and once more in the index of the table, and only one of the two may be damaged. The other records of the version still have the name. First have the index made anew from the rows, which changes no row. PostgreSQL has [this statement for a damaged index](https://www.postgresql.org/docs/18/sql-reindex.html), and no version is stored while it runs:
+
+```sql
+REINDEX TABLE bpmn_platform.definition_versions;
+```
+
+Always go on with this query, which only reads, since a damaged row may show itself only now. If it shows nothing, the index alone was damaged, and nothing more is to do. Otherwise the row is damaged too: the query shows what stands there in the place of the name, the name that the other records have, and the name of the file that was sent:
 
 ```sql
 SELECT encode(damaged.process_id, 'hex') AS stored, damaged.version, convert_from(kept.process_id, 'UTF8') AS process, encode(damaged.source_id, 'escape') AS file
@@ -198,10 +204,10 @@ Write that name back, with `stored` and the version from the same line:
 
 ```sql
 UPDATE bpmn_platform.definition_versions SET process_id = convert_to('Score', 'UTF8')
-WHERE encode(process_id, 'hex') = 'ff' AND version = 1;
+WHERE encode(process_id, 'hex') = 'ff636f7265' AND version = 1;
 ```
 
-The version and all that waited then come into use by themselves, which can take five minutes. If the query shows several names for one version, the right one is the ID of a process in the file that it names. If it shows no name or fails, nothing here repairs the version. Then report the line. Until that is solved, only [putting back Product 2's database](#putting-back-product-2s-database), in local mode [the whole data directory](#local-mode), from a copy from before the damage ends the wait, which loses what happened since.
+The version and all that waited then come into use by themselves, which can take five minutes. If the query shows several names for one version, the right one is the ID of a process in the file that it names. If it shows a version without a name, or one of the statements fails, nothing here repairs the version. Then report the line. Until that is solved, only [putting back Product 2's database](#putting-back-product-2s-database), in local mode [the whole data directory](#local-mode), from a copy from before the damage ends the wait, which loses what happened since.
 
 ### Having a timer read anew
 
