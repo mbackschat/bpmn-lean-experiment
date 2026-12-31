@@ -8,7 +8,7 @@ import type { InstanceLookOptions, InstanceLookRepository, WholeLook } from "@bp
 function platform({ everyMs = 5_000, pageMs = 100 } = {}) {
   const at = {
     now: 1_000_000, began: null as number | null, pages: [["a"], ["b"], ["c"]] as (readonly string[])[], mark: "run:1" as string | null, asked: [] as (string | null)[],
-    looks: [] as WholeLook[], refuses: (_asked: number): boolean => false, meanwhile: async (): Promise<void> => {},
+    looks: [] as WholeLook[], slow: 0, refuses: (_asked: number): boolean => false, meanwhile: async (): Promise<void> => {},
   };
   const repository: InstanceLookRepository = {
     read: async () => ({ beganAtEpochMs: at.began, nowEpochMs: at.now }),
@@ -29,7 +29,7 @@ function platform({ everyMs = 5_000, pageMs = 100 } = {}) {
     if (at.refuses(asked)) throw new Error("System Persistence Max QPS Reached.");
     return { instances, next: number + 1 < at.pages.length ? String(number + 1) : null };
   };
-  const service = () => new InstanceLookService({ repository, listRunning, everyMs, monotonicMs: () => at.now });
+  const service = () => new InstanceLookService({ repository, listRunning, everyMs, monotonicMs: () => at.now, reportSlowLook: () => { at.slow += 1; } });
   return { at, service };
 }
 
@@ -45,6 +45,17 @@ test("a look reads the whole list, tells when each page was asked for, and rests
   const slow = platform({ pageMs: 2_000 });
   await slow.service().step(inTime());
   assert.equal(slow.at.looks[0]!.restsUntilEpochMs - slow.at.looks[0]!.endedAtEpochMs, 24_000);
+});
+
+test("a look whose pages take more than a sixth of the permitted age is told each time, since the next one is stored only after it", async () => {
+  const { at, service } = platform({ pageMs: 1_666 });
+  await service().step(inTime());
+  const [look] = at.looks;
+  assert.ok(look!.restsUntilEpochMs + (look!.endedAtEpochMs - look!.beganAtEpochMs) - look!.beganAtEpochMs < 30_000, "the age of an instance at rest just before the next look is stored");
+  assert.equal(at.slow, 0);
+  const slow = platform({ pageMs: 1_667 });
+  await slow.service().step(inTime());
+  assert.equal(slow.at.slow, 1);
 });
 
 test("an instance that the list shows twice with different marks has none that counts, whichever page is the later one", async () => {

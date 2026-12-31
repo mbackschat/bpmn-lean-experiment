@@ -24,12 +24,20 @@ export type InstanceLookOptions = Readonly<{
   }>>;
   /** The shortest pause between two looks. */
   everyMs: number;
+  /** Told after each whole look so slow that instances at rest grow older than permitted before the next one is stored. */
+  reportSlowLook?: () => void;
   /** A clock that nobody sets, by default the one of the process. */
   monotonicMs?: () => number;
 }>;
 
 /** After a look the list is left alone for four times as long as its pages took, so that looks never fill more than a fifth of the time. */
 const restForEachMs = 4;
+
+/**
+ * From the beginning of a look until the next one is stored it takes the pages of both and the pause between them, six times the pages of one.
+ * So this is a sixth of the 30 seconds that a server permits unless it is set otherwise; this Worker does not know that setting.
+ */
+const slowLookMs = 5_000;
 
 /** How often in a row one page may fail before the look begins anew: the place in the list may be one that Temporal no longer knows. */
 const maximumPageFailures = 5;
@@ -93,6 +101,7 @@ export class InstanceLookService {
       if (page.next === null) {
         this.#underWay = null;
         await repository.write(after, this.#whole(look, monotonicMs()));
+        if (look.pagesTookMs > slowLookMs) this.options.reportSlowLook?.();
         return null;
       }
       look.place = { page: page.next };

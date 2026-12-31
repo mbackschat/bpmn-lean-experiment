@@ -59,7 +59,7 @@ import {
   PostgresqlOperateRecoveryCandidateSource,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
-import { TimerStartWish } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, TimerStartWish } from "@bpmn-lean/platform-contracts";
 import { writeFactLine } from "@bpmn-lean/platform-failure-log";
 import type { FailureReporter } from "@bpmn-lean/platform-failure-log";
 import {
@@ -339,6 +339,7 @@ function createDomainRecoveryBindings(
     repository: new PostgresqlInstanceLookRepository(database),
     listRunning: async (page, sendBeforeEpochMs) => await engine.processOperations.instancesSince(null, page, sendBeforeEpochMs, true),
     everyMs: config.projectionRefreshAfterMs,
+    reportSlowLook: () => { reportFailure(RecoveryWorkerFamily.InstancesLook, new DiagnosedFailure(FailureDiagnosis.InstanceListSlow)); },
   });
   const lookCandidates = new RecoveryCandidatePager();
   const engineRegistration = new PostgresqlEngineRegistrationRecoveryStep({
