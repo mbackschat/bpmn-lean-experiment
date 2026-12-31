@@ -919,8 +919,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       ...successorCarry(frame, canonicalBytes(state), log.cursor, { ...held, registeredAddresses }, carried, halt, inputs) };
   };
   /**
-   * Offers the first deferred emit again while there are any, since the ingress Run that deferred them may have ended without a
-   * word this chain took.
+   * Offers the first deferred emit again while there are any, or lets a full Run end, whose next one does, since the ingress Run
+   * that deferred them may have ended without a word this chain took.
    */
   const offerAgain = async (): Promise<void> => {
     const stands = (): boolean => awaitsRoom(held.emits, offers);
@@ -931,7 +931,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       timers += 1;
       const spent = historySpent(usage());
       if (timers % timersPerRun === 0 || spent) taken += 1;
-      offers = firstAgain(held.emits, offers);
+      // The next Run offers every emit anyway, so a full one that may end now makes no further round of offers before it does.
+      const ends = spent && (over() || mayRoll({ activities: effects.size, arrivals: arrivals.length, over: false }));
+      if (!ends) offers = firstAgain(held.emits, offers);
       pauseMs = Math.min(spent ? offerPauseMs.spent : offerPauseMs.longest, 2 * pauseMs);
       // The pause grows as long as the answers are deferrals.
       await condition(() => !offerDue());
