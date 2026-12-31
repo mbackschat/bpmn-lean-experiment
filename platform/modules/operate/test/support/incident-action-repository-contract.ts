@@ -262,7 +262,9 @@ export function registerIncidentActionRepositoryContract(
       const binding = incidentBinding("unknown-repair", "operator-a", 2);
       const result = (state: "committed" | "indeterminate" | "outcomeUnknown") =>
         ({ state, actionId: binding.actionId, interaction: binding.interaction }) as const;
+      const open = () => fixture.incidents.listReconciliableActionIds((error) => { throw error; });
       await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      assert.deepEqual(await open(), [binding.actionId]);
       await fixture.incidents.beginSubmission(binding.actionId, binding);
       await fixture.incidents.recordOutcome(binding, result("indeterminate"), incidentAudit(binding, "indeterminate"));
       const again = await fixture.incidents.beginSubmission(binding.actionId, binding);
@@ -278,7 +280,7 @@ export function registerIncidentActionRepositoryContract(
         await fixture.incidents.recordOutcome(binding, result("committed"), incidentAudit(binding, "committed")),
         { kind: "conflict" },
       );
-      assert.deepEqual(await fixture.incidents.listReconciliableActionIds((error) => { throw error; }), []);
+      assert.deepEqual(await open(), []);
       assert.deepEqual(
         (await fixture.incidents.listUndeliveredAuditEvents()).map(({ event }) => [event.actionId, incidentAuditSubjectColumns(event).incident_generation, event.outcome]),
         ["reserved", "indeterminate", "outcomeUnknown"].map((outcome) => [binding.actionId, 2, outcome]),

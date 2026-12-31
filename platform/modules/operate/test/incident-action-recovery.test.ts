@@ -83,7 +83,7 @@ test("advances reserved and outcome states only through separate apply callbacks
   });
 });
 
-for (const state of ["reserved", "submitting", "indeterminate"] as const) test(`an action that is ${state} is sent although the event of its own request cannot be read, and the history gets both once it can`, async () => {
+for (const state of ["reserved", "submitting", "indeterminate"] as const) test(`an action that is ${state} is sent although none of its own events can be read, and the history gets them all once they can`, async () => {
   await withStore(async ({ databaseFile, processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
     const binding = incidentBinding("action");
@@ -92,7 +92,7 @@ for (const state of ["reserved", "submitting", "indeterminate"] as const) test(`
     if (state === "indeterminate") await incidents.recordOutcome(binding, indeterminate(binding), incidentAudit(binding, "indeterminate"));
     const swap = (from: string, to: string) => {
       const database = new DatabaseSync(databaseFile);
-      database.prepare("UPDATE incident_action_audit_outbox SET event_json = replace(event_json, ?, ?) WHERE ordinal = 1").run(from, to);
+      database.prepare("UPDATE incident_action_audit_outbox SET event_json = replace(event_json, ?, ?) WHERE ordinal <= 2").run(from, to);
       database.close();
     };
     swap("{", "[");
@@ -287,6 +287,34 @@ test("a start asks for every open incident action at once and waits for no silen
     assert.equal((await incidents.get("decided-action"))?.state, "committed");
     assert.equal((await incidents.get("silent-action"))?.state, "submitting");
     assert.deepEqual(reported.map((error) => (error as Error).message), ["the store refused the outcome"]);
+  });
+});
+
+for (const [name, bindingOf, answer, expected] of [
+  ["Retry", incidentBinding, undefined, { state: "committed" }],
+  ["cancellation whose instance has ended meanwhile", cancellationBinding,
+    async (commandId: string) => ({ kind: "processClosed", commandId, receipt: { processInstanceId: "incident-instance", status: "completed" } }),
+    { state: "rejected", engineResult: { kind: "processClosed", status: "completed" } }],
+] as const) test(`a ${name} that was stored when the server ended before sending it is sent once by the next start`, async () => {
+  await withStore(async ({ databaseFile, processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const binding = bindingOf("stored-action");
+    await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+    incidents.close();
+    const reportFailure = (error: unknown): void => assert.fail(error as Error);
+    const sent: number[] = [];
+    for (let start = 0; start < 2; start += 1) {
+      const reopened = new SqliteIncidentActionRepository(databaseFile);
+      try {
+        const fixture = recoveryFixture(processes, reopened, answer);
+        await fixture.reconciliation.reconcileAll({ reportFailure });
+        sent.push(fixture.gatewayCalls.length);
+        assert.deepEqual((await reopened.get(binding.actionId))?.result, { actionId: binding.actionId, interaction: binding.interaction, ...expected });
+      } finally {
+        reopened.close();
+      }
+    }
+    assert.deepEqual(sent, [1, 0]);
   });
 });
 

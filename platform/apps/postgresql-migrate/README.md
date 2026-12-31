@@ -378,7 +378,7 @@ The Incidents page now names the steps whose service is called again and again [
 
 ### Actions that waited for the action history
 
-With a shared database an earlier version kept back every Retry, step Cancel, release of a held step and cancellation of an instance behind [an audit event that it could not read](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#if-a-single-record-cannot-be-read); the first recovery Worker of this version sends them all at once, and a cancellation then ends its instance, also when somebody has repaired it meanwhile. No migration belongs to it.
+With a shared database an earlier version kept back every Retry, step Cancel, release of a held step and cancellation of an instance behind [an audit event that it could not read](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#if-a-single-record-cannot-be-read); the first recovery Worker of this version sends them all at once, and a cancellation then ends its instance, also when somebody has repaired it meanwhile. In local mode the start of the server likewise sends those that were stored and not sent. No migration belongs to it.
 
 ## Tests
 

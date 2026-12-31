@@ -195,7 +195,7 @@ export class SqliteIncidentActionRepository implements IncidentActionRepository 
   async listReconciliableActionIds(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<string>> {
     return readableItems(this.#database.prepare(`
       SELECT CAST(action_id AS BLOB) AS action_id FROM incident_actions
-      WHERE state IN ('submitting','indeterminate')
+      WHERE state IN ('reserved','submitting','indeterminate')
       ORDER BY action_id COLLATE BINARY ASC
     `).all(), (row) => requireNonemptyString(withExactTexts(row, "action_id").action_id, "action_id"), reportUnreadable);
   }

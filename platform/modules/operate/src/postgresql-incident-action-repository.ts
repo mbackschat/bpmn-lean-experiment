@@ -272,7 +272,7 @@ export class PostgresqlIncidentActionRepository
       text: `
         SELECT action_id
         FROM bpmn_platform.operate_incident_actions
-        WHERE state IN ('submitting', 'indeterminate')
+        WHERE state IN ('reserved', 'submitting', 'indeterminate')
         ORDER BY action_id ASC
       `,
     });

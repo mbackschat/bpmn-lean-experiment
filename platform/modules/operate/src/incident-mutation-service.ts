@@ -196,7 +196,7 @@ export class IncidentMutationService {
     }
   }
 
-  /** Replays only already-bound submitting or indeterminate work after restart. */
+  /** Takes an open action further after a restart. One that was only reserved was never sent, though the page told its user that the platform would. */
   async reconcileRetained(actionId: string): Promise<IncidentMutationResult> {
     await deliverReadableEvents(this.#options.outbox);
     return this.#advance(actionId);
