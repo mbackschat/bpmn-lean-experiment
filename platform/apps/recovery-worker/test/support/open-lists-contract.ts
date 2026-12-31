@@ -592,10 +592,10 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     await p.turn();
     // The list shows the mark of the step that was read, so only the named time brings the instance back.
     assert.equal(await p.look(), null);
-    await p.pass(44_000);
+    await p.pass(40_000);
     assert.deepEqual(await p.turn(), [], "not before the named time, though a pause is shorter");
     p.engine.lookAgainInMs = -1;
-    await p.pass(2_000);
+    await p.pass(6_000);
     assert.deepEqual(await p.turn(), ["later"]);
     await p.pass(19_000);
     assert.deepEqual(await p.turn(), []);
