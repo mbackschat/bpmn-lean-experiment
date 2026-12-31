@@ -11,7 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-import { engineProcessWorkflowId } from "@bpmn-lean/engine-api";
+import { createEngineHostRuntime, engineProcessLocatorForCanonicalProcess, engineProcessWorkflowId, setEngineProcessVariables } from "@bpmn-lean/engine-api";
 import { decodeWorkClaimResult, decodeWorkCompletionResult, enginePopulationPath, instanceSearchPath, workTaskClaimPath, workTaskCompletionPath } from "@bpmn-lean/platform-contracts";
 import type { PublicWorkTaskId } from "@bpmn-lean/platform-contracts";
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
@@ -34,14 +34,16 @@ export type Temporal = Readonly<{
   serve: () => Promise<void>;
   /** Deletes the running instance and waits until the server holds nothing of it. One that has ended can take the server a minute. */
   forget: (processInstanceId: string) => Promise<void>;
+  /** Changes a variable of the instance until its chain goes on in a new Run, at most `changes` times, and tells how often it did. */
+  rollOver: (processInstanceId: string, changes: number) => Promise<number>;
   stop: () => Promise<void>;
 }>;
 
-/** Temporal with its state in `file`, which is empty where there is no such file. */
-export async function startTemporal(file: string): Promise<Temporal> {
+/** Temporal with its state in `file`, which is empty where there is no such file, and with further arguments of its server. */
+export async function startTemporal(file: string, serverArguments: readonly string[] = []): Promise<Temporal> {
   const environment = await withDeadline(createCachedLocalEnvironment({
     identity: "bpmn-restore-server", downloadDirectory: fileURLToPath(new URL(".cache/temporal-cli/", root)), // Readers of such a file, the backup among them, never keep the server from writing.
-    serverArguments: ["--db-filename", file, "--sqlite-pragma", "journal_mode=WAL"],
+    serverArguments: ["--db-filename", file, "--sqlite-pragma", "journal_mode=WAL", ...serverArguments],
   }), startMs, "the start of Temporal");
   const namespace = environmentNamespace(environment);
   let worker: ShowcaseWorker | null = null;
@@ -65,6 +67,27 @@ export async function startTemporal(file: string): Promise<Temporal> {
       for (const endsAt = Date.now() + waitMs; !await isGone(); await delay(100)) {
         if (Date.now() > endsAt) throw new Error("Temporal still holds the deleted instance");
       }
+    },
+    rollOver: async (processInstanceId, changes) => {
+      const chain = environment.client.workflow.getHandle(engineProcessWorkflowId(taskQueue, processInstanceId));
+      const firstRun = (await chain.describe()).runId;
+      const runtime = createEngineHostRuntime({
+        address: environment.address, tls: null, namespace, taskQueue, connectTimeoutMs: 5_000, reportFailure: (error) => { console.error(error); },
+        served: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
+      });
+      try {
+        for (let change = 1; change <= changes; change += 1) {
+          const changed = await setEngineProcessVariables({
+            host: runtime.host, locator: engineProcessLocatorForCanonicalProcess(taskQueue, processInstanceId), hostingProcessInstanceId: processInstanceId,
+            commandId: `change-${String(change)}`, subject: { processInstanceId }, values: [{ name: "change", value: { kind: "string", value: String(change) } }],
+          }, Date.now() + waitMs);
+          if ((await chain.describe()).runId !== firstRun) return change;
+          if (changed.kind !== "semantic" || changed.outcome !== "committed") throw new Error(JSON.stringify(changed));
+        }
+      } finally {
+        await runtime.close();
+      }
+      throw new Error(`the instance kept its first Run after ${String(changes)} changes`);
     },
     stop: async () => {
       try {
