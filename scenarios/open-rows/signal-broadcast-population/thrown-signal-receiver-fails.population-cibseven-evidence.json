@@ -1,0 +1,152 @@
+{
+  "kind": "cibSevenPopulationEvidence",
+  "scenario": {
+    "id": "signal-broadcast-population-thrown-signal-receiver-fails",
+    "sha256": "0547a5bcce5d2a2cb0c1062ca5f9797c20e2f14b901c1bed261cb22ba7ab5e46"
+  },
+  "profile": {
+    "id": "cibseven-2.2.0",
+    "sha256": "9287db90c72ffba2e024e3327d9f6a1ba59092b8322be4f4e140ce57a03f3001"
+  },
+  "producer": {
+    "engine": "CIB Seven",
+    "engineVersion": "2.2.0",
+    "engineRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "runner": "cibseven-oracle",
+    "java": "21",
+    "database": "H2 2.3.232",
+    "timeZone": "UTC"
+  },
+  "projection": {
+    "id": "cib-population-result"
+  },
+  "result": {
+    "deployments": [
+      {
+        "deploymentId": 1,
+        "definitionRef": "shift-catch-audit",
+        "versions": [
+          {
+            "key": "Process_ShiftCatchAudit",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      },
+      {
+        "deploymentId": 2,
+        "definitionRef": "shift-awaiting",
+        "versions": [
+          {
+            "key": "Process_ShiftTill",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      },
+      {
+        "deploymentId": 3,
+        "definitionRef": "till-count",
+        "versions": [
+          {
+            "key": "Process_TillCount",
+            "version": 1
+          }
+        ],
+        "outcome": {
+          "kind": "deployed"
+        }
+      }
+    ],
+    "steps": [],
+    "inputFailures": [
+      {
+        "commandId": "s04-complete-CountTill-1",
+        "outcome": "rolledBack"
+      }
+    ],
+    "processStates": [
+      {
+        "kind": "state",
+        "instanceId": "Audit_1",
+        "status": "running",
+        "logicalTimeMs": 10,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Audit_1",
+              "elementId": "CatchShiftClosed",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "signal",
+              "name": "shift-closed",
+              "payload": false
+            },
+            "input": "deliver"
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "instanceId": "Count_1",
+        "status": "running",
+        "logicalTimeMs": 10,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Count_1",
+              "elementId": "CountTill",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "userTask",
+              "name": "Count the till",
+              "assignee": null,
+              "candidateUsers": [],
+              "candidateGroups": [],
+              "formKey": null,
+              "formFields": [],
+              "dueDate": null,
+              "followUpDate": null,
+              "priority": null,
+              "inputs": []
+            },
+            "input": "command"
+          }
+        ]
+      },
+      {
+        "kind": "state",
+        "instanceId": "Reconcile_1",
+        "status": "running",
+        "logicalTimeMs": 10,
+        "variables": [],
+        "openWaits": [
+          {
+            "id": {
+              "processInstanceId": "Reconcile_1",
+              "elementId": "CatchShiftClosed",
+              "activation": 1
+            },
+            "definition": null,
+            "detail": {
+              "kind": "signal",
+              "name": "shift-closed",
+              "payload": false
+            },
+            "input": "deliver"
+          }
+        ]
+      }
+    ]
+  }
+}
