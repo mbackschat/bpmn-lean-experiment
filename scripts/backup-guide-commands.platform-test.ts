@@ -27,6 +27,8 @@ const guideRunners: readonly Runner[] = [
   { file: "platform/modules/definitions/test/support/single-record-repair-contract.ts", headings: headingsOfDefinitionRepairs },
   { file: "platform/modules/operate/test/support/instance-search-anew-contract.ts", headings: ["Beginning the search for instances anew"] },
   { file: "platform/modules/operate/test/support/incident-action-repository-contract.ts", headings: ["Who acted on an instance"] },
+  { file: "platform/modules/operate/test/support/instance-release-repository-contract.ts", headings: ["Who acted on an instance"] },
+  { file: "platform/modules/work/test/support/work-repository-contract.ts", headings: ["Who acted on an instance"] },
   { file: "scripts/evaluation-distribution-restart.ts", headings: headingsRunWithCompose },
   { file: "scripts/backup-guide-commands.platform-test.ts", headings: ["Local mode", "If a file of the local mode is damaged or missing"] },
 ];
@@ -64,6 +66,11 @@ test("every local file that the guide names is one that the server opens", async
   const opened: ReadonlySet<string> = new Set(Object.values(LocalStoreFile));
   assert.ok(named.size > 0);
   assert.deepEqual([...named].filter((file) => !opened.has(file)), []);
+});
+
+test("who acted on an instance is asked in the same words of the one shared database and of the two local files", async () => {
+  const [shared, ...local] = await printedBlocks(guide, "Who acted on an instance", "sql");
+  assert.deepEqual([local.length, local.join("\n\n")], [2, inLocalMode(shared!)]);
 });
 
 test("the two files with the query for damaged records ask the same, and each kind of installation has its own", async () => {

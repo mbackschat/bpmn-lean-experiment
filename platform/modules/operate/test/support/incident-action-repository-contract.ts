@@ -14,7 +14,7 @@ import type {
   ProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 import { incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
-import { guide, inLocalMode, printedBlocks } from "../../../../../scripts/backup-guide-commands.ts";
+import { inLocalMode, printedBlocks, printedStatements } from "../../../../../scripts/backup-guide-commands.ts";
 import { processPublication } from "./process-instance-repository-contract.ts";
 
 export type IncidentRepositoryContractFixture = Readonly<{
@@ -265,11 +265,9 @@ export function registerIncidentActionRepositoryContract(
       const cancelled = cancellationBinding("a cancellation");
       const waits = incidentBinding("b waits", "operator-b", 2);
       for (const binding of [cancelled, waits]) await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"));
-      const [[shownTo, inFile], [openTo, openInFile]] = [
-        await printedBlocks(guide, "Who acted on an instance", "sql"),
-        await printedBlocks(new URL("../../../../apps/postgresql-migrate/README.md", import.meta.url), "If you go on all the same", "sql"),
-      ];
-      assert.deepEqual([inFile, openInFile], [inLocalMode(shownTo!), inLocalMode(openTo!)]);
+      const [shownTo] = await printedStatements("Who acted on an instance");
+      const [openTo, openInFile] = await printedBlocks(new URL("../../../../apps/postgresql-migrate/README.md", import.meta.url), "If you go on all the same", "sql");
+      assert.equal(openInFile, inLocalMode(openTo!));
       const open = (actor: string, action_kind: string) => ({ instance: "incident-instance", action_kind, state: "reserved", actor });
       assert.deepEqual(await fixture.ask(openTo!), [open("operator-a", "cancelInstance"), open("operator-b", "retryIncident")]);
 
@@ -277,10 +275,13 @@ export function registerIncidentActionRepositoryContract(
       const committed = incidentAudit(cancelled, "committed");
       await fixture.incidents.recordOutcome(cancelled, outcome(cancelled, "committed"), committed);
       await fixture.ask("UPDATE bpmn_platform.operate_incident_action_audit_outbox SET event_json = '{' WHERE action_outcome = 'reserved' AND action_id = convert_to('a cancellation', 'UTF8')");
+      // A byte that is no text of its own, which must not end the whole answer.
+      await fixture.ask("UPDATE bpmn_platform.operate_incident_actions SET actor_id = decode('\\377', 'escape') WHERE action_id = convert_to('b waits', 'UTF8')");
       const shown = await fixture.ask(shownTo!.replace("the ID of the instance", "incident-instance"));
-      assert.deepEqual(shown.map(({ actor, action_kind, state }) => [actor, action_kind, state]),
-        [["operator-a", "cancelInstance", "committed"], ["operator-b", "retryIncident", "reserved"], ["operator-a", "cancelInstance", "committed"]]);
+      const first = ["a cancellation", "operator-a", "cancelInstance", "committed"];
+      assert.deepEqual(shown.map(({ action, actor, action_kind, state }) => [action, actor, action_kind, state]), [first, ["b waits", "\\377", "retryIncident", "reserved"], first]);
       assert.deepEqual([shown[0]!.event_json, JSON.parse(String(shown[2]!.event_json))], ["{", committed]);
+      await fixture.ask("UPDATE bpmn_platform.operate_incident_actions SET actor_id = convert_to('operator-b', 'UTF8') WHERE action_id = convert_to('b waits', 'UTF8')");
       assert.deepEqual(await fixture.ask(openTo!), [open("operator-b", "retryIncident")]);
     } finally {
       await fixture.dispose();

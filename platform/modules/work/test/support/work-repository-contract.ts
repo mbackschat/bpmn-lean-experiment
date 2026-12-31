@@ -23,6 +23,8 @@ import type {
   WorkTaskReference,
 } from "@bpmn-lean/platform-work";
 
+import { printedStatements } from "../../../../../scripts/backup-guide-commands.ts";
+
 export type ContractWorkRepository = Readonly<{
   recordConfirmedProcessInstance(publication: ConfirmedProcessWorkPublication): Promise<void>;
   getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null>;
@@ -49,6 +51,8 @@ export type ContractWorkRepository = Readonly<{
 type ContractHarness = Readonly<{
   first: ContractWorkRepository;
   second: ContractWorkRepository;
+  /** The rows of one statement in the words of PostgreSQL. */
+  ask(statement: string): Promise<readonly Readonly<Record<string, unknown>>[]>;
   dispose(): Promise<void>;
 }>;
 
@@ -183,6 +187,30 @@ export function registerWorkRepositoryContract(
         (await harness.first.listUndeliveredAuditEvents()).map(({ ordinal }) => ordinal),
         [2, 3, 4],
       );
+    } finally {
+      await harness.dispose();
+    }
+  });
+
+  test(`${label}: the guide's query names who acted on the tasks of one instance, beside an event that is damaged`, async () => {
+    const harness = await create();
+    try {
+      const [first, longer] = [{ ...task, hostingProcessInstanceId: "order-1" }, { ...task, hostingProcessInstanceId: "order-10" }];
+      const about = <Input extends WorkClaimTransitionInput | WorkReleaseTransitionInput>(input: Input, on: WorkTaskReference): Input => ({
+        ...input, task: on,
+        audit: Object.fromEntries(Object.entries(input.audit).map(([outcome, event]) => [outcome, { ...event, hostingProcessInstanceId: on.hostingProcessInstanceId }])),
+      });
+      for (const { hostingProcessInstanceId: processInstanceId } of [first, longer]) {
+        await harness.first.recordConfirmedProcessInstance({ ...publication, instance: { ...publication.instance, processInstanceId } });
+      }
+      await harness.first.claimTask(about(claimInput("claim-1", "ada", 0, "c1"), first));
+      await harness.first.claimTask(about(claimInput("claim-2", "bob", 0, "c2"), longer));
+      await harness.first.releaseTask(about(releaseInput("release-1", "ada", 1, "r1"), first));
+      await harness.ask("UPDATE bpmn_platform.work_audit_outbox SET event_json = replace(event_json, '}', '') WHERE action_outcome = 'released'");
+      const [, , acted] = await printedStatements("Who acted on an instance");
+      const rows = await harness.ask(acted!.replace("the ID of the instance", "order-1"));
+      assert.deepEqual(rows.map(({ ordinal, action_outcome }) => [Number(ordinal), action_outcome]), [[1, "claimed"], [3, "released"]]);
+      for (const { event_json } of rows) assert.match(String(event_json), /"actorId":"ada"/u);
     } finally {
       await harness.dispose();
     }

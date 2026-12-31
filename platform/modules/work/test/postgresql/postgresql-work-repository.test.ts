@@ -68,6 +68,7 @@ if (baseUrl === undefined) {
     return {
       first: new PostgresqlWorkRepository(runtime),
       second: new PostgresqlWorkRepository(runtime),
+      ask: async (text) => (await runtime.query({ text })).rows,
       dispose: async () => undefined,
     };
   });

@@ -12,7 +12,7 @@ import type { KnownEnginePopulation } from "@bpmn-lean/platform-operate";
 import { completedPage, firstPage, pageOf, registration } from "./execution-publication-fixture.ts";
 import { occurrenceFirstPage } from "./flow-node-occurrence-fixture.ts";
 import { knownEngine } from "./support/engine-population-repository-contract.ts";
-import { day, exerciseContradictedInstance, exerciseDamagedCounts, exerciseDamagedInFront, exerciseMistakenDecoder, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId } from "./support/instance-release-repository-contract.ts";
+import { day, exerciseContradictedInstance, exerciseDamagedCounts, exerciseDamagedInFront, exerciseMistakenDecoder, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, exerciseWhoReleased, hour, releaseId } from "./support/instance-release-repository-contract.ts";
 import { sqliteInstanceReleaseStore } from "./support/sqlite-instance-release-store.ts";
 
 type Answer = "missing" | "running" | "ended" | "undecided" | "otherInstance";
@@ -62,6 +62,7 @@ const changed = (...entries: readonly (readonly [string, string])[]) =>
   ({ kind: "refused", refused: { reason: "unknownInstancesChanged", changed: entries.map(([processInstanceId, why]) => ({ processInstanceId, why })) } });
 
 test("local mode tells which instances are unknown, and which of them too early", async () => { await exerciseUnknownInstances(sqliteInstanceReleaseStore().store); });
+test("local mode tells by the guide's query who released an instance", async () => { await exerciseWhoReleased(sqliteInstanceReleaseStore().store); });
 test("local mode offers for release what a release can read", async () => { await exerciseContradictedInstance(sqliteInstanceReleaseStore().store); });
 test("local mode offers the sound instances behind 200 damaged ones", async () => { await exerciseDamagedInFront(sqliteInstanceReleaseStore().store); });
 test("local mode hides one instance alone at a mistake in the program", async () => { await exerciseMistakenDecoder(sqliteInstanceReleaseStore().store); });

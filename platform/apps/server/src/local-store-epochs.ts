@@ -22,7 +22,7 @@ export type LocalStoreSchema = Readonly<{
  *
  * A start makes every store before it writes a row to any, and every release whose stores this one opens had all of them.
  * So a missing or empty file is a store still to be made only where none holds data. Beside data it is lost, and a new
- * one would not fit the others: an audit store that begins anew refuses the next event, and with it every action.
+ * one would not fit the others: an audit store that begins anew never takes the next event, so no history could be shown again.
  * A store that a later release adds is missing in every sound directory, so that release must except it here for as long
  * as another store has an epoch from before.
  */
