@@ -68,7 +68,7 @@ export {
 } from "./untaken-steps.js";
 export {
   FailingReason, PopulationPart, PopulationStandCause, failingChainsShown,
-  type FailingChain, type FailingChains, type FailingPart, type PopulationStand, type PopulationStanding,
+  type FailingChain, type FailingChains, type FailingPart, type InstanceAsk, type PopulationStand, type PopulationStanding,
 } from "./failing-step.js";
 export { scriptFailureReason, type ScriptFailureReason } from "./script-ends.js";
 export { sendLimitEpochMs, sendingBefore, sendingOnce } from "./send-limit.js";

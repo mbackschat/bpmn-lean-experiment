@@ -409,7 +409,7 @@ COMMIT;
 
 ## If the engine waits for one instance without an end
 
-The Incidents page names an instance that the engine waits for and that does not answer. Mostly the engine gives it up by itself, after at least ten minutes. It does not give up one thing: Signals that this instance sent itself and that only the instance can still name. To go on without them would lose them, and nobody would hear of it. Until this is settled nothing goes on for anybody: no Message, no Signal, no Timer start and no new deployment. It is rare, since the release has to change in the moment in which the instance sends.
+The Incidents page names an instance that the engine waits for and that does not answer. If the page says that the instance does not confirm a Message, a Signal or its start, this section is not for you: go on [here](../platform/apps/server/README.md#an-instance-that-does-not-answer). Of the others the engine gives most up by itself, after at least ten minutes. It does not give up Signals that this instance sent itself and that only the instance can still name. To go on without them would lose them, and nobody would hear of it. Until this is settled nothing goes on for anybody: no Message, no Signal, no Timer start and no new deployment. It is rare, since the release has to change in the moment in which the instance sends.
 
 It is this case if the page still names the same instance, and no other beside it, after an hour, and the log of the engine Worker has the line “an instance does not say which Signals it threw; its history is read for them”. The line names the Workflow of the instance.
 

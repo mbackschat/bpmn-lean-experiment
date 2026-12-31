@@ -10,7 +10,7 @@
  * way, by the life, the number and the occurrence it names.
  */
 import { scriptProtocol } from "@bpmn-lean/kernel";
-import { CapacityBound, NotTakenError, PopulationStandCause, capacityCode, scriptFailureReason, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type ScriptFailureReason, type UntakenReading, type WaitingRoom, type WaitingSteps } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, NotTakenError, PopulationStandCause, capacityCode, scriptFailureReason, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type InstanceAsk, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type ScriptFailureReason, type UntakenReading, type WaitingRoom, type WaitingSteps } from "@bpmn-lean/temporal-host/host";
 
 import { commandIdentifierRefusal } from "./command-identifier.js";
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
@@ -162,12 +162,13 @@ export type EngineUnansweredMessage = EngineToldMessage & Readonly<{
 }>;
 
 /**
- * One cause. An instance that does not answer the engine is named, `null` for one that the engine did not start, with how many
- * more it knows by now not to answer, and the Message that waits for it, `null` where it is a Signal.
+ * One cause. An instance that does not answer the engine is named, `null` for one that the engine did not start, with what the
+ * engine wants of it, how many more it knows by now not to answer, and the Message that waits for it, `null` where it is a
+ * Signal or a Timer.
  */
 export type EngineStand =
   | Readonly<{ cause: Exclude<PopulationStand["cause"], PopulationStandCause.InstanceSilent>; sinceEpochMs: number | null }>
-  | Readonly<{ cause: PopulationStandCause.InstanceSilent; sinceEpochMs: number; processInstanceId: string | null; others: number; message: EngineToldMessage | null }>;
+  | Readonly<{ cause: PopulationStandCause.InstanceSilent; sinceEpochMs: number; asked: InstanceAsk; processInstanceId: string | null; others: number; message: EngineToldMessage | null }>;
 
 /**
  * What the engine says of itself (`PopulationHost.standing`); `known` is false where it gave no answer, and the rest then empty.
@@ -233,8 +234,8 @@ async function ingressReading(host: EngineHost): Promise<EngineIngressReading> {
 
 function engineStand(stand: PopulationStand): EngineStand {
   if (stand.cause !== PopulationStandCause.InstanceSilent) return { cause: stand.cause, sinceEpochMs: stand.sinceMs };
-  const { cause, sinceMs, chain, others, message } = stand;
-  return { cause, sinceEpochMs: sinceMs, processInstanceId: retainedInstanceId(chain.memo), others, message };
+  const { cause, sinceMs, asked, chain, others, message } = stand;
+  return { cause, sinceEpochMs: sinceMs, asked, processInstanceId: retainedInstanceId(chain.memo), others, message };
 }
 
 /**

@@ -43,7 +43,7 @@ export const EngineStandCause = {
   ShardLost: "shardLost",
   /** A call that the engine needs fails for good. */
   ActionFailed: "actionFailed",
-  /** It waits for an instance that does not answer, and goes on by itself. */
+  /** It waits for an instance that does not answer, and goes on by itself only where it looks at it (`InstanceAsk`). */
   InstanceSilent: "instanceSilent",
   /** What it does now takes too long. */
   StepWaits: "stepWaits",
@@ -52,6 +52,18 @@ export const EngineStandCause = {
 } as const;
 
 export type EngineStandCause = typeof EngineStandCause[keyof typeof EngineStandCause];
+
+/** What the engine wants of an instance that does not answer. */
+export const InstanceAsk = {
+  /** Whether it waits for something, or which Signals it sent. */
+  Look: "look",
+  /** That it confirms a Message or a Signal. Nobody else can tell whether it took it, so the engine never gives this up. */
+  Delivery: "delivery",
+  /** That it confirms its own start, which the engine never gives up either. */
+  Start: "start",
+} as const;
+
+export type InstanceAsk = typeof InstanceAsk[keyof typeof InstanceAsk];
 
 /**
  * A Message by the version it was sent to, `null` where nobody can tell it, and the ID that the model gives it, `null` where it
@@ -80,11 +92,11 @@ export const unansweredMessagesShown = 16;
 /**
  * `since` is `null` where the engine keeps no time of it. An instance that does not answer is named, `null` where the platform
  * has no record of it, `others` counts those more that the engine knows by now not to answer, and `message` is the Message that
- * waits for it, `null` where it is a Signal.
+ * waits for it, `null` where it is a Signal or a Timer.
  */
 export type PublicEngineStand = DeepReadonly<
   | { cause: Exclude<EngineStandCause, typeof EngineStandCause.InstanceSilent>; since: string | null }
-  | { cause: typeof EngineStandCause.InstanceSilent; since: string; instance: PublicProcessInstanceIdentity | null; others: number; message: PublicToldMessage | null }
+  | { cause: typeof EngineStandCause.InstanceSilent; since: string; asked: InstanceAsk; instance: PublicProcessInstanceIdentity | null; others: number; message: PublicToldMessage | null }
 >;
 
 /** How many the engine holds of something of which it takes only `limit`. */
@@ -300,8 +312,10 @@ function decodeIngress(value: unknown, label: string): PublicEngineIngress {
     const cause = causeOrder.find((one) => one === readOwn(item, "cause"));
     if (cause === undefined) throw new TypeError(`${at}.cause is not public`);
     if (cause === EngineStandCause.InstanceSilent) {
-      requireExactKeys(item, at, ["cause", "instance", "message", "others", "since"]);
-      return { cause, since: decodeCanonicalUtcInstant(readOwn(item, "since"), `${at}.since`), instance: decodeNamed(readOwn(item, "instance"), `${at}.instance`),
+      requireExactKeys(item, at, ["asked", "cause", "instance", "message", "others", "since"]);
+      const asked = Object.values(InstanceAsk).find((one) => one === readOwn(item, "asked"));
+      if (asked === undefined) throw new TypeError(`${at}.asked is not public`);
+      return { cause, since: decodeCanonicalUtcInstant(readOwn(item, "since"), `${at}.since`), asked, instance: decodeNamed(readOwn(item, "instance"), `${at}.instance`),
         others: requireNonnegativeSafeInteger(readOwn(item, "others"), `${at}.others`), message: decodeToldMessage(readOwn(item, "message"), `${at}.message`) };
     }
     requireExactKeys(item, at, ["cause", "since"]);

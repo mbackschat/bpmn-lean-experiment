@@ -57,7 +57,7 @@ export enum PopulationStandCause {
   ShardLost = "shardLost",
   /** A call of its ingress fails for good (`actionFailedCode`). */
   ActionFailed = "actionFailed",
-  /** Its ingress asks an instance that does not answer, and goes on by itself once the wait for that one is over (`population-silent.ts`). */
+  /** Its ingress waits for an instance that does not answer: by itself it goes on only past one that it looks at (`population-silent.ts`). */
   InstanceSilent = "instanceSilent",
   /** What its ingress does now takes too long, mostly since a Workflow it asks does not answer. */
   StepWaits = "stepWaits",
@@ -72,13 +72,19 @@ export type ToldChain = Pick<FailingChain, "workflowId" | "memo">;
 export type RefusedMessage = Omit<UnansweredMessage, "workflowId"> & Readonly<{ chain: ToldChain }>;
 
 /**
+ * What the ingress wants of an instance that does not answer: to know whether it waits for something or which Signals it threw,
+ * or that it confirms an input or its own start, of which nobody else can tell whether it took them.
+ */
+export type InstanceAsk = "look" | "delivery" | "start";
+
+/**
  * `sinceMs` is `null` where the ingress keeps no time: it tells that of a step or a deployment alone, and that of a silent
  * instance is its step's. `chain` is the instance, `others` how many more the ingress knows by now to be silent, and `message`
- * the Message that waits for it, `null` where it is a Signal.
+ * the Message that waits for it, `null` where it is a Signal or a Timer.
  */
 export type PopulationStand =
   | Readonly<{ cause: Exclude<PopulationStandCause, PopulationStandCause.InstanceSilent>; sinceMs: number | null }>
-  | Readonly<{ cause: PopulationStandCause.InstanceSilent; sinceMs: number; chain: ToldChain; others: number; message: ToldMessage | null }>;
+  | Readonly<{ cause: PopulationStandCause.InstanceSilent; sinceMs: number; asked: InstanceAsk; chain: ToldChain; others: number; message: ToldMessage | null }>;
 
 /** What a population tells an operator of itself. */
 export interface PopulationStanding {

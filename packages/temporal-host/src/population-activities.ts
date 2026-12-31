@@ -696,6 +696,16 @@ async function continued<Place, Answer>(clock: () => number, readable: (left: un
 /** How far the history of an instance was read for the Signals it threw, and the instance once neither it nor its history told them, for whoever looks from outside (`silent-places.ts`). */
 type IntentsPlace = Partial<HistoryPlace> & { readonly workflowId?: string; readonly seenMs?: number };
 
+/**
+ * Leaves the chain that is to confirm an input or its start for whoever asks why the ingress stands (`silent-places.ts`), from
+ * the second attempt on: the first may still succeed, or have waited for a Worker. No attempt reads it.
+ */
+function confirming(workflowId: string): void {
+  const context = Context.current();
+  const { attempt, currentAttemptScheduledTimestampMs: seenMs } = context.info;
+  if (attempt > 1) context.heartbeat({ workflowId, seenMs });
+}
+
 /** The places the attempts of `readPopulationIntents` leave for the next one in their heartbeats, which the server keeps. Each ends itself as a page's does (`continued`). */
 function intentsPlaces(clock: () => number): ReadPlaces & { readonly left: IntentsPlace; readonly unanswered: (workflowId: string) => void } {
   const context = Context.current();
@@ -838,6 +848,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery, performing: request.performing };
       const handle = client.workflow.getHandle(request.workflowId);
       let paused = request.paused ?? 0;
+      confirming(request.workflowId);
       // What it came to if the chain's Run takes no Update any more, or refuses it as nobody here knows, and the chain holds no record of it.
       let unrecorded: ReachOutcome = { kind: "failed", failure: populationPort.capacityFailure(capacityCode(CapacityBound.Updates)) };
       const told = await unlessGone(client, request.workflowId, () => unlessSpent("populationDeliver", async () => {
@@ -887,6 +898,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       const workflowId = processInstanceWorkflowId(request.population, request.instanceId);
       const held = await askDeployment(client, request.population, request.deploymentId, (deployment) => deployment.query(deploymentProgramQuery));
       if (held === null) return startedBefore(client, workflowId, request.reach);
+      confirming(workflowId);
       const start = new WithStartWorkflowOperation<(args: RunProcessArgs) => Promise<ProcessResult>>(workflowType, {
         workflowId,
         taskQueue: engineQueue(),

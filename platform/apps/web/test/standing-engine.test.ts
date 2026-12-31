@@ -24,7 +24,7 @@ const render = (view: View, openInstance?: (processInstanceId: string) => void):
   renderToStaticMarkup(createElement(StandingEngineSection, { view, ...(openInstance === undefined ? {} : { openInstance }) })).replaceAll("<!-- -->", "");
 const instance = { processInstanceId: "order-1", definition: { processId: "Order", version: 3, sourceDigest: "a".repeat(64), deploymentId: "d" } } as unknown as NonNullable<Extract<PublicEngineStand, { cause: "instanceSilent" }>["instance"]>;
 /** One stand of each cause, without a time where the engine may keep none. */
-const standOf = (cause: EngineStandCause): PublicEngineStand => cause === EngineStandCause.InstanceSilent ? { cause, since: "2026-12-28T00:00:00.000Z", instance, others: 0, message: null } : { cause, since: null };
+const standOf = (cause: EngineStandCause): PublicEngineStand => cause === EngineStandCause.InstanceSilent ? { cause, since: "2026-12-28T00:00:00.000Z", asked: "look", instance, others: 0, message: null } : { cause, since: null };
 
 test("a standing ingress is told in plain words, with the reason, since when, and what an operator can and must not do", () => {
   const html = render(standing([part()]));
@@ -88,6 +88,26 @@ test("an instance that the engine waits for is named with the way to its page, h
   for (const [message, text] of [[{ process, messageId: "Message_Paid" }, "Message <code>Message_Paid</code> of <code>Payment</code> version 2 waits for this."],
     [{ process, messageId: null }, "A Message of <code>Payment</code> version 2 waits for this."], [{ process: null, messageId: null }, "A Message waits for this."]] as const) assert.ok(read({ ...silent, message }).includes(text), text);
   assert.equal(tellsStandingEngine(saying(silent)), true, "the page is not empty");
+});
+
+test("an instance that does not confirm what it was handed, or its start, is named with advice that harms nobody, since nobody can tell whether it took it", () => {
+  const silent = standOf("instanceSilent") as Extract<PublicEngineStand, { cause: "instanceSilent" }>;
+  const message = { process: { processId: "Payment", version: 2 }, messageId: "Message_Paid" };
+  const read = (over: Partial<typeof silent>) => render(saying({ ...silent, ...over }), () => undefined).replaceAll(/\s+/gu, " ");
+  const paid = "Message <code>Message_Paid</code> of <code>Payment</code> version 2";
+  for (const [over, texts] of [
+    [{ asked: "delivery", message }, ["The engine handed something to an instance that does not confirm it:", `It is ${paid}.`, "whether it took the Message, so do not send it again", "Cancel Process on its page gets no answer"]],
+    [{ asked: "delivery" }, ["The engine handed something to an instance that does not confirm it:", "It is a Signal.", "whether it took the Signal, so do not send it again"]],
+    [{ asked: "start", message }, ["The engine began an instance that does not confirm its start:", `${paid} starts it.`, "Do not terminate it", "ask whoever maintains the engine"]],
+    [{ asked: "start" }, ["The engine began an instance that does not confirm its start:", "Do not terminate it"]],
+  ] as const) {
+    const html = read(over);
+    for (const text of ["<code>Order</code> version 3", "Open Process instance order-1", '<time dateTime="2026-12-28T00:00:00.000Z">', "First wait", "does not give this up by itself", "Steps the engine fails to carry out", ...texts]) assert.ok(html.includes(text), text);
+    assert.doesNotMatch(html, /gives it up|send it again as a new one|somebody who runs Temporal can terminate|15 minutes|To change the release/u);
+    const advice = /<p>(First wait.*?)<\/p>/u.exec(html)?.[1] ?? assert.fail("no advice");
+    assert.ok(advice.split(" ").length <= 120, String(advice.split(" ").length));
+  }
+  assert.doesNotMatch(read({ asked: "start" }), /Message_Paid|Message starts it/u, "a Timer or a Signal starts it");
 });
 
 test("an engine that stands tells by what a completion without an answer is known to count, and of which tasks that is so", () => {

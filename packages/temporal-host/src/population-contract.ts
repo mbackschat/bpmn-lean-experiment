@@ -183,7 +183,7 @@ export interface IngressStanding {
   readonly deploymentSinceMs: number | null;
   readonly waiting: WaitingRoom;
   readonly notices: SignalNotices;
-  /** The Message whose receivers it looks for now, `null` while it does something else. */
+  /** The Message whose receivers it looks for now, or that it delivers or starts an instance with, `null` while it does something else. */
   readonly looksFor: ToldMessage | null;
   readonly unanswered: UnansweredMessages;
 }

@@ -294,7 +294,11 @@ On the web page, a new start ID is a reload and a new start. The row of the old 
 
 ## An instance that does not answer
 
-The Incidents page names an instance that did not answer when the engine asked it for a Message. While it stays silent, every such Message to its version is refused, also those for other instances. **Terminate one last:** its work is then lost, and nothing brings it back.
+The Incidents page names an instance in one of three cases. **Terminate one last, and in the third case never:** its work is then lost, and nothing brings it back.
+
+- **The engine asked it whether it waits for a Message, and it did not answer.** While it stays silent, every such Message to its version is refused, also those for other instances.
+- **The engine handed it a Message or a Signal, and it does not confirm it.** Nobody can tell whether it took it, so do not send it again. All other Messages, Signals and new starts wait behind it, and the engine does not give it up by itself.
+- **The engine began it, and it does not confirm its start.** Everything waits behind this too. Begin no other in its place, wait, and look for the cause as in step 2. If it lasts, ask whoever maintains the engine, and do nothing else of what follows.
 
 1. **Did a release just change?** Then go on with step 2 at once. Otherwise wait first: after a start of the engine Workers a healthy instance can take an hour or longer to answer. It answers again once its own page shows its status. The line on the Incidents page changes only when the engine asks it the next time, as with the next such Message.
 2. **Look for the cause.** The same page may name the instance under "Steps the engine fails to carry out", with the reason. If not, read the log of the engine Worker since its last start. An older line may come from a release that runs no more, and only instances that were asked have one.
@@ -314,7 +318,7 @@ The Incidents page names an instance that did not answer when the engine asked i
    3. Start the engine Workers of the release before. Never run both at once.
 
    An instance that the present release has begun may then fail in its turn.
-4. **Was it never changed, and does the log have the error of step 2 for this instance?** Then somebody who runs Temporal can terminate its Workflow there. Use Terminate and not Cancel, which such an instance does not answer. Others may stand behind it, since a refusal names only the first: if the next one names another instance, terminate no more and ask whoever maintains the engine.
+4. **Was it never changed, does the log have the error of step 2 for this instance, and did the instance confirm its start?** Then somebody who runs Temporal can terminate its Workflow there. Use Terminate and not Cancel, which such an instance does not answer. Others may stand behind it, since a refusal names only the first: if the next one names another instance, terminate no more and ask whoever maintains the engine.
 
 ## The keys of called instances
 

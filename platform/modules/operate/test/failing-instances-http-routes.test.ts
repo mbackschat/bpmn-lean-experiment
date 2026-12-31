@@ -74,12 +74,12 @@ test("the engine's own parts are told by kind and reason, with their number and 
 });
 
 test("an instance that does not answer the engine is named where the platform knows it, with how many more", async () => {
-  const silent = (told: string | null) => ({ cause: "instanceSilent" as const, sinceEpochMs: 5_000, processInstanceId: told, others: 3, message: told === null ? null : { deploymentId: 7, messageId: "Message_Paid" } });
+  const silent = (told: string | null) => ({ cause: "instanceSilent" as const, sinceEpochMs: 5_000, asked: "delivery" as const, processInstanceId: told, others: 3, message: told === null ? null : { deploymentId: 7, messageId: "Message_Paid" } });
   for (const [told, named, reported] of [["waits", instance("waits"), 0], ["foreign", null, 0], [null, null, 0], ["damaged", null, 1]] as const) {
     const { ask, reports } = platform(async () => ({ instances: [], more: false, engine: { ...goesOn, ingress: { ...going, stands: [silent(told), { cause: "stepWaits", sinceEpochMs: 5_000 }] } } }),
       { waits: true, damaged: "unreadable" }, true, async (deploymentId) => ({ processId: "Order", version: deploymentId - 4 }));
     const { engine } = (await ask()).body as { engine: { ingress: { stands: object } } };
-    assert.deepEqual(engine.ingress.stands, [{ cause: "instanceSilent", since: "1970-01-01T00:00:05.000Z", instance: named, others: 3,
+    assert.deepEqual(engine.ingress.stands, [{ cause: "instanceSilent", since: "1970-01-01T00:00:05.000Z", asked: "delivery", instance: named, others: 3,
       message: told === null ? null : { process: { processId: "Order", version: 3 }, messageId: "Message_Paid" } }, { cause: "stepWaits", since: "1970-01-01T00:00:05.000Z" }]);
     assert.equal(reports.length, reported);
   }

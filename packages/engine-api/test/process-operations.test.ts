@@ -216,10 +216,10 @@ test("what the ingress says of itself is told beside the instances, and its sile
       { atEpochMs: 5_000, processInstanceId: null, reached: 890 },
     ], failedSignals: reasons.map(([, reason]) => ({ ...line, reason })), unansweredMessages: [], unansweredSinceEpochMs: null });
   const { memo } = (await host.processes.describe(workflowId))!;
-  const waits = async (named: typeof memo) => (await asking(async () => ({ stands: [{ cause: EngineStandCause.InstanceSilent, sinceMs: 7_000, chain: { workflowId, memo: named }, others: 2, message: { deploymentId: 4, messageId: "M" } }],
+  const waits = async (named: typeof memo) => (await asking(async () => ({ stands: [{ cause: EngineStandCause.InstanceSilent, sinceMs: 7_000, asked: "delivery", chain: { workflowId, memo: named }, others: 2, message: { deploymentId: 4, messageId: "M" } }],
     waiting, notices: { cut: [], failed: [] }, unanswered: { sinceMs: null, messages: [] } }))).ingress.stands;
-  assert.deepEqual(await waits(memo), [{ cause: EngineStandCause.InstanceSilent, sinceEpochMs: 7_000, processInstanceId: "incident-instance", others: 2, message: { deploymentId: 4, messageId: "M" } }]);
-  assert.deepEqual(await waits(null), [{ cause: EngineStandCause.InstanceSilent, sinceEpochMs: 7_000, processInstanceId: null, others: 2, message: { deploymentId: 4, messageId: "M" } }]);
+  assert.deepEqual(await waits(memo), [{ cause: EngineStandCause.InstanceSilent, sinceEpochMs: 7_000, asked: "delivery", processInstanceId: "incident-instance", others: 2, message: { deploymentId: 4, messageId: "M" } }]);
+  assert.deepEqual(await waits(null), [{ cause: EngineStandCause.InstanceSilent, sinceEpochMs: 7_000, asked: "delivery", processInstanceId: null, others: 2, message: { deploymentId: 4, messageId: "M" } }]);
   const refused = { deploymentId: 4, messageId: "M", refused: 2, firstMs: 1_000, lastMs: 5_000, answeredMs: null };
   const { unansweredMessages, unansweredSinceEpochMs } = (await asking(async () => ({ stands: [], waiting, notices: { cut: [], failed: [] }, unanswered: { sinceMs: 500, messages: [
     { ...refused, chain: { workflowId, memo } }, { ...refused, messageId: null, answeredMs: 6_000, chain: { workflowId, memo: null } }] } }))).ingress;

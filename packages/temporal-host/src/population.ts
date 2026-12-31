@@ -18,7 +18,7 @@
 import { leastScanRefusal } from "@bpmn-lean/kernel";
 
 import { canonicalJson } from "./canonical-json.js";
-import { soughtMessage, type SoughtMessage } from "./unanswered-messages.js";
+import { soughtMessage, type SoughtMessage, type ToldMessage } from "./unanswered-messages.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerRoom, committedEntry, fittedAtRest, ingressContinuationCode, startIdentity, type IngressFrame } from "./population-carry.js";
@@ -606,11 +606,23 @@ function scope<M>(state: IngressState<M>, selector: SelectorView | null): readon
   return named === null ? null : [named];
 }
 
+/** The Message that the command `view` publishes, by the version it names. */
+function published<M>(state: IngressState<M>, view: Extract<CommandView, { kind: "publish" }>): SoughtMessage {
+  return soughtMessage(view, view.definition === null ? null : scope(state, view.definition)?.[0] ?? null);
+}
+
 /** The Message whose receivers the item in flight looks for, `null` where it does something else. */
 export function messageSought<M>(state: IngressState<M>): SoughtMessage | null {
   if (state.current?.phase.kind !== "messageScan" || state.current.view?.kind !== "publish") return null;
-  const { view } = state.current;
-  return soughtMessage(view, view.definition === null ? null : scope(state, view.definition)?.[0] ?? null);
+  return published(state, state.current.view);
+}
+
+/** The Message whose receivers the item in flight looks for, that it delivers or starts an instance with, `null` where it does something else. */
+export function messageInFlight<M>(state: IngressState<M>): ToldMessage | null {
+  const { phase, view } = state.current ?? {};
+  if (view?.kind !== "publish") return null;
+  if (phase?.kind === "rootStart") return soughtMessage(view, phase.deploymentId).told;
+  return phase?.kind === "messageScan" || phase?.kind === "messageDeliver" ? published(state, view).told : null;
 }
 
 /** The command in flight once its selector's deployments are known: refused when it names none, else its first scan. */

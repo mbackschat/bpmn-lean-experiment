@@ -620,7 +620,9 @@ export class PopulationClient implements PopulationHost {
       const silent = stepSinceMs === null || Date.now() - stepSinceMs < silenceToldAfterMs() ? []
         // Whatever keeps the server from showing it, what the ingress told already matters more than the name.
         : await this.silentInstance(stepSinceMs, looksFor).catch(() => []);
-      const stands = [...codes, ...silent, ...waits(PopulationStandCause.StepWaits, stepSinceMs), ...waits(PopulationStandCause.DeploymentWaits, deploymentSinceMs)];
+      // An instance that is named says why the step takes so long.
+      const step = silent.length > 0 ? [] : waits(PopulationStandCause.StepWaits, stepSinceMs);
+      const stands = [...codes, ...silent, ...step, ...waits(PopulationStandCause.DeploymentWaits, deploymentSinceMs)];
       return { stands, waiting, notices, unanswered: { sinceMs: unanswered.sinceMs, messages: await this.withChains(unanswered.messages) } };
     } catch (error) {
       if (error instanceof PopulationGoneError) return { stands: [{ cause: PopulationStandCause.Gone, sinceMs: null }], waiting: null, notices: noNotices, unanswered: noUnanswered };
@@ -641,8 +643,8 @@ export class PopulationClient implements PopulationHost {
       const left = await decodedPayload<unknown>(this.client, { type: "activity", namespace, isLocal: false }, payload);
       const found = silentIn(activityType.name, left, Date.now());
       if (found === null) continue;
-      const { workflowId, others } = found;
-      return [{ cause: PopulationStandCause.InstanceSilent, sinceMs, chain: { workflowId, memo: await this.memoOf(workflowId) }, others, message }];
+      const { asked, workflowId, others } = found;
+      return [{ cause: PopulationStandCause.InstanceSilent, sinceMs, asked, chain: { workflowId, memo: await this.memoOf(workflowId) }, others, message }];
     }
     return [];
   }

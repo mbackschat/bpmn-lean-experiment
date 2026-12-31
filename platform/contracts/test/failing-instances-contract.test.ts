@@ -54,11 +54,11 @@ test("what the engine says of itself is told once for each cause, and nothing wi
     assert.deepEqual(decodePublicFailingInstances(listed(ingress)), listed(ingress));
   }
   const step = { cause: "stepWaits", since: early };
-  const silent = { cause: "instanceSilent", since: early, instance: instance("silent"), others: 2, message: { process: { processId: "Order", version: 3 }, messageId: "Message_Paid" } };
-  for (const told of [[silent, step], [{ ...silent, instance: null, others: 0, message: null }], [{ ...silent, message: { process: null, messageId: null } }]]) {
+  const silent = { cause: "instanceSilent", since: early, asked: "look", instance: instance("silent"), others: 2, message: { process: { processId: "Order", version: 3 }, messageId: "Message_Paid" } };
+  for (const told of [[silent, step], [{ ...silent, asked: "delivery" }], [{ ...silent, asked: "start" }], [{ ...silent, instance: null, others: 0, message: null }], [{ ...silent, message: { process: null, messageId: null } }]]) {
     assert.deepEqual(decodePublicFailingInstances(listed({ known: true, stands: told, ...quiet })), listed({ known: true, stands: told, ...quiet }));
   }
-  for (const wrong of [{ ...silent, since: null }, { ...silent, others: -1 }, { ...silent, workflowId: "private" }, { cause: "instanceSilent", since: early }, { ...step, instance: null, others: 0 }, { ...step, message: null },
+  for (const wrong of [{ ...silent, since: null }, { ...silent, asked: "somethingElse" }, { ...silent, asked: undefined }, { ...step, asked: "look" }, { ...silent, others: -1 }, { ...silent, workflowId: "private" }, { cause: "instanceSilent", since: early }, { ...step, instance: null, others: 0 }, { ...step, message: null },
     { ...silent, message: { ...silent.message, name: "private" } }, { ...silent, message: { ...silent.message, messageId: 1 } }, { ...silent, message: undefined }]) {
     assert.throws(() => decodePublicFailingInstances(listed({ known: true, stands: [wrong], ...quiet })), TypeError);
   }

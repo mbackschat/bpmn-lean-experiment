@@ -172,8 +172,9 @@ test("a page tells once that an answer comes from another web build, and an answ
   assert.deepEqual([otherWebBuild.seen(), told], [false, 0]);
 
   build = "new";
+  await assert.rejects(new IncidentOperationsApiClient(origin).listFailingInstances(), { name: "IncidentOperationsProtocolError" });
+  assert.deepEqual([otherWebBuild.seen(), told], [true, 1], "also where the answer has a shape that this page cannot read");
   await send("POST");
-  assert.deepEqual([otherWebBuild.seen(), told], [true, 1]);
   await send("GET");
   build = "old";
   await send("GET");

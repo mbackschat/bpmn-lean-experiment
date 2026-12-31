@@ -11,6 +11,7 @@ import {
 import type {
   EnginePart,
   FailingInstanceReason,
+  InstanceAsk,
   InternalFailureReporter,
   PublicApiErrorResponse,
   PublicEngineIngress,
@@ -40,7 +41,7 @@ export type FailingInstancesReading = Readonly<{
       known: boolean;
       stands: readonly (
         | Readonly<{ cause: Exclude<EngineStandCause, typeof EngineStandCause.InstanceSilent>; sinceEpochMs: number | null }>
-        | Readonly<{ cause: typeof EngineStandCause.InstanceSilent; sinceEpochMs: number; processInstanceId: string | null; others: number; message: ToldMessageReading | null }>
+        | Readonly<{ cause: typeof EngineStandCause.InstanceSilent; sinceEpochMs: number; asked: InstanceAsk; processInstanceId: string | null; others: number; message: ToldMessageReading | null }>
       )[];
       waiting: PublicWaitingRoom | null;
       cutSignals: readonly Readonly<{ atEpochMs: number; processInstanceId: string | null; reached: number }>[];
@@ -165,7 +166,7 @@ export class FailingInstancesHttpRoutes {
       answered: answeredEpochMs === null ? null : new Date(Math.max(lastEpochMs, answeredEpochMs)).toISOString(),
     })));
     const standing = await Promise.all(stands.map(async (stand): Promise<PublicEngineStand> => stand.cause === EngineStandCause.InstanceSilent
-      ? { cause: stand.cause, since: new Date(stand.sinceEpochMs).toISOString(), instance: await named(stand.processInstanceId), others: stand.others,
+      ? { cause: stand.cause, since: new Date(stand.sinceEpochMs).toISOString(), asked: stand.asked, instance: await named(stand.processInstanceId), others: stand.others,
         message: stand.message === null ? null : { process: await versionOf(stand.message.deploymentId), messageId: stand.message.messageId } }
       : { cause: stand.cause, since: instant(stand.sinceEpochMs) }));
     return { known, waiting, stands: standing,
