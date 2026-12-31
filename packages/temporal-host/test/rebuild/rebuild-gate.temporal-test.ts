@@ -3,7 +3,7 @@
  * promises: the Worker waits for `createWorkflow` without holding up other Runs, and an error of it fails the Workflow Task alone; the core
  * marks a Run that comes back from its history as one that replays, and a new one not; it keeps the next attempt at a Task whose
  * time ran out while its Workflow is still being built, and goes on with it once the old one fails; and the server tells of the
- * attempt under way which one it is and when it began. So several full Runs get home of which none would beside the others, and no
+ * attempt under way which one it is and when it began. So several long Runs get home of which none would beside the others, and no
  * Signal misses one of them, also while others make up on the same thread for the dates that their Timers missed. The order
  * of the turns is a test of its own (`rebuild-gate.test.ts`).
  */
@@ -99,7 +99,7 @@ async function completed(client: ProcessClient, { id }: Chain, elementId: string
 }
 
 /** `count` instances with a Run of `events` Events at least, a Workflow Task of which may take ten seconds, and which no Worker has in memory any more. */
-async function full(count: number, events: number): Promise<Readonly<{ queue: string; chains: readonly Chain[] }>> {
+async function longOnes(count: number, events: number): Promise<Readonly<{ queue: string; chains: readonly Chain[] }>> {
   const queue = `rebuild-gate-${randomUUID()}`;
   const client = new ProcessClient(environment.client, queue);
   const program = await looping();
@@ -114,6 +114,7 @@ async function full(count: number, events: number): Promise<Readonly<{ queue: st
       }] });
       chains.push({ id, runId });
     }
+    for (const { id } of chains) await until("the User Task Stop", () => client.hostView(id), hasUserTask("Stop"));
     await grown(client, chains, events);
   });
   await sleep(leftAloneMs);
@@ -253,10 +254,14 @@ test("one that cannot be built lets the next one pass, a Worker told to stop doe
   await rebuiltBy(queue, async () => { for (const chain of [last, line]) await home(chain, 60_000); });
 });
 
-// Measured for one Run of 3,400 Events: 2.6 to 5.2 s (hosted runs 53009814220 and 53016230607, 2026-12-31). Side by side all eight would be under way for longer than the ten seconds.
-test("eight full Runs get home, of which none would in the time of a Workflow Task beside the others", { timeout: 175_000 }, async (context) => {
-  // Such a Run weighs 7 MiB, at which it goes on in the next one (`capacity.ts`), near 3,400 Events, and about 150 follow before it rests (calculated 2026-12-31).
-  const { queue, chains } = await full(8, 3_000);
+/**
+ * They rest at about 1,440 Events, and an Event took 0.75 to 1.65 ms (hosted runs 53009814220, 53016230607 and 53035204726, 2026-12-31).
+ * So side by side the ten would be under way for 11 to 24 s, longer than the ten seconds, and the simulation of `rebuild-gate.test.ts`
+ * has them home after 12 to 26 s, built 10 or 11 times. Eight of 3,150 Events were built 11 times on the slower machine, and one half as
+ * fast would not bring all of them home by that simulation, but these ten after 62 s, built 13 times.
+ */
+test("ten long Runs get home, of which none would in the time of a Workflow Task beside the others", { timeout: 175_000 }, async (context) => {
+  const { queue, chains } = await longOnes(10, 1_300);
   await rebuiltBy(queue, async (warned) => {
     const from = performance.now();
     for (const chain of chains) await wake(chain);
