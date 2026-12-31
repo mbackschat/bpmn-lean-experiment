@@ -74,7 +74,7 @@ def hashBlock (words : HashWords) (block : List UInt32) : HashWords :=
 (FIPS 180-4, 5.1.1). -/
 def paddedBytes (bytes : List UInt8) : List UInt8 :=
   let count := bytes.length
-  bytes ++ [0x80] ++ List.replicate ((119 - count % 64) % 64) 0 ++
+  bytes ++ [(0x80 : UInt8)] ++ List.replicate ((119 - count % 64) % 64) (0 : UInt8) ++
     ([7, 6, 5, 4, 3, 2, 1, 0] : List Nat).map fun place => UInt8.ofNat ((8 * count) >>> (8 * place))
 
 /-- The big-endian words of `bytes`, four each. -/
