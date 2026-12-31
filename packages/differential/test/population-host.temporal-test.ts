@@ -39,6 +39,8 @@ const witnesses = [
   "scenarios/open-rows/signal-broadcast-population/thrown-signal-receiver-fails.population-scenario.json",
   // Receivers in called instances, in the order of their root instances.
   "scenarios/open-rows/signal-broadcast-population/kernel-two-bids-one-award.population-scenario.json",
+  // A wait in a called process of another deployment, by the called instance's own identity and business key.
+  "scenarios/open-rows/call-binding-versions/callee-wait-in-another-deployment.population-scenario.json",
   "scenarios/open-rows/message-start-population/criteria-select-one-of-two-instances.population-scenario.json",
   "scenarios/open-rows/message-start-population/criteria-ambiguous-two-instances.population-scenario.json",
   "scenarios/open-rows/message-start-population/criteria-none-no-start-definition.population-scenario.json",

@@ -1,0 +1,200 @@
+{
+  "kind": "populationScenario",
+  "id": "call-binding-versions-callee-wait-in-another-deployment",
+  "profile": "cibseven-2.2.0",
+  "definitions": [
+    {
+      "definitionRef": "callee",
+      "bpmn": {
+        "id": "call-binding-versions-callee-awaits-payment",
+        "relativePath": "scenarios/open-rows/call-binding-versions/callee-awaits-payment.bpmn",
+        "sha256": "0e64406e38aff0f454c93d4f6b0a39df3dcedb38008f0103d0ac4775f3b83772",
+        "sourceOverlay": null
+      }
+    },
+    {
+      "definitionRef": "caller",
+      "bpmn": {
+        "id": "call-binding-versions-caller-with-key",
+        "relativePath": "scenarios/open-rows/call-binding-versions/caller-with-key.bpmn",
+        "sha256": "e22cb67f2435a3802cd8aa8cfa0feee27fbd5c677979ebe6b564e44e136917f3",
+        "sourceOverlay": null
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "deploy",
+      "definitionRef": "callee",
+      "at": 0
+    },
+    {
+      "kind": "deploy",
+      "definitionRef": "caller",
+      "at": 10
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "caller",
+      "instanceId": "Order_1",
+      "at": 20,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s01-start-order-1",
+        "instanceId": "Order_1",
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-7"
+            }
+          }
+        ],
+        "businessKey": "O-KEY-1"
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "caller",
+      "instanceId": "Order_2",
+      "at": 30,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s02-start-order-2",
+        "instanceId": "Order_2",
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "B-8"
+            }
+          }
+        ],
+        "businessKey": "O-KEY-2"
+      }
+    },
+    {
+      "kind": "publish",
+      "commandId": "s03-by-the-callers-key",
+      "address": {
+        "name": "PaymentReceived"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "businessKey"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "O-KEY-1"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 40
+    },
+    {
+      "kind": "publish",
+      "commandId": "s04-by-the-callers-instance",
+      "address": {
+        "name": "PaymentReceived"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processInstance"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "Order_1"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 50
+    },
+    {
+      "kind": "publish",
+      "commandId": "s05-by-the-callers-variable",
+      "address": {
+        "name": "PaymentReceived"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "orderId"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "A-7"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 60
+    },
+    {
+      "kind": "publish",
+      "commandId": "s06-by-the-called-instance",
+      "address": {
+        "name": "PaymentReceived"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processInstance"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "call:7:Order_1:6:Fulfil:1"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 70
+    },
+    {
+      "kind": "publish",
+      "commandId": "s07-by-the-called-key",
+      "address": {
+        "name": "PaymentReceived"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "businessKey"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "B-8"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 80
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 8.4.2",
+      "BPMN 2.0.2 Clause 10.3.6",
+      "BPMN 2.0.2 Clause 13.3.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/MessageCorrelationBuilderImpl.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/runtime/DefaultCorrelationHandler.java",
+      "engine/src/main/resources/org/cibseven/bpm/engine/impl/mapping/entity/Execution.xml",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/util/CallableElementUtil.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/CallActivityBehavior.java"
+    ]
+  }
+}
