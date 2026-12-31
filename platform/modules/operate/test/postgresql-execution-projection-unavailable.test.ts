@@ -254,3 +254,12 @@ test("serves a finished instance of which nobody knows when it was confirmed las
     assert.deepEqual(await freshnessOf({ ...finished, ...unconfirmed }), { observedAfterEpochMs: 1_000, nowEpochMs: 1_000, maxAgeMs: 1_000 }, JSON.stringify(unconfirmed));
   }
 });
+
+test("serves the history of a released instance and tells it as released", async () => {
+  const rows = asAnswered(rowsOf([first!, second!], { status: "released", observation: "closed", confirmed_at_epoch_ms: null,
+    occurrence_status: "lost", occurrence_head_revision: "0", occurrence_producer_head_revision: null }));
+  const read = await new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows }) } as never, maxAgeMs: 1_000 })
+    .export(registration.instance.processInstanceId);
+  assert.ok(read.kind === "available");
+  assert.deepEqual([read.read.value.batches.length, read.read.value.current?.released], [2, true]);
+});
