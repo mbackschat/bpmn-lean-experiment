@@ -127,7 +127,7 @@ test("renders one global confirmed-start search form with only exact filters", (
     api: inertApi,
     definitionApi: inertDefinitionApi,
     executionApi: inertExecutionApi,
-    incidentApi: { async submitAction() { throw new Error("unused"); } },
+    incidentApi: { async submitAction() { throw new Error("unused"); }, async listFailingInstances() { throw new Error("unused"); } },
     operatorAuditApi: inertOperatorAuditApi,
     isActive: true,
   }));

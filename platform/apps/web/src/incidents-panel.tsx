@@ -11,6 +11,7 @@ import {
 } from "./incident-detail-load.tsx";
 import type { IncidentDetailSelection } from "./incident-detail-load.tsx";
 import { FailingInstancesSection, tellsFailingInstance, useFailingInstances } from "./failing-instances.tsx";
+import { FailedSignalsSection } from "./failed-signals.tsx";
 import type { FailingInstancesView } from "./failing-instances.tsx";
 import { EnginePopulationSection, tellsForeignEngine, useEnginePopulation } from "./engine-population.tsx";
 import type { EnginePopulationView } from "./engine-population.tsx";
@@ -397,6 +398,7 @@ export function IncidentsOverview({
       <FailingInstancesSection view={failing} {...opening} />
       <StoppedInstancesSection view={stopped} older={olderStopped} {...(loadOlderStopped === undefined ? {} : { loadOlder: loadOlderStopped })} {...opening} />
       <CutSignalsSection view={failing} {...opening} />
+      <FailedSignalsSection view={failing} {...opening} />
       {urgent ? null : lossesSection}
       {tellsUnknownInstance(unknown) ? null : unknownSection}
       <HeldSteps entries={held} releases={releases} />

@@ -1,18 +1,16 @@
 import type { PublicCutSignal, PublicWaitingRoom } from "@bpmn-lean/platform-contracts";
-import { Button, ButtonVariant, DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
+import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import styles from "./failing-instances.module.css";
 import type { FailingInstancesView } from "./failing-instances.tsx";
+import { NamedInstance, isSignalShown } from "./named-instance.tsx";
 
 /**
  * From four fifths on the page warns. At 200 further waiting instances a day that is about eight days before the engine
  * stops the first one, a judgement and no measurement.
  */
 const warnsFrom = 0.8;
-
-/** For how long a Signal that left somebody out is shown. The engine remembers the newest ones without an end. */
-const cutSignalShownMs = 30 * 86_400_000;
 
 /** The room of the waiting instances once it is worth a warning, `null` before and where nobody knows it. */
 export function scarceWaitingRoom(view: FailingInstancesView): PublicWaitingRoom | null {
@@ -56,7 +54,7 @@ export function WaitingRoomSection({ view }: Readonly<{ view: FailingInstancesVi
 /** The Signals that left somebody out, which neither their sender nor anybody else was told. */
 export function CutSignalsSection({ view, openInstance }: Readonly<{ view: FailingInstancesView; openInstance?: (processInstanceId: string) => void }>) {
   if (view === null || view === "unknown") return null;
-  const shown = view.engine.ingress.cutSignals.filter(({ at }) => Date.now() - Date.parse(at) < cutSignalShownMs);
+  const shown = view.engine.ingress.cutSignals.filter(({ at }) => isSignalShown(at));
   if (shown.length === 0) return null;
   const heading = "Signals that did not reach everybody";
   return (
@@ -64,7 +62,7 @@ export function CutSignalsSection({ view, openInstance }: Readonly<{ view: Faili
       <h3>{heading}</h3>
       <p>
         A Signal that an instance sends reaches about 1,000 waiting instances at most, together with the Signals that those send in turn. Each one
-        below left somebody out. How many is not known. The instance that sent it was told nothing and went on.
+        below left somebody out. How many is not known. The instance that sent it was told nothing and went on. Only the newest are kept, eight at most.
       </p>
       <p>
         A waiting instance that was left out still waits. But a Process that the Signal starts may not have begun, and nothing begins it later:
@@ -95,20 +93,7 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
     cell: ({ reached }) => `${number(reached)}, and left others out`,
   }, {
     id: "instance", header: "Sent by", responsiveLabel: "Sent by", cardWidth: DataTableCardWidth.Full,
-    cell: ({ instance }) => {
-      if (instance === null) return "An instance that the platform cannot name";
-      const { definition: { processId, version }, processInstanceId } = instance;
-      return (
-        <>
-          <code>{processId}</code> version {version}{" "}
-          {openInstance === undefined ? <code>{processInstanceId}</code> : (
-            <Button aria-label={`Open Process instance ${processInstanceId}`} variant={ButtonVariant.Secondary} onPress={() => { openInstance(processInstanceId); }}>
-              {processInstanceId}
-            </Button>
-          )}
-        </>
-      );
-    },
+    cell: ({ instance }) => <NamedInstance instance={instance} {...(openInstance === undefined ? {} : { openInstance })} />,
   }];
 }
 

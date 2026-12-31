@@ -18,6 +18,7 @@ import type {
   PublicProcessInstanceIdentity,
   PublicStandingEnginePart,
   PublicWaitingRoom,
+  SignalFailureReason,
 } from "@bpmn-lean/platform-contracts";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
@@ -34,6 +35,15 @@ export type FailingInstancesReading = Readonly<{
       stands: readonly Readonly<{ cause: EngineStandCause; sinceEpochMs: number | null }>[];
       waiting: PublicWaitingRoom | null;
       cutSignals: readonly Readonly<{ atEpochMs: number; processInstanceId: string | null; reached: number }>[];
+      failedSignals: readonly Readonly<{
+        elementId: string;
+        reason: SignalFailureReason;
+        count: number;
+        firstEpochMs: number;
+        lastEpochMs: number;
+        receiver: Readonly<{ kind: "waits"; processInstanceId: string | null }> | Readonly<{ kind: "start"; processId: string | null }>;
+        senderId: string | null;
+      }>[];
     }> }>;
 }>;
 
@@ -101,15 +111,17 @@ export class FailingInstancesHttpRoutes {
     });
   }
 
-  async #ingress(request: Request, { known, stands, waiting, cutSignals }: FailingInstancesReading["engine"]["ingress"]): Promise<PublicEngineIngress> {
-    // The engine tells the last one last. Two of the same instant keep that order.
-    const newestFirst = [...cutSignals].reverse().sort((left, right) => right.atEpochMs - left.atEpochMs);
-    const cuts = await Promise.all(newestFirst.map(async ({ atEpochMs, processInstanceId, reached }) => {
-      const record = processInstanceId === null ? null : await this.#find(request, processInstanceId);
-      return { at: new Date(atEpochMs).toISOString(), instance: record?.instance ?? null, reached };
-    }));
+  async #ingress(request: Request, { known, stands, waiting, cutSignals, failedSignals }: FailingInstancesReading["engine"]["ingress"]): Promise<PublicEngineIngress> {
+    const named = async (processInstanceId: string | null) => processInstanceId === null ? null : (await this.#find(request, processInstanceId))?.instance ?? null;
+    const cuts = await Promise.all(newestFirst(cutSignals, ({ atEpochMs }) => atEpochMs).map(async ({ atEpochMs, processInstanceId, reached }) =>
+      ({ at: new Date(atEpochMs).toISOString(), instance: await named(processInstanceId), reached })));
+    const failures = await Promise.all(newestFirst(failedSignals, ({ lastEpochMs }) => lastEpochMs).map(async ({ elementId, reason, count, firstEpochMs, lastEpochMs, receiver, senderId }) => ({
+      elementId, reason, count, first: new Date(firstEpochMs).toISOString(), last: new Date(lastEpochMs).toISOString(),
+      receiver: receiver.kind === "start" ? receiver : { kind: receiver.kind, instance: await named(receiver.processInstanceId) },
+      sender: await named(senderId),
+    })));
     return { known, waiting, stands: stands.map(({ cause, sinceEpochMs }) => ({ cause, since: instant(sinceEpochMs) })),
-      cutSignals: cuts };
+      cutSignals: cuts, failedSignals: failures };
   }
 
   /** A record that cannot be read hides its own instance's name alone. */
@@ -130,6 +142,11 @@ export class FailingInstancesHttpRoutes {
   #report(request: Request, error: unknown): void {
     reportInternalFailure(this.options.reportInternalFailure, "FailingInstancesHttpRoutes", request, error);
   }
+}
+
+/** The engine tells the last one last. Two of the same instant keep that order. */
+function newestFirst<Told>(told: readonly Told[], at: (one: Told) => number): readonly Told[] {
+  return [...told].reverse().sort((left, right) => at(right) - at(left));
 }
 
 /** One line for all parts of a kind that stand for one reason: a release that breaks one shard breaks hundreds, which nobody can tell apart. */

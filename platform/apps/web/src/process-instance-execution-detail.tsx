@@ -36,6 +36,7 @@ import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-s
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
 import { currentStatus, processStopLabels, releasedLabel, stopReasonText } from "./process-stop-label.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
+import { InstanceSignalFailures } from "./signal-failure-note.tsx";
 import { owedFocus, queueFocus } from "./queued-focus.ts";
 import type { FocusOwed } from "./queued-focus.ts";
 import { useExecutionDownload } from "./use-execution-download.ts";
@@ -50,7 +51,7 @@ export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
   /** The export alone: whoever loads the instance also owns that reading, and this page ends no more than its download. */
   api: Pick<ProcessExecutionApi, "getExport">;
   definitionApi: Pick<DefinitionApiClient, "getPresentation">;
-  incidentApi: Pick<IncidentOperationsApi, "submitAction">;
+  incidentApi: Pick<IncidentOperationsApi, "submitAction" | "listFailingInstances">;
   /** Whether the reader is at this page, which stays mounted behind another tab. */
   isActive: boolean;
   operatorAuditApi: OperatorAuditApi;
@@ -107,7 +108,7 @@ type ProcessInstanceExecutionDetailProps = Readonly<{
   /** The export alone: whoever loads the instance also owns that reading, and this page ends no more than its download. */
   api: Pick<ProcessExecutionApi, "getExport">;
   definitionApi: Pick<DefinitionApiClient, "getPresentation">;
-  incidentApi: Pick<IncidentOperationsApi, "submitAction">;
+  incidentApi: Pick<IncidentOperationsApi, "submitAction" | "listFailingInstances">;
   isActive: boolean;
   instance: PublicProcessInstanceIdentity;
   onBack: () => void;
@@ -237,6 +238,8 @@ function ProcessInstanceExecutionDetail({
       <CancellationNotice cancellation={cancellation} onNoticeLost={regainFocus} />
       {takenUp ? <TakenUpNote /> : null}
       {released === null ? null : <ReleasedNote release={released} />}
+      {isKnownOver(current, cancellation.notice, released !== null) ? null
+        : <InstanceSignalFailures api={incidentApi} isActive={isActive} processInstanceId={instance.processInstanceId} />}
       {showcase?.showcase?.mode === "guided" ? (
         <div className={styles.demonstration}>
           <strong>{showcase.title}</strong>

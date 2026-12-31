@@ -13,7 +13,7 @@ const instance = (processInstanceId: string) => ({
     source: { kind: "bpmnSource" as const, id: "process.bpmn", sha256: "a".repeat(64), byteLength: 42, declaredEncoding: null, decodedAs: "UTF-8" as const },
   },
 });
-const going = { known: true, stands: [], waiting: null, cutSignals: [] };
+const going = { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [] };
 const goesOn = { parts: [], more: false, ingress: going };
 const failing = (processInstanceId: string, sinceEpochMs: number | null) => ({ processInstanceId, reason: "failed" as const, sinceEpochMs });
 
@@ -80,6 +80,20 @@ test("a Signal that left waiting instances out is told the last one first, with 
   assert.deepEqual(engine.ingress, { ...going, waiting, cutSignals: [
     told(3, null, 3), told(3, null, 2), told(2, instance("start"), 5), told(2, null, 4), told(1, instance("thrower"), 1),
   ] });
+  assert.equal(reports.length, 1, "the unreadable row is reported");
+});
+
+test("a Signal whose receiver failed is told the last one first, with each instance that the platform can name", async () => {
+  const line = (lastEpochMs: number, receiver: object, senderId: string | null) => ({ elementId: "Paid", reason: "dataMissing" as const, count: 2, firstEpochMs: 1_000, lastEpochMs, receiver, senderId });
+  const { ask, reports } = platform(async () => ({ instances: [], more: false, engine: { ...goesOn, ingress: { ...going, failedSignals: [
+    line(2_000, { kind: "waits", processInstanceId: "waiter" }, "thrower"), line(4_000, { kind: "start", processId: "Shipping" }, "unheard-of"),
+    line(3_000, { kind: "waits", processInstanceId: null }, null), line(3_000, { kind: "waits", processInstanceId: "damaged" }, "thrower"),
+  ] as FailingInstancesReading["engine"]["ingress"]["failedSignals"] } } }), { waiter: true, thrower: true, damaged: "unreadable" });
+  const { engine } = (await ask()).body as { engine: { ingress: { failedSignals: object } } };
+  const told = (seconds: number, receiver: object, sender: object | null) =>
+    ({ elementId: "Paid", reason: "dataMissing", count: 2, first: "1970-01-01T00:00:01.000Z", last: `1970-01-01T00:00:0${seconds}.000Z`, receiver, sender });
+  assert.deepEqual(engine.ingress.failedSignals, [told(4, { kind: "start", processId: "Shipping" }, null), told(3, { kind: "waits", instance: null }, instance("thrower")),
+    told(3, { kind: "waits", instance: null }, null), told(2, { kind: "waits", instance: instance("waiter") }, instance("thrower"))]);
   assert.equal(reports.length, 1, "the unreadable row is reported");
 });
 

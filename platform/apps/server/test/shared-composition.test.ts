@@ -117,7 +117,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
   const statements: string[] = [];
   const readiness = fakeDatabase(statements, []);
   const engine = { ...fakeEngine([]), processOperations: {
-    failingInstances: async () => ({ instances: [{ processInstanceId: "unknown", reason: "failed", sinceEpochMs: null }], more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [] } } }),
+    failingInstances: async () => ({ instances: [{ processInstanceId: "unknown", reason: "failed", sinceEpochMs: null }], more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [] } } }),
     historyRetentionMs: async () => 604_800_000,
     sighting: async () => ({ kind: "ended" }),
   } } as unknown as BpmnEngineGatewayRuntime;
@@ -142,7 +142,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
     statements.length = 0;
     const response = await fetch(`${origin}${failingInstancesPath()}`, { signal: AbortSignal.timeout(2_000) });
     assert.equal(response.status, 200);
-    assert.deepEqual(decodePublicFailingInstances(await response.json()), { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [] } } });
+    assert.deepEqual(decodePublicFailingInstances(await response.json()), { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [] } } });
     assert.equal(statements.length, 1);
     assert.match(statements[0]!, /confirmed_process_instances/u);
     const losses = await fetch(`${origin}${historyLossesPath()}`, { signal: AbortSignal.timeout(2_000) });

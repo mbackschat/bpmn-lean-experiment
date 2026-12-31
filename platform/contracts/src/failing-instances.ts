@@ -1,6 +1,6 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
-import { compareStrings, readOwn, requireExactKeys, requireNonnegativeSafeInteger, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
+import { compareStrings, readOwn, requireExactKeys, requireNonnegativeSafeInteger, requireObject, requirePositiveSafeInteger, requireString } from "./decoder-primitives.js";
 import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
@@ -76,6 +76,43 @@ export type PublicCutSignal = DeepReadonly<{
   reached: number;
 }>;
 
+/** Why a Signal that an instance threw failed at a receiver. */
+export const SignalFailureReason = {
+  /** A step after the Event reads data that the instance does not have. */
+  DataMissing: "dataMissing",
+  /** A step after the Event computes something that the engine cannot compute or store. */
+  ResultNotStorable: "resultNotStorable",
+  /** The receiver would hold or pass on more data at once than the engine takes. */
+  TooMuchData: "tooMuchData",
+  TooManySteps: "tooManySteps",
+  TooManyTimers: "tooManyTimers",
+  /** The engine could give the new instance no identity. */
+  NoIdentity: "noIdentity",
+  /** The engine no longer has the version that the Signal starts. */
+  VersionLost: "versionLost",
+  /** Anything else that a step after the Event failed with. */
+  StepFailed: "stepFailed",
+} as const;
+
+export type SignalFailureReason = typeof SignalFailureReason[keyof typeof SignalFailureReason];
+
+/**
+ * A cause for which Signals of instances failed at the Event `elementId`: the instance that waited there waits on, or the
+ * Process that it starts was not started. Whoever threw them went on and was told nothing.
+ */
+export type PublicFailedSignal = DeepReadonly<{
+  elementId: string;
+  reason: SignalFailureReason;
+  /** How many receivers failed so, from the `first` to the `last` one. */
+  count: number;
+  first: string;
+  last: string;
+  /** The last of them; its instance is `null` where the platform has no record of it, and its Process where the engine did not keep the name. */
+  receiver: { kind: "waits"; instance: PublicProcessInstanceIdentity | null } | { kind: "start"; processId: string | null };
+  /** The instance whose Signal the last one failed at, `null` where the platform has no record of it. */
+  sender: PublicProcessInstanceIdentity | null;
+}>;
+
 /** What the engine says by itself; without its answer `known` is false and the rest empty. */
 export type PublicEngineIngress = DeepReadonly<{
   known: boolean;
@@ -85,6 +122,8 @@ export type PublicEngineIngress = DeepReadonly<{
   waiting: PublicWaitingRoom | null;
   /** The newest ones it remembers, the last one first. */
   cutSignals: PublicCutSignal[];
+  /** The newest causes it remembers, the last one first. */
+  failedSignals: PublicFailedSignal[];
 }>;
 
 /** Parts of one kind that stand for one reason, since the engine itself fails at them, at least five times in a row. */
@@ -149,6 +188,7 @@ export function compareFailingInstances(left: PublicFailingInstance, right: Publ
 
 const partOrder: readonly EnginePart[] = Object.values(EnginePart);
 const causeOrder: readonly EngineStandCause[] = Object.values(EngineStandCause);
+const failureReasons: readonly SignalFailureReason[] = Object.values(SignalFailureReason);
 const reasonOrder: readonly FailingInstanceReason[] = Object.values(FailingInstanceReason);
 
 /** The part most depends on first. */
@@ -196,7 +236,7 @@ function decodeStandingEngine(value: unknown, label: string): PublicFailingInsta
 
 function decodeIngress(value: unknown, label: string): PublicEngineIngress {
   requireObject(value, label);
-  requireExactKeys(value, label, ["cutSignals", "known", "stands", "waiting"]);
+  requireExactKeys(value, label, ["cutSignals", "failedSignals", "known", "stands", "waiting"]);
   const known = requireBoolean(readOwn(value, "known"), `${label}.known`);
   const items = readOwn(value, "stands");
   if (!Array.isArray(items)) throw new TypeError(`${label}.stands must be an array`);
@@ -213,11 +253,15 @@ function decodeIngress(value: unknown, label: string): PublicEngineIngress {
   if (!Array.isArray(cuts)) throw new TypeError(`${label}.cutSignals must be an array`);
   const cutSignals = Array.from(cuts, (item: unknown, index) => decodeCutSignal(item, `${label}.cutSignals[${index}]`));
   if (cutSignals.some(({ at }, index) => index > 0 && cutSignals[index - 1]!.at < at)) throw new TypeError(`${label}.cutSignals must begin with the last one`);
-  if (!known && (stands.length > 0 || waiting !== null || cutSignals.length > 0)) throw new TypeError(`${label} tells what it does not know`);
+  const failures = readOwn(value, "failedSignals");
+  if (!Array.isArray(failures)) throw new TypeError(`${label}.failedSignals must be an array`);
+  const failedSignals = Array.from(failures, (item: unknown, index) => decodeFailedSignal(item, `${label}.failedSignals[${index}]`));
+  if (failedSignals.some(({ last }, index) => index > 0 && failedSignals[index - 1]!.last < last)) throw new TypeError(`${label}.failedSignals must begin with the last one`);
+  if (!known && (stands.length > 0 || waiting !== null || cutSignals.length > 0 || failedSignals.length > 0)) throw new TypeError(`${label} tells what it does not know`);
   if (stands.some(({ cause }, index) => index > 0 && causeOrder.indexOf(stands[index - 1]!.cause) >= causeOrder.indexOf(cause))) {
     throw new TypeError(`${label}.stands must be in canonical strict order`);
   }
-  return { known, stands, waiting, cutSignals };
+  return { known, stands, waiting, cutSignals, failedSignals };
 }
 
 function decodeWaitingRoom(value: unknown, label: string): PublicWaitingRoom {
@@ -238,12 +282,42 @@ function decodeRoom(value: unknown, label: string): PublicRoom {
 function decodeCutSignal(value: unknown, label: string): PublicCutSignal {
   requireObject(value, label);
   requireExactKeys(value, label, ["at", "instance", "reached"]);
-  const instance = readOwn(value, "instance");
   return {
     at: decodeCanonicalUtcInstant(readOwn(value, "at"), `${label}.at`),
-    instance: instance === null ? null : decodePublicProcessInstanceIdentity(instance, `${label}.instance`),
+    instance: decodeNamed(readOwn(value, "instance"), `${label}.instance`),
     reached: requireNonnegativeSafeInteger(readOwn(value, "reached"), `${label}.reached`),
   };
+}
+
+function decodeFailedSignal(value: unknown, label: string): PublicFailedSignal {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["count", "elementId", "first", "last", "reason", "receiver", "sender"]);
+  const reason = failureReasons.find((one) => one === readOwn(value, "reason"));
+  if (reason === undefined) throw new TypeError(`${label}.reason is not public`);
+  const [first, last] = [decodeCanonicalUtcInstant(readOwn(value, "first"), `${label}.first`), decodeCanonicalUtcInstant(readOwn(value, "last"), `${label}.last`)];
+  if (last < first) throw new TypeError(`${label}.last must not be before its first`);
+  return {
+    elementId: requireString(readOwn(value, "elementId"), `${label}.elementId`), reason, first, last,
+    count: requirePositiveSafeInteger(readOwn(value, "count"), `${label}.count`),
+    receiver: decodeSignalReceiver(readOwn(value, "receiver"), `${label}.receiver`),
+    sender: decodeNamed(readOwn(value, "sender"), `${label}.sender`),
+  };
+}
+
+function decodeSignalReceiver(value: unknown, label: string): PublicFailedSignal["receiver"] {
+  requireObject(value, label);
+  if (readOwn(value, "kind") === "waits") {
+    requireExactKeys(value, label, ["instance", "kind"]);
+    return { kind: "waits", instance: decodeNamed(readOwn(value, "instance"), `${label}.instance`) };
+  }
+  requireExactKeys(value, label, ["kind", "processId"]);
+  if (readOwn(value, "kind") !== "start") throw new TypeError(`${label}.kind is not public`);
+  const processId = readOwn(value, "processId");
+  return { kind: "start", processId: processId === null ? null : requireString(processId, `${label}.processId`) };
+}
+
+function decodeNamed(instance: unknown, label: string): PublicProcessInstanceIdentity | null {
+  return instance === null ? null : decodePublicProcessInstanceIdentity(instance, label);
 }
 
 function decodeStandingPart(value: unknown, label: string): PublicStandingEnginePart {

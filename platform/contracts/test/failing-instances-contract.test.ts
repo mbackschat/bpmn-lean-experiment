@@ -13,7 +13,7 @@ const instance = (processInstanceId: string) => ({
 const failing = (id: string, since: string | null) => ({ instance: instance(id), start: false, reason: "failed", since });
 const early = "2026-12-28T10:00:00.000Z";
 const late = "2026-12-28T11:00:00.000Z";
-const goesOn = { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [] } };
+const goesOn = { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [] } };
 
 test("the failing instances begin with the longest wait and end with those of no known time", () => {
   const listed = { instances: [failing("b", early), failing("a", late), failing("c", late), failing("a", null)], unnamed: 1, more: true, engine: goesOn };
@@ -33,7 +33,7 @@ test("nothing beyond the public fields passes, and no unknown reason", () => {
 
 test("what stands of the engine itself is told by kind and reason, the part most depends on first", () => {
   const part = (kind: string, reason: string, over: object = {}) => ({ part: kind, reason, count: 1, since: early, ...over });
-  const listed = (...parts: readonly object[]) => ({ instances: [], unnamed: 0, more: false, engine: { parts, more: true, ingress: { known: true, stands: [], waiting: null, cutSignals: [] } } });
+  const listed = (...parts: readonly object[]) => ({ instances: [], unnamed: 0, more: false, engine: { parts, more: true, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [] } } });
   const all = listed(part("ingress", "otherRelease"), part("registryShard", "failed", { count: 256, since: null }), part("registryShard", "notFinished"),
     part("keyShard", "failed"), part("deployment", "failed"));
   assert.deepEqual(decodePublicFailingInstances(all), all);
@@ -48,7 +48,7 @@ test("what stands of the engine itself is told by kind and reason, the part most
 
 test("what the engine says of itself is told once for each cause, and nothing without its answer", () => {
   const listed = (ingress: object) => ({ instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress } });
-  const quiet = { waiting: null, cutSignals: [] };
+  const quiet = { waiting: null, cutSignals: [], failedSignals: [] };
   for (const ingress of [{ known: false, stands: [], ...quiet }, { known: true, stands: [{ cause: "shardLost", since: null }], ...quiet },
     { known: true, stands: [{ cause: "stepWaits", since: early }, { cause: "deploymentWaits", since: late }], ...quiet }]) {
     assert.deepEqual(decodePublicFailingInstances(listed(ingress)), listed(ingress));
@@ -61,15 +61,21 @@ test("what the engine says of itself is told once for each cause, and nothing wi
 });
 
 test("the room for waiting instances and the Signals that left some out are told with their numbers, and nothing private with them", () => {
-  const listed = (over: object) => ({ instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], ...over } } });
+  const listed = (over: object) => ({ instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], ...over } } });
   const waiting = { instances: { held: 6_554, limit: 8_192 }, addresses: { held: 0, limit: 65_536 } };
   const cut = { at: late, instance: instance("thrower"), reached: 1_000 };
-  const all = listed({ waiting, cutSignals: [cut, { ...cut, at: early, instance: null, reached: 0 }] });
+  const failed = { elementId: "Paid", reason: "dataMissing", count: 2, first: early, last: late, receiver: { kind: "waits", instance: instance("receiver") }, sender: instance("thrower") };
+  const all = listed({ waiting, cutSignals: [cut, { ...cut, at: early, instance: null, reached: 0 }],
+    failedSignals: [failed, { ...failed, last: early, reason: "stepFailed", receiver: { kind: "start", processId: "Shipping" }, sender: null }, { ...failed, last: early, receiver: { kind: "start", processId: null } }] });
   assert.deepEqual(decodePublicFailingInstances(all), all);
   for (const [wrong, refusal] of [
     [{ cutSignals: [{ ...cut, at: early }, cut] }, /begin with the last one/u],
     [{ cutSignals: [{ ...cut, reached: -1 }] }, TypeError], [{ cutSignals: [{ ...cut, name: "Go" }] }, TypeError],
     [{ waiting: { ...waiting, instances: { held: 1, limit: 0 } } }, TypeError], [{ waiting: { ...waiting, ingressId: "private" } }, TypeError],
+    [{ failedSignals: [{ ...failed, last: early }, failed] }, /begin with the last one/u], [{ failedSignals: [{ ...failed, first: late, last: early }] }, /not be before its first/u],
+    [{ failedSignals: [{ ...failed, count: 0 }] }, TypeError], [{ failedSignals: [{ ...failed, reason: "unknown-variable" }] }, /reason is not public/u],
+    [{ failedSignals: [{ ...failed, code: "private" }] }, TypeError], [{ failedSignals: [{ ...failed, receiver: { kind: "waits", instance: null, deploymentId: 1 } }] }, TypeError],
+    [{ failedSignals: [{ ...failed, receiver: { kind: "other", processId: "P" } }] }, /kind is not public/u], [{ known: false, failedSignals: [failed] }, /does not know/u],
     [{ known: false, waiting }, /does not know/u], [{ known: false, cutSignals: [cut] }, /does not know/u],
   ] as const) assert.throws(() => decodePublicFailingInstances(listed(wrong)), refusal);
 });

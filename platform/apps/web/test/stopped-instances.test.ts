@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import { ProcessStop, ProcessStopReason } from "@bpmn-lean/platform-contracts";
+import { ProcessStop, ProcessStopReason, SignalFailureReason } from "@bpmn-lean/platform-contracts";
 import type { PublicFailingInstances, PublicStoppedInstances } from "@bpmn-lean/platform-contracts";
 import { createElement } from "react";
 import type { ComponentType } from "react";
@@ -17,12 +17,14 @@ type Named = PublicStoppedInstances["named"][number];
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
 const { StoppedInstancesSection } = await loadModule<{ StoppedInstancesSection: Section<PublicStoppedInstances> }>("stopped-instances.tsx");
 const { WaitingRoomSection, CutSignalsSection } = await loadModule<Record<"WaitingRoomSection" | "CutSignalsSection", Section<PublicFailingInstances>>>("engine-limits.tsx");
+const { FailedSignalsSection } = await loadModule<{ FailedSignalsSection: Section<PublicFailingInstances> }>("failed-signals.tsx");
+const { SignalFailureNotes } = await loadModule<{ SignalFailureNotes: ComponentType<Readonly<{ view: PublicFailingInstances | "unknown" | null; processInstanceId: string }>> }>("signal-failure-note.tsx");
 
 const instance = { processInstanceId: "order-1", definition: { processId: "Order", version: 3 } } as unknown as Named["instance"];
 const stopped = (count: number, named: readonly Named[] = [], everyInstance = true): PublicStoppedInstances => ({ count, named, nextCursor: named.length < count ? "v1.W10" : null, everyInstance });
 const noticedAt = "2026-12-30T10:00:00.000Z";
 const saying = (over: Partial<Ingress>): PublicFailingInstances =>
-  ({ instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], ...over } } });
+  ({ instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], ...over } } });
 const room = (instances: number, addresses = 0): PublicFailingInstances =>
   saying({ waiting: { instances: { held: instances, limit: 8_192 }, addresses: { held: addresses, limit: 65_536 } } });
 function render<View>(section: Section<View>, view: View | "unknown" | null, openInstance?: (id: string) => void): string {
@@ -84,8 +86,46 @@ test("a Signal that left somebody out tells how many it reached, who waits still
   const cut = { at: "2026-12-01T00:00:00.000Z", instance, reached: 1_000 };
   const html = render(CutSignalsSection, saying({ cutSignals: [cut, { ...cut, instance: null }] }));
   for (const text of ["reaches about 1,000 waiting instances at most", "together with the Signals that those send in turn", "How many is not known", "A waiting instance that was left out still waits", "a Process that the Signal starts may not have begun", "start it yourself",
-    "These pages cannot send a Signal", "only where all its steps may happen twice", "then begins once more as well", "1,000, and left others out", "<code>Order</code> version 3", "An instance that the platform cannot name"]) assert.ok(html.includes(text), text);
+    "These pages cannot send a Signal", "only where all its steps may happen twice", "then begins once more as well", "1,000, and left others out", "Only the newest are kept, eight at most", "<code>Order</code> version 3", "An instance that the platform cannot name"]) assert.ok(html.includes(text), text);
   for (const quiet of [null, "unknown" as const, saying({}), saying({ cutSignals: [{ ...cut, at: "2026-11-30T00:00:00.000Z" }] })]) assert.equal(render(CutSignalsSection, quiet), "");
+});
+
+const failed = (over: Partial<Ingress["failedSignals"][number]> = {}): Ingress["failedSignals"][number] => ({ elementId: "Paid", reason: SignalFailureReason.DataMissing, count: 1,
+  first: "2026-12-20T00:00:00.000Z", last: "2026-12-29T00:00:00.000Z", receiver: { kind: "waits", instance }, sender: { ...instance, processInstanceId: "invoice-7" }, ...over });
+const beginning = { kind: "start", processId: "Shipping" } as const;
+
+test("a Signal whose receiver failed tells what it was for, why, how often, and what can be done about each kind", (context) => {
+  context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-30T00:00:00.000Z") });
+  const told = (...lines: Ingress["failedSignals"]) => render(FailedSignalsSection, saying({ failedSignals: lines }), () => undefined);
+  const both = told(failed({ count: 1_200 }), failed({ receiver: beginning, elementId: "Begin" }));
+  for (const text of ["was told nothing and went on", "names the last of them", "Only the newest causes are kept, eight at most", "1,200 times since", "was left waiting at <code>Paid</code>",
+    "<code>Shipping</code> was not started at <code>Begin</code>", "reads data that is not there", "Open Process instance order-1", "Open Process instance invoice-7",
+    "Nothing sends the Signal again, and these pages cannot", "only where all its steps may happen twice"]) assert.ok(both.includes(text), text);
+  const [waits, begins] = [/These pages cannot change its data.*complete that task first.*Cancel Process on its page/u, /Deploy a corrected version of it, so that the next Signal starts it.*start it yourself/u];
+  assert.match(told(failed()), waits);
+  assert.doesNotMatch(told(failed()), begins);
+  assert.doesNotMatch(told(failed()), /times since/u);
+  assert.match(told(failed({ receiver: beginning })), begins);
+  assert.doesNotMatch(told(failed({ receiver: beginning })), waits);
+  const unnamed = told(failed({ receiver: { kind: "waits", instance: null } }), failed({ receiver: { kind: "start", processId: null }, sender: null }));
+  for (const text of ["An instance that the platform cannot name was left waiting", "A Process that the platform cannot name was not started"]) assert.ok(unnamed.includes(text), text);
+});
+
+test("the page of an instance tells of a failed Signal that names it, and of none that names another one or a start", (context) => {
+  context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-30T00:00:00.000Z") });
+  const notes = (...lines: Ingress["failedSignals"]) => renderToStaticMarkup(createElement(SignalFailureNotes, { view: saying({ failedSignals: lines }), processInstanceId: instance.processInstanceId })).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");
+  const html = notes(failed(), failed({ elementId: "Checked", sender: null }));
+  for (const text of ["a Signal from <code>invoice-7</code> came", "a Signal came", "<code>Paid</code> and changed nothing", "<code>Checked</code>", "reads data that is not there", "The Incidents page tells what can be done"]) assert.ok(html.includes(text), text);
+  assert.equal(notes(failed({ receiver: beginning }), failed({ receiver: { kind: "waits", instance: null } }), failed({ last: "2026-11-30T00:00:00.000Z" }),
+    failed({ receiver: { kind: "waits", instance: { ...instance, processInstanceId: "order-2" } } })), "");
+  for (const quiet of [null, "unknown" as const]) assert.equal(renderToStaticMarkup(createElement(SignalFailureNotes, { view: quiet, processInstanceId: "order-1" })), "");
+});
+
+test("each reason of a failed Signal has words of its own, and what is older than thirty days or not known shows nothing", (context) => {
+  context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-30T00:00:00.000Z") });
+  const reasons = Object.values(SignalFailureReason);
+  assert.equal(new Set(reasons.map((reason) => render(FailedSignalsSection, saying({ failedSignals: [failed({ reason })] })))).size, reasons.length);
+  for (const quiet of [null, "unknown" as const, saying({}), saying({ failedSignals: [failed({ first: "2026-10-01T00:00:00.000Z", last: "2026-11-30T00:00:00.000Z" })] })]) assert.equal(render(FailedSignalsSection, quiet), "");
 });
 
 async function loadModule<Module>(name: string): Promise<Module> {

@@ -34,7 +34,7 @@ export type ProcessInstanceSearchPanelProps = Readonly<{
   api: ProcessInstanceSearchApi;
   definitionApi: Pick<DefinitionApiClient, "getPresentation">;
   executionApi: ProcessExecutionApi;
-  incidentApi: Pick<IncidentOperationsApi, "submitAction">;
+  incidentApi: Pick<IncidentOperationsApi, "submitAction" | "listFailingInstances">;
   operatorAuditApi: OperatorAuditApi;
   isActive: boolean;
   initialInstance?: PublicProcessInstanceIdentity;

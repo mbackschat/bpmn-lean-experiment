@@ -18,7 +18,7 @@ const incident = {
   incident: { id: { generation: 1, effectId: { processInstanceId: "order-1", elementId: "Charge", activation: 1 } }, effect: { descriptor: { protocol: "activity", operation: "charge" } } },
   hostingInstance: instance, availableInteractions: [],
 };
-const engine = { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [] } };
+const engine = { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [] } };
 const failing = { instances: [{ instance, start: false, reason: "failed", since: null }], unnamed: 0, more: false, engine };
 
 const render = (over: object): string => renderToStaticMarkup(createElement(IncidentsOverview, {
@@ -37,13 +37,14 @@ test("old losses are no incident, and what an operator can still act on is not p
 });
 
 test("an engine that soon takes no waiting instance is told first, and stopped instances and cut Signals behind what goes wrong now", () => {
-  const ingress = { known: true, stands: [], waiting: { instances: { held: 7_000, limit: 8_192 }, addresses: { held: 1, limit: 65_536 } }, cutSignals: [{ at: new Date().toISOString(), instance: null, reached: 1_000 }] };
+  const ingress = { known: true, stands: [], waiting: { instances: { held: 7_000, limit: 8_192 }, addresses: { held: 1, limit: 65_536 } }, cutSignals: [{ at: new Date().toISOString(), instance: null, reached: 1_000 }],
+    failedSignals: [{ elementId: "Paid", reason: "dataMissing", count: 1, first: new Date().toISOString(), last: new Date().toISOString(), receiver: { kind: "start", processId: "Shipping" }, sender: null }] };
   const scarce = { ...failing, instances: [], engine: { ...engine, ingress } };
   const stopped = { count: 1, named: [{ instance, stopped: "stoppedByEngine", stopReason: null, noticedAt: "2026-12-30T10:00:00.000Z" }], nextCursor: null, everyInstance: true };
   assert.doesNotMatch(render({ failing: scarce }), /No current incidents\./u);
   for (const quiet of [stopped, "unknown", null]) assert.match(render({ stopped: quiet }), /No current incidents\./u);
   const html = render({ failing: { ...scarce, instances: failing.instances }, stopped, incidents: [incident] });
-  const places = ["The engine soon takes no further waiting instance", "Charge", "Steps the engine fails to carry out", "Stopped Process instances", "Signals that did not reach everybody"].map((text) => html.indexOf(text));
+  const places = ["The engine soon takes no further waiting instance", "Charge", "Steps the engine fails to carry out", "Stopped Process instances", "Signals that did not reach everybody", "Signals that failed at their receiver"].map((text) => html.indexOf(text));
   assert.ok(places[0]! > 0);
   assert.deepEqual(places, places.toSorted((left, right) => left - right));
 });
