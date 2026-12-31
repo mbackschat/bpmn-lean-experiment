@@ -192,9 +192,14 @@ export type SharedPlatformServerCompositionOverrides = Readonly<{
 
 /**
  * How long one reading of the open tasks or incidents serves all who look. A page looks every 5 seconds, and checking 10,000 stored
- * tasks takes the one thread about 0.6 s (measured on 2026-12-29), so without it nine open pages would keep it busy for good.
+ * tasks takes the one thread about 0.6 s (measured on 2026-12-29), so without it nine open pages would keep it busy for good. A page that
+ * gets an earlier reading learns what is new only when it looks again, up to 30 seconds later, so a quick reading is shared for ten times
+ * as long as it took only: readings fill a tenth of the time at most until they take 0.2 s.
  */
-const listReadingSharedForMs = 2_000;
+const listReadingSharedForMs = (tookMs: number): number => Math.min(2_000, 10 * tookMs);
+
+/** How long one answer of Temporal's list about the instances without a record serves all who ask. */
+const listedInstancesSharedForMs = 2_000;
 
 /**
  * How long one answer of the engine about what fails again and again serves all who ask. It takes three questions to Temporal's list, and each
@@ -383,7 +388,7 @@ function composeSharedPlatformServer(
     incidentActions,
     incidentAuditRepository,
   );
-  const withoutRecord = new InstanceWithoutRecord({ engine: engine.processOperations, population: enginePopulation, sharedForMs: listReadingSharedForMs });
+  const withoutRecord = new InstanceWithoutRecord({ engine: engine.processOperations, population: enginePopulation, sharedForMs: listedInstancesSharedForMs });
   const releases = new PostgresqlInstanceReleaseRepository(database);
   const isReleased = async (processInstanceId: string) => await releases.audit(processInstanceId) !== null;
   const incidentAggregation = new PostgresqlIncidentMutationAggregation({

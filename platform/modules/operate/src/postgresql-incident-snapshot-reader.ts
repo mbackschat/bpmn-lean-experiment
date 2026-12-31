@@ -30,6 +30,7 @@ import type {
   PostgresqlRuntime,
 } from "@bpmn-lean/platform-postgresql-runtime";
 import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
+import type { SharedFor } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
 import { actionsSinceSql, decodeLaterActions, endsInstance, freshWithActivitiesSql, joinByKeySql, laterActionsValueSql, onlyCompletesTasks, readingsContextSql } from "@bpmn-lean/platform-recovery-runtime";
 import type { ActionHeads, LaterAction } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -55,7 +56,7 @@ export type PostgresqlIncidentSnapshotReaderOptions = Readonly<{
   /** Told once when the stored state of an instance begins to be unreadable, because the list itself goes on, and once while nothing was ever read. */
   reportUnread(failure: DiagnosedFailure): void;
   /** For how long after it ended one reading serves everybody who looks. Without it each look reads for itself. */
-  sharedForMs?: number;
+  sharedForMs?: SharedFor;
 }>;
 
 /**

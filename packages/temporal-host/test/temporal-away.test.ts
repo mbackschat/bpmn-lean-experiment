@@ -193,6 +193,27 @@ describe("a question about an instance", { concurrency: true }, () => {
     assert.ok(ms > times.awayMs);
   });
 
+  test("an answer that comes while a look stays without one counts, and the time runs from there", async (context) => {
+    const twoQueries = async (chain: WorkflowHandle): Promise<unknown> => { await chain.query("any"); return await chain.query("any"); };
+    /** Answers the first Query, the second one, and every look but the first `silentLooks`. */
+    const answering = async (firstMs: number, secondMs: number, silentLooks: number) => {
+      let [queries, looks] = [0, 0];
+      return await serving(context, ({ method, reply }) => {
+        if (method === "QueryWorkflow") {
+          queries += 1;
+          const query = queries;
+          setTimeout(() => { reply(queryAnswer(query)); }, query === 1 ? firstMs : secondMs);
+        } else if ((looks += 1) > silentLooks) {
+          reply(nothing);
+        }
+      });
+    };
+    // The first look is over at 1.5 seconds. In the second case the last Query takes longer than a silent server may, so it is looked for again.
+    const outcomes = await Promise.all([answering(1_000, 900, Infinity), answering(1_400, 1_800, 1)]
+      .map(async (server) => await reading(context, (await server).address, twoQueries)));
+    assert.deepEqual(outcomes.map(({ error, answer }) => [error, answer]), [[undefined, 2], [undefined, 2]]);
+  });
+
   test("a server that refuses the look, or knows none, is there all the same", async (context) => {
     await Promise.all([7, 12].map(async (code) => {
       const server = await serving(context, ({ method, reply }) => {

@@ -4,14 +4,14 @@ import { test } from "node:test";
 import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
 
 /** Readings that end when the test says so, each with its number as its value. */
-function readings() {
+function readings(sharedForMs: number | ((tookMs: number) => number) = 2_000) {
   const begun: PromiseWithResolvers<number>[] = [];
   const clock = { ms: 0 };
   const shared = new SharedReading<number>(async () => {
     const reading = Promise.withResolvers<number>();
     begun.push(reading);
     return await reading.promise;
-  }, 2_000, () => clock.ms);
+  }, sharedForMs, () => clock.ms);
   return { begun, clock, shared, end: (number: number) => { begun[number - 1]!.resolve(number); } };
 }
 const earlier = (value: number) => ({ value, isEarlier: true });
@@ -29,6 +29,20 @@ test("everybody who looks while a reading runs or soon after it gets that one, a
   end(2);
   assert.deepEqual(await later, { value: 2, isEarlier: false });
   assert.equal(begun.length, 2);
+});
+
+test("a reading can be shared for the longer the longer it took", async () => {
+  const { begun, clock, shared, end } = readings((tookMs) => Math.min(2_000, 10 * tookMs));
+  for (const [number, tookMs, sharedForMs] of [[1, 0, 0], [2, 15, 150], [3, 600, 2_000]] as const) {
+    const look = shared.look();
+    clock.ms += tookMs;
+    end(number);
+    assert.deepEqual(await look, { value: number, isEarlier: false });
+    clock.ms += sharedForMs - 1;
+    if (sharedForMs > 0) assert.deepEqual(await shared.look(), earlier(number));
+    clock.ms += 1;
+    assert.equal(begun.length, number);
+  }
 });
 
 test("a failed reading reaches those who waited for it, and the next look reads again", async () => {

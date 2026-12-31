@@ -56,6 +56,23 @@ if (baseUrl === undefined) {
     }
   });
 
+  test("lists an action only once its request is in the action history, before which it may not be sent", async () => {
+    await resetOperateDatabase(runtime);
+    await insertProcess(runtime, "host", "active");
+    for (const [ordinal, actionId] of [[1, "told"], [2, "untold"]] as const) {
+      await insertIncidentAction(runtime, actionId, "host", "reserved");
+      await insertIncidentAudit(runtime, ordinal, `event-${actionId}`, actionId);
+    }
+    const source = new PostgresqlOperateRecoveryCandidateSource(runtime);
+    const listed = async () => textKeys(await source.listCandidateKeys(OperatePostgresqlRecoveryFamily.IncidentAction, 10));
+    const deliver = async (ordinal: number) => await runtime.query({ text: "UPDATE bpmn_platform.operate_incident_action_audit_outbox SET delivered = true WHERE ordinal = $1", values: [ordinal] });
+    assert.deepEqual(await listed(), []);
+    await deliver(1);
+    assert.deepEqual(await listed(), ["told"]);
+    await deliver(2);
+    assert.deepEqual(await listed(), ["told", "untold"]);
+  });
+
   test("a page smaller than the histories that are not read to their end reaches each of them in turn", async () => {
     await resetOperateDatabase(runtime);
     for (const processInstanceId of ["a", "b", "c"]) await insertProcess(runtime, processInstanceId, "closed");

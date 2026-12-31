@@ -1,6 +1,9 @@
 /** `isEarlier` says that the reading had begun before the look that got it, so that it can lack what was written in between. */
 export type SharedLook<Value> = Readonly<{ value: Value; isEarlier: boolean }>;
 
+/** For how long after it ended a reading serves everybody who looks: always the same time, or one by how long the reading took. */
+export type SharedFor = number | ((tookMs: number) => number);
+
 /**
  * One reading of the store for everybody who looks while it runs or shortly after it. It holds one value at most, for as long as it is
  * shared, and begins no second reading beside a running one. A failed reading reaches those who waited for it and nobody
@@ -8,16 +11,16 @@ export type SharedLook<Value> = Readonly<{ value: Value; isEarlier: boolean }>;
  */
 export class SharedReading<Value> {
   readonly #read: () => Promise<Value>;
-  readonly #sharedForMs: number;
+  readonly #sharedForMs: (tookMs: number) => number;
   readonly #now: () => number;
   #running: Promise<Value> | null = null;
   #next: Promise<Value> | null = null;
   #held: Readonly<{ value: Value; untilMs: number }> | null = null;
 
-  constructor(read: () => Promise<Value>, sharedForMs: number, now: () => number = () => performance.now()) {
-    if (!Number.isSafeInteger(sharedForMs) || sharedForMs < 1) throw new TypeError("a reading must be shared for a positive time");
+  constructor(read: () => Promise<Value>, sharedForMs: SharedFor, now: () => number = () => performance.now()) {
+    if (typeof sharedForMs === "number" && (!Number.isSafeInteger(sharedForMs) || sharedForMs < 1)) throw new TypeError("a reading must be shared for a positive time");
     this.#read = read;
-    this.#sharedForMs = sharedForMs;
+    this.#sharedForMs = typeof sharedForMs === "number" ? () => sharedForMs : sharedForMs;
     this.#now = now;
   }
 
@@ -43,21 +46,22 @@ export class SharedReading<Value> {
   }
 
   async #begin(): Promise<Value> {
+    const beganAtMs = this.#now();
     const running = this.#read();
     this.#running = running;
     try {
       const value = await running;
-      this.#hold(value);
+      this.#hold(value, this.#sharedForMs(this.#now() - beganAtMs));
       return value;
     } finally {
       this.#running = null;
     }
   }
 
-  #hold(value: Value): void {
-    const held = { value, untilMs: this.#now() + this.#sharedForMs };
+  #hold(value: Value, forMs: number): void {
+    const held = { value, untilMs: this.#now() + forMs };
     this.#held = held;
     // Nobody may look again for long, and the value is large.
-    setTimeout(() => { if (this.#held === held) this.#held = null; }, this.#sharedForMs).unref();
+    setTimeout(() => { if (this.#held === held) this.#held = null; }, forMs).unref();
   }
 }
