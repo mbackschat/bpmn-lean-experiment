@@ -52,7 +52,7 @@ const activity = /^bpmn:(?:.*Task|.*SubProcess|CallActivity|Transaction)$/u;
  */
 export const retryCycleNotices = (ctx: ReadContext): ReaderNotice[] =>
   [...ctx.nodes.values()].flatMap(({ element }) => {
-    if (!activity.test(element.$type)) return [];
+    if (typeof element.$type !== "string" || !activity.test(element.$type)) return [];
     const code = retryCycleIgnored(element) ? "reader.retryCycleIgnored" : "reader.retryCycleNotAsynchronous";
     const loop = asElement(element.loopCharacteristics);
     const stated = [element, ...loop === undefined ? [] : [loop]].filter((holder) => {
