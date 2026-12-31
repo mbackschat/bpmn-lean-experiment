@@ -34,7 +34,10 @@ export function incidentSearchResult(find: string, snapshot: PublicIncidentSnaps
   }
   return nothingShown(find, snapshot, {
     entries: "entries", among: "the current incidents and held steps", hasHidden: unsupportedIncidents !== undefined, doubts: [],
-    limits: ["Business keys are not searched here. Find the instance by its key under Process instances, then search here by its ID."],
+    limits: [
+      "Names of steps are not searched here. Use the step ID from the diagram.",
+      "Business keys are not searched here. Find the instance by its key under Process instances, then search here by its ID.",
+    ],
   });
 }
 
