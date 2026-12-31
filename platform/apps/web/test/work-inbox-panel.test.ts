@@ -904,6 +904,9 @@ test("a closed way back always comes with what resolves the completion, whatever
   for (const kind of ["transportFailed", "indeterminate"] as const) {
     assert.match(renderPage(completionViews[kind], null), />Retry completion</u);
   }
+  assert.match(renderPage(completionViews.transportFailed, null), />Completion delivery is unknown\. Retry the exact completion request\.</u);
+  assert.match(renderPage({ kind: "transportFailed", reason: "Tell whoever runs the platform." }, null),
+    />Completion delivery is unknown\. Tell whoever runs the platform\. Retry the exact completion request once that is done\.</u);
   assert.match(renderPage(completionViews.notAccepted, refreshedDetails.unclaimed!), /Not accepted\./u);
 });
 

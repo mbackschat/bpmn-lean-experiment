@@ -74,7 +74,7 @@ function CompletionState({
     case WorkCompletionViewKind.TransportFailed:
       return (
         <div className={styles.completionState} role="status">
-          <p>Completion delivery is unknown. Retry the exact completion request.</p>
+          <p>{`Completion delivery is unknown. ${view.reason === undefined ? "" : `${view.reason} `}Retry the exact completion request${view.reason === undefined ? "" : " once that is done"}.`}</p>
           <Button ref={retryRef} onPress={onRetry}>Retry completion</Button>
         </div>
       );

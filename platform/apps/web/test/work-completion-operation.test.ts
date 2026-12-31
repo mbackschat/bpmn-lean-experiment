@@ -103,7 +103,7 @@ for (const code of WorkApiErrorCodes) {
       const { settle, sent } = answering(uncertain, errorAnswer(status, code), completion(200, "committed"));
       const first = await settle(begin());
       const repeat = await settle(requireRetained(first));
-      assert.equal(repeat.view.kind, "transportFailed");
+      assert.deepEqual(repeat.view, { kind: "transportFailed", ...code === "operatorNeeded" ? { reason: `server reason for ${code}` } : {} });
       assert.equal(outdatesTaskDetail(repeat), false);
       const last = await settle(requireRetained(repeat));
       assert.equal(last.operation, null);
