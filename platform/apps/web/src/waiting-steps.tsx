@@ -6,6 +6,7 @@ import type { ReactElement, ReactNode } from "react";
 
 import { EntryMark } from "./entry-mark.tsx";
 import { CalledInstance } from "./listed-step.tsx";
+import { zonedDate } from "./timer-start-texts.ts";
 import styles from "./waiting-steps.module.css";
 
 const heading = "Steps that are due and wait";
@@ -43,7 +44,7 @@ function Waiting({ entry, openInstance }: Opening & Readonly<{ entry: PublicWait
   return (
     <li>
       <p>
-        <StepName step={entry} /> was due on <time dateTime={dueAt}>{dueText(dueAt)}</time> and waits{moreSteps === 0 ? "" : moreSteps === 1 ? ", as does 1 other step of this instance" : `, as do ${moreSteps} other steps of this instance`}.
+        <StepName step={entry} /> was due on <time dateTime={dueAt}>{zonedDate(dueAt)}</time> and waits{moreSteps === 0 ? "" : moreSteps === 1 ? ", as does 1 other step of this instance" : `, as do ${moreSteps} other steps of this instance`}.
         {" "}<WhatItWaitsFor cause={entry} own={occurrence.processInstanceId} hosting={hostingInstance.processInstanceId} standstillPage="this page" />
       </p>
       <p>
@@ -124,11 +125,4 @@ function Names({ steps, more }: Readonly<{ steps: readonly PublicAwaitedStep[]; 
       {index === 0 ? null : more === 0 && index === steps.length - 1 ? " and " : ", "}<StepName step={step} />
     </Fragment>
   )).concat(more === 0 ? [] : [<Fragment key="more">{more === 1 ? " and 1 other run of a step" : ` and ${more} other runs of steps`}</Fragment>]);
-}
-
-/** Of a date of this year the year is left out, as it is where people tell a date. */
-function dueText(dueAt: string): string {
-  const due = new Date(dueAt);
-  const year = due.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" } as const;
-  return `${due.toLocaleDateString("en-GB", { day: "numeric", month: "long", ...year })} at ${due.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
 }
