@@ -278,6 +278,18 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
   };
 }
 
+/** What the reading of a source tells its author: the notices, and the User Tasks they are about. */
+export type EngineDefinitionReading = Readonly<{ notices: readonly EngineDefinitionNotice[]; userTasks: readonly EngineDefinitionUserTask[] }>;
+
+/**
+ * The notices of a source, from its reading alone, or the reader's refusal. Admission is not asked, because it adds none and
+ * a busy or slow one would keep them back; so what is told here says nothing about whether the source is admitted.
+ */
+export async function readDefinitionNotices(request: EngineDefinitionCompilationRequest): Promise<EngineDefinitionReading | EngineRejectedDefinitionCompilation> {
+  const read = await readDefinition(request);
+  return "decoded" in read ? { notices: read.notices, userTasks: definitionUserTasks(read.decoded) } : read;
+}
+
 /** `read` with `program` in place of its document's own, assembled with processes of other deployments, for its admission. */
 export function withProgram(read: ReadDefinition, program: JsonValue): ReadDefinition {
   const decoded = decodeProgram(program);

@@ -2915,6 +2915,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/message-correlation-criteria/local-criterion-loop-boundary.cibseven-evidence.json",
+    "firstDifference": "trace[7].outcome",
+    "owners": [
+      "CIB-LIM-0218"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/message-correlation-criteria/modeled-key-api-criterion.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -2940,6 +2947,20 @@
     "firstDifference": "trace[6].variables.length",
     "owners": [
       "CIB-LIM-0013"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/message-correlation-criteria/process-criterion-completed-loop.cibseven-evidence.json",
+    "firstDifference": "trace[9].outcome",
+    "owners": [
+      "CIB-LIM-0217"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/message-correlation-criteria/process-criterion-completed-sub-process.cibseven-evidence.json",
+    "firstDifference": "trace[5].outcome",
+    "owners": [
+      "CIB-LIM-0217"
     ]
   },
   {
@@ -3731,6 +3752,13 @@
     "firstDifference": "trace[0].outcome",
     "owners": [
       "CIB-LIM-0178"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/receive-task-payload-correlation/items-parallel-finished-element.cibseven-evidence.json",
+    "firstDifference": "trace[7].outcome",
+    "owners": [
+      "CIB-LIM-0217"
     ]
   },
   {

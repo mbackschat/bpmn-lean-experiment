@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 
 import type { DefinitionApiClient } from "./definitions-api.ts";
+import { partFile } from "./later-part.ts";
 import { WorkInboxPanel } from "./work-inbox-panel.tsx";
 import { WorkApiClient } from "./work-tasks-api.ts";
 import type { WorkSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
@@ -14,7 +15,7 @@ export function WorkWorkspace({ origin, navigation }: WorkWorkspaceProps) {
   // Work asks for a definition only to draw a task's diagram, so the client comes with the first one.
   const definitionApi = useMemo<Pick<DefinitionApiClient, "getPresentation">>(() => ({
     getPresentation: async (definition) => {
-      const { DefinitionApiClient } = await import("./definitions-api.ts");
+      const { DefinitionApiClient } = await partFile(import("./definitions-api.ts"));
       return await new DefinitionApiClient(origin).getPresentation(definition);
     },
   }), [origin]);

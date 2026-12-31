@@ -3,13 +3,14 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { UnsupportedTaskReason } from "@bpmn-lean/platform-contracts";
-import type { DefinitionDecisionFilesResponse, DefinitionNoticesResponse, DeploymentNotice, LostDefinitionVersionsResponse, PublicTimerStart } from "@bpmn-lean/platform-contracts";
+import type { DefinitionDecisionFilesResponse, DefinitionDeployResult, DefinitionNoticesResponse, DeployedDefinitionVersion, DeploymentNotice, LostDefinitionVersionsResponse, PublicTimerStart } from "@bpmn-lean/platform-contracts";
 import { RouterContextProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { createElement } from "react";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { DefinitionDeploymentInput } from "../src/definitions-api.ts";
-import type { DefinitionWorkspaceProps } from "../src/definition-workspace.tsx";
+import type { DefinitionApiClient, DefinitionDeploymentInput } from "../src/definitions-api.ts";
+import type { DefinitionWorkspaceProps, VersionNoticesReading } from "../src/definition-workspace.tsx";
+import { pageOf } from "./hook-page.ts";
 import { build } from "vite";
 
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-ui-kit", "@bpmn-lean/platform-contracts", "@tanstack/react-router"] as const;
@@ -43,9 +44,11 @@ const { DecisionFileList } = await bundled("../src/definition-decision-files.tsx
 const { LostVersions } = await bundled("../src/lost-versions.tsx") as Readonly<{
   LostVersions: ComponentType<Readonly<{ lost: LostDefinitionVersionsResponse; disabled: boolean }>>;
 }>;
-const { DefinitionWorkspace, NoticesOfVersion, TimerStartChoice } = await bundled("../src/definition-workspace.tsx") as Readonly<{
+const { DefinitionWorkspace, NoticesOfVersion, NoticesReading, TimerStartChoice, useVersionNotices } = await bundled("../src/definition-workspace.tsx") as Readonly<{
   DefinitionWorkspace: ComponentType<DefinitionWorkspaceProps>;
   NoticesOfVersion: ComponentType<Readonly<{ answer: DefinitionNoticesResponse }>>;
+  NoticesReading: ComponentType<VersionNoticesReading>;
+  useVersionNotices: (asked: Readonly<{ api: Pick<DefinitionApiClient, "getNotices">; definition: DeployedDefinitionVersion; deployment: DefinitionDeployResult | null }>) => VersionNoticesReading;
   TimerStartChoice: ComponentType<Readonly<{ disabled: boolean }>>;
 }>;
 
@@ -131,7 +134,7 @@ test("refuses partial triples, empty selected overlays, malformed identities and
   }
 });
 
-const review = {
+const review: DeployedDefinitionVersion = {
   processId: "Process_Review", version: 3, semanticProfile: "literal-profile", sourceOverlay: null,
   source: {
     kind: "bpmnSource", id: "review.bpmn", sha256: "a".repeat(64), byteLength: 1,
@@ -227,12 +230,13 @@ test("a task that has a group and cannot be claimed all the same is told with th
     /it is assigned to one person if an expression says so as the task opens, and then nobody can claim it in Tasks\./u);
 });
 
-test("a list that no repetition fills is told with what is stored instead and with the step that uses it", () => {
+test("a list that no repetition fills is told with what is stored instead, how to keep all, and the step that names it", () => {
   const html = deployedWorkspace([
     { code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }, { code: "reader.ignoredCollectionNamed", element: "Report", detail: "Results" },
   ]);
-  assert.match(html, /<li>Step <code>Review<\/code> is repeated and names the list <code>Results<\/code> for its results\. That list is not filled, by CIB Seven or by this engine\. Values that the repetitions store under one shared name replace each other, so only the last one stays\.<\/li>/u);
-  assert.match(html, /<li>Step <code>Report<\/code> uses the list <code>Results<\/code>, which the repeated step does not fill\. Unless something else fills it, step <code>Report<\/code> finds no list there: it can wait for it without end, fail, or go on without it\.<\/li>/u);
+  assert.match(html, /<li>Step <code>Review<\/code> is repeated and names the list <code>Results<\/code> for its results\. That list is not filled, by CIB Seven or by this engine\. Values that the repetitions store under one shared name replace each other, so only the last one stays\. To keep them all, repeat a Sub-Process and put the step into it, not repeated itself\. Give the step an input parameter for its result, such as <code>one<\/code>, and an output parameter that adds the result to a text that is there before the loop, such as <code>\$\{all\.concat\(one\)\}<\/code>\. All results together can have 1,024 plain letters\. Nothing limits a single result, so a long one can leave no room for the others: use this for short answers\.<\/li>/u);
+  // The step may be the one that fills the list, which the notice cannot tell.
+  assert.match(html, /<li>Step <code>Report<\/code> names the list <code>Results<\/code>, which the repeated step does not fill\. If <code>Report<\/code> reads the list and nothing else fills it, it finds none: it can then wait without end, fail, or go on without it\.<\/li>/u);
 });
 
 test("a version opened later shows its notices, none where it has none, and says when nobody can tell them", () => {
@@ -240,7 +244,68 @@ test("a version opened later shows its notices, none where it has none, and says
     renderToStaticMarkup(createElement(NoticesOfVersion, { answer: { processId: "Order", version: 3, notices } })).replaceAll("<!-- -->", "");
   assert.match(shown([{ code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }]), /<strong>1 notice about this model<\/strong>[\s\S]*names the list <code>Results<\/code>/u);
   assert.equal(shown([]), "");
-  assert.match(shown(null), /does not accept this version(?:'|&#x27;)s files now, so nobody can tell what of the model it ignores\./u);
+  assert.match(shown(null), /cannot read this version(?:'|&#x27;)s files as it is set up now, so nobody can tell what of the model it ignores\. Asking again does not change that\. To read why, deploy the files again\./u);
+});
+
+test("the notices of the version just deployed stand once on the page, and those of another version are read", async () => {
+  const notices = [{ code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }];
+  const deployment = { status: "deployed", definition: review, notices, timerStart: null } as const;
+  const asked = async (selected: DeployedDefinitionVersion): Promise<readonly number[]> => {
+    const versions: number[] = [];
+    const api = { getNotices: async ({ version }: DeployedDefinitionVersion) => { versions.push(version); return { processId: "", version, notices }; } };
+    const page = pageOf(() => useVersionNotices({ api, definition: selected, deployment }));
+    await page.settle();
+    page.leave();
+    return versions;
+  };
+  assert.deepEqual(await asked(review), []);
+  assert.deepEqual(await asked({ ...review, version: 2 }), [2]);
+});
+
+test("whichever comes first, the version's own answer or its deployment's, no drawing of the page shows the notices twice", async () => {
+  const notices = [{ code: "platform.taskWithoutGroup", element: "Check", detail: "candidateGroups" }];
+  const api = { getNotices: async ({ processId, version }: DeployedDefinitionVersion) => ({ processId, version, notices }) };
+  const deployed = { status: "deployed", definition: review, notices, timerStart: null } as const;
+  for (const steps of [[null, deployed], [deployed, deployed], [null, deployed, null, deployed]]) {
+    let deployment: DefinitionDeployResult | null = steps[0]!;
+    const drawn: number[] = [];
+    const page = pageOf(() => {
+      const { reading } = useVersionNotices({ api, definition: review, deployment });
+      drawn.push((deployment === null ? 0 : 1) + (reading === null ? 0 : 1));
+    });
+    for (const step of steps) {
+      deployment = step;
+      page.draw();
+      await page.settle();
+      assert.equal(drawn.at(-1), 1);
+    }
+    page.leave();
+    assert.ok(Math.max(...drawn) === 1, `drawn ${drawn.join(", ")} times`);
+  }
+});
+
+test("the page asks once for the notices of a version, tells that they could not be read, and shows what the next try brings", async () => {
+  const requests: PromiseWithResolvers<DefinitionNoticesResponse>[] = [];
+  const api = { getNotices: async () => {
+    const request = Promise.withResolvers<DefinitionNoticesResponse>();
+    requests.push(request);
+    return await request.promise;
+  } };
+  const page = pageOf(() => useVersionNotices({ api, definition: review, deployment: null }));
+  const shown = (): string => renderToStaticMarkup(createElement(NoticesReading, page.result)).replaceAll("<!-- -->", "");
+  await page.settle();
+  assert.deepEqual([shown(), requests.length], ["", 1]);
+  requests[0]!.reject(new Error("The server did not answer."));
+  await page.settle();
+  assert.match(shown(), /role="alert">The notices about this version could not be read: The server did not answer\.[\s\S]*<button[^>]*>[^]*Read notices again/u);
+  page.result.readAgain();
+  await page.settle();
+  assert.equal(requests.length, 2);
+  assert.equal(shown(), "", "the failure is gone while the next try runs");
+  requests[1]!.resolve({ processId: review.processId, version: review.version, notices: [{ code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }] });
+  await page.settle();
+  assert.match(shown(), /<strong>1 notice about this model<\/strong>/u);
+  page.leave();
 });
 
 test("an explicit start that was not followed after a loss is told so, and only then", () => {

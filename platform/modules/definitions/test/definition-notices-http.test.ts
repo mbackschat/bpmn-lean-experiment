@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { decodeDefinitionDeployResult, decodeDefinitionNoticesResponse, DefinitionDeployStatus, definitionNoticesPath } from "@bpmn-lean/platform-contracts";
 import { unexpectedInternalFailure } from "@bpmn-lean/platform-contracts/testing";
 import { DefinitionHttpRoutes } from "@bpmn-lean/platform-definitions";
+import { DefinitionCompilationStatus } from "@bpmn-lean/platform-engine-gateway";
 
 import { decisionPlatform, files, profile, ruleProcess, sha256, text } from "./support/decision-file-platform.ts";
 
@@ -37,17 +38,33 @@ function server() {
   return { ...own, ask };
 }
 
-test("a version tells later what its deployment told of a list that no repetition fills and of tasks without a group", async () => {
-  const { ask } = server();
+async function deployCollecting({ ask }: ReturnType<typeof server>) {
   const answer = await ask(`/api/v1/definitions?${new URLSearchParams({ sourceId: "s", semanticProfile: profile.id }).toString()}`,
     { method: "POST", body: Uint8Array.from(collecting), headers: { "content-type": "application/xml" } });
   assert.equal(answer.status, 201, await answer.clone().text());
-  const deployed = decodeDefinitionDeployResult(await answer.json());
+  return decodeDefinitionDeployResult(await answer.json());
+}
+
+test("a version tells later what its deployment told of a list that no repetition fills and of tasks without a group", async () => {
+  const platform = server();
+  const { ask } = platform;
+  const deployed = await deployCollecting(platform);
   assert.ok(deployed.status === DefinitionDeployStatus.Deployed);
   assert.deepEqual(deployed.notices, expected);
   const later = await ask(definitionNoticesPath("Collect", 1));
   assert.equal(later.status, 200);
   assert.deepEqual(decodeDefinitionNoticesResponse(await later.json()), { processId: "Collect", version: 1, notices: expected });
+});
+
+test("an engine that gives no verdict on the model, because it is busy or slow, keeps no notice back", async (context) => {
+  const platform = server();
+  await deployCollecting(platform);
+  const checks = context.mock.method(platform.engine, "compileDefinition", async () => ({
+    status: DefinitionCompilationStatus.Rejected, definition: undefined, diagnostics: [{ code: "host.admission.noVerdict", element: null, evidence: "busy" }],
+    source: { kind: "bpmnSource" as const, id: "s", sha256: sha256(collecting), byteLength: collecting.byteLength, declaredEncoding: "UTF-8", decodedAs: "UTF-8" },
+  }));
+  assert.deepEqual(await (await platform.ask(definitionNoticesPath("Collect", 1))).json(), { processId: "Collect", version: 1, notices: expected });
+  assert.equal(checks.mock.callCount(), 0, "nothing waits for a check whose answer the notices do not need");
 });
 
 test("a version compiled with its DMN files has no notice, and one the engine no longer accepts says that none can be told", async () => {

@@ -88,8 +88,8 @@ const cases: ReadonlyArray<readonly [string, Json, Json]> = [
   ["a criterion names the instance's business key", criterion({ kind: "businessKey" }, string("ORD-9")), criterion({ kind: "businessKey" }, string("ORD-7"))],
   ["a criterion names the public Process instance", criterion({ kind: "processInstance" }, string("I2")), criterion({ kind: "processInstance" }, string("I"))],
   ["a negative Integer compares with its sign", criterion(processVariable("debt"), integer(41)), criterion(processVariable("debt"), integer(-41))],
-  ["at the process level the local scope is the root",
-    criterion({ kind: "localVariable", name: "orderId" }, string("A-2")), criterion({ kind: "localVariable", name: "orderId" }, string("A-1"))],
+  ["a catch's own scope is not the Process around it",
+    criterion({ kind: "localVariable", name: "orderId" }, string("A-1")), criterion(processVariable("orderId"), string("A-1"))],
 ];
 
 for (const [name, wrong, right] of cases) {
@@ -100,13 +100,22 @@ for (const [name, wrong, right] of cases) {
   });
 }
 
-test("a local variable is the waiting scope's own, without inheritance; a Process variable is the root's", () => {
+test("a local variable is the catch's own, without inheritance; a Process variable is any scope's, two criteria met in two", () => {
   const state = started(nested);
-  assert.deepEqual(deliver(nested, state, "C", [criterion({ kind: "localVariable", name: "orderId" }, string("A-1"))]), mismatch);
-  assert.deepEqual(deliver(nested, state, "C", [criterion(processVariable("local"), string("L-1"))]), mismatch);
+  for (const name of ["orderId", "local"]) {
+    const value = string(name === "local" ? "L-1" : "A-1");
+    assert.deepEqual(deliver(nested, state, "C", [criterion({ kind: "localVariable", name }, value)]), mismatch, name);
+  }
+  assert.deepEqual(deliver(nested, state, "C", [criterion(processVariable("local"), string("A-1"))]), mismatch);
   fired(deliver(nested, state, "C", [
-    criterion({ kind: "localVariable", name: "local" }, string("L-1")), criterion(processVariable("orderId"), string("A-1")),
+    criterion(processVariable("local"), string("L-1")), criterion(processVariable("orderId"), string("A-1")),
   ]), "C");
+});
+
+test("a name held in two scopes matches with either value", () => {
+  const shared = started(nested, { variables: [{ name: "local", value: string("L-0") }] });
+  for (const value of ["L-0", "L-1"]) fired(deliver(nested, shared, "C", [criterion(processVariable("local"), string(value))]), "C");
+  assert.deepEqual(deliver(nested, shared, "C", [criterion(processVariable("local"), string("L-2"))]), mismatch);
 });
 
 test("criteria form a conjunction, and an empty list matches", () => {

@@ -9,8 +9,8 @@
  * must be non-empty Strings, compared by exact equality, and the criterion is evaluated when a delivery is matched,
  * never when the subscription opens, so the current Property value decides.
  *
- * An API criterion (CIB-EXT-0025, PC-MESSAGE-08) holds for an item waiting in a scope occurrence over the waiting
- * instance's own state.
+ * An API criterion (CIB-EXT-0025, PC-MESSAGE-08) holds for a waiting item over the waiting instance's own state;
+ * `criterionReads` alone decides which scopes' variables it reads.
  */
 import {
   MessageCorrelation,
@@ -35,9 +35,12 @@ import {
   failedWith,
   instanceOf, instanceText,
   instanceRoot,
+  localScope,
   messageChannelEquals,
+  openItemAttachedTo,
+  openItemPassive,
   openKindView,
-  ownScope,
+  orderedAny,
   semanticFailure,
   type CorrelationMatch,
   type EvalContext,
@@ -45,7 +48,7 @@ import {
   type OpenItem,
   type Result,
   type ScopeOccurrenceId,
-  type State, orderedGet, ownVariableSet,
+  type State, orderedGet,
   requested,
 } from "../state.js";
 import { EvaluationTag, evalContext, subscriptionOf, type Ctx } from "../hooks.js";
@@ -139,17 +142,44 @@ function sameKindAndValue(left: Value, right: Value): boolean {
 }
 
 /**
- * Whether `criterion` holds for an item waiting in `scope`: `processVariable` names a variable the instance root holds
- * and `localVariable` one `scope` holds itself, never one of an enclosing scope, each with an equal value
- * (`sameKindAndValue`); `businessKey` the instance's own key, a called instance's own; `processInstance` its public
- * identifier. A null matches a present null, and an absent name nothing.
+ * The scope occurrence whose variables are the waiting `item`'s own (CIB-EXT-0025): the scope an Event Sub-Process start
+ * waits in, and for every other wait the one its holder owns, which is a boundary's host, a gateway arm's gateway and
+ * otherwise the waiting occurrence itself. A holder without a scope of its own has none, never the enclosing one.
  */
-function criterionHolds(state: State, scope: ScopeOccurrenceId, criterion: CorrelationMatch): boolean {
-  const instance = instanceRoot(state, scope);
-  const holds = (owner: ScopeOccurrenceId, name: string): boolean => {
-    const held = orderedGet(ownVariableSet(state, owner), name, compareStrings);
-    return held !== undefined && sameKindAndValue(held, criterion.expected);
-  };
+function waitScope(state: State, item: OpenItem): ScopeOccurrenceId | null {
+  return openItemPassive(item) ? item.scope : localScope(state, openItemAttachedTo(item) ?? item.id.occurrence);
+}
+
+/**
+ * Whether a criterion naming `target` reads the variables of the scope occurrence `owner` for the waiting `item`
+ * (CIB-EXT-0025): a Process variable those of every scope of the item's process instance, never a called or calling
+ * instance's, and a local one those of the item's own scope alone (`waitScope`).
+ */
+function criterionReads(state: State, item: OpenItem, target: CorrelationMatch["target"], owner: ScopeOccurrenceId): boolean {
+  switch (target.tag) {
+    case CriterionTargetTag.ProcessVariable:
+      return instanceRoot(state, owner) === instanceRoot(state, item.scope);
+    case CriterionTargetTag.LocalVariable:
+      return waitScope(state, item) === owner;
+    case CriterionTargetTag.BusinessKey:
+    case CriterionTargetTag.ProcessInstance:
+      return false;
+  }
+  return assertNever(target);
+}
+
+/**
+ * Whether `criterion` holds for the waiting `item`: `processVariable` and `localVariable` when some scope occurrence the
+ * criterion reads (`criterionReads`) holds the name itself with an equal value (`sameKindAndValue`), so one name held in
+ * two scopes matches with either value; `businessKey` the instance's own key, a called instance's own; `processInstance`
+ * its public identifier. A null matches a present null, and an absent name nothing. The value is compared before the
+ * scope, whose instance costs a climb.
+ */
+function criterionHolds(state: State, item: OpenItem, criterion: CorrelationMatch): boolean {
+  const holds = (name: string): boolean => orderedAny(state.variables, (owner, own) => {
+    const held = orderedGet(own, name, compareStrings);
+    return held !== undefined && sameKindAndValue(held, criterion.expected) && criterionReads(state, item, criterion.target, owner);
+  });
   const names = (actual: string | null): boolean => {
     const expected = criterion.expected;
     switch (expected.tag) {
@@ -172,25 +202,24 @@ function criterionHolds(state: State, scope: ScopeOccurrenceId, criterion: Corre
   const target = criterion.target;
   switch (target.tag) {
     case CriterionTargetTag.ProcessVariable:
-      return holds(instance, target.name);
     case CriterionTargetTag.LocalVariable:
-      return holds(scope, target.name);
+      return holds(target.name);
     case CriterionTargetTag.BusinessKey:
-      return names(orderedGet(state.slots.instances, instance, compareScopeOccurrenceId)?.businessKey ?? null);
+      return names(orderedGet(state.slots.instances, instanceRoot(state, item.scope), compareScopeOccurrenceId)?.businessKey ?? null);
     case CriterionTargetTag.ProcessInstance:
-      return names(instanceText(instanceOf(state, scope)));
+      return names(instanceText(instanceOf(state, item.scope)));
   }
   return assertNever(target);
 }
 
 /**
- * Whether every one of a delivery's API `criteria` holds for an item waiting in `scope` (`criterionHolds`), the empty
- * list included, unless `criteriaRefusal` refuses the criteria under `ApiCriteria`.
+ * Whether every one of a delivery's API `criteria` holds for the waiting `item` (`criterionHolds`), each on its own, the
+ * empty list included, unless `criteriaRefusal` refuses the criteria under `ApiCriteria`.
  */
-export function criteriaHold(state: State, scope: ScopeOccurrenceId, criteria: readonly CorrelationMatch[]): Result<boolean> {
+export function criteriaHold(state: State, item: OpenItem, criteria: readonly CorrelationMatch[]): Result<boolean> {
   const refusal = criteriaRefusal([MessageCorrelation.ApiCriteria], false, criteria);
   if (refusal !== null) return failedWith(refusal);
-  return committed(criteria.every((entry) => criterionHolds(state, scope, entry)));
+  return committed(criteria.every((entry) => criterionHolds(state, item, entry)));
 }
 
 function criteria(trigger: Trigger): readonly CorrelationCriterion[] {
@@ -304,22 +333,22 @@ function criterionMatches(criterion: CorrelationCriterion, delivered: Correlatio
 }
 
 /**
- * Whether `correlation` accepts an item waiting in `scope` whose subscription's `trigger` models the keys it binds:
+ * Whether `correlation` accepts the waiting `item` whose subscription's `trigger` models the keys it binds:
  * under `ModeledKey` as `correlationMatches` says; under `ApiCriteria` as `criteriaHold` says, where admission leaves the
  * trigger without keys (`message.correlation.modeled`). `feature/subscriptions.ts` rechecks a firing with it.
  */
 export function correlationAccepts(
   ctx: Ctx,
   state: State,
-  scope: ScopeOccurrenceId,
+  item: OpenItem,
   trigger: Trigger,
   correlation: readonly CorrelationMatch[],
 ): Result<boolean> {
   switch (ctx.program.options.messageCorrelation) {
     case MessageCorrelation.ModeledKey:
-      return correlationMatches(ctx, evalContext(state, ctx.program, scope), criteria(trigger), correlation);
+      return correlationMatches(ctx, evalContext(state, ctx.program, item.scope), criteria(trigger), correlation);
     case MessageCorrelation.ApiCriteria:
-      return criteriaHold(state, scope, correlation);
+      return criteriaHold(state, item, correlation);
   }
   return assertNever(ctx.program.options.messageCorrelation);
 }
@@ -327,8 +356,8 @@ export function correlationAccepts(
 /**
  * `Hooks.correlates`. Under `ModeledKey` a publication reaches only a subscription that models a key. A Message wait
  * whose element declares no subscription (`subscriptionOf`) is a Receive Task's: it models no key
- * (`work.receive.correlation`), so a publication reaches it only under `ApiCriteria`, whose criteria its own scope
- * answers, as the delivery that follows reads them (`feature/work.ts#triggerActivity`). On the unspecified channel it is
+ * (`work.receive.correlation`), so a publication reaches it only under `ApiCriteria`, whose criteria the delivery that
+ * follows reads alike (`feature/work.ts#triggerActivity`). On the unspecified channel it is
  * no event subscription of CIB's, and only a delivery addressed to its occurrence resumes it (CIB-INT-0004). No other
  * element opens such a wait, so a kind added later fails here instead of being delivered to under a Receive Task's rules.
  */
@@ -353,12 +382,12 @@ export function correlates(
       case MessageCorrelation.ModeledKey:
         return committed(false);
       case MessageCorrelation.ApiCriteria:
-        return criteriaHold(state, ownScope(state, item.id.occurrence, item.scope), correlation);
+        return criteriaHold(state, item, correlation);
     }
     return assertNever(ctx.program.options.messageCorrelation);
   }
   if (criteria(subscription.trigger).length === 0 && ctx.program.options.messageCorrelation === MessageCorrelation.ModeledKey) {
     return committed(false);
   }
-  return correlationAccepts(ctx, state, item.scope, subscription.trigger, correlation);
+  return correlationAccepts(ctx, state, item, subscription.trigger, correlation);
 }

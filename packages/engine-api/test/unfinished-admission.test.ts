@@ -20,6 +20,7 @@ import {
   engineProgramChangedCode,
   listEngineTimerStartOccurrences,
   prepareBpmnDefinitionVersionStart,
+  readDefinitionNotices,
   readyBpmnDefinitionVersionStart,
   registerEngineDeployment,
   startBpmnDefinitionVersion,
@@ -55,6 +56,14 @@ test("a document whose admission does not finish is not accepted, and its author
     "The check takes long when many Sequence Flows run between the Gateways or Sub-Processes are nested deeply. " +
     "Simplify the model, or send the same one again after 10 minutes; until then it gets this answer." }]);
   assert.deepEqual(reported, [unfinished], "the host's owner is told why");
+});
+
+test("the notices of a source need no admission, so none is asked for and none keeps them back", async () => {
+  const asked = noVerdicts();
+  const read = await readDefinitionNotices(document);
+  assert.ok("notices" in read);
+  assert.deepEqual([read.notices, read.userTasks], [first.notices, first.userTasks], "what the accepted compilation tells");
+  assert.equal(asked.mock.callCount(), 0);
 });
 
 test("a stored version whose admission does not finish stays undecided, and registers once one does", async () => {

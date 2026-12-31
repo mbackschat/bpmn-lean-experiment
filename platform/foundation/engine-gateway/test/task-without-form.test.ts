@@ -26,7 +26,7 @@ const output = `<bpmn:ioSpecification><bpmn:dataOutput id="Out"/><bpmn:inputSet/
 const result = '<bpmn:property id="Result"/>';
 
 /** An instance of the process `P`, the empty completion of each task that opens in it, and what its definition says of them. */
-async function started(profile: string, body: string, initialVariables: readonly { name: string; value: { kind: "string"; value: string } }[] = []) {
+async function started(profile: string, body: string, initialVariables: readonly { name: string; value: { kind: "string"; value: string } | { kind: "stringList"; value: readonly string[] } }[] = []) {
   const bytes = new TextEncoder().encode(`<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions" targetNamespace="urn:without-form"><bpmn:error id="Error" errorCode="E"/>${body}</bpmn:definitions>`);
   const host = testHost();
@@ -118,6 +118,30 @@ for (const [kind, expected] of [["true", [1, 1]], ["false", [2, 1]]] as const) {
     assert.deepEqual([counts, activations.size], [expected, 2]);
   });
 }
+
+/** A repeated task that names an item for a list of its results. */
+const collecting = (isSequential: boolean) => `${result}<bpmn:dataObject id="Results" isCollection="true"/>${
+  straight(`<bpmn:multiInstanceLoopCharacteristics isSequential="${String(isSequential)}"><bpmn:loopCardinality xsi:type="bpmn:tFormalExpression">2</bpmn:loopCardinality>
+    <bpmn:loopDataOutputRef>Results</bpmn:loopDataOutputRef><bpmn:outputDataItem id="Item"/></bpmn:multiInstanceLoopCharacteristics>`)}`;
+
+for (const profile of [cib, "cibseven-2.2.0-scope-chain"]) {
+  test(`${profile}: the item of a repeated task's results is expected of nobody, since the engine does not read it`, async () => {
+    for (const isSequential of [true, false]) {
+      const { tasks, open, complete } = await started(profile, process("P", collecting(isSequential)));
+      assert.deepEqual(tasks, [{ elementId: "T", claimHindrance: null, expectedEntries: null }]);
+      assert.equal(await complete((await open())[0]!), "committed");
+    }
+  });
+}
+
+test(`${standard}: the item of a repeated task's results is expected beforehand, since the engine reads it`, async () => {
+  const retained = readFileSync(new URL("../../../../scenarios/parallel-multi-instance/process.bpmn", import.meta.url), "utf8");
+  const body = retained.slice(retained.indexOf("<bpmn:itemDefinition"), retained.indexOf("</bpmn:process>") + "</bpmn:process>".length)
+    .replace("Process_ParallelMultiInstanceReview", "P").replaceAll(/ structureRef="xsd:string"\n/gu, "\n").replace(/<bpmn:completionCondition.*<\/bpmn:completionCondition>/u, "");
+  const { tasks, open, complete } = await started(standard, body, [{ name: "DataObject_InputItems", value: { kind: "stringList", value: ["security", "privacy"] } }]);
+  assert.deepEqual(tasks[0]?.expectedEntries, { names: ["DataOutput_CurrentResult"], standIns: null });
+  assert.equal(await complete((await open())[0]!), CompletionRefusalReason.EntriesExpected);
+});
 
 test("a task in an Event Sub-Process is completed once", async () => {
   const { open, complete } = await started(cib, process("P", `<bpmn:startEvent id="Start"/><bpmn:endEvent id="Fail"><bpmn:errorEventDefinition errorRef="Error"/></bpmn:endEvent>${flow("Start", "Fail")}

@@ -83,6 +83,7 @@ export function announcingRegistrations(
 ): DefinitionCompiler & DefinitionVersionRegistrar {
   return {
     compileDefinition: (request) => engine.compileDefinition(request),
+    readDefinitionNotices: (request) => engine.readDefinitionNotices(request),
     registeredVersions: (sendBeforeEpochMs) => engine.registeredVersions(sendBeforeEpochMs),
     recordedVersion: (version, sendBeforeEpochMs) => engine.recordedVersion(version, sendBeforeEpochMs),
     registerDefinitionVersion: async (request) => {

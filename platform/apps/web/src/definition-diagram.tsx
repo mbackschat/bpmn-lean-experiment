@@ -16,6 +16,7 @@ import type { BpmnDiagramViewer } from "./bpmn-viewer.ts";
 import type { DefinitionApiClient } from "./definitions-api";
 import { downloadDefinitionPresentation } from "./definition-presentation-download";
 import type { FlowNodeMetricBadge } from "./flow-node-metric-overlay.ts";
+import { partFile } from "./later-part.ts";
 import { RefreshNote } from "./refresh-note.tsx";
 import styles from "./definition-diagram.module.css";
 
@@ -80,8 +81,8 @@ function DefinitionDiagramContent({
     }
     let active = true;
     void Promise.all([
-      import("./bpmn-js-factory"),
-      import("./bpmn-viewer"),
+      partFile(import("./bpmn-js-factory")),
+      partFile(import("./bpmn-viewer")),
     ]).then(([{ createBpmnJsViewer }, { BpmnDiagramViewer }]) => {
       if (!active) return;
       viewer.current = new BpmnDiagramViewer(element, createBpmnJsViewer);

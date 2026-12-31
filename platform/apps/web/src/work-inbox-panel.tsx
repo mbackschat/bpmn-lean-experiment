@@ -12,7 +12,7 @@ import {
   DataTableResponsiveMode,
 } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
   PublicTaskDetail,
@@ -38,6 +38,7 @@ import type {
 } from "./work-completion-operation";
 import { LinkedWorkTask } from "./linked-work-task.tsx";
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery, workTaskIdOfRow, workTaskRowId } from "./task-detail-reading.ts";
+import { LaterPart, partFile } from "./later-part.ts";
 import { WorkTaskPage } from "./work-task-page.tsx";
 import styles from "./work-inbox.module.css";
 import { AgedReadings, NewInstances, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
@@ -45,7 +46,7 @@ import { UnsupportedTasks } from "./unsupported-entries.tsx";
 
 const tasksQueryKey = ["work", "tasks"] as const;
 const WorkTaskDetailWorkspace = lazy(async () => {
-  const module = await import("./work-task-detail-workspace");
+  const module = await partFile(import("./work-task-detail-workspace"));
   return { default: module.WorkTaskDetailWorkspace };
 });
 
@@ -317,7 +318,7 @@ export function WorkInboxPanel({
         {reading.isPending ? <p role="status">Loading task detail…</p> : null}
         {detailMismatch ? <p role="status">This task detail is unavailable because its published identity changed.</p> : null}
         {reading.data === undefined || detail === undefined || detailMismatch ? null : (
-          <Suspense fallback={<p role="status">Loading task detail…</p>}>
+          <LaterPart loading={<p role="status">Loading task detail…</p>}>
             <WorkTaskDetailWorkspace
               key={workTaskRowId(selected)}
               task={detail.workTask}
@@ -339,7 +340,7 @@ export function WorkInboxPanel({
               }}
               onReadAgain={() => { void reading.refetch(); }}
             />
-          </Suspense>
+          </LaterPart>
         )}
       </WorkTaskPage>
     );

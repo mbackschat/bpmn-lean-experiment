@@ -192,6 +192,7 @@ export function DefinitionWorkspace({
           {...(onOpenInstance === undefined ? {} : { onOpenInstance })}
           messageStartPublicationApi={messageStartPublicationApi}
           scheduleApi={scheduleApi}
+          deployment={deployment}
         />
       )}
     </div>
@@ -207,6 +208,7 @@ function DefinitionDetails({
   onOpenInstance,
   messageStartPublicationApi,
   scheduleApi,
+  deployment,
 }: Readonly<{
   navigation?: WorkspaceNavigation<DefinitionSearch>;
   api: DefinitionApiClient;
@@ -216,6 +218,7 @@ function DefinitionDetails({
   onOpenInstance?: (instance: PublicProcessInstanceIdentity, found: boolean) => void;
   messageStartPublicationApi: MessageStartPublicationApiClient;
   scheduleApi: DefinitionScheduleApiClient;
+  deployment: DefinitionDeployResult | null;
 }>) {
   const [localTriggers, setLocalTriggers] = useState(false);
   const details = useRef<HTMLElement>(null);
@@ -238,7 +241,7 @@ function DefinitionDetails({
         {...(onOpenInstance === undefined ? {} : { onOpenInstance })}
       />
       <DefinitionDiagram api={api} definition={definition} />
-      <VersionNotices key={`notices:${definition.processId}:${definition.version}`} api={api} definition={definition} />
+      <VersionNotices key={`notices:${definition.processId}:${definition.version}`} api={api} definition={definition} deployment={deployment} />
       <DefinitionDecisionFiles key={`decision-files:${definition.processId}:${definition.version}`} api={api} definition={definition} />
       <div ref={triggers}>
         <InlineDisclosure title="Triggers" isExpanded={triggersOpen} onExpandedChange={(expanded) => {
@@ -296,35 +299,55 @@ function DeployedTimer({ timer, choice }: Readonly<{ timer: PublicTimerStart; ch
   );
 }
 
-type NoticesReading = Readonly<{ answer: DefinitionNoticesResponse } | { error: string }> | null;
+/** What came of asking for a version's notices, `null` until there is an answer, and how to ask again. */
+export type VersionNoticesReading = Readonly<{ reading: Readonly<{ answer: DefinitionNoticesResponse } | { error: string }> | null; readAgain: () => void }>;
 
-/** The deployment told them once, perhaps to somebody else; whoever opens the version later reads them here. */
-function VersionNotices({ api, definition }: Readonly<{ api: Pick<DefinitionApiClient, "getNotices">; definition: DeployedDefinitionVersion }>) {
-  const [reading, setReading] = useState<NoticesReading>(null);
+type VersionNoticesProps = Readonly<{
+  api: Pick<DefinitionApiClient, "getNotices">;
+  definition: DeployedDefinitionVersion;
+  /** The answer to a deployment that the page shows: the notices about its version stand there already. */
+  deployment: DefinitionDeployResult | null;
+}>;
+
+export function useVersionNotices({ api, definition, deployment }: VersionNoticesProps): VersionNoticesReading {
+  const told = deployment?.status === DefinitionDeployStatus.Deployed && deployment.definition.processId === definition.processId &&
+    deployment.definition.version === definition.version;
+  const [reading, setReading] = useState<VersionNoticesReading["reading"]>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
     setReading(null);
+    if (told) return undefined;
     void api.getNotices(definition).then(
       (answer) => { if (current) setReading({ answer }); },
       (cause: unknown) => { if (current) setReading({ error: cause instanceof Error ? cause.message : "Unknown platform failure" }); },
     );
     return () => { current = false; };
-  }, [api, attempt, definition]);
+  }, [api, attempt, definition, told]);
+  // An answer that came before the deployment's stands in the state until the effect above has run.
+  return { reading: told ? null : reading, readAgain: () => setAttempt((count) => count + 1) };
+}
 
+/** The deployment told them once, perhaps to somebody else; whoever opens the version later reads them here. */
+function VersionNotices(props: VersionNoticesProps) {
+  return <NoticesReading {...useVersionNotices(props)} />;
+}
+
+export function NoticesReading({ reading, readAgain }: VersionNoticesReading) {
+  // No word of the reading: most versions have no notice, and a line that comes and goes would move the panels below while they are pressed.
   if (reading === null) return null;
   if ("answer" in reading) return <NoticesOfVersion answer={reading.answer} />;
   return (
     <div className={styles.notices}>
       <p role="alert">The notices about this version could not be read: {reading.error}</p>
-      <Button variant={ButtonVariant.Secondary} onPress={() => setAttempt((count) => count + 1)}>Read notices again</Button>
+      <Button variant={ButtonVariant.Secondary} onPress={readAgain}>Read notices again</Button>
     </div>
   );
 }
 
 export function NoticesOfVersion({ answer: { notices } }: Readonly<{ answer: DefinitionNoticesResponse }>) {
   if (notices !== null) return <DeploymentNotices notices={notices} />;
-  return <div className={styles.notices}><p>The engine does not accept this version&apos;s files now, so nobody can tell what of the model it ignores.</p></div>;
+  return <div className={styles.notices}><p>The engine cannot read this version&apos;s files as it is set up now, so nobody can tell what of the model it ignores. Asking again does not change that. To read why, deploy the files again.</p></div>;
 }
 
 /** What the deployment accepted but will not execute; it is part of a success, so it carries no error role or color. */
@@ -387,9 +410,9 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
     case "reader.valueListIgnored":
       return <>Task <code>{element}</code>: its decision has a list of allowed values, first at <code>{detail}</code>. The list is not checked, by CIB Seven or by this engine: a value outside it is compared with the rules like any other.</>;
     case "reader.outputCollectionIgnored":
-      return <>Step <code>{element}</code> is repeated and names the list <code>{detail}</code> for its results. That list is not filled, by CIB Seven or by this engine. Values that the repetitions store under one shared name replace each other, so only the last one stays.</>;
+      return <>Step <code>{element}</code> is repeated and names the list <code>{detail}</code> for its results. That list is not filled, by CIB Seven or by this engine. Values that the repetitions store under one shared name replace each other, so only the last one stays. To keep them all, repeat a Sub-Process and put the step into it, not repeated itself. Give the step an input parameter for its result, such as <code>one</code>, and an output parameter that adds the result to a text that is there before the loop, such as <code>{"${all.concat(one)}"}</code>. All results together can have {engineTextMaximumBytes.toLocaleString("en-US")} plain letters. Nothing limits a single result, so a long one can leave no room for the others: use this for short answers.</>;
     case "reader.ignoredCollectionNamed":
-      return <>Step <code>{element}</code> uses the list <code>{detail}</code>, which the repeated step does not fill. Unless something else fills it, step <code>{element}</code> finds no list there: it can wait for it without end, fail, or go on without it.</>;
+      return <>Step <code>{element}</code> names the list <code>{detail}</code>, which the repeated step does not fill. If <code>{element}</code> reads the list and nothing else fills it, it finds none: it can then wait without end, fail, or go on without it.</>;
     default:
       return <>Element <code>{element}</code>: the engine reported a notice this page cannot explain, <code>{code}</code> about <code>{detail}</code>.</>;
   }
