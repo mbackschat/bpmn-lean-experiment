@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import {
-  ConfirmedProcessInstanceIntegrityError,
   ConfirmedProcessInstanceOperateBootstrap,
   ConfirmedProcessInstanceState,
+  ConfirmedProcessInstanceStoredValueError,
   InMemoryConfirmedProcessInstanceRepository,
 } from "@bpmn-lean/platform-definitions";
 import type {
-  ConfirmedProcessInstanceOperateSubscriber,
+  ConfirmedProcessInstanceDamage,
   ConfirmedProcessInstancePublication,
+  ConfirmedProcessInstanceStore,
 } from "@bpmn-lean/platform-definitions";
 import { judgedIn } from "./support/judged-row.ts";
 
@@ -30,11 +32,13 @@ test("bootstraps every acknowledged confirmed publication without changing deliv
   const attempts: ConfirmedProcessInstancePublication[] = [];
   const bootstrap = new ConfirmedProcessInstanceOperateBootstrap({
     repository,
-    operate: {
-      recordConfirmedProcessInstance: async (confirmed) => {
+    stores: [{
+      replayConfirmed: async (confirmed) => {
         attempts.push(structuredClone(confirmed));
+        return null;
       },
-    },
+      refuse: () => undefined,
+    }],
   });
 
   assert.deepEqual(await repository.listForReconciliation(), []);
@@ -76,101 +80,92 @@ test("enumerates only confirmed rows for retrospective Operate delivery", async 
   assert.deepEqual(await repository.listConfirmed(), [confirmed.instance.processInstanceId]);
 });
 
-test("aborts on partial failure and converges from the full enumeration after restart", async () => {
+/** Bootstraps and returns the instance and the class of the cause of each failure that was reported. */
+async function reportedBy(bootstrap: ConfirmedProcessInstanceOperateBootstrap): Promise<readonly unknown[]> {
+  const reported: unknown[] = [];
+  await bootstrap.bootstrap({ reportFailure: (error) => {
+    assert.ok(error instanceof DiagnosedFailure);
+    reported.push([error.diagnosis, error.processInstanceId, (error.cause as Error).constructor.name]);
+  } });
+  return reported;
+}
+
+test("reports an instance once whose record is damaged in any store, and goes on with the others", async () => {
   const repository = new InMemoryConfirmedProcessInstanceRepository();
-  const first = confirmedPublication("instance-a", "locator-a");
-  const second = confirmedPublication("instance-b", "locator-b");
-  await repository.confirm(second);
-  await repository.confirm(first);
-  const operate = new ExactOperateSubscriber("instance-b");
-  const bootstrap = new ConfirmedProcessInstanceOperateBootstrap({
-    repository,
-    operate,
-  });
-
-  await assert.rejects(bootstrap.bootstrap(unreported), /delivery unavailable/u);
-  assert.deepEqual(operate.attempts, [first, second]);
-  assert.deepEqual(operate.retained(), [first]);
-
-  await bootstrap.bootstrap(unreported);
-
-  assert.deepEqual(operate.attempts, [first, second, first, second]);
-  assert.deepEqual(operate.retained(), [first, second]);
+  const publications = ["a", "b", "c"].map((name) => confirmedPublication(`instance-${name}`, `locator-${name}`));
+  for (const each of publications) await repository.confirm(each);
+  const first = new Store({ "instance-b": { damage: new Error("cut") } });
+  const second = new Store({ "instance-b": { damage: new TypeError("contradicts") }, "instance-c": { damage: new TypeError("contradicts") } });
+  assert.deepEqual(await reportedBy(new ConfirmedProcessInstanceOperateBootstrap({ repository, stores: [first, second] })), [
+    [FailureDiagnosis.InstanceRecordDamaged, "instance-b", "Error"], [FailureDiagnosis.InstanceRecordDamaged, "instance-c", "TypeError"],
+  ]);
+  assert.deepEqual([first.asked, second.asked], [publications, publications]);
 });
 
-test("propagates locator and identity drift without overwriting retained data", async () => {
+// A locked file was once reported as damage of every instance, with the advice to put back a copy.
+test("ends with the true cause where a store or the list itself fails, and reports no damage", async () => {
   const repository = new InMemoryConfirmedProcessInstanceRepository();
-  await repository.confirm(publication);
-  const divergentPublications = [
-    { ...publication, locator: "divergent-locator" },
-    {
-      ...publication,
-      instance: {
-        ...publication.instance,
-        definition: {
-          ...publication.instance.definition,
-          semanticProfile: "divergent-profile",
-        },
-      },
-    },
-  ];
+  for (const name of ["a", "b"]) await repository.confirm(confirmedPublication(`instance-${name}`, `locator-${name}`));
+  const locked = new Error("database is locked");
+  const store: ConfirmedProcessInstanceStore = { replayConfirmed: async () => { throw locked; }, refuse: () => undefined };
+  await assert.rejects(new ConfirmedProcessInstanceOperateBootstrap({ repository, stores: [store] }).bootstrap(unreported), (error) => error === locked);
 
-  for (const divergent of divergentPublications) {
-    const operate = new ExactOperateSubscriber();
-    operate.seed(divergent);
-    const bootstrap = new ConfirmedProcessInstanceOperateBootstrap({
-      repository,
-      operate,
-    });
+  repository.get = async () => { throw locked; };
+  await assert.rejects(new ConfirmedProcessInstanceOperateBootstrap({ repository, stores: [new Store({})] }).bootstrap(unreported), (error) => error === locked);
+});
 
-    await assert.rejects(
-      bootstrap.bootstrap(unreported),
-      (error: unknown) => error instanceof ConfirmedProcessInstanceIntegrityError,
-    );
-    assert.deepEqual(operate.retained(), [divergent]);
+test("passes a confirmed start over that cannot be read itself", async () => {
+  const repository = new InMemoryConfirmedProcessInstanceRepository();
+  for (const name of ["a", "b"]) await repository.confirm(confirmedPublication(`instance-${name}`, `locator-${name}`));
+  const get = repository.get.bind(repository);
+  repository.get = async (id) => {
+    if (id === "instance-a") throw new ConfirmedProcessInstanceStoredValueError(new TypeError("cut"));
+    return await get(id);
+  };
+  const store = new Store({});
+  const reported: unknown[] = [];
+  await new ConfirmedProcessInstanceOperateBootstrap({ repository, stores: [store] }).bootstrap({ reportFailure: (error) => { reported.push((error as Error).name); } });
+  assert.deepEqual([reported, store.asked.map(({ instance }) => instance.processInstanceId)], [["ConfirmedProcessInstanceStoredValueError"], ["instance-b"]]);
+});
+
+test("refuses the record that stands alone, and none where all of them agree against the start", async () => {
+  const [start, other, third] = ["locator-a", "locator-b", "locator-c"].map((locator) => confirmedPublication("instance-a", locator));
+  const damage = new TypeError("contradicts");
+  const says = (held: ConfirmedProcessInstancePublication): ConfirmedProcessInstanceDamage | null => held === start ? null : { damage, held };
+  const unreadable: ConfirmedProcessInstanceDamage = { damage };
+  for (const [operate, work, refused, diagnosis] of [
+    [says(other!), says(other!), [false, false], FailureDiagnosis.InstanceStartDamaged],
+    [says(other!), says(start!), [true, false], FailureDiagnosis.InstanceRecordDamaged],
+    [says(start!), says(other!), [false, true], FailureDiagnosis.InstanceRecordDamaged],
+    [says(other!), says(third!), [true, true], FailureDiagnosis.InstanceRecordDamaged],
+    [says(other!), unreadable, [true, false], FailureDiagnosis.InstanceRecordDamaged],
+  ] as const) {
+    const repository = new InMemoryConfirmedProcessInstanceRepository();
+    await repository.confirm(start!);
+    const stores = [new Store({ "instance-a": operate }), new Store({ "instance-a": work })];
+    assert.deepEqual((await reportedBy(new ConfirmedProcessInstanceOperateBootstrap({ repository, stores }))).map((told) => (told as readonly unknown[])[0]), [diagnosis]);
+    assert.deepEqual(stores.map((store) => store.refused.length > 0), refused);
   }
 });
 
-class ExactOperateSubscriber implements ConfirmedProcessInstanceOperateSubscriber {
-  readonly attempts: ConfirmedProcessInstancePublication[] = [];
-  readonly #records = new Map<string, ConfirmedProcessInstancePublication>();
-  #failOnceFor: string | null;
+/** A store that finds the named damage. */
+class Store implements ConfirmedProcessInstanceStore {
+  readonly asked: ConfirmedProcessInstancePublication[] = [];
 
-  constructor(failOnceFor: string | null = null) {
-    this.#failOnceFor = failOnceFor;
+  readonly refused: string[] = [];
+  readonly #damaged: Readonly<Record<string, ConfirmedProcessInstanceDamage | null>>;
+
+  constructor(damaged: Readonly<Record<string, ConfirmedProcessInstanceDamage | null>>) {
+    this.#damaged = damaged;
   }
 
-  async recordConfirmedProcessInstance(
-    confirmed: ConfirmedProcessInstancePublication,
-  ): Promise<void> {
-    const snapshot = structuredClone(confirmed);
-    this.attempts.push(snapshot);
-    if (this.#failOnceFor === snapshot.instance.processInstanceId) {
-      this.#failOnceFor = null;
-      throw new Error("delivery unavailable");
-    }
-    const existing = this.#records.get(snapshot.instance.processInstanceId);
-    if (existing !== undefined && !samePublication(existing, snapshot)) {
-      throw new ConfirmedProcessInstanceIntegrityError(
-        snapshot.instance.processInstanceId,
-      );
-    }
-    this.#records.set(snapshot.instance.processInstanceId, snapshot);
+  async replayConfirmed(confirmed: ConfirmedProcessInstancePublication): Promise<ConfirmedProcessInstanceDamage | null> {
+    this.asked.push(structuredClone(confirmed));
+    return this.#damaged[confirmed.instance.processInstanceId] ?? null;
   }
 
-  seed(confirmed: ConfirmedProcessInstancePublication): void {
-    const snapshot = structuredClone(confirmed);
-    this.#records.set(snapshot.instance.processInstanceId, snapshot);
-  }
-
-  retained(): ReadonlyArray<ConfirmedProcessInstancePublication> {
-    return [...this.#records.values()]
-      .sort((left, right) => {
-        const leftId = left.instance.processInstanceId;
-        const rightId = right.instance.processInstanceId;
-        return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
-      })
-      .map((record) => structuredClone(record));
+  refuse(processInstanceId: string): void {
+    this.refused.push(processInstanceId);
   }
 }
 
@@ -213,11 +208,4 @@ function confirmedPublication(
     },
     locator,
   };
-}
-
-function samePublication(
-  left: ConfirmedProcessInstancePublication,
-  right: ConfirmedProcessInstancePublication,
-): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
 }

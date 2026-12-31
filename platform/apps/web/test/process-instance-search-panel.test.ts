@@ -59,6 +59,7 @@ const panelModule = await import(
   `data:text/javascript;base64,${Buffer.from(runnablePanel).toString("base64")}`
 ) as Readonly<{
   ProcessInstanceSearchPanel: ComponentType<ProcessInstanceSearchPanelProps>;
+  UnnamedInstances: ComponentType<Readonly<{ unnamed: number; hasMore: boolean; isFiltered: boolean }>>;
   NothingFound: ComponentType<Readonly<{ request: Readonly<{ processId?: string; businessKey?: string }> }>>;
   ProcessInstanceSearchTable: ComponentType<Readonly<{
     instances: ReadonlyArray<PublicProcessInstanceIdentity>;
@@ -78,6 +79,7 @@ const panelModule = await import(
 }>;
 const {
   NothingFound,
+  UnnamedInstances,
   ProcessInstanceSearchPanel,
   ProcessInstanceSearchTable,
   processInstanceSearchRequest,
@@ -231,6 +233,16 @@ test("an empty answer to a search by a key gives the reasons below a heading, an
   assert.match(shown({ businessKey: "4711", processId: "Items" }),
     /<p>No matches found for this business key and the other filters\.<\/p><p>Process ID applies [^<]*<\/p><div><h3>Why a match might be missing<\/h3><ul><li>/u);
   assert.doesNotMatch(shown({ processId: "Items" }), /<h3>|<li>/u);
+});
+
+test("says how many instances the list lacks because their record is damaged, and then never that nothing matches", () => {
+  const shown = (unnamed: number, hasMore = false, isFiltered = false) => renderToStaticMarkup(createElement(UnnamedInstances, { unnamed, hasMore, isFiltered }));
+  assert.equal(shown(0), "");
+  assert.match(shown(1), /1 Process instance is missing here, because its record is damaged\./u);
+  assert.match(shown(2), /2 Process instances are missing here, because their records are damaged\./u);
+  assert.doesNotMatch(shown(2), /so far/u);
+  assert.match(shown(2, true), /So far, 2 Process instances/u);
+  assert.match(shown(1, false, true), /1 Process instance may be missing here, because its record is damaged\./u);
 });
 
 test("makes each exact public identity an instance-detail selection", () => {

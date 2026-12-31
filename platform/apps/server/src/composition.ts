@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { FileArtifactStore } from "@bpmn-lean/platform-artifact-store";
-import { incidentsPath, workTasksPath } from "@bpmn-lean/platform-contracts";
+import { incidentsPath, processInstancesPath, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   BpmnAutoLayoutPresentationAdapter,
@@ -323,6 +323,7 @@ async function createLocalPlatformServer(
     const instanceReleaseService = new InstanceReleaseService({ repository: instanceReleases, population: enginePopulation, engine: engineRuntime.processOperations });
     const processInstances = new ProcessInstanceSearchService(
       processInstanceRepository,
+      (error) => reportInternalFailure({ route: "processInstanceList", method: "GET", path: processInstancesPath({}), error }),
     );
     const incidents = new IncidentAggregationService({
       repository: processInstanceRepository,
@@ -403,7 +404,7 @@ async function createLocalPlatformServer(
     );
     await new ConfirmedProcessInstanceOperateBootstrap({
       repository: confirmedRepository,
-      operate: processInstances,
+      stores: [processInstanceRepository, work],
     }).bootstrap({
       reportFailure: (error) => reportInternalFailure({
         route: "confirmedInstanceBootstrap",

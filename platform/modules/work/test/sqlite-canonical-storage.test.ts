@@ -98,9 +98,14 @@ test("rejects semantically equal noncanonical JSON in every Work storage family"
     try {
       await context.test("registration", async () => {
         await assert.rejects(
-          reopened.listNonclosed(10),
+          reopened.getProcessRegistration("host-1"),
           WorkRepositoryStoredValueError,
         );
+        // The list does not fail for one damaged row: it leaves it out of what it shows and names it beside.
+        assert.deepEqual(await reopened.listNonclosed(10), []);
+        const [damaged, ...others] = await reopened.listUnreadable();
+        assert.ok(damaged?.cause instanceof WorkRepositoryStoredValueError);
+        assert.deepEqual([damaged.processInstanceId, others], ["host-1", []]);
       });
       await context.test("claim or release action", async () => {
         await assert.rejects(

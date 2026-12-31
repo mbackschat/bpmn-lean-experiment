@@ -36,5 +36,10 @@ export type ProcessInstanceSearchPage = Readonly<{
   released: ReadonlyArray<ReleasedProcessInstance>;
   /** Present only for the operations group, with or without a key in it, so that its lack tells nobody else that there is one. */
   businessKeys?: ReadonlyArray<ListedInstanceBusinessKeys>;
+  /**
+   * How many instances belong here, or may belong here under a filter, whose own record is damaged, so that nobody can say which they are; present exactly when there are
+   * any. Each stands on one page only and takes the place of an instance there, so a page can hold fewer, or none, and not be the last.
+   */
+  unnamed?: number;
   nextCursor: string | null;
 }>;

@@ -14,6 +14,8 @@ import type {
   ProcessInstanceRepositoryQuery,
   FoundProcessInstance,
   StoredProcessInstance,
+  UnreadableProcessInstance,
+  UnreadableRegistration,
 } from "./contracts.js";
 import type {
   ConfirmedProcessOperationsPublication,
@@ -41,6 +43,8 @@ const defaultBusyTimeoutMs = 5_000;
 /** Durable exact confirmed-Process registry and private observation classification. */
 export class SqliteProcessInstanceRepository implements ProcessInstanceRepository {
   readonly #database: DatabaseSync;
+  /** What contradicts the confirmed start of an instance, by the ID, as the start of this process found it. */
+  readonly #contradicted = new Map<string, unknown>();
 
   constructor(databaseFile: string, busyTimeoutMs: number = defaultBusyTimeoutMs) {
     requirePositiveSafeInteger(busyTimeoutMs, "busyTimeoutMs");
@@ -100,6 +104,27 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     });
   }
 
+  /**
+   * Records an instance like `recordConfirmed` and tells what is wrong where its record cannot be read or says something else, in the
+   * latter case with what it says. Every other failure rejects.
+   */
+  async replayConfirmed(start: ConfirmedProcessStart): Promise<Readonly<{ damage: unknown; held?: ConfirmedProcessOperationsPublication }> | null> {
+    try {
+      await this.recordConfirmed(start);
+      return null;
+    } catch (damage: unknown) {
+      if (damage instanceof ProcessInstanceStoredValueError) return { damage };
+      if (!(damage instanceof ProcessInstanceIdentityIntegrityError)) throw damage;
+      const { instance, locator } = decodeRegistrationRow(this.#registrationRow(start.instance.processInstanceId)!);
+      return { damage, held: { instance, locator } };
+    }
+  }
+
+  /** A record that contradicts its start could be read as right, so this object refuses it from now on like one that cannot be read. */
+  refuse(processInstanceId: string, damage: unknown): void {
+    this.#contradicted.set(processInstanceId, damage);
+  }
+
   async takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean, lost: boolean): Promise<void> {
     const { processInstanceId } = snapshotConfirmedPublication(publication).instance;
     await this.recordConfirmed(publication);
@@ -123,7 +148,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     const row = this.#registrationRow(
       requireNonemptyString(processInstanceId, "processInstanceId"),
     );
-    return row === undefined ? null : decodeRegistrationRow(row);
+    return row === undefined ? null : decodeRegistrationRow(this.#uncontradicted(row));
   }
 
   async listNonclosed(
@@ -131,21 +156,28 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     after?: OperateProcessRegistration,
   ): Promise<ReadonlyArray<OperateProcessRegistration>> {
     requirePositiveSafeInteger(limit, "limit");
+    const readable: OperateProcessRegistration[] = [];
+    // The limit counts what can be read, since a page that is not full is taken for the last one.
+    for (const row of this.#nonclosedRows(after?.ordinal)) {
+      const read = this.#readRegistrationRow(row);
+      if (isUnreadable(read)) continue;
+      readable.push(read);
+      if (readable.length === limit) break;
+    }
+    return readable;
+  }
+
+  async listUnreadable(): Promise<ReadonlyArray<UnreadableRegistration>> {
+    return [...this.#nonclosedRows()].map((row) => this.#readRegistrationRow(row)).filter(isUnreadable);
+  }
+
+  #nonclosedRows(afterOrdinal?: number): Iterable<Record<string, SQLOutputValue>> {
     return this.#database.prepare(`
-      SELECT
-        ordinal,
-        process_instance_id,
-        process_id,
-        definition_version,
-        source_sha256,
-        public_identity_json,
-        process_locator,
-        observation
+      SELECT ordinal, process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation
       FROM process_instances
-      WHERE observation != 'closed' AND ordinal > ?
-      ORDER BY ordinal ASC
-      LIMIT ?
-    `).all(after?.ordinal ?? 0, limit).map(decodeRegistrationRow);
+      WHERE observation != 'closed' ${afterOrdinal === undefined ? "" : "AND ordinal > ?"}
+      ORDER BY ordinal
+    `).iterate(...(afterOrdinal === undefined ? [] : [afterOrdinal]));
   }
 
   /** The place of the registration made last, 0 before the first. */
@@ -153,14 +185,17 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     return Number(this.#database.prepare("SELECT coalesce(max(ordinal), 0) AS newest FROM process_instances").get()?.newest);
   }
 
-  /** The registrations that are not closed, and the closed ones behind `ordinal`. */
+  /** The registrations that are not closed, and the closed ones behind `ordinal`, without those that cannot be read. */
   listOpenOrBegunAfter(ordinal: number): readonly OperateProcessRegistration[] {
     return this.#database.prepare(`
       SELECT ordinal, process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation
       FROM process_instances
       WHERE observation != 'closed' OR ordinal > ?
       ORDER BY ordinal
-    `).all(ordinal).map(decodeRegistrationRow);
+    `).all(ordinal).flatMap((row) => {
+      const read = this.#readRegistrationRow(row);
+      return isUnreadable(read) ? [] : [read];
+    });
   }
 
   /** Keeps keys that the steps of an instance told; one that is kept already stays. */
@@ -187,16 +222,21 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     }
   }
 
-  /** Decodes and cross-checks every selected public snapshot before returning it. */
+  /** Cross-checks every selected public snapshot with the columns beside it before returning it. */
   async search(
     query: ProcessInstanceRepositoryQuery,
+    passOver?: (row: UnreadableProcessInstance) => void,
   ): Promise<ReadonlyArray<FoundProcessInstance>> {
     requireRepositoryQuery(query);
     const parameters: SQLInputValue[] = [];
     let where = addFilter("", parameters, "process_instance_id", query.processInstanceId);
-    where = addFilter(where, parameters, "process_id", query.processId);
-    where = addFilter(where, parameters, "definition_version", query.version);
-    where = addFilter(where, parameters, "source_sha256", query.sourceSha256);
+    for (const [column, path, value] of [
+      ["process_id", "$.definition.processId", query.processId],
+      ["definition_version", "$.definition.version", query.version],
+      ["source_sha256", "$.definition.source.sha256", query.sourceSha256],
+    ] as const) {
+      where = passOver === undefined ? addFilter(where, parameters, column, value) : this.#addFilterWithDamaged(where, parameters, column, path, value);
+    }
     if (query.businessKey !== undefined) {
       where = appendSqlPredicate(where, "process_instance_id IN (SELECT hosting_process_instance_id FROM business_keys WHERE business_key = ?)");
       parameters.push(query.businessKey);
@@ -224,11 +264,45 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
       ${where}
       ORDER BY ordinal DESC
       LIMIT ?
-    `).all(...parameters).map((row) => ({ ...decodeIdentityRow(row), takenUp: row.taken_up === 1, released: readReleasedAt(row.released_at) }));
+    `).all(...parameters).flatMap((row) => {
+      try {
+        return [{ ...decodeIdentityRow(this.#uncontradicted(row)), takenUp: row.taken_up === 1, released: readReleasedAt(row.released_at) }];
+      } catch (cause: unknown) {
+        if (passOver === undefined) throw cause;
+        passOver({ ordinal: requirePositiveSafeInteger(row.ordinal, "ordinal"), processInstanceId: storedKey(row), cause });
+        return [];
+      }
+    });
   }
 
   close(): void {
     if (this.#database.isOpen) this.#database.close();
+  }
+
+  /**
+   * Filters like `addFilter`, and finds damaged rows with the others: a row also matches by its identity, by one that cannot be read,
+   * and where it contradicts its confirmed start, since nobody can say then that it does not belong to the filter.
+   */
+  #addFilterWithDamaged(where: string, parameters: SQLInputValue[], column: string, path: string, value: string | number | undefined): string {
+    if (value === undefined) return where;
+    parameters.push(value, path, value, JSON.stringify([...this.#contradicted.keys()]));
+    return appendSqlPredicate(where, `(${column} = ?
+      OR CASE WHEN json_valid(public_identity_json) THEN json_extract(public_identity_json, ?) = ? ELSE 1 END
+      OR process_instance_id IN (SELECT value FROM json_each(?)))`);
+  }
+
+  #uncontradicted(row: Record<string, SQLOutputValue>): Record<string, SQLOutputValue> {
+    const cause = this.#contradicted.get(storedKey(row));
+    if (cause !== undefined) throw new ProcessInstanceStoredValueError(cause);
+    return row;
+  }
+
+  #readRegistrationRow(row: Record<string, SQLOutputValue>): OperateProcessRegistration | UnreadableRegistration {
+    try {
+      return decodeRegistrationRow(this.#uncontradicted(row));
+    } catch (cause: unknown) {
+      return { processInstanceId: storedKey(row), cause };
+    }
   }
 
   #registrationRow(processInstanceId: string): Record<string, SQLOutputValue> | undefined {
@@ -264,6 +338,15 @@ function snapshotDefinition(
   definition: DeployedDefinitionVersion,
 ): DeployedDefinitionVersion {
   return decodeDeployedDefinitionVersion(definition, "population definition");
+}
+
+/** The key a row is stored under, for the log only: it can be what is damaged. */
+function storedKey(row: Record<string, SQLOutputValue>): string {
+  return typeof row.process_instance_id === "string" ? row.process_instance_id : "";
+}
+
+function isUnreadable(read: OperateProcessRegistration | UnreadableRegistration): read is UnreadableRegistration {
+  return "cause" in read;
 }
 
 export function decodeRegistrationRow(

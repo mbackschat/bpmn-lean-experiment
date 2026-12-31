@@ -10,7 +10,8 @@
  *
  * Usage: `node scripts/evaluation-distribution-restart.ts source` restarts the Compose project in the working
  * directory; `node scripts/evaluation-distribution-restart.ts published <launcher>` restarts the published bundle
- * through its launcher. `BPMN_EVALUATION_ORIGIN` names the public origin (default `http://127.0.0.1:3000`).
+ * through its launcher; `node scripts/evaluation-distribution-restart.ts restored` puts a backup back, and once more after the
+ * loss of both volumes, with the commands that the backup and restore guide prints. `BPMN_EVALUATION_ORIGIN` names the public origin (default `http://127.0.0.1:3000`).
  */
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -18,7 +19,10 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-const modelUrl = new URL("../scenarios/user-task-assignment-form-metadata/process.bpmn", import.meta.url);
+import { backupGuideCommands, guide, printedBlocks } from "./backup-guide-commands.ts";
+
+/** The model that the proof deploys, which is also the first one of the local quick start. */
+export const proofModelUrl = new URL("../scenarios/user-task-assignment-form-metadata/process.bpmn", import.meta.url);
 const semanticProfile = "cibseven-2.2.0";
 /** The one field of the User Task's form, as the published task detail names it. */
 const approvalKey = "approved";
@@ -227,21 +231,119 @@ export function restartCommands(stack: "source" | "published", launcher?: string
   return [[launcher, "stop"], [launcher, "start"]];
 }
 
+/** The blocks of the guide under `heading` that keep what is there and that put the backup back. */
+async function keepAndPutBack(heading: string): Promise<readonly [string, string]> {
+  const [keep, putBack, ...others] = await printedBlocks(guide, heading);
+  if (putBack === undefined || others.length > 0) throw new Error(`"${heading}" does not print two blocks`);
+  return [keep!, putBack];
+}
+
+/**
+ * Pastes `block` into a shell that goes on after an error, as a person's does, where it cannot succeed. It must not say that it did,
+ * and must have stopped at the first error, whose words are `error`.
+ */
+export function pastedAndFailing(block: string, error: string, lastLine: string): string {
+  return `pasted="$(bash 2>&1 <<'PASTED' || true
+${block}
+PASTED
+)"
+printf '%s\\n' "$pasted"
+grep --fixed-strings "${error}" <<< "$pasted"
+if grep --fixed-strings "${lastLine}" <<< "$pasted"; then exit 1; fi`;
+}
+
+/**
+ * One shell that takes a backup, puts it back beside what is there, then loses both volumes, puts it back once more and goes on on a
+ * copy of PostgreSQL's files. All its commands but the loss, the failures and the comparisons are the guide's own.
+ */
+export async function restoreCommand(): Promise<readonly string[]> {
+  const model = path.relative(process.cwd(), fileURLToPath(proofModelUrl));
+  const [keepTemporal, putBackTemporal] = await keepAndPutBack("Putting back Temporal with Compose");
+  const [keepDatabase, putBackDatabase] = await keepAndPutBack("Putting back Product 2's database with Compose");
+  const [copyFiles, startOnCopy] = await keepAndPutBack("Copying PostgreSQL's files with Compose");
+  const settings = await backupGuideCommands("What to set first with Compose");
+  const back = await backupGuideCommands("Seeing that it is back with Compose");
+  const start = await backupGuideCommands("Starting with Compose");
+  const psql = "docker compose exec -T postgresql psql -X --username=bpmn_admin --dbname=postgres --set=ON_ERROR_STOP=1 --tuples-only --no-align";
+  const named = (name: string): string => `test "$(${psql} --command="SELECT count(*) FROM pg_database WHERE datname LIKE '${name}'")" = 1`;
+  // The one backup and the one copy that the walk has made.
+  const chooseBackup = 'export BACKUPS="../bpmn-backups/$(ls ../bpmn-backups | tail -n 1)"';
+  const chooseCopy = 'export COPY="../bpmn-copies/$(ls ../bpmn-copies | tail -n 1)"';
+  const part = (name: string): string => `part="${name}"`;
+  const script = [
+    "# the walk through the backup guide",
+    part("the backup"),
+    `trap 'test "$?" = 0 || echo "The walk stopped in: $part" >&2' EXIT`,
+    await backupGuideCommands("Taking a backup of both"),
+    part("putting Temporal back"),
+    settings,
+    chooseBackup,
+    keepTemporal,
+    putBackTemporal,
+    pastedAndFailing(putBackTemporal, "a state of Temporal is there already", "Temporal is put back."),
+    part("the renaming beside an open session"),
+    // Somebody is still connected, so the renaming fails: the database is as it was, and the shell of a person goes on.
+    `docker compose exec -T --detach postgresql psql --username=bpmn_admin --dbname=bpmn_platform --command="SELECT pg_sleep(600)"`,
+    `tries=30; until ${psql} --command="SELECT state FROM pg_stat_activity WHERE query = 'SELECT pg_sleep(600)'" | grep active; do tries=$((tries - 1)); test "$tries" -gt 0; sleep 1; done`,
+    pastedAndFailing(keepDatabase, "is being accessed by other users", "The database that was there is kept."),
+    named("bpmn_platform"),
+    `${psql} --command="SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE query = 'SELECT pg_sleep(600)'"`,
+    part("putting the database back"),
+    await backupGuideCommands("Seeing that nobody is connected with Compose"),
+    keepDatabase,
+    putBackDatabase,
+    // As if it had stopped halfway.
+    await backupGuideCommands("Beginning again with Compose"),
+    named("bpmn_platform_unfinished_%"),
+    putBackDatabase,
+    back,
+    part("the file of a lost version"),
+    `export CHECKSUM="$(sha256sum "${model}" | cut -d ' ' -f 1)"`,
+    await backupGuideCommands("Getting the file of a lost version with Compose"),
+    `cmp "$CHECKSUM" "${model}" && rm "$CHECKSUM"`,
+    await backupGuideCommands("Starting only the servers with Compose"),
+    `test -z "$(docker compose ps --quiet --status running platform-recovery-worker)"`,
+    start,
+    part("putting back after the loss of both volumes"),
+    "docker compose down --volumes --remove-orphans",
+    await backupGuideCommands("On a new computer, or where the volumes are gone"),
+    settings,
+    chooseBackup,
+    keepTemporal,
+    putBackTemporal,
+    keepDatabase,
+    putBackDatabase,
+    start,
+    part("the copy of PostgreSQL's files"),
+    copyFiles,
+    settings,
+    chooseCopy,
+    startOnCopy,
+    start,
+    back,
+    part("what was kept"),
+    // The three commands name what the two restores and the copy have kept.
+    `kept="$(${(await backupGuideCommands("Removing what was kept with Compose")).replaceAll("\n", " && ")})"`,
+    `grep bpmn_platform_before_ <<< "$kept" && grep /var/lib/temporal/before_ <<< "$kept" && grep /var/lib/postgresql/before_ <<< "$kept"`,
+  ];
+  return ["bash", "-euxo", "pipefail", "-c", script.join("\n")];
+}
+
 function run(command: readonly string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const [program, ...args] = command;
     const child = spawn(program!, args, { stdio: "inherit" });
     child.once("error", reject);
-    child.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`${command.join(" ")} exited with ${String(code)}`)));
+    child.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`${command.join(" ").split("\n")[0]!} exited with ${String(code)}; its own output above says why`)));
   });
 }
 
 async function main(args: readonly string[]): Promise<void> {
   const [stack, launcher, ...rest] = args;
-  if ((stack !== "source" && stack !== "published") || rest.length > 0 || (stack === "source") !== (launcher === undefined)) {
-    throw new TypeError("usage: node scripts/evaluation-distribution-restart.ts source | published <launcher>");
+  if ((stack !== "source" && stack !== "restored" && stack !== "published") || rest.length > 0 || (stack === "published") === (launcher === undefined)) {
+    throw new TypeError("usage: node scripts/evaluation-distribution-restart.ts source | restored | published <launcher>");
   }
-  const commands = restartCommands(stack, launcher);
+  const commands = stack === "restored" ? [await restoreCommand()] : restartCommands(stack, launcher);
   const report = await proveRestartPreservesWork({
     origin: process.env["BPMN_EVALUATION_ORIGIN"] ?? "http://127.0.0.1:3000",
     fetch,
@@ -250,7 +352,7 @@ async function main(args: readonly string[]): Promise<void> {
     },
     sleep: (ms) => delay(ms),
     now: () => Date.now(),
-    source: new Uint8Array(await readFile(modelUrl)),
+    source: new Uint8Array(await readFile(proofModelUrl)),
     token: `${String(Date.now())}-${String(process.pid)}`,
     log: (line) => process.stdout.write(`${line}\n`),
   });

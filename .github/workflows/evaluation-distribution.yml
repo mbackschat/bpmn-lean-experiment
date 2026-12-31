@@ -66,6 +66,10 @@ jobs:
       - name: Prove that a no-build, no-pull restart preserves open work
         run: node scripts/evaluation-distribution-restart.ts source
 
+      - name: Prove that the guide's commands bring back open work after both volumes are gone
+        timeout-minutes: 8
+        run: node scripts/evaluation-distribution-restart.ts restored
+
       - name: Show service state after failure
         if: failure()
         run: docker compose ps && docker compose logs --no-color
@@ -250,6 +254,42 @@ jobs:
       - name: Warn past 70% of the job's limit
         env:
           LIMIT_MINUTES: 60
+        run: |
+          elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
+          echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"
+          test $(( elapsed * 10 )) -le $(( LIMIT_MINUTES * 60 * 7 )) || echo "::warning title=time budget::past 70% of its limit: resolve the root cause, split the job by owned contract, never raise the limit"
+
+  # What a newcomer without Docker does (platform/apps/server/README.md, Quick start). It installs pnpm itself, as that text says.
+  local-mode-quick-start:
+    name: Walk through the local quick start
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Record the job's start
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node for the quick start
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+
+      - name: Follow the quick start of the local mode as printed
+        timeout-minutes: 3
+        run: node scripts/local-mode-quick-start.ts "$RUNNER_TEMP/quick-start"
+
+      - name: Show what each terminal printed after failure
+        if: failure()
+        run: tail -n 300 "$RUNNER_TEMP"/quick-start/*.log
+
+      # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
+      - name: Warn past 70% of the job's limit
+        env:
+          LIMIT_MINUTES: 5
         run: |
           elapsed=$(( $(date +%s) - JOB_STARTED_AT ))
           echo "the job took ${elapsed} s of its ${LIMIT_MINUTES}-minute limit"

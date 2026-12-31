@@ -50,17 +50,53 @@ test("lists what is not closed in turn, and never reads what is", async () => {
   }
 });
 
-test("a registration stored under an empty identity is damage, never left out", async () => {
+// It once refused the whole list. That kept everybody from every task because of one row, so it is told beside the others now.
+test("a damaged registration, also one under an empty identity, is told beside the others and never left out in silence", async () => {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-registration-"));
   const file = join(root, "work.sqlite");
   const repository = new SqliteWorkRepository(file);
   try {
-    await repository.recordConfirmedProcessInstance(confirmedPublication("a"));
+    for (const id of ["a", "b", "cut", "c"]) await repository.recordConfirmedProcessInstance(confirmedPublication(id));
     const database = new DatabaseSync(file);
     database.exec("UPDATE work_processes SET process_instance_id = '' WHERE process_instance_id = 'a'");
+    database.exec("UPDATE work_processes SET public_instance_json = '{' WHERE process_instance_id = 'cut'");
     database.close();
-    await assert.rejects(repository.listNonclosed(1));
+    const [first] = await repository.listNonclosed(1);
+    assert.equal(first?.instance.processInstanceId, "b");
+    assert.deepEqual((await repository.listNonclosed(1, first)).map(({ instance }) => instance.processInstanceId), ["c"]);
+    assert.deepEqual((await repository.listUnreadable()).map(({ processInstanceId }) => processInstanceId), ["", "cut"]);
+    await assert.rejects(repository.getProcessRegistration("cut"));
   } finally {
+    repository.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a readable registration that contradicts its confirmed start is refused like a damaged one, and none is recorded by the comparison", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-registration-"));
+  const file = join(root, "work.sqlite");
+  const repository = new SqliteWorkRepository(file, 1);
+  const database = new DatabaseSync(file);
+  try {
+    for (const id of ["sound", "wrong", "cut"]) await repository.recordConfirmedProcessInstance(confirmedPublication(id));
+    database.exec("UPDATE work_processes SET work_locator = 'another' WHERE process_instance_id = 'wrong'");
+    database.exec("UPDATE work_processes SET work_locator = '' WHERE process_instance_id = 'cut'");
+    assert.equal((await repository.getProcessRegistration("wrong"))?.locator, "another", "it can be read as right");
+    assert.ok((await repository.replayConfirmed(confirmedPublication("cut")))?.damage instanceof TypeError);
+
+    for (const id of ["sound", "absent"]) assert.equal(await repository.replayConfirmed(confirmedPublication(id)), null);
+    const contradicting = await repository.replayConfirmed(confirmedPublication("wrong"));
+    assert.match(String(contradicting?.damage), /contradicts its confirmed start/u);
+    assert.equal(contradicting?.held?.locator, "another");
+    repository.refuse("wrong", contradicting?.damage);
+    await assert.rejects(repository.getProcessRegistration("wrong"), /contradicts its confirmed start/u);
+    assert.deepEqual((await repository.listNonclosed(10)).map(({ instance }) => instance.processInstanceId), ["sound"]);
+    assert.deepEqual((await repository.listUnreadable()).map(({ processInstanceId }) => processInstanceId), ["wrong", "cut"]);
+
+    database.exec("BEGIN EXCLUSIVE");
+    await assert.rejects(repository.replayConfirmed(confirmedPublication("sound")), { code: "ERR_SQLITE_ERROR", errcode: 5 });
+  } finally {
+    database.close();
     repository.close();
     await rm(root, { recursive: true, force: true });
   }

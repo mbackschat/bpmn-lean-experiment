@@ -5,6 +5,7 @@ This project builds a BPMN execution engine on Temporal Workflows, with Lean to 
 The goal is practical BPMN 2.0.2 execution within **CIB Seven's implemented element breadth and feature depth**. [Practical CIB7 Coverage](docs/PRACTICAL-CIB7-COVERAGE-TARGET.md) is the delivery target, covering useful feature depth and whole-process combinations. Full OMG Process Execution Conformance is not promised. A BPM platform adds human work and process operations through the engine's public API.
 
 - 🧱 **Evaluate the current kernel:** [Build and run the stack from a checkout](#evaluate-the-current-kernel) with Docker Compose only.
+- 💻 **Run it without Docker:** [Go from the checkout to a completed task](platform/apps/server/README.md#quick-start) with Node and Temporal's command line on your own computer.
 - 🐳 **Try the earlier release candidate:** [Run the Docker or Rancher Desktop demo](#try-the-release-candidate-with-docker-or-rancher-desktop) without a checkout or build. It runs the engine generation that preceded the current kernel.
 - 🔬 **Understand the approach:** Read [why this project exists](#why-this-project-exists) and [the architecture at a glance](#architecture-at-a-glance).
 - 🛠️ **Contribute:** [Prepare a contributor environment](#prepare-a-contributor-environment).

@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import {
   IncidentAggregationService,
+  IncidentEntryNotFoundError,
   IncidentSnapshotUnavailableError,
   IncidentTexts,
   SqliteProcessInstanceRepository,
@@ -54,6 +56,40 @@ test("tells an instance that does not answer beside the incidents of the others 
       ["Task_A"],
     );
     assert.equal((await repository.getRegistration("second"))?.observation, "active");
+  });
+});
+
+test("counts an open instance whose own record is damaged without a name, beside the incidents of the others", async () => {
+  await withRepository(async (repository, databaseFile) => {
+    for (const id of ["first", "damaged", "second"]) await repository.recordConfirmed(publication(id));
+    const database = new DatabaseSync(databaseFile);
+    database.exec("UPDATE process_instances SET public_identity_json = '{}' WHERE process_instance_id = 'damaged'");
+    database.close();
+    let isAnswering = true;
+    const reported: DiagnosedFailure[] = [];
+    const service = aggregation({
+      repository,
+      gateway: {
+        observeIncidents: async ({ hostingProcessInstanceId: id }) => isAnswering
+          ? { status: "observed", incidents: [operationsIncident(id, "Task_A")], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] }
+          : { status: "unavailable" },
+      },
+    }, reported);
+
+    const before = Date.now();
+    const { incidents, unread } = decodePublicIncidentSnapshot(await service.currentSnapshot());
+    assert.deepEqual(incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["first", "second"]);
+    assert.deepEqual([unread?.unnamed, unread?.instances, unread?.causes.map(({ cause, processInstances }) => [cause, processInstances])], [1, undefined, [["unreadable", 1]]]);
+    const since = unread?.causes[0].sinceEpochMs ?? 0;
+    assert.ok(since >= before);
+
+    // It is no answer of the engine: while that is silent the others keep their last readings.
+    isAnswering = false;
+    const silent = decodePublicIncidentSnapshot(await service.currentSnapshot());
+    assert.deepEqual([silent.incidents.length, silent.unread?.causes], [2, unread?.causes]);
+    assert.deepEqual(reported.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId]), [[FailureDiagnosis.IncidentsUnreadable, "damaged"]]);
+    // An entry of an instance that nobody knows may belong to it.
+    await assert.rejects(service.findIncident(operationsIncident("called", "Task_B").incident.id), IncidentEntryNotFoundError);
   });
 });
 
@@ -566,12 +602,13 @@ function instance(processInstanceId: string): PublicProcessInstanceIdentity {
 }
 
 async function withRepository(
-  run: (repository: SqliteProcessInstanceRepository) => Promise<void>,
+  run: (repository: SqliteProcessInstanceRepository, databaseFile: string) => Promise<void>,
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-incident-aggregate-"));
-  const repository = new SqliteProcessInstanceRepository(join(root, "operate.sqlite"));
+  const databaseFile = join(root, "operate.sqlite");
+  const repository = new SqliteProcessInstanceRepository(databaseFile);
   try {
-    await run(repository);
+    await run(repository, databaseFile);
   } finally {
     repository.close();
     await rm(root, { recursive: true, force: true });

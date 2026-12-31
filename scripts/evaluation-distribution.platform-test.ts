@@ -398,6 +398,13 @@ test("every effect descriptor an advertised model binds has a declared handler w
   }
 });
 
+test("PostgreSQL's health check leaves no process behind that could restart the server", async () => {
+  const service = serviceBlock(await readFile(composePath, "utf8"), "postgresql");
+  const [, own] = /^ {6}test: \["CMD", "pg_isready", "--timeout=(\d+)", "--username=bpmn_admin", "--dbname=postgres"\]$/mu.exec(service) ?? [];
+  const [, allowed] = /^ {6}timeout: (\d+)s$/mu.exec(service) ?? [];
+  assert.ok(Number(own) < Number(allowed), "it runs without a shell, not on the database that a restore renames, and ends by itself");
+});
+
 test("the BPMN Worker's health check allows for the Workflow bundle it builds first", async () => {
   const healthcheck = /healthcheck:\n(?<body>(?: {6}.*\n)+)/u.exec(serviceBlock(await readFile(composePath, "utf8"), "bpmn-worker"))?.groups?.["body"];
   assert.ok(healthcheck !== undefined);
@@ -417,10 +424,11 @@ test("the dispatch restarts every stack it brings up and requires its open work 
   };
   order([
     "Verify the public application origin", "Set up Node for the restart proofs",
-    "Prove that a no-build, no-pull restart preserves open work", "Show service state after failure", "Stop the evaluation distribution",
+    "Prove that a no-build, no-pull restart preserves open work", "Prove that the guide's commands bring back open work after both volumes are gone", "Show service state after failure", "Stop the evaluation distribution",
   ]);
   assert.match(step("Set up Node for the restart proofs"), /node-version-file: \.node-version/u);
   assert.match(step("Prove that a no-build, no-pull restart preserves open work"), /^ {8}run: node scripts\/evaluation-distribution-restart\.ts source$/mu);
+  assert.match(step("Prove that the guide's commands bring back open work after both volumes are gone"), /^ {8}run: node scripts\/evaluation-distribution-restart\.ts restored$/mu);
   assert.doesNotMatch(step("Prove that a no-build, no-pull restart preserves open work"), /^ {8}if:/mu, "the source stack is proven on every dispatch");
   order([
     "Prove anonymous zero-build startup from exact published digests",

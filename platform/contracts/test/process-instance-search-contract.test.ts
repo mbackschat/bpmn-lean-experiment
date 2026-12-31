@@ -86,6 +86,12 @@ test("decodes a closed page while preserving identity multiplicity and order", (
   );
 });
 
+test("a page counts the instances whose record is damaged only where there are any", () => {
+  const page = { instances: [], takenUp: [], released: [], nextCursor: "v1.NDE" };
+  assert.deepEqual(decodeProcessInstanceSearchPage({ ...page, unnamed: 2 }), { ...page, unnamed: 2 });
+  for (const unnamed of [0, -1, 1.5, "1", null]) assert.throws(() => decodeProcessInstanceSearchPage({ ...page, unnamed }), /unnamed/u);
+});
+
 test("a page names business keys only for whom it has the member, each instance once", () => {
   const page = { instances: [instance], takenUp: [], released: [], nextCursor: null };
   const { processInstanceId } = instance;
