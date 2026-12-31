@@ -187,7 +187,11 @@ const shared: Readonly<Record<string, Reading>> = {
   "an export": async (count, look) => {
     const rows = projectionRows(longExecution(count));
     const reader = new PostgresqlExecutionProjectionReader({ runtime: session(rows, look), maxAgeMs: 1_000 });
-    return async () => assert.equal((await reader.export(id)).kind, "available");
+    return async () => {
+      const head = await reader.export(id);
+      assert.ok(head.kind === "available");
+      assert.equal((await reader.exportPortion(head.read.value.envelope, 0)).kind, "available");
+    };
   },
 };
 

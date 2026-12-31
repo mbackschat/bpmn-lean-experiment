@@ -9,6 +9,7 @@ import {
 import {
   ExecutionPublicationUnavailableMessage,
   executionPublicationExportFormat,
+  serializeCanonicalExecutionPublicationValue,
   serializeExecutionPublicationExport,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -82,11 +83,17 @@ test("shared projected reads add freshness only to successful page and export re
       },
       export: async () => {
         projectedCalls += 1;
+        const { batches: listed, ...envelope } = publicationExport();
+        const batchBytes = listed.reduce((total, batch) => total + serializeCanonicalExecutionPublicationValue(batch).length, 0);
         return {
           kind: PostgresqlProjectionReadKind.Available,
-          read: { value: publicationExport(), freshness },
+          read: { value: { envelope, batchCount: listed.length, batchBytes }, freshness },
         };
       },
+      exportPortion: async () => ({
+        kind: PostgresqlProjectionReadKind.Available,
+        portion: publicationExport().batches.map((batch) => ({ batch, text: new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(batch)) })),
+      }),
     },
     reportInternalFailure: unexpectedInternalFailure,
   });
@@ -108,6 +115,7 @@ test("shared projected reads add freshness only to successful page and export re
     projectedReads: {
       page: async (id) => ({ kind: PostgresqlProjectionReadKind.Unavailable, ...(id === "Instance_1" ? {} : { why: "It is too old." }) }),
       export: async () => ({ kind: PostgresqlProjectionReadKind.NotFound }),
+      exportPortion: async () => assert.fail("nothing of an unknown instance is read"),
     },
     reportInternalFailure: unexpectedInternalFailure,
   });

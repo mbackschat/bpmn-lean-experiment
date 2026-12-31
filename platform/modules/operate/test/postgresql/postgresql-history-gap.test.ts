@@ -100,7 +100,7 @@ if (baseUrl === undefined) {
     assert.deepEqual(await page(6, 1), [1, 0, 7]);
     await assert.rejects(page(4, 1), ExecutionPublicationCursorError);
     const exported = await reader.export(id);
-    assert.deepEqual(exported.kind === "available" ? [exported.read.value.gaps, exported.read.value.batches.length] : exported.kind, [[entered], 2]);
+    assert.deepEqual(exported.kind === "available" ? [exported.read.value.envelope.gaps, exported.read.value.batchCount] : exported.kind, [[entered], 2]);
 
     await observeExecution(runtime, exact, { ...afterGap, requestedAfterRevision: 7, pageThroughRevision: 8, headRevision: 8,
       batches: [{ ...afterGap.batches[0]!, commandId: "command-end", fromRevision: 7, throughRevision: 8, transitions: [{ ...afterGap.batches[0]!.transitions[0], revision: 8 }] }],

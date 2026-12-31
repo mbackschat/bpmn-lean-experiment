@@ -208,10 +208,12 @@ test("reports damaged batches and records of a projection that is not current, a
     assert.deepEqual(await answer(whole, `${path}/export`), [503, 0], name);
     assert.deepEqual(await answer(whole, target), [503, 0], name);
     for (const changed of [[foreign(first!), second!], [first!, foreign(second!)]]) {
-      assert.deepEqual(await answer(rowsOf(changed, notCurrent), `${path}/export`), [503, 1], `${name}: a batch of another form`);
+      // An export reads no batch before it answers, so the form of one is judged while the file is written.
+      assert.deepEqual(await answer(rowsOf(changed, notCurrent), `${path}/export`), [503, 0], `${name}: a batch of another form`);
       assert.deepEqual(await answer(rowsOf(changed, notCurrent), target), [503, 1], `${name}: a batch of another form`);
     }
-    assert.deepEqual(await answer(whole.slice(1), `${path}/export`), [503, 1], `${name}: the first record is lost`);
+    // The export counts the records, of which the database then has one fewer.
+    assert.deepEqual(await answer(rowsOf([first!, second!], { ...notCurrent, export_records: "2" }).slice(1), `${path}/export`), [503, 1], `${name}: the first record is lost`);
     assert.deepEqual(await answer(whole.slice(1), target), [503, 1], `${name}: the first record is lost`);
     assert.deepEqual(await answer(rowsOf([first!], notCurrent), `${path}/export`), [503, 1], `${name}: the last batch is lost`);
     assert.deepEqual(await answer(rowsOf([second!], notCurrent), target), [503, 1], `${name}: the first batch is lost`);
@@ -261,5 +263,5 @@ test("serves the history of a released instance and tells it as released", async
   const read = await new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows }) } as never, maxAgeMs: 1_000 })
     .export(registration.instance.processInstanceId);
   assert.ok(read.kind === "available");
-  assert.deepEqual([read.read.value.batches.length, read.read.value.current?.released], [2, true]);
+  assert.deepEqual([read.read.value.batchCount, read.read.value.envelope.current.released], [2, true]);
 });

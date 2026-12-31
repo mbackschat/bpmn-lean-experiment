@@ -91,20 +91,37 @@ if (baseUrl === undefined) {
     }
   });
 
-  /** The records of the batches each answer reads, none at the head. Of the table one more is looked at, the first record after the gap. */
-  const reads: Readonly<Record<string, readonly [number, (reader: PostgresqlExecutionProjectionReader) => Promise<Readonly<{ kind: unknown; cause?: unknown }>>]>> = {
-    "at the head": [0, async (reader) => await reader.page("asked", { afterRevision: head })],
-    "in the middle": [50 * perBatch, async (reader) => await reader.page("asked", { afterRevision: head / 4 })],
-    "for the export": [head - perBatch, async (reader) => await reader.export("asked")],
+  type Reading = Readonly<{
+    /** The rows the statement answers: those of the records it reads, and one where it reads none. */
+    rows: number;
+    /** The records looked at, where the plan settles that: of a page one more, the first record after the gap. */
+    records?: number;
+    registrations: number;
+    kind: "available" | "unavailable";
+    read: (reader: PostgresqlExecutionProjectionReader) => Promise<Readonly<{ kind: unknown; cause?: unknown }>>;
+  }>;
+  const { definition, processInstanceId } = publicationIdentityForPublicProcessInstance(processPublication("asked").instance);
+  // Without the state at its head the history is not current; a row that was not stored as recovery stores it would be told as damage.
+  const reads: Readonly<Record<string, Reading>> = {
+    "at the head": { rows: 1, records: 1, registrations: 1, kind: "unavailable", read: async (reader) => await reader.page("asked", { afterRevision: head }) },
+    "in the middle": {
+      rows: 50 * perBatch, records: 50 * perBatch + 1, registrations: 1, kind: "unavailable",
+      read: async (reader) => await reader.page("asked", { afterRevision: head / 4 }),
+    },
+    // What an export tells before it answers: one row, whatever the length. It counts the records, which no plan has to fetch.
+    "for the export": { rows: 1, registrations: 1, kind: "unavailable", read: async (reader) => await reader.export("asked") },
+    "for a portion of the export": {
+      rows: 100 * perBatch, records: 100 * perBatch, registrations: 0, kind: "available",
+      read: async (reader) => await reader.exportPortion({ definition, processInstanceId, headRevision: head }, 0),
+    },
   };
 
-  for (const [name, [answered, read]] of Object.entries(reads)) {
+  for (const [name, { rows: answered, records: looked, registrations, kind, read }] of Object.entries(reads)) {
     test(`${name}: of the records only those of the batches read are looked at`, async (context) => {
       const sent: PostgresqlQuery[] = [];
       const over = { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime;
       const answer = await read(new PostgresqlExecutionProjectionReader({ runtime: over, maxAgeMs: 60_000 }));
-      // Without the state at its head the history is not current; a row that was not stored as recovery stores it would be told as damage.
-      assert.deepEqual([answer.kind, answer.cause, sent.length], ["unavailable", undefined, 1]);
+      assert.deepEqual([answer.kind, answer.cause, sent.length], [kind, undefined, 1]);
       for (const [known, setting] of Object.entries(statistics)) {
         const plan = await explain(sent[0]!, setting);
         const scans = scansOf(plan);
@@ -112,11 +129,11 @@ if (baseUrl === undefined) {
         const lookedAt = (table: string) => of(table).reduce((sum, [, , rows]) => sum + rows, 0);
         context.diagnostic(`${known}: ${String(scans)}`);
         // One row says what is said of the instance, also where no record is answered.
-        assert.equal(plan["Actual Rows"], Math.max(answered, 1), known);
-        assert.equal(lookedAt(records), answered + 1, known);
+        assert.equal(plan["Actual Rows"], answered, known);
+        if (looked !== undefined) assert.equal(lookedAt(records), looked, known);
         // The instance's own registration is looked up, and counting them would scan the table a second time.
-        assert.equal(of("operate_process_instances").length, 1, known);
-        if (answered === 0) assert.equal(lookedAt("operate_execution_publication_batches"), 0, known);
+        assert.equal(of("operate_process_instances").length, registrations, known);
+        if (name === "at the head") assert.equal(lookedAt("operate_execution_publication_batches"), 0, known);
       }
     });
   }

@@ -10,7 +10,6 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   ExecutionPublicationRouteRequest,
-  ExecutionPublicationExport,
   PublicExecutionPublicationPage,
   InternalFailureReporter,
   ProjectionRead,
@@ -29,6 +28,8 @@ import type {
 } from "@bpmn-lean/platform-identity-policy";
 
 import { ExecutionPublicationCursorError } from "./execution-publication-contracts.js";
+import { openExecutionExport } from "./execution-publication-export-stream.js";
+import type { ExecutionExportHead, ExecutionExportPortionRead } from "./execution-publication-export-stream.js";
 import type { ExecutionPublicationRepository } from "./execution-publication-contracts.js";
 import {
   ExecutionPublicationReconciliationKind,
@@ -63,7 +64,11 @@ type ExecutionPublicationHttpRoutesOptions = ExecutionPublicationHttpRoutesCommo
         ): Promise<PostgresqlProjectionRead<PublicExecutionPublicationPage>>;
         export(
           processInstanceId: string,
-        ): Promise<PostgresqlProjectionRead<ExecutionPublicationExport>>;
+        ): Promise<PostgresqlProjectionRead<ExecutionExportHead>>;
+        exportPortion(
+          envelope: ExecutionExportHead["envelope"],
+          fromRevision: number,
+        ): Promise<ExecutionExportPortionRead>;
       }>;
       reconciliation?: never;
       publications?: never;
@@ -137,10 +142,7 @@ export class ExecutionPublicationHttpRoutes {
                   : { limit: route.request.limit }),
               },
             )))
-          : projectedExportResponse(
-              processInstanceId,
-              this.#reported(request, await this.options.projectedReads.export(processInstanceId)),
-            );
+          : await this.#projectedExport(request, this.options.projectedReads, processInstanceId);
       }
       const publications = this.options.publications;
       if (publications === undefined) throw new TypeError("local publications are missing");
@@ -162,6 +164,27 @@ export class ExecutionPublicationHttpRoutes {
         ? invalidRequest()
         : this.#internalFailure(request, error);
     }
+  }
+
+  /** A failure after the answer has begun is the server's to report, with the path that names the instance. */
+  async #projectedExport(
+    request: Request,
+    reads: NonNullable<ExecutionPublicationHttpRoutesOptions["projectedReads"]>,
+    processInstanceId: string,
+  ): Promise<Response> {
+    const head = this.#reported(request, await reads.export(processInstanceId));
+    if (head.kind === PostgresqlProjectionReadKind.NotFound) return notFound();
+    if (head.kind === PostgresqlProjectionReadKind.Unavailable) return publicationUnavailable(head.why);
+    const { envelope } = head.read.value;
+    const opened = this.#reported(request, await openExecutionExport(
+      head.read.value, async (fromRevision) => await reads.exportPortion(envelope, fromRevision), request.signal));
+    if (opened.kind !== PostgresqlProjectionReadKind.Available) return publicationUnavailable(opened.why);
+    const response = new Response(opened.body, {
+      status: 200,
+      headers: { ...exportHeaders(processInstanceId), "content-length": String(opened.byteLength) },
+    });
+    addFreshness(response, head.read);
+    return response;
   }
 
   #internalFailure(request: Request, error: unknown): Response {
@@ -204,15 +227,15 @@ export class ExecutionPublicationHttpRoutes {
       definition: publication.definition,
       processInstanceId: publication.processInstanceId,
     });
-    return new Response(bytes, {
-      status: 200,
-      headers: {
-        "content-type": "application/json; charset=utf-8",
-        "content-disposition":
-          `attachment; filename="${executionExportFilename(processInstanceId)}"`,
-      },
-    });
+    return new Response(bytes, { status: 200, headers: exportHeaders(processInstanceId) });
   }
+}
+
+function exportHeaders(processInstanceId: string): Record<string, string> {
+  return {
+    "content-type": "application/json; charset=utf-8",
+    "content-disposition": `attachment; filename="${executionExportFilename(processInstanceId)}"`,
+  };
 }
 
 function projectedPageResponse(
@@ -228,43 +251,8 @@ function projectedPageResponse(
   }
 }
 
-function projectedExportResponse(
-  processInstanceId: string,
-  result: PostgresqlProjectionRead<ExecutionPublicationExport>,
-): Response {
-  switch (result.kind) {
-    case PostgresqlProjectionReadKind.Available:
-      return exportResponse(processInstanceId, result.read);
-    case PostgresqlProjectionReadKind.NotFound:
-      return notFound();
-    case PostgresqlProjectionReadKind.Unavailable:
-      return publicationUnavailable(result.why);
-  }
-}
-
 function projectionJsonResponse(read: ProjectionRead<PublicExecutionPublicationPage>): Response {
   const response = jsonResponse(200, read.value);
-  addFreshness(response, read);
-  return response;
-}
-
-function exportResponse(
-  processInstanceId: string,
-  read: ProjectionRead<ExecutionPublicationExport>,
-): Response {
-  const publication = read.value;
-  const bytes = serializeExecutionPublicationExport(publication, {
-    definition: publication.definition,
-    processInstanceId: publication.processInstanceId,
-  });
-  const response = new Response(bytes, {
-    status: 200,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "content-disposition":
-        `attachment; filename="${executionExportFilename(processInstanceId)}"`,
-    },
-  });
   addFreshness(response, read);
   return response;
 }
