@@ -141,6 +141,14 @@ If the old one expires before the restart, only the restart cures it. An expired
 
 The [hosted test](../packages/temporal-host/test/secured-connection.temporal-test.ts) runs an engine Worker, its commands, a process of handlers and the client against a development server behind a TLS door of its own. No run has yet used a server that itself has TLS and an authorizer, nor Temporal Cloud, and none has seen a certificate or a key expire under a running process.
 
+### The memory of an engine Worker
+
+An engine Worker runs the Scripts of the models in up to four processes beside its own ([the processes of Scripts](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#the-processes-of-scripts)). Plan 150 MB for each, so 600 MB beside the Worker's own memory: one took about 60 MB with a small Script and 131 MB with one that nearly filled its 64 MB heap (macOS, 2026-12-31; not measured on Linux). A Worker whose models have no Script starts none, and one without a Script for a minute has none left.
+
+**Typed arrays are outside the limit.** A Script that fills `Uint8Array`s can take all the memory a container has. Linux then ends the process of a Script before the Worker, and the step fails after the third time. So set the container a limit of memory that leaves room for the four, and look at its models if the Worker's log says that the process of a Script was ended from outside.
+
+**A Script has 8 seconds to end when its Worker stops.** That fits the 10 seconds Docker gives a container without `stop_grace_period`, as the evaluation distribution's `bpmn-worker` is. A shorter time loses nothing, but the Script is repeated only after a minute.
+
 ## Public contracts
 
 `platform/contracts/` owns the transport-visible request, response, error, pagination, cursor, and event shapes of the public platform API. It contains no service implementation and no BPMN interpretation. Its deeply immutable shapes use the type-only `@bpmn-lean/contract-types` package, the sole neutral package shared by products 1 and 2. A later OpenAPI description, typed SDK, or event-subscription contract belongs here or is generated from this owner.
