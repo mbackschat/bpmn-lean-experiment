@@ -80,6 +80,7 @@ export function CorrelatedMessagePanel({
     if (capabilities === null || selected === undefined) return;
     setBusy("publish");
     setFailure(null);
+    setPublication(null);
     try {
       setPublication(await api.publish(
         commandId,

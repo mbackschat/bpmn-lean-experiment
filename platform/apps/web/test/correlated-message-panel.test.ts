@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { createElement } from "react";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
@@ -17,6 +17,8 @@ import type {
   DefinitionCorrelatedMessagePublication,
   PublicCorrelatedMessageCapability,
 } from "@bpmn-lean/platform-contracts";
+
+import { pageOf } from "./hook-page.ts";
 
 const dependencies = [
   "react/jsx-runtime",
@@ -63,6 +65,7 @@ for (const dependency of dependencies) {
 const panelModule = await import(
   `data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`
 ) as Readonly<{
+  CorrelatedMessagePanel: ComponentType<object>;
   CorrelatedMessagePublicationResult: ComponentType<Readonly<{
     publication: DefinitionCorrelatedMessagePublication;
   }>>;
@@ -71,7 +74,7 @@ const panelModule = await import(
     failure: Readonly<{ kind: "unavailable" | "error"; message: string }>;
   }>>;
 }>;
-const { CorrelatedMessageCapability, CorrelatedMessageFailureNotice, CorrelatedMessagePublicationResult } = panelModule;
+const { CorrelatedMessagePanel, CorrelatedMessageCapability, CorrelatedMessageFailureNotice, CorrelatedMessagePublicationResult } = panelModule;
 
 const base = {
   definition: {
@@ -196,6 +199,29 @@ test("an instance that went on, a key without a value and a busy engine each say
   assert.match(notAccepted, /tell whoever runs the platform.*<code>definition-not-deployed<\/code>/u);
   assert.match(told({ kind: Indeterminate, commandId }), /Delivery indeterminate.*Nobody knows whether the Message was delivered\. Send it again with the same command ID and Message value/u);
   for (const html of [busy, notAccepted]) assert.doesNotMatch(html, /indeterminate|does not serve/iu);
+});
+
+test("sending again takes the result of the sending before away, also where no answer comes back", async () => {
+  type Node = ReactElement<{ children?: unknown; onSubmit?: (event: object) => void }>;
+  const formOf = (node: unknown): Node | undefined => Array.isArray(node) ? node.map(formOf).find((found) => found !== undefined)
+    : typeof node !== "object" || node === null || !("props" in node) ? undefined
+    : (node as Node).type === "form" ? node as Node : formOf((node as Node).props.children);
+  const answers = [async () => semantic({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed, target }), async () => { throw new Error("No answer came back."); }];
+  const definition = base.definition;
+  const api = { getCapabilities: async () => ({ definition, messages: [base.correlatedMessage] }), publish: () => answers.shift()!() };
+  const page = pageOf(() => (CorrelatedMessagePanel as (own: object) => Node)({ api, definition }));
+  const told = () => renderToStaticMarkup(page.result);
+  const send = async () => {
+    formOf(page.result)!.props.onSubmit!({ preventDefault: () => undefined });
+    await page.settle();
+  };
+  await page.settle();
+  await send();
+  assert.match(told(), /Delivered to one matching Process/u);
+  await send();
+  assert.match(told(), /No answer came back\./u);
+  assert.doesNotMatch(told(), /Delivered to one matching Process/u);
+  page.leave();
 });
 
 test("shows correlation unavailability as a status distinct from a failed request", () => {
