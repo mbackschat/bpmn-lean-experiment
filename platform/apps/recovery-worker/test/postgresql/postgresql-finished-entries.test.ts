@@ -43,14 +43,17 @@ if (baseUrl === undefined) {
     });
   });
 
+  function retryOf(id: string): BoundIncidentAction {
+    const { instance: hostingInstance, locator } = processPublication(id);
+    const { incident } = failedEffect(id);
+    return { actionId: `retry-${id}`, actorId: "otto", hostingInstance, locator, incident, interaction: { kind: "retryIncident", incidentId: incident.id } };
+  }
+
   /** Sends Retry for the instance's incident and records what the engine answered. */
   async function retry(id: string, outcome: Outcome, over: PostgresqlRuntime = runtime): Promise<void> {
     const repository = new PostgresqlIncidentActionRepository(over);
-    const { instance: hostingInstance, locator } = processPublication(id);
-    const { incident } = failedEffect(id);
-    const interaction = { kind: "retryIncident", incidentId: incident.id } as const;
-    const binding: BoundIncidentAction = { actionId: `retry-${id}`, actorId: "otto", hostingInstance, locator, incident, interaction };
-    const { actionId } = binding;
+    const binding = retryOf(id);
+    const { actionId, interaction } = binding;
     await repository.reserve(binding, incidentAudit(binding, "reserved"));
     await repository.beginSubmission(actionId, binding);
     const result: IncidentActionResult = outcome === "rejected"
@@ -75,15 +78,15 @@ if (baseUrl === undefined) {
     })).kind, "recorded");
   }
 
-  /** A database whose transaction stops between the number of its committed event and its own commit. */
-  function pausedAtItsNumber(): Readonly<{ database: PostgresqlRuntime; numbered: Promise<void>; goOn: () => void }> {
-    const [numbered, commit] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  /** A database whose transaction stops after the first statement that has `text` in it, and `value` among its values if one is named. */
+  function pausedAfter(text: string, value?: string): Readonly<{ database: PostgresqlRuntime; reached: Promise<void>; goOn: () => void }> {
+    const [reached, further] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
     const transaction: PostgresqlRuntime["transaction"] = async (run) => await runtime.transaction(async (session) => await run({
       query: async (query) => {
         const result = await session.query(query);
-        if (/INSERT INTO bpmn_platform\.\w+_audit_outbox/u.test(query.text) && query.values?.includes("committed")) {
-          numbered.resolve();
-          await commit.promise;
+        if (query.text.includes(text) && (value === undefined || query.values?.includes(value))) {
+          reached.resolve();
+          await further.promise;
         }
         return result as never;
       },
@@ -95,7 +98,7 @@ if (baseUrl === undefined) {
       databaseClockEpochMs: runtime.databaseClockEpochMs.bind(runtime),
       close: runtime.close.bind(runtime),
     };
-    return { database, numbered: numbered.promise, goOn: commit.resolve };
+    return { database, reached: reached.promise, goOn: further.resolve };
   }
 
   async function somebodyWaitsForALock(): Promise<void> {
@@ -106,7 +109,7 @@ if (baseUrl === undefined) {
     }
   }
 
-  for (const [index, finish] of [[0, retry], [1, complete]] as const) {
+  for (const [index, finish, outbox] of [[0, retry, "operate_incident_action_audit_outbox"], [1, complete, "work_audit_outbox"]] as const) {
     const list = lists()[index];
     const told = async (of: Pick<typeof list, "read"> = list) => (await of.read()).told.toSorted();
 
@@ -151,9 +154,9 @@ if (baseUrl === undefined) {
       await setTimeout(3);
       const nextRound = await list.list(1);
       assert.equal(nextRound.length, 3);
-      const { database, numbered, goOn } = pausedAtItsNumber();
+      const { database, reached, goOn } = pausedAfter(`INSERT INTO bpmn_platform.${outbox}`, "committed");
       const first = finish("first", "committed", database);
-      await numbered;
+      await reached;
       const second = finish("second", "committed");
       // Were the second one to get the next number and commit, a reading from here on would take the first one for known.
       await Promise.race([second, somebodyWaitsForALock()]);
@@ -177,4 +180,20 @@ if (baseUrl === undefined) {
       for (const server of [list, shared]) assert.deepEqual(await told(server), ["refused", "unknown"]);
     });
   }
+
+  test("a late repeat of a Retry and the engine's commit of it never wait for each other", { timeout: 20_000 }, async () => {
+    await start("done");
+    const binding = retryOf("done");
+    const late = pausedAfter("FROM bpmn_platform.operate_incident_actions");
+    const repeated = new PostgresqlIncidentActionRepository(late.database).reserve(binding, incidentAudit(binding, "reserved"));
+    await late.reached;
+    const first = pausedAfter("UPDATE bpmn_platform.operate_incident_actions", "committed");
+    const recorded = retry("done", "committed", first.database);
+    await first.reached;
+    late.goOn();
+    await somebodyWaitsForALock();
+    first.goOn();
+    const [repeat, record] = await Promise.allSettled([repeated, recorded]);
+    assert.deepEqual([record.status, repeat.status === "fulfilled" ? repeat.value.kind : repeat.reason], ["fulfilled", "retained"]);
+  });
 }
