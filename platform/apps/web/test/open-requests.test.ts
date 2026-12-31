@@ -199,8 +199,6 @@ function mounted(panel: ComponentType<object>, own: object) {
     submit: async () => {
       elementsOf(page.result).find(({ onSubmit }) => onSubmit !== undefined)!.onSubmit!({ preventDefault: () => undefined });
       await page.settle();
-      await new Promise((resolve) => { setTimeout(resolve, 20); });
-      await page.settle();
     },
     press: async (label: string) => {
       elementsOf(page.result).find(({ children, onPress }) => onPress !== undefined && children === label)!.onPress!();

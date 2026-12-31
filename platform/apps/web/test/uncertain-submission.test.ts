@@ -8,6 +8,7 @@ import { DefinitionStartAttempts, keepFailingStart, repeatStartHere, undecidedSt
 import { OpenRequestKind, OpenRequests, rememberedRequests } from "../src/open-requests.ts";
 import { DefinitionApiClient, DefinitionApiError } from "../src/definitions-api.ts";
 import { adviseUnlessRefused, lookBeforeDeployingAgain } from "../src/definition-submission-advice.ts";
+import { settled } from "./hook-page.ts";
 
 const input = { bytes: new Uint8Array([1]), sourceId: "a.bpmn", semanticProfile: "profile" };
 const answering = (status: number, code: string) => new DefinitionApiClient("http://localhost", async () =>
@@ -176,18 +177,16 @@ test("a late answer to a start ends no later one of the same values", async () =
       return new Promise((resolve) => { waiting.push(resolve); });
     },
   }, definition, valued("a"));
-  // A start is kept by the digest of its values before it is sent, which the browser computes aside.
-  const onTheWay = () => new Promise((resolve) => { setTimeout(resolve, 20); });
   const [first, repeated] = [start(), start()];
-  await onTheWay();
+  await settled();
   waiting[0]!(started);
   await first;
   const next = start();
-  await onTheWay();
+  await settled();
   waiting[1]!(started);
   await repeated;
   const nextRepeated = start();
-  await onTheWay();
+  await settled();
   for (const answer of waiting) answer(started);
   await Promise.all([next, nextRepeated]);
   assert.deepEqual(sent, ["start-1", "start-1", "start-2", "start-2"]);

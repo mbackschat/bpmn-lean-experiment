@@ -172,34 +172,28 @@ function held() {
   };
 }
 
-/** A start goes only after the digest of its values was computed, which takes longer than a turn of the page. */
-const sending = async (page: Readonly<{ settle: () => Promise<void> }>): Promise<void> => {
-  await new Promise((resolve) => { setTimeout(resolve, 20); });
-  await page.settle();
-};
-
 test("“Start another” takes neither the second click of a pair nor a press while a start is under way", async () => {
   const server = held();
   const { page, sent, button } = startPage(server.answered);
   button("Start version 1")!.onPress!();
-  await sending(page);
+  await page.settle();
   server.answer();
-  await sending(page);
+  await page.settle();
   const another = button("Start another")!.onClick!;
   another({ detail: 2 });
-  await sending(page);
+  await page.settle();
   assert.equal(sent.length, 1);
   another({ detail: 1 });
   another({ detail: 1 });
-  await sending(page);
+  await page.settle();
   button("Start another")!.onClick!({ detail: 1 });
-  await sending(page);
+  await page.settle();
   assert.equal(sent.length, 2);
   server.answer();
-  await sending(page);
+  await page.settle();
   // A key on the button has no count of clicks.
   button("Start another")!.onClick!({ detail: 0 });
-  await sending(page);
+  await page.settle();
   assert.equal(sent.length, 3);
   page.leave();
 });
@@ -249,13 +243,13 @@ test("a start that is answered after another version was shown leaves its reques
   const { page, button, attempts } = startPage(server.answered);
   await page.settle();
   button("Start version 1")!.onPress!();
-  await sending(page);
+  await page.settle();
   page.leave();
   const other = pageOf(() => (module.DefinitionStartPanel as (props: object) => ReactElement)({ api: {}, attempts, definition: { ...definition, version: 2 } }));
   await other.settle();
   other.leave();
   server.answer();
-  await sending(other);
+  await other.settle();
   assert.equal(attempts.requests.open("start", definition).length, 1);
 });
 

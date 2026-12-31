@@ -235,9 +235,6 @@ test("sending again takes the result of the sending before away, also where no a
   const send = async () => {
     formOf(page.result)!.props.onSubmit!({ preventDefault: () => undefined });
     await page.settle();
-    // The request is kept by the digest of its values before it is sent, which the browser computes aside.
-    await new Promise((resolve) => { setTimeout(resolve, 20); });
-    await page.settle();
   };
   await page.settle();
   // The form sends no Message without a value.
