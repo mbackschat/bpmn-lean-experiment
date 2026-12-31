@@ -1,3 +1,4 @@
+import { DamagedEntryKind, readableAuditEvents } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
@@ -284,6 +285,7 @@ export class PostgresqlIncidentActionRepository
     return readableItems(result.rows, (row) => requirePostgresqlByteText(row, "action_id"), reportUnreadable);
   }
 
+  /** The next events in their order, up to the first that cannot be read. That one is thrown where it is the next, named by its place. */
   async listUndeliveredAuditEvents(limitValue?: number): Promise<
     ReadonlyArray<IncidentAuditOutboxItem>
   > {
@@ -298,7 +300,7 @@ export class PostgresqlIncidentActionRepository
       `,
       ...(limit === undefined ? {} : { values: [limit] }),
     });
-    return result.rows.map(decodePostgresqlIncidentAuditItem);
+    return readableAuditEvents(DamagedEntryKind.IncidentAuditEvent, result.rows, decodePostgresqlIncidentAuditItem, (error) => error instanceof OperateIncidentStoredValueError);
   }
 
   async acknowledgeAuditEvent(eventIdValue: string): Promise<void> {

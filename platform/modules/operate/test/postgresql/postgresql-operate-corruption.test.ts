@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import {
   PostgresqlIncidentActionRepository,
   PostgresqlProcessInstanceRepository,
@@ -202,7 +203,7 @@ if (baseUrl === undefined) {
       values: [Buffer.from(incidentAudit(binding, "reserved").eventId, "utf8")],
     });
     await assert.rejects(incidents.listUndeliveredAuditEvents(), {
-      name: "OperateIncidentStoredValueError",
+      message: FailureDiagnosis.AuditEventDamaged,
     });
   });
 

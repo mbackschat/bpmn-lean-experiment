@@ -1,3 +1,4 @@
+import { DamagedEntryKind, readableAuditEvents } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRuntime,
   PostgresqlSession,
@@ -53,6 +54,7 @@ import {
 } from "./postgresql-work-storage.js";
 import {
   completionResult,
+  isStoredWorkDamage,
   requireObservation,
   requirePositiveSafeInteger,
   requireString,
@@ -492,6 +494,7 @@ export class PostgresqlWorkRepository {
     });
   }
 
+  /** The next events in their order, up to the first that cannot be read. That one is thrown where it is the next, named by its place. */
   async listUndeliveredAuditEvents(limitValue?: number): Promise<ReadonlyArray<WorkAuditOutboxItem>> {
     const limit = requireWorkAuditDeliveryLimit(limitValue);
     const result = await this.runtime.query({
@@ -502,7 +505,7 @@ export class PostgresqlWorkRepository {
       `,
       ...(limit === undefined ? {} : { values: [limit] }),
     });
-    return result.rows.map(decodePostgresqlOutbox);
+    return readableAuditEvents(DamagedEntryKind.WorkAuditEvent, result.rows, decodePostgresqlOutbox, isStoredWorkDamage);
   }
 
   async acknowledgeAuditEvent(eventId: string): Promise<void> {

@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DamagedEntryKind, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
-import { PostgresqlIncidentAuditRecoveryStep } from "@bpmn-lean/platform-operate";
+import { PostgresqlIncidentActionRepository, PostgresqlIncidentAuditRecoveryStep } from "@bpmn-lean/platform-operate";
+
+import { mistake } from "../../../contracts/test/support/mistaken-decoder.ts";
 
 const first = {
   ordinal: 1,
@@ -113,6 +116,36 @@ test("does not acknowledge when the incident audit sink returns another ordinal"
 
   await assert.rejects(prepared.apply(unusedSession), /different source ordinal/u);
   assert.equal(acknowledgements, 0);
+});
+
+test("the sound events before a damaged one are delivered in their order, and then it is named by its number and nothing passes it", async () => {
+  const row = (ordinal: number, over: object = {}) => {
+    const event = { ...first.event, eventId: `event-${String(ordinal)}` };
+    return {
+      ordinal: String(ordinal), event_id: Buffer.from(event.eventId), action_id: Buffer.from(event.actionId), action_outcome: event.outcome,
+      event_json: JSON.stringify(event), delivered: false, ...over,
+    };
+  };
+  const cut = row(2, { event_json: '{"eventId' });
+  const sentFrom = async (rows: readonly object[]) => {
+    const sent: number[] = [];
+    const prepared = await new PostgresqlIncidentAuditRecoveryStep({
+      source: new PostgresqlIncidentActionRepository({ query: async () => ({ rows }) } as never),
+      sink: { applyAuditRecord: async (_session, { ordinal }) => { sent.push(ordinal); throw new Error("stop after the sink"); } },
+    }).prepare(streamKey, 10);
+    await prepared.apply(unusedSession).catch(() => undefined);
+    return sent;
+  };
+  const listed = async (rows: readonly object[]) =>
+    (await new PostgresqlIncidentActionRepository({ query: async () => ({ rows }) } as never).listUndeliveredAuditEvents(10)).map(({ ordinal }) => ordinal);
+  assert.deepEqual(await listed([row(1), row(3), row(4)]), [1, 3, 4]);
+  assert.deepEqual(await listed([row(1), row(3), cut, row(5)]), [1, 3]);
+  assert.deepEqual(await sentFrom([row(1), cut, row(3)]), [1]);
+  for (const damaged of [cut, row(2, { action_outcome: "rejected" }), row(2, { event_id: Buffer.from("another") })]) {
+    await assert.rejects(sentFrom([damaged, row(3)]), { message: FailureDiagnosis.AuditEventDamaged, entry: { kind: DamagedEntryKind.IncidentAuditEvent, ordinal: 2 } });
+  }
+  const mistaken = Object.defineProperty(row(2), "event_json", { get: () => { throw mistake; } });
+  await assert.rejects(sentFrom([mistaken]), { message: FailureDiagnosis.RecordNotUnderstood, entry: { kind: DamagedEntryKind.IncidentAuditEvent, ordinal: 2 }, cause: mistake });
 });
 
 const streamKey = new TextEncoder().encode("stream");
