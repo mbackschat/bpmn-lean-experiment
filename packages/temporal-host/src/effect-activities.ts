@@ -9,10 +9,10 @@ import { ApplicationFailure, activityInfo, type Context } from "@temporalio/acti
 
 import { canonicalJson, jsonText } from "./canonical-json.js";
 import { CapacityBound, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
+import { loanTerms } from "./effect-slots.js";
 import { handlerTimeoutMs, longestAttemptMs, type EffectContext, type EffectRegistration } from "./handler-contract.js";
 import { attempted } from "./handler-errors.js";
 import { malformedEffectResult } from "./host-contract.js";
-import { loanTerms } from "./effect-slots.js";
 import type { EffectRequest } from "./host-machine.js";
 import { readEffectResult } from "./kernel-port.js";
 import type { EffectResult, ScriptResult } from "./port.js";

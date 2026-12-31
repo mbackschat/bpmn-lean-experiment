@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Loan, Standing } from "../src/effect-slots.ts";
+import type { EndedLoan, Loan, Standing } from "../src/effect-slots.ts";
 import { effectFailedRunDue, effectOpen } from "./fixtures/host-views.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
@@ -58,7 +58,7 @@ test("a stream of new steps does not keep one that gave its slot back waiting fo
 
 test("a step is untaken since its first turn however late its slot came back, but for one that a Worker had meanwhile, whose errors stay counted", () => {
   const loan = (forMs: number, atMs: number): Loan => ({ forMs, atMs, again: false });
-  const untaken = (handlerErrors: number | null) => ({ by: LoanEnd.Untaken, handlerErrors });
+  const untaken = (handlerErrors: number | null): EndedLoan => ({ by: LoanEnd.Untaken, handlerErrors });
   const first = givenBack(undefined, loan(shortMs, 1_000), 1_000 + shortMs + 5_000, untaken(null));
   assert.deepEqual(first, { atMs: 1_000 + shortMs + 5_000, back: { sinceMs: 1_000, handlerErrors: null } });
   const again = loan(longMs, first.atMs);

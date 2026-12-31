@@ -178,7 +178,7 @@ test("a Run that must continue as new waits an hour at most for a step nobody se
   await run.pass(1);
   assert.equal(run.temporal.run("W")!.ordinal, 2);
   assert.deepEqual(run.called(), ["Late"], "which had no turn yet and so goes first");
-  assert.ok(run.snapshot().slots.givenBack.length >= 32 && run.snapshot().slots.givenBack.every(({ sinceMs }) => sinceMs >= from && sinceMs <= from + 10 * minute));
+  assert.ok(run.snapshot().slots.givenBack.length >= 32 && run.snapshot().slots.givenBack.every(({ sinceMs }) => sinceMs !== null && sinceMs >= from && sinceMs <= from + 10 * minute));
 });
 
 test("an instance with unserved steps alone still continues as new, since each slot that comes back counts as progress", async () => {
@@ -221,7 +221,7 @@ test("a step nobody took reads as untaken since its first turn though the engine
   const [never, once] = run.snapshot().slots.givenBack;
   assert.deepEqual([never?.occurrence.elementId, never?.sinceMs, never?.taken], ["A1", from, false]);
   assert.deepEqual([once?.occurrence.elementId, once?.taken], ["S1", true]);
-  assert.ok(once!.sinceMs >= from + 1_000 && once!.sinceMs < from + 4_000, "since the attempt after the one a Worker had");
+  assert.ok(once?.sinceMs != null && once.sinceMs >= from + 1_000 && once.sinceMs < from + 4_000, "since the attempt after the one a Worker had");
 });
 
 /** How a Worker ends an Activity whose handler did not answer in the time of its call and threw `handlerErrors` before (`handler-errors.test.ts`). */
