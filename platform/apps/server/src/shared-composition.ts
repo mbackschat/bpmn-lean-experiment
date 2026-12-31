@@ -13,7 +13,7 @@ import {
   BpmnAutoLayoutPresentationAdapter,
   projectHumanTaskCatalog,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
-import { currentListSizes, incidentsPath, workTasksPath } from "@bpmn-lean/platform-contracts";
+import { currentListSizes, incidentsPath, processInstancesPath, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   announcingRegistrations,
@@ -249,7 +249,9 @@ function composeSharedPlatformServer(
   const messageStarts = new PostgresqlMessageStartPublicationRepository(database);
   const confirmed = new PostgresqlConfirmedProcessInstanceRepository(database);
   const processRepository = new PostgresqlProcessInstanceRepository(database);
-  const processInstances = new ProcessInstanceSearchService(processRepository);
+  const processInstances = new ProcessInstanceSearchService(
+    processRepository, (error) => reportInternalFailure({ route: "processInstanceList", method: "GET", path: processInstancesPath({}), error }),
+  );
   const incidentActions = new PostgresqlIncidentActionRepository(database);
   const workRepository = new PostgresqlWorkRepository(database);
   const workAuditRepository = new PostgresqlAuditRepository(database);

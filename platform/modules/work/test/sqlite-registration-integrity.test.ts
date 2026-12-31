@@ -50,16 +50,22 @@ test("lists what is not closed in turn, and never reads what is", async () => {
   }
 });
 
-test("a registration stored under an empty identity is damage, never left out", async () => {
+// It once refused the whole list. That kept everybody from every task because of one row, so it is told beside the others now.
+test("a damaged registration, also one under an empty identity, is told beside the others and never left out in silence", async () => {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-registration-"));
   const file = join(root, "work.sqlite");
   const repository = new SqliteWorkRepository(file);
   try {
-    await repository.recordConfirmedProcessInstance(confirmedPublication("a"));
+    for (const id of ["a", "b", "cut", "c"]) await repository.recordConfirmedProcessInstance(confirmedPublication(id));
     const database = new DatabaseSync(file);
     database.exec("UPDATE work_processes SET process_instance_id = '' WHERE process_instance_id = 'a'");
+    database.exec("UPDATE work_processes SET public_instance_json = '{' WHERE process_instance_id = 'cut'");
     database.close();
-    await assert.rejects(repository.listNonclosed(1));
+    const [first] = await repository.listNonclosed(1);
+    assert.equal(first?.instance.processInstanceId, "b");
+    assert.deepEqual((await repository.listNonclosed(1, first)).map(({ instance }) => instance.processInstanceId), ["c"]);
+    assert.deepEqual((await repository.listUnreadable()).map(({ processInstanceId }) => processInstanceId), ["", "cut"]);
+    await assert.rejects(repository.getProcessRegistration("cut"));
   } finally {
     repository.close();
     await rm(root, { recursive: true, force: true });

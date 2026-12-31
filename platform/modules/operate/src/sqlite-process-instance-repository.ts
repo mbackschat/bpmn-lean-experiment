@@ -14,6 +14,8 @@ import type {
   ProcessInstanceRepositoryQuery,
   FoundProcessInstance,
   StoredProcessInstance,
+  UnreadableProcessInstance,
+  UnreadableRegistration,
 } from "./contracts.js";
 import type {
   ConfirmedProcessOperationsPublication,
@@ -131,21 +133,28 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     after?: OperateProcessRegistration,
   ): Promise<ReadonlyArray<OperateProcessRegistration>> {
     requirePositiveSafeInteger(limit, "limit");
+    const readable: OperateProcessRegistration[] = [];
+    // The limit counts what can be read, since a page that is not full is taken for the last one.
+    for (const row of this.#nonclosedRows(after?.ordinal)) {
+      const read = readRegistrationRow(row);
+      if (isUnreadable(read)) continue;
+      readable.push(read);
+      if (readable.length === limit) break;
+    }
+    return readable;
+  }
+
+  async listUnreadable(): Promise<ReadonlyArray<UnreadableRegistration>> {
+    return [...this.#nonclosedRows()].map(readRegistrationRow).filter(isUnreadable);
+  }
+
+  #nonclosedRows(afterOrdinal?: number): Iterable<Record<string, SQLOutputValue>> {
     return this.#database.prepare(`
-      SELECT
-        ordinal,
-        process_instance_id,
-        process_id,
-        definition_version,
-        source_sha256,
-        public_identity_json,
-        process_locator,
-        observation
+      SELECT ordinal, process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation
       FROM process_instances
-      WHERE observation != 'closed' AND ordinal > ?
-      ORDER BY ordinal ASC
-      LIMIT ?
-    `).all(after?.ordinal ?? 0, limit).map(decodeRegistrationRow);
+      WHERE observation != 'closed' ${afterOrdinal === undefined ? "" : "AND ordinal > ?"}
+      ORDER BY ordinal
+    `).iterate(...(afterOrdinal === undefined ? [] : [afterOrdinal]));
   }
 
   /** The place of the registration made last, 0 before the first. */
@@ -153,14 +162,17 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     return Number(this.#database.prepare("SELECT coalesce(max(ordinal), 0) AS newest FROM process_instances").get()?.newest);
   }
 
-  /** The registrations that are not closed, and the closed ones behind `ordinal`. */
+  /** The registrations that are not closed, and the closed ones behind `ordinal`, without those that cannot be read. */
   listOpenOrBegunAfter(ordinal: number): readonly OperateProcessRegistration[] {
     return this.#database.prepare(`
       SELECT ordinal, process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation
       FROM process_instances
       WHERE observation != 'closed' OR ordinal > ?
       ORDER BY ordinal
-    `).all(ordinal).map(decodeRegistrationRow);
+    `).all(ordinal).flatMap((row) => {
+      const read = readRegistrationRow(row);
+      return isUnreadable(read) ? [] : [read];
+    });
   }
 
   /** Keeps keys that the steps of an instance told; one that is kept already stays. */
@@ -187,9 +199,10 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     }
   }
 
-  /** Decodes and cross-checks every selected public snapshot before returning it. */
+  /** Cross-checks every selected public snapshot with the columns beside it before returning it. */
   async search(
     query: ProcessInstanceRepositoryQuery,
+    passOver?: (row: UnreadableProcessInstance) => void,
   ): Promise<ReadonlyArray<FoundProcessInstance>> {
     requireRepositoryQuery(query);
     const parameters: SQLInputValue[] = [];
@@ -224,7 +237,15 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
       ${where}
       ORDER BY ordinal DESC
       LIMIT ?
-    `).all(...parameters).map((row) => ({ ...decodeIdentityRow(row), takenUp: row.taken_up === 1, released: readReleasedAt(row.released_at) }));
+    `).all(...parameters).flatMap((row) => {
+      try {
+        return [{ ...decodeIdentityRow(row), takenUp: row.taken_up === 1, released: readReleasedAt(row.released_at) }];
+      } catch (cause: unknown) {
+        if (passOver === undefined) throw cause;
+        passOver({ ordinal: requirePositiveSafeInteger(row.ordinal, "ordinal"), processInstanceId: storedKey(row), cause });
+        return [];
+      }
+    });
   }
 
   close(): void {
@@ -264,6 +285,23 @@ function snapshotDefinition(
   definition: DeployedDefinitionVersion,
 ): DeployedDefinitionVersion {
   return decodeDeployedDefinitionVersion(definition, "population definition");
+}
+
+/** The key a row is stored under, for the log only: it can be what is damaged. */
+function storedKey(row: Record<string, SQLOutputValue>): string {
+  return typeof row.process_instance_id === "string" ? row.process_instance_id : "";
+}
+
+function readRegistrationRow(row: Record<string, SQLOutputValue>): OperateProcessRegistration | UnreadableRegistration {
+  try {
+    return decodeRegistrationRow(row);
+  } catch (cause: unknown) {
+    return { processInstanceId: storedKey(row), cause };
+  }
+}
+
+function isUnreadable(read: OperateProcessRegistration | UnreadableRegistration): read is UnreadableRegistration {
+  return "cause" in read;
 }
 
 export function decodeRegistrationRow(

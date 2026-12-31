@@ -55,6 +55,8 @@ type ProcessInstanceSearchPage = Readonly<{
   released: ReadonlyArray<Readonly<{ processInstanceId: string; releasedAt: string; lastReadAt: string | null }>>;
   /** Only for the operations group: the keys of those on this page that have one, each instance once. */
   businessKeys?: ReadonlyArray<Readonly<{ processInstanceId: string; businessKey?: string; called?: PublicInstanceBusinessKey }>>;
+  /** How many instances belong on this page whose own record is damaged; present exactly when there are any. */
+  unnamed?: number;
   nextCursor: string | null;
 }>;
 ```
@@ -62,6 +64,15 @@ type ProcessInstanceSearchPage = Readonly<{
 `PublicProcessInstanceIdentity` remains the single owner of semantic instance plus exact deployed-definition identity. Search adds no lifecycle status, of the origin only `takenUp`, and the times of a [release](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them).
 
 All nested fields are compile-time immutable. Strict unknown decoders reject missing, extra, empty, malformed, unsafe-number, wrong-union, and private host fields. The response decoder reuses the existing exact public Process-instance decoder, so source identity, semantic profile, Process ID, version, and both start-capability collections remain complete.
+
+### Instances whose record is damaged
+
+One instance whose stored record cannot be read keeps nobody from the others. Added on 2026-12-31.
+
+- **The page counts it in `unnamed`**, as the [lists of tasks and incidents](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) do, and the browser says above the list how many are missing. Nobody can say which they are, since that is what the record tells; the server's log names each once by the key it is stored under.
+- **It counts this page alone.** A damaged record takes the place of an instance on the page it belongs to, by its insertion ordinal, and is counted there and on no other. So a page can hold fewer instances than `limit`, or none, and still have a `nextCursor`; the browser adds the numbers of the pages it has loaded.
+- **A look for exactly this instance**, by `processInstanceId`, gets 500 `internalFailure` and not an empty page, which would say that there is none.
+- **Shared mode does not do this yet.** There one damaged record still refuses every page it belongs on, with 500.
 
 ## Search and cursor semantics
 

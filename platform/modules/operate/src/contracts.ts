@@ -17,6 +17,12 @@ export type StoredProcessInstance = Readonly<{
   instance: PublicProcessInstanceIdentity;
 }>;
 
+/** An instance whose own row cannot be read: the key it is stored under, and why. */
+export type UnreadableRegistration = Readonly<{ processInstanceId: string; cause: unknown }>;
+
+/** The same with its place among the rows a search finds. */
+export type UnreadableProcessInstance = UnreadableRegistration & Readonly<{ ordinal: number }>;
+
 /**
  * One found row; `takenUp` says that the platform found the instance in the engine and has no record of its start, `released` when an
  * operator released it and when it was last read.
@@ -43,9 +49,13 @@ export interface ProcessInstanceRepository {
   recordConfirmed(publication: ConfirmedProcessStart): Promise<number>;
   /** Records an instance that was found in the engine, as closed where its chain has `ended`, and with `lost` for good as one whose record was lost. */
   takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean, lost: boolean): Promise<void>;
-  /** Returns at most `limit` decoded rows newest-first below the optional ordinal. */
+  /**
+   * Returns at most `limit` rows newest-first below the optional ordinal. One of them that cannot be read is told to `passOver` instead,
+   * and without that the search fails; the shared store fails in both cases.
+   */
   search(
     query: ProcessInstanceRepositoryQuery,
+    passOver?: (row: UnreadableProcessInstance) => void,
   ): Promise<ReadonlyArray<FoundProcessInstance>>;
   getRegistration(processInstanceId: string): Promise<OperateProcessRegistration | null>;
   /** The business keys of those of `instances` that have one. */
@@ -54,6 +64,11 @@ export interface ProcessInstanceRepository {
   findCalledWithBusinessKey(hosts: readonly string[], businessKey: string): Promise<readonly StoredBusinessKey[]>;
   /** At most `limit` registrations that are not closed, oldest first, from the one behind `after` on. */
   listNonclosed(limit: number, after?: OperateProcessRegistration): Promise<ReadonlyArray<OperateProcessRegistration>>;
+  /**
+   * The instances not closed whose row cannot be read, which `listNonclosed` passes over. A store without this question fails
+   * `listNonclosed` instead.
+   */
+  listUnreadable?(): Promise<ReadonlyArray<UnreadableRegistration>>;
   recordObservation(
     processInstanceId: string,
     observation: OperateProcessObservation,

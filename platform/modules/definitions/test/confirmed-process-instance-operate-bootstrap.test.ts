@@ -95,7 +95,7 @@ test("reports a delivery that fails with its instance, delivers all others, and 
   const operate = new ExactOperateSubscriber("instance-b");
   const bootstrap = new ConfirmedProcessInstanceOperateBootstrap({ repository, operate });
 
-  assert.deepEqual(await reportedBy(bootstrap), [[FailureDiagnosis.InstanceRecordUnchecked, "instance-b", "Error"]]);
+  assert.deepEqual(await reportedBy(bootstrap), [[FailureDiagnosis.InstanceRecordDamaged, "instance-b", "Error"]]);
   assert.deepEqual([operate.attempts, operate.retained()], [publications, [first, third]]);
 
   assert.deepEqual(await reportedBy(bootstrap), []);
@@ -123,7 +123,7 @@ test("reports locator and identity drift without overwriting retained data", asy
     const operate = new ExactOperateSubscriber();
     operate.seed(divergent);
     assert.deepEqual(await reportedBy(new ConfirmedProcessInstanceOperateBootstrap({ repository, operate })),
-      [[FailureDiagnosis.InstanceRecordUnchecked, "instance-1", "ConfirmedProcessInstanceIntegrityError"]]);
+      [[FailureDiagnosis.InstanceRecordDamaged, "instance-1", "ConfirmedProcessInstanceIntegrityError"]]);
     assert.deepEqual(operate.retained(), [divergent]);
   }
 });

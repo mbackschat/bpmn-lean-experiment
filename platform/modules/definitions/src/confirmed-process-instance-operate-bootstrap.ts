@@ -45,7 +45,7 @@ export class ConfirmedProcessInstanceOperateBootstrap {
       try {
         await this.#operate.recordConfirmedProcessInstance(operatePublication(record));
       } catch (cause: unknown) {
-        reportFailure(new DiagnosedFailure(FailureDiagnosis.InstanceRecordUnchecked, { processInstanceId, cause }));
+        reportFailure(new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId, cause }));
       }
     }
   }

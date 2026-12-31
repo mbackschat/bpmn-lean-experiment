@@ -77,6 +77,7 @@ export function ProcessInstanceSearchPanel({
     ProcessInstanceSearchRequest | null
   >(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [unnamed, setUnnamed] = useState(0);
   const [searched, setSearched] = useState(false);
   const [busy, setBusy] = useState<"search" | "more" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +132,7 @@ export function ProcessInstanceSearchPanel({
       setInstances(page.instances);
       noteMarks(page);
       noteKeys(page, "all");
+      setUnnamed(page.unnamed ?? 0);
       setActiveRequest(request);
       setNextCursor(page.nextCursor);
       setSearched(true);
@@ -340,6 +342,7 @@ export function ProcessInstanceSearchPanel({
       setInstances((current) => [...current, ...page.instances]);
       noteMarks(page);
       noteKeys(page, "more");
+      setUnnamed((known) => known + (page.unnamed ?? 0));
       setNextCursor(page.nextCursor);
     } catch (cause: unknown) {
       if (collectionRequests.current.isCurrent(generation)) setError(errorMessage(cause));
@@ -427,7 +430,8 @@ export function ProcessInstanceSearchPanel({
       </form>
 
       {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
-      {searched && instances.length === 0 ? (
+      <UnnamedInstances unnamed={unnamed} hasMore={nextCursor !== null} />
+      {searched && instances.length === 0 && unnamed === 0 ? (
         <NothingFound request={activeRequest ?? {}} />
       ) : (
         <ProcessInstanceSearchTable
@@ -458,6 +462,17 @@ export function ProcessInstanceSearchPanel({
         </Button>
       )}
     </section>
+  );
+}
+
+/** What the list lacks. A person looking for one of these must not take it for one that never was. */
+export function UnnamedInstances({ unnamed, hasMore }: Readonly<{ unnamed: number; hasMore: boolean }>) {
+  if (unnamed === 0) return null;
+  return (
+    <p role="status">
+      {hasMore ? "So far, " : ""}{unnamed === 1 ? "1 Process instance is missing here, because its record is damaged." : `${unnamed} Process instances are missing here, because their records are damaged.`}
+      {" "}The log of the platform server names {unnamed === 1 ? "it" : "them"}.
+    </p>
   );
 }
 

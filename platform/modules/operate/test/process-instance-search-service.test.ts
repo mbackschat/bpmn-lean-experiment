@@ -10,14 +10,17 @@ import type {
   FoundProcessInstance,
   HostedInstance,
   StoredBusinessKey,
+  UnreadableProcessInstance,
 } from "@bpmn-lean/platform-operate";
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type {
+  DiagnosedFailure,
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
 test("records through the structural async publisher contract", async () => {
   const repository = new MemoryRepository();
-  const service = new ProcessInstanceSearchService(repository);
+  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure));
 
   await service.recordConfirmedProcessInstance(publication(instance("instance-1", 1)));
 
@@ -27,7 +30,7 @@ test("records through the structural async publisher contract", async () => {
 
 test("pages newest-first with an opaque stable insertion boundary", async () => {
   const repository = new MemoryRepository();
-  const service = new ProcessInstanceSearchService(repository);
+  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure));
   await repository.recordConfirmed(publication(instance("oldest", 1)));
   await repository.recordConfirmed(publication(instance("middle", 2)));
   await repository.recordConfirmed(publication(instance("newest", 3)));
@@ -59,7 +62,7 @@ test("pages newest-first with an opaque stable insertion boundary", async () => 
 
 test("applies exact filters and validates direct service input", async () => {
   const repository = new MemoryRepository();
-  const service = new ProcessInstanceSearchService(repository);
+  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure));
   await repository.recordConfirmed(publication(instance("first", 1, "Alpha", "a".repeat(64))));
   await repository.recordConfirmed(publication(instance("second", 2, "Beta", "b".repeat(64))));
   await repository.recordConfirmed(publication(instance("third", 2, "Alpha", "b".repeat(64))));
@@ -95,7 +98,7 @@ test("applies exact filters and validates direct service input", async () => {
 
 test("names business keys only where it is asked to, the instance's own and that of a called one which was searched for", async () => {
   const repository = new MemoryRepository();
-  const service = new ProcessInstanceSearchService(repository);
+  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure));
   for (const [id, businessKey] of [["order", "4711"], ["without", undefined], ["other", "4712"]] as const) {
     await repository.recordConfirmed(publication(instance(id, 1)));
     if (businessKey !== undefined) repository.keys.push({ hostingProcessInstanceId: id, processInstanceId: id, processId: "Process_Search", businessKey });
@@ -123,7 +126,7 @@ test("names business keys only where it is asked to, the instance's own and that
 
 test("a list of instances goes on without keys that cannot be read, and says so to who reads the failures", async () => {
   const repository = new MemoryRepository();
-  const service = new ProcessInstanceSearchService(repository);
+  const service = new ProcessInstanceSearchService(repository, (failure) => assert.fail(failure));
   await repository.recordConfirmed(publication(instance("order", 1)));
   const failures: unknown[] = [];
   const keys = { reportUnread: (failure: unknown) => { failures.push(failure); } };
@@ -134,6 +137,39 @@ test("a list of instances goes on without keys that cannot be read, and says so 
   repository.keysAway = true;
   const page = await service.searchProcessInstances({}, keys);
   assert.deepEqual([page.instances.length, Object.hasOwn(page, "businessKeys"), failures.length], [1, false, 2]);
+});
+
+test("a damaged row between two pages neither ends the paging nor comes twice, and each page counts its own", async () => {
+  const repository = Object.assign(new MemoryRepository(), {
+    search: async ({ beforeOrdinal = Infinity, limit }: ProcessInstanceRepositoryQuery, passOver?: (row: UnreadableProcessInstance) => void) =>
+      [6, 5, 4, 3, 2, 1].filter((ordinal) => ordinal < beforeOrdinal).slice(0, limit).flatMap((ordinal) => {
+        if (![5, 4, 3].includes(ordinal)) return [{ ordinal, instance: instance(`sound-${String(ordinal)}`, 1), takenUp: false, released: null }];
+        const cause = new Error("cut");
+        if (passOver === undefined) throw cause;
+        passOver({ ordinal, processInstanceId: `damaged-${String(ordinal)}`, cause });
+        return [];
+      }),
+  });
+  const reported: DiagnosedFailure[] = [];
+  const service = new ProcessInstanceSearchService(repository, (failure) => { reported.push(failure); });
+  const all = async (limit: number) => {
+    const pages: unknown[] = [];
+    for (let cursor: string | null | undefined; cursor !== null;) {
+      const page = await service.searchProcessInstances({ limit, ...(cursor === undefined ? {} : { cursor }) });
+      pages.push([page.instances.map(({ processInstanceId }) => processInstanceId), page.unnamed]);
+      cursor = page.nextCursor;
+    }
+    return pages;
+  };
+
+  assert.deepEqual(await all(2), [[["sound-6"], 1], [[], 2], [["sound-2", "sound-1"], undefined]]);
+  assert.deepEqual(await all(3), [[["sound-6"], 2], [["sound-2", "sound-1"], 1]]);
+  assert.deepEqual(await all(6), [[["sound-6", "sound-2", "sound-1"], 3]]);
+  // Each is told once to whoever runs the platform.
+  assert.deepEqual(reported.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId]),
+    ["damaged-5", "damaged-4", "damaged-3"].map((id) => [FailureDiagnosis.InstanceRecordDamaged, id]));
+  // Whoever looks for exactly this one must not be told that there is none.
+  await assert.rejects(service.searchProcessInstances({ processInstanceId: "damaged-4" }), /cut/u);
 });
 
 class MemoryRepository implements ProcessInstanceRepository {

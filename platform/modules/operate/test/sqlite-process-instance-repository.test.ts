@@ -10,6 +10,7 @@ import {
   ProcessInstanceStoredValueError,
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
+import type { UnreadableProcessInstance } from "@bpmn-lean/platform-operate";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 test("round-trips a defensive exact public snapshot without private facts", async () => {
@@ -286,37 +287,37 @@ test("uses exact filters and stable keyset boundaries", async () => {
   });
 });
 
-test("rejects private input and fails closed on corrupt stored identity or index copies", async () => {
-  await withRepository(async (repository, databaseFile) => {
-    const privateCandidate = {
-      ...instance("private", 1),
-      workflowId: "forbidden-host-id",
-    };
+test("rejects private input", async () => {
+  await withRepository(async (repository) => {
+    const privateCandidate = { ...instance("private", 1), workflowId: "forbidden-host-id" };
     await assert.rejects(() => repository.recordConfirmed(publication(privateCandidate)));
-    await repository.recordConfirmed(publication(instance("corrupt", 1)));
-
-    const database = new DatabaseSync(databaseFile);
-    database.prepare(`
-      UPDATE process_instances SET process_id = 'not-the-decoded-process'
-    `).run();
-    database.close();
-    await assert.rejects(
-      () => repository.search({ limit: 10 }),
-      (error: unknown) => error instanceof ProcessInstanceStoredValueError,
-    );
   });
+});
 
+// A row that cannot be read once refused the whole list, which kept everybody from every other instance.
+test("a row that cannot be read, or whose index copies contradict it, is told apart in its place, and without that question refuses the search", async () => {
   await withRepository(async (repository, databaseFile) => {
-    await repository.recordConfirmed(publication(instance("invalid-json", 1)));
+    for (const id of ["first", "contradicts", "cut", "last"]) await repository.recordConfirmed(publication(instance(id, 1)));
     const database = new DatabaseSync(databaseFile);
-    database.prepare(`
-      UPDATE process_instances SET public_identity_json = '{"broken":true}'
-    `).run();
+    database.exec("UPDATE process_instances SET process_id = 'another' WHERE process_instance_id = 'contradicts'");
+    database.exec("UPDATE process_instances SET public_identity_json = '{}' WHERE process_instance_id = 'cut'");
     database.close();
-    await assert.rejects(
-      () => repository.search({ limit: 10 }),
-      (error: unknown) => error instanceof ProcessInstanceStoredValueError,
-    );
+
+    const passedOver: UnreadableProcessInstance[] = [];
+    const found = await repository.search({ limit: 3 }, (row) => { passedOver.push(row); });
+    assert.deepEqual(found.map((row) => [row.ordinal, row.instance.processInstanceId]), [[4, "last"]]);
+    assert.deepEqual(passedOver.map(({ ordinal, processInstanceId, cause }) => [ordinal, processInstanceId, cause instanceof ProcessInstanceStoredValueError]), [[3, "cut", true], [2, "contradicts", true]]);
+    await assert.rejects(repository.search({ limit: 10 }), ProcessInstanceStoredValueError);
+
+    // Each page is full as long as there are more, since a short one says that it is the last.
+    const [first] = await repository.listNonclosed(1);
+    assert.equal(first?.instance.processInstanceId, "first");
+    assert.deepEqual((await repository.listNonclosed(1, first)).map(({ instance: { processInstanceId } }) => processInstanceId), ["last"]);
+    assert.deepEqual(repository.listOpenOrBegunAfter(0).map(({ instance: { processInstanceId } }) => processInstanceId), ["first", "last"]);
+    assert.deepEqual((await repository.listUnreadable()).map(({ processInstanceId }) => processInstanceId), ["contradicts", "cut"]);
+    await repository.recordObservation("cut", "closed");
+    assert.deepEqual((await repository.listUnreadable()).map(({ processInstanceId }) => processInstanceId), ["contradicts"]);
+    await assert.rejects(repository.getRegistration("cut"), ProcessInstanceStoredValueError);
   });
 });
 

@@ -197,6 +197,7 @@ test("projects exact catalog-ordered structured current values without applying 
     hasUnrecordedInstances: async () => false,
     repository: {
       listNonclosed: async () => [registration],
+      listUnreadable: async () => [],
       getProcessRegistration: async (id) => id === "host-1" ? registration : null,
       recordObservation: async () => undefined,
       getClaim: async () => ({ claimGeneration: 0, claim: null }),
@@ -326,6 +327,7 @@ function createDetailService(
     hasUnrecordedInstances: async () => false,
     repository: {
       listNonclosed: async () => [structuredClone(registration)],
+      listUnreadable: async () => [],
       getProcessRegistration: async (id) => id === "host-1" ? structuredClone(registration) : null,
       recordObservation: async () => undefined,
       getClaim: async () => ({ claimGeneration: 0, claim: null }),

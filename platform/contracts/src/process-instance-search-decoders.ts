@@ -3,6 +3,7 @@ import {
   requireExactKeys,
   requireNonemptyString,
   requireObject,
+  requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
 import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { decodeInstanceBusinessKey, decodeSearchedBusinessKey } from "./instance-business-keys.js";
@@ -73,12 +74,14 @@ export function decodeProcessInstanceSearchPage(
 ): ProcessInstanceSearchPage {
   requireObject(value, "process instance search page");
   const hasKeys = Object.hasOwn(value, "businessKeys");
+  const lacksNames = Object.hasOwn(value, "unnamed");
   requireExactKeys(value, "process instance search page", [
     ...(hasKeys ? ["businessKeys"] : []),
     "instances",
     "nextCursor",
     "released",
     "takenUp",
+    ...(lacksNames ? ["unnamed"] : []),
   ]);
   const instances = readOwn(value, "instances");
   if (!Array.isArray(instances)) {
@@ -104,6 +107,7 @@ export function decodeProcessInstanceSearchPage(
     takenUp: [...takenUp],
     released,
     ...(hasKeys ? { businessKeys: decodeListedBusinessKeys(readOwn(value, "businessKeys"), listed) } : {}),
+    ...(lacksNames ? { unnamed: requirePositiveSafeInteger(readOwn(value, "unnamed"), "process instance search page.unnamed") } : {}),
     nextCursor: nextCursor === null
       ? null
       : decodeOpaqueCursor(nextCursor, "process instance search page.nextCursor"),

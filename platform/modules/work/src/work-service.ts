@@ -137,6 +137,8 @@ export type WorkTaskAccess = WorkVisibleTaskReader & WorkStructuredTaskReader;
 
 type WorkRepositoryPort = Readonly<{
   listNonclosed(limit: number, after?: WorkProcessRegistration): Promise<ReadonlyArray<WorkProcessRegistration>>;
+  /** The instances not closed whose own registration cannot be read, which `listNonclosed` passes over. */
+  listUnreadable(): Promise<ReadonlyArray<Readonly<{ processInstanceId: string; cause: unknown }>>>;
   getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null>;
   recordObservation(
     processInstanceId: string,
@@ -186,6 +188,8 @@ export class WorkService {
   readonly #options: WorkServiceOptions;
   readonly #open: OpenRegistrations<WorkProcessRegistration, WorkObservation>;
   readonly #endFailures = new Set<string>();
+  /** Since when each open instance whose own registration is damaged is known to be. */
+  #damagedSince: ReadonlyMap<string, number> = new Map();
 
   constructor(options: WorkServiceOptions) {
     requirePositive(options.limits.maxProcesses, "maxProcesses");
@@ -244,11 +248,24 @@ export class WorkService {
       for (const task of observed.tasks) tasks.push(await this.#systemTask(registration, task));
     }
     const unread = read.unread.map(({ registration, ...mark }) => ({ hostingInstance: structuredClone(registration.instance), ...mark }));
+    const unnamedSinceEpochMs = await this.#unnamed();
     const times = read.readings.map(({ readEpochMs }) => readEpochMs);
     const aged = publicAgedReadings(times, {
-      openInstances: times.length + unread.length, lastReadingEpochMs: Math.max(0, ...times), nowEpochMs: Date.now(), maxAgeMs: localReadingMaxAgeMs,
+      openInstances: times.length + unread.length + unnamedSinceEpochMs.length, lastReadingEpochMs: Math.max(0, ...times), nowEpochMs: Date.now(), maxAgeMs: localReadingMaxAgeMs,
     });
-    return { tasks, unsupportedTasks, unread, ...(aged === null ? {} : { aged }) };
+    return { tasks, unsupportedTasks, unread, ...(unnamedSinceEpochMs.length === 0 ? {} : { unnamedSinceEpochMs }), ...(aged === null ? {} : { aged }) };
+  }
+
+  /** One time for each open instance that nobody can name; each is reported when it begins to be one. */
+  async #unnamed(): Promise<readonly number[]> {
+    const before = this.#damagedSince;
+    const damaged = await this.#options.repository.listUnreadable();
+    const since = new Map(damaged.map(({ processInstanceId: id }) => [id, before.get(id) ?? Date.now()]));
+    this.#damagedSince = since;
+    for (const { processInstanceId, cause } of damaged) {
+      if (!before.has(processInstanceId)) this.#options.reportUnread(new DiagnosedFailure(FailureDiagnosis.OpenTasksUnreadable, { processInstanceId, cause }));
+    }
+    return [...since.values()];
   }
 
   async #systemTask(registration: WorkProcessRegistration, task: SystemWorkTask["task"]): Promise<SystemWorkTask> {
@@ -315,7 +332,7 @@ export class WorkService {
     // The reading may be an older one, so the instance itself is asked again.
     if (found !== undefined) return await this.#findIn(found.registration, taskId);
     // The task may belong to an instance that is missing from the list or was read before it, so its absence is not known.
-    if (system.unread.length !== 0 || system.aged !== undefined || !isAllRecorded) throw new WorkTaskNotFoundError();
+    if (system.unread.length !== 0 || system.unnamedSinceEpochMs !== undefined || system.aged !== undefined || !isAllRecorded) throw new WorkTaskNotFoundError();
     return null;
   }
 

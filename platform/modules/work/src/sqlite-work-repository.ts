@@ -103,20 +103,31 @@ export class SqliteWorkRepository {
     });
   }
 
-  /** At most `limit` registrations that are not closed, as they were registered, from the one behind `after` on. */
+  /** At most `limit` registrations that are not closed and can be read, as they were registered, from the one behind `after` on. */
   async listNonclosed(limit: number, after?: WorkProcessRegistration): Promise<ReadonlyArray<WorkProcessRegistration>> {
-    // The first page has no lower bound: a damaged row whose key sorts first must fail its decoding, not be left out.
-    const from = after === undefined ? [] : [after.instance.processInstanceId];
+    requirePositiveSafeInteger(limit, "limit");
+    const readable: WorkProcessRegistration[] = [];
+    // The limit counts what can be read, since a page that is not full is taken for the last one.
+    for (const row of this.#nonclosedRows(after)) {
+      const read = readRegistrationRow(row);
+      if ("cause" in read) continue;
+      readable.push(read);
+      if (readable.length === limit) break;
+    }
+    return readable;
+  }
+
+  async listUnreadable(): Promise<ReadonlyArray<UnreadableRegistration>> {
+    return [...this.#nonclosedRows()].map(readRegistrationRow).filter((read) => "cause" in read);
+  }
+
+  #nonclosedRows(after?: WorkProcessRegistration): Iterable<Record<string, SQLOutputValue>> {
     return this.#database.prepare(`
       SELECT process_instance_id, public_instance_json, work_locator, observation
       FROM work_processes
       WHERE observation != 'closed' ${after === undefined ? "" : "AND rowid > (SELECT rowid FROM work_processes WHERE process_instance_id = ?)"}
-      ORDER BY rowid ASC
-      LIMIT ?
-    `).all(...from, requirePositiveSafeInteger(limit, "limit")).map((row) => decodeRegistrationRow(
-      requireString(row.process_instance_id, "process_instance_id"),
-      row,
-    ));
+      ORDER BY rowid
+    `).iterate(...(after === undefined ? [] : [after.instance.processInstanceId]));
   }
 
   async getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null> {
@@ -582,6 +593,17 @@ function decodeActionRow(
     row.input_generation,
     row.result_json,
   );
+}
+
+type UnreadableRegistration = Readonly<{ processInstanceId: string; cause: unknown }>;
+
+function readRegistrationRow(row: Record<string, SQLOutputValue>): WorkProcessRegistration | UnreadableRegistration {
+  const { process_instance_id: key } = row;
+  try {
+    return decodeRegistrationRow(requireString(key, "process_instance_id"), row);
+  } catch (cause: unknown) {
+    return { processInstanceId: typeof key === "string" ? key : "", cause };
+  }
 }
 
 function decodeRegistrationRow(processInstanceId: string, row: Record<string, SQLOutputValue>): WorkProcessRegistration {
