@@ -12,54 +12,73 @@ import { fileURLToPath } from "node:url";
 import {
   COMPILE_JOB,
   COMPILE_STEP,
+  EVIDENCE_WORKFLOW,
   LANES,
   compiled,
   cureGaps,
+  evidenceRefusal,
   failedJobs,
   githubRemote,
   hostedDispatch,
-  laneStarted,
   measureRefusal,
   parseArguments,
   publishes,
   startRefusal,
+  startedRun,
   stateDirectory,
   unansweredRuns,
   uncommitted,
   workflowCovers,
   type Host,
   type Run,
+  type ShownRun,
   type StartState,
 } from "./hosted-start.ts";
-import { parseCommits, privateFindings } from "./hosted-start-publication.ts";
+import { parseCommits, privateFindings, publishedAddresses } from "./hosted-start-publication.ts";
 import { GENERATORS, GITHUB_ONLY, LEFT_OUT, RULE_TESTS, UNCHECKED_GENERATORS, compiledNeed, isTestFile, ruleProcesses, unprovenTests } from "./hosted-start-tests.ts";
 
 const read = (file: string): string => readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), "utf8");
 const at = (...parts: string[]): string => ["", ...parts].join("/");
-const author = ["dev", "mail.de"].join("@");
+const author = "dev@example.org";
+const published = new Set([author, "other@example.org"]);
 
 const commit = (changes: Partial<ReturnType<typeof parseCommits>[number]> = {}) =>
   ({ sha: "a".repeat(40), authorEmail: author, committerEmail: author, message: "feat: x", addedLines: [], ...changes });
 
-test("a change holds no other author's address, local path or key", () => {
-  assert.deepEqual(privateFindings([commit({ addedLines: [{ file: "a.ts", line: "const p = \"/opt/x\";" }] })], at("Users", "dev")), []);
-  const found = (changes: Parameters<typeof commit>[0]) => privateFindings([commit(changes)], at("data", "people", "dev")).length;
+test("a change holds no address that was never published here, no author's address in a file, local path or key", () => {
+  assert.deepEqual(privateFindings([commit({ addedLines: [{ file: "a.ts", line: "const p = \"/opt/x\";" }] })], at("Users", "dev"), published), []);
+  const found = (changes: Parameters<typeof commit>[0]) => privateFindings([commit(changes)], at("data", "people", "dev"), published);
   const line = (text: string) => ({ addedLines: [{ file: "a.md", line: text }] });
-  assert.equal(found({ authorEmail: "dev@example.com" }), 1);
-  assert.equal(found({ committerEmail: "dev@example.com" }), 1);
+  for (const changes of [{ authorEmail: "new@example.org" }, { committerEmail: "new@example.org" }]) {
+    assert.match(found(changes).join(), /never been published here/u, JSON.stringify(changes));
+  }
+  assert.equal(found({ committerEmail: "other@example.org" }).length, 0);
   // GitHub makes these for publication: the evidence workflow commits as the first, and GitHub's own merges as the second.
   const bot = ["41898282+github-actions[bot]", "users.noreply.github.com"].join("@");
-  assert.equal(found({ authorEmail: bot, committerEmail: bot }), 0);
-  assert.equal(found({ committerEmail: ["noreply", "github.com"].join("@") }), 0);
+  assert.equal(found({ authorEmail: bot, committerEmail: bot }).length, 0);
+  assert.equal(found({ committerEmail: ["noreply", "github.com"].join("@") }).length, 0);
   for (const text of [
     at("Users", "dev", "x"), at("private", "tmp", "claude"), at("var", "folders", "x"), `C:\\${"Users"}\\dev`, at("data", "people", "dev", "x"),
     ["-----BEGIN", "RSA PRIVATE", "KEY-----"].join(" "), ["-----BEGIN", "CERTIFICATE-----"].join(" "), `gh${"p_"}${"a1".repeat(18)}`,
     `mail ${author}`,
-  ]) assert.equal(found(line(text)), 1, text);
-  assert.equal(found({ message: `fix: x\n\nseen in ${at("home", "dev", "x")}` }), 1);
+  ]) assert.equal(found(line(text)).length, 1, text);
+  assert.equal(found(line("mail someone@example.org")).length, 0, "an address that no commit carries is part of the file");
+  assert.equal(privateFindings([commit(line(`from ${bot}`))], "/root", new Set([author, bot])).length, 0);
+  assert.equal(found({ message: `fix: x\n\nseen in ${at("home", "dev", "x")}` }).length, 1);
   // A path under a container's home directory is part of a Dockerfile, not of the computer that wrote it.
-  assert.equal(found(line(at("home", "node", "app"))), 0);
-  assert.equal(privateFindings([commit(line(`gh${"p_"}${"a1".repeat(18)}`))], "/root").join().includes("a1a1"), false, "a finding never repeats the key");
+  assert.equal(found(line(at("home", "node", "app"))).length, 0);
+  assert.equal(privateFindings([commit(line(`gh${"p_"}${"a1".repeat(18)}`))], "/root", published).join().includes("a1a1"), false, "a finding never repeats the key");
+});
+
+test("the published addresses are those of the authors and committers of the remote's mainline", () => {
+  const asked: string[] = [];
+  const git = (...args: string[]) => {
+    asked.push(args.join(" "));
+    return args[0] === "for-each-ref" ? "ref\n" : "a@example.org\nc@example.org\na@example.org\n\n";
+  };
+  assert.deepEqual([...publishedAddresses(git, "hub")], ["a@example.org", "c@example.org"]);
+  assert.ok(asked.every((words) => words.endsWith("refs/remotes/hub/main")), asked.join("; "));
+  assert.throws(() => publishedAddresses(() => "", "hub"), /no main branch of hub/u);
 });
 
 test("the commits of a patch log keep their message and the lines that each file gained", () => {
@@ -161,7 +180,7 @@ test("the rule tests run five files a process, and a named file that does not ex
 });
 
 const ready: StartState = {
-  lanes: ["showcase"], branch: "integrate/next-1", receipt: true, compileGreen: false, compilesEverything: true, openPullRequest: false, started: new Set(),
+  lanes: ["showcase"], branch: "integrate/next-1", receipt: true, compileGreen: false, compilesEverything: true, openPullRequest: false, started: new Map(),
 };
 
 test("a lane starts only for a checked commit on a branch of its own, the compile lane first and each once", () => {
@@ -181,24 +200,29 @@ test("a lane starts only for a checked commit on a branch of its own, the compil
   refuses({ branch: "tracks-c" }, /track branch/u);
   // A push to a branch with an open pull request starts every lane at once, before any compile stage is green.
   refuses({ openPullRequest: true }, /pull request/u);
-  refuses({ started: new Set(["showcase"]) }, /already/u);
+  refuses({ started: new Map([["showcase", run(1, "2", "success")]]) }, /already/u);
 });
 
 test("a lane counts as started once GitHub lists a run of it for the commit", () => {
   const jobs = (replaced: string) => () => [{ name: "replace CIB evidence (shard 1 of 4)", conclusion: replaced }];
-  const started = (lane: string, runs: readonly Run[], replaced = "skipped") => laneStarted(lane, runs, jobs(replaced));
-  assert.equal(started("showcase", []), false);
-  for (const conclusion of ["success", "failure", "cancelled"]) assert.equal(started("showcase", [run(1, "2", conclusion)]), true, conclusion);
+  const started = (lane: string, runs: readonly Run[], replaced = "skipped") => startedRun(lane, runs, jobs(replaced))?.databaseId ?? null;
+  assert.equal(started("showcase", []), null);
+  for (const conclusion of ["success", "failure", "cancelled"]) assert.equal(started("showcase", [run(1, "2", conclusion)]), 1, conclusion);
   // A pull request's finished run may have skipped every job; an unfinished one would be cancelled by another.
-  assert.equal(started("showcase", [run(1, "2", "success", { event: "pull_request" })]), false);
-  assert.equal(started("showcase", [run(1, "2", "", { event: "pull_request", status: "in_progress" })]), true);
+  assert.equal(started("showcase", [run(1, "2", "success", { event: "pull_request" })]), null);
+  assert.equal(started("showcase", [run(1, "2", "", { event: "pull_request", status: "in_progress" })]), 1);
   // Two lanes share verify.yml, and only one of them replaces the CIB evidence.
-  assert.equal(started("verify", [run(1, "2", "failure")]), true);
-  assert.equal(started("verify-cib", [run(1, "2", "failure")]), false);
-  assert.equal(started("verify", [run(1, "2", "success")], "success"), false);
-  assert.equal(started("verify-cib", [run(1, "2", "success")], "success"), true);
-  assert.equal(started("verify-cib", [run(1, "2", "", { status: "queued" })]), true);
+  assert.equal(started("verify", [run(1, "2", "failure")]), 1);
+  assert.equal(started("verify-cib", [run(1, "2", "failure")]), null);
+  assert.equal(started("verify", [run(1, "2", "success")], "success"), null);
+  assert.equal(started("verify-cib", [run(1, "2", "success")], "success"), 1);
+  assert.equal(started("verify-cib", [run(1, "2", "", { status: "queued" })]), 1);
   assert.ok(read(".github/workflows/verify.yml").includes("    name: replace CIB evidence ("), "the job that tells the two apart");
+  // Under way it may be the other lane's run, so the refusal says which run it is.
+  const under = run(7, "2", "", { status: "in_progress" });
+  const refusal = startRefusal({ ...ready, lanes: ["verify-cib"], compileGreen: true, started: new Map([["verify-cib", under]]) }) ?? "";
+  assert.match(refusal, /verify-cib \(run 7 of Verify, in_progress\)/u);
+  assert.match(startRefusal({ ...ready, started: new Map([["showcase", run(8, "2", "failure")]]) }) ?? "", /showcase \(run 8 of Verify, failure\)/u);
 });
 
 /** A GitHub that does what it is asked, with the given answers. */
@@ -255,6 +279,36 @@ test("the measuring mode starts one workflow that can only read, on a measuring 
   assert.match(refusal("probe/a", ["gone.yml"]) ?? "", /unknown workflow/u);
   assert.match(refusal("probe/a", ["w.yml"]) ?? "", /publish/u);
   assert.match(refusal("probe/a", ["x.yml"], true) ?? "", /pull request/u);
+});
+
+test("the evidence of a run is asked for only for a green Verify of this branch's commit that replaced it", () => {
+  const good: ShownRun = {
+    workflowName: "Verify", conclusion: "success", headSha: "abc", headBranch: "integrate/next-1",
+    jobs: [{ name: "replace CIB evidence (shard 1 of 4)", conclusion: "success" }],
+  };
+  const refusal = (changes: Partial<ShownRun>, branch: string | null = "integrate/next-1") => evidenceRefusal({ ...good, ...changes }, branch, "abc");
+  assert.equal(refusal({}), null);
+  assert.match(refusal({ workflowName: "Product 2 UI quality" }) ?? "", /green Verify/u);
+  assert.match(refusal({ conclusion: "failure" }) ?? "", /green Verify/u);
+  assert.match(refusal({ headSha: "def" }) ?? "", /not of this branch's commit/u);
+  assert.match(refusal({ headBranch: "other" }) ?? "", /not of this branch's commit/u);
+  assert.match(refusal({}, null) ?? "", /named branch/u);
+  assert.match(refusal({ jobs: [{ name: "replace CIB evidence (shard 1 of 4)", conclusion: "skipped" }] }) ?? "", /replaced no evidence/u);
+  assert.match(refusal({ jobs: [] }) ?? "", /replaced no evidence/u);
+  assert.match(read(".github/workflows/verify.yml"), /^name: Verify$/mu);
+  assert.deepEqual(parseArguments(["start", "--evidence", "12"]), { command: "evidence", run: 12 });
+  for (const words of [["start", "--evidence"], ["start", "--evidence", "x"], ["start", "--evidence", "12", "13"]]) assert.throws(() => parseArguments(words), JSON.stringify(words));
+});
+
+test("every workflow that can be dispatched is started by the script, or is named here with its reason", () => {
+  /** A workflow that the script must not start stands here with its reason. */
+  const elsewhere = new Map<string, string>();
+  const reached = new Set([...[...LANES.values()].map(({ workflow }) => workflow), EVIDENCE_WORKFLOW]);
+  const dispatchable = readdirSync(fileURLToPath(new URL("../.github/workflows/", import.meta.url)))
+    .filter((name) => /^(?: {2}workflow_dispatch:|on:.*\bworkflow_dispatch\b)/mu.test(read(`.github/workflows/${name}`)));
+  assert.deepEqual(dispatchable.filter((name) => !reached.has(name) && !elsewhere.has(name)), []);
+  assert.equal(LANES.get("dependencies")?.workflow, "dependency-security.yml");
+  assert.match(read(`.github/workflows/${EVIDENCE_WORKFLOW}`), /^      run_id:$/mu);
 });
 
 test("a workflow that may write, or holds a secret of its own, could publish", () => {

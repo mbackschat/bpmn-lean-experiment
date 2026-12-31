@@ -1,13 +1,14 @@
 /**
- * The check before a run on GitHub, and the way a run is started (owner, 2026-12-31: of 548 runs 92 had been red).
+ * The check before a run on GitHub, and the way a run is started (2026-12-31: of 548 runs 92 were red).
  * It works on the committed HEAD of the current checkout's named branch.
  *
  *   hosted-start.ts test <files>      runs at most five test files and records the green ones with their content
  *   hosted-start.ts check [--cured <run>=<sha>[,<sha>][:<reason>]]...
  *   hosted-start.ts start <lanes>     pushes the checked commit and starts each lane once, the compile lane first
+ *   hosted-start.ts start --evidence <run id>   delivers the CIB evidence that a green Verify run has replaced
  *   hosted-start.ts start --measure <workflow file>
  *
- * The lanes are showcase (the compile lane), verify, verify-cib, platform, postgresql, ui and walkthrough.
+ * The lanes are showcase (the compile lane), verify, verify-cib, platform, postgresql, ui, walkthrough and dependencies.
  * `check` leaves a receipt for the commit; `start` refuses without one, and starts no other lane before the compile lane
  * is green for that very commit. Receipts and the records of `test` are kept for the computer, not for the checkout, in
  * `bpmn-lean-experiment/` below `$XDG_STATE_HOME`, else below `~/.local/state`. Which lanes have started is asked of
@@ -24,7 +25,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { requiresProduct1Verification } from "./ci-change-selection.ts";
-import { privateFindings, publishedCommits } from "./hosted-start-publication.ts";
+import { pushFindings } from "./hosted-start-publication.ts";
 import {
   GENERATORS, GITHUB_ONLY, NEEDS_A_LANE, RULE_TESTS, UNCHECKED_GENERATORS,
   compiledNeed, hostedWorkflow, isTestFile, ruleProcesses, unprovenTests,
@@ -49,6 +50,7 @@ export const LANES: ReadonlyMap<string, Lane> = new Map([
   ["postgresql", { workflow: "platform-postgresql-quality.yml", inputs: [] }],
   ["ui", { workflow: "ui-quality.yml", inputs: ["release_acceptance=true"] }],
   ["walkthrough", { workflow: "evaluation-distribution.yml", inputs: ["refresh_walkthrough_screenshots=true", "publish_images=false"] }],
+  ["dependencies", { workflow: "dependency-security.yml", inputs: [] }],
 ]);
 
 export type Run = Readonly<{ databaseId: number; workflowName: string; headSha: string; headBranch: string; status: string; conclusion: string; event: string; createdAt: string }>;
@@ -60,8 +62,8 @@ export type StartState = Readonly<{
   compileGreen: boolean;
   compilesEverything: boolean;
   openPullRequest: boolean;
-  /** The named lanes that GitHub already lists a run of for the commit. */
-  started: ReadonlySet<string>;
+  /** For each named lane that has had its run for the commit, that run. */
+  started: ReadonlyMap<string, Run>;
 }>;
 /** The commits named for a red run, and why they suffice where their number or their files do not show it. */
 export type Cure = Readonly<{ commits: readonly string[]; reason: string | null }>;
@@ -69,7 +71,8 @@ export type Command =
   | Readonly<{ command: "test"; files: readonly string[] }>
   | Readonly<{ command: "check"; cures: ReadonlyMap<number, Cure> }>
   | Readonly<{ command: "start"; lanes: readonly string[] }>
-  | Readonly<{ command: "measure"; lanes: readonly string[] }>;
+  | Readonly<{ command: "measure"; lanes: readonly string[] }>
+  | Readonly<{ command: "evidence"; run: number }>;
 
 const isRed = ({ status, conclusion }: Run): boolean => status === "completed" && !NOT_RED.has(conclusion);
 
@@ -128,12 +131,25 @@ export function uncommitted(status: string): string[] {
 
 /** The job of verify.yml that replaces the CIB evidence, and so tells that lane's run from the plain one. */
 const REPLACING_JOB = "replace CIB evidence";
+const replacedEvidence = (jobs: readonly Job[]): boolean => jobs.some((job) => job.name.startsWith(REPLACING_JOB) && job.conclusion !== "skipped");
 
-/** Whether a lane has had its run: any run of its workflow for the commit, but a finished one of a pull request. */
-export function laneStarted(lane: string, runs: readonly Run[], jobs: (run: number) => readonly Job[]): boolean {
+/** The run by which a lane has had its turn: any run of its workflow for the commit, but a finished one of a pull request. */
+export function startedRun(lane: string, runs: readonly Run[], jobs: (run: number) => readonly Job[]): Run | null {
   const shared = lane === "verify" || lane === "verify-cib";
-  const replaced = (run: Run) => jobs(run.databaseId).some((job) => job.name.startsWith(REPLACING_JOB) && job.conclusion !== "skipped");
-  return runs.some((run) => run.status !== "completed" || (run.event !== "pull_request" && (!shared || replaced(run) === (lane === "verify-cib"))));
+  const ofLane = (run: Run) => !shared || replacedEvidence(jobs(run.databaseId)) === (lane === "verify-cib");
+  return runs.find((run) => run.status !== "completed" || (run.event !== "pull_request" && ofLane(run))) ?? null;
+}
+
+/** The workflow that commits the evidence of a Verify run to a branch of its own. */
+export const EVIDENCE_WORKFLOW = "cib-evidence-branch.yml";
+export type ShownRun = Readonly<{ workflowName: string; conclusion: string; headSha: string; headBranch: string; jobs: readonly Job[] }>;
+
+/** Why the evidence of a run may not be asked for from here, or `null`. */
+export function evidenceRefusal({ workflowName, conclusion, headSha, headBranch, jobs }: ShownRun, branch: string | null, tip: string): string | null {
+  if (branch === null) return "HEAD is not on a named branch";
+  if (workflowName !== "Verify" || conclusion !== "success") return "the run is not a green Verify run";
+  if (headSha !== tip || headBranch !== branch) return `the run is of ${headBranch} at ${headSha.slice(0, 9)}, not of this branch's commit`;
+  return replacedEvidence(jobs) ? null : `the run replaced no evidence: its job "${REPLACING_JOB}" did not run`;
 }
 
 export type Host = Readonly<{
@@ -192,6 +208,8 @@ function branchRefusal(branch: string | null): string | null {
 }
 
 const PULL_REQUEST = "the branch has an open pull request, where a push starts every lane at once";
+const REPEAT = "repeat a red or cancelled run with `gh run rerun <id> --failed`, and let one that is under way finish";
+const named = ({ databaseId, workflowName, status, conclusion }: Run): string => `run ${String(databaseId)} of ${workflowName}, ${status === "completed" ? conclusion : status}`;
 
 export function startRefusal({ lanes, branch, receipt, compileGreen, compilesEverything, openPullRequest, started }: StartState): string | null {
   const onBranch = branchRefusal(branch);
@@ -206,8 +224,11 @@ export function startRefusal({ lanes, branch, receipt, compileGreen, compilesEve
   if (openPullRequest) return PULL_REQUEST;
   if (lanes.includes(COMPILE_LANE) && lanes.length > 1) return `start the compile lane ${COMPILE_LANE} alone, and the others when it is green`;
   if (!compileGreen && !lanes.includes(COMPILE_LANE)) return `the compile lane ${COMPILE_LANE} is not green for this commit; it is the only one that may start`;
-  const again = lanes.filter((lane) => started.has(lane));
-  return again.length === 0 ? null : `already started for this commit: ${again.join(", ")}; repeat a red or cancelled run with \`gh run rerun <id> --failed\``;
+  const again = lanes.flatMap((lane) => {
+    const run = started.get(lane);
+    return run === undefined ? [] : [`${lane} (${named(run)})`];
+  });
+  return again.length === 0 ? null : `already started for this commit: ${again.join(", ")}; ${REPEAT}`;
 }
 
 /**
@@ -266,6 +287,9 @@ export function parseArguments(words: readonly string[]): Command {
     return { command, cures };
   }
   if (command === "start" && rest[0] === "--measure") return { command: "measure", lanes: plain(rest.slice(1)) };
+  if (command === "start" && rest[0] === "--evidence") {
+    return rest.length === 2 && /^\d+$/u.test(rest[1] ?? "") ? { command: "evidence", run: Number(rest[1]) } : refuse("--evidence takes one run id");
+  }
   return command === "start" ? { command, lanes: plain(rest) } : refuse("the commands are test, check and start");
 }
 
@@ -408,7 +432,7 @@ function check(cures: ReadonlyMap<number, Cure>): boolean {
     ...changes().map((file) => `not committed: ${file}`),
     ...(branch === null ? ["HEAD is not on a named branch"] : []),
   ]);
-  step("what the push publishes", () => privateFindings(publishedCommits(gitText, remote().name), homedir()));
+  step("what the push publishes", () => pushFindings(gitText, remote().name, homedir()));
   step("known red runs", () => openFailures(remote().slug, cures, contained));
   const ranNow = new Set<string>();
   step("rules", () => runRules(ranNow));
@@ -482,10 +506,13 @@ function target(): Readonly<{ branch: string | null; tip: string }> {
   return { branch, tip: branch === null ? head() : git("rev-parse", "--verify", `refs/heads/${branch}`) };
 }
 
+const runsOfCommit = (slug: string, tip: string, workflow: string, ...filter: string[]) =>
+  gh<Run[]>(slug, "run", "list", "--workflow", workflow, "--commit", tip, ...filter, "--json", RUN_FIELDS);
+
 function start(lanes: readonly string[]): boolean {
   const { branch, tip } = target();
   const { name, slug } = remote();
-  const runsOf = (workflow: string, ...filter: string[]) => gh<Run[]>(slug, "run", "list", "--workflow", workflow, "--commit", tip, ...filter, "--json", RUN_FIELDS);
+  const runsOf = (workflow: string, ...filter: string[]) => runsOfCommit(slug, tip, workflow, ...filter);
   const manifest = JSON.parse(git("show", `${tip}:package.json`)) as { scripts?: Record<string, string> };
   const compileWorkflow = LANES.get(COMPILE_LANE)?.workflow ?? "";
   const refusal = startRefusal({
@@ -495,9 +522,10 @@ function start(lanes: readonly string[]): boolean {
     compileGreen: runsOf(compileWorkflow, "--status", "success").some((run) => compiled(jobsOf(slug, run.databaseId))),
     compilesEverything: manifest.scripts?.["check:all-types"] !== undefined,
     openPullRequest: branch !== null && hasPullRequest(slug, branch),
-    started: new Set(lanes.filter((lane) => {
+    started: new Map(lanes.flatMap((lane) => {
       const workflow = LANES.get(lane)?.workflow;
-      return workflow !== undefined && laneStarted(lane, runsOf(workflow), (run) => jobsOf(slug, run));
+      const run = workflow === undefined ? null : startedRun(lane, runsOf(workflow), (id) => jobsOf(slug, id));
+      return run === null ? [] : [[lane, run] as const];
     })),
   });
   if (refusal !== null || branch === null) {
@@ -509,6 +537,23 @@ function start(lanes: readonly string[]): boolean {
   return all;
 }
 
+function evidence(run: number): boolean {
+  const { branch, tip } = target();
+  const { name, slug } = remote();
+  const shown = gh<ShownRun>(slug, "run", "view", String(run), "--json", "workflowName,conclusion,headSha,headBranch,jobs");
+  // A second delivery would be a red run: its branch exists already.
+  const asked = startedRun("evidence", runsOfCommit(slug, tip, EVIDENCE_WORKFLOW), () => []);
+  const refusal = evidenceRefusal(shown, branch, tip) ?? (asked === null ? null : `the evidence of this commit was asked for already (${named(asked)}); ${REPEAT}`);
+  if (refusal !== null || branch === null) {
+    say(`REFUSED: ${refusal ?? "HEAD is not on a named branch"}`);
+    return false;
+  }
+  // The run is there, so GitHub holds the commit: nothing is pushed.
+  const made = hostedDispatch({ ...hostFor(name, slug, branch, tip), push: () => {} }, tip, [{ lane: "evidence", workflow: EVIDENCE_WORKFLOW, inputs: [`run_id=${String(run)}`] }]);
+  seeRuns(slug, tip);
+  return made;
+}
+
 function measure(targets: readonly string[]): boolean {
   const { branch, tip } = target();
   const { name, slug } = remote();
@@ -518,7 +563,7 @@ function measure(targets: readonly string[]): boolean {
     openPullRequest: branch !== null && hasPullRequest(slug, branch),
     sourceOf: (workflow) => git("ls-tree", "--name-only", tip, "--", `.github/workflows/${workflow}`) === "" ? null : gitText("show", `${tip}:.github/workflows/${workflow}`),
   });
-  const findings = refusal === null ? privateFindings(publishedCommits(gitText, name), homedir()) : [];
+  const findings = refusal === null ? pushFindings(gitText, name, homedir()) : [];
   if (refusal !== null || findings.length > 0 || branch === null) {
     say(`REFUSED: ${refusal ?? findings.join("\n   ")}`);
     return false;
@@ -535,7 +580,8 @@ if (import.meta.main) {
     const parsed = parseArguments(process.argv.slice(2));
     const done = parsed.command === "test" ? testFiles(parsed.files)
       : parsed.command === "check" ? check(parsed.cures)
-        : parsed.command === "start" ? start(parsed.lanes) : measure(parsed.lanes);
+        : parsed.command === "start" ? start(parsed.lanes)
+          : parsed.command === "evidence" ? evidence(parsed.run) : measure(parsed.lanes);
     process.exitCode = done ? 0 : 1;
   } catch (error: unknown) {
     process.stderr.write(`HOSTED_START_ERROR ${error instanceof Error ? error.message : String(error)}\n`);
