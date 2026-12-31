@@ -112,6 +112,25 @@ function unboundCall(caller: string, bound: UnboundCall, newest: number | undefi
 
 const namespaceWords = (namespace: string | null): string => namespace === null ? "no namespace" : `the namespace ${namespace}`;
 
+/** What to do about the refusal `code` of the element `id` of `own` that concerns what a Call passes or begins, or `null`. */
+export function callRemedy(own: JsonValue, code: string, id: string | null): string | null {
+  const call = id === null ? null : callAt(own as KernelJson, id);
+  const called = call === null ? "the called process" : `\`${call.key}\``;
+  switch (code) {
+    case "work.call.propagateAll":
+      return `\`variables="all"\` is not supported; name each variable that ${called} needs or returns, as in ` +
+        `\`<camunda:in source="orderId" target="orderId"/>\`, and with \`<camunda:out .../>\` for the way back`;
+    case "work.call.calledWithoutNoneStart":
+      return `${called} has no Start Event without a trigger, and a Call begins there; add one to ${called} beside the others, ` +
+        `deploy ${called} if it has a file of its own, then deploy this file again`;
+    case "expression.juel.engineContext":
+      return "`execution`, `task`, `externalTask` and `authenticatedUserId` are objects of CIB Seven that this engine does not have; use a variable that holds the value" +
+        (call === null ? "" : ". To pass a business key, start the instance with the key in a variable too, such as `orderId`, and write `<camunda:in businessKey=\"${orderId}\"/>`");
+    default:
+      return null;
+  }
+}
+
 /**
  * Why admission finds no process for the Call `element` of a document that declares a process of the called key itself: the Call names
  * an older version of it. `null` for any other Call.
