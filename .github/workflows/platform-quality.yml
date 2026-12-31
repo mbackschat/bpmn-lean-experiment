@@ -89,7 +89,11 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
+      # Each test file is a process that loads its package anew, about 170 s of the job's 433 (run of 2026-12-31): what one of
+      # them compiled the others take from here, a fifth less for each file (measured the same day). It ends with the job.
       - name: Verify Product 2 platform
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/node-compile-cache
         run: ./scripts/pnpm.sh run test:pre-push:platform
 
       # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
