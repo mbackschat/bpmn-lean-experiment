@@ -15,6 +15,7 @@ export * from "./definition-start-command.js";
 export * from "./find-text.js";
 export * from "./instance-business-keys.js";
 export * from "./listed-step-texts.js";
+export * from "./canonical-instant.js";
 export * from "./definition-schedule-decoders.js";
 export * from "./definition-schedule-routes.js";
 export * from "./definition-schedules.js";
@@ -71,6 +72,7 @@ export * from "./human-task-catalog.js";
 export * from "./human-task-catalog-decoders.js";
 export * from "./human-task-catalog-canonical-json.js";
 export * from "./process-instance-decoders.js";
+export * from "./process-instance-identity-decoder.js";
 export {
   decodeProcessInstanceSearchPage,
   decodeProcessInstanceSearchRequest,

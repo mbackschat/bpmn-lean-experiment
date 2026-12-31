@@ -2,11 +2,11 @@ import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import { readOwn, requireExactKeys, requireNonemptyString, requireNonnegativeSafeInteger, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
-import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
+import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
 import { EnginePopulationLook } from "./engine-population.js";
 import { maximumCountedHistories, maximumNamedHistories, type PublicHistoryInstances } from "./history-losses.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { requireBoolean } from "./work-task-snapshot-decoders.js";
 

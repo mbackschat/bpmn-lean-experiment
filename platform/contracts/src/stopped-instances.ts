@@ -2,11 +2,11 @@ import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import { readOwn, requireExactKeys, requireNonnegativeSafeInteger, requireObject } from "./decoder-primitives.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
-import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
+import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
 import { decodeProcessStop } from "./execution-publication-decoders.js";
 import type { ProcessStop, ProcessStopReason } from "./execution-publications.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
 /** How many stopped instances one answer names at most; `nextCursor` leads to the ones before them. */

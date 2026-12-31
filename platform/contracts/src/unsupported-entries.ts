@@ -9,7 +9,7 @@ import {
 } from "./decoder-primitives.js";
 import { decodeListedStep } from "./listed-step-texts.js";
 import type { ListedStepTexts } from "./listed-step-texts.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { decodeScriptFailure } from "./script-failures.js";
 import type { ScriptFailure } from "./script-failures.js";

@@ -4,9 +4,9 @@ import {
   requireNonemptyString,
   requireObject,
 } from "./decoder-primitives.js";
-import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
+import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { decodeInstanceBusinessKey, decodeSearchedBusinessKey } from "./instance-business-keys.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type {
   ListedInstanceBusinessKeys,
   ProcessInstanceSearchPage,

@@ -1,7 +1,7 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import { readOwn, requireArray, requireExactKeys, requireNonemptyString, requireNonnegativeSafeInteger, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
-import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
+import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { requireBoolean } from "./work-task-snapshot-decoders.js";
 
 /** What an operator, a deployment or the installation can want of the timer of a version. */
