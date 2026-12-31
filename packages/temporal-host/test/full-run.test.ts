@@ -50,7 +50,7 @@ const catching = (id: string, name: string, attached: string | null = null): str
   `<bpmn:${attached === null ? "intermediateCatchEvent" : "boundaryEvent"} id="${id}"${attached === null ? "" : ` attachedToRef="${attached}"`}><bpmn:messageEventDefinition id="${id}D" messageRef="${name}"/></bpmn:${attached === null ? "intermediateCatchEvent" : "boundaryEvent"}>`;
 /** The Service Task `S`, whose service never answers, with the Message `Cancel` at its interrupting boundary, which leads to `then`; `beside` stands in parallel. */
 const cancellable = (parts: string, ...ways: readonly (readonly [string, string])[]) =>
-  wireProgram("message", ["Cancel", "Q"], [service("S"), catching("Late", "Cancel", "S"), parts, flows(...ways)].join(""), null, { key: "Cancellable" });
+  wireProgram("message", ["Cancel", "Q", "Q2"], [service("S"), catching("Late", "Cancel", "S"), parts, flows(...ways)].join(""), null, { key: "Cancellable" });
 /** The instance `R` of `program`, whose service for `S` has been asked and does not answer. */
 async function hanging(program: Awaited<ReturnType<typeof wireProgram>>): Promise<World> {
   const world = await hosted(program, { config: durable });
@@ -159,10 +159,39 @@ test("a Message that withdraws the service a full instance waits for is taken, a
 test("a Message that leaves a full instance waiting for its service is refused, and one that withdraws only that is taken", async (context) => {
   const world = await hanging(await cancellable(`<bpmn:parallelGateway id="Split"/><bpmn:endEvent id="End2"/>${catching("Beside", "Q")}`,
     ["Start", "Split"], ["Split", "S"], ["Split", "Beside"], ["S", "End"], ["Late", "End"], ["Beside", "End2"]));
-  const { publish, answer } = world;
+  const { temporal, publish, answer } = world;
   await filled(context, world, "R");
   const taken = updatesOf(world, "R").size;
   assert.deepEqual(failure(await answer(publish("beside", "Q"))), ["failed", "R", fullCode]);
+  assert.equal(temporal.history.filter((line) => line.startsWith(`populationDeliver ${chainOf("R")}`)).length, 1, "nobody waits for it by asking again");
   assert.equal(updatesOf(world, "R").size, taken);
   assert.deepEqual(reached(await answer(publish("cancel", "Cancel"))), ["committed", "R", undefined], "though another step still waits");
+});
+
+/** `R` waits for `Q` after `Cancel` withdrew its service, in a full Run that only its own registration under way, `registered`, still holds. */
+async function goingOn(context: TestContext) {
+  const world = await hanging(await cancellable(`${catching("Then", "Q")}${catching("Last", "Q2")}`, ["Start", "S"], ["S", "End"], ["Late", "Then"], ["Then", "Last"], ["Last", "End"]));
+  const { promise: registered, resolve: register } = Promise.withResolvers<void>();
+  world.registers((make) => registered.then(make));
+  await filled(context, world, "R");
+  assert.deepEqual(reached(await world.answer(world.publish("cancel", "Cancel"))), ["committed", "R", undefined]);
+  assert.equal(world.temporal.run(chainOf("R"))?.ordinal, 1);
+  const refusals = () => world.temporal.history.filter((line) => line.startsWith(`populationDeliver ${chainOf("R")}`)).length;
+  return { ...world, register, refusals, from: refusals() };
+}
+
+test("a Message that meets a full Run which nothing holds but its own way into the next one is taken there", async (context) => {
+  const { temporal, publish, answer, register, refusals, from } = await goingOn(context);
+  const sent = publish("then", "Q");
+  assert.ok(await temporal.settle(() => refusals() > from + 1, { limit: 2_000 }));
+  register();
+  assert.deepEqual(reached(await answer(sent)), ["committed", "R", undefined]);
+  assert.equal(temporal.run(chainOf("R"))?.ordinal, 2);
+});
+
+test("the ingress asks such a Run again three times, within two seconds", async (context) => {
+  const { temporal, publish, answer, refusals, from } = await goingOn(context);
+  const began = temporal.read();
+  assert.deepEqual(failure(await answer(publish("then", "Q"))), ["failed", "R", fullCode]);
+  assert.deepEqual([refusals() - from, temporal.read() - began < 2_000], [4, true]);
 });

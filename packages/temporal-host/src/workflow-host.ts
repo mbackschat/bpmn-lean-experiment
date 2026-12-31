@@ -200,6 +200,7 @@ import {
   timerFireUpdate,
   malformedEffectResult,
   owedSignals,
+  runGoesOn,
   unsupportedScriptFormat,
   workflowClosed,
   type CommandResult,
@@ -625,7 +626,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const step = derivedRefusal(frame, origin, delivery) ?? populationPort.populationReach(program, instance.state, delivery, instant());
     // A full Run gives the answer with its refusal, which keeps none: nothing changed, and only the ingress remembers it.
     const refused = full === null ? null : refusedByFull(full, deliveryId, step, origin);
-    if (full !== null && refused !== null) throw rejection(capacityCode(full), named(refused));
+    if (full !== null && refused !== null) throw rejection(step.kind === "committed" && effects.size === 0 ? runGoesOn : capacityCode(full), named(refused));
     if (owed === undefined || step.kind !== "committed" || populationPort.intentsOf(program, step.state).length === 0) return;
     throw rejection(earlierEmitOwed, { revision: owed.revision, commandId: owed.commandId, count: owed.held.intents.length } satisfies OwedEmit);
   };

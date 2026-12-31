@@ -125,6 +125,7 @@ import {
   registryIdentityLookupQuery,
   registryLookupQuery,
   registryRegisterUpdate,
+  runGoesOn,
   shardOpenedQuery,
   OnceSpent,
   populationUpdates,
@@ -146,6 +147,13 @@ async function unlessGone<T>(client: Client, workflowId: string, call: () => Pro
     throw error;
   }
 }
+
+/**
+ * The pauses, in milliseconds, before a delivery is sent again to a Run that is about to go on in the next one (`runGoesOn`),
+ * which takes it. The whole population waits meanwhile, 1.75 s at most beside the calls, since what the Run still waits for,
+ * a registration or a hand-off, may not be answered either.
+ */
+const goingOnPausesMs: readonly number[] = [250, 500, 1_000];
 
 /**
  * What `send`, which sends a chain the Update `update`, answers, or what its sender goes by where the chain's Run had taken
@@ -741,17 +749,23 @@ export function createPopulationActivities(clock: () => number = () => performan
       const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery, performing: request.performing };
       const handle = client.workflow.getHandle(request.workflowId);
       const told = await unlessGone(client, request.workflowId, () => unlessSpent("populationDeliver", async () => {
-        try {
-          return await handle.executeUpdate(populationDeliverUpdate, { args: [delivery], updateId: deliveryUpdateId(request.deliveryId) });
-        } catch (error) {
-          if (isRejection(error) && error.cause.message === earlierEmitOwed) {
-            return { outcome: { kind: "owes", emit: error.cause.details![0] as OwedEmit } as const, handOver: null };
+        for (let asked = 0; ; asked += 1) {
+          try {
+            return await handle.executeUpdate(populationDeliverUpdate, { args: [delivery], updateId: deliveryUpdateId(request.deliveryId) });
+          } catch (error) {
+            const refused = isRejection(error) ? error.cause : null;
+            if (refused?.message === earlierEmitOwed) return { outcome: { kind: "owes", emit: refused.details![0] as OwedEmit } as const, handOver: null };
+            const pauseMs = refused?.message === runGoesOn ? goingOnPausesMs[asked] : undefined;
+            if (pauseMs !== undefined) {
+              await Context.current().sleep(pauseMs);
+              continue;
+            }
+            if (refused?.message === runGoesOn || refused?.message === capacityCode(CapacityBound.Updates)) {
+              return { outcome: refused.details![0] as ReachOutcome, handOver: null };
+            }
+            if (await closedUnfinished(handle, error)) return null;
+            throw error;
           }
-          if (isRejection(error) && error.cause.message === capacityCode(CapacityBound.Updates)) {
-            return { outcome: error.cause.details![0] as ReachOutcome, handOver: null };
-          }
-          if (await closedUnfinished(handle, error)) return null;
-          throw error;
         }
       }));
       if (told !== null && told !== OnceSpent.Recorded) return handed<ReachOutcome | OwesEarlier>(told, request.reach);

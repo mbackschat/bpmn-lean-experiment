@@ -192,6 +192,8 @@ export const emitWakeUpdate = defineUpdate<void, [EmitWake]>("emitWake");
  * made answers `identityInUse` at once.
  */
 export const populationStartedUpdate = defineUpdate<Told<PopulationStartAnswer>, [reach: string]>("populationStart");
+/** The refusal of a delivery by a full Run which no Activity holds, so that it goes on in the next one by itself, with what the delivery is answered if it does not. */
+export const runGoesOn = "run-goes-on";
 /** What whoever sent a chain an Update goes by once the chain's Run had taken the last one the server lets a Run take (`updatesSpent`). */
 export enum OnceSpent {
   /** What the chain recorded: an earlier Run of it may have taken an earlier sending. */
