@@ -88,7 +88,7 @@ import { PageFill, type Gathered, type PackedChainSignals, type ScanCursor, type
 import { isSnapshotPlace, snapshotPage, type SnapshotPage, type SnapshotPlace } from "./population-snapshot.js";
 import { CapacityBound, capacityCode, instanceTaskTimeout, readPages } from "./capacity.js";
 import { answerIn } from "./chain-candidate.js";
-import { populationPort } from "./population-port.js";
+import { populationPort, readFailure } from "./population-port.js";
 import { TimerVerdictKind, type JsonValue, type ReachOutcome } from "./port.js";
 import { populationStartMemo } from "./process-port.js";
 import type { ReadPlaces } from "./run-history.js";
@@ -159,12 +159,24 @@ const goingOnPausesMs: readonly number[] = [250, 500, 1_000];
 const goingOnPausedMs = 10_000;
 
 /**
- * What a delivery came to that its chain refused for good: what the refusal tells, or, where it tells nothing that this
- * version reads, a failure with the refusal's code. Never a commit, since a chain that refuses an Update took nothing of it.
+ * What a refusal tells that a delivery came to, or, where this version cannot read it, a failure with the refusal's code. Only
+ * what was read is handed on: the ingress records it, and a shape that its Workflow Task fails for would stop everybody.
  */
 const refusedOutcome = ({ message, details }: ApplicationFailure): ReachOutcome => {
-  const told = details?.[0] as ReachOutcome | null | undefined;
-  return told?.kind === "failed" || told?.kind === "skipped" ? told : { kind: "failed", failure: populationPort.capacityFailure(message) };
+  const told = details?.[0];
+  if (isRecord(told) && told["kind"] === "skipped") return { kind: "skipped" };
+  const failure = isRecord(told) && told["kind"] === "failed" ? readFailure(told["failure"]) : null;
+  if (failure === null) return { kind: "failed", failure: populationPort.capacityFailure(message) };
+  const deploymentId = (told as Readonly<Record<string, unknown>>)["deploymentId"];
+  return { kind: "failed", failure, ...isCount(deploymentId) ? { deploymentId } : {} };
+};
+
+/** The hand-off that a refusal names (`DeliveryRefusal.OwesEarlier`), `null` where this version cannot read it. */
+const owedEmit = ({ details }: ApplicationFailure): OwedEmit | null => {
+  const named = details?.[0];
+  if (!isRecord(named)) return null;
+  const { revision, commandId, count } = named;
+  return isCount(revision) && typeof commandId === "string" && isCount(count) ? { revision, commandId, count } : null;
 };
 
 /**
@@ -799,6 +811,8 @@ export function createPopulationActivities(clock: () => number = () => performan
       const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery, performing: request.performing };
       const handle = client.workflow.getHandle(request.workflowId);
       let paused = request.paused ?? 0;
+      // What it came to if the chain's Run takes no Update any more, or refuses it as nobody here knows, and the chain holds no record of it.
+      let unrecorded: ReachOutcome = { kind: "failed", failure: populationPort.capacityFailure(capacityCode(CapacityBound.Updates)) };
       const told = await unlessGone(client, request.workflowId, () => unlessSpent("populationDeliver", async () => {
         for (let asked = 0; ; asked += 1) {
           try {
@@ -810,8 +824,10 @@ export function createPopulationActivities(clock: () => number = () => performan
             }
             const refusal = deliveryRefusal(error.cause.message);
             switch (refusal) {
-              case DeliveryRefusal.OwesEarlier:
-                return { outcome: { kind: "owes", emit: error.cause.details![0] as OwedEmit } as const, handOver: null };
+              case DeliveryRefusal.OwesEarlier: {
+                const emit = owedEmit(error.cause);
+                return { outcome: emit === null ? refusedOutcome(error.cause) : { kind: "owes", emit } as const, handOver: null };
+              }
               case DeliveryRefusal.GoesOn: {
                 const pauseMs = goingOnPausesMs[asked];
                 if (pauseMs === undefined || paused + pauseMs > goingOnPausedMs) return { outcome: refusedOutcome(error.cause), handOver: null };
@@ -819,7 +835,10 @@ export function createPopulationActivities(clock: () => number = () => performan
                 await Context.current().sleep(pauseMs);
                 break;
               }
-              case DeliveryRefusal.Final: return { outcome: refusedOutcome(error.cause), handOver: null };
+              case DeliveryRefusal.Full: return { outcome: refusedOutcome(error.cause), handOver: null };
+              case DeliveryRefusal.Unknown:
+                unrecorded = refusedOutcome(error.cause);
+                return OnceSpent.Recorded;
               default: return assertNever(refusal);
             }
           }
@@ -834,7 +853,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       const recorded = await unlessAbsent(client, request.workflowId, () => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null,
         (run) => deliveryRecorded(run, request.deliveryId), queryReplaced(request.workflowId)));
-      return { ...ofClosed(recorded ?? (told === OnceSpent.Recorded ? { kind: "failed", failure: populationPort.capacityFailure(capacityCode(CapacityBound.Updates)) } : { kind: "gone" })), ...pauses };
+      return { ...ofClosed(recorded ?? (told === OnceSpent.Recorded ? unrecorded : { kind: "gone" })), ...pauses };
     },
     startPopulation: async (request) => {
       const { client } = Context.current();

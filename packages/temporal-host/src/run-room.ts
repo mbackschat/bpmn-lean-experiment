@@ -32,7 +32,7 @@ export enum Room {
   Take = "take",
   /** Taken only if that ends the instance or withdraws an Activity under way. */
   TakeIfItFrees = "takeIfItFrees",
-  /** Whoever sent it may send the same again once the Run went on. */
+  /** Whoever sent it may send the same again once the Run went on. The Run does the same as at `RefuseForGood`; only the sender's part differs. */
   RefuseForNow = "refuseForNow",
   /** Nobody sends it again. */
   RefuseForGood = "refuseForGood",
@@ -41,9 +41,9 @@ export enum Room {
 }
 
 /** An answer other than `Take`, with the mark that the Run has passed. */
-export interface Past<R extends Room> {
+export interface Past<R extends Room, M extends CapacityBound = CapacityBound> {
   readonly room: R;
-  readonly mark: CapacityBound;
+  readonly mark: M;
 }
 interface Taken {
   readonly room: Room.Take;
@@ -51,7 +51,7 @@ interface Taken {
 /** An answer that asks for no look at what the way in would do. */
 export type Outright = Taken | Past<Room.RefuseForNow> | Past<Room.RefuseForGood>;
 /** An answer that asks for that look past the mark. */
-export type Judging = Taken | Past<Room.TakeIfItFrees>;
+export type Judging<M extends CapacityBound = CapacityBound> = Taken | Past<Room.TakeIfItFrees, M>;
 export type RoomAnswer = Outright | Judging | Past<Room.Wait>;
 
 /** What the present Run used and took from outside, and how many Updates of callers are under way. */
@@ -62,14 +62,16 @@ export interface RoomUse extends RunUsage {
 }
 
 const taken: Taken = { room: Room.Take };
-const past = <R extends Exclude<Room, Room.Take>>(mark: CapacityBound | null, room: R): Taken | Past<R> => mark === null ? taken : { room, mark };
+const past = <R extends Exclude<Room, Room.Take>, M extends CapacityBound>(mark: M | null, room: R): Taken | Past<R, M> => mark === null ? taken : { room, mark };
 
 /** The mark past which the Run takes the way in only if it frees the Run, `null` where the Run takes it as it is. */
-export const freeingMark = (answer: Judging): CapacityBound | null => answer.room === Room.Take ? null : answer.mark;
+export const freeingMark = <M extends CapacityBound>(answer: Judging<M>): M | null => answer.room === Room.Take ? null : answer.mark;
 
 /**
- * What a Run answers to each way in. No line is left out, and each line's type says which answers it may give, so that whoever
- * adds a way in, or has one answered otherwise, is asked by the compiler what becomes of it. The marks are read at each call.
+ * What a Run answers to each way in. The marks are read at each call. The compiler asks for a line for each `WayIn`, for a
+ * validator for each Update of the population (`populationValidators`), and, where a line changes between an answer that
+ * refuses outright, one that is judged and one that waits, for what its reader does then. It does not ask a new Update of
+ * callers for a way in: only a test sees that every Update has a validator (`run-room.test.ts`), and none that it asks here.
  */
 export const runRoom = {
   // The places first: they are asked before the input is judged, which is what makes one that frees the Run.

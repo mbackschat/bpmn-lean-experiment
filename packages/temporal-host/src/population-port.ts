@@ -105,6 +105,7 @@ import {
 import { canonicalBytes, chainCapacity, utf8Bytes } from "./capacity.js";
 import { assertNever } from "./host-machine.js";
 import { hostRecorded, outcomeWithinHost, programWithinHost } from "./kernel-port.js";
+import { isRecord } from "./population-attempt.js";
 import { deploymentLostCode } from "./population-lost.js";
 import { fanOutCapacityCode, timerOccurrenceClosedCode } from "./population.js";
 import { TimerVerdictKind } from "./port.js";
@@ -501,6 +502,14 @@ function timerVerdict(resolution: JsonValue): TimerVerdict {
   // A start that failed is one refused date, whatever its code: the codes above are the population's own of the command.
   const kind = answer.code === undefined ? TimerVerdictKind.Refused : timerRefusals[code] ?? TimerVerdictKind.Refused;
   return kind === TimerVerdictKind.Refused || kind === TimerVerdictKind.Undeployed ? { kind, code } : { kind };
+}
+
+/** `value` as a failure that an ingress can record, `null` where this version knows none of that shape; nothing else of it is taken over. */
+export function readFailure(value: unknown): Wire | null {
+  if (!isRecord(value)) return null;
+  const { tag, code } = value;
+  const known = Object.values(FailureTag).find((name) => name === tag);
+  return known === undefined || typeof code !== "string" ? null : toWire({ tag: known, code } satisfies RecordedFailure);
 }
 
 export const populationPort: PopulationPort<Program, State, FanOutMachine> = {

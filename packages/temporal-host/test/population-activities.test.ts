@@ -154,7 +154,7 @@ test("a delivery refused since its chain owes an earlier hand-off names that one
   await assert.rejects(deliveredAfter(failedUpdate(ApplicationFailure.create({ message: "earlier-emit-owed", type: "Error" })), new Map(), "RUNNING"));
 });
 
-test("a delivery refused with a code this version does not know failed for that, told once, whether or not its chain closes then", async () => {
+test("a delivery refused with a code this version does not know is what its chain recorded of it, or failed for that, whether or not the chain closes then", async () => {
   const refusal = (...details: unknown[]) => failedUpdate(ApplicationFailure.create({ message: "a later code", type: "rejected", nonRetryable: true, details }));
   const failed = alone({ kind: "failed", failure: { tag: "unsupported", code: "a later code" } });
   for (const status of ["RUNNING", "TERMINATED"] as const) {
@@ -162,6 +162,7 @@ test("a delivery refused with a code this version does not know failed for that,
       assert.deepEqual(await deliveredAfter(refusal(...details), new Map(), status), failed, JSON.stringify(details));
     }
     assert.deepEqual(await deliveredAfter(refusal({ kind: "skipped" }), new Map(), status), alone({ kind: "skipped" }));
+    assert.deepEqual(await deliveredAfter(refusal({ kind: "skipped" }), new Map([["delivery", committed]]), status), alone(committed), "an earlier Run took it");
   }
 });
 

@@ -116,6 +116,11 @@ const unknownRefusals: readonly (readonly [code: string, ...details: readonly un
   ["host.capacity.history", { kind: "failed", failure: { tag: "unsupported", code: "host.capacity.history" }, deploymentId: 2 }],
   ["a code of a later release"],
   ["another code of a later release", { kind: "of a later release" }],
+  ["a code without its failure", { kind: "failed" }],
+  ["a code with a failure of a later release", { kind: "failed", failure: { tag: "ofLater", code: "later" } }],
+  ["a code with a text as its failure", { kind: "failed", failure: "later" }],
+  ["a code with a failure without a code", { kind: "failed", failure: { tag: "unsupported" } }],
+  ["a code with a failure of too much", { kind: "failed", failure: { tag: "unsupported", code: "a code with a failure of too much", cause: { $bigint: "no digits" } }, deploymentId: "later" }],
 ];
 for (const [code, ...details] of unknownRefusals) {
   test(`an instance that refuses a delivery with ${code}, which the ingress does not know, fails for that, and everybody else is reached`, async () => {
@@ -141,6 +146,32 @@ for (const [code, ...details] of unknownRefusals) {
       .then((answered) => { told = answered; });
     await temporal.settle(() => told !== undefined);
     assert.deepEqual(told?.notices.failed.map((failed) => [failed.code, failed.receiver]), [[code, { kind: "waits", processInstanceId: "L" }]]);
+  });
+}
+
+test("a delivery that was taken is answered as it was, with the Signals it threw, though the instance refuses its repeat with a code the ingress does not know", async () => {
+  const world = await hosted();
+  const { publish, answer, loses } = world;
+  let lost = false;
+  loses(({ label }) => {
+    if (lost || !label.startsWith("answer of") || !label.includes(`populationDeliver ${chainOf("R")}`)) return false;
+    refusing(world, "R", "a code of a later release");
+    // As in the chain's next Run, which carries the ledger and does not hold the Update.
+    updatesOf(world, "R").clear();
+    return lost = true;
+  });
+  assert.deepEqual(reached(await answer(publish("taken", "N"))), ["committed", "R", [["delivered", "L"]]]);
+  assert.equal(lost, true);
+});
+
+for (const [what, ...details] of [["no detail"], ["a detail of another shape", { revision: "later" }]] as const) {
+  test(`an instance that says it owes an earlier hand-off and names it with ${what} fails for that, and everybody else is reached`, async () => {
+    const world = await hosted(forked);
+    const { publish, broadcast, answer } = world;
+    await answer(broadcast("first", "S"));
+    refusing(world, "R", "earlier-emit-owed", ...details);
+    assert.deepEqual(failure(await answer(publish("refused", "Q"))), ["failed", "R", "earlier-emit-owed"]);
+    assert.deepEqual(reached(await answer(publish("behind", "Z"))), ["committed", "L", undefined]);
   });
 }
 

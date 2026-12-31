@@ -319,3 +319,11 @@ for (const [mark, reach] of marks) {
     assert.equal(outcome(await chain.send(completing("V"))), "committed");
   });
 }
+
+test("every Update an instance takes has a validator, which a full Run may refuse it by", async () => {
+  const updates = Object.values(await load("protocol") as object).flatMap((defined) => (defined as { readonly type?: unknown } | null)?.type === "update" ? [(defined as { readonly name: string }).name] : []);
+  const { handlers } = (await open(await alone(), true)).run();
+  const taken = [...handlers].filter(([name]) => updates.includes(name));
+  assert.equal(taken.length, 10, taken.map(([name]) => name).join());
+  assert.deepEqual(taken.filter(([, { validator }]) => validator === undefined), []);
+});

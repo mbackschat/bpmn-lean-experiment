@@ -107,9 +107,9 @@ test("a mark is read at each call", (context) => {
   assert.equal(runRoom[WayIn.Delivery]({ ...quiet, updates: 3 }).room, Room.TakeIfItFrees);
 });
 
-test("a refusal of a delivery means what its code says, and one with any other code, known here or not, ends the delivery", () => {
-  assert.deepEqual(["earlier-emit-owed", "run-goes-on"].map(deliveryRefusal), [DeliveryRefusal.OwesEarlier, DeliveryRefusal.GoesOn]);
-  for (const code of ["host.capacity.updates", "host.capacity.history", "host.capacity.ofALaterRelease", "a code of a later release", "toString", ""]) {
-    assert.equal(deliveryRefusal(code), DeliveryRefusal.Final, code);
+test("a refusal of a delivery means what its code says, and any code that no chain of this version refuses one with is unknown", () => {
+  assert.deepEqual(["earlier-emit-owed", "run-goes-on", "host.capacity.updates"].map(deliveryRefusal), [DeliveryRefusal.OwesEarlier, DeliveryRefusal.GoesOn, DeliveryRefusal.Full]);
+  for (const code of ["host.capacity.history", "host.capacity.ofALaterRelease", "a code of a later release", "toString", ""]) {
+    assert.equal(deliveryRefusal(code), DeliveryRefusal.Unknown, code);
   }
 });

@@ -282,7 +282,7 @@ export function updateFence(accepted: number, inFlight: number): CapacityBound |
  * The refusal of a new delivery, but for one that frees the Run (`refusedByFull`), and of a wake before Temporal accepts it, which so costs the Run no Update. A Run comes this far
  * only while something it waits for keeps it from continuing as new, and the whole population would wait with it for an answer.
  */
-export function populationFence(accepted: number): CapacityBound | null {
+export function populationFence(accepted: number): CapacityBound.Updates | null {
   return accepted >= chainCapacity.populationUpdatesPerRun ? CapacityBound.Updates : null;
 }
 
