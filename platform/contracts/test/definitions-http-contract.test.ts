@@ -60,6 +60,14 @@ test("decodes an exact deployed-definition result", () => {
   assert.deepEqual(decodeDefinitionDeployResult(input), input);
 });
 
+test("a deployment tells the callers of an older version only where there are any, or that they could not be counted", () => {
+  const deployed = { status: "deployed", definition: deployedDefinition, notices: [], timerStart: null };
+  for (const told of [{}, { callersBehind: 3 }, { callersBehind: null }]) {
+    assert.deepEqual(decodeDefinitionDeployResult({ ...deployed, ...told }), { ...deployed, ...told });
+  }
+  for (const callersBehind of [0, 1.5, "3", undefined]) assert.throws(() => decodeDefinitionDeployResult({ ...deployed, callersBehind }), /callersBehind/u);
+});
+
 const notice = { code: "reader.dataArrowIgnored", element: "Task_1", detail: "DataObjectReference_1" };
 
 test("decodes a deployment's notices in order, without interpreting their codes", () => {

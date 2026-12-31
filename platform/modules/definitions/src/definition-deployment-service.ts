@@ -8,6 +8,7 @@ import type {
   DefinitionNoticesReading,
   DefinitionResourceSelection,
   DefinitionVersionRegistrar,
+  RegisteredDefinition,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
   HumanTaskCatalogProjectionBinding,
@@ -41,6 +42,7 @@ import type {
   ExactArtifactStore,
   StoredDecisionFile,
 } from "./contracts.js";
+import { CallGraph } from "./definition-call-graph.js";
 import {
   cloneDefinitionMetadata,
   cloneDefinitionSource,
@@ -248,6 +250,7 @@ export class DefinitionDeploymentService {
           notices: [...modelNotices(compilation, catalog.catalog), ...numberNotices(processId, definition.version, plan, unreadable),
             ...runningOut === null ? [] : [runningOut], ...callNotices(registered)],
           timerStart: followedTimer,
+          callersBehind: await this.#callersBehind(processId, registered),
           definition: cloneDefinitionMetadata(definition),
         };
       }
@@ -361,6 +364,17 @@ export class DefinitionDeploymentService {
     const file = (await this.#repository.decisionFiles(reference)).find((stored) => stored.name === name);
     return file === undefined ? null
       : { name, sha256: file.sha256, bytes: await readRetainedDecisionFile(this.#artifacts, reference, file) };
+  }
+
+  /** One read; its failure changes nothing about the version, which the engine has, so the answer says only that nobody counted. */
+  async #callersBehind(processId: string, registered: RegisteredDefinition | null): Promise<number | null> {
+    try {
+      const names = new Set([processId, ...registered?.numbers.map((number) => number.processId) ?? []]);
+      return new CallGraph(await this.#repository.newestProcesses()).callersBehind(names);
+    } catch (error: unknown) {
+      this.#reportFailure(error);
+      return null;
+    }
   }
 
   /** The engine's answer for a version just stored; every failure to get one in time is told as the version's being stored and pending. */

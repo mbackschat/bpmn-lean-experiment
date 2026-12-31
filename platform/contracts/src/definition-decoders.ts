@@ -34,7 +34,9 @@ export function decodeDefinitionDeployResult(value: unknown): DefinitionDeployRe
   const status = readOwn(value, "status");
   switch (status) {
     case DefinitionDeployStatus.Deployed:
-      requireExactKeys(value, "deployment result", ["definition", "notices", "status", "timerStart"]);
+      const hasCallers = Object.hasOwn(value, "callersBehind");
+      requireExactKeys(value, "deployment result", ["definition", "notices", "status", "timerStart", ...hasCallers ? ["callersBehind"] : []]);
+      const callersBehind = hasCallers ? readOwn(value, "callersBehind") : null;
       const timerStart = readOwn(value, "timerStart");
       return {
         status,
@@ -44,6 +46,7 @@ export function decodeDefinitionDeployResult(value: unknown): DefinitionDeployRe
         ),
         notices: decodeNotices(readOwn(value, "notices")),
         timerStart: timerStart === null ? null : decodePublicTimerStart(timerStart, "timerStart"),
+        ...hasCallers ? { callersBehind: callersBehind === null ? null : requirePositiveSafeInteger(callersBehind, "callersBehind") } : {},
       };
     case DefinitionDeployStatus.Rejected:
       return decodeRejectedDefinition(value);

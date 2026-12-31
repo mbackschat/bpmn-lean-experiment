@@ -65,11 +65,18 @@ export class CallGraph {
       .filter(({ processId, version }) => this.#newest.get(processId)?.version === version)
       .flatMap((own) => {
         const reached = this.#reached(own, holder, called);
-        const oldest = reached.toSorted((left, right) => left.path.at(-1)!.version - right.path.at(-1)!.version)[0];
+        const isNewest = ({ available }: CallWay): number => available === null ? 1 : 0;
+        const oldest = reached.toSorted((left, right) => isNewest(left) - isNewest(right) || left.path.at(-1)!.version - right.path.at(-1)!.version)[0];
         return oldest === undefined ? [] : [{ caller: callerOf(own, holder), ...oldest, ...this.update(holder) }];
       }));
     const isBehind = ({ available, steps }: CallerInForce): number => available === null && steps.length === 0 ? 1 : 0;
     return callers.sort((left, right) => isBehind(left) - isBehind(right) || byText(left.caller.processId, right.caller.processId));
+  }
+
+  /** How many versions that starts and calls use call an older one of `called`. */
+  callersBehind(called: ReadonlySet<string>): number {
+    return [...this.#newest].filter(([processId, { version, holder }]) =>
+      this.#reached({ processId, version }, holder, called).some(({ available }) => available !== null)).length;
   }
 
   /** What `holder` calls of `called` from each process of its file that `isAsked`. */

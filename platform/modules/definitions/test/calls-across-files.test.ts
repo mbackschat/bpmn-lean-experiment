@@ -2,11 +2,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeDefinitionCallsResponse, definitionCallsPath } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, decodeDefinitionCallsResponse, decodeDefinitionDeployResult, definitionCallsPath } from "@bpmn-lean/platform-contracts";
 import type { DefinitionCallsResponse, PublicProcessVersion } from "@bpmn-lean/platform-contracts";
 import { CallerGateway } from "@bpmn-lean/platform-engine-gateway/testing";
 import { DefinitionRegistrationStatus, definitionCalledOvertakenCode } from "@bpmn-lean/platform-engine-gateway";
-import { DefinitionHttpRoutes, DefinitionStartService, versionReplacedCode } from "@bpmn-lean/platform-definitions";
+import { DefinitionHttpRoutes, DefinitionStartService, readCalledDefinition, versionReplacedCode } from "@bpmn-lean/platform-definitions";
 
 import { decisionPlatform, profile, standardReading, text } from "./support/decision-file-platform.ts";
 
@@ -54,7 +54,12 @@ function platform() {
     assert.equal(response!.status, 200);
     return decodeDefinitionCallsResponse(await response!.json());
   };
-  return { deployment, engine, definitions, routes, calls, deploy, state, failing, asked, reported, down, host };
+  const answer = async (bytes: Uint8Array): Promise<Readonly<{ status: string; callersBehind?: number | null }>> => {
+    const response = await routes.handle(new Request(`http://localhost/api/v1/definitions?sourceId=s&semanticProfile=${encodeURIComponent(profile.id)}`, {
+      method: "POST", headers: { "content-type": "application/xml" }, body: Uint8Array.from(bytes) }));
+    return decodeDefinitionDeployResult(await response!.json());
+  };
+  return { deployment, engine, definitions, routes, calls, answer, deploy, state, failing, asked, reported, down, host };
 }
 const unreported = { reportFailure: (error: unknown): never => { throw error; } };
 
@@ -88,6 +93,14 @@ test("a caller waits for a pending version of what it calls, is told so without 
   await deployment.reconcileAll(unreported);
   assert.deepEqual([await state("Check", 1), await state("Order", 1)], [{ state: "registered" }, { state: "registered" }]);
   assert.deepEqual(asked, ["Check/1", "Check/1", "Order/1"]);
+});
+
+test("a version stored while the engine's population ended is no matter of waiting", async () => {
+  const { deploy, failing } = platform();
+  failing.set("Check", [() => { throw new DiagnosedFailure(FailureDiagnosis.EnginePopulationGone); }]);
+  assert.deepEqual(await deploy(file({ id: "Check" })),
+    [409, "versionPending: Version 1 of `Check` is saved. The engine has not taken it yet, and waiting alone does not change that: whoever operates this platform has to " +
+      "look at its log. Do not send the file again."]);
 });
 
 test("a version overtaken by other deployments is told as saved", async () => {
@@ -181,6 +194,20 @@ test("a version tells the way to each version that it calls, what is newer and w
   assert.deepEqual((await order(2)).slice(2), [[["Check 2", null], ["Check 2 > Score 2", null]], [], []]);
 });
 
+test("the answer to a deployment counts the processes in use that call an older version, and says where it could not", async () => {
+  const { deployment, definitions, ...made } = platform();
+  const answered = async (...processes: readonly Process[]) => {
+    const { status, callersBehind } = await made.answer(file(...processes));
+    assert.equal(status, "deployed");
+    return callersBehind;
+  };
+  assert.deepEqual([await answered({ id: "Check" }), await answered({ id: "Order", calls: ["Check"] }), await answered({ id: "Return", calls: ["Order"] })], [undefined, undefined, undefined]);
+  assert.equal(await answered({ id: "Check" }), 2, "one of them through the other");
+  assert.equal(await answered({ id: "Order", calls: ["Check"] }), 1);
+  definitions.newestProcesses = async () => { throw new Error("the store does not answer"); };
+  assert.equal(await answered({ id: "Check" }), null, "the version is deployed all the same");
+});
+
 test("a called process is deployed before its callers through every step of a chain, one that two of them call once", async () => {
   const { calls, deploy } = platform();
   for (const processes of [{ id: "Rate" }, { id: "Score", calls: ["Rate"] }, { id: "Check", calls: ["Score"] }, { id: "Price", calls: ["Score"] }, { id: "Order", calls: ["Price", "Check"] }, { id: "Rate" }]) {
@@ -250,4 +277,27 @@ test("each list ends at its bound and says how many more there are", async () =>
   const { callersInForce, olderCallers } = await calls("Check", 1);
   assert.deepEqual([callersInForce.listed.length, callersInForce.more, olderCallers.listed.length, olderCallers.more], [50, 2, 50, 1]);
   assert.equal((await calls("Caller_50", 2)).calls!.listed.length, 1, "one beyond the bound is found on its own page");
+});
+
+test("the version that the engine names with a called task leads to the file it came with, through every call, and no further", async () => {
+  const { deploy, definitions } = await chain();
+  const order = { processId: "Order", version: 1 };
+  const [check, score] = [(await definitions.get({ processId: "Check", version: 1 }))!, (await definitions.get({ processId: "Score", version: 1 }))!];
+  const identityOf = ({ processId, version, source, semanticProfile }: typeof check) => ({ processId, version, sourceSha256: source.sha256, semanticProfile });
+  const named = (processId: string, version: number, sourceSha256: string) => ({ processId, version, sourceSha256 });
+  assert.deepEqual(await readCalledDefinition(definitions, order, named("Check", 1, check.source.sha256)), identityOf(check));
+  assert.deepEqual(await readCalledDefinition(definitions, order, named("Score", 1, score.source.sha256)), identityOf(score), "a call of the called one");
+  assert.deepEqual(await readCalledDefinition(definitions, order, named("Inner", 1, check.source.sha256)), identityOf(check), "another process of that file");
+  assert.equal(await readCalledDefinition(definitions, order, named("Check", 1, "f".repeat(64))), null);
+  assert.equal(await readCalledDefinition(definitions, order, named("Check", 2, "f".repeat(64))), null);
+  assert.equal(await readCalledDefinition(definitions, { processId: "Order", version: 9 }, named("Check", 1, check.source.sha256)), null);
+  const get = definitions.get.bind(definitions);
+  definitions.get = async (reference) => reference.processId === "Check" ? null : await get(reference);
+  assert.equal(await readCalledDefinition(definitions, order, named("Check", 1, check.source.sha256)), null, "a lost file");
+  definitions.get = get;
+  // The first number belongs to another file's second process.
+  await deploy(file({ id: "Credit" }, { id: "Rate" }));
+  await deploy(file({ id: "Return", calls: ["Rate"] }));
+  const credit = (await definitions.get({ processId: "Credit", version: 1 }))!;
+  assert.deepEqual(await readCalledDefinition(definitions, { processId: "Return", version: 1 }, named("Rate", 1, credit.source.sha256)), identityOf(credit));
 });

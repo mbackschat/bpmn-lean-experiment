@@ -665,6 +665,7 @@ function toPublicDeployment(
         definition: toPublicDefinition(result.definition),
         notices: result.notices.map(toPublicNotice),
         timerStart: result.timerStart,
+        ...result.callersBehind === 0 ? {} : { callersBehind: result.callersBehind },
       };
     case DefinitionDeploymentStatus.Rejected: {
       const [first, ...remainder] = result.diagnostics.map(toPublicDiagnostic);

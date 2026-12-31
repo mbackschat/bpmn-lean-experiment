@@ -138,6 +138,8 @@ export type DeployedDefinitionDeployment = Readonly<{
   definition: DefinitionMetadata;
   /** The version's timer after the engine was asked; `null` for a version without one. */
   timerStart: PublicTimerStart | null;
+  /** The processes in use that call an older version of one of the file's, `null` where they could not be counted. */
+  callersBehind: number | null;
 }>;
 
 export type RejectedDefinitionDeployment = Readonly<{

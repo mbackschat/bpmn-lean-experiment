@@ -97,6 +97,11 @@ export type DeployedDefinitionResult = Readonly<{
   notices: readonly DeploymentNotice[];
   /** The version's timer as it stands now, which is not always as the deployment chose: `setBy` tells why. `null` for a version without a Timer start. */
   timerStart: PublicTimerStart | null;
+  /**
+   * How many processes in use still call an older version of a process of this file, directly or through others: each has to be deployed
+   * again to call the new one. Absent where there is none, `null` where they could not be counted. The page of the version names them.
+   */
+  callersBehind?: number | null;
 }>;
 
 export type RejectedDefinitionResult = Readonly<{
