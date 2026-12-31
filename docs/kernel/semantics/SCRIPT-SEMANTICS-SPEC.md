@@ -83,7 +83,6 @@ The CIB comparison holds for a Script Task that reads only String, Boolean, Null
 - Reads of a List, Map or `stringList` variable: CIB hands GraalJS host objects whose members and `Object.keys` differ from the kernel's frozen values (P1).
 - A string result CIB cannot store: one over 4,000 characters fails CIB's command in persistence on H2 (P1), and the kernel answers `unsupported` for every string beyond its own bound, which counts bytes: it stores 4,001 to 8,192 characters of one byte, and refuses fewer than 4,000 where most take three.
 - An incident retry after a variable changed: the kernel evaluates the activation's snapshot again, CIB's job re-reads the live variables (CIB-EXT-0048's boundary).
-- A variable named like a built-in: which of the two CIB's scripts read is not settled by its source, and the schedule `name-object` asks it.
 - A script that needs more time than the host's deadline or more than its 64 MB of memory, typed arrays apart, which CIB runs as long as its process holds.
 - A script that uses `execution` or `Java`, which CIB runs with host access (P1) and the kernel answers `unsupported`.
 - A Script failure caught by an Error catch that names a Java exception class, CIB-EXT-0029's boundary.
