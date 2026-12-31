@@ -9,6 +9,8 @@
  * free by every admission (`holdReserveBytes`). The view follows from the state alone, so the next Run finds the same places;
  * a digest of the keys fails the Workflow Task if it ever does not, and nothing is lost.
  */
+import { nestsTooDeep } from "@bpmn-lean/kernel";
+
 import { canonicalBytes, CapacityBound, capacityCode, chainCapacity, digestOf, utf8Bytes } from "./capacity.js";
 import { HoldReason, HoldReceived, type CarriedHolds, type CommandResult, type HeldStep, type HoldRelease, type ReleaseReceipt, type ToldHeldStep } from "./host-contract.js";
 import type { Line } from "./effect-slots.js";
@@ -119,10 +121,11 @@ export function sameOccurrence(one: HeldStep["occurrence"], other: HeldStep["occ
 /** The refusal of a release that is none (`readsAsRelease`). */
 export const malformedRelease = "malformed-release";
 
-/** Whether what arrived as a release has a release's members, so that judging it can only find a hold or none. */
+/** Whether what arrived as a release has a release's members and no more levels than `canonicalJson` can follow, so that judging it can only find a hold or none. */
 export function readsAsRelease(release: Readonly<Record<keyof HoldRelease, unknown>> | null): boolean {
   return typeof release === "object" && release !== null && typeof release.life === "string" && Number.isSafeInteger(release.number) &&
-    typeof release.commandId === "string" && typeof release.occurrence === "object" && release.occurrence !== null;
+    typeof release.commandId === "string" && typeof release.occurrence === "object" && release.occurrence !== null &&
+    !nestsTooDeep(release);
 }
 
 /** The receipt of the release `commandId`, which used its permission before, as `first` says that its chain remembers (`input-ledger.ts`). */
