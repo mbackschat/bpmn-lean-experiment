@@ -969,8 +969,8 @@ test("Messages of about 60 KB to an instance whose service is silent are refused
   try {
     await served(async () => {
       const ingress = await createdPopulation(environment.client, queue, population, config);
-      for (const [id, deployed] of [[full, program], [other, listener]] as const) {
-        const answer = await ingress.registerDeployment({ deploymentRequestId: id, label: null, digest: id, program: deployed });
+      for (const [id, digest, deployed] of [[full, "large", program], [other, "listener", listener]] as const) {
+        const answer = await ingress.registerDeployment({ deploymentRequestId: id, label: null, digest, program: deployed });
         assert.ok("deploymentId" in answer, JSON.stringify(answer));
         const started = await processes.start({ workflowId: id, program: deployed, config, population: { population, deploymentId: answer.deploymentId },
           start: { kind: "start", commandId: `start-${id}`, instanceId: id, variables: [] } });
