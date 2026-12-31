@@ -42,8 +42,8 @@ export class PostgresqlIncidentMutationAggregation implements IncidentMutationAg
   async findIncident(incidentId: PublicEffectIncidentId): Promise<ProjectionRead<PublicIncident> | null> {
     const interaction = { kind: "retryIncident", incidentId } as const;
     const stored = await this.options.lookup.find(interaction);
-    if (stored !== null && stored.incident !== null && stored.observedAtEpochMs !== null && stored.registration.observation !== "closed") {
-      return { value: stored.incident, freshness: { observedAfterEpochMs: stored.observedAtEpochMs, maxAgeMs: this.options.maxAgeMs } };
+    if (stored !== null && stored.incident !== null && stored.observed !== null && stored.registration.observation !== "closed") {
+      return { value: stored.incident, freshness: { observedAfterEpochMs: stored.observed.atEpochMs, nowEpochMs: stored.observed.nowEpochMs, maxAgeMs: this.options.maxAgeMs } };
     }
     const registration = stored?.registration ?? await this.#registrationNamed(interaction);
     if (registration === null) return null;

@@ -68,7 +68,7 @@ test("serves the exact projected page and canonical export bytes", async () => {
 
 test("shared projected reads add freshness only to successful page and export responses", async () => {
   let projectedCalls = 0;
-  const freshness = { observedAfterEpochMs: 8_388_001, maxAgeMs: 5_000 };
+  const freshness = { observedAfterEpochMs: 8_388_001, nowEpochMs: 8_388_500, maxAgeMs: 5_000 };
   const routes = new ExecutionPublicationHttpRoutes({
     actors: { resolveActor: () => ({ id: "operator-1", groups: ["operators"] }) },
     authorization: { decide: () => OperationsAuthorizationDecision.Permitted },
@@ -97,6 +97,7 @@ test("shared projected reads add freshness only to successful page and export re
     const response = await routes.handle(request(path));
     assert.equal(response?.status, 200);
     assert.equal(response?.headers.get("Bpmn-Projection-Observed-After-Epoch-Ms"), "8388001");
+    assert.equal(response?.headers.get("Bpmn-Projection-Now-Epoch-Ms"), "8388500");
     assert.equal(response?.headers.get("Bpmn-Projection-Max-Age-Ms"), "5000");
   }
   assert.equal(projectedCalls, 2);

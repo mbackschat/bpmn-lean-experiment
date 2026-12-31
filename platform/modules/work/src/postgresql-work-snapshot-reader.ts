@@ -1,4 +1,4 @@
-import { agedReadingsNow, decodeUnreadCause, DiagnosedFailure, everyInstanceAskedSince, FailureDiagnosis, UnreadCause } from "@bpmn-lean/platform-contracts";
+import { agedReadingsNow, decodeUnreadCause, DiagnosedFailure, everyInstanceAskedSince, FailureDiagnosis, nowOfReadings, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { AgeOfReadings, ProjectionRead, PublicUnreadInstance, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -138,11 +138,10 @@ const workSnapshotReadSql = `
   LEFT JOIN bpmn_platform.fresh_readings AS fresh ON fresh.process_instance_id = process.process_instance_id
   LEFT JOIN bpmn_platform.work_instance_readings AS part ON part.process_instance_id = process.process_instance_id
   LEFT JOIN bpmn_platform.work_open_tasks AS task ON task.process_instance_id = process.process_instance_id
-  LEFT JOIN bpmn_platform.work_claims AS claim
-    ON claim.hosting_process_instance_id = task.process_instance_id
-      AND claim.task_process_instance_id = task.task_process_instance_id
-      AND claim.element_id = task.element_id
-      AND claim.activation = task.activation
+  LEFT JOIN bpmn_platform.work_claims AS claim ON claim.hosting_process_instance_id = task.process_instance_id
+    AND claim.task_process_instance_id = task.task_process_instance_id
+    AND claim.element_id = task.element_id
+    AND claim.activation = task.activation
   ORDER BY
     process.population_ordinal ASC,
     task.worklist_priority DESC NULLS LAST,
@@ -257,7 +256,10 @@ function withChanges(earlier: DecodedRead, rows: readonly ChangeRow[]): DecodedR
 function asOfNow(decoded: DecodedRead, maxAgeMs: number): ProjectionRead<SystemWorkSnapshot> {
   const read = withLaterActions(decoded);
   const aged = agedReadingsNow([...decoded.instances.values()].map(({ readEpochMs }) => readEpochMs), decoded.age, maxAgeMs);
-  return aged === null ? read : { ...read, value: { ...read.value, aged } };
+  return {
+    value: aged === null ? read.value : { ...read.value, aged },
+    freshness: read.freshness === null ? null : { ...read.freshness, nowEpochMs: nowOfReadings(decoded.age) },
+  };
 }
 
 /**
@@ -368,7 +370,7 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number, askedAtM
         ...(lostRecords === 0 ? {} : { lostRecords }),
         ...(askedSince === null ? {} : { everyInstanceAskedSinceEpochMs: askedSince }),
       },
-      freshness: { observedAfterEpochMs, maxAgeMs },
+      freshness: { observedAfterEpochMs, nowEpochMs, maxAgeMs },
     },
     damaged,
   };

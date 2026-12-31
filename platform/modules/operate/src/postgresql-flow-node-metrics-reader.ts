@@ -7,6 +7,7 @@ import {
 import type {
   DeployedDefinitionVersion,
   FlowNodeMetricsResult,
+  ProjectionFreshness,
   ProjectionRead,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -262,7 +263,7 @@ function decodeMetricsRead(
     }
     tally.add(contribution);
   }
-  return available(tally.result(definition, Math.max(nonnegative(first.lost_records), withoutRecord)), observedAfterEpochMs, maxAgeMs);
+  return available(tally.result(definition, Math.max(nonnegative(first.lost_records), withoutRecord)), { observedAfterEpochMs, nowEpochMs, maxAgeMs });
 }
 
 function decodeTotals(row: MetricsReadRow): StepTotals {
@@ -352,14 +353,13 @@ function requireExactRegistration(
 
 function available(
   value: FlowNodeMetricsResult,
-  observedAfterEpochMs: number,
-  maxAgeMs: number,
+  freshness: ProjectionFreshness,
 ): PostgresqlProjectionRead<FlowNodeMetricsResult> {
   return {
     kind: PostgresqlProjectionReadKind.Available,
     read: {
       value: structuredClone(value),
-      freshness: { observedAfterEpochMs, maxAgeMs },
+      freshness,
     },
   };
 }

@@ -72,7 +72,7 @@ test("the task list says that instances without a record exist, asks for them be
   const list = async (hasUnrecordedInstances: () => Promise<boolean>, reporter = unexpectedInternalFailure) => {
     const routes = createRoutes({ listTasks: async () => {
       order.push("list");
-      return { value: { tasks: [] }, freshness: { observedAfterEpochMs: 1, maxAgeMs: 5_000 } };
+      return { value: { tasks: [] }, freshness: { observedAfterEpochMs: 1, nowEpochMs: 2, maxAgeMs: 5_000 } };
     } }, undefined, reporter, hasUnrecordedInstances);
     return await routes.handle(new Request("http://platform.test/api/v1/work-tasks"));
   };
@@ -88,7 +88,7 @@ test("adds exact freshness headers only to a shared Work list success", async ()
   const routes = createRoutes({
     listTasks: async () => ({
       value: { tasks: [] },
-      freshness: { observedAfterEpochMs: 1_234, maxAgeMs: 5_000 },
+      freshness: { observedAfterEpochMs: 1_234, nowEpochMs: 1_300, maxAgeMs: 5_000 },
     }),
   });
 

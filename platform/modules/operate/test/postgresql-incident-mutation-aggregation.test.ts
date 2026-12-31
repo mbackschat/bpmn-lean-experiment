@@ -138,7 +138,7 @@ function finding({ incident: entry, old = false, closed = false, registered = tr
   const hosting = { ...registration(1, "host", "locator"), observation: closed ? "closed" : "active" } as const;
   const aggregation = new PostgresqlIncidentMutationAggregation({
     lookup: {
-      find: async (interaction) => entry === undefined ? null : { ...stored(hosting, entry, interaction), ...(old ? { observedAtEpochMs: null } : {}) },
+      find: async (interaction) => entry === undefined ? null : { ...stored(hosting, entry, interaction), ...(old ? { observed: null } : {}) },
     },
     repository: { getRegistration: async (id) => registered && id === "host" ? hosting : null },
     gateway: { observeIncidents: async ({ hostingProcessInstanceId }) => { asked.push(hostingProcessInstanceId); return engine; } },
@@ -161,7 +161,7 @@ test("a stored entry is enough for an action however old it is, and shown withou
     const { aggregation, asked } = finding({ incident: entry, old, engine: observed(entry) });
     assert.deepEqual((await aggregation.publishedSubject(retry))?.subject, { incident: keptIncident(entry.incident), interaction: retry });
     assert.deepEqual(asked, []);
-    assert.deepEqual(await aggregation.findIncident(retry.incidentId), { value: entry, freshness: old ? null : { observedAfterEpochMs: 5, maxAgeMs: 1_000 } });
+    assert.deepEqual(await aggregation.findIncident(retry.incidentId), { value: entry, freshness: old ? null : { observedAfterEpochMs: 5, nowEpochMs: 6, maxAgeMs: 1_000 } });
     assert.deepEqual(asked, old ? ["host"] : []);
   }
   const gone = finding({ incident: entry, old: true, engine: observed() });
@@ -227,7 +227,7 @@ test("one stored entry is decoded alone, and damage in its row is told with its 
   const bytes = (text: string) => Buffer.from(text, "utf8");
   const process = {
     ordinal: "4", process_instance_id: bytes("caller"), process_id: bytes("Process_Incident"), definition_version: "1", source_sha256: "a".repeat(64),
-    public_identity_json: JSON.stringify(hosting.instance), process_locator: bytes("locator"), observation: "active", observed_at_epoch_ms: 5, fresh: true,
+    public_identity_json: JSON.stringify(hosting.instance), process_locator: bytes("locator"), observation: "active", observed_at_epoch_ms: 5, now_epoch_ms: 6, fresh: true,
   };
   const value: PublicIncident = { ...entry, hostingInstance: hosting.instance };
   const row = {
@@ -235,8 +235,8 @@ test("one stored entry is decoded alone, and damage in its row is told with its 
     incident_json: JSON.stringify(value), held_steps_json: null,
   };
   const lookup = (rows: readonly object[]) => new PostgresqlIncidentLookup({ runtime: { query: async () => ({ rows }) } as never, maxAgeMs: 1 });
-  assert.deepEqual(await lookup([row]).find(retry), { registration: hosting, subject: { incident: keptIncident(entry.incident), interaction: retry }, incident: value, observedAtEpochMs: 5 });
-  assert.equal((await lookup([{ ...row, fresh: false }]).find(retry))?.observedAtEpochMs, null);
+  assert.deepEqual(await lookup([row]).find(retry), { registration: hosting, subject: { incident: keptIncident(entry.incident), interaction: retry }, incident: value, observed: { atEpochMs: 5, nowEpochMs: 6 } });
+  assert.equal((await lookup([{ ...row, fresh: false }]).find(retry))?.observed, null);
   assert.equal(await lookup([]).find(retry), null);
   for (const damaged of [[row, row], [{ ...row, incident_generation: "2" }], [{ ...row, incident_json: "{}" }], [{ ...row, public_identity_json: null }]]) {
     await assert.rejects(lookup(damaged).find(retry), (error: unknown) => error instanceof IncidentSnapshotUnavailableError && error.cause !== undefined);
@@ -254,7 +254,7 @@ function stored(hosting: OperateProcessRegistration, entry: PublicIncident, inte
     registration: structuredClone(hosting),
     subject: offered && interaction.kind !== "releaseHeldStep" ? { incident: keptIncident(entry.incident), interaction } : null,
     incident: structuredClone(entry),
-    observedAtEpochMs: 5,
+    observed: { atEpochMs: 5, nowEpochMs: 6 },
   };
 }
 

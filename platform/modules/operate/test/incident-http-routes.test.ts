@@ -138,7 +138,7 @@ test("a search reaches the list as it was typed, and one that is none or too lon
 test("adds shared freshness only to successful projected list and detail responses", async () => {
   const routes = createRoutes({
     calls: counters(),
-    freshness: { observedAfterEpochMs: 8388001, maxAgeMs: 5_000 },
+    freshness: { observedAfterEpochMs: 8388001, nowEpochMs: 8388500, maxAgeMs: 5_000 },
   });
   const list = await routes.handle(request("/api/v1/incidents"));
   const detail = await routes.handle(request(
@@ -158,7 +158,7 @@ test("adds shared freshness only to successful projected list and detail respons
   const unavailable = await createRoutes({
     calls: counters(),
     aggregateFailure: new IncidentSnapshotUnavailableError(),
-    freshness: { observedAfterEpochMs: 8388001, maxAgeMs: 5_000 },
+    freshness: { observedAfterEpochMs: 8388001, nowEpochMs: 8388500, maxAgeMs: 5_000 },
   }).handle(request("/api/v1/incidents"));
   assert.equal(unavailable?.status, 503);
   assert.equal(unavailable?.headers.get("Bpmn-Projection-Observed-After-Epoch-Ms"), null);
@@ -327,7 +327,7 @@ test("one incident is served without the list, and one nobody can tell of now is
   let known = true;
   let failure: Error = new IncidentEntryNotFoundError();
   const routes = createRoutes({ calls, unread, findIncident: async (id) => {
-    if (id.effectId.elementId === incident.incident.id.effectId.elementId) return { value: incident, freshness: { observedAfterEpochMs: 7, maxAgeMs: 5_000 } };
+    if (id.effectId.elementId === incident.incident.id.effectId.elementId) return { value: incident, freshness: { observedAfterEpochMs: 7, nowEpochMs: 8, maxAgeMs: 5_000 } };
     if (known) return null;
     throw failure;
   } });
@@ -537,7 +537,7 @@ function createRoutes(options: Readonly<{
   actorFailure?: Error;
   aggregateFailure?: Error;
   reportInternalFailure?: InternalFailureReporter;
-  freshness?: Readonly<{ observedAfterEpochMs: number; maxAgeMs: number }>;
+  freshness?: Readonly<{ observedAfterEpochMs: number; nowEpochMs: number; maxAgeMs: number }>;
   mutationResult?: IncidentMutationResult;
   unread?: PublicIncidentSnapshot["unread"];
   /** Without it the one incident of the snapshot is found, and nothing else. */

@@ -334,6 +334,7 @@ function decodeRead(
       value: structuredClone(value),
       freshness: {
         observedAfterEpochMs,
+        nowEpochMs,
         maxAgeMs,
       },
     },

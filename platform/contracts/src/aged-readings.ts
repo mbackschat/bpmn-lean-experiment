@@ -39,10 +39,13 @@ export type AgeOfReadings = Readonly<{
 }>;
 
 /** `publicAgedReadings` for whoever gets the list now. */
-export function agedReadingsNow(
-  readings: readonly number[], { openInstances, lastReadingEpochMs, nowEpochMs, askedAtMs }: AgeOfReadings, maxAgeMs: number,
-): PublicAgedReadings | null {
-  return publicAgedReadings(readings, { openInstances, lastReadingEpochMs, nowEpochMs: nowEpochMs + performance.now() - askedAtMs, maxAgeMs });
+export function agedReadingsNow(readings: readonly number[], age: AgeOfReadings, maxAgeMs: number): PublicAgedReadings | null {
+  return publicAgedReadings(readings, { openInstances: age.openInstances, lastReadingEpochMs: age.lastReadingEpochMs, nowEpochMs: nowOfReadings(age), maxAgeMs });
+}
+
+/** What time it is now by the clock of the store. */
+export function nowOfReadings({ nowEpochMs, askedAtMs }: Pick<AgeOfReadings, "nowEpochMs" | "askedAtMs">): number {
+  return nowEpochMs + Math.ceil(performance.now() - askedAtMs);
 }
 
 /**

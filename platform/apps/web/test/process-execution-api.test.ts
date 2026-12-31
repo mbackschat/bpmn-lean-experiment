@@ -139,7 +139,7 @@ test("reads one complete publication only from contiguous HTTP pages", async () 
 });
 
 test("a server that says how fresh its reading is follows its instances by itself, and one in local mode says nothing", async () => {
-  for (const [headers, inLocalMode] of [[{}, true], [projectionFreshnessResponseHeaders({ observedAfterEpochMs: 1, maxAgeMs: 1_000 }), false]] as const) {
+  for (const [headers, inLocalMode] of [[{}, true], [projectionFreshnessResponseHeaders({ observedAfterEpochMs: 1, nowEpochMs: 1, maxAgeMs: 1_000 }), false]] as const) {
     const api = new ProcessExecutionApiClient("https://platform.test", async () => Response.json(page(), { headers }));
     assert.equal((await api.getComplete(instance)).inLocalMode, inLocalMode);
   }

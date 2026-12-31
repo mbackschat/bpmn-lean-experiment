@@ -79,6 +79,10 @@ test("a list says how old it is as soon as it is too old when somebody gets it, 
   // The one entry was 1 ms old when the store answered, and 60 seconds are permitted.
   state.during = () => { nowMs += 100; };
   assert.equal(await aged(), undefined);
+  // Whoever gets the kept answer later counts its age on from the time that this one tells.
+  assert.deepEqual((await reader.read()).freshness, { observedAfterEpochMs: 999, nowEpochMs: 1_100, maxAgeMs: 60_000 });
+  nowMs = 7_000;
+  assert.equal((await reader.read()).freshness?.nowEpochMs, 3_000);
   nowMs = 64_999;
   assert.equal(await aged(), undefined);
   nowMs = 65_000;

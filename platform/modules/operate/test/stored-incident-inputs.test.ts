@@ -104,7 +104,7 @@ test("a stored reading of an earlier release leaves its instance unread, never w
 
 test("an action on such a stored reading is told as not possible now, and one on a new reading finds its incident", async () => {
   const find = async (effect: object) => await new PostgresqlIncidentLookup({
-    runtime: { query: async () => ({ rows: [{ ...columns, ...stored(effect), held_steps_json: null, observed_at_epoch_ms: 999, fresh: true }] }) } as never, maxAgeMs: 1_000,
+    runtime: { query: async () => ({ rows: [{ ...columns, ...stored(effect), held_steps_json: null, observed_at_epoch_ms: 999, now_epoch_ms: 1_000, fresh: true }] }) } as never, maxAgeMs: 1_000,
   }).find(interaction);
   await assert.rejects(find({ arguments: [] }), IncidentSnapshotUnavailableError);
   const found = await find({ withheldInputs: 3 });

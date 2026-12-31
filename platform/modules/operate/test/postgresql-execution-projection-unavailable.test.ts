@@ -231,7 +231,7 @@ const freshnessOf = async (changed: Row) => {
 };
 
 test("names the time at which the history was confirmed last", async () => {
-  assert.deepEqual(await freshnessOf({ now_epoch_ms: "1940", confirmed_at_epoch_ms: "940" }), { observedAfterEpochMs: 940, maxAgeMs: 1_000 });
+  assert.deepEqual(await freshnessOf({ now_epoch_ms: "1940", confirmed_at_epoch_ms: "940" }), { observedAfterEpochMs: 940, nowEpochMs: 1_940, maxAgeMs: 1_000 });
   assert.deepEqual(await freshnessOf({ now_epoch_ms: "1941", confirmed_at_epoch_ms: "940" }), { kind: "unavailable" });
 });
 
@@ -240,6 +240,6 @@ test("serves a finished instance of which nobody knows when it was confirmed las
   const finished = { observation: "closed", current_process_status: "completed", occurrence_open_count: "0",
     current_json: canonical({ ...secondPage().current, state: { ...secondPage().current!.state, status: "completed", openWaits: [] } }) };
   for (const unconfirmed of [{}, { confirmed_at_epoch_ms: null }]) {
-    assert.deepEqual(await freshnessOf({ ...finished, ...unconfirmed }), { observedAfterEpochMs: 1_000, maxAgeMs: 1_000 }, JSON.stringify(unconfirmed));
+    assert.deepEqual(await freshnessOf({ ...finished, ...unconfirmed }), { observedAfterEpochMs: 1_000, nowEpochMs: 1_000, maxAgeMs: 1_000 }, JSON.stringify(unconfirmed));
   }
 });

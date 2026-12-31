@@ -1,10 +1,13 @@
 export const ProjectionFreshnessHttpHeader = {
   ObservedAfterEpochMs: "Bpmn-Projection-Observed-After-Epoch-Ms",
+  NowEpochMs: "Bpmn-Projection-Now-Epoch-Ms",
   MaxAgeMs: "Bpmn-Projection-Max-Age-Ms",
 } as const;
 
 export type ProjectionFreshness = Readonly<{
   observedAfterEpochMs: number;
+  /** The time of the answer by the same clock, so that whoever keeps it can count its age on without comparing two clocks. */
+  nowEpochMs: number;
   maxAgeMs: number;
 }>;
 
@@ -22,6 +25,7 @@ export function projectionFreshnessResponseHeaders(
     "projection observed-after epoch",
     0,
   );
+  const nowEpochMs = requireSafeInteger(value.nowEpochMs, "projection now epoch", 0);
   const maxAgeMs = requireSafeInteger(
     value.maxAgeMs,
     "projection maximum age",
@@ -29,7 +33,20 @@ export function projectionFreshnessResponseHeaders(
   );
   return {
     [ProjectionFreshnessHttpHeader.ObservedAfterEpochMs]: String(observedAfterEpochMs),
+    [ProjectionFreshnessHttpHeader.NowEpochMs]: String(nowEpochMs),
     [ProjectionFreshnessHttpHeader.MaxAgeMs]: String(maxAgeMs),
+  };
+}
+
+/** What the headers of an answer tell of its age, `null` where there are none, as in local mode. */
+export function decodeProjectionFreshness(headers: Pick<Headers, "get">): ProjectionFreshness | null {
+  const told = [ProjectionFreshnessHttpHeader.ObservedAfterEpochMs, ProjectionFreshnessHttpHeader.NowEpochMs, ProjectionFreshnessHttpHeader.MaxAgeMs].map((name) => headers.get(name));
+  if (told.every((text) => text === null)) return null;
+  const [observedAfterEpochMs, nowEpochMs, maxAgeMs] = told.map((text) => text !== null && /^[0-9]{1,16}$/u.test(text) ? Number(text) : NaN);
+  return {
+    observedAfterEpochMs: requireSafeInteger(observedAfterEpochMs!, "projection observed-after epoch", 0),
+    nowEpochMs: requireSafeInteger(nowEpochMs!, "projection now epoch", 0),
+    maxAgeMs: requireSafeInteger(maxAgeMs!, "projection maximum age", 1),
   };
 }
 

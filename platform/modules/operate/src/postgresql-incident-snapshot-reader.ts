@@ -10,6 +10,7 @@ import {
   DiagnosedFailure,
   FailureDiagnosis,
   everyInstanceAskedSince,
+  nowOfReadings,
   UnreadCause,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -99,7 +100,7 @@ export class PostgresqlIncidentSnapshotReader {
       const searched = await searchedParts(withLaterActions({ ...parts, aged: null }, readings), search);
       const aged = agedReadingsNow([...readings.values()].map(({ readEpochMs }) => readEpochMs), age, this.#options.maxAgeMs);
       const list = currentIncidentList({ ...searched, aged }, this.#options.shownEntries);
-      return { value: structuredClone(decodePublicIncidentSnapshot(list)), freshness: { ...freshness } };
+      return { value: structuredClone(decodePublicIncidentSnapshot(list)), freshness: { ...freshness, nowEpochMs: nowOfReadings(age) } };
     } catch (error: unknown) {
       throw new IncidentSnapshotUnavailableError(error);
     }
@@ -309,7 +310,7 @@ function decodeRead(
     },
     readings,
     age: { openInstances: instances.size, lastReadingEpochMs, nowEpochMs, askedAtMs },
-    freshness: { observedAfterEpochMs, maxAgeMs },
+    freshness: { observedAfterEpochMs, nowEpochMs, maxAgeMs },
     damaged,
   };
 }

@@ -119,7 +119,7 @@ test("adds shared freshness only to successful metrics responses", async () => {
     aggregation: {
       get: async () => ({
         value: result,
-        freshness: { observedAfterEpochMs: 8_388_001, maxAgeMs: 5_000 },
+        freshness: { observedAfterEpochMs: 8_388_001, nowEpochMs: 8_388_500, maxAgeMs: 5_000 },
       }),
     },
     reportInternalFailure: unexpectedInternalFailure,

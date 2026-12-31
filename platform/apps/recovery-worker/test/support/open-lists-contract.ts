@@ -596,7 +596,7 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     await p.look();
     const found = async () => [
       (await p.taskLookup.find(present))?.registration.instance.processInstanceId,
-      ...[await p.incidentLookup.find(retry("held-1")), await p.incidentLookup.find(release("held-1"))].flatMap((entry) => [entry?.registration.instance.processInstanceId, entry?.observedAtEpochMs != null]),
+      ...[await p.incidentLookup.find(retry("held-1")), await p.incidentLookup.find(release("held-1"))].flatMap((entry) => [entry?.registration.instance.processInstanceId, entry?.observed != null]),
     ];
     assert.deepEqual(await found(), ["held-1", "held-1", true, "held-1", true]);
     assert.equal(await p.taskLookup.find(absent), null);

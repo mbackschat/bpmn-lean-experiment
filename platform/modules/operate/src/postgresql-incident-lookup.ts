@@ -13,12 +13,13 @@ import { decodePostgresqlOperateRegistration } from "./postgresql-process-instan
 import { requireProjectionMaximumAge } from "./postgresql-projection-read.js";
 import { encodePostgresqlByteText } from "./process-instance-values.js";
 
-/** `subject` is `null` where the stored incident does not offer the action asked for, and `observedAtEpochMs` where the reading is older than permitted or than an action on the instance. */
+/** `subject` is `null` where the stored incident does not offer the action asked for, and `observed` where the reading is older than permitted or than an action on the instance. */
 export type StoredIncidentSubject = Readonly<{
   registration: OperateProcessRegistration;
   subject: PublishedSubject | null;
   incident: PublicIncident | null;
-  observedAtEpochMs: number | null;
+  /** Up to when it is known to hold, and the time of the answer. */
+  observed: Readonly<{ atEpochMs: number; nowEpochMs: number }> | null;
 }>;
 
 /**
@@ -54,7 +55,7 @@ export class PostgresqlIncidentLookup {
         incidents: incident === null ? [] : [{ incident: incident.incident, interactions: incident.availableInteractions }],
         heldSteps: row.held_steps_json === null ? [] : decodeStoredHeldSteps(row.held_steps_json),
       }, interaction);
-      return { registration, subject, incident, observedAtEpochMs: row.fresh === true ? Number(row.observed_at_epoch_ms) : null };
+      return { registration, subject, incident, observed: row.fresh === true ? { atEpochMs: Number(row.observed_at_epoch_ms), nowEpochMs: Number(row.now_epoch_ms) } : null };
     } catch (error: unknown) {
       throw new IncidentSnapshotUnavailableError(error);
     }
@@ -126,6 +127,7 @@ const storedEntrySql = ({ table, named, instance, columns }: StoredEntries) => `
     process.process_locator,
     process.observation,
     ${freshSql} AS observed_at_epoch_ms,
+    floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now_epoch_ms,
     ${freshSql} >= floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1::bigint AND NOT ${isActedOnSinceSql("reading")} AS fresh,
     matching.incident_process_instance_id,
     matching.incident_element_id,
@@ -139,4 +141,4 @@ const storedEntrySql = ({ table, named, instance, columns }: StoredEntries) => `
   LEFT JOIN bpmn_platform.operate_process_instances AS process ON process.process_instance_id = matching.hosting_id
 `;
 
-type StoredEntryRow = SnapshotIncidentRow & Readonly<{ held_steps_json: unknown; observed_at_epoch_ms: unknown; fresh: unknown }>;
+type StoredEntryRow = SnapshotIncidentRow & Readonly<{ held_steps_json: unknown; observed_at_epoch_ms: unknown; now_epoch_ms: unknown; fresh: unknown }>;
