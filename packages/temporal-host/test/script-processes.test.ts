@@ -234,8 +234,9 @@ test("a Script is refused once no process could be started for as long as it wai
       return performance.now() - begun;
     };
     const [long, short] = await Promise.all([waited(30_000), waited(150)]);
-    assert.ok(long >= 400 && long < 5_000, String(long));
-    assert.ok(short >= 149 && short < 400, String(short));
+    // Node counts a timer from the time its loop last read, so one ends earlier than asked by what ran in that turn before it.
+    assert.ok(long >= 350 && long < 5_000, String(long));
+    assert.ok(short >= 100 && short < 350, String(short));
   });
   assert.deepEqual([scriptProcessLimits.startAgainMs, scriptProcessLimits.giveUpMs], [1_000, 10_000]);
 });
