@@ -27,6 +27,7 @@ const histories = ["work_audit_outbox", "operate_incident_action_audit_outbox"] 
 type PlanNode = Readonly<{
   "Node Type": string; "Relation Name"?: string; "Index Name"?: string; "Actual Rows": number; "Actual Loops": number; "Rows Removed by Filter"?: number; Plans?: readonly PlanNode[];
 }>;
+type Explained = Readonly<{ Plan: PlanNode; "Planning Time": number; "Execution Time": number; JIT?: Readonly<{ Timing: Readonly<{ Total: number }> }> }>;
 
 if (baseUrl === undefined) {
   test("the plans of the open lists require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
@@ -123,32 +124,55 @@ if (baseUrl === undefined) {
       assert.deepEqual([value.incidents.length, value.unread?.causes.map(({ processInstances }) => processInstances)], [open, [1]]);
     }],
   };
-  const isHistory = `ANY (ARRAY[${histories.map((table) => `'bpmn_platform.${table}'::regclass`)}])`;
+  /** Replaces what PostgreSQL knows of the size of every table and of what is in it, as it is where nothing was analyzed since. */
+  const statistics = (pages: number, rows: number, tables = "relnamespace = 'bpmn_platform'::regnamespace AND relkind = 'r'") => `
+    WITH forgotten AS (DELETE FROM pg_statistic WHERE starelid IN (SELECT oid FROM pg_class WHERE ${tables}))
+    UPDATE pg_class SET relpages = ${String(pages)}, reltuples = ${String(rows)}, relallvisible = 0 WHERE ${tables}
+  `;
   /** What an installation may have otherwise than this one, each of which makes PostgreSQL prefer other plans. */
-  const settings = [
-    "SELECT 1",
-    "SET LOCAL work_mem = '1GB'",
-    "SET LOCAL max_parallel_workers_per_gather = 0",
-    "SET LOCAL random_page_cost = 1",
-    `WITH forgotten AS (DELETE FROM pg_statistic WHERE starelid = ${isHistory}) UPDATE pg_class SET relpages = 1, reltuples = 1 WHERE oid = ${isHistory}`,
-  ];
+  const settings: Readonly<Record<string, string>> = {
+    "the statistics of these rows": "SELECT 1",
+    "much memory": "SET LOCAL work_mem = '1GB'",
+    "no parallel Worker": "SET LOCAL max_parallel_workers_per_gather = 0",
+    "a fast disk": "SET LOCAL random_page_cost = 1",
+    "histories analyzed with one row": statistics(1, 1, `oid = ANY (ARRAY[${histories.map((table) => `'bpmn_platform.${table}'::regclass`)}])`),
+    "no statistics, as after a restore": statistics(0, -1),
+    "the statistics of empty tables": statistics(0, 0),
+    "the size of tables with one row": statistics(1, 1),
+  };
+  /** So many rows no step of a plan may have in all its rounds together. One that goes through all instances for each of them has 25 million. */
+  const mostRows = 4 * open;
 
-  /** The rows that `query` sees of each history after `setting`, which is undone, with the plan. */
-  const seenBy = async ({ text, values = [] }: PostgresqlQuery, setting: string) => {
-    const explained = await runtime.withDedicatedSession(async (session) => {
-      await session.query({ text: "BEGIN" });
-      try {
-        await session.query({ text: setting });
-        return (await session.query({ text: `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${text}`, values })).rows[0];
-      } finally {
-        await session.query({ text: "ROLLBACK" });
-      }
-    });
-    const [{ Plan: plan, "Execution Time": ms }] = (explained as { "QUERY PLAN": [{ Plan: PlanNode; "Execution Time": number }] })["QUERY PLAN"];
+  /** `query` explained after `setting`, which is undone. */
+  const explain = async (options: string, { text, values = [] }: PostgresqlQuery, setting: string): Promise<Explained> => await runtime.withDedicatedSession(async (session) => {
+    await session.query({ text: "BEGIN" });
+    try {
+      await session.query({ text: setting });
+      const { rows: [row] } = await session.query({ text: `EXPLAIN (${options}, FORMAT JSON) ${text}`, values });
+      return (row as { "QUERY PLAN": [Explained] })["QUERY PLAN"][0];
+    } finally {
+      await session.query({ text: "ROLLBACK" });
+    }
+  });
+  /** Runs `ask`, and tells with its failure how PostgreSQL meant to carry out `query()`: a statement that was ended for its time tells nothing itself. */
+  const orItsPlan = async <Answer>(ask: () => Promise<Answer>, query: () => PostgresqlQuery | undefined, setting: string): Promise<Answer> => {
+    try {
+      return await ask();
+    } catch (cause: unknown) {
+      const asked = query();
+      throw asked === undefined ? cause : new Error(`${setting}: ${JSON.stringify(await explain("COSTS", asked, setting))}`, { cause });
+    }
+  };
+
+  /** The rows that `query` sees of each history after `setting`, which is undone, with the plan and the most that one step of it has. */
+  const seenBy = async (query: PostgresqlQuery, name: string, setting: string) => {
+    const { Plan: plan, "Planning Time": planningMs, "Execution Time": ms, JIT: compiled } = await orItsPlan(async () => await explain("ANALYZE, BUFFERS", query, setting), () => query, setting);
     const rows = new Map<string, number>(histories.map((table) => [table, 0]));
     const nodes: string[] = [];
+    let most = 0;
     const visit = (node: PlanNode): void => {
       const seen = (node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0)) * node["Actual Loops"];
+      most = Math.max(most, seen);
       const table = node["Relation Name"] ?? "";
       if (rows.has(table)) {
         rows.set(table, rows.get(table)! + seen);
@@ -157,19 +181,22 @@ if (baseUrl === undefined) {
       for (const child of node.Plans ?? []) visit(child);
     };
     visit(plan);
-    return { rows, told: `${setting}: ${String(ms)} ms: ${nodes}` };
+    return { rows, most, told: `${name}: ${String(ms)} ms, planned in ${String(planningMs)}, compiled in ${String(compiled?.Timing.Total ?? 0)}, most rows of a step ${String(most)}: ${nodes}` };
   };
 
   for (const [name, [atMost, look]] of Object.entries(looks)) {
     test(`${name}: only the later actions of the open instances are looked at, however many others there were since`, async (context) => {
       const sent: PostgresqlQuery[] = [];
-      await look({ query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime);
+      const over = { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime;
+      await orItsPlan(async () => await look(over), () => sent[0], "SELECT 1");
       assert.equal(sent.length, 1);
-      for (const setting of settings) {
-        const { rows, told } = await seenBy(sent[0]!, setting);
+      const tooMuch: string[] = [];
+      for (const [setting, statement] of Object.entries(settings)) {
+        const { rows, most, told } = await seenBy(sent[0]!, setting, statement);
         context.diagnostic(told);
-        for (const seen of rows.values()) assert.ok(seen <= atMost, told);
+        if (most > mostRows || [...rows.values()].some((seen) => seen > atMost)) tooMuch.push(told);
       }
+      assert.deepEqual(tooMuch, []);
     });
   }
 }

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import type { PostgresqlQuery, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { RecoveryHandlerOutcomeKind } from "@bpmn-lean/platform-recovery-runtime";
 import { IncidentSnapshotUnavailableError } from "@bpmn-lean/platform-operate";
 import { WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
@@ -468,7 +468,9 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
 
   "an answer and a missing one take the row of the engine's silence before that of any reading, so that no two of them wait for each other": async (runtime) => {
     const order: string[] = [];
-    const watched: PostgresqlRuntime = Object.assign(Object.create(runtime) as PostgresqlRuntime, {
+    // A runtime keeps its pool to itself, so what stands in front of one has to call it by its own methods.
+    const watched = {
+      query: async (query: PostgresqlQuery) => await runtime.query(query),
       transaction: async (run: Parameters<PostgresqlRuntime["transaction"]>[0]) => await runtime.transaction(async (session) => await run({
         query: async (query) => {
           const [, table] = /(?:DELETE FROM|INSERT INTO|UPDATE) bpmn_platform\.(engine_silence|instance_readings)\b/u.exec(query.text) ?? [];
@@ -476,7 +478,7 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
           return await session.query(query);
         },
       })),
-    });
+    } as unknown as PostgresqlRuntime;
     const p = openLists(watched);
     await p.start("one");
     for (const state of ["silent", "running"] as const) {
