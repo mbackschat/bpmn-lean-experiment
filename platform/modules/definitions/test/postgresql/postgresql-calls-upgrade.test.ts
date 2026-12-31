@@ -86,7 +86,8 @@ if (baseUrl === undefined) {
     };
     await storeAsBefore(1, true, { id: "Check" });
     for (const version of [1, 2]) await storeAsBefore(version, true, { id: "Credit" }, { id: "Score" });
-    await storeAsBefore(3, false, { id: "Credit" }, { id: "Score" });
+    await storeAsBefore(1, false, { id: "Stock" }, { id: "Bin" });
+    await storeAsBefore(1, false, { id: "Late" });
 
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
     const definitions = new PostgresqlDefinitionRepository(runtime);
@@ -111,9 +112,11 @@ if (baseUrl === undefined) {
     assert.deepEqual((await deployment.getCalls({ processId: "Order", version: 1 }))!.calls!.listed.map(({ path }) => path.at(-1)!.upload),
       [{ processId: "Check", version: 1 }, { processId: "Credit", version: 2 }]);
 
-    // The version that was pending over the upgrade counts as saved before all others, and comes into use as nothing later has its processes.
+    // One that was pending over the upgrade: a caller asks for it before it is bound, and the round takes the one that nobody calls.
+    await deploy({ id: "Return", calls: ["Stock"] });
+    assert.deepEqual(await page("Stock", 1), { numbers: ["Bin 1 of 1", "Stock 1 of 1"], callers: ["Return"], total: 1, behind: 0 });
     await deployment.reconcileAll({ reportFailure: (error) => { throw error; } });
-    assert.deepEqual(await definitions.engineRegistration({ processId: "Credit", version: 3 }), { state: "registered" });
-    assert.deepEqual(await page("Credit", 3), { numbers: ["Credit 3 of 3", "Score 3 of 3"], callers: ["Order", "Shop"], total: 2, behind: 2 });
+    assert.deepEqual(await definitions.engineRegistration({ processId: "Late", version: 1 }), { state: "registered" });
+    assert.deepEqual(await page("Late", 1), { numbers: ["Late 1 of 1"], callers: [], total: 0, behind: 0 });
   });
 }
