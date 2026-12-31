@@ -11,7 +11,7 @@ import {
   assertNever,
   elementEnvelope, elementScope, firstOf, integerLexeme, multiInstanceCounterNames, programElement, programProcessOf,
   utf8ByteSize, withinJavaInt, type Bounds, type Envelope, type Expression, type Flow, type Header, type ItemDecl, type ItemRef, type Mapping,
-  type MultiInstance, type ParameterNode, type ProfileOptions, type Program, type Value, ValueTag, mappingExpression,
+  type MappingSource, type MultiInstance, type ParameterNode, type ProfileOptions, type Program, type Value, ValueTag, mappingExpression,
   unreadExpressionRefusal,
   scriptSourceRefusal,
 } from "../il/types.js";
@@ -160,6 +160,57 @@ function scopedReference(site: Site, entry: Mapping): string | null {
 function sourceNames(entry: Mapping): readonly string[] {
   const body = mappingExpression(entry.source);
   return body === null ? [] : variableName(body);
+}
+
+/**
+ * What the text of a mapping's source tells people: `plain`, the name whose value it passes on unchanged, `null` where it computes or is
+ * fixed, and the `names` in it, of which `any` says that they are not all. `sourceReads` counts a JUEL text as reading every name; an
+ * admitted one reads only the names in it, because the objects that find a variable by another way, such as `execution`, are refused
+ * (`juelName`). Lean has no counterpart, since nothing is admitted or run by it.
+ */
+export type NamesInSource = Readonly<{ plain: string | null; names: readonly string[]; any: boolean }>;
+
+export function namesInSource(source: MappingSource): NamesInSource {
+  switch (source.tag) {
+    case MappingSourceTag.Expression:
+      return namesInExpression(source.body);
+    case MappingSourceTag.Structured: {
+      const parts = source.nodes.flatMap((node): readonly NamesInSource[] => {
+        switch (node.tag) {
+          case ParameterNodeTag.Value:
+            return [namesInExpression(node.body)];
+          case ParameterNodeTag.List:
+          case ParameterNodeTag.Several:
+            return [];
+          case ParameterNodeTag.Map:
+            return node.entries.map((entry) => namesInExpression(entry.keyValue));
+          case ParameterNodeTag.Script:
+            return [{ plain: null, names: [], any: true }];
+        }
+        return assertNever(node);
+      });
+      return { plain: null, names: parts.flatMap(({ names }) => names), any: parts.some(({ any }) => any) };
+    }
+  }
+  return assertNever(source);
+}
+
+function namesInExpression(expression: Expression): NamesInSource {
+  switch (expression.tag) {
+    case ExpressionTag.Variable:
+      return { plain: expression.name, names: [expression.name], any: false };
+    case ExpressionTag.Juel:
+      return { plain: null, names: expression.nodes.flatMap((node) => juelNode(outsideInstances, node).name ?? []), any: false };
+    case ExpressionTag.Literal:
+    case ExpressionTag.SimpleBoolean:
+    case ExpressionTag.Foreign:
+    case ExpressionTag.Unread:
+    case ExpressionTag.Script: {
+      const { names, all } = expressionReads(expression);
+      return { plain: null, names, any: all };
+    }
+  }
+  return assertNever(expression);
 }
 
 /** Whether the profile builds a structured source at all (`StructuredParameters`, CIB-EXT-0063). */
@@ -425,10 +476,12 @@ type NodeReading = Readonly<{
   undatedByText: ReadonlyArray<readonly [moment: number, text: number]>;
   /** How many of the last children some evaluation of this node leaves out. */
   skipped: number;
+  /** The variable this node reads itself, which only `namesInSource` asks for, so Lean states none. */
+  name: string | null;
 }>;
 
 const nodeReading = (children: readonly number[], refused: string | null = null, over: Partial<NodeReading> = {}): NodeReading =>
-  ({ children, refused, chain: false, chained: null, countless: false, date: false, literalText: false, undated: [], undatedByText: [], skipped: 0, ...over });
+  ({ children, refused, chain: false, chained: null, countless: false, date: false, literalText: false, undated: [], undatedByText: [], skipped: 0, name: null, ...over });
 
 /** A new node form answers for all of `NodeReading` here. */
 function juelNode(site: Site, node: JuelNode): NodeReading {
@@ -441,7 +494,7 @@ function juelNode(site: Site, node: JuelNode): NodeReading {
     case JuelNodeTag.StringLiteral:
       return nodeReading([], null, { countless: true, literalText: true });
     case JuelNodeTag.Identifier:
-      return nodeReading([], juelName(site, node.name));
+      return nodeReading([], juelName(site, node.name), { name: node.name });
     case JuelNodeTag.Integer: {
       const value = integerLexeme(node.digits);
       return value === null ? nodeReading([], "expression.juel.malformed") : nodeReading([], null, { countless: !withinJavaInt(value) });

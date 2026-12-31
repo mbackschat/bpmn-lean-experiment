@@ -31,7 +31,7 @@ function reasonMessage(reason: CompletionRefusalReason): string {
     case CompletionRefusalReason.ValueTooLarge:
       return "What you entered is too long for the engine to store. Nothing was changed. Shorten the longest texts, then complete the task again.";
     case CompletionRefusalReason.ResultNotStorable:
-      return "The task was not completed, because a later step computes something from the instance's data that the engine cannot compute or store. Nothing was changed, and the task stays open. Shorter texts or smaller numbers can help; if they do not, tell whoever maintains the process model.";
+      return "The task was not completed, because an output of the task itself or a later step computes something from the instance's data that the engine cannot compute or store. Nothing was changed, and the task stays open. Shorter texts or smaller numbers can help; if they do not, tell whoever maintains the process model.";
     case CompletionRefusalReason.TooMuchData:
       return "With these entries the Process instance would hold or pass on more data at once than the engine can take. Nothing was changed, and the task stays open. Shorter texts can help; if they do not, tell whoever maintains the process model.";
     case CompletionRefusalReason.TooMuchForScript:
@@ -53,7 +53,7 @@ function outcomeMessage(outcome: SemanticRefusal["outcome"]): string {
   switch (outcome) {
     case "rolledBack":
     case "semanticFailure":
-      return "The task was not completed, because a later step failed. Nothing was changed, and the task stays open. Check your entries, since that step may depend on them; if they are right, tell whoever maintains the process model.";
+      return "The task was not completed, because an output of the task itself or a later step failed. Nothing was changed, and the task stays open. Check your entries, since the failure may depend on them; if they are right, tell whoever maintains the process model.";
     case "unsupported":
       return "The task was not completed, because the Process then reaches something that the engine cannot carry out. Nothing was changed, and the task stays open. Other entries may lead past it; if they are right as they are, tell whoever maintains the process model.";
     case "rejected":

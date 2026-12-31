@@ -43,7 +43,7 @@ export {
   type EngineRejectedDefinitionCompilation,
   type EngineServedRequirements,
 } from "./definition.js";
-export type { EngineDefinitionUserTask, EngineExpectedEntries, EngineOutputCopy } from "./definition-user-tasks.js";
+export type { EngineComputedOutput, EngineDefinitionUserTask, EngineEntryTaker, EngineExpectedEntries, EngineLostEntry, EngineOutputCopy } from "./definition-user-tasks.js";
 export type {
   EngineCorrelatedChannel,
   EngineCorrelationCriterion,

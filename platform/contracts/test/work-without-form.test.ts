@@ -34,12 +34,13 @@ test("only the detail of a task without a form says what its completion means", 
   const detail = { workTask: workTask(), form: null };
   assert.deepEqual(decodePublicTaskDetail(detail), detail);
   const taken = { from: "Out", value: { kind: "string", value: "old" }, to: "Result", replaced: { kind: "absent" } };
-  const takesOver = { kind: "takesOver", values: [taken], version: "v" };
-  for (const emptyCompletion of [{ kind: "refused" }, { kind: "missing", names: ["Out", "Note"] }, { kind: "notKnown" }, takesOver]) {
+  const takesOver = { kind: "takesOver", values: [taken], computed: [], copiedNowhere: [], version: "v" };
+  for (const emptyCompletion of [{ kind: "refused" }, { kind: "missing", names: ["Out", "Note"] }, { kind: "notKnown" }, takesOver, { ...takesOver, copiedNowhere: ["Note"] }, { ...takesOver, values: [], copiedNowhere: ["Note"] }, { ...takesOver, values: [], computed: ["Far"] }]) {
     assert.deepEqual(decodePublicTaskDetail({ ...detail, emptyCompletion }), { ...detail, emptyCompletion });
   }
   for (const emptyCompletion of [
     undefined, true, {}, { kind: "other" }, { kind: "refused", values: [] }, { kind: "missing" }, { kind: "missing", names: [] }, { kind: "missing", names: [""] }, { ...takesOver, values: [] }, { ...takesOver, version: "" },
+    { ...takesOver, copiedNowhere: [""] }, { ...takesOver, copiedNowhere: undefined }, { ...takesOver, computed: undefined }, { ...takesOver, computed: [""] },
     { ...takesOver, values: [{ ...taken, to: "" }] }, { ...takesOver, values: [{ from: "Out", value: taken.value, to: "Result" }] },
   ]) assert.throws(() => decodePublicTaskDetail({ ...detail, emptyCompletion }), TypeError, JSON.stringify(emptyCompletion));
   assert.throws(() => decodePublicTaskDetail({

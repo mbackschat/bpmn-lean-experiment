@@ -9,7 +9,7 @@ import { recompileStoredDefinition, type StoredDefinitionVersion } from "./store
 /** Why nobody can claim a task in Tasks: always, or only where an expression gives the fact as the task opens. */
 export type ClaimHindrance = Readonly<{ reason: UnsupportedTaskReason | "noGroup"; always: boolean }>;
 
-export type DefinitionUserTask = Pick<EngineDefinitionUserTask, "elementId" | "expectedEntries"> & Readonly<{
+export type DefinitionUserTask = Pick<EngineDefinitionUserTask, "elementId" | "expectedEntries" | "lostEntries"> & Readonly<{
   /** The first reason found, `null` where the definition gives none. */
   claimHindrance: ClaimHindrance | null;
 }>;
@@ -36,8 +36,8 @@ export class BpmnDefinitionUserTaskGateway {
   }
 }
 
-export function definitionUserTask({ elementId, expectedEntries, written, computed }: EngineDefinitionUserTask): DefinitionUserTask {
-  return { elementId, expectedEntries, claimHindrance: claimHindrance(written, computed) };
+export function definitionUserTask({ elementId, expectedEntries, lostEntries, written, computed }: EngineDefinitionUserTask): DefinitionUserTask {
+  return { elementId, expectedEntries, lostEntries, claimHindrance: claimHindrance(written, computed) };
 }
 
 function claimHindrance(written: EngineDefinitionUserTask["written"], computed: EngineDefinitionUserTask["computed"]): ClaimHindrance | null {

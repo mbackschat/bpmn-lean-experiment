@@ -62,8 +62,8 @@ test("each refusal of the engine tells the person what became of the task and wh
     [semantic("unsupported", "keyMissing"), /and that value is missing\. Nothing was changed, and the task stays open\. If the task asks for the value, enter it/u],
     [semantic("unsupported", "keyEmpty"), /and that value is empty\./u],
     [semantic("unsupported", "keyNotText"), /and that value is not a text, but for example a number\./u],
-    [semantic("rolledBack"), /because a later step failed.*Check your entries, since that step may depend on them/u],
-    [semantic("semanticFailure"), /because a later step failed.*Check your entries, since that step may depend on them/u],
+    [semantic("rolledBack"), /because an output of the task itself or a later step failed.*Check your entries, since the failure may depend on them/u],
+    [semantic("semanticFailure"), /because an output of the task itself or a later step failed.*Check your entries, since the failure may depend on them/u],
     [semantic("unsupported"), /something that the engine cannot carry out/u],
     [semantic("rejected"), /^The engine refused the completion\. Nothing was changed\./u],
   ] as const;
