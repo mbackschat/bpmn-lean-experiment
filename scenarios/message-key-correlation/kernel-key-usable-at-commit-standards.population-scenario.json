@@ -1,0 +1,262 @@
+{
+  "kind": "populationScenario",
+  "id": "message-key-correlation-kernel-key-usable-at-commit-standards",
+  "profile": "bpmn-2.0.2",
+  "definitions": [
+    {
+      "definitionRef": "message-key-correlation-keyed-wait",
+      "bpmn": {
+        "id": "message-key-correlation-keyed-wait",
+        "relativePath": "scenarios/message-key-correlation/keyed-wait.bpmn",
+        "sha256": "cd900663485f149bc0a4d48c9aa70388dd17d562ff909a54a3c6659016e304ea",
+        "sourceOverlay": null
+      }
+    },
+    {
+      "definitionRef": "message-key-correlation-unexpected-settlement",
+      "bpmn": {
+        "id": "message-key-correlation-unexpected-settlement",
+        "relativePath": "scenarios/message-key-correlation/unexpected-settlement.bpmn",
+        "sha256": "9f3da6275fa168ca788973b0c44a5753d3f924ba965f18448bc6ff4e6645ad8a",
+        "sourceOverlay": null
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "instance",
+      "definitionRef": "message-key-correlation-keyed-wait",
+      "instanceId": "SettlementMissing",
+      "stimulus": {
+        "kind": "start",
+        "commandId": "start-SettlementMissing",
+        "instanceId": "SettlementMissing",
+        "variables": []
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "message-key-correlation-keyed-wait",
+      "instanceId": "SettlementEmpty",
+      "stimulus": {
+        "kind": "start",
+        "commandId": "start-SettlementEmpty",
+        "instanceId": "SettlementEmpty",
+        "variables": [
+          {
+            "name": "Property_SettlementReference",
+            "value": {
+              "kind": "string",
+              "value": ""
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "message-key-correlation-keyed-wait",
+      "instanceId": "SettlementNumber",
+      "stimulus": {
+        "kind": "start",
+        "commandId": "start-SettlementNumber",
+        "instanceId": "SettlementNumber",
+        "variables": [
+          {
+            "name": "Property_SettlementReference",
+            "value": {
+              "kind": "integer",
+              "value": 42
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "publish",
+      "commandId": "publish-of-an-unknown-reference",
+      "address": {
+        "channel": {
+          "kind": "operationMessage",
+          "interfaceId": "Interface_ClearingHouse",
+          "interfaceOperationId": "Operation_ConfirmSettlement",
+          "messageId": "Message_SettlementConfirmed"
+        }
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "CorrelationKey_SettlementReference"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "settlement-99"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "any"
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "message-key-correlation-keyed-wait",
+      "instanceId": "SettlementKeyed",
+      "stimulus": {
+        "kind": "start",
+        "commandId": "start-SettlementKeyed",
+        "instanceId": "SettlementKeyed",
+        "variables": [
+          {
+            "name": "Property_SettlementReference",
+            "value": {
+              "kind": "string",
+              "value": "settlement-42"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "message-key-correlation-keyed-wait",
+      "instanceId": "SettlementKeyed",
+      "stimulus": {
+        "kind": "command",
+        "commandId": "empty-the-reference",
+        "processInstanceId": "SettlementKeyed",
+        "action": {
+          "kind": "setVariables",
+          "values": [
+            {
+              "name": "Property_SettlementReference",
+              "value": {
+                "kind": "string",
+                "value": ""
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "message-key-correlation-keyed-wait",
+      "instanceId": "SettlementKeyed",
+      "stimulus": {
+        "kind": "command",
+        "commandId": "retype-the-reference",
+        "processInstanceId": "SettlementKeyed",
+        "action": {
+          "kind": "setVariables",
+          "values": [
+            {
+              "name": "Property_SettlementReference",
+              "value": {
+                "kind": "integer",
+                "value": 42
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "message-key-correlation-keyed-wait",
+      "instanceId": "SettlementKeyed",
+      "stimulus": {
+        "kind": "command",
+        "commandId": "remove-the-reference",
+        "processInstanceId": "SettlementKeyed",
+        "action": {
+          "kind": "removeVariables",
+          "names": [
+            "Property_SettlementReference"
+          ]
+        }
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "message-key-correlation-keyed-wait",
+      "instanceId": "SettlementKeyed",
+      "stimulus": {
+        "kind": "command",
+        "commandId": "change-the-reference",
+        "processInstanceId": "SettlementKeyed",
+        "action": {
+          "kind": "setVariables",
+          "values": [
+            {
+              "name": "Property_SettlementReference",
+              "value": {
+                "kind": "string",
+                "value": "settlement-43"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kind": "publish",
+      "commandId": "publish-of-the-former-reference",
+      "address": {
+        "channel": {
+          "kind": "operationMessage",
+          "interfaceId": "Interface_ClearingHouse",
+          "interfaceOperationId": "Operation_ConfirmSettlement",
+          "messageId": "Message_SettlementConfirmed"
+        }
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "CorrelationKey_SettlementReference"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "settlement-42"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly"
+    },
+    {
+      "kind": "publish",
+      "commandId": "publish-of-the-current-reference",
+      "address": {
+        "channel": {
+          "kind": "operationMessage",
+          "interfaceId": "Interface_ClearingHouse",
+          "interfaceOperationId": "Operation_ConfirmSettlement",
+          "messageId": "Message_SettlementConfirmed"
+        }
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "CorrelationKey_SettlementReference"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "settlement-43"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "any"
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 8.4.2"
+    ],
+    "cibRevision": "not-applicable",
+    "cibRefs": []
+  }
+}

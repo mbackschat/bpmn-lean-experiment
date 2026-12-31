@@ -378,7 +378,7 @@ test("a chain a population delivery steps keeps the registration that delivery m
     messageId: "Message_SettlementConfirmed" };
   let state: State | null = null;
   for (const stimulus of [
-    { kind: "start", commandId: "start", instanceId: "I", variables: [] },
+    { kind: "start", commandId: "start", instanceId: "I", variables: [{ name: "Property_SettlementReference", value: { kind: "string", value: "s-7" } }] },
     { kind: "deliver", commandId: "bind", occurrence: { processInstanceId: "I", elementId: "MessageCatch_InitialSettlement", activation: 1 },
       trigger: { kind: "message", channel }, payload: { kind: "string", value: "s-42" } },
   ]) {
