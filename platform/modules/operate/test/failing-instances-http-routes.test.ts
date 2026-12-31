@@ -18,12 +18,13 @@ const goesOn = { parts: [], more: false, ingress: going };
 const failing = (processInstanceId: string, sinceEpochMs: number | null) => ({ processInstanceId, reason: "failed" as const, sinceEpochMs });
 
 /** The routes over an engine that answers `reading` and a platform that knows `known`, by whether its start is confirmed. */
-function platform(reading: () => Promise<FailingInstancesReading>, known: Readonly<Record<string, boolean | "unreadable">> = {}, permitted = true) {
+function platform(reading: () => Promise<FailingInstancesReading>, known: Readonly<Record<string, boolean | "unreadable">> = {}, permitted = true,
+  deployedVersion: (deploymentId: number) => Promise<{ readonly processId: string; readonly version: number } | null> = async () => null) {
   const internal = recordingInternalFailures();
   const routes = new FailingInstancesHttpRoutes({
     actors: { resolveActor: () => ({ id: "someone", groups: [] }) },
     authorization: { decide: () => permitted ? OperationsAuthorizationDecision.Permitted : OperationsAuthorizationDecision.Forbidden },
-    engine: { failingInstances: reading },
+    engine: { failingInstances: reading, deployedVersion },
     find: async (id) => {
       const confirmed = known[id];
       if (confirmed === "unreadable") throw new Error("private row detail");
@@ -84,17 +85,36 @@ test("a Signal that left waiting instances out is told the last one first, with 
 });
 
 test("a Signal whose receiver failed is told the last one first, with each instance that the platform can name", async () => {
-  const line = (lastEpochMs: number, receiver: object, senderId: string | null) => ({ elementId: "Paid", reason: "dataMissing" as const, count: 2, firstEpochMs: 1_000, lastEpochMs, receiver, senderId });
+  const line = (lastEpochMs: number, receiver: object, senderId: string | null) => ({ deploymentId: null, elementId: "Paid", reason: "dataMissing" as const, count: 2, firstEpochMs: 1_000, lastEpochMs, receiver, senderId });
   const { ask, reports } = platform(async () => ({ instances: [], more: false, engine: { ...goesOn, ingress: { ...going, failedSignals: [
     line(2_000, { kind: "waits", processInstanceId: "waiter" }, "thrower"), line(4_000, { kind: "start", processId: "Shipping" }, "unheard-of"),
     line(3_000, { kind: "waits", processInstanceId: null }, null), line(3_000, { kind: "waits", processInstanceId: "damaged" }, "thrower"),
   ] as FailingInstancesReading["engine"]["ingress"]["failedSignals"] } } }), { waiter: true, thrower: true, damaged: "unreadable" });
   const { engine } = (await ask()).body as { engine: { ingress: { failedSignals: object } } };
   const told = (seconds: number, receiver: object, sender: object | null) =>
-    ({ elementId: "Paid", reason: "dataMissing", count: 2, first: "1970-01-01T00:00:01.000Z", last: `1970-01-01T00:00:0${seconds}.000Z`, receiver, sender });
+    ({ elementId: "Paid", process: null, reason: "dataMissing", count: 2, first: "1970-01-01T00:00:01.000Z", last: `1970-01-01T00:00:0${seconds}.000Z`, receiver, sender });
   assert.deepEqual(engine.ingress.failedSignals, [told(4, { kind: "start", processId: "Shipping" }, null), told(3, { kind: "waits", instance: null }, instance("thrower")),
     told(3, { kind: "waits", instance: null }, null), told(2, { kind: "waits", instance: instance("waiter") }, instance("thrower"))]);
   assert.equal(reports.length, 1, "the unreadable row is reported");
+});
+
+test("a line whose clock stepped back, or whose version the engine does not tell, costs neither the other lines nor the answer", async () => {
+  const line = (deploymentId: number | null, lastEpochMs: number, over: object = {}) =>
+    ({ deploymentId, elementId: "Begin", reason: "dataMissing" as const, count: 2, firstEpochMs: 5_000, lastEpochMs, receiver: { kind: "start" as const, processId: "Shipping" }, senderId: null, ...over });
+  const asked: number[] = [];
+  const { ask, reports } = platform(async () => ({ instances: [], more: false, engine: { ...goesOn, ingress: { ...going, failedSignals: [
+    line(7, 6_000), line(8, 1_000), line(7, 5_500), line(9, 5_800), line(4, 7_000, { elementId: null, reason: "versionLost", receiver: { kind: "mayStart" } }),
+  ] } } }), {}, true, async (deploymentId) => {
+    asked.push(deploymentId);
+    if (deploymentId === 9) throw new Error("private Workflow detail");
+    return { processId: "Shipping", version: deploymentId - 5, sourceSha256: "private" };
+  });
+  const { status, body } = await ask();
+  assert.equal(status, 200, JSON.stringify(body));
+  const told = (body as { engine: { ingress: { failedSignals: { process: object | null; last: string }[] } } }).engine.ingress.failedSignals;
+  assert.deepEqual(told.map(({ process, last }) => [process, Date.parse(last)]), [
+    [null, 7_000], [{ processId: "Shipping", version: 2 }, 6_000], [null, 5_800], [{ processId: "Shipping", version: 2 }, 5_500], [{ processId: "Shipping", version: 3 }, 5_000]]);
+  assert.deepEqual([asked.toSorted(), reports.length], [[7, 8, 9], 1], "each version once, and a lost one not at all");
 });
 
 test("nobody else is told, and the engine is not asked for them", async () => {

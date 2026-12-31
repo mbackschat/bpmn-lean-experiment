@@ -41,7 +41,7 @@ export {
   type TimerFiringArgs,
 } from "./population-contract.js";
 export { PopulationGoneError, PopulationStandsError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
-export { actionFailedCode, instanceIdentityBoundCode, instanceIdentityInUseCode } from "./population.js";
+export { actionFailedCode, chainGoneCode, instanceIdentityBoundCode, instanceIdentityInUseCode, startRefusalCodes } from "./population.js";
 export { shardLostCode } from "./population-shards.js";
 export { receiverUnansweredCode } from "./population-silent.js";
 export { configurationConflictCode, handOffsWaitingCode, populationCapacity, queueFullCode } from "./population.js";

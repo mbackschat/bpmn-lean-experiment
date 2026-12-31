@@ -10,13 +10,15 @@ const heading = "Stopped Process instances";
 
 type StoppedInstancesSectionProps = Readonly<{
   view: StoppedInstancesView;
+  /** Whether the last readings failed, so that what is shown is older than the rest of the page. */
+  isAged?: boolean;
   older?: OlderStoppedInstances;
   loadOlder?: () => void;
   openInstance?: (processInstanceId: string) => void;
 }>;
 
 /** The instances that go on no more although their Process did not end, which no other list has. Nothing resumes one, so nothing is offered. */
-export function StoppedInstancesSection({ view, older = "idle", loadOlder, openInstance }: StoppedInstancesSectionProps) {
+export function StoppedInstancesSection({ view, isAged = false, older = "idle", loadOlder, openInstance }: StoppedInstancesSectionProps) {
   if (view === "unknown") {
     return (
       <section className={styles.failing} data-ui="stopped-instances" aria-label={heading}>
@@ -28,11 +30,13 @@ export function StoppedInstancesSection({ view, older = "idle", loadOlder, openI
   if (view === null || (view.count === 0 && view.everyInstance)) return null;
   const { count, named, nextCursor, everyInstance } = view;
   const learns = everyInstance ? null : <p>In local mode, the platform learns that an instance stopped only when somebody opens its page or the metrics of its Process.</p>;
+  const aged = isAged ? <p role="status">The platform could not read this list again. It is as it was at the last reading that went through.</p> : null;
   if (count === 0) {
     return (
       <section className={styles.failing} data-ui="stopped-instances" aria-label={heading}>
         <h3>{heading}</h3>
         <p>The platform knows of no stopped instance.</p>
+        {aged}
         {learns}
       </section>
     );
@@ -48,6 +52,7 @@ export function StoppedInstancesSection({ view, older = "idle", loadOlder, openI
         Nothing resumes a stopped instance. Open it to see how far it came, and start the work again if it is still needed.
         If this page also warns above that the engine takes no further waiting instance, or soon will not, first make room as it says there, or the new one may be stopped as well.
       </p>
+      {aged}
       <DataTable
         aria-label={heading}
         columns={columnsFor(openInstance)}

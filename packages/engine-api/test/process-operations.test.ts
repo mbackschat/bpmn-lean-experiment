@@ -28,7 +28,7 @@ import {
 } from "@bpmn-lean/engine-api";
 
 import {
-  ChainState, NotTakenError, PendingStand, populationCapacity, untakenAfterMs, type PendingStep, type ProcessDescription,
+  CapacityBound, ChainState, NotTakenError, PendingStand, capacityCode, populationCapacity, startRefusalCodes, untakenAfterMs, type PendingStep, type ProcessDescription,
 } from "@bpmn-lean/temporal-host/host";
 
 import { deployed, incidentProfile, limits, sha256, testHost, testPopulation, type TestHost } from "./support.ts";
@@ -180,12 +180,12 @@ test("what the ingress says of itself is told beside the instances, and its sile
   const waiting = { instances: { held: 8_000, limit: 8_192 }, addresses: { held: 9_000, limit: 65_536 } };
   const cut = { atMs: 5_000, reached: 1_000 };
   const failed = { deploymentId: 4, elementId: "Catch", count: 2, firstMs: 1_000, lastMs: 5_000, senderId: "S", receiver: { kind: "waits" as const, processInstanceId: "R" } };
-  const line = { elementId: "Catch", count: 2, firstEpochMs: 1_000, lastEpochMs: 5_000, senderId: "S", receiver: failed.receiver };
+  const line = { deploymentId: 4, elementId: "Catch", count: 2, firstEpochMs: 1_000, lastEpochMs: 5_000, senderId: "S", receiver: failed.receiver };
   const reasons = [["unknown-variable", EngineSignalFailureReason.DataMissing], ["juel.textCapacity", EngineSignalFailureReason.ResultNotStorable],
     ["host.capacity.state", EngineSignalFailureReason.TooMuchData], ["host.capacity.handOff", EngineSignalFailureReason.TooMuchData], ["identifier-bound", EngineSignalFailureReason.ResultNotStorable],
     ["closure-bound", EngineSignalFailureReason.TooManySteps], ["host.capacity.pendingTimers", EngineSignalFailureReason.TooManyTimers],
     ["host.population.instanceIdentityBound", EngineSignalFailureReason.NoIdentity], ["host.population.instanceIdentityInUse", EngineSignalFailureReason.NoIdentity],
-    ["host.population.deploymentLost", EngineSignalFailureReason.VersionLost], ["a code of a later release", EngineSignalFailureReason.StepFailed]] as const;
+    ["host.population.deploymentLost", EngineSignalFailureReason.VersionLost], ["workflow-closed", EngineSignalFailureReason.EndedFromOutside], ["a code of a later release", EngineSignalFailureReason.StepFailed]] as const;
   assert.deepEqual((await asking(async () => ({ stands: [{ cause: EngineStandCause.StepWaits, sinceMs: 7_000 }], waiting,
     notices: { cut: [{ ...cut, processInstanceId: "ended long ago" }, { ...cut, processInstanceId: null, reached: 890 }],
       failed: reasons.map(([code]) => ({ ...failed, code })) } }))).ingress, {
@@ -393,4 +393,22 @@ test("a release's lost answer is thrown, a chain without room is not taken, and 
     { kind: "processUnknown", commandId: "r", processInstanceId: "incident-instance" });
   assert.deepEqual(await release(step.id, "r", at(() => Promise.resolve({ kind: "refused", code: "host.capacity.stimulus" }))),
     { kind: "refused", commandId: "r", code: "host.capacity.stimulus" });
+});
+
+test("no code that the host refuses a start or a step with is told as a step that failed by chance", async () => {
+  const host = await begun();
+  const reasonOf = async (code: string) => {
+    const standing: EngineHost["population"]["standing"] = async () => ({ stands: [], waiting: null, notices: { cut: [], failed: [
+      { deploymentId: 1, elementId: "Begin", code, count: 1, firstMs: 1, lastMs: 1, senderId: "S", receiver: { kind: "start", processId: "Order" } }] } });
+    const { engine } = await failingEngineInstances({ ...host, population: Object.assign(Object.create(host.population) as EngineHost["population"], { standing }) });
+    return engine.ingress.failedSignals[0]?.reason;
+  };
+  const byChance: string[] = [];
+  for (const code of [...startRefusalCodes, ...Object.values(CapacityBound).map(capacityCode)]) {
+    if (await reasonOf(code) === EngineSignalFailureReason.StepFailed) byChance.push(code);
+  }
+  // A handler that no Worker can register is a step that the engine cannot carry out, as the reason says. None of the others
+  // reaches a receiver: they refuse a deployment, whoever threw the Signal, an effect's result or a caller's request.
+  assert.deepEqual(byChance.toSorted(), ["handlerKey", "program", "elementIdentifier", "start", "stimulus", "effectResult", "history", "updates", "updatesInFlight"]
+    .map((bound) => `host.capacity.${bound}`).toSorted());
 });

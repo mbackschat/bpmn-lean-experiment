@@ -248,7 +248,7 @@ export function fanOutWalk<P, S, M>(port: PopulationPort<P, S, M>, frame: Ingres
   const starts = startsAhead(port, phase.machine);
   const lastStart = new Map([...starts].map(([index, deploymentId]) => [deploymentId, index]));
   const summaries = new Map(current.summaries);
-  const routes = new Map(current.routes);
+  const routes = new Map(current.routes.map((route) => [route[0], route]));
   let sum = 0;
   for (const [index, { receiver, emission, bytes: held }] of port.fanOutAhead(phase.machine).entries()) {
     if (receiver === null) continue;
@@ -263,7 +263,8 @@ export function fanOutWalk<P, S, M>(port: PopulationPort<P, S, M>, frame: Ingres
     const key = view.kind === "occurrence" ? occurrenceKey(view.occurrence) : null;
     const started = starts.get(index);
     sum += held - canonicalBytes(entry);
-    if (key !== null && routes.has(key)) sum += canonicalBytes([key, routes.get(key)]) + 1;
+    const route = key === null ? undefined : routes.get(key);
+    if (route !== undefined) sum += canonicalBytes(route) + 1;
     if (started !== undefined && lastStart.get(started) === index) sum += canonicalBytes([started, summaries.get(started) ?? null]) + 1;
     freed.push(sum);
   }

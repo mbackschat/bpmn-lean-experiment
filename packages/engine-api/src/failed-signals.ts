@@ -1,5 +1,5 @@
 /** Why a Signal that an instance threw failed at a receiver, in words that hold no engine code. */
-import { deploymentLostCode, instanceIdentityBoundCode, instanceIdentityInUseCode, type FailedSignal } from "@bpmn-lean/temporal-host/host";
+import { chainGoneCode, deploymentLostCode, instanceIdentityBoundCode, instanceIdentityInUseCode, type FailedSignal } from "@bpmn-lean/temporal-host/host";
 
 import { engineComputedValueCodes, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes } from "./completion-refusal.js";
 
@@ -14,8 +14,10 @@ export enum EngineSignalFailureReason {
   TooManyTimers = "tooManyTimers",
   /** The new instance got no identity: it is too long, or an instance has it already. */
   NoIdentity = "noIdentity",
-  /** The engine no longer has the version that the Signal starts. */
+  /** The engine no longer has the version that the Signal starts, or may start. */
   VersionLost = "versionLost",
+  /** The new instance was ended from outside before it took a step. */
+  EndedFromOutside = "endedFromOutside",
   /** Anything else that a step after the Event failed with. */
   StepFailed = "stepFailed",
 }
@@ -31,23 +33,27 @@ const reasons: ReadonlyMap<string, EngineSignalFailureReason> = new Map([
   [instanceIdentityBoundCode, EngineSignalFailureReason.NoIdentity],
   [instanceIdentityInUseCode, EngineSignalFailureReason.NoIdentity],
   [deploymentLostCode, EngineSignalFailureReason.VersionLost],
+  [chainGoneCode, EngineSignalFailureReason.EndedFromOutside],
 ]);
 
 /**
  * A cause for which Signals that instances threw failed at a receiver: the instance that waited at `elementId` still waits,
- * or the Process that the start Event `elementId` begins was not started. The throwers were told nothing and went on. The
- * receiver and the sender are the newest of `count`; a name is `null` where it was too long to remember.
+ * or the Process that the start Event `elementId` begins was not started, or, without an `elementId`, one may have had to
+ * start whose lost version could not be asked. The throwers were told nothing and went on. The receiver and the sender are
+ * the newest of `count`; a name is `null` where it was too long to remember.
  */
 export type EngineFailedSignal = Readonly<{
-  elementId: string;
+  /** The version of the instance or the Process that failed (`engineDeployedVersion`), of several lost ones the lowest. */
+  deploymentId: number | null;
+  elementId: string | null;
   reason: EngineSignalFailureReason;
   count: number;
   firstEpochMs: number;
   lastEpochMs: number;
-  receiver: Readonly<{ kind: "waits"; processInstanceId: string | null }> | Readonly<{ kind: "start"; processId: string | null }>;
+  receiver: Readonly<{ kind: "waits"; processInstanceId: string | null }> | Readonly<{ kind: "start"; processId: string | null }> | Readonly<{ kind: "mayStart" }>;
   senderId: string | null;
 }>;
 
-export function engineFailedSignal({ elementId, code, count, firstMs, lastMs, receiver, senderId }: FailedSignal): EngineFailedSignal {
-  return { elementId, reason: reasons.get(code) ?? EngineSignalFailureReason.StepFailed, count, firstEpochMs: firstMs, lastEpochMs: lastMs, receiver, senderId };
+export function engineFailedSignal({ deploymentId, elementId, code, count, firstMs, lastMs, receiver, senderId }: FailedSignal): EngineFailedSignal {
+  return { deploymentId, elementId, reason: reasons.get(code) ?? EngineSignalFailureReason.StepFailed, count, firstEpochMs: firstMs, lastEpochMs: lastMs, receiver, senderId };
 }

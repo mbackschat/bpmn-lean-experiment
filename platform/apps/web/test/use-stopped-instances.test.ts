@@ -60,6 +60,23 @@ test("a later reading brings every page that is shown, with new ones first and w
   page.leave();
 });
 
+test("however often a later reading fails, what the person loaded stays and is told as aged until one goes through", async () => {
+  const { act, server, shown, page } = mounted("e", "d", "c", "b", "a");
+  await act("load");
+  await act("loadOlder");
+  server.isAway = true;
+  const told: unknown[] = [];
+  for (let failure = 0; failure < 3; failure += 1) {
+    await act("loadAgain");
+    told.push([shown(), page.result.isAged]);
+  }
+  assert.deepEqual(told, [[[5, "edcb", "b"], false], [[5, "edcb", "b"], true], [[5, "edcb", "b"], true]]);
+  server.isAway = false;
+  await act("loadAgain");
+  assert.deepEqual([shown(), page.result.isAged], [[5, "edcb", "b"], false]);
+  page.leave();
+});
+
 test("a reading that began before the person asked for older ones does not take them away again", async () => {
   const held = Promise.withResolvers<void>();
   let calls = 0;

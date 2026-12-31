@@ -83,7 +83,7 @@ const startsOf = (count: number, events = 1) => Array.from({ length: count }, (_
 const snapshotOf = (deployments: number, events = 1) => ({ kind: "signalScan", chains: [], starts: startsOf(deployments, events) }) as const;
 
 /** The ingress once the broadcast's first receiver, of `identityLength` bytes, threw a Signal, before `behind`, and `snapshot` answered it. */
-function cascading(identityLength: number, snapshot: ReturnType<typeof snapshotOf> | Extract<import("../src/population.ts").Answer, { readonly kind: "closed" }>,
+function cascading(identityLength: number, snapshot: import("../src/population.ts").SignalScan | Extract<import("../src/population.ts").Answer, { readonly kind: "closed" }>,
   behind: readonly ReturnType<typeof waiting>[] = []): State {
   const thrower = "A".repeat(identityLength);
   const thrown = { address: { tag: SignalAddressTag.Named, name: "orders-recalled" }, variables: [], businessKey: null,
@@ -157,6 +157,12 @@ for (const [identityLength, workflowIdLength] of [[36, 85], [36, 1_000], [100, 4
   });
 }
 
+/** `count` instances of 36 bytes that wait in an instance they called, whose name is not the one they were started under. */
+const calledIn = (count: number) => ({ kind: "signalScan", starts: [], chains: Array.from({ length: count }, (_, index) => {
+  const instanceId = String(index).padStart(36, "I");
+  return { ...waiting(`call:36:${instanceId}:4:Call:1`, String(index).padEnd(85, "w")), instanceId };
+}) }) as const;
+
 const heldBytes = (state: State) => canonicalBytes(carry.carriedState(port, state).current);
 
 for (const [name, begin] of [
@@ -164,6 +170,7 @@ for (const [name, begin] of [
   ["starts a thrower of 36 bytes cascades to", () => cascading(36, snapshotOf(900))],
   ["starts a thrower of 200 bytes cascades to", () => cascading(200, snapshotOf(900))],
   ["starts a thrower of 700 bytes cascades to", () => cascading(700, snapshotOf(900))],
+  ["called instances that a thrower of 36 bytes cascades to", () => cascading(36, calledIn(900))],
 ] as const) {
   test(`${name}: the walk tells what the fan-out weighs once each receiver was reached, and where it fits the ingress can carry it`, () => {
     let state = begin();

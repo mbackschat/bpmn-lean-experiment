@@ -64,15 +64,18 @@ test("the room for waiting instances and the Signals that left some out are told
   const listed = (over: object) => ({ instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], ...over } } });
   const waiting = { instances: { held: 6_554, limit: 8_192 }, addresses: { held: 0, limit: 65_536 } };
   const cut = { at: late, instance: instance("thrower"), reached: 1_000 };
-  const failed = { elementId: "Paid", reason: "dataMissing", count: 2, first: early, last: late, receiver: { kind: "waits", instance: instance("receiver") }, sender: instance("thrower") };
+  const failed = { elementId: "Paid", process: { processId: "Order", version: 3 }, reason: "dataMissing", count: 2, first: early, last: late, receiver: { kind: "waits", instance: instance("receiver") }, sender: instance("thrower") };
   const all = listed({ waiting, cutSignals: [cut, { ...cut, at: early, instance: null, reached: 0 }],
-    failedSignals: [failed, { ...failed, last: early, reason: "stepFailed", receiver: { kind: "start", processId: "Shipping" }, sender: null }, { ...failed, last: early, receiver: { kind: "start", processId: null } }] });
+    failedSignals: [failed, { ...failed, last: early, reason: "stepFailed", receiver: { kind: "start", processId: "Shipping" }, sender: null }, { ...failed, last: early, process: null, receiver: { kind: "start", processId: null } },
+      { ...failed, last: early, elementId: null, process: null, reason: "versionLost", receiver: { kind: "mayStart" } }] });
   assert.deepEqual(decodePublicFailingInstances(all), all);
   for (const [wrong, refusal] of [
     [{ cutSignals: [{ ...cut, at: early }, cut] }, /begin with the last one/u],
     [{ cutSignals: [{ ...cut, reached: -1 }] }, TypeError], [{ cutSignals: [{ ...cut, name: "Go" }] }, TypeError],
     [{ waiting: { ...waiting, instances: { held: 1, limit: 0 } } }, TypeError], [{ waiting: { ...waiting, ingressId: "private" } }, TypeError],
     [{ failedSignals: [{ ...failed, last: early }, failed] }, /begin with the last one/u], [{ failedSignals: [{ ...failed, first: late, last: early }] }, /not be before its first/u],
+    [{ failedSignals: [{ ...failed, elementId: null }] }, /elementId must be missing for/u], [{ failedSignals: [{ ...failed, receiver: { kind: "mayStart" } }] }, /elementId must be missing for/u],
+    [{ failedSignals: [{ ...failed, process: { processId: "Order", version: 0 } }] }, TypeError], [{ failedSignals: [{ ...failed, process: { ...failed.process, deploymentId: 1 } }] }, TypeError],
     [{ failedSignals: [{ ...failed, count: 0 }] }, TypeError], [{ failedSignals: [{ ...failed, reason: "unknown-variable" }] }, /reason is not public/u],
     [{ failedSignals: [{ ...failed, code: "private" }] }, TypeError], [{ failedSignals: [{ ...failed, receiver: { kind: "waits", instance: null, deploymentId: 1 } }] }, TypeError],
     [{ failedSignals: [{ ...failed, receiver: { kind: "other", processId: "P" } }] }, /kind is not public/u], [{ known: false, failedSignals: [failed] }, /does not know/u],

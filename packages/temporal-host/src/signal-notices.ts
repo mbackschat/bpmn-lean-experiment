@@ -16,17 +16,22 @@ export interface CutSignal {
   readonly reached: number;
 }
 
-/** Who a Signal was for: an instance, which waits on, or a Process, by its key, that was not started. */
+/**
+ * Who a Signal was for: an instance, which waits on, by the name it was started under, also where one of its called
+ * Processes waits; or a Process, by its key, that was not started; or a Process that may have had to start, since its lost
+ * version could not be asked whether the Signal starts it.
+ */
 export type FailedReceiver =
   | { readonly kind: "waits"; readonly processInstanceId: string | null }
-  | { readonly kind: "start"; readonly processId: string | null };
+  | { readonly kind: "start"; readonly processId: string | null }
+  | { readonly kind: "mayStart" };
 
 /** A cause for which Signals failed: the Event of a deployment at which they arrived, and the code its receivers failed with. */
 export interface FailedSignal {
-  /** `null` only where the instance that failed did not tell it. */
+  /** `null` only where the instance that failed did not tell it; of several lost versions the lowest. */
   readonly deploymentId: number | null;
-  /** The catching or the start Event. */
-  readonly elementId: string;
+  /** The catching or the start Event, `null` for a lost version alone, whose Events nobody knows. */
+  readonly elementId: string | null;
   readonly code: string;
   readonly count: number;
   readonly firstMs: number;
@@ -88,14 +93,25 @@ export function withCutSignals(held: SignalNotices, throwers: readonly string[],
 export interface SignalFailure extends Pick<FailedSignal, "deploymentId" | "elementId" | "code"> {
   readonly atMs: number;
   readonly senderId: string;
-  readonly receiver: { readonly kind: "waits"; readonly processInstanceId: string } | { readonly kind: "start"; readonly processId: string };
+  readonly receiver: { readonly kind: "waits"; readonly processInstanceId: string } | { readonly kind: "start"; readonly processId: string } | { readonly kind: "mayStart" };
 }
 
-/** `held` with one failure more: its cause, counted once more, is the newest line. */
+/**
+ * `held` with one failure more: its cause, counted once more, is the newest line. Its last time never falls behind an
+ * earlier one, although the clock may: a step can run under another server's, and any clock can be set back.
+ */
 export function withFailedSignal(held: SignalNotices, { deploymentId, elementId, code, atMs, senderId, receiver }: SignalFailure): SignalNotices {
   const known = held.failed.find((line) => line.deploymentId === deploymentId && line.elementId === elementId && line.code === code);
   return kept({ ...held, failed: [...held.failed.filter((line) => line !== known), {
-    deploymentId, elementId, code, count: (known?.count ?? 0) + 1, firstMs: known?.firstMs ?? atMs, lastMs: atMs, senderId: remembered(senderId),
-    receiver: receiver.kind === "waits" ? { kind: "waits", processInstanceId: remembered(receiver.processInstanceId) } : { kind: "start", processId: remembered(receiver.processId) },
+    deploymentId, elementId, code, count: (known?.count ?? 0) + 1, firstMs: known?.firstMs ?? atMs, lastMs: Math.max(atMs, known?.lastMs ?? atMs),
+    senderId: remembered(senderId), receiver: rememberedReceiver(receiver),
   }] });
+}
+
+function rememberedReceiver(receiver: SignalFailure["receiver"]): FailedReceiver {
+  switch (receiver.kind) {
+    case "waits": return { kind: "waits", processInstanceId: remembered(receiver.processInstanceId) };
+    case "start": return { kind: "start", processId: remembered(receiver.processId) };
+    case "mayStart": return receiver;
+  }
 }

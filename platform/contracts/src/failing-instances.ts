@@ -88,8 +88,10 @@ export const SignalFailureReason = {
   TooManyTimers: "tooManyTimers",
   /** The engine could give the new instance no identity. */
   NoIdentity: "noIdentity",
-  /** The engine no longer has the version that the Signal starts. */
+  /** The engine no longer has the version that the Signal starts, or may start. */
   VersionLost: "versionLost",
+  /** The new instance was ended in the engine before it took a step. */
+  EndedFromOutside: "endedFromOutside",
   /** Anything else that a step after the Event failed with. */
   StepFailed: "stepFailed",
 } as const;
@@ -98,17 +100,20 @@ export type SignalFailureReason = typeof SignalFailureReason[keyof typeof Signal
 
 /**
  * A cause for which Signals of instances failed at the Event `elementId`: the instance that waited there waits on, or the
- * Process that it starts was not started. Whoever threw them went on and was told nothing.
+ * Process that it starts was not started. Whoever threw them went on and was told nothing. `elementId` is `null` for a
+ * Process that may have had to start alone: the engine lost its version, so nobody knows which Signals start it.
  */
 export type PublicFailedSignal = DeepReadonly<{
-  elementId: string;
+  elementId: string | null;
+  /** The version whose instance waited or whose Process was not started, `null` where nobody can tell it. */
+  process: { processId: string; version: number } | null;
   reason: SignalFailureReason;
   /** How many receivers failed so, from the `first` to the `last` one. */
   count: number;
   first: string;
   last: string;
   /** The last of them; its instance is `null` where the platform has no record of it, and its Process where the engine did not keep the name. */
-  receiver: { kind: "waits"; instance: PublicProcessInstanceIdentity | null } | { kind: "start"; processId: string | null };
+  receiver: { kind: "waits"; instance: PublicProcessInstanceIdentity | null } | { kind: "start"; processId: string | null } | { kind: "mayStart" };
   /** The instance whose Signal the last one failed at, `null` where the platform has no record of it. */
   sender: PublicProcessInstanceIdentity | null;
 }>;
@@ -291,17 +296,27 @@ function decodeCutSignal(value: unknown, label: string): PublicCutSignal {
 
 function decodeFailedSignal(value: unknown, label: string): PublicFailedSignal {
   requireObject(value, label);
-  requireExactKeys(value, label, ["count", "elementId", "first", "last", "reason", "receiver", "sender"]);
+  requireExactKeys(value, label, ["count", "elementId", "first", "last", "process", "reason", "receiver", "sender"]);
   const reason = failureReasons.find((one) => one === readOwn(value, "reason"));
   if (reason === undefined) throw new TypeError(`${label}.reason is not public`);
   const [first, last] = [decodeCanonicalUtcInstant(readOwn(value, "first"), `${label}.first`), decodeCanonicalUtcInstant(readOwn(value, "last"), `${label}.last`)];
   if (last < first) throw new TypeError(`${label}.last must not be before its first`);
+  const receiver = decodeSignalReceiver(readOwn(value, "receiver"), `${label}.receiver`);
+  const elementId = readOwn(value, "elementId");
+  if ((elementId === null) !== (receiver.kind === "mayStart")) throw new TypeError(`${label}.elementId must be missing for a version alone that the engine lost`);
   return {
-    elementId: requireString(readOwn(value, "elementId"), `${label}.elementId`), reason, first, last,
+    elementId: elementId === null ? null : requireString(elementId, `${label}.elementId`), process: decodeProcessVersion(readOwn(value, "process"), `${label}.process`), reason, first, last,
     count: requirePositiveSafeInteger(readOwn(value, "count"), `${label}.count`),
-    receiver: decodeSignalReceiver(readOwn(value, "receiver"), `${label}.receiver`),
+    receiver,
     sender: decodeNamed(readOwn(value, "sender"), `${label}.sender`),
   };
+}
+
+function decodeProcessVersion(value: unknown, label: string): PublicFailedSignal["process"] {
+  if (value === null) return null;
+  requireObject(value, label);
+  requireExactKeys(value, label, ["processId", "version"]);
+  return { processId: requireString(readOwn(value, "processId"), `${label}.processId`), version: requirePositiveSafeInteger(readOwn(value, "version"), `${label}.version`) };
 }
 
 function decodeSignalReceiver(value: unknown, label: string): PublicFailedSignal["receiver"] {
@@ -309,6 +324,10 @@ function decodeSignalReceiver(value: unknown, label: string): PublicFailedSignal
   if (readOwn(value, "kind") === "waits") {
     requireExactKeys(value, label, ["instance", "kind"]);
     return { kind: "waits", instance: decodeNamed(readOwn(value, "instance"), `${label}.instance`) };
+  }
+  if (readOwn(value, "kind") === "mayStart") {
+    requireExactKeys(value, label, ["kind"]);
+    return { kind: "mayStart" };
   }
   requireExactKeys(value, label, ["kind", "processId"]);
   if (readOwn(value, "kind") !== "start") throw new TypeError(`${label}.kind is not public`);

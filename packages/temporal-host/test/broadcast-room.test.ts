@@ -270,6 +270,15 @@ test("a start that is refused for the length of its identity is a failure of the
     [1, 2, 3].map((deploymentId) => [deploymentId, "Start", population.instanceIdentityBoundCode, 1, "start"]));
 });
 
+test("a thrown Signal that could not ask a lost version leaves one line with its thrower, though it reached everybody who waits", () => {
+  const lost = (scan: Scan, first: number, count = 1): Scan => ({ ...scan, lost: { count, first } });
+  const line = { deploymentId: 9, elementId: null, code: "host.population.deploymentLost", firstMs: 1, lastMs: 1, receiver: { kind: "mayStart" } };
+  const { reached, resolution, state } = refusing(resting, lost(waiting(["A"]), 9, 2), {});
+  assert.deepEqual([reached, resolution.entries?.map(({ kind }) => kind), state.notices], [1, ["delivered"], { cut: [], failed: [{ ...line, count: 1, senderId: "thrower" }] }]);
+  const nested = cascading(state, waiting(["A"]), { thrower: "first", throws: { w0: 1 }, scans: { w0: lost(waiting([]), 9) } });
+  assert.deepEqual(nested.state.notices.failed, [{ ...line, count: 2, senderId: "w0" }], "the instance whose Signal could not ask it, not the first of the cascade");
+});
+
 test("what fails for a broadcast from outside is told in its answer alone, but what its receivers throw is theirs", () => {
   const queued = population.enqueueCommand(frame, resting, "recall", "broadcast", { ...recall, commandId: "recall" }, "d".repeat(64), []);
   assert.ok("state" in queued);

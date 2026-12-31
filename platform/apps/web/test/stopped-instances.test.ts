@@ -65,6 +65,13 @@ test("local mode says that it learns of a stop only when somebody looks, also wh
   assert.match(render(StoppedInstancesSection, stopped(1, [{ instance, stopped: ProcessStop.StoppedUnknown, stopReason: null, noticedAt }], false)), /goes on no more.*In local mode/u);
 });
 
+test("a list that could not be read again says so and stays", () => {
+  const view = stopped(1, [{ instance, stopped: ProcessStop.StoppedUnknown, stopReason: null, noticedAt }]);
+  const shown = (isAged: boolean) => renderToStaticMarkup(createElement(StoppedInstancesSection, { view, isAged }));
+  assert.match(shown(true), /could not read this list again.*order-1/su);
+  assert.doesNotMatch(shown(false), /could not read this list again/u);
+});
+
 test("the room for waiting instances warns from four fifths of either limit on, and says when it is reached", () => {
   for (const quiet of [null, "unknown" as const, saying({}), room(6_553, 52_428)]) assert.equal(render(WaitingRoomSection, quiet), "");
   for (const near of [room(6_554), room(0, 52_429)]) assert.match(render(WaitingRoomSection, near), /soon takes no further waiting instance.*Once one of these limits is reached, the engine stops each/u);
@@ -90,25 +97,47 @@ test("a Signal that left somebody out tells how many it reached, who waits still
   for (const quiet of [null, "unknown" as const, saying({}), saying({ cutSignals: [{ ...cut, at: "2026-11-30T00:00:00.000Z" }] })]) assert.equal(render(CutSignalsSection, quiet), "");
 });
 
-const failed = (over: Partial<Ingress["failedSignals"][number]> = {}): Ingress["failedSignals"][number] => ({ elementId: "Paid", reason: SignalFailureReason.DataMissing, count: 1,
+const failed = (over: Partial<Ingress["failedSignals"][number]> = {}): Ingress["failedSignals"][number] => ({ elementId: "Paid", process: { processId: "Order", version: 3 }, reason: SignalFailureReason.DataMissing, count: 1,
   first: "2026-12-20T00:00:00.000Z", last: "2026-12-29T00:00:00.000Z", receiver: { kind: "waits", instance }, sender: { ...instance, processInstanceId: "invoice-7" }, ...over });
 const beginning = { kind: "start", processId: "Shipping" } as const;
+const shipping = (version: number) => ({ processId: "Shipping", version });
 
 test("a Signal whose receiver failed tells what it was for, why, how often, and what can be done about each kind", (context) => {
   context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-30T00:00:00.000Z") });
   const told = (...lines: Ingress["failedSignals"]) => render(FailedSignalsSection, saying({ failedSignals: lines }), () => undefined);
-  const both = told(failed({ count: 1_200 }), failed({ receiver: beginning, elementId: "Begin" }));
+  const both = told(failed({ count: 1_200 }), failed({ receiver: beginning, process: shipping(2), elementId: "Begin" }));
   for (const text of ["was told nothing and went on", "names the last of them", "Only the newest causes are kept, eight at most", "1,200 times since", "was left waiting at <code>Paid</code>",
-    "<code>Shipping</code> was not started at <code>Begin</code>", "reads data that is not there", "Open Process instance order-1", "Open Process instance invoice-7",
+    "<code>Shipping</code> version 2 was not started at <code>Begin</code>", "every instance of the same version that waits at the same step may be one of the others", "reaches those who wait for it, about 1,000 at most", "reads data that is not there", "Open Process instance order-1", "Open Process instance invoice-7",
     "Nothing sends the Signal again, and these pages cannot", "only where all its steps may happen twice"]) assert.ok(both.includes(text), text);
-  const [waits, begins] = [/These pages cannot change its data.*complete that task first.*Cancel Process on its page/u, /Deploy a corrected version of it, so that the next Signal starts it.*start it yourself/u];
+  const [waits, begins] = [/These pages cannot change its data.*complete that task first.*Cancel Process on its page/u, /deploy a corrected version, so that the next Signal starts it.*start it yourself/u];
   assert.match(told(failed()), waits);
   assert.doesNotMatch(told(failed()), begins);
   assert.doesNotMatch(told(failed()), /times since/u);
   assert.match(told(failed({ receiver: beginning })), begins);
   assert.doesNotMatch(told(failed({ receiver: beginning })), waits);
-  const unnamed = told(failed({ receiver: { kind: "waits", instance: null } }), failed({ receiver: { kind: "start", processId: null }, sender: null }));
-  for (const text of ["An instance that the platform cannot name was left waiting", "A Process that the platform cannot name was not started"]) assert.ok(unnamed.includes(text), text);
+  const unnamed = told(failed({ receiver: { kind: "waits", instance: null } }), failed({ receiver: { kind: "waits", instance: null }, process: null }), failed({ receiver: { kind: "start", processId: null }, process: null, sender: null }));
+  for (const text of ["An instance that the platform cannot name, of <code>Order</code> version 3, was left waiting", "An instance that the platform cannot name was left waiting", "A Process that the platform cannot name was not started"]) assert.ok(unnamed.includes(text), text);
+});
+
+test("two versions that failed at one Event are two lines that can be told apart, also where the engine lost one", () => {
+  const html = render(FailedSignalsSection, saying({ failedSignals: [2, 3, null].map((version) =>
+    failed({ last: new Date().toISOString(), receiver: beginning, elementId: "Begin", process: version === null ? null : shipping(version) })) }));
+  for (const text of ["<code>Shipping</code> version 2 was not started", "<code>Shipping</code> version 3 was not started", "<code>Shipping</code>, of a version that nobody can tell, was not started"]) assert.ok(html.includes(text), text);
+});
+
+test("a corrected version is advised only where a step of the Process failed, not where its name, its version or an operator was the cause", () => {
+  const advised = (...reasons: readonly SignalFailureReason[]) => render(FailedSignalsSection, saying({ failedSignals: reasons.map((reason) => failed({ last: new Date().toISOString(), receiver: beginning, reason })) }))
+    .includes("deploy a corrected version, so that the next Signal starts it");
+  const outside = [SignalFailureReason.NoIdentity, SignalFailureReason.VersionLost, SignalFailureReason.EndedFromOutside];
+  for (const reason of Object.values(SignalFailureReason)) assert.equal(advised(reason), !outside.includes(reason as typeof outside[number]), reason);
+  assert.equal(advised(...outside), false);
+  assert.equal(advised(SignalFailureReason.NoIdentity, SignalFailureReason.DataMissing), true);
+});
+
+test("a lost version that a Signal could not ask is told as a Process that may not have started, never as one that did not", () => {
+  const html = render(FailedSignalsSection, saying({ failedSignals: [failed({ last: new Date().toISOString(), elementId: null, process: null, reason: SignalFailureReason.VersionLost, receiver: { kind: "mayStart" } })] }));
+  for (const text of ["A Process whose version the engine lost may not have been started", "which Signals start that Process", "Everybody else was reached", "Deploy it again, so that later Signals start it"]) assert.ok(html.includes(text), text);
+  assert.doesNotMatch(html, /was left waiting|was not started|These pages cannot change its data/u);
 });
 
 test("the page of an instance tells of a failed Signal that names it, and of none that names another one or a start", (context) => {
@@ -116,7 +145,7 @@ test("the page of an instance tells of a failed Signal that names it, and of non
   const notes = (...lines: Ingress["failedSignals"]) => renderToStaticMarkup(createElement(SignalFailureNotes, { view: saying({ failedSignals: lines }), processInstanceId: instance.processInstanceId })).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");
   const html = notes(failed(), failed({ elementId: "Checked", sender: null }));
   for (const text of ["a Signal from <code>invoice-7</code> came", "a Signal came", "<code>Paid</code> and changed nothing", "<code>Checked</code>", "reads data that is not there", "The Incidents page tells what can be done"]) assert.ok(html.includes(text), text);
-  assert.equal(notes(failed({ receiver: beginning }), failed({ receiver: { kind: "waits", instance: null } }), failed({ last: "2026-11-30T00:00:00.000Z" }),
+  assert.equal(notes(failed({ receiver: beginning }), failed({ elementId: null, process: null, receiver: { kind: "mayStart" } }), failed({ receiver: { kind: "waits", instance: null } }), failed({ last: "2026-11-30T00:00:00.000Z" }),
     failed({ receiver: { kind: "waits", instance: { ...instance, processInstanceId: "order-2" } } })), "");
   for (const quiet of [null, "unknown" as const]) assert.equal(renderToStaticMarkup(createElement(SignalFailureNotes, { view: quiet, processInstanceId: "order-1" })), "");
 });

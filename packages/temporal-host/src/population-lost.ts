@@ -3,8 +3,9 @@
  * ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress), Deployment row). Which root starts it had is
  * known to that Workflow alone, so a command that a start of it may decide is refused before it reaches anybody, never
  * decided as if there were none. The cascade of a step that committed cannot be refused: it reaches everybody else, and the
- * command's answer says that a deployment could not be asked. Each scan finds the lost deployments anew; the ingress keeps
- * no list of them, so nothing has to be undone once a later version of the key is current.
+ * command's answer says that a deployment could not be asked. An instance whose Signal it was gets no answer, so the ingress
+ * remembers it (`signal-notices.ts`). Each scan finds the lost deployments anew; the ingress keeps no list of them, so
+ * nothing has to be undone once a later version of the key is current.
  */
 import { canonicalBytes } from "./capacity.js";
 import type { Answer, Phase } from "./population.js";

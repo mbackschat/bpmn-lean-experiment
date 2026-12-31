@@ -20,6 +20,11 @@ test("a cause is one line however often it happens, with its number, first and l
     ["Catch2", 1, 1_002, 1_002, "S", { kind: "waits", processInstanceId: "R" }], ["Catch1", 2, 1_001, 9_000, "T", { kind: "waits", processInstanceId: "Q" }]]);
 });
 
+test("a clock that steps back never puts the last time of a cause before its first", () => {
+  assert.deepEqual(failing([failure(1), failure(1, { atMs: 400 })]).failed.map(({ firstMs, lastMs, count }) => [firstMs, lastMs, count]), [[1_001, 1_001, 2]]);
+  assert.deepEqual(failing([failure(1), failure(1, { atMs: 5_000 }), failure(1, { atMs: 3_000 })]).failed.map(({ firstMs, lastMs }) => [firstMs, lastMs]), [[1_001, 5_000]]);
+});
+
 test("another deployment, step or code is another cause, and the ninth takes the place of the one that was silent longest", () => {
   assert.equal(failing([failure(1), failure(1, { deploymentId: 2 }), failure(1, { code: "closure-bound" }), failure(2)]).failed.length, 4);
   const nine = failing([...numbered(noticesKept).map((index) => failure(index)), failure(0), failure(noticesKept)]);

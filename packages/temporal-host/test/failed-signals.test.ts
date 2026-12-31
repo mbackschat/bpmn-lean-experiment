@@ -109,3 +109,29 @@ for (const [host, hosts] of [["in memory", inMemory], ["over Temporal", overTemp
     assert.deepEqual(view?.openWaits.map(({ id }) => [id.processInstanceId, id.elementId]), [[receiver, "Catch"]]);
   });
 }
+
+for (const [host, hosts] of [["in memory", inMemory], ["over Temporal", overTemporal]] as const) {
+  test(`a receiver that waits in a called Process is named as the instance that was started, ${host}`, async () => {
+    const { processes, population, ask, settled } = hosts(config);
+    const ends = [1, 2].map((value) => `<bpmn:endEvent id="ChildEnd${String(value)}"/><bpmn:sequenceFlow id="ChildTaken${String(value)}" sourceRef="Way" targetRef="ChildEnd${String(value)}">
+      <bpmn:conditionExpression>\${missing == ${String(value)}}</bpmn:conditionExpression></bpmn:sequenceFlow>`).join("");
+    const child = `<bpmn:process id="Child" isExecutable="true" camunda:historyTimeToLive="P1D"><bpmn:startEvent id="Begin"/>${caught}<bpmn:exclusiveGateway id="Way"/>
+      <bpmn:sequenceFlow id="ToCatch" sourceRef="Begin" targetRef="Catch"/><bpmn:sequenceFlow id="ToWay" sourceRef="Catch" targetRef="Way"/>${ends}</bpmn:process>`;
+    const caller = await wireProgram("signal", ["Z"], `<bpmn:callActivity id="Call" calledElement="Child"/>${flows(["Start", "Call"], ["Call", "End"])}`, null, { key: "Caller", beside: child });
+    for (const [deploymentId, program, instanceId] of [[1, await signalThrowerTwice("Z"), "S"], [2, caller, "Root"]] as const) {
+      await ask(() => population.registerDeployment({ deploymentRequestId: instanceId, label: null, digest: instanceId, program }));
+      const { outcome } = await ask(() => processes.start({ workflowId: processInstanceWorkflowId("P", instanceId), program, config,
+        population: { population: "P", deploymentId }, start: { kind: "start", commandId: `start ${instanceId}`, instanceId, variables: [] } }));
+      assert.equal(outcome, "committed");
+    }
+    const waits = (await ask(() => processes.hostView(processInstanceWorkflowId("P", "Root")))).view?.openWaits ?? [];
+    assert.ok(waits.some(({ id }) => id.elementId === "Catch" && id.processInstanceId !== "Root"), "the wait is one of the called instance");
+    const { outcome } = await ask(() => processes.command(processInstanceWorkflowId("P", "S"), { ...completeTask("T1", "T1", 1) as Record<string, JsonValue>,
+      occurrence: { processInstanceId: "S", elementId: "T1", activation: 1 } }));
+    assert.equal(outcome, "committed");
+    await settled();
+    const { failed } = (await ask(() => population.standing())).notices;
+    assert.deepEqual(failed.map(({ deploymentId, elementId, receiver, senderId }) => [deploymentId, elementId, receiver, senderId]),
+      [[2, "Catch", { kind: "waits", processInstanceId: "Root" }, "S"]]);
+  });
+}

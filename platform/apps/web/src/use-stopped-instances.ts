@@ -12,11 +12,14 @@ export type StoppedInstancesView = PartView<PublicStoppedInstances>;
 /** How the last request for older ones stands. */
 export type OlderStoppedInstances = "idle" | "reading" | "failed";
 
-/** The part of the Incidents page that names the stopped instances. Each reading brings every page that is shown, so none of them grows old. */
+/**
+ * The part of the Incidents page that names the stopped instances. Each reading brings every page that is shown, so none of them
+ * grows old. One that fails takes away nothing that the person asked for, and `isAged` tells it from the second in a row on.
+ */
 export function useStoppedInstances(api: Pick<IncidentOperationsApi, "listStoppedInstances">) {
   const pages = useRef(1);
   const [older, setOlder] = useState<OlderStoppedInstances>("idle");
-  const { view, put, load, loadAgain } = usePagePart(useCallback(async () => await readPages(api, pages.current), [api]));
+  const { view, isAged, put, load, loadAgain } = usePagePart(useCallback(async () => await readPages(api, pages.current), [api]), useCallback(() => pages.current > 1, []));
   const loadOlder = useCallback(async (): Promise<void> => {
     setOlder("reading");
     try {
@@ -28,7 +31,7 @@ export function useStoppedInstances(api: Pick<IncidentOperationsApi, "listStoppe
       setOlder("failed");
     }
   }, [api, put]);
-  return { view, older, load, loadAgain, loadOlder };
+  return { view, isAged, older, load, loadAgain, loadOlder };
 }
 
 async function readPages(api: Pick<IncidentOperationsApi, "listStoppedInstances">, count: number): Promise<PublicStoppedInstances> {

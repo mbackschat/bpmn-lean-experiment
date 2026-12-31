@@ -217,6 +217,12 @@ export type Phase<M> =
 
 export type FanOutPhase<M> = Extract<Phase<M>, { kind: "fanOut" }>;
 
+/**
+ * An occurrence's key and the Workflow of the chain it waits in; for an instance's Signal also the chain's own instance, if
+ * the occurrence is one of an instance it called: nobody outside the chain knows a called instance by its name.
+ */
+export type ReceiverRoute = readonly [key: string, workflowId: string, instanceId?: string];
+
 /** The item being run: its command decoded, its ordinal, the receivers' chains learned so far and its reach count. */
 export interface InFlight<M> {
   readonly item: Queued;
@@ -226,7 +232,7 @@ export interface InFlight<M> {
   readonly view: CommandView | null;
   readonly phase: Phase<M>;
   /** The chain of each snapshot receiver not yet reached, by occurrence key; a reached receiver's route is dropped. */
-  readonly routes: readonly (readonly [string, string])[];
+  readonly routes: readonly ReceiverRoute[];
   readonly reached: number;
   /** The summaries of deployments the item read from their deployment Workflows, by deploy ordinal. */
   readonly summaries: readonly (readonly [number, Wire])[];
@@ -531,15 +537,18 @@ function settle<M>(state: IngressState<M>, entry: Settled): IngressState<M> {
 
 // The driver.
 
+type StartFailure = Exclude<ReachAnswer, { readonly kind: "committed" | "passed" }>;
+
+/** The host's refusal for each end of a start before the new instance took a step. */
+const startRefusals: Readonly<Record<Exclude<StartFailure["kind"], "failed">, string>> =
+  { gone: chainGoneCode, skipped: chainGoneCode, identityInUse: instanceIdentityInUseCode, deploymentLost: deploymentLostCode };
+
+/** Every code that says a start was refused before the new instance took a step (`startFailure`, `identityFailure`). */
+export const startRefusalCodes: readonly string[] = [...new Set([instanceIdentityBoundCode, ...Object.values(startRefusals)])];
+
 /** The failure a start receiver records when its start did not commit: the kernel's, or the host's refusal. */
-function startFailure<P, S, M>(port: PopulationPort<P, S, M>, outcome: Exclude<ReachAnswer, { readonly kind: "committed" | "passed" }>): Wire {
-  switch (outcome.kind) {
-    case "failed": return outcome.failure;
-    case "gone":
-    case "skipped": return port.hostRefusal(chainGoneCode);
-    case "identityInUse": return port.hostRefusal(instanceIdentityInUseCode);
-    case "deploymentLost": return port.hostRefusal(deploymentLostCode);
-  }
+function startFailure<P, S, M>(port: PopulationPort<P, S, M>, outcome: StartFailure): Wire {
+  return outcome.kind === "failed" ? outcome.failure : port.hostRefusal(startRefusals[outcome.kind]);
 }
 
 /** The failure a population start of `instanceId` records when the identity is past `identityBytes`, the population's bound, else null. */
@@ -769,12 +778,26 @@ function withFailure<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState
   const { view, emission } = next;
   const senderId = emission === null ? null : port.emissionThrower(emission);
   if (senderId === null) return state;
+  const instanceOf = (occurrence: OccurrenceId): string => {
+    const key = occurrenceKey(occurrence);
+    return inFlight(state).routes.find(([held]) => held === key)?.[2] ?? occurrence.processInstanceId;
+  };
   return { ...state, notices: withFailedSignal(state.notices, {
     deploymentId, code: port.failureCode(failure), atMs: inFlight(state).atMs, senderId,
     ...(view.kind === "occurrence"
-      ? { elementId: view.occurrence.elementId, receiver: { kind: "waits", processInstanceId: view.occurrence.processInstanceId } as const }
+      ? { elementId: view.occurrence.elementId, receiver: { kind: "waits", processInstanceId: instanceOf(view.occurrence) } as const }
       : { elementId: view.startEvent, receiver: { kind: "start", processId: port.summaryKey(requireSummary(state, view.deploymentId)) } as const }),
   }) };
+}
+
+/**
+ * `state` with the Signal of the instance `senderId` among its notices if its snapshot lacks deployments that are lost. Which
+ * starts they had nobody knows, so a Process may have had to start; a command's scan is refused for it instead (`lacksDeployment`).
+ */
+function withUnasked<M>(state: IngressState<M>, senderId: string | null, { lost }: AskedDeployments): IngressState<M> {
+  if (lost === undefined || senderId === null) return state;
+  return { ...state, notices: withFailedSignal(state.notices, { deploymentId: lost.first, elementId: null, code: deploymentLostCode,
+    atMs: inFlight(state).atMs, senderId, receiver: { kind: "mayStart" } }) };
 }
 
 /** The action a fan-out needs next, or the finished item; `limit` is the most its answer may grow the ingress. */
@@ -924,13 +947,15 @@ function settledFit<M>(frame: IngressFrame, before: IngressState<M>, after: Ingr
 /**
  * The receivers a Signal scan found, linearized by the kernel, and `state` with what reaching and measuring them reads:
  * each one's chain and each started deployment's summary. Whoever hands the snapshot to a machine goes on from that state.
+ * `thrown` tells an instance's Signal, whose receivers are remembered by name if they fail, from a caller's broadcast.
  */
-function signalSnapshot<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, answer: SignalScan): readonly [readonly Wire[], IngressState<M>] {
+function signalSnapshot<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, answer: SignalScan, thrown: boolean): readonly [readonly Wire[], IngressState<M>] {
   const live = answer.chains.flatMap((chain) => chain.instanceId === null ? [] : [{ ...chain, instanceId: chain.instanceId }]);
-  const routes = live.flatMap((chain) => chain.receivers.map((ref) => {
+  const routes = live.flatMap((chain) => chain.receivers.map((ref): ReceiverRoute => {
     const view = port.receiverView(port.occurrenceReceiver(ref));
     if (view.kind !== "occurrence") throw new TypeError("a chain answered a start");
-    return [occurrenceKey(view.occurrence), chain.workflowId] as const;
+    const key = occurrenceKey(view.occurrence);
+    return thrown && view.occurrence.processInstanceId !== chain.instanceId ? [key, chain.workflowId, chain.instanceId] : [key, chain.workflowId];
   }));
   const snapshot = port.linearize(live.map((chain) => [chain.instanceId, chain.receivers] as const),
     answer.starts.map((start) => [start.deploymentId, start.receivers] as const));
@@ -955,10 +980,12 @@ function closedCascade<P, S, M>(port: PopulationPort<P, S, M>, state: IngressSta
   let machine = stopped.machine;
   for (let index = 0; index < passed; index += 1) machine = port.fanOutSnapshot(machine, []);
   const asked = lost === null ? {} : { lost };
-  if (first === null) return withPhase(state, snapshotTaken(port, state, stopped, machine, asked));
+  // Which of the Signals it looked up lacked the most the read does not tell; the one in turn stands for them.
+  const noted = withUnasked(state, port.fanOutThrown(phase.machine)[0]?.emitter ?? null, asked);
+  if (first === null) return withPhase(noted, snapshotTaken(port, noted, stopped, machine, asked));
   const found = unpackScanAnswer(first);
   if (found.kind !== "signalScan") throw new TypeError("a snapshot answers a Signal scan");
-  const [snapshot, read] = signalSnapshot(port, state, found);
+  const [snapshot, read] = signalSnapshot(port, noted, found, true);
   return withPhase(read, snapshotTaken(port, read, stopped, port.fanOutSnapshot(machine, snapshot), asked));
 }
 
@@ -1076,7 +1103,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       const reachedRefusing = [...given.chains.filter((chain) => chain.instanceId !== null), ...given.starts]
         .some((reached) => reached.receivers.length > 0 && reached.refusesVariables);
       if (view.hasVariables && reachedRefusing) return rejected(port, state, "broadcast-variables-not-admitted");
-      const [snapshot, read] = signalSnapshot(port, state, given);
+      const [snapshot, read] = signalSnapshot(port, state, given, false);
       const machine = port.broadcastBegin(current.command, snapshot, capacity);
       if (machine === null) return rejected(port, state, "discovery-order-mismatch");
       if (snapshot.length > capacity) return rejected(port, state, fanOutCapacityCode);
@@ -1134,7 +1161,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
     case "fanOut": {
       const next = port.fanOutNext(phase.machine);
       if (next.kind === "snapshot" && given.kind === "signalScan") {
-        const [snapshot, read] = signalSnapshot(port, state, given);
+        const [snapshot, read] = signalSnapshot(port, withUnasked(state, next.emitter, given), given, true);
         return withPhase(read, snapshotTaken(port, read, phase, port.fanOutSnapshot(phase.machine, snapshot), given));
       }
       if (next.kind !== "reach" || given.kind !== "reached") break;
