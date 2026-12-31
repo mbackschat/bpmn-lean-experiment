@@ -11,6 +11,8 @@ import {
   executionPublicationExportFormat,
   serializeCanonicalExecutionPublicationValue,
   serializeExecutionPublicationExport,
+  LocalExecutionHistoryTooLongMessage,
+  localExecutionRevisionLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
   ExecutionPublicationExport,
@@ -69,6 +71,24 @@ test("serves the exact projected page and canonical export bytes", async () => {
     OperationsAuthorizationSurface.ExecutionExport,
   ]);
   assert.deepEqual(calls.reconciliations, ["Instance_1", "Instance_1"]);
+});
+
+test("local mode shows no history beyond its measured length, and reads none that is already known to be longer", async () => {
+  const limit = localExecutionRevisionLimit;
+  for (const path of ["/execution?afterRevision=0", "/execution/export"]) {
+    for (const [name, storedHeads, status, reads] of [
+      ["longer before it is read", [limit + 1], 503, 0],
+      ["longer once it is read on", [limit, limit + 1], 503, 1],
+      ["as long as the limit", [limit, limit], 200, 1],
+    ] as const) {
+      const calls = counters();
+      const response = await createRoutes({ calls, storedHeads: [...storedHeads] }).handle(request(`/api/v1/process-instances/Instance_1${path}`));
+      assert.equal(response?.status, status, name);
+      if (status === 503) assert.equal((await response!.json() as { error: { message: string } }).error.message, LocalExecutionHistoryTooLongMessage, name);
+      assert.deepEqual([calls.reconciliations.length, calls.pages + calls.exports], [reads, status === 200 ? 1 : 0], name);
+    }
+  }
+  assert.match(LocalExecutionHistoryTooLongMessage, /more than 16,000 revisions/u);
 });
 
 test("shared projected reads add freshness only to successful page and export responses", async () => {
@@ -306,6 +326,8 @@ function createRoutes(options: Readonly<{
   pageFailure?: Error;
   actorFailure?: Error;
   reportInternalFailure?: InternalFailureReporter;
+  /** The stored heads, in the order in which they are asked for. */
+  storedHeads?: number[];
 }>) {
   return new ExecutionPublicationHttpRoutes({
     actors: {
@@ -335,6 +357,7 @@ function createRoutes(options: Readonly<{
       },
     },
     publications: {
+      headRevision: async () => options.storedHeads?.shift() ?? 2,
       page: async () => {
         options.calls.pages += 1;
         if (options.pageFailure !== undefined) throw options.pageFailure;

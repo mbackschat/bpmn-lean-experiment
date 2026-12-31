@@ -73,6 +73,8 @@ export interface ExecutionPublicationRepository {
     request: ExecutionPublicationRequest,
   ): Promise<PublicExecutionPublicationPage | null>;
   export(processInstanceId: string): Promise<ExecutionPublicationExport | null>;
+  /** The revision up to which the history is stored, 0 where nothing is. It reads no history and so does not judge it: `get` does. */
+  headRevision(processInstanceId: string): Promise<number>;
 }
 
 /** The engine's publication read for one process instance, as the gateway's `processExecution` port offers it. */

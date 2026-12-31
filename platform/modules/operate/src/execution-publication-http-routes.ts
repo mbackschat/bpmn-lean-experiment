@@ -7,6 +7,8 @@ import {
   reportInternalFailure,
   requireExecutionPublicationRequestBodyLength,
   serializeExecutionPublicationExport,
+  LocalExecutionHistoryTooLongMessage,
+  localExecutionRevisionLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
   ExecutionPublicationRouteRequest,
@@ -53,7 +55,7 @@ type ExecutionPublicationHttpRoutesCommonOptions = Readonly<{
 type ExecutionPublicationHttpRoutesOptions = ExecutionPublicationHttpRoutesCommonOptions & (
   | Readonly<{
       reconciliation: Pick<ExecutionPublicationReconciliationService, "reconcile">;
-      publications: Pick<ExecutionPublicationRepository, "page" | "export">;
+      publications: Pick<ExecutionPublicationRepository, "page" | "export" | "headRevision">;
       projectedReads?: never;
     }>
   | Readonly<{
@@ -146,7 +148,11 @@ export class ExecutionPublicationHttpRoutes {
       }
       const publications = this.options.publications;
       if (publications === undefined) throw new TypeError("local publications are missing");
+      // Asked before the reading, which reads all that is stored, and again after it, which may have read on.
+      const isTooLong = async () => await publications.headRevision(processInstanceId) > localExecutionRevisionLimit;
+      if (await isTooLong()) return publicationUnavailable(LocalExecutionHistoryTooLongMessage);
       const reconciled = this.#reported(request, await this.options.reconciliation.reconcile(processInstanceId));
+      if (await isTooLong()) return publicationUnavailable(LocalExecutionHistoryTooLongMessage);
       switch (reconciled.kind) {
         case ExecutionPublicationReconciliationKind.NotFound:
           return notFound();
@@ -207,7 +213,7 @@ export class ExecutionPublicationHttpRoutes {
   }
 
   async #page(
-    publications: Pick<ExecutionPublicationRepository, "page" | "export">,
+    publications: Pick<ExecutionPublicationRepository, "page">,
     request: ExecutionPublicationRouteRequest,
   ): Promise<Response> {
     const page = await publications.page(request.processInstanceId, {
@@ -218,7 +224,7 @@ export class ExecutionPublicationHttpRoutes {
   }
 
   async #export(
-    publications: Pick<ExecutionPublicationRepository, "page" | "export">,
+    publications: Pick<ExecutionPublicationRepository, "export">,
     processInstanceId: string,
   ): Promise<Response> {
     const publication = await publications.export(processInstanceId);

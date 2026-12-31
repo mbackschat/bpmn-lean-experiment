@@ -178,6 +178,8 @@ To change the web pages and see it at once, run [their development server](../we
 
 An update [replaces everything that is stored](../postgresql-migrate/README.md#what-an-update-replaces), the data directory as well as the local Temporal. Before an update, stop the server and Temporal, and copy [the data directory and the file of Temporal](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#local-mode). A new version may change the files when it opens them, and the version before then refuses them. The copy is the only way back, without what happened since.
 
+Local mode shows a history of at most 16,000 revisions, on the page of its instance and in its export. Each request for a history reads all of it, and the server does nothing else meanwhile, so it answers a longer one 503 with that reason. Near the limit one such request holds up all others for about 1.5 seconds on an Apple M1. The page of a guided demonstration, or of a running instance with open Multi-Instances, asks again half a second after each answer, so other requests then wait a good half of the time. A server with the shared database has no such limit.
+
 In local mode, a complete history of a long-running instance is not guaranteed. Product 2 reads it only when somebody opens the instance, and steps that Temporal has deleted by then are missing for good. The history, its export and the metrics then say what is missing, but nothing warns before. A long history may need several attempts. One request reads on in a history for 20 seconds and keeps what it read. If the history is longer, the answer is a 503 that says it is not available yet: an open execution page asks again by itself, the statistics of a definition only when somebody asks for them again.
 
 ## Running the server
