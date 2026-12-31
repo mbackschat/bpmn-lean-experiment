@@ -69,7 +69,7 @@ export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ ta
   }(databaseFile);
   /** What the operator was told of. */
   const told: unknown[] = [];
-  const deployment = new DefinitionDeploymentService(engine, artifacts, definitions, null, async (delayMs) => { await sleep(delayMs / 10); }, null, (error) => { told.push(error); });
+  const deployment = new DefinitionDeploymentService(engine, artifacts, definitions, null, async (delayMs) => { await sleep(delayMs / 100); }, null, (error) => { told.push(error); });
   const deploy = async (bytes: Uint8Array, decisionFiles: readonly Readonly<{ name: string; bytes: Uint8Array }>[] = files) =>
     await deployment.deploy({ bytes, decisionFiles, sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined });
   const instances = new ReservedInstances();

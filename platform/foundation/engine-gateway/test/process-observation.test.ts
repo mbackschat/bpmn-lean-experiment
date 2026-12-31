@@ -27,6 +27,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import { engineInstanceTooLargeCode, engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
 import type { MemoryEngineHost } from "@bpmn-lean/engine-api/testing";
+import { sendingOnce } from "@bpmn-lean/platform-engine-gateway/testing";
 
 import {
   register,
@@ -389,9 +390,9 @@ test("a runtime whose engine host cannot be reached answers unavailable and tell
     reportRefusedCompletion: () => undefined,
   });
   try {
-    const observed = await runtime.processOperations.observeIncidents({
+    const observed = await sendingOnce(() => runtime.processOperations.observeIncidents({
       locator: runtime.processWork.canonicalLocator("I"), hostingProcessInstanceId: "I",
-    });
+    }));
     assert.equal(observed.status, ProcessIncidentObservationStatus.Unavailable);
     assert.equal(told.length, 1);
     assert.ok(told[0] instanceof Error);

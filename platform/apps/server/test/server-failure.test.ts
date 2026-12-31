@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { spawn } from "node:child_process";
+import { EventEmitter, once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,7 @@ import {
   SqliteDefinitionScheduleRepository,
   SqliteMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
+import { sendingOnce } from "@bpmn-lean/platform-engine-gateway/testing";
 import { SqliteIncidentActionRepository } from "@bpmn-lean/platform-operate";
 import {
   createPlatformServer,
@@ -33,8 +35,8 @@ const engineDeployment = {
 };
 const environment = { PLATFORM_ENGINE_DEPLOYMENT_JSON: JSON.stringify(engineDeployment) };
 
-test("a wrong setting is told in its own sentence, and the process exits with 1", () => {
-  assert.deepEqual(serverProcess({ ...environment, PLATFORM_PORT: "http" }), {
+test("a wrong setting is told in its own sentence, and the process exits with 1", async () => {
+  assert.deepEqual(await serverProcess({ ...environment, PLATFORM_PORT: "http" }), {
     status: 1,
     stdout: "",
     stderr: "PLATFORM_PORT must be a positive safe integer\n",
@@ -97,24 +99,24 @@ for (const [name, settings, sentence] of [
   });
 }
 
-test("a web root that is missing or no directory ends the start once, before anything is opened", () => {
+test("a web root that is missing or no directory ends the start once, before anything is opened", async () => {
   const parent = mkdtempSync(join(tmpdir(), "bpmn-server-failure-"));
   try {
     const file = join(parent, "file");
     writeFileSync(file, "");
-    for (const webRoot of [join(parent, marker), file, join(file, "below")]) {
-      for (const storage of [
-        {},
-        { PLATFORM_STORAGE_MODE: "shared", PLATFORM_POSTGRESQL_RUNTIME_URL: "postgresql://127.0.0.1:1/none", PLATFORM_PROJECTION_MAX_AGE_MS: "5000" },
-      ]) {
-        const dataDirectory = join(parent, "data");
-        assert.deepEqual(
-          serverProcess({ ...environment, ...storage, PLATFORM_DATA_DIRECTORY: dataDirectory, PLATFORM_WEB_ASSET_DIRECTORY: webRoot }),
-          { status: 1, stdout: "", stderr: "PLATFORM_WEB_ASSET_DIRECTORY must name a directory that the server can read\n" },
-        );
-        assert.equal(existsSync(dataDirectory), false);
-      }
-    }
+    const cases = [join(parent, marker), file, join(file, "below")].flatMap((webRoot) => [
+      {},
+      { PLATFORM_STORAGE_MODE: "shared", PLATFORM_POSTGRESQL_RUNTIME_URL: "postgresql://127.0.0.1:1/none", PLATFORM_PROJECTION_MAX_AGE_MS: "5000" },
+    ].map((storage) => ({ ...storage, PLATFORM_WEB_ASSET_DIRECTORY: webRoot })));
+    // At once, since each start loads the whole server, which is most of its time.
+    await Promise.all(cases.map(async (settings, index) => {
+      const dataDirectory = join(parent, `data-${String(index)}`);
+      assert.deepEqual(
+        { settings, ...await serverProcess({ ...environment, ...settings, PLATFORM_DATA_DIRECTORY: dataDirectory }) },
+        { settings, status: 1, stdout: "", stderr: "PLATFORM_WEB_ASSET_DIRECTORY must name a directory that the server can read\n" },
+      );
+      assert.equal(existsSync(dataDirectory), false);
+    }));
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
@@ -161,8 +163,8 @@ for (const [file, table, thrownIn] of [
   test(`a stored value of ${table} that fails the start stays out of the log, and the process exits with 1`, async () => {
     await withLocalData((insert) => {
       insert(file, table, { event_id: marker, action_id: marker, action_outcome: "committed", event_json: unreadable, delivered: 0 });
-    }, (dataDirectory) => {
-      const { status, stdout, stderr } = serverProcess({ ...environment, PLATFORM_DATA_DIRECTORY: dataDirectory });
+    }, async (dataDirectory) => {
+      const { status, stdout, stderr } = await serverProcess({ ...environment, PLATFORM_DATA_DIRECTORY: dataDirectory });
       assert.deepEqual([status, stdout], [1, ""]);
       const { message, error } = toldFailure(stderr);
       assert.equal(message, "The platform server could not start");
@@ -172,7 +174,7 @@ for (const [file, table, thrownIn] of [
   });
 }
 
-test("of a row the start passes over, the log tells the names and no other stored value", async () => {
+test("of a row the start passes over, the log tells the names and no other stored value", () => sendingOnce(async () => {
   const sha256 = "a".repeat(64);
   const definition = {
     process_id: namedProcess, version: 1, source_kind: "bpmnSource", source_id: marker, source_sha256: sha256, source_byte_length: 1,
@@ -215,7 +217,7 @@ test("of a row the start passes over, the log tells the names and no other store
   const entries = lines.filter((line) => line.includes('"entry"'));
   assert.equal(entries.length, 1);
   assert.ok(entries[0]!.includes(`"entry":${JSON.stringify({ kind: "definitionVersion", processId: namedProcess, version: 1 })}`), "the operator finds the row by it");
-});
+}));
 
 for (const [file, epoch] of [
   ["definitions.sqlite", 5],
@@ -378,11 +380,12 @@ function toldFailure(line: string): Readonly<{ message: string; error: Told }> {
   return record;
 }
 
-function serverProcess(settings: Readonly<Record<string, string>>) {
-  const { status, stdout, stderr } = spawnSync(
+async function serverProcess(settings: Readonly<Record<string, string>>) {
+  const server = spawn(
     process.execPath,
     [fileURLToPath(new URL("../dist/main.js", import.meta.url))],
-    { env: { PATH: process.env.PATH, ...settings }, encoding: "utf8", timeout: 30_000 },
+    { env: { PATH: process.env.PATH, ...settings }, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 },
   );
+  const [stdout, stderr, [status]] = await Promise.all([text(server.stdout), text(server.stderr), once(server, "close") as Promise<[number | null]>]);
   return { status, stdout, stderr };
 }

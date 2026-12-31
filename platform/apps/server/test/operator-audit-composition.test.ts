@@ -18,6 +18,7 @@ import {
   SqliteConfirmedProcessInstanceRepository,
   SqliteDefinitionRepository,
 } from "@bpmn-lean/platform-definitions";
+import { sendingOnce } from "@bpmn-lean/platform-engine-gateway/testing";
 import {
   SqliteIncidentActionRepository,
 } from "@bpmn-lean/platform-operate";
@@ -28,7 +29,7 @@ import {
   SqliteWorkRepository,
 } from "@bpmn-lean/platform-work";
 
-test("exports both pending audit streams exactly once and converges across restart", async () => {
+test("exports both pending audit streams exactly once and converges across restart", () => sendingOnce(async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-operator-audit-"));
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
@@ -64,7 +65,7 @@ test("exports both pending audit streams exactly once and converges across resta
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });
   }
-});
+}));
 
 const instance = {
   processInstanceId: "operator-audit-instance",

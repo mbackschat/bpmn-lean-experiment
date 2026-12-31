@@ -33,7 +33,7 @@ import {
   workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReport } from "@bpmn-lean/platform-contracts";
-import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import { createMemoryEngineHostRuntime, sendingOnce } from "@bpmn-lean/platform-engine-gateway/testing";
 import {
   createPlatformServer,
 } from "@bpmn-lean/platform-server";
@@ -50,7 +50,7 @@ const metadataSourcePath = new URL(
   import.meta.url,
 );
 
-test("composes the definition route and closes its HTTP and SQLite owners idempotently", async () => {
+test("composes the definition route and closes its HTTP and SQLite owners idempotently", () => sendingOnce(async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-server-"));
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
@@ -195,7 +195,7 @@ test("composes the definition route and closes its HTTP and SQLite owners idempo
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });
   }
-});
+}));
 
 test("serves a generated presentation while retaining exact admitted M3 source", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-presentation-"));

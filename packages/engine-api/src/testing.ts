@@ -22,6 +22,9 @@ import { engineHostConfig, type EngineHost } from "./host.js";
 
 export { ChainState, EndedUnreadableError, FailingReason as EngineFailingReason, PopulationPart as EnginePart, PopulationSightingKind as EngineSightingKind, PopulationStandCause as EngineStandCause } from "@bpmn-lean/temporal-host/host";
 
+/** For a test over a connection to an address where no Temporal is: the SDK repeats a refused request ten times over about twenty seconds (measured 2026-12-31). */
+export { sendingOnce } from "@bpmn-lean/temporal-host/host";
+
 /**
  * A Schedule host that keeps what it was asked to do and fires an action only when its test says so (`fire`), through
  * the population as the firing Workflow does; `stored` decides what `describe` reports.
