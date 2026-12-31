@@ -131,6 +131,75 @@ The instance itself runs on, with its tasks and incidents, since the engine does
 - **Accept it as it is.** The history of this instance and its export are missing. If the Incidents page names the instance among those given up, the step metrics of its version stay unavailable as well. If rows of its steps were deleted, these metrics can later count too few of them.
 - **[Put back Product 2's database](#putting-back-product-2s-database)** from a backup from before the damage. This is for the whole database and loses what the backup lacks, so it is worth it only where many instances are damaged. Then check the disk first, too.
 
+## If a single record cannot be read
+
+A page says that something “is missing here, because the platform cannot read its record”, or a line in the log ends with the title of this section. Then Product 2 has a row that it cannot read. Everything else goes on. The log of the server or of the recovery Worker names each such record once after its start. The names are in `entry`, with the kind of the record, the process, the version and the planned start, as far as they can be read, or in `processInstanceId`. A page only counts them.
+
+A failing disk can be the reason, and a mistake in a new release as well. From inside the two look the same, so keep to this order:
+
+1. **Was Product 2 updated shortly before?** Then the records are probably whole, above all when many are named at once. Repair nothing and put nothing back. Report the line, or go back to the former release. That one reads the database only as it was before the update, so it needs [the copy from then](#taking-a-backup), and what happened since is lost.
+2. **Otherwise check the disk, and [copy the database](#taking-a-backup) as it is now.** A failing disk mostly shows itself in the log of the PostgreSQL server too.
+3. **Repair the one record,** as the table says. The statements run in `psql -X --dbname="$DATABASE"`. Write the names from the log line in place of those here.
+4. **[Put back Product 2's database](#putting-back-product-2s-database)** only where many records are damaged. This is for the whole database and loses what the backup lacks.
+
+| The log line names | What does not go on meanwhile | What to do |
+|---|---|---|
+| `definitionVersion`, and the version was in use | The version cannot be opened here. If it is the newest one, its process is missing from the list, and an older version is opened by its address only. Its instances run on. | Deploy its file again. It becomes the next version, and the process is in the list again. |
+| `definitionVersion`, and the engine had not taken the version yet | Neither this version nor a later one of the process comes into use, nor a version of another process that calls it. A caller of another process in the same file can be told that this process is not deployed. | [Give the version up](#giving-up-a-waiting-version) and send its file again. |
+| `timerStart` | The timer goes on in the engine as it was. Nobody can hold or release a timer of this process here, and the timer of a newer version waits. | [Have the timer read anew](#having-a-timer-read-anew). |
+| `plannedStart` | The start can still start its instance on its date. Nobody can see or cancel it here. | [Take it away](#taking-a-planned-start-away), and plan it again under another ID if it is still needed. |
+| `callsOfVersion` | Nothing. The page of a called process counts this caller without its name, or cannot say what to deploy. | Deploy the file of the caller again. Its older version stays counted among the older ones. |
+| `processInstanceId`, and the line speaks of the record for the operations or for the tasks | The instance runs on, but its tasks or incidents are missing here, and the lists count it without its name. | Nothing here repairs such a record alone. Report the line, which names the instance. |
+| `processInstanceId`, and the line speaks of the search | An instance found without a record is not taken up. The lists go on saying that instances are missing. | [Begin the search anew](#beginning-the-search-for-instances-anew). |
+
+In local mode, stop the server first and copy the data directory. The tables are in `definitions.sqlite`, that of the search is `instance_search` in `operate.sqlite`. Write the names there without `bpmn_platform.` and `convert_to`, and `0` for `false`.
+
+### Giving up a waiting version
+
+First have the engine's last refusal forgotten. It is only told on the page and asked for anew, so this loses nothing, and if it was all that could not be read, the version comes into use by itself within five minutes:
+
+```sql
+UPDATE bpmn_platform.definition_processes SET refusal_json = NULL
+WHERE process_id = convert_to('Check', 'UTF8') AND version = 2;
+```
+
+If the version still waits after that, give it up. It never comes into use then, the later versions go on, and its file can be sent again as a new version:
+
+```sql
+INSERT INTO bpmn_platform.definition_engine_registrations (process_id, version, state, refusal_code)
+VALUES (convert_to('Check', 'UTF8'), 2, 'refused', 'platform.version.unreadable');
+```
+
+### Having a timer read anew
+
+This keeps whether the timer is wanted active or held, and has the rest read from the engine again. The next reading comes by itself soon after:
+
+```sql
+UPDATE bpmn_platform.definition_timer_starts
+SET schedule_json = NULL, engine_state = NULL, engine_timer_json = NULL, next_due_epoch_ms = NULL, read_at_epoch_ms = NULL, confirmed = false, writes = writes + 1
+WHERE process_id = convert_to('Nightly', 'UTF8') AND version = 1;
+```
+
+### Taking a planned start away
+
+The query names the start's Schedule. Delete that one in Temporal first; if it is not there any more, the start was made or missed, and its instance, if there is one, stays. Then delete the row:
+
+```sql
+SELECT convert_from(host_schedule_id, 'UTF8') FROM bpmn_platform.definition_schedules
+WHERE process_id = convert_to('Order', 'UTF8') AND version = 3 AND schedule_id = convert_to('evening', 'UTF8');
+
+DELETE FROM bpmn_platform.definition_schedules
+WHERE process_id = convert_to('Order', 'UTF8') AND version = 3 AND schedule_id = convert_to('evening', 'UTF8');
+```
+
+### Beginning the search for instances anew
+
+The search forgets what it found and looks through the engine's instances from the beginning. Nothing is lost, since it finds each of them again:
+
+```sql
+DELETE FROM bpmn_platform.operate_instance_search;
+```
+
 ## If records of instances are lost
 
 A failing disk, or rows deleted by hand, can also take the record of an instance itself. Each instance has two such records, one for the open tasks and one for the operations. Where records for the tasks are gone, the Work page says that the platform lost its record of so many instances. The Incidents page says it of both, each with its own number. The server's log has a line about it. The lists go on with all other instances. The instances themselves run on in the engine.
@@ -260,7 +329,9 @@ A single start that a user planned for a time stands in two places: as a Schedul
 
 #### A start that was cancelled since the backup
 
-The database that was put back still has such a start as waiting, while Temporal has its Schedule stopped. The page of its version then cannot list the schedules, so it cannot show the start either. This query only reads; run it on the database that was put back, with `psql -X --dbname="$DATABASE"`. It names every start that waits:
+The database that was put back still has such a start as waiting, while Temporal has its Schedule stopped. The page of its version lists it as “Not confirmed” beside the others. Choose “Cancel” there: the cancellation is confirmed at once. Never do that for a start that is to fire.
+
+If you do not know which versions have such starts, this query only reads; run it on the database that was put back, with `psql -X --dbname="$DATABASE"`. It names every start that waits:
 
 ```sql
 SELECT convert_from(process_id, 'UTF8') AS process, version, convert_from(schedule_id, 'UTF8') AS schedule, due_at
@@ -269,7 +340,7 @@ WHERE state = 'scheduled'
 ORDER BY process, version, due_at;
 ```
 
-`due_at` is the planned time in UTC, by which you recognize the start. Send `DELETE` to its [HTTP route](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#http-surface) with the values of `process`, `version` and `schedule`, each percent-encoded. It answers with `cancelled`, and the version is listed again. If it still is not, another start of the version was cancelled too. Never send it for a start that is to fire. In local mode, stop the server, ask a copy of the file `definitions.sqlite` without `bpmn_platform.` and `convert_from`, and start the server again.
+`due_at` is the planned time in UTC, by which you recognize the start. A program can cancel it by a `DELETE` to its [HTTP route](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#http-surface), which answers with `cancelled`. In local mode, stop the server, ask a copy of the file `definitions.sqlite` without `bpmn_platform.` and `convert_from`, and start the server again.
 
 ## What comes back by itself, and what never does
 
@@ -280,7 +351,7 @@ After Product 2's database alone was put back:
 | each instance that Temporal still has, with its open tasks, its incidents and its state, [once its version is here](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#taking-an-instance-up) | the versions deployed since, by their files | who started such an instance and when; its page says that it was found in the engine |
 | the history of such an instance, as far as Temporal still has it, with [a marked gap](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#steps-that-can-no-longer-be-reached) for the rest | the releases made since, once more | the claims of tasks, the operator history and the action history since the backup |
 | the state of each timer, active or held, as [the engine has it](#when-product-2s-database-alone-was-put-back) | the timer of a version deployed since, with that version | who held or released a timer since, who started an instance by hand beside it, and which dates without an instance were marked as done |
-| the end of a planned start that fired since, and its instance, if Temporal still has that; otherwise it is told as [“Outcome no longer known”](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#unknown-outcome) once its date has passed, and can be removed. One cancelled since, whose stopped Schedule Temporal still has, keeps the schedules of its version from being listed until you [cancel it once more](#a-start-that-was-cancelled-since-the-backup) | a start planned since: it fires all the same, unless you [delete it in Temporal](#single-starts-that-somebody-planned) | the row of a start planned since |
+| the end of a planned start that fired since, and its instance, if Temporal still has that; otherwise it is told as [“Outcome no longer known”](BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#unknown-outcome) once its date has passed, and can be removed. One cancelled since, whose stopped Schedule Temporal still has, is listed as “Not confirmed” until you [cancel it once more](#a-start-that-was-cancelled-since-the-backup) | a start planned since: it fires all the same, unless you [delete it in Temporal](#single-starts-that-somebody-planned) | the row of a start planned since |
 | the end of an instance that ended meanwhile, if Temporal still has it | a start that is [sent again with the same `startId`](BPM-PLATFORM-HUMAN-WORK-SPEC.md#a-start-repeated-after-the-database-was-restored): it finds its instance, as long as Temporal still has that | an instance that began after the backup and that Temporal has deleted by now: nothing here ever names it |
 
 Where the backup is older than the retention period, send no start again before you know from elsewhere that its instance never ran. The old `startId` finds an instance that Temporal still has, and begins a second one where Temporal has none any more. A new `startId` always begins another one.
