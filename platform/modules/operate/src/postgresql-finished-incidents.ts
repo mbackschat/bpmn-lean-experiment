@@ -43,15 +43,24 @@ export function incidentKey({ hostingProcessInstanceId, incidentId: { effectId, 
 }
 
 /**
- * Takes the incident out of both generations. The lock is the one a reading of the instance is stored under, so the reading is
- * either stored before, and loses the incident here, or finds the event of this transaction afterwards.
+ * Locks the registration whose incident the transaction of `event` will take out of the list. It comes before the lock of the
+ * action, because a reservation holds the registration while it waits for an action of the same identity.
+ */
+export async function lockHostOfFinishedIncident(session: PostgresqlSession, event: IncidentAuditEvent): Promise<void> {
+  const finished = finishedIncidentOf(event);
+  if (finished === null) return;
+  await session.query({
+    text: "SELECT 1 FROM bpmn_platform.operate_process_instances WHERE process_instance_id = $1 FOR UPDATE",
+    values: [encodePostgresqlByteText(finished.hostingProcessInstanceId)],
+  });
+}
+
+/**
+ * Takes the incident out of both generations, under `lockHostOfFinishedIncident`. A reading of the instance is stored under the
+ * same lock, so it is either stored before, and loses the incident here, or finds the event of this transaction afterwards.
  */
 export async function removeFinishedIncident(session: PostgresqlSession, { hostingProcessInstanceId, incidentId }: FinishedIncident): Promise<void> {
   const hosting = encodePostgresqlByteText(hostingProcessInstanceId);
-  await session.query({
-    text: "SELECT 1 FROM bpmn_platform.operate_process_instances WHERE process_instance_id = $1 FOR UPDATE",
-    values: [hosting],
-  });
   const { effectId, generation } = incidentId;
   await session.query({
     text: `

@@ -38,7 +38,7 @@ import {
   snapshotAuditEvent,
   subjectColumns,
 } from "./incident-values.js";
-import { finishedIncidentOf, removeFinishedIncident } from "./postgresql-finished-incidents.js";
+import { finishedIncidentOf, lockHostOfFinishedIncident, removeFinishedIncident } from "./postgresql-finished-incidents.js";
 import {
   applyPostgresqlIncidentRecoveryOutcome,
   applyPostgresqlIncidentRecoverySubmission,
@@ -112,6 +112,7 @@ export class PostgresqlIncidentActionRepository
     resultValue: IncidentActionResult,
     auditValue: IncidentAuditEvent,
   ): Promise<void> {
+    await lockHostOfFinishedIncident(session, snapshotAuditEvent(auditValue));
     await applyPostgresqlIncidentRecoveryOutcome(
       incidentRecoveryStorage,
       session,
@@ -240,6 +241,7 @@ export class PostgresqlIncidentActionRepository
     requireAuditMatches(audit, binding, result.state);
     const actionId = encodePostgresqlByteText(binding.actionId);
     return await this.#runtime.transaction(async (session) => {
+      await lockHostOfFinishedIncident(session, audit);
       const current = await selectAction(session, actionId, true);
       if (current === null || !sameJson(current.binding, binding)) {
         return { kind: "conflict" };
