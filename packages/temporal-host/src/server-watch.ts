@@ -54,22 +54,26 @@ export class ServerWatch {
     const reading = new Reading(awayMs);
     let timer: NodeJS.Timeout | undefined;
     const gone = new Promise<never>((_resolve, reject) => {
-      const lookIn = (ms: number): void => {
-        timer = setTimeout(() => {
-          void this.#lookForServer().then((found) => {
-            if (reading.over) return;
-            if (found === Found.There) {
-              reading.answered();
-              lookIn(quietMs);
-            } else if (found === Found.Silent || Date.now() >= reading.awayFromEpochMs) {
-              reject(new TemporalAwayError());
-            } else {
-              lookIn(Math.min(againMs, reading.awayFromEpochMs - Date.now()));
-            }
-          });
-        }, ms);
+      const after = (ms: number, then: () => void): void => {
+        timer = setTimeout(then, ms);
         // The question under way is what keeps a process alive.
         timer.unref();
+      };
+      const lookIn = (ms: number): void => { after(ms, () => { void this.#lookForServer().then(judge); }); };
+      const judge = (found: Found): void => {
+        if (reading.over) return;
+        if (found === Found.There) {
+          reading.answered();
+          lookIn(quietMs);
+          return;
+        }
+        // A request of the reading may have been answered since the look began, which may also have begun for another reader.
+        const leftMs = reading.awayFromEpochMs - Date.now();
+        const quietLeftMs = leftMs - (awayMs - quietMs);
+        if (leftMs <= 0) reject(new TemporalAwayError());
+        else if (found === Found.Unreachable) lookIn(Math.min(againMs, leftMs));
+        else if (quietLeftMs > 0) lookIn(quietLeftMs);
+        else after(leftMs, () => { judge(found); });
       };
       lookIn(quietMs);
     });
