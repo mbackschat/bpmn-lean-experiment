@@ -21,6 +21,7 @@ test("skips the heavy Product 1 matrix only for Product 2-only paths", () => {
   assert.equal(requiresProduct1Verification(["scripts/ui-quality-boundary.platform-test.ts"]), false);
   assert.equal(requiresProduct1Verification([".github/workflows/platform-postgresql-quality.yml"]), false);
   assert.equal(requiresProduct1Verification(["tsconfig.platform-postgresql-harness.json"]), false);
+  assert.equal(requiresProduct1Verification(["tsconfig.platform-built-harness.json"]), false);
   assert.equal(requiresProduct1Verification(["packages/kernel/src/index.ts"]), true);
   assert.equal(requiresProduct1Verification(["docs/PLAN.md"]), true);
   assert.equal(requiresProduct1Verification(["package.json"]), true);
@@ -140,13 +141,13 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   assert.equal(root["test:platform-web:built"], "pnpm --filter @bpmn-lean/platform-ui-kit test:built && pnpm --filter @bpmn-lean/platform-web test:built");
   assert.equal(root["test:ui-quality:built"], "env PLAYWRIGHT_PREBUILT_WEB=true pnpm --filter @bpmn-lean/showcase-platform-ui-quality test:e2e:functional");
   assert.equal(root["test:platform-operations-checkpoint"], "pnpm build:platform-checkpoint && pnpm test:platform-operations-checkpoint:built");
-  assert.equal(root["build:showcase-types"], "pnpm --filter @bpmn-lean/platform-server... --filter @bpmn-lean/temporal-host... --if-present run build");
   assert.equal(root["build:showcase-runtime"], "pnpm --filter @bpmn-lean/platform-server... --filter @bpmn-lean/temporal-host... --filter @bpmn-lean/platform-ui-kit... --if-present run build");
   assert.equal(root["build:showcase-mue-preview-alpha"], "pnpm build:release-product2");
   assert.equal(root["build:release-product2"], "pnpm --filter @bpmn-lean/platform-server... --filter @bpmn-lean/temporal-host... --filter @bpmn-lean/platform-web... --if-present run build");
-  assert.doesNotMatch(root["build:showcase-types"] ?? "", /platform-web/u);
   assert.doesNotMatch(root["build:showcase-runtime"] ?? "", /platform-web/u);
-  assert.equal(root["test:showcase:types"], "pnpm build:showcase-types && pnpm --filter './showcase/**' --if-present run type-test");
+  // The compile of every project took over from both; a second compile path would drift from it.
+  assert.deepEqual([root["test:showcase:types"], root["build:showcase-types"]], [undefined, undefined]);
+  assert.equal(root["hosted:start"], undefined);
   for (const name of [
     "test:showcase:m1",
     "test:showcase:m2",

@@ -4,6 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { parsePushPathFilters } from "./pre-push-selection.ts";
 import { workingTreeFiles } from "./test-selection-coverage.ts";
 
 /**
@@ -233,4 +234,14 @@ test("check:all-types compiles what a project imports before the project", () =>
   });
   assert.deepEqual(early, []);
   assert.ok(builds.length > 20, `expected the workspace, found ${builds.length} builds`);
+});
+
+test("the hosted run of check:all-types starts for every file that it reads", () => {
+  const workflow = readFileSync(path.join(projectRoot, ".github/workflows/showcase-quality.yml"), "utf8");
+  const filters = parsePushPathFilters(workflow);
+  const read = workingTreeFiles().filter((file) =>
+    !file.startsWith("adoption/") && /\.tsx?$|(?:^|\/)(?:package|tsconfig[^/]*)\.json$|\/src\/.*\.json$/u.test(file)
+  );
+  assert.deepEqual(read.filter((file) => !filters.some((filter) => path.matchesGlob(file, filter))), []);
+  assert.equal(workflow.split(filters.map((filter) => `      - "${filter}"\n`).join("")).length, 3, "a pull request is filtered as a push is");
 });
