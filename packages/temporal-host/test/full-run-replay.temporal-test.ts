@@ -1,7 +1,8 @@
 /**
  * A measurement that is never merged: how long the Workflow Task takes in which a Worker with an empty cache replays a whole Run
  * that stands at a mark of the rule for full Runs, on a real server. Three Runs, each at its first and its second mark: many
- * small steps and few large ones by weight, and thrown Signals of the largest size by the bytes of the history.
+ * small steps and few large ones by weight, and thrown Signals of the largest size by the bytes of the history. Last, two Runs at
+ * the first mark at once, as after a restart, since all replays of a Worker share its one thread for Workflows.
  *
  * Every figure ends green, a Task that runs out of time included. Red is only a fault of the measurement: a mark not reached, a
  * Run that ended or continued as new, a step that is held, a Worker that failed. Run without `--test`, so that
@@ -238,13 +239,17 @@ async function replay(chain: Chain, mark: string): Promise<Figure> {
   return { weight, bytes: stand.bytes, ms };
 }
 
-/** Measures one Run at both marks, and says what the line through the two gives for the sizes a Run can still reach past the second. */
-async function measured(label: string, filling: Filling, measure: Measure, marks: readonly [number, number], beyond: readonly number[]): Promise<void> {
+async function begun(label: string, filling: Filling): Promise<Chain> {
   const id = `full-run-${randomUUID()}`;
   assert.equal((await client.start({ workflowId: id, program: filling.program, config: { scheduling: Scheduling.Durable, historyEventBudget: null },
     ...(filling.throws ? { population: { population: "nobody", deploymentId: 1 } } : {}),
     start: { kind: "start", commandId: "start", instanceId, variables: filling.variables } })).outcome, "committed");
-  const chain: Chain = { id, runId: (await environment.client.workflow.getHandle(id).describe()).runId, label };
+  return { id, runId: (await environment.client.workflow.getHandle(id).describe()).runId, label };
+}
+
+/** Measures one Run at both marks, and says what the line through the two gives for the sizes a Run can still reach past the second. */
+async function measured(label: string, filling: Filling, measure: Measure, marks: readonly [number, number], beyond: readonly number[]): Promise<void> {
+  const chain = await begun(label, filling);
   const grown = { through: 0, published: 0, states: 0 };
   try {
     const figures: Figure[] = [];
@@ -258,7 +263,47 @@ async function measured(label: string, filling: Filling, measure: Measure, marks
     say(`slope: ${label}: ${inSeconds(slope)} s for each MiB of ${measure === "weight" ? "weight" : "history"} between the marks; by it ${beyond.map((size) =>
       `${inSeconds(second.ms! + slope * (size - second[measure] / MiB))} s at ${String(size)} MiB`).join(", ")} | ${processor}`);
   } finally {
-    await environment.client.workflow.getHandle(id).terminate().catch(() => undefined);
+    await environment.client.workflow.getHandle(chain.id).terminate().catch(() => undefined);
+  }
+}
+
+/**
+ * Two Runs at the first mark whose Tasks a Worker with an empty cache takes together: how long until each has completed one, and
+ * how many ran out of time before. By the server's rule for repeated Tasks two replays of 16 s would need five attempts and 163 s.
+ */
+async function together(filling: Filling, mark: number): Promise<void> {
+  const chains = await Promise.all(["first", "second"].map((label) => begun(`two at once, ${label}`, filling)));
+  try {
+    for (const chain of chains) await fill(chain, { through: 0, published: 0, states: 0 }, "weight", mark * MiB, 240_000);
+    await engine.stop();
+    const stands = await Promise.all(chains.map(describe));
+    const from = Date.now();
+    engine = await engineWorker();
+    await Promise.all(chains.map(async (chain, index) => {
+      const { events, bytes } = stands[index]!;
+      const attempts = new Set<number>();
+      for (;;) {
+        await sleep(500);
+        const now = await describe(chain);
+        if (now.attempt > 0) attempts.add(now.attempt);
+        const fresh = now.events > events ? await eventsAfter(chain, events) : [];
+        const completed = fresh.find((event) => event.workflowTaskCompletedEventAttributes != null);
+        const started = fresh.find((event) => idOf(event) === Number(completed?.workflowTaskCompletedEventAttributes?.startedEventId));
+        const about = `${chain.label} | ${String(events)} Events, history ${inMiB(bytes)} MiB | attempts ${[...attempts].join(",") || "1"} | ${processor}`;
+        if (completed !== undefined) {
+          say(`together ${inSeconds(Date.now() - from)} s after the Worker's start, its last Task ${started === undefined ? "?" : inSeconds(timeOf(completed) - timeOf(started))} s | ${about}`);
+          return;
+        }
+        if (Date.now() - from > 240_000) {
+          say(`together NOT DONE within 240 s | ${about}`);
+          return;
+        }
+      }
+    }));
+    say(`meter: two at once: ${metered().filter(({ runId }) => chains.some((chain) => chain.runId === runId)).map(({ caughtUp, wallMs, ms }) =>
+      `${inSeconds(wallMs)} s${caughtUp ? "" : " (given up)"}, of it in Workflow code ${inSeconds(ms)} s`).join("; ")}`);
+  } finally {
+    for (const { id } of chains) await environment.client.workflow.getHandle(id).terminate().catch(() => undefined);
   }
 }
 
@@ -278,3 +323,8 @@ const run = (name: string, work: () => Promise<void>): void => {
 run("many small steps", async () => { await measured("many small steps", await smallSteps(), "weight", [17, 21], [23.5, 29.5]); });
 run("few large steps", async () => { await measured("few large steps", await largeSteps(), "weight", [17, 21], [23.5, 29.5]); });
 run("large Signals", async () => { await measured("large Signals", await largeSignals(), "bytes", [16, 32], [36]); });
+run("two at once", async () => {
+  // It may take some six minutes, and the job has sixteen for all.
+  if (process.uptime() > 570) say("together LEFT OUT: the other Runs took too long");
+  else await together(await largeSteps(), 17);
+});
