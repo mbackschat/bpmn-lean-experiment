@@ -168,6 +168,18 @@ test("keeps the business key of a started instance, which several may share, and
   });
 });
 
+test("a key whose stored bytes are no text is counted and never shown, and keeps nobody from the others", async () => {
+  await withRepository(async (repository, databaseFile) => {
+    await repository.recordConfirmed({ ...publication(instance("damaged", 1)), businessKey: "4711" });
+    await repository.recordConfirmed({ ...publication(instance("whole", 1)), businessKey: "\u0000 \u{1F680}" });
+    const database = new DatabaseSync(databaseFile);
+    database.exec("UPDATE business_keys SET business_key = CAST(X'ff' AS TEXT) WHERE process_instance_id = 'damaged'");
+    database.close();
+    const { keys, damaged } = await repository.readBusinessKeys(["damaged", "whole"].map((id) => ({ hostingProcessInstanceId: id, processInstanceId: id })));
+    assert.deepEqual([keys.map(({ businessKey }) => businessKey), damaged], [["\u0000 \u{1F680}"], 1]);
+  });
+});
+
 test("does not reopen a closed registration after a delayed active observation", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication(instance("closed-before-active", 1)));

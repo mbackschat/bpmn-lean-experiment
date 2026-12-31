@@ -75,19 +75,17 @@ export class PostgresqlProcessInstanceRepository
     publicationOrSession: ConfirmedProcessStart | PostgresqlSession,
     publicationValue?: ConfirmedProcessStart,
   ): Promise<number> {
-    if (publicationValue !== undefined) {
-      return await this.#recordStart(publicationOrSession as PostgresqlSession, publicationValue);
-    }
-    return await this.#runtime.transaction(async (session) =>
-      await this.#recordStart(session, publicationOrSession as ConfirmedProcessStart));
-  }
-
-  /** An instance that was found in the engine before its start was delivered has a registration and no key, so the key is kept then too. */
-  async #recordStart(session: PostgresqlSession, { businessKey, ...publication }: ConfirmedProcessStart): Promise<number> {
+    const { businessKey, ...publication } = publicationValue ?? publicationOrSession as ConfirmedProcessStart;
+    // Taken before anything is awaited, so that a caller's later change of its object is not recorded.
     const exact = snapshotConfirmedPublication(publication);
-    const ordinal = await this.#recordConfirmed(session, exact);
-    await storePostgresqlBusinessKeys(session, startedBusinessKey(exact.instance, businessKey));
-    return ordinal;
+    const keys = startedBusinessKey(exact.instance, businessKey);
+    // An instance that was found in the engine before its start was delivered has a registration and no key, so the key is kept then too.
+    const record = async (session: PostgresqlSession): Promise<number> => {
+      const ordinal = await this.#recordConfirmed(session, exact);
+      await storePostgresqlBusinessKeys(session, keys);
+      return ordinal;
+    };
+    return publicationValue === undefined ? await this.#runtime.transaction(record) : await record(publicationOrSession as PostgresqlSession);
   }
 
   async readBusinessKeys(instances: readonly HostedInstance[]): Promise<BusinessKeyReading> {

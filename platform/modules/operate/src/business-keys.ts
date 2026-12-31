@@ -5,6 +5,8 @@ import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-p
 
 import { encodePostgresqlByteText, requirePostgresqlByteText } from "./process-instance-values.js";
 
+const exactText = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
 /** One of the instances that a started one hosts: itself, or one that a Call Activity in it began at any depth. */
 export type HostedInstance = Readonly<{ hostingProcessInstanceId: string; processInstanceId: string }>;
 
@@ -92,14 +94,23 @@ export function storeSqliteBusinessKeys(database: DatabaseSync, keys: readonly S
 
 export function readSqliteBusinessKeys(database: DatabaseSync, instances: readonly HostedInstance[]): BusinessKeyReading {
   const select = database.prepare(`
-    SELECT process_id, business_key FROM business_keys WHERE hosting_process_instance_id = ? AND process_instance_id = ?
+    SELECT CAST(process_id AS BLOB) AS process_id, CAST(business_key AS BLOB) AS business_key
+    FROM business_keys WHERE hosting_process_instance_id = ? AND process_instance_id = ?
   `);
-  return {
-    keys: instances.flatMap(({ hostingProcessInstanceId, processInstanceId }) => {
-      const row = select.get(hostingProcessInstanceId, processInstanceId);
-      return row === undefined ? [] :
-        [{ hostingProcessInstanceId, processInstanceId, processId: String(row.process_id), businessKey: String(row.business_key) }];
-    }),
-    damaged: 0,
-  };
+  // SQLite keeps bytes that are no text in a text column, and reading them as text would show another key.
+  let damaged = 0;
+  const keys = instances.flatMap(({ hostingProcessInstanceId, processInstanceId }) => {
+    const row = select.get(hostingProcessInstanceId, processInstanceId);
+    if (row === undefined) return [];
+    try {
+      return [{
+        hostingProcessInstanceId, processInstanceId,
+        processId: exactText.decode(row.process_id as Uint8Array), businessKey: exactText.decode(row.business_key as Uint8Array),
+      }];
+    } catch {
+      damaged += 1;
+      return [];
+    }
+  });
+  return { keys, damaged };
 }

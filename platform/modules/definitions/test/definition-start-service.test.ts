@@ -125,6 +125,9 @@ test("a repeat of a start stored before there were business keys is still answer
     status: DefinitionVersionStartStatus.Started, created: false, contentCompared: true,
     instance: { processInstanceId: "instance-1", definition: stored },
   });
+  const withKey = await fixture.service.start({ processId: "Process_A", version: 1, startId: "start" },
+    { initialVariables: [{ name: "item", value: { kind: "string", value: "contract" } }], businessKey: "4711" });
+  assert.equal(withKey.status, DefinitionVersionStartStatus.Conflict);
   assert.deepEqual(fixture.startCalls, []);
 });
 
