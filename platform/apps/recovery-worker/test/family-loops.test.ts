@@ -125,7 +125,7 @@ test("a look at the engine that got no answer waits longer each time and tells i
   assert.deepEqual(await handleEnginePopulation({ look: async () => ({ look: "unanswered", bound: true, known: null, failure: { error } }) }),
     { kind: RecoveryHandlerOutcomeKind.Undecided, cause: { error } });
   for (const look of ["same", "other", "absent", "ended"] as const) {
-    assert.equal((await handleEnginePopulation({ look: async () => ({ look, known: null, failure: null }) })).kind, RecoveryHandlerOutcomeKind.Complete);
+    assert.equal((await handleEnginePopulation({ look: async () => ({ look, bound: true, known: null, failure: null }) })).kind, RecoveryHandlerOutcomeKind.Complete);
   }
 });
 
@@ -164,7 +164,8 @@ test("an incident action asks the engine for that one action and for no other", 
       assert.equal(actionId, "action\u0000id");
       return { kind: "undecided", apply: async () => undefined, cause: null };
     },
-    reconcileAll: async () => { allCalls += 1; },
+    // Spread, since the step's type rightly has no such member: the count shows that nothing calls it anyway.
+    ...{ reconcileAll: async () => { allCalls += 1; } },
   }, encoder.encode("action\u0000id"), handlerContext(async () => assert.fail("nothing was sent")));
   assert.equal(result.kind, RecoveryHandlerOutcomeKind.Undecided);
   assert.equal(actionCalls, 1);
@@ -337,8 +338,8 @@ test("the backlog of a family, and its items asked for, reach the claims of its 
       claimFirst: async (input) => { claims.push([input.family, input.itemKeys, input.firstAttempt]); return null; },
     },
     bindings: recoveryWorkerFamilies.map((each) => ({
-      ...binding(each), listCandidateKeys: async () => [known, key],
-      ...(each === readings ? { listBacklog: async () => [key, older] } : each === steps ? { listWished: async () => [key] } : {}),
+      ...binding(each), listCandidateKeys: async () => [known, key] as never,
+      ...(each === readings ? { listBacklog: async () => [key, older] as never } : each === steps ? { listWished: async () => [key] as never } : {}),
     })),
   }).filter(({ family }) => family === readings || family === steps);
   for (const loop of loops) {
@@ -395,7 +396,7 @@ test("four instances are read at once and all that are due as one batch, and eve
         retry: async () => LeaseMutationResult.Applied,
       },
       bindings: recoveryWorkerFamilies.map((each) => ({
-        ...binding(each), listCandidateKeys: async () => keys,
+        ...binding(each), listCandidateKeys: async () => keys as never,
         handle: async ({ itemKey }: { itemKey: Uint8Array }) => {
           most = Math.max(most, underWay += 1);
           const is = (key: Uint8Array) => Buffer.compare(itemKey, key) === 0;
@@ -467,9 +468,9 @@ test("closed domain failure evidence is deterministic bounded data and handler i
 function binding(family: string) {
   return {
     family,
-    listCandidateKeys: async () => [],
+    listCandidateKeys: async () => [] as never,
     handle: async () => ({
-      kind: RecoveryHandlerOutcomeKind.Complete,
+      kind: RecoveryHandlerOutcomeKind.Complete as const,
       apply: async () => undefined,
       cause: null,
     }),

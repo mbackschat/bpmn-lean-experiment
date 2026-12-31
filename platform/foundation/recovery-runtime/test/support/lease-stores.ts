@@ -20,7 +20,7 @@ export function loopOptions(
     concurrency: 1,
     pollingDelayMs: 10,
     createLeaseToken: () => "00000000-0000-4000-8000-000000000001",
-    listCandidateKeys: async () => [Uint8Array.of(1)],
+    listCandidateKeys: async () => [Uint8Array.of(1)] as never,
     handle: async () => ({
       kind: RecoveryHandlerOutcomeKind.Complete,
       apply: async () => undefined,

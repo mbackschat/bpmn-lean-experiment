@@ -19,12 +19,16 @@ import { workingTreeFiles } from "./test-selection-coverage.ts";
  * The oracle is the workspace dependency graph, not a list of package names: a `--filter name...`
  * builds that package and its transitive workspace dependencies, so coverage is derived and a newly
  * added package needs no edit here.
+ *
+ * `check:all-types` is the gate that hosted runs start first: it names every `tsconfig` of the repository, so that a
+ * compile error shows in one short job before any long one. Its oracle is the files of the working tree.
  */
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 
 type Manifest = Readonly<{
   name: string;
+  directory: string;
   scripts: ReadonlyMap<string, string>;
   workspaceDependencies: ReadonlySet<string>;
 }>;
@@ -65,7 +69,7 @@ function manifests(): ReadonlyMap<string, Manifest> {
         )
       ),
     );
-    byName.set(key, { name, scripts: stringMap(parsed["scripts"]), workspaceDependencies });
+    byName.set(key, { name, directory: path.dirname(file), scripts: stringMap(parsed["scripts"]), workspaceDependencies });
   }
   return byName;
 }
@@ -155,4 +159,78 @@ test("every buildable package is compiled by a gate that needs no database", () 
     compiled.has("@bpmn-lean/platform-recovery-worker"),
     "the package this guard exists for must be covered",
   );
+});
+
+/** The `tsconfig` files that `check:all-types` compiles, in its order. */
+function typeCheckedProjects(byName: ReadonlyMap<string, Manifest>): ReadonlyArray<string> {
+  const script = byName.get("")?.scripts.get("check:all-types") ?? "";
+  const projects = [...script.matchAll(/"tsc -p ([^\s"]+)"/gu)].flatMap(([, project]) => project ?? []);
+  assert.equal(
+    script,
+    ["node scripts/run-every.ts", ...projects.map((project) => `"tsc -p ${project}"`)].join(" "),
+    "check:all-types runs one `tsc -p <project>` for each project and nothing else, so that this list is what it compiles",
+  );
+  return projects;
+}
+
+/** The files that a `tsconfig` names by `include` or `exclude`, as patterns from the repository's root. */
+function namedBy(config: string, key: "include" | "exclude"): ReadonlyArray<string> {
+  const parsed = readJson(config);
+  const entries = parsed[key];
+  if (entries === undefined) {
+    const base = parsed["extends"];
+    return typeof base === "string" ? namedBy(path.join(path.dirname(config), base), key) : [];
+  }
+  assert.ok(Array.isArray(entries), `${config}: ${key} is not a list`);
+  return entries.map((entry: unknown) => {
+    // A folder name means every file below it to `tsc` and nothing to a glob, so this reading would be wrong for it.
+    assert.ok(typeof entry === "string" && /\.tsx?$/u.test(entry), `${config}: ${key} names files by their ending`);
+    return path.join(path.dirname(config), entry);
+  });
+}
+
+test("check:all-types compiles every TypeScript project and, by name, every TypeScript file", () => {
+  const files = workingTreeFiles().filter((file) => !file.startsWith("adoption/"));
+  const projects = typeCheckedProjects(manifests());
+  assert.deepEqual(
+    projects.toSorted(),
+    files.filter((file) => /^tsconfig[^/]*\.json$/u.test(path.basename(file))).toSorted(),
+    "every tsconfig of the repository is compiled, once",
+  );
+
+  const scopes = projects.map((project) => ({ include: namedBy(project, "include"), exclude: namedBy(project, "exclude") }));
+  const sources = files.filter((file) => /\.tsx?$/u.test(file));
+  const matches = (file: string) => (pattern: string): boolean => path.matchesGlob(file, pattern);
+  // A file that a project only imports is compiled today and silently no longer once its last importer goes.
+  assert.deepEqual(
+    sources.filter((file) => !scopes.some(({ include, exclude }) => include.some(matches(file)) && !exclude.some(matches(file)))),
+    [],
+    "no project names these files",
+  );
+  assert.ok(sources.length > 2_000, `expected the repository's sources, found ${sources.length} files`);
+});
+
+test("check:all-types compiles what a project imports before the project", () => {
+  const byName = manifests();
+  const projects = typeCheckedProjects(byName);
+  // What emits declarations that another project reads: a package's own `tsconfig.json` unless it sets `noEmit`.
+  const builds = projects.filter((project) => {
+    const options = readJson(project)["compilerOptions"] as Readonly<{ noEmit?: boolean }>;
+    return path.basename(project) === "tsconfig.json" && options.noEmit !== true;
+  });
+  const directories = new Map([...byName].map(([key, manifest]) => [manifest.directory, { key, ...manifest }]));
+
+  const early = projects.flatMap((project, position) => {
+    const owner = directories.get(path.dirname(project));
+    assert.ok(owner !== undefined, `${project} belongs to no package`);
+    // A project at the root may read any build; one in a package, its package's own and those of its dependencies.
+    const read = owner.key === ""
+      ? builds
+      : [owner.name, ...owner.workspaceDependencies].map((name) => path.join(byName.get(name)?.directory ?? name, "tsconfig.json"));
+    return read
+      .filter((build) => builds.includes(build) && projects.indexOf(build) > position)
+      .map((build) => `${project} is compiled before ${build}`);
+  });
+  assert.deepEqual(early, []);
+  assert.ok(builds.length > 20, `expected the workspace, found ${builds.length} builds`);
 });

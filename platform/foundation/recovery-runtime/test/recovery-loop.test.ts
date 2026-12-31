@@ -5,7 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { test } from "node:test";
 
 import { answerWithinAttempt, columnKey, LeaseMutationResult, PostgresqlRecoveryLeaseStore, RecoveryCandidatePager, RecoveryHandlerOutcomeKind, RecoveryItemGivenUpError, RecoveryItemRefusedError, RecoveryLoop, RecoveryQueue, RecoveryRaceLostError } from "../dist/index.js";
-import type { ClaimFirstInput, RecoveryCause, RecoveryLeaseStore, RecoveryLoopRun } from "../dist/index.js";
+import type { ClaimFirstInput, RecoveryCause, RecoveryLeaseStore, RecoveryLoopOptions, RecoveryLoopRun } from "../dist/index.js";
 import { FakeLeaseStore, lease, loopOptions, QueueStore, terms } from "./support/lease-stores.ts";
 
 test("validates every loop bound before candidate discovery", () => {
@@ -15,7 +15,7 @@ test("validates every loop bound before candidate discovery", () => {
     leaseDurationMs: 100,
     listCandidateKeys: async () => {
       discoveryCalls += 1;
-      return [];
+      return [] as never;
     },
   });
   assert.throws(
@@ -106,7 +106,7 @@ test("an item that becomes due during a batch is taken behind the ones due befor
   const queue = await RecoveryQueue.open({
     ...store, enqueueCandidates: async () => [[1, 0], [2, 0], [3, 40], [4, 60_000]].map(([id, dueInMs]) => ({ itemKey: Uint8Array.of(id!), dueInMs: dueInMs!, attempts: 1 })),
     claimFirst: async ({ itemKeys }: ClaimFirstInput) => { offered.push(itemKeys.map(([id]) => id!)); return lease(itemKeys[0]![0]!); },
-  } as RecoveryLeaseStore, loopOptions(), { keys: [] });
+  } as unknown as RecoveryLeaseStore, loopOptions(), { keys: [] });
   await queue.claim(false);
   await queue.claim(false);
   assert.equal(await queue.claim(false), null);
@@ -121,7 +121,7 @@ test("an item told as due later than one behind it keeps its turn, and the one b
   const queue = await RecoveryQueue.open({
     ...new QueueStore(), enqueueCandidates: async () => [[1, 40], [2, 0], [3, 0]].map(([id, dueInMs]) => ({ itemKey: Uint8Array.of(id!), dueInMs: dueInMs!, attempts: 1 })),
     claimFirst: async ({ itemKeys }: ClaimFirstInput) => lease(itemKeys[0]![0]!),
-  } as RecoveryLeaseStore, loopOptions(), { keys: [] });
+  } as unknown as RecoveryLeaseStore, loopOptions(), { keys: [] });
   const next = async () => (await queue.claim(false))?.lease.itemKey[0];
   assert.deepEqual([await next(), await next(), await next()], [2, 3, undefined]);
   await wait(45);
@@ -285,9 +285,9 @@ test("a list or a claim that fails stays in its family, which tries again ever l
       if (failing === "claimFirst") await fails();
       return await claim(input);
     };
-    store.enqueueCandidates = async (input) => {
+    store.enqueueCandidates = async () => {
       if (failing === "enqueueCandidates") await fails();
-      return await enqueue(input);
+      return await enqueue();
     };
     await new RecoveryLoop(store, loopOptions({
       batchSize: 1, pollingDelayMs: 1, retryDelayMs: 20,
@@ -837,7 +837,7 @@ test("propagates an observer failure without starting another batch", async () =
     loopOptions({
       listCandidateKeys: async () => {
         discoveryCalls += 1;
-        return [Uint8Array.of(1)];
+        return [Uint8Array.of(1)] as never;
       },
     }),
   );

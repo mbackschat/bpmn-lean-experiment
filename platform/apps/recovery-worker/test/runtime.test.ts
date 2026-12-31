@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { RecoveryLoopObserver } from "@bpmn-lean/platform-recovery-runtime";
+
 import {
   RecoveryWorkerInfrastructureError,
   RecoveryWorkerRuntime,
@@ -13,7 +15,7 @@ test("an observed loop error aborts every sibling and fails the run", async () =
   const settled: string[] = [];
   const loops = recoveryWorkerFamilies.map((family, index) => ({
     family,
-    runUntilAborted: async (signal: AbortSignal, observe: (run: never, storeFailure: null) => Promise<void>) => {
+    runUntilAborted: async (signal: AbortSignal, observe: RecoveryLoopObserver) => {
       if (index === 0) {
         await observe({
           claimed: 1,
@@ -22,7 +24,7 @@ test("an observed loop error aborts every sibling and fails the run", async () =
           permanentlyFailed: 0,
           leaseLost: 0,
           errors: 1,
-        } as never, null);
+        } as never, null, null);
       } else {
         await aborted(signal);
         settled.push(family);
@@ -41,11 +43,11 @@ test("an observed loop error aborts every sibling and fails the run", async () =
 
 test("a worker that ends names the family and the class and place of its cause, and never the message", async () => {
   const text = "password=secret";
-  const ending = async (endFirst: (observe: (run: never, storeFailure: { error: unknown }) => Promise<void>) => Promise<void>) => {
+  const ending = async (endFirst: (observe: RecoveryLoopObserver) => Promise<void>) => {
     const runtime = new RecoveryWorkerRuntime(
       recoveryWorkerFamilies.map((family, index) => ({
         family,
-        runUntilAborted: async (signal: AbortSignal, observe: (run: never, storeFailure: { error: unknown }) => Promise<void>) =>
+        runUntilAborted: async (signal: AbortSignal, observe: RecoveryLoopObserver) =>
           index === 0 ? await endFirst(observe) : await aborted(signal),
       })),
       owner("engine"),
@@ -62,7 +64,7 @@ test("a worker that ends names the family and the class and place of its cause, 
   };
 
   const settlement = await ending(async (observe) =>
-    await observe({ claimed: 1, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 1 } as never, { error: new RangeError(text) }));
+    await observe({ claimed: 1, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 1 } as never, { error: new RangeError(text) }, null));
   assert.deepEqual([settlement.event, settlement.family, settlement.error.name], ["recoveryWorkerFailure", recoveryWorkerFamilies[0], "RecoveryWorkerInfrastructureError"]);
   assert.equal(settlement.error.cause.name, "RangeError");
   assert.match(settlement.error.cause.stack[0], /runtime\.test\.ts:\d+:\d+$/u);
@@ -88,7 +90,7 @@ test("permanent domain failures are reported without aborting siblings", async (
   const reports: unknown[] = [];
   const loops = recoveryWorkerFamilies.map((family) => ({
     family,
-    runUntilAborted: async (signal: AbortSignal, observe: (run: never, storeFailure: null) => Promise<void>) => {
+    runUntilAborted: async (signal: AbortSignal, observe: RecoveryLoopObserver) => {
       await observe({
         claimed: 1,
         completed: 0,
@@ -96,7 +98,7 @@ test("permanent domain failures are reported without aborting siblings", async (
         permanentlyFailed: 1,
         leaseLost: 0,
         errors: 0,
-      } as never, null);
+      } as never, null, null);
       controller.abort();
       await aborted(signal);
     },

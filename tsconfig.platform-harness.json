@@ -53,6 +53,9 @@
       "@bpmn-lean/platform-operate": [
         "./platform/modules/operate/src/index.ts"
       ],
+      "@bpmn-lean/platform-postgresql-migrate": [
+        "./platform/apps/postgresql-migrate/src/index.ts"
+      ],
       "@bpmn-lean/platform-postgresql-runtime": [
         "./platform/foundation/postgresql-runtime/src/index.ts"
       ],
@@ -111,20 +114,39 @@
   },
   "include": [
     "platform/foundation/bpmn-definition-projection/src/bpmn-moddle-types.d.ts",
+    "platform/apps/postgresql-migrate/test/*.ts",
+    "platform/apps/recovery-worker/test/histories.test.ts",
+    "platform/apps/recovery-worker/test/list-requests.test.ts",
+    "platform/apps/recovery-worker/test/open-lists.test.ts",
+    "platform/apps/recovery-worker/test/package-entry.test.ts",
+    "platform/apps/recovery-worker/test/support/*.ts",
     "platform/apps/server/test/*.ts",
+    "platform/apps/server/test/support/*.ts",
     "platform/contracts/test/*.ts",
+    "platform/contracts/test/support/*.ts",
     "platform/foundation/audit/test/*.ts",
+    "platform/foundation/audit/test/support/*.ts",
     "platform/foundation/engine-gateway/test/*.ts",
     "platform/foundation/failure-log/test/*.ts",
     "platform/foundation/identity-policy/test/*.ts",
-    "platform/apps/recovery-worker/test/histories.test.ts",
-    "platform/apps/recovery-worker/test/open-lists.test.ts",
+    "platform/foundation/postgresql-runtime/test/exact-text.test.ts",
+    "platform/foundation/postgresql-runtime/test/platform-postgresql-suite-runner.test.ts",
+    "platform/foundation/postgresql-runtime/test/shared-reading.test.ts",
+    "platform/foundation/postgresql-runtime/test/support/*.ts",
     "platform/foundation/recovery-runtime/test/instance-look.test.ts",
     "platform/foundation/recovery-runtime/test/instance-readings.test.ts",
+    "platform/foundation/recovery-runtime/test/later-actions.test.ts",
+    "platform/foundation/recovery-runtime/test/open-registrations.test.ts",
     "platform/foundation/recovery-runtime/test/recovery-candidate-pager.test.ts",
+    "platform/foundation/recovery-runtime/test/recovery-migration.test.ts",
+    "platform/foundation/recovery-runtime/test/support/instance-readings-contract.ts",
+    "platform/foundation/recovery-runtime/test/support/stored-reading.ts",
     "platform/modules/definitions/test/*.ts",
+    "platform/modules/definitions/test/support/*.ts",
     "platform/modules/operate/test/*.ts",
+    "platform/modules/operate/test/support/*.ts",
     "platform/modules/work/test/*.ts",
+    "platform/modules/work/test/support/*.ts",
     "scripts/*.platform-test.ts"
   ],
   "exclude": []

@@ -120,6 +120,7 @@ test("the pnpm wrapper refuses whole suites and product builds off GitHub's runn
     for (const args of [
       ["run", "test:kernel"], ["test:differential:built"], ["--filter", "@bpmn-lean/engine-api", "test"], ["-r", "build"],
       ["run", "build:release-product2"], ["run", "replace:cib-evidence"], ["--full-build", "run", "test:kernel"],
+      ["run", "check:all-types"],
     ]) {
       const refused = spawnSync(pnpmWrapperPath, args, { encoding: "utf8", timeout: 10_000, env: local });
       assert.equal(refused.status, 64, `${args.join(" ")}: ${refused.stdout}${refused.stderr}`);

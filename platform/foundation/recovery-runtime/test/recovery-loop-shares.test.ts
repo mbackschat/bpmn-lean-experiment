@@ -260,7 +260,7 @@ test("an item for a loop at rest whose attempt failed is taken again once its pa
 test("an item asked for is read out of its turn where nothing else is due", async () => {
   const asked = [8, 9];
   const read = await readWithWishes(2, () => asked, {
-    listCandidateKeys: async () => [],
+    listCandidateKeys: async () => [] as never,
     handle: async () => { asked.shift(); return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null }; },
   });
   assert.deepEqual(read, [8, 9]);

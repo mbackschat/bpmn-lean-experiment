@@ -70,6 +70,7 @@
     "verbatimModuleSyntax": true
   },
   "include": [
+    "model-corpus/*.ts",
     "model-corpus/test/*.ts",
     "packages/bpmn-source/calibration/*.ts",
     "packages/bpmn-source/src/bpmn-moddle.d.ts",
@@ -77,7 +78,8 @@
     "packages/differential/test/*.ts",
     "packages/engine-api/test/*.ts",
     "packages/kernel/test/*.ts",
-    "scripts/*.ts"
+    "scripts/*.ts",
+    "showcase/engine-deployment.ts"
   ],
   "exclude": [
     "scripts/*.platform-test.ts"

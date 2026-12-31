@@ -194,7 +194,7 @@ test("whatever is damaged of a stored start is told as damage, and a mistake in 
   let refused = 0;
   for (const [column, damages] of Object.entries({
     public_instance_json: damagedJson(String(sound.public_instance_json)), direct_intent_json: damagedJson(String(sound.direct_intent_json)),
-    direct_start_command: [null, ...damagedJson(new TextDecoder().decode(command)).map((text) => new TextEncoder().encode(text)), Uint8Array.of(0xff)],
+    direct_start_command: [null, ...Array.from(damagedJson(new TextDecoder().decode(command)), (text) => new TextEncoder().encode(text)), Uint8Array.of(0xff)],
     work_locator: [""], state: ["", "lost"], operate_pending: [2], work_pending: [-1],
   })) {
     for (const damage of damages) {

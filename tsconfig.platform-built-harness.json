@@ -1,0 +1,27 @@
+{
+  "extends": "./tsconfig.harness.json",
+  "compilerOptions": {
+    "paths": {}
+  },
+  "include": [
+    "platform/apps/recovery-worker/test/attempt-send-limit.test.ts",
+    "platform/apps/recovery-worker/test/composition.test.ts",
+    "platform/apps/recovery-worker/test/config.test.ts",
+    "platform/apps/recovery-worker/test/family-loops.test.ts",
+    "platform/apps/recovery-worker/test/readiness.test.ts",
+    "platform/apps/recovery-worker/test/run-summary.test.ts",
+    "platform/apps/recovery-worker/test/runtime.test.ts",
+    "platform/foundation/artifact-store/test/*.ts",
+    "platform/foundation/artifact-store/test/support/*.ts",
+    "platform/foundation/bpmn-definition-projection/test/*.ts",
+    "platform/foundation/postgresql-runtime/test/postgresql-migrations.test.ts",
+    "platform/foundation/postgresql-runtime/test/postgresql-runtime.test.ts",
+    "platform/foundation/recovery-runtime/test/lease-fenced-database.test.ts",
+    "platform/foundation/recovery-runtime/test/recovery-loop-shares.test.ts",
+    "platform/foundation/recovery-runtime/test/recovery-loop.test.ts",
+    "platform/foundation/recovery-runtime/test/recovery-runtime-api.test.ts",
+    "platform/foundation/recovery-runtime/test/start-recovery.test.ts",
+    "platform/foundation/recovery-runtime/test/support/lease-stores.ts"
+  ],
+  "exclude": []
+}
