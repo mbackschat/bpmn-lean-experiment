@@ -17,6 +17,7 @@ import {
   DefinitionDeployStatus,
   definitionScheduleOccurrencesPath,
   definitionSchedulePath,
+  definitionSchedulesPath,
   DiagnosedFailure,
   FailureDiagnosis,
   definitionVersionStartPath,
@@ -531,12 +532,12 @@ test("a server starts after the engine compiles a scheduled version otherwise, a
   const origin = `http://127.0.0.1:${port}`;
   // The engine deploys an hour ahead of the server's clock, so the occurrence stays in the future.
   const memory = createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic", now: () => Date.now() + 3_600_000 });
-  let drifted = false;
+  let isTaken = false;
   const engineHostRuntime = { ...memory, host: { ...memory.host, schedules: {
     ...memory.host.schedules,
     describe: async (scheduleId: string) => {
       const stored = await memory.host.schedules.describe(scheduleId);
-      return stored !== null && drifted ? { ...stored, taskQueue: "another" } : stored;
+      return stored !== null && isTaken ? { ...stored, taskQueue: "another" } : stored;
     },
   } } };
   const request = async (method: string, path: string, body?: unknown) => {
@@ -549,7 +550,11 @@ test("a server starts after the engine compiles a scheduled version otherwise, a
     return { status: response.status, body: await response.json() as Record<string, unknown> };
   };
   const reports: InternalFailureReport[] = [];
-  const overrides = { engineHostRuntime, reportInternalFailure: (report: InternalFailureReport) => { reports.push(report); } };
+  const told: unknown[] = [];
+  const overrides = {
+    engineHostRuntime, reportInternalFailure: (report: InternalFailureReport) => { reports.push(report); },
+    reportServiceFailure: (family: string, error: unknown) => { told.push([family, error instanceof DiagnosedFailure ? error.diagnosis : error]); },
+  };
   const config = platformConfig(origin, port, dataDirectory);
   const changed = { ...config, engineDeployment: { ...config.engineDeployment, profiles: { "cibseven-2.2.0": ["CIB-OP-0016"] } } };
   let runtime = await createPlatformServer(config, overrides);
@@ -570,19 +575,27 @@ test("a server starts after the engine compiles a scheduled version otherwise, a
     assert.deepEqual([created.status, created.body.status], [201, "scheduled"], JSON.stringify(created.body));
     await runtime.close();
 
-    drifted = true;
+    isTaken = true;
     runtime = await createPlatformServer(changed, overrides);
     await runtime.listen();
     assert.deepEqual(reports.map((report) => [report.route, report.method]), [["definitionScheduleRecovery", "START"]]);
-    assert.equal((await request("DELETE", schedule)).status, 500);
+    const listed = async () => {
+      const { status, body } = await request("GET", definitionSchedulesPath(processId, 1));
+      return [status, (body.schedules as Record<string, unknown>[]).map((entry) => [entry.scheduleId, entry.status, entry.cancelling])];
+    };
+    assert.deepEqual(await listed(), [200, [["one", "idTaken", false]]]);
+    const refused = await request("DELETE", schedule);
+    assert.deepEqual([refused.status, (refused.body.error as Record<string, unknown>).code], [409, "scheduleIdTaken"]);
+    assert.deepEqual(await listed(), [200, [["one", "idTaken", true]]]);
+    assert.deepEqual(told, Array.from({ length: 3 }, () => ["definitionSchedule", FailureDiagnosis.PlannedStartIdTaken]));
     await runtime.close();
 
-    drifted = false;
+    isTaken = false;
     runtime = await createPlatformServer(changed, overrides);
     await runtime.listen();
     const cancelled = await request("GET", schedule);
     assert.deepEqual([cancelled.status, cancelled.body.status], [200, "cancelled"]);
-    assert.equal(reports.length, 2);
+    assert.equal(reports.length, 1, "a request that meets the taken ID is no internal failure");
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });
