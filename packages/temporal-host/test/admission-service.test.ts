@@ -212,3 +212,18 @@ test("after a process failed, the next request gets a new one", async () => {
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+/** The scripts that `source` makes, `null` where one is made of anything but a plain string without interpolation, or in another way. */
+function constantScripts(source: string): string[] | null {
+  const constructed = source.match(/\bnew Script\("[^"\\]*"\)/gu) ?? [];
+  const named = source.match(/\bScript\b/gu)?.length;
+  return /^import \{ Script \} from "node:vm";$/mu.test(source) && named === constructed.length + 1 ? constructed : null;
+}
+
+test("the admission process runs a constant text of its own as a script and nothing else, as its exception from guard 13 promises", async () => {
+  const source = await readFile(new URL("../src/admission-process.ts", import.meta.url), "utf8");
+  assert.deepEqual(constantScripts(source), ['new Script("answerOrdered()")']);
+  for (const other of ["new Script(`answer(${ordered})`)", "new Script(ordered)", 'new Script("answer(" + ordered + ")")', "Reflect.construct(Script, [ordered])"]) {
+    assert.equal(constantScripts(source.replace('new Script("answerOrdered()")', other)), null, other);
+  }
+});

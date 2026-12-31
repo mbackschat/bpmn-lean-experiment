@@ -495,21 +495,6 @@ test("guard 13's dynamic-code scan admits literal imports, a method named eval a
   })), []);
 });
 
-/** The Script constructions of `source`, `null` where one is anything but a plain string without interpolation, or where more of `node:vm` is in reach. */
-function constantScripts(source: string): string[] | null {
-  const named = tokenizeTypeScript(source).tokens.filter(({ text }) => text === "Script" || text === "node:vm").length;
-  const constructed = source.match(/\bnew Script\("[^"\\]*"\)/gu) ?? [];
-  return source.includes('import { Script } from "node:vm";') && named === constructed.length + 2 ? constructed : null;
-}
-
-test("the admission process compiles a constant text of its own and nothing else, which its guard 13 exception promises", () => {
-  const source = readFileSync(path.join(repositoryRoot, "packages/temporal-host/src/admission-process.ts"), "utf8");
-  assert.deepEqual(constantScripts(source), ['new Script("answerOrdered()")']);
-  for (const other of ["new Script(`answer(${ordered})`)", "new Script(ordered)", 'new Script("answer(" + ordered + ")")', 'Reflect.construct(Script, [ordered])']) {
-    assert.equal(constantScripts(source.replace('new Script("answerOrdered()")', other)), null, other);
-  }
-});
-
 test("guard 13 rejects a TypeScript evaluator outside Data and a second step", () => {
   seeded(singleEntryFindings, { "packages/kernel/src/hooks.ts": "export function evaluate() { return 1; }\n" }, /second entry or evaluator evaluate/u);
   seeded(singleEntryFindings, { "packages/kernel/src/step.ts": "export function other() {}\n" }, /step\.ts does not declare exactly one step function/u);
