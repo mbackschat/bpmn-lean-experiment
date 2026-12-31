@@ -124,7 +124,7 @@ test("a wait is marked only where the reading and the state give its step the sa
 });
 
 test("a date that no clock names gives no date", () => {
-  for (const deadlineMs of [Number.MAX_SAFE_INTEGER, Date.parse("+010000-01-01T00:00:00.000Z")]) {
+  for (const deadlineMs of [Number.MAX_SAFE_INTEGER, Date.parse("+010000-01-01T00:00:00.000Z"), -Number.MAX_SAFE_INTEGER]) {
     const html = render(state(open("Remind", { kind: "timer", deadlineMs, recurrence: null })), read([step("Remind", signals)]));
     assert.doesNotMatch(row(html, "Remind"), /due/u);
   }
