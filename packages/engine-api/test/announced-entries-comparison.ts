@@ -6,11 +6,11 @@ import { isDeepStrictEqual } from "node:util";
 import { kernelProfileOptions, readKernelProgram } from "@bpmn-lean/bpmn-source";
 import type { EngineProfile } from "@bpmn-lean/engine-api";
 import {
-  FailureTag, OpenKindTag, decodeProgram, elementActivity, elementHeader, firingStimulusFromJson, hooks, hostView, instanceText, itemList, occurrenceList, programElement,
+  FailureTag, HaltTag, OpenKindTag, decodeProgram, elementActivity, elementHeader, firingStimulusFromJson, hooks, hostView, instanceText, itemList, occurrenceList, programElement,
   scopeList, scopeParent, step, taskValuesJson, variablesList, type JsonValue, type Program, type State,
 } from "@bpmn-lean/kernel";
 
-import type { AnnouncedModel, TrialKind } from "./announced-entries-models.ts";
+import { behindScope, cib, type AnnouncedModel, type TrialKind } from "./announced-entries-models.ts";
 import { version } from "./caller-models.ts";
 import { deployed, limits, testHost } from "./support.ts";
 
@@ -38,24 +38,37 @@ const writtenId = (program: Program, id: string): string | null => {
   return element === null ? null : elementHeader(element).origin.sourceId;
 };
 
-/** With which code the kernel refuses to complete `task` with `names` alone, `null` where the task takes that. */
-function refusal(program: Program, state: State, task: OpenTask, names: readonly string[]): string | null {
+/** With which code the kernel fails to complete `task` with `names` alone, `null` where it completes it, and whether the task itself refuses. */
+function refusal(program: Program, state: State, task: OpenTask, names: readonly string[]): Readonly<{ code: string | null; isByTask: boolean }> {
   const outcome = acting(program, state, task, { kind: "completeUserTask", values: entries(names) });
-  return !outcome.ok && outcome.failure.tag === FailureTag.Rejected ? outcome.failure.code : null;
+  if (outcome.ok) return { code: null, isByTask: false };
+  const failure = outcome.failure.tag === HaltTag.Located ? outcome.failure.failure : outcome.failure;
+  return { code: "code" in failure ? failure.code : failure.tag, isByTask: outcome.failure.tag === FailureTag.Rejected };
 }
 
-/** The entries among `names` that a completion of `task` without values copies, and to where: `null` where a step behind it fails. */
-function copied(program: Program, state: State, task: OpenTask, names: readonly string[]): readonly string[] | null {
+/** What the kernel answers where an output parameter reads an entry that is missing: this comes before the refusal for the missing entry. */
+const unknownVariable = "unknown-variable";
+
+/** The names among `names` whose entry stands in `value`, alone or in something made of it. */
+const entriesIn = (value: unknown, names: readonly string[]): readonly string[] => names.filter((name) => JSON.stringify(value ?? null).includes(entryOf(name)));
+
+/**
+ * What a completion of `task` without values makes of the entries among `names`: which it copies to where, and which stand in something
+ * else that it writes. `null` where a step behind it fails.
+ */
+function copied(program: Program, state: State, task: OpenTask, names: readonly string[]): Readonly<{ copies: readonly string[]; computed: readonly string[] }> | null {
   const outcome = acting(program, state, task, { kind: "completeUserTask", values: [] });
   if (!outcome.ok) return null;
   const from = new Map(names.map((name) => [entryOf(name), name]));
-  return outcome.value.journal.flatMap(({ writes = [] }) => writes.flatMap(({ name: to, value, source }) => {
-    if (!("key" in source) || value === null || !("value" in value) || typeof value.value !== "string") return [];
+  const made = outcome.value.journal.flatMap(({ writes = [] }) => writes.flatMap(({ name: to, value, source }) => {
+    if (!("key" in source)) return [];
     const { processInstanceId, element, activation } = source.key;
-    const isOfTask = isDeepStrictEqual([instanceText(processInstanceId), writtenId(program, element), activation], [task.processInstanceId, task.element, task.activation]);
-    const entry = isOfTask ? from.get(value.value) : undefined;
-    return entry === undefined ? [] : [copyText(entry, to)];
-  })).sort();
+    if (!isDeepStrictEqual([instanceText(processInstanceId), writtenId(program, element), activation], [task.processInstanceId, task.element, task.activation])) return [];
+    const entry = value !== null && "value" in value && typeof value.value === "string" ? from.get(value.value) : undefined;
+    return entry === undefined ? entriesIn(value, names).map((name) => ({ isCopy: false, text: copyText(name, to) })) : [{ isCopy: true, text: copyText(entry, to) }];
+  }));
+  const those = (isCopy: boolean) => made.filter((each) => each.isCopy === isCopy).map(({ text }) => text).sort();
+  return { copies: those(true), computed: those(false) };
 }
 
 const copyText = (from: string, to: string): string => `${from} to ${to}`;
@@ -110,8 +123,8 @@ export type AnnouncedOf = Readonly<{ task: Announced; file: Program }>;
 /** What the trials of one run found, and how many of each kind there were. */
 export function comparison() {
   const differences: string[] = [];
-  const trials: Record<TrialKind | "copies", number> =
-    { nothingNeeded: 0, alwaysRefused: 0, standInMissing: 0, standInPresent: 0, standInCovered: 0, itemOfRepeatedTask: 0, copies: 0 };
+  const trials: Record<TrialKind | "copies" | "losses", number> =
+    { nothingNeeded: 0, alwaysRefused: 0, standInMissing: 0, standInPresent: 0, standInCovered: 0, itemOfRepeatedTask: 0, copies: 0, losses: 0 };
   /** The tasks whose copies are not known, because a step behind them fails. */
   const failingBehind: string[] = [];
   /** Compares what the task announces with the kernel's answer in `state`, and tells which stand-ins are missing there. */
@@ -123,13 +136,13 @@ export function comparison() {
     // Nothing, and all but one; where there is one name alone, these are the same.
     for (const given of [[], ...(names.length > 1 ? names.map((left) => names.filter((name) => name !== left)) : [])] as ReadonlyArray<readonly string[]>) {
       const isRefused = names.some((name) => !given.includes(name) && (expected?.standIns === null || missing.includes(name)));
-      const code = refusal(program, state, id, given);
-      if ((code === engineEntriesExpectedCode) !== isRefused) {
+      const { code } = refusal(program, state, id, given);
+      if (isRefused ? code !== engineEntriesExpectedCode && code !== unknownVariable : code === engineEntriesExpectedCode) {
         differences.push(`${where} needs ${JSON.stringify(expected)}, sees ${JSON.stringify(seen)}, and the engine answers ${String(code)} to a completion with ${JSON.stringify(given)}`);
       }
     }
     const refusedWithAll = refusal(program, state, id, names);
-    if (refusedWithAll !== null) differences.push(`${where} is refused with ${refusedWithAll} although it gets an entry for each of ${JSON.stringify(names)}`);
+    if (refusedWithAll.isByTask) differences.push(`${where} is refused with ${String(refusedWithAll.code)} although it gets an entry for each of ${JSON.stringify(names)}`);
     if (expected !== null && expected.standIns !== null) assert.equal(String(program.options.submission), "installsVariables", `${where} shows a stand-in under the name of its entry`);
     const kind = expected === null ? "nothingNeeded" : expected.standIns === null ? isRepeated(file, id.element) ? "itemOfRepeatedTask" : "alwaysRefused"
       : missing.length > 0 ? "standInMissing" : names.some((name) => holders(program, state, id, name).count > 1) ? "standInCovered" : "standInPresent";
@@ -139,17 +152,33 @@ export function comparison() {
   /** Compares the copies that `task` announces with those the kernel makes of `state`, in which every entry stands. */
   const comparedCopies = (program: Program, state: State, id: OpenTask, { expectedEntries }: Announced, where: string): void => {
     if (expectedEntries === null || expectedEntries.standIns === null) return;
-    const { names, standIns } = expectedEntries;
+    const { names, standIns, computed } = expectedEntries;
     const made = copied(program, state, id, names);
     if (made === null) failingBehind.push(where);
     else {
       trials.copies += 1;
       const announcedCopies = standIns.map(({ from, to }) => copyText(from, to)).sort();
-      if (!isDeepStrictEqual(announcedCopies, made)) differences.push(`${where} announces the copies ${JSON.stringify(announcedCopies)}, and the engine makes ${JSON.stringify(made)}`);
+      if (!isDeepStrictEqual(announcedCopies, made.copies)) differences.push(`${where} announces the copies ${JSON.stringify(announcedCopies)}, and the engine makes ${JSON.stringify(made.copies)}`);
+      const announcedComputed = computed.flatMap(({ from, to }) => from.map((name) => copyText(name, to))).sort();
+      if (!isDeepStrictEqual(announcedComputed, made.computed)) differences.push(`${where} announces that the model computes ${JSON.stringify(announcedComputed)}, and the engine makes ${JSON.stringify(made.computed)}`);
     }
     for (const { to, isCovered } of standIns) {
       if (holders(program, state, id, to).isOwn !== isCovered) differences.push(`${where} announces that an input of its own ${isCovered ? "covers" : "does not cover"} ${to}, which is not so`);
     }
+  };
+  /**
+   * Compares the `entered` names that `task` announces as lost with those whose entry no variable of `state` has, where the instance waits
+   * behind the task, or behind the scope around it once that has ended (`isScopeEnded`). Tells the names whose entry stands under them
+   * alone: only these are compared behind the scope, since a copy in an item that the scope declares ends with it as the model says.
+   */
+  const comparedLosses = (state: State, { lostEntries }: Announced, entered: readonly string[], isScopeEnded: boolean, where: string): readonly string[] => {
+    trials.losses += 1;
+    const bindings = variablesList(state.variables).flatMap(([, own]) => own);
+    const holding = new Map(entered.map((name) => [name, bindings.filter(([, value]) => entriesIn(value, [name]).length > 0).map(([key]) => key)]));
+    const lost = entered.filter((name) => holding.get(name)!.length === 0).sort();
+    const announcedLost = lostEntries.filter(({ by }) => by.some(({ kind }) => kind === "scopeInput") === isScopeEnded).map(({ name }) => name).sort();
+    if (!isDeepStrictEqual(announcedLost, lost)) differences.push(`${where} announces ${JSON.stringify(lostEntries)} as lost, and the engine loses ${JSON.stringify(lost)}`);
+    return entered.filter((name) => holding.get(name)!.length > 0 && holding.get(name)!.every((key) => key === name));
   };
   /** Tries the open task in `state`, and again with each stand-in set in its instance, by whose text a copy is known. Tells the first kind. */
   const compared = (program: Program, state: State, id: OpenTask, announced: AnnouncedOf, where: string): TrialKind => {
@@ -165,7 +194,7 @@ export function comparison() {
     comparedCopies(program, supplied.value, id, announced.task, `${where} with its stand-ins`);
     return kind;
   };
-  return { differences, trials, failingBehind, compared };
+  return { differences, trials, failingBehind, compared, comparedLosses };
 }
 
 async function profileOf(name: AnnouncedModel["profile"]): Promise<EngineProfile> {
@@ -181,7 +210,7 @@ const decoded = (program: JsonValue): Program => {
 };
 
 /** Runs an instance of `model` to its end and compares every User Task that opens in it, by what the task's own file announces. */
-export async function comparedModel({ name, profile: profileName, files, variables, kind, opening }: AnnouncedModel, { differences, compared }: ReturnType<typeof comparison>): Promise<void> {
+export async function comparedModel({ name, profile: profileName, files, variables, kind, opening }: AnnouncedModel, { differences, compared, comparedLosses }: ReturnType<typeof comparison>): Promise<void> {
   const profile = await profileOf(profileName);
   const host = testHost();
   const announcing: { program: Program; tasks: ReadonlyMap<string, Announced> }[] = [];
@@ -200,8 +229,9 @@ export async function comparedModel({ name, profile: profileName, files, variabl
   assert.ok(start.ok, `${name}: the start decodes`);
   let outcome = step(hooks, program, null, start.value[1]);
   let isOpened = false;
-  // The longest model completes three tasks; the bound ends one that never ends.
-  for (let completed = 0; completed < 6; completed += 1) {
+  let entered: Readonly<{ task: Announced; names: readonly string[] }> | null = null;
+  // The longest model completes five tasks; the bound ends one that never ends.
+  for (let completed = 0; completed < 7; completed += 1) {
     assert.ok(outcome.ok, `${name} goes on after ${String(completed)} completions: ${JSON.stringify(outcome)}`);
     const state = outcome.value;
     const open = hostView(program, state).openWaits.filter(({ view }) => view.userTask !== null).map(({ id }) => {
@@ -213,10 +243,17 @@ export async function comparedModel({ name, profile: profileName, files, variabl
       assert.ok(isOpened && hostView(program, state).openWaits.length === 0, `${name} opens its task and ends`);
       return;
     }
+    if (entered !== null && kind !== "itemOfRepeatedTask") {
+      if (completed === 1) entered = { task: entered.task, names: comparedLosses(state, entered.task, entered.names, false, `${name}, behind the task`) };
+      if (first.id.element === behindScope) comparedLosses(state, entered.task, entered.names, true, `${name}, behind its scope`);
+    }
     const kinds = open.map(({ id, file, task }) => compared(program, state, id, { task, file }, `${name}, after ${String(completed)} completions: ${id.element} ${String(id.activation)}`));
     if (!isOpened && !isDeepStrictEqual(kinds, Array.from({ length: opening }, () => kind))) differences.push(`${name} opens ${JSON.stringify(kinds)} and not ${String(opening)} of ${kind}`);
     isOpened = true;
-    outcome = acting(program, state, first.id, { kind: "completeUserTask", values: entries(first.task.expectedEntries?.names ?? []) });
+    // The standard takes no value that its outputs do not read, so no entry of a field alone.
+    const names = [...new Set([...first.task.expectedEntries?.names ?? [], ...profileName === cib ? first.task.written.formFields.map(({ key }) => key) : []])];
+    if (completed === 0) entered = { task: first.task, names };
+    outcome = acting(program, state, first.id, { kind: "completeUserTask", values: entries(names) });
   }
   assert.fail(`${name} does not end`);
 }

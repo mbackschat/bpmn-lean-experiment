@@ -61,7 +61,7 @@ import { heldBackWords } from "./pending-version-words.js";
 import { PendingVersions } from "./pending-versions.js";
 import { contentOf, deploymentsRunningOut, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
 import { claimNotices } from "./claim-notices.js";
-import { lostFieldRefusal, overwrittenEntryNotices } from "./overwritten-entries.js";
+import { lostEntryNotices, lostFieldRefusal } from "./lost-entries.js";
 import { recoverPendingRegistrations, type RegistrationRecoveryMemory } from "./definition-registration-recovery.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
@@ -623,7 +623,7 @@ function catalogRejection(
 
 /** Everything told about a model, by its deployment and later with its version. */
 function modelNotices({ notices, userTasks }: Pick<DefinitionNoticesReading, "notices" | "userTasks">): readonly DefinitionNotice[] {
-  return [...notices.map(cloneNotice), ...claimNotices(userTasks), ...overwrittenEntryNotices(userTasks)];
+  return [...notices.map(cloneNotice), ...claimNotices(userTasks), ...lostEntryNotices(userTasks)];
 }
 
 function cloneNotice({ code, element, detail }: DefinitionNotice): DefinitionNotice {

@@ -1,11 +1,15 @@
 /** What a definition says of its User Tasks and their open occurrences do not (`EngineUserTaskDetail`). */
-import { MappingDialect, MultiInstanceOutputs, OutputContext, candidateSplit, elementActivity, elementHeader, valueSourceLiteral, workUser, type Mapping, type Program } from "@bpmn-lean/kernel";
+import {
+  MultiInstanceOutputs, OutputContext, candidateSplit, elementActivity, elementEnvelope, elementHeader, programElement, valueSourceLiteral, workUser, type Program,
+} from "@bpmn-lean/kernel";
+import { namesInSource } from "@bpmn-lean/kernel/admission";
 
 import type { EngineUserTaskDetail } from "./open-waits.js";
+import { outputOrigins, type OutputOrigin } from "./task-outputs.js";
 
 /**
- * What a completion copies: the value under the name `from`, into `to`, whatever `to` holds. What a `camunda:outputParameter` writes
- * is the model's own computation and is announced nowhere, also where its expression only reads an entry.
+ * What a completion copies: the value under the name `from`, into `to`, whatever `to` holds. A `camunda:outputParameter` that passes an
+ * entry on unchanged makes such a copy like a Data Output Association.
  */
 export type EngineOutputCopy = Readonly<{
   from: string;
@@ -14,24 +18,34 @@ export type EngineOutputCopy = Readonly<{
   isCovered: boolean;
 }>;
 
+/** What an output parameter computes into `to` from the entries `from`, all of them where nobody can tell which it reads. */
+export type EngineComputedOutput = Readonly<{ to: string; from: readonly string[] }>;
+
 /**
  * What the engine refuses a completion without values for (`engineEntriesExpectedCode`), `null` where it needs none: a value
  * for each of the `names`. Where `standIns` is no `null`, a variable of that name which the task sees stands in for the
- * value, and these copies are made from it. A name that none of them comes `from` is needed all the same: another output of the
- * task writes the same target behind it, so its value is copied nowhere.
+ * value, these copies are made from it, and `computed` is computed from it. A name that neither has is needed all the same: another
+ * output of the task writes the same target behind it, so its value goes nowhere. What a parameter writes that reads no entry is the
+ * model's own and is announced nowhere.
  */
-export type EngineExpectedEntries = Readonly<{ names: readonly string[]; standIns: readonly EngineOutputCopy[] | null }>;
+export type EngineExpectedEntries = Readonly<{
+  names: readonly string[]; standIns: readonly EngineOutputCopy[] | null; computed: readonly EngineComputedOutput[];
+}>;
 
 /**
- * An entry whose value is kept nowhere as it was entered: whatever its task copies it to is written again behind that copy, and no
- * output parameter that only reads it writes another place. Told only where the outputs read the submission alone
- * (`OutputContext.Submission`), since elsewhere the entry stays as the variable of its name.
+ * An entry whose value goes nowhere: no output that stays passes it on or computes from it, and it does not stay as a variable of its
+ * name either.
  */
-export type EngineOverwrittenEntry = Readonly<{
-  name: string;
-  /** What each copy went to and which entry is copied there last, `null` where an output parameter writes it. */
-  by: readonly Readonly<{ target: string; from: string | null }>[];
-}>;
+export type EngineLostEntry = Readonly<{ name: string; by: readonly EngineEntryTaker[] }>;
+
+/** The part of the model that an entry is lost by. */
+export type EngineEntryTaker =
+  /** The last output into `target`: a copy of the entry `from`, `null` where an output parameter writes it. */
+  | Readonly<{ kind: "output"; target: string; from: string | null }>
+  /** An input parameter of the task has the entry's name, so the entry replaces that one's value and ends with the task. */
+  | Readonly<{ kind: "taskInput" }>
+  /** The same of the Sub-Process `elementId` around the task: the entry ends with that. */
+  | Readonly<{ kind: "scopeInput"; elementId: string }>;
 
 type AssignmentFact = "assignee" | "candidateUsers" | "candidateGroups" | "formKey";
 
@@ -43,7 +57,7 @@ export type EngineDefinitionUserTask = Readonly<{
   /** The facts that an expression gives as the task opens. */
   computed: readonly AssignmentFact[];
   expectedEntries: EngineExpectedEntries | null;
-  overwrittenEntries: readonly EngineOverwrittenEntry[];
+  lostEntries: readonly EngineLostEntry[];
 }>;
 
 /** Each User Task of the document once, in the program's order. */
@@ -58,36 +72,58 @@ export function definitionUserTasks(program: Program): readonly EngineDefinition
     // An instance of a loop with an output data item submits exactly that one, whatever the scope holds, but only where the
     // profile reads it (`submittedItem` in the kernel's `feature/work.ts`, CIB-LIM-0001).
     const item = program.options.multiInstanceOutputs === MultiInstanceOutputs.Aggregates ? multiInstance?.outputDataItem ?? null : null;
-    // Of several outputs with one target the last stays, whatever the instance holds (`lastWrites` in the kernel's `hooks.ts`): one
-    // whose value cannot be computed fails the completion as a whole, and a null is written like any value.
-    const lastInto = new Map(outputs.map(({ target }, index) => [target, index]));
-    const copies = outputs.flatMap(({ sources, target }, index) => lastInto.get(target) !== index ? []
-      : sources.map((from) => ({ from, to: target, isCovered: inputs.some((input) => input.target === target) })));
-    const names = item === null ? [...new Set(outputs.flatMap(({ sources }) => sources))] : [item];
+    const origins = outputOrigins(activity[1].envelope, program.options);
+    const entries = [...new Set(outputs.flatMap(({ sources }) => sources))];
+    const names = item === null ? entries : [item];
+    const standsIn = item === null && program.options.outputContext === OutputContext.ActivityScope;
     tasks.set(elementId, {
       elementId,
       ...assignmentOf(user),
-      expectedEntries: names.length === 0 ? null
-        : { names, standIns: item === null && program.options.outputContext === OutputContext.ActivityScope ? copies : null },
-      overwrittenEntries: program.options.outputContext === OutputContext.Submission ? overwrittenEntries(outputs, lastInto) : [],
+      expectedEntries: names.length === 0 ? null : {
+        names,
+        standIns: !standsIn ? null : [...origins].flatMap(([to, { passes }]) => passes === null || !names.includes(passes) ? []
+          : [{ from: passes, to, isCovered: inputs.some(({ target }) => target === to) }]),
+        computed: !standsIn ? [] : [...origins].flatMap(([to, { passes, reads, readsAny }]) => {
+          const from = passes !== null ? [] : readsAny ? names : names.filter((name) => reads.includes(name));
+          return from.length === 0 ? [] : [{ to, from }];
+        }),
+      },
+      lostEntries: lostEntries(program, activity, [...new Set([...entries, ...user.form.fields.map(([key]) => key)])], origins),
     });
   }
   return [...tasks.values()];
 }
 
-/** `lastInto` has the place in `outputs` of the last one into each target. */
-function overwrittenEntries(outputs: readonly Mapping[], lastInto: ReadonlyMap<string, number>): readonly EngineOverwrittenEntry[] {
-  return [...new Set(outputs.flatMap(({ sources }) => sources))].flatMap((name) => {
-    const copies = outputs.filter(({ sources }) => sources.includes(name));
-    // An output parameter with the plain name of the entry in its expression has the same source as the copy.
-    const reads = new Set(copies.map(({ source }) => JSON.stringify(source)));
-    if (outputs.some(({ source, target }, index) => lastInto.get(target) === index && reads.has(JSON.stringify(source)))) return [];
-    const by = [...new Set(copies.map(({ target }) => target))].map((target) => {
-      const { dialect, sources } = outputs[lastInto.get(target)!]!;
-      return { target, from: dialect === MappingDialect.IoParameter ? null : sources[0] ?? null };
-    });
-    return [{ name, by }];
+/** Which of `entries` go nowhere as the given task is completed. */
+function lostEntries(
+  program: Program, [header, { envelope: { inputs, outputs } }]: NonNullable<ReturnType<typeof elementActivity>>, entries: readonly string[],
+  origins: ReadonlyMap<string, OutputOrigin>,
+): readonly EngineLostEntry[] {
+  const lastInto = (target: string): EngineEntryTaker =>
+    ({ kind: "output", target, from: outputs.findLast((output) => output.target === target)?.sources[0] ?? null });
+  return entries.flatMap((name) => {
+    if ([...origins.values()].some(({ reads, readsAny }) => readsAny || reads.includes(name))) return [];
+    if (program.options.outputContext === OutputContext.Submission) {
+      const targets = new Set(outputs.filter(({ sources }) => sources.includes(name)).map(({ target }) => target));
+      return targets.size === 0 ? [] : [{ name, by: [...targets].map(lastInto) }];
+    }
+    // The entry is set like a variable of its name: it stays in the nearest scope that holds one, as in CIB
+    // (`AbstractVariableScope#setVariable`), and an input parameter makes one there (`InputParameter#execute`).
+    if (inputs.some(({ target }) => target === name)) return [{ name, by: [{ kind: "taskInput" }] }];
+    if (origins.has(name)) return [{ name, by: [lastInto(name)] }];
+    const holder = holderOf(program, header.parent, name);
+    return holder === null ? [] : [{ name, by: [{ kind: "scopeInput", elementId: holder }] }];
   });
+}
+
+/** The nearest Sub-Process from `scope` outward with an input parameter `name`, `null` for none or for one whose outputs may read it. */
+function holderOf(program: Program, scope: string | null, name: string): string | null {
+  const element = scope === null ? null : programElement(program, scope);
+  if (element === null) return null;
+  const envelope = elementEnvelope(element);
+  const { origin, parent } = elementHeader(element);
+  if (envelope === null || !envelope.inputs.some(({ target }) => target === name)) return holderOf(program, parent, name);
+  return envelope.outputs.some(({ source }) => { const { names, any } = namesInSource(source); return any || names.includes(name); }) ? null : origin.sourceId;
 }
 
 function assignmentOf({ assignee, candidateUsers, candidateGroups, form }: NonNullable<ReturnType<typeof workUser>>): Pick<EngineDefinitionUserTask, "written" | "computed"> {

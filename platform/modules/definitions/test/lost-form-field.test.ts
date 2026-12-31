@@ -64,7 +64,7 @@ test("a form with a field over whose item an output parameter writes is refused,
   const result = await platform().deploy(written("Property_RequestReference", "fixed"));
   assert.equal(result.status, "rejected");
   assert.match(result.diagnostics[0]?.evidence ?? "",
-    /has the field requestReference, .* is lost, because an output parameter of the task writes Property_RequestReference after it\. Give the field one item of its own\./u);
+    /has the field requestReference, .* is lost, because an output parameter of the task writes Property_RequestReference after it\. Remove the output parameter, or let it write another item\./u);
   const passedOn = await platform().deploy(written("Property_RequestReference", "${requestReference}"));
   assert.ok(passedOn.status === "deployed", JSON.stringify(passedOn.diagnostics));
   assert.deepEqual(passedOn.notices, []);
@@ -75,15 +75,16 @@ test("a parameter that computes with an entry is refused by the engine, so an en
   assert.deepEqual(diagnostics.map(({ code }) => code), ["mapping.expression"]);
 });
 
-test("a field that some action hides and the chosen action are taken with a notice where a parameter writes over them, which the version tells later too", async () => {
-  for (const [entry, item] of [["approvedAmount", "Property_ApprovedAmount"], ["resolution", "Property_Resolution"]] as const) {
-    const { deploy, service } = platform();
-    const result = await deploy(written(item, "fixed"));
-    assert.ok(result.status === "deployed", JSON.stringify(result.diagnostics));
-    assert.deepEqual(result.notices, [{ code: notKept, element: "ReviewException",
-      detail: `what is entered for ${entry} is not kept as such, because an output parameter of the task writes ${item} after it.` }]);
-    assert.deepEqual((await service.getNotices({ processId, version: 1 }))?.notices, result.notices);
+test("a field that some action hides is refused like any other where a parameter writes over it, and so is the chosen action", async () => {
+  for (const [item, told] of [["Property_ApprovedAmount", /has the field approvedAmount, and what a person enters there is lost,/u],
+    ["Property_Resolution", /gives the chosen action to resolution, and that is lost,/u]] as const) {
+    const { status, diagnostics } = await platform().deploy(written(item, "fixed"));
+    assert.equal(status, "rejected");
+    assert.match(diagnostics[0]?.evidence ?? "", told);
+    assert.match(diagnostics[0]?.evidence ?? "", /Remove the output parameter, or let it write another item\.$/u);
   }
+  const { diagnostics } = await platform().deploy(copiedLast("costCenter", "Property_Resolution"));
+  assert.match(diagnostics[0]?.evidence ?? "", /the task copies costCenter to Property_Resolution after it\. Give the action one item of its own\.$/u);
 });
 
 test("a lost version whose form is refused by now comes back under its number, can be opened, and tells what its form loses", async () => {

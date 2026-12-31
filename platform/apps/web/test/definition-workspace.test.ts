@@ -231,8 +231,8 @@ test("a task that has a group and cannot be claimed all the same is told with th
 });
 
 test("an entry that something of its task writes over is told with the task and the words of the platform", () => {
-  const detail = "what is entered for amount is not kept as such, because an output parameter of the task writes Total after it.";
-  assert.match(deployedWorkspace([{ code: "platform.entryNotKept", element: "Review", detail }]), /<li>Task <code>Review<\/code>: what is entered for amount is not kept as such, [^<]* after it\.<\/li>/u);
+  const detail = "what is entered for amount is lost, because an output parameter of the task writes Total after it.";
+  assert.match(deployedWorkspace([{ code: "platform.entryNotKept", element: "Review", detail }]), /<li>Task <code>Review<\/code>: what is entered for amount is lost, [^<]* after it\.<\/li>/u);
 });
 
 test("a retry cycle at a Manual Task is told with what holds instead and where a cycle works", () => {

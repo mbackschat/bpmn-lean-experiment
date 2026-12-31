@@ -90,6 +90,7 @@ import { catchWrites, writes } from "./il/footprint.js";
 
 // The Script Task formats admission accepts, which the host's evaluator must match; `Kernel/AdmissionRegistry.lean`
 // imports `Admission.Work` publicly.
+export { namesInSource } from "./admission/data.js";
 export { isJavascriptFormat } from "./admission/work.js";
 // What the program check asks of one DMN file, whose cost its size bounds, for a caller that names the refused part of it.
 export { resource as decisionResource } from "./admission/work/decision.js";

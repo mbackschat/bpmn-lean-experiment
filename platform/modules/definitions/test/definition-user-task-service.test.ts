@@ -42,8 +42,8 @@ test("a stored version is compiled once for all readings of its tasks, and one t
   assert.deepEqual([compiled, told], [1, ["no database now", "compiles no longer"]]);
   nowMs += 1;
   assert.deepEqual(await Promise.all(["A", "B", "S"].map(async (id) => await service.userTask(version, id))), [
-    { elementId: "A", claimHindrance: null, expectedEntries: null, overwrittenEntries: [] },
-    { elementId: "B", claimHindrance: { reason: "noGroup", always: true }, expectedEntries: null, overwrittenEntries: [] }, null,
+    { elementId: "A", claimHindrance: null, expectedEntries: null, lostEntries: [] },
+    { elementId: "B", claimHindrance: { reason: "noGroup", always: true }, expectedEntries: null, lostEntries: [] }, null,
   ]);
   nowMs *= 1_000;
   await service.userTask(version, "A");

@@ -53,9 +53,16 @@ const shapes: readonly Shape[] = [
   { name: "an input over the target", copies: [["A", "Near"]], fields: [], inputs: ["Near"], profiles: [cib] },
   { name: "two entries copied to one place", copies: [["A", "Far"], ["B", "Far"]], fields: [] },
   { name: "two entries copied to one place, the first to another too", copies: [["A", "Near"], ["A", "Far"], ["B", "Far"]], fields: ["B"] },
-  { name: "an output parameter over the target", copies: [["A", "Far"]], fields: [], written: { Far: "the parameter" }, profiles: [cib] },
+  { name: "an output parameter over the target", copies: [["A", "Far"]], fields: [], written: { Far: "the parameter" } },
+  { name: "an output parameter that passes an entry on over its own target", copies: [["A", "Far"]], fields: [], written: { Far: "${A}" } },
+  { name: "an output parameter that passes another entry on", copies: [["A", "Far"], ["B", "Beside"]], fields: [], written: { Far: "${B}" } },
+  { name: "an output parameter that computes from the entry", copies: [["A", "Far"], ["B", "Beside"]], fields: [], written: { Far: "Dear ${A}", Beside: "the parameter" }, profiles: [cib] },
+  { name: "output parameters that read what others wrote", copies: [["A", "Far"], ["B", "Beside"]], fields: ["A"], written: { B: "${A}", Far: "Dear ${B}", Beside: "${Far}" }, profiles: [cib] },
+  { name: "a list of the entry", copies: [["A", "Far"]], fields: ["B"], written: { Far: "<camunda:list><camunda:value>${A}</camunda:value></camunda:list>", B: "the parameter" }, profiles: [cib] },
+  { name: "an input of the name of a field", copies: [["A", "Near"]], fields: ["B"], inputs: ["B"], profiles: [cib] },
   { name: "an output parameter without a value over one of two targets", copies: [["A", "Far"], ["A", "Near"]], fields: ["A"], written: { Far: "${null}" }, profiles: [cib] },
   { name: "an output parameter under the name of the entry", copies: [["A", "Near"]], fields: [], written: { A: "the parameter" }, profiles: [cib] },
+  { name: "an output parameter under the name of an entry that goes nowhere else", copies: [["A", "Far"], ["B", "Far"]], fields: [], written: { A: "the parameter" }, profiles: [cib] },
 ];
 
 const flows = (...ids: readonly string[]): string => ids.slice(1).map((target, index) =>
@@ -97,8 +104,12 @@ const file = (key: string, ...processes: readonly string[]): AnnouncedModel["fil
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions_${key}" targetNamespace="urn:announced-entries">${processes.join("")}</definitions>`,
 });
 
+/** The User Task behind `T` in its own scope, and the one behind that scope: while each waits, one sees what the instance still holds. */
+const behindTask = "Kept";
+export const behindScope = "KeptBehind";
 /** `T` between the start and the end of a scope whose elements' identifiers end with `end`. */
-const around = (task: string, end = ""): string => `<startEvent id="Start${end}"/>${task}<endEvent id="End${end}"/>${flows(`Start${end}`, "T", `End${end}`)}`;
+const around = (task: string, end = ""): string =>
+  `<startEvent id="Start${end}"/>${task}<userTask id="${behindTask}"/><endEvent id="End${end}"/>${flows(`Start${end}`, "T", behindTask, `End${end}`)}`;
 const ofProcess = property("Far") + property("Beside");
 const both = ofProcess + property("Near");
 /** The User Task behind the Call has the identifier of the called one where another file holds that, and needs nothing. */
@@ -115,7 +126,7 @@ type Place = Readonly<{
 const items = `<dataObject id="Items" isCollection="true"/><dataObject id="Results" isCollection="true"/>`;
 const inSubProcess = (task: string, covering: readonly string[], loop = ""): string => {
   const inner = `${extended(parameters(covering, (name) => `the input ${name} of the sub-process`))}${loop}<dataObject id="Near"/>${around(task, "Inside")}`;
-  return `${ofProcess}${items}<startEvent id="Start"/><subProcess id="Sub">${inner}</subProcess><endEvent id="End"/>${flows("Start", "Sub", "End")}`;
+  return `${ofProcess}${items}<startEvent id="Start"/><subProcess id="Sub">${inner}</subProcess><userTask id="${behindScope}"/><endEvent id="End"/>${flows("Start", "Sub", behindScope, "End")}`;
 };
 
 const places: readonly Place[] = [

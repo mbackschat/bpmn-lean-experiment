@@ -68,14 +68,14 @@ test("a task that waits for a value of another step is not completed before the 
   assert.deepEqual(await detail(), { form: null, emptyCompletion: meaning });
   assert.deepEqual(await service.completeTask("complete-1", empty), { kind: "formValueIncompatible" });
   assert.deepEqual(sent, []);
-  meaning = { kind: "takesOver", values: [{ from: "Out", value: { kind: "string", value: "a" }, to: "Result", replaced: { kind: "absent" } }], copiedNowhere: [], version: "there" };
+  meaning = { kind: "takesOver", values: [{ from: "Out", value: { kind: "string", value: "a" }, to: "Result", replaced: { kind: "absent" } }], computed: [], copiedNowhere: [], version: "there" };
   assert.equal((await service.completeTask("complete-2", { ...empty, shownVersion: "there" })).kind, "result");
 });
 
 test("a completion ends nothing where the values it takes over are others than the person was shown", async (t) => {
   let version = "read";
   const taken = { from: "Out", value: { kind: "string", value: "a" }, to: "Result", replaced: { kind: "absent" } } as const;
-  const { service, sent } = await claimed(t, { emptyCompletion: async () => ({ kind: "takesOver", values: [taken], copiedNowhere: [], version }) });
+  const { service, sent } = await claimed(t, { emptyCompletion: async () => ({ kind: "takesOver", values: [taken], computed: [], copiedNowhere: [], version }) });
   version = "changed";
   const shown = { ...empty, shownVersion: "read" };
   assert.deepEqual(await service.completeTask("complete-1", shown), { kind: "formValueIncompatible" });
@@ -151,8 +151,8 @@ const copy = (from: string, to: string, isCovered = false) => ({ from, to, isCov
 
 test("what completing a task means: nothing, a refusal, values taken over, or what nobody can tell", async () => {
   assert.equal(await meaningOf(null), undefined);
-  assert.deepEqual(await meaningOf({ names: ["Out"], standIns: null }, { Out: text("a") }), { kind: "refused" });
-  const two = { names: ["Out", "Note"], standIns: [copy("Out", "Result"), copy("Note", "Memo", true)] };
+  assert.deepEqual(await meaningOf({ names: ["Out"], standIns: null, computed: [] }, { Out: text("a") }), { kind: "refused" });
+  const two = { names: ["Out", "Note"], standIns: [copy("Out", "Result"), copy("Note", "Memo", true)], computed: [] };
   assert.deepEqual(await meaningOf(two, { Out: text("a"), Result: text("b") }), { kind: "missing", names: ["Note"] });
   assert.deepEqual(await meaningOf(two), { kind: "missing", names: ["Out", "Note"] });
   const said = await meaningOf(two, { Out: text("a"), Note: text("n"), Result: text("b"), Memo: text("its own") });
@@ -160,7 +160,7 @@ test("what completing a task means: nothing, a refusal, values taken over, or wh
   assert.deepEqual(said.values, [
     { from: "Out", value: text("a"), to: "Result", replaced: text("b") }, { from: "Note", value: text("n"), to: "Memo", replaced: { kind: "unsupported" } },
   ]);
-  const one = { names: ["Out"], standIns: [copy("Out", "Result")] };
+  const one = { names: ["Out"], standIns: [copy("Out", "Result")], computed: [] };
   const versionOf = async (variables: Record<string, ReturnType<typeof text>>) => {
     const meaning = await meaningOf(one, variables);
     return meaning?.kind === "takesOver" ? [meaning.version, meaning.values[0]?.replaced.kind] : meaning;
@@ -169,7 +169,7 @@ test("what completing a task means: nothing, a refusal, values taken over, or wh
   assert.deepEqual(versions.map((version) => (version as string[])[1]), ["absent", "string", "string"]);
   assert.equal(new Set(versions.map((version) => (version as string[])[0])).size, 3);
   assert.deepEqual(await versionOf({ Out: text("a") }), versions[0]);
-  const second = { names: ["Out", "Note"], standIns: [copy("Note", "Result")] };
+  const second = { names: ["Out", "Note"], standIns: [copy("Note", "Result")], computed: [] };
   assert.deepEqual(await meaningOf(second, { Note: text("n") }), { kind: "missing", names: ["Out"] });
   const versionOfSecond = async (out: string, note: string) => {
     const meaning = await meaningOf(second, { Out: text(out), Note: text(note) });
@@ -179,7 +179,7 @@ test("what completing a task means: nothing, a refusal, values taken over, or wh
   };
   assert.equal(await versionOfSecond("a", "n"), await versionOfSecond("b", "n"), "the person was told nothing of what Out holds");
   assert.notEqual(await versionOfSecond("a", "n"), await versionOfSecond("a", "m"));
-  const none = await meaningOf({ names: ["Out"], standIns: [] }, { Out: text("a") });
+  const none = await meaningOf({ names: ["Out"], standIns: [], computed: [] }, { Out: text("a") });
   assert.ok(none?.kind === "takesOver");
   assert.deepEqual([none.values, none.copiedNowhere], [[], ["Out"]]);
   assert.deepEqual(await meaningOf("unreadable"), { kind: "notKnown" });
@@ -187,7 +187,7 @@ test("what completing a task means: nothing, a refusal, values taken over, or wh
 });
 
 test("while the engine fails or stays silent, nothing is said of what the task asks for", async (t) => {
-  const expected = { names: ["Out"], standIns: [copy("Out", "Result")] };
+  const expected = { names: ["Out"], standIns: [copy("Out", "Result")], computed: [] };
   await assert.rejects(meaningOf(expected, "unavailable"), WorkTaskNeedsNotKnownError);
   const failure = new Error("connection lost");
   await assert.rejects(meaningOf(expected, async () => { throw failure; }), (error) => error instanceof WorkTaskNeedsNotKnownError && error.cause === failure);
@@ -253,3 +253,9 @@ async function claimed(t: Readonly<{ after(done: () => Promise<void>): void }>, 
   };
   return { service, detail, list: async () => await work.listTasks(), sent, answers, serviceFor: (id: string, groups?: string[]) => serviceFor(id, groups).service };
 }
+
+test("a value that a parameter computes from is not said to go nowhere, and what is computed is named", async () => {
+  const said = await meaningOf({ names: ["Out", "Note"], standIns: [], computed: [{ to: "Far", from: ["Out"] }] }, { Out: text("a"), Note: text("n") });
+  assert.ok(said?.kind === "takesOver");
+  assert.deepEqual([said.values, said.computed, said.copiedNowhere], [[], ["Far"], ["Note"]]);
+});

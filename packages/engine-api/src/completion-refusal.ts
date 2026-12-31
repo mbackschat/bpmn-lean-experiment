@@ -7,13 +7,13 @@ import { CapacityBound, capacityCode, chainGoneCode, keyUnusableCodes } from "@b
 /** No such task is open in the instance, or no longer. */
 export const engineTaskNotOpenCode = "unknown-user-task";
 
-/** A Data Output, or the output data item of a loop's instance, got no value. */
+/** A Data Output, or the output data item of a loop's instance, got no value, and no output parameter reads it, which fails first. */
 export const engineEntriesExpectedCode = "output-unavailable";
 
 /** A submitted value lies outside what the engine stores, or all of them together are more than one command carries. */
 export const engineValueTooLargeCodes: readonly string[] = ["value-outside-domain", capacityCode(CapacityBound.Stimulus)];
 
-/** A later step computed a text, a number, a collection or the name of a user, a group or a business key that the engine does not store. */
+/** An output of the task itself or a later step computed a text, a number, a collection or the name of a user, a group or a business key that the engine does not store. */
 export const engineComputedValueCodes: readonly string[] = [
   "juel.resultOutsideDomain", "juel.textCapacity", "juel.decimalRange", "mapping.valueOutsideDomain", "write.valueOutsideDomain",
   "decision-result-outside-domain", "decision-conversion-range", "identifier-bound",

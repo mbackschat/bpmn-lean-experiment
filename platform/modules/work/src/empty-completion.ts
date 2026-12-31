@@ -21,6 +21,7 @@ export type EmptyCompletionOptions = Readonly<{
     expectedEntries: Readonly<{
       names: readonly string[];
       standIns: readonly Readonly<{ from: string; to: string; isCovered: boolean }>[] | null;
+      computed: readonly Readonly<{ to: string; from: readonly string[] }>[];
     }> | null;
   }> | null>;
   gateway: WorkDetailGatewayPort;
@@ -42,7 +43,7 @@ export function emptyCompletion({ userTask, gateway, catalogs }: EmptyCompletion
     const described = await userTask({ processId: definition.processId, version: definition.version }, id.elementId);
     if (described === null) return { kind: "notKnown" };
     if (described.expectedEntries === null) return undefined;
-    const { names, standIns } = described.expectedEntries;
+    const { names, standIns, computed } = described.expectedEntries;
     if (standIns === null) return { kind: "refused" };
     const result = await answerOrSilence(async () => await gateway.readWorkDetail({
       locator, hostingProcessInstanceId: instance.processInstanceId, taskId: structuredClone(id),
@@ -53,11 +54,11 @@ export function emptyCompletion({ userTask, gateway, catalogs }: EmptyCompletion
     const seen = new Map(result.detail.inputVariables.map(({ name, value }) => [name, value]));
     const [missing, ...alsoMissing] = names.filter((name) => !seen.has(name));
     if (missing !== undefined) return { kind: "missing", names: [missing, ...alsoMissing] };
-    const copiedNowhere = names.filter((name) => !standIns.some(({ from }) => from === name));
-    // The person is told no value of these, so another one there changes nothing of what was told.
+    const copiedNowhere = names.filter((name) => !standIns.some(({ from }) => from === name) && !computed.some(({ from }) => from.includes(name)));
+    // The person is told no value of these, nor of what is computed from, so another one there changes nothing of what was told.
     const told = [...seen].filter(([name]) => standIns.some(({ from, to }) => name === from || name === to));
     return {
-      kind: "takesOver", values: standIns.map((copy) => takenOver(copy, seen)), copiedNowhere,
+      kind: "takesOver", values: standIns.map((copy) => takenOver(copy, seen)), computed: computed.map(({ to }) => to), copiedNowhere,
       version: createHash("sha256").update(JSON.stringify([standIns, told])).digest("base64url").slice(0, 22),
     };
   };

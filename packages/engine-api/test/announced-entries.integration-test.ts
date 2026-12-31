@@ -1,9 +1,10 @@
 /**
  * What a definition announces that a completion of a User Task needs (`definitionUserTasks`) against what the kernel does, over every
  * User Task that a discovered scenario opens and over the models of `announced-entries-models.ts`: with a completion that brings nothing,
- * one that brings every entry and one that lacks a single entry, and with the copies it makes of what stands in for them. The platform
- * tells a person by the announcement alone which entries are missing and what is replaced by what, so one that says too little lets a
- * completion fail without a reason, one that says too much asks for an entry nobody needs or that the engine refuses.
+ * one that brings every entry and one that lacks a single entry, with what it makes of the values that stand in for them, and in the
+ * models with the entries that are gone afterwards. The platform tells a person by the announcement alone which entries are missing and
+ * what is replaced by what, so one that says too little lets a completion fail or an entry vanish without a word, one that says too much
+ * asks for an entry nobody needs or that the engine refuses.
  *
  * A completion with every entry is refused only by the task itself (`FailureTag.Rejected`), and every such refusal is a difference. A step
  * behind the task may fail with these entries, which are no real values; that rolls the completion back and says nothing of the task.
@@ -76,7 +77,7 @@ test("a definition announces exactly the User Tasks that a scenario opens, the e
   // Wrong copies of these tasks go unseen, so they stay the lesser part.
   assert.ok(failingBehind.length <= trials.copies, `a step fails behind ${failingBehind.length} tasks, and only the copies of ${trials.copies} were compared: ${failingBehind.join("; ")}`);
   // The models of the next test cover a stand-in, which no scenario has to.
-  for (const [kind, count] of Object.entries(trials)) assert.ok(count > 0 || kind === "standInCovered", `no scenario tries ${kind}`);
+  for (const [kind, count] of Object.entries(trials)) assert.ok(count > 0 || kind === "standInCovered" || kind === "losses", `no scenario tries ${kind}`);
 });
 
 test("what a definition announces of a User Task holds wherever the task stands and whatever its instance holds", { timeout: 60_000 }, async (t) => {
@@ -89,5 +90,6 @@ test("what a definition announces of a User Task holds wherever the task stands 
   for (const { kind } of announcedModels) models[kind] += 1;
   for (const [kind, count] of Object.entries(models)) assert.ok(count >= 3, `${count} models try ${kind}`);
   const withStandIns = models.standInMissing + models.standInPresent + models.standInCovered;
+  assert.ok(compared.trials.losses >= announcedModels.length - models.itemOfRepeatedTask, `${compared.trials.losses} instances were looked through for what is lost`);
   assert.ok(compared.trials.copies >= withStandIns, `the copies of ${compared.trials.copies} tasks were compared, and ${withStandIns} models make some`);
 });

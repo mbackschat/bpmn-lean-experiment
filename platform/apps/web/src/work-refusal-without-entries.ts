@@ -16,7 +16,7 @@ export function refusalWithoutEntries({ outcome, reason }: SemanticRefusal): str
     case CompletionRefusalReason.TaskNotOpen:
       return "This task is no longer open: it was completed already, or the Process went on without it. Go back to the tasks to see what is open now.";
     case CompletionRefusalReason.ResultNotStorable:
-      return `The task was not completed, because a later step computes something from the instance's data that the engine cannot compute or store. ${unchanged} Please ${tell}`;
+      return `The task was not completed, because an output of the task itself or a later step computes something from the instance's data that the engine cannot compute or store. ${unchanged} Please ${tell}`;
     case CompletionRefusalReason.TooMuchData:
       return `After this task the Process instance would hold or pass on more data at once than the engine can take. ${unchanged} Please ${tell}`;
     case CompletionRefusalReason.TooMuchForScript:
@@ -50,7 +50,7 @@ function outcomeMessage(outcome: SemanticRefusal["outcome"]): string {
   switch (outcome) {
     case "rolledBack":
     case "semanticFailure":
-      return `The task was not completed, because a later step failed. ${unchanged} Please ${tell}`;
+      return `The task was not completed, because an output of the task itself or a later step failed. ${unchanged} Please ${tell}`;
     case "unsupported":
       return `The task was not completed, because the Process then reaches something that the engine cannot carry out. ${unchanged} Please ${tell}`;
     case "rejected":
