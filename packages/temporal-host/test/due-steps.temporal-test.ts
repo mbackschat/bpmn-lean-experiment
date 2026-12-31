@@ -60,7 +60,9 @@ async function started(queue: string, program: JsonValue, { historyEventBudget =
   assert.equal((await client.start({ workflowId: id, program, config, ...scope === null ? {} : { population: scope }, start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
   const view = (): Promise<HostSnapshot> => client.hostView(id);
   const complete = async (elementId: string): Promise<void> => {
-    assert.equal((await client.command(id, completeTask(`complete-${elementId}`, elementId, 1))).outcome, "committed");
+    const command = completeTask(`complete-${elementId}`, elementId, 1);
+    // The history names the Update by it.
+    assert.equal((await client.command(id, command, inputUpdateId("command", command))).outcome, "committed");
   };
   const histories = () => chainHistories(environment.client, id);
   return {
@@ -181,22 +183,24 @@ test("automatic steps behind an input wait for one Timer, and loops keep their p
   });
 });
 
-test("a fault behind a person's completion leaves the completion in place, and the release without it goes on", { timeout: 90_000 }, async () => {
+test("a fault behind a person's completion or behind a start leaves both answered, and the release without it goes on", { timeout: 90_000 }, async () => {
   const queue = `due-steps-${randomUUID()}`;
   const program = await model(user("Q"), asyncBefore(plain("Good")), asyncBefore(plain("Bad")), user("V"), along(["Start", "Q", "Good", "Bad", "V", "End"]));
   const faulty = await EngineWorker.create({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await bundleOfRelease("failing-step") });
-  const instance = await faulty.runUntil(async () => {
-    const begun = await started(queue, program);
-    await begun.complete("Q");
-    await until("a Workflow Task that fails", begun.events, (events) => events.some((event) => event.workflowTaskFailedEventAttributes != null), 15_000);
-    return begun;
+  const [instance, atStart] = await faulty.runUntil(async () => {
+    const both = [await started(queue, program), await started(queue, await model(asyncBefore(plain("Bad")), user("V"), along(["Start", "Bad", "V", "End"])))] as const;
+    await both[0].complete("Q");
+    for (const { events } of both) await until("a Workflow Task that fails", events, (all) => all.some((event) => event.workflowTaskFailedEventAttributes != null), 15_000);
+    return both;
   });
   const events = await instance.events();
   const accepted = events.findIndex((event) => event.workflowExecutionUpdateCompletedEventAttributes != null);
   assert.ok(accepted >= 0 && accepted < events.findIndex((event) => event.workflowTaskFailedEventAttributes != null));
   await servedBy(environment.nativeConnection, queue, [], async () => {
-    await instance.opens("V", 30_000);
-    await instance.complete("V");
-    await instance.replays();
+    for (const one of [instance, atStart]) {
+      await one.opens("V", 30_000);
+      await one.complete("V");
+      await one.replays();
+    }
   });
 });
