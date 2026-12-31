@@ -11,7 +11,7 @@ import type {
   IncidentOperationsGateway,
   OperateProcessRegistration,
 } from "./incident-contracts.js";
-import { sameJson, snapshotObservationResult } from "./incident-values.js";
+import { boundIncident, sameJson, snapshotObservationResult } from "./incident-values.js";
 
 /** An action on something the engine published: an incident or a held step. */
 export type PublishedInteraction = Exclude<IncidentActionRequest, CancelInstanceInteraction>;
@@ -45,7 +45,7 @@ export function subjectIn({ incidents, heldSteps }: PublishedOperations, interac
     return heldSteps.some(({ id }) => sameJson(id, interaction.heldStepId)) ? { interaction } : null;
   }
   const published = incidents.find(({ interactions }) => interactions.some((candidate) => sameJson(candidate, interaction)));
-  return published === undefined ? null : { incident: structuredClone(published.incident), interaction };
+  return published === undefined ? null : { incident: boundIncident(published.incident), interaction };
 }
 
 export function incidentIn(

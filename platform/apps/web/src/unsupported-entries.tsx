@@ -23,7 +23,6 @@ const taskRemedy = "Nobody can claim or complete them here. A program that knows
 
 const incidentReasons: Readonly<Record<UnsupportedIncidentReason, string>> = {
   [UnsupportedIncidentReason.CalledProcess]: "It is in a called Process",
-  [UnsupportedIncidentReason.EffectArguments]: "Its effect has input values",
   [UnsupportedIncidentReason.Job]: "An asynchronous step failed",
   [UnsupportedIncidentReason.OccurrenceRole]: "It belongs to a Multi-Instance Activity as a whole",
   [UnsupportedIncidentReason.Timer]: "A Timer failed",

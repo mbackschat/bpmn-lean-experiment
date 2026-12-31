@@ -39,7 +39,7 @@ const incident = {
     effect: {
       id: occurrence,
       descriptor: { protocol: "cibDelegate", operation: "fail" },
-      arguments: [],
+      withheldInputs: 0,
     },
   },
   availableInteractions: [retry],

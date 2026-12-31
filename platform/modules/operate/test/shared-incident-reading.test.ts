@@ -10,7 +10,7 @@ import { processPublication } from "./support/process-instance-repository-contra
 const { incident: { id: { effectId: otherEffect }, ...effectIncident }, ...action } = incidentBinding("retry");
 const effectId = { ...otherEffect, processInstanceId: "read" };
 const incidentId = { effectId, generation: 1 };
-const incident = { ...effectIncident, id: incidentId, effect: { ...effectIncident.effect, id: effectId } };
+const incident = { ...effectIncident, id: incidentId, effect: { id: effectId, descriptor: effectIncident.effect.descriptor, withheldInputs: 0 } };
 const interaction = { kind: "retryIncident", incidentId } as const;
 const retry = { ...action, hostingInstance: processPublication("read").instance, incident, interaction };
 const storedIncident = {

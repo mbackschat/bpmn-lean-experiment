@@ -380,6 +380,14 @@ type IncidentOverviewProps = Readonly<{
   onRetry: () => void;
 }>;
 
+/** How many input values the step had, which are never shown. What a Retry does with a Script's says `scriptAttemptText`. */
+function withheldInputsText(count: number, isScript: boolean): string {
+  const [given, retried] = count === 1
+    ? ["1 input value. It is", "value"]
+    : [`${String(count)} input values. They are`, "values"];
+  return `This step was given ${given} not shown here.${isScript ? "" : ` Retry sends the same ${retried} again.`}`;
+}
+
 function IncidentOverview({
   actionsOffered,
   busy,
@@ -391,7 +399,7 @@ function IncidentOverview({
   onOpenInstance,
   onRetry,
 }: IncidentOverviewProps) {
-  const { id: { effectId, generation }, scriptFailure } = incident.incident;
+  const { id: { effectId, generation }, effect: { withheldInputs }, scriptFailure } = incident.incident;
   const offers = (kind: IncidentActionRequest["kind"]): boolean =>
     actionsOffered && !checking && incident.availableInteractions.some((interaction) => interaction.kind === kind);
   const repeatedRetry = isReopened(incident) && offers("retryIncident");
@@ -414,6 +422,7 @@ function IncidentOverview({
               <dd>{checking ? "Being checked" : <InteractionLabels interactions={incident.availableInteractions} />}</dd>
             </div>
           </dl>
+          {withheldInputs === 0 ? null : <p className={styles.note}>{withheldInputsText(withheldInputs, scriptFailure !== undefined)}</p>}
           {scriptFailure === undefined ? null : (
             <>
               <p className={styles.warning}>{scriptEndText[scriptFailure]}</p>

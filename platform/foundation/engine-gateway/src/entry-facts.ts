@@ -70,7 +70,8 @@ export const incidentFacts: FactRules<EngineIncidentDetail, UnsupportedIncidentR
 export const incidentEffectFacts: FactRules<IncidentEffect, UnsupportedIncidentReason> = {
   protocol: FactUse.Presented,
   operation: FactUse.Presented,
-  arguments: ({ arguments: values }) => values.length === 0 ? null : UnsupportedIncidentReason.EffectArguments,
+  /** By their number alone: values and names can be anything of the instance, and Retry and Cancel need neither. */
+  arguments: FactUse.Presented,
   failures: FactUse.LeftOut,
   send: FactUse.LeftOut,
 };

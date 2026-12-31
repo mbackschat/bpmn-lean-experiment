@@ -133,7 +133,7 @@ export function processIncident(wait: EngineIncidentWait, hostingProcessInstance
       effect: {
         id: occurrenceId(wait.id),
         descriptor: { protocol: detail.effect.protocol, operation: detail.effect.operation },
-        arguments: [],
+        withheldInputs: detail.effect.arguments.length,
       },
       ...script,
     },

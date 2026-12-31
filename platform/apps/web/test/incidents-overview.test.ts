@@ -114,19 +114,19 @@ test("an incident says that it may be over only where something was done in its 
   assert.doesNotMatch(render({ incidents: [incident] }), /may no longer/u);
 });
 
-test("the list tells why a Script stopped, and of one with variables what is left instead of that it has input values", () => {
+test("the list tells why a Script stopped, and of one in a called process what is left instead of where it is", () => {
   const script = { ...incident, incident: { ...incident.incident, scriptFailure: "scriptMemory" } };
   const why = "The script needed more memory than a script may use.";
   assert.doesNotMatch(render({ incidents: [incident] }), /Reason/u);
   const listed = render({ incidents: [incident, script] });
   assert.ok(listed.includes("The handler of the step failed") && listed.includes(why));
-  const entry = { processInstanceId: "order-1", elementId: "Sum", reason: "effectArguments" };
+  const entry = { processInstanceId: "order-1", elementId: "Sum", reason: "calledProcess" };
   const notice = (rest: object) => render({ unsupported: [{ hostingInstance: instance, entry: { ...entry, ...rest } }] });
-  assert.match(notice({}), /Its effect has input values/u);
+  assert.match(notice({}), /It is in a called Process/u);
   const told = notice({ scriptFailure: "scriptMemory" });
   assert.ok(told.includes(why));
   assert.match(told, /changing a variable now does not help\. To go on, cancel the Process instance under Operations, Process instances, correct the model, deploy it and start again\./u);
-  assert.doesNotMatch(told, /input values|Retry/u);
+  assert.doesNotMatch(told, /called Process|Retry/u);
 });
 
 test("a list that could not be read again says since when, and shows what it had", () => {

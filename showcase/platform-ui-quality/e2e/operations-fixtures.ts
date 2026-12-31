@@ -187,7 +187,7 @@ function incident(
           protocol: "cibDelegate",
           operation: "transmitValidatedCustomerOnboarding",
         },
-        arguments: [],
+        withheldInputs: 0,
       },
     },
     availableInteractions: cancellable ? [retry, cancel] : [retry],

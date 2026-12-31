@@ -445,7 +445,7 @@ function operationsIncident(processInstanceId: string, elementId: string) {
       effect: {
         id: effectId,
         descriptor: { protocol: "demo", operation: "invoke" },
-        arguments: [],
+        withheldInputs: 0,
       },
     },
     interactions: [{ kind: "retryIncident", incidentId }],

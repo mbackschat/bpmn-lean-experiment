@@ -30,14 +30,18 @@ export type PublicEffectIncidentId = DeepReadonly<{
   generation: number;
 }>;
 
-/** Exact payload-free failed effect published by the engine. `scriptFailure` is present exactly when it is a Script's and the engine told how it failed. */
+/**
+ * Exact failed effect published by the engine, without a value. `withheldInputs` counts the input values its step was given,
+ * a Script's variables in sight included, of which neither value nor name is told; a Retry gives the step the same ones. `scriptFailure` is present exactly when it is a Script's
+ * and the engine told how it failed.
+ */
 export type PublicEffectIncident = DeepReadonly<{
   kind: "effectExecutionFailed";
   id: PublicEffectIncidentId;
   effect: {
     id: PublicEffectOccurrenceId;
     descriptor: { protocol: string; operation: string };
-    arguments: [];
+    withheldInputs: number;
   };
   scriptFailure?: ScriptFailure;
 }>;
