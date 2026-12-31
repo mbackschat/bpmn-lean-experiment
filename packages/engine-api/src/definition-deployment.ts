@@ -257,7 +257,10 @@ async function registerCaller(own: Registration, read: ReadDefinition): Promise<
 const ownDefects = ({ unbound }: UnboundCaller): readonly EngineUnboundCall[] => unbound.filter(({ curedBy }) => curedBy.length === 0);
 
 /** Several failures as one, under the code of the first. */
-const together = (failures: readonly EngineFailure[]): EngineFailure => failures.reduce(({ code, evidence }, next) => ({ code, evidence: `${evidence} ${next.evidence}` }));
+function together(failures: readonly EngineFailure[]): EngineFailure {
+  const [{ code, evidence }, ...rest] = failures as readonly [EngineFailure, ...EngineFailure[]];
+  return { code, evidence: rest.reduce((words, next) => `${words} ${next.evidence}`, evidence) };
+}
 
 /**
  * The number that the deployment `follows` was made under, where it is a later version of the same process than `own`, or another

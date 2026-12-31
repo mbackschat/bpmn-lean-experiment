@@ -101,9 +101,9 @@ test("an incident inside a copy names the called process's element, and its retr
 });
 
 /** Why the version is none the engine can register. */
-async function refusal(host: TestHost, key: string, bytes: Uint8Array, under: EngineProfile = profile): Promise<Readonly<{ code: string; evidence: string }>> {
+async function refusal(host: TestHost, key: string, bytes: Uint8Array, under: EngineProfile = profile, number = 1): Promise<Readonly<{ code: string; evidence: string }>> {
   const before = await host.population.deploymentIds();
-  const result = await registerEngineDeployment(await version(host, key, 1, bytes, under));
+  const result = await registerEngineDeployment(await version(host, key, number, bytes, under));
   assert.ok(result.status === EngineDeploymentStatus.CalledUnfit, JSON.stringify(result));
   assert.deepEqual(await host.population.deploymentIds(), before);
   return result.failure;
@@ -169,7 +169,7 @@ test("a refusal inside a copy names the process and version, and a process calle
   await deployed(await version(host, "Order", 1, model("Order", [user("T")]), profile));
   await deployed(await version(host, "Check", 1, model("Check", [call("Order")]), profile));
   await deployed(await version(host, "Shop", 1, model("Shop", [call("Check")]), profile));
-  const again = await refusal(host, "Order", model("Order", [call("Shop")]));
+  const again = await refusal(host, "Order", model("Order", [call("Shop")]), profile, 2);
   assert.deepEqual(again, { code: "work.call.rootProcess", evidence: "`Order` calls `Shop` version 1, which calls `Check` version 1, and `Check` calls `Order`. " +
     "The engine cannot run a process that is called again by a process it calls, also when an older version of `Order` is meant. Remove one of the calls." });
 });
