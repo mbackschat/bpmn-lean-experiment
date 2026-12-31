@@ -19,14 +19,14 @@ export const failingReasonText: Readonly<Record<FailingInstanceReason, string>> 
 /** Of an instance the same reason can have a harmless cause, which Temporal tells from no other. The engine's own Workflows wait in no such line. */
 const instanceReasonText: typeof failingReasonText = {
   ...failingReasonText,
-  notFinished: "An engine Worker did not finish this step in time, at least five times in a row. That is no proof of a fault: after a start of the engine Workers an instance can wait for an hour or longer until others are rebuilt. The log of the engine Worker names one that fails by a cause of its own, but not one over which the Worker itself died.",
+  notFinished: "An engine Worker did not finish this step in time, at least five times in a row. That is no proof of a fault: after a start of the engine Workers an instance can wait for an hour or longer until others are rebuilt. The log of the engine Worker names most that fail by a cause of their own, but none over which the Worker itself died.",
 };
 
 export const failingStepsHeading = "Steps the engine fails to carry out";
 const heading = failingStepsHeading;
 
-/** Said wherever the page tells that an instance can be terminated, since each one that a change of the release broke can be saved. */
-export const keepAfterChange = "If the release was changed at any time since the instance began, terminate none: go back to the release before.";
+/** Said wherever the page tells that an instance can be terminated, since each one that a change of the release broke can be saved; one that only waits needs no way back. */
+export const keepAfterChange = "If the release was changed since the instance began, terminate none. Go back to the release before if the log says of it “this release cannot continue it”, or after more than an hour.";
 
 export type FailingInstancesView = PartView<PublicFailingInstances>;
 

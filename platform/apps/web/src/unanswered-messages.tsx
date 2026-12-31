@@ -73,20 +73,18 @@ function WhatToDo() {
     <>
       <ol>
         <li>
-          Wait, unless the release was just changed. After a start of the engine Workers a healthy instance can take an hour or longer. Once its page shows its
-          status, it answers again.
+          Wait. After the engine Workers start, a healthy instance can take an hour or longer. Once its page shows its
+          status, it answers again. If the release was just changed, do step 2 first.
         </li>
         <li>
-          Look for it under “{failingStepsHeading}”, then in the log of the engine Worker since its last start. There, “this release cannot continue it” names the
-          Workflow of such an instance.
+          Look for it under “{failingStepsHeading}”, then for “this release cannot continue it” in the engine Worker’s log since its last start.
         </li>
         <li>{keepAfterChange}</li>
         <li>
-          Only if it never was, and the log has that line for this instance, somebody who runs Temporal can terminate it. Its work is then lost, and others may
-          stand behind it.
+          Only if it never was, and the log has that line for it, somebody who runs Temporal can terminate it. Its work is then lost.
         </li>
       </ol>
-      <p>With any other line, or none, terminate nothing. The README of the server tells more under “An instance that does not answer”.</p>
+      <p>One that Temporal shows as closed needs nothing. With any other line, or none, terminate nothing. The README of the server tells more under “An instance that does not answer”.</p>
     </>
   );
 }
