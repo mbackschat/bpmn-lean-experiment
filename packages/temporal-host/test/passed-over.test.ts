@@ -8,12 +8,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { PopulationStandCause } from "@bpmn-lean/temporal-host/host";
+
 import type { FailedSignal } from "../src/signal-notices.ts";
 import { listener, quiet } from "./fixtures/closed-receiver.ts";
-import { hosted, ingressId } from "./fixtures/standing-host.ts";
+import { config, hosted, ingressId } from "./fixtures/standing-host.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { Rounds, silenceGapMs, silenceLimit } = await load("population-silent") as typeof import("../src/population-silent.ts");
+const { PopulationClient } = await load("client") as typeof import("../src/client.ts");
 const { registryShardWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 
 const code = "host.population.receiverUnanswered";
@@ -45,7 +48,8 @@ async function listened(...listening: readonly string[]) {
     temporal.after(minutes * minute, "clock", `${String(minutes)} minutes`, () => { over = true; });
     await temporal.settle(() => over, { limit: 50_000 });
   };
-  return { ...host, thrown, failed, waitsAt, passes };
+  const stands = async () => (await settled(calling(() => population.standing()))).stands;
+  return { ...host, thrown, failed, waitsAt, passes, stands };
 }
 
 test("a thrown Signal reaches everybody else after ten minutes, tells of the silent one, and is not sent to it later", async () => {
@@ -64,6 +68,45 @@ test("a thrown Signal reaches everybody else after ten minutes, tells of the sil
   const [later, atOnce] = await thrown("second");
   assert.deepEqual([later, atOnce < 0.1, waitsAt("B")], [["B"], true, ["Last"]]);
   assert.equal((await failed())[0]?.count, 1);
+});
+
+test("while a thrown Signal's look waits, an operator hears after two minutes for which instance and how many more, with the beginning of the wait, and nothing once it is over", async () => {
+  const { temporal, publishing, passes, stands } = await listened("A", "B", "C", "D");
+  temporal.breaks("B");
+  temporal.breaks("C");
+  const began = temporal.now;
+  const told = publishing("first", "N");
+  await passes(1);
+  assert.deepEqual(await stands(), []);
+  await passes(2);
+  const [stand, ...more] = await stands();
+  assert.ok(stand?.cause === PopulationStandCause.InstanceSilent);
+  assert.deepEqual([stand.chain.workflowId, stand.others, more], ["B", 1, []]);
+  assert.ok(stand.sinceMs >= began && stand.sinceMs < began + minute, String(stand.sinceMs - began));
+  temporal.mends("B");
+  await passes(2);
+  const [other] = await stands();
+  assert.deepEqual(other?.cause === PopulationStandCause.InstanceSilent && [other.chain.workflowId, other.others], ["C", 0], "one that answers is named no more");
+  assert.ok(await temporal.settle(() => told.settled, { limit: 20_000 }));
+  assert.deepEqual(await stands(), []);
+});
+
+test("the population tells all the rest of itself where the server does not describe the ingress or the instance it waits for", async () => {
+  const { temporal, settled, calling, publishing, passes } = await listened("A", "B");
+  temporal.breaks("B");
+  publishing("first", "N");
+  await passes(3);
+  const client = temporal.client();
+  const away = () => Promise.reject(new Error("the server is away"));
+  const told = (over: object) => settled(calling(() => new PopulationClient({ ...client, ...over } as never, "P", config).standing()));
+  const ofIngress = await told({ workflowService: { ...client.workflowService, describeWorkflowExecution: away } });
+  assert.deepEqual([ofIngress.stands, ofIngress.waiting === null], [[], false]);
+  const ofInstance = await told({ workflow: { ...client.workflow, getHandle: (...of: Parameters<typeof client.workflow.getHandle>) => {
+    const handle = client.workflow.getHandle(...of);
+    return of[0] === "B" ? { ...handle, describe: away } : handle;
+  } } });
+  assert.deepEqual([ofInstance.stands.map((stand) => stand.cause === PopulationStandCause.InstanceSilent ? stand.chain : stand.cause), ofInstance.waiting],
+    [[{ workflowId: "B", memo: null }], ofIngress.waiting]);
 });
 
 test("once an instance was passed over, others are after two failed attempts, one failure alone passes nobody over, and the count goes on", async () => {

@@ -71,6 +71,17 @@ test("the engine's own parts are told by kind and reason, with their number and 
   ] } });
 });
 
+test("an instance that does not answer the engine is named where the platform knows it, with how many more", async () => {
+  const silent = (processInstanceId: string | null) => ({ cause: "instanceSilent" as const, sinceEpochMs: 5_000, processInstanceId, others: 3 });
+  for (const [told, named, reported] of [["waits", instance("waits"), 0], ["foreign", null, 0], [null, null, 0], ["damaged", null, 1]] as const) {
+    const { ask, reports } = platform(async () => ({ instances: [], more: false, engine: { ...goesOn, ingress: { ...going, stands: [silent(told), { cause: "stepWaits", sinceEpochMs: 5_000 }] } } }),
+      { waits: true, damaged: "unreadable" });
+    const { engine } = (await ask()).body as { engine: { ingress: { stands: object } } };
+    assert.deepEqual(engine.ingress.stands, [{ cause: "instanceSilent", since: "1970-01-01T00:00:05.000Z", instance: named, others: 3 }, { cause: "stepWaits", since: "1970-01-01T00:00:05.000Z" }]);
+    assert.equal(reports.length, reported);
+  }
+});
+
 test("a Signal that left waiting instances out is told the last one first, with its sender where the platform can name it", async () => {
   const waiting = { instances: { held: 8_000, limit: 8_192 }, addresses: { held: 1, limit: 65_536 } };
   const cut = (processInstanceId: string | null, atEpochMs: number, reached: number) => ({ processInstanceId, atEpochMs, reached });

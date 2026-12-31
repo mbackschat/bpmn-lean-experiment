@@ -101,6 +101,7 @@ function readers(world: Population): import("../src/population-snapshot.ts").Sna
     deployment: async (deploymentId) => ({ deploymentId, receivers: startsOf(deploymentId, world.starts.get(deploymentId) ?? 0) as never,
       refusesVariables: false, summary: null }),
     ranOut: () => false,
+    passesOver: () => undefined,
   };
 }
 

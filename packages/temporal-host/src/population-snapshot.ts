@@ -45,8 +45,10 @@ export interface SnapshotReaders {
   readonly chain: (workflowId: string) => Promise<PackedChainSignals | null>;
   /** `null` for a lost deployment, which the page counts and passes over. */
   readonly deployment: (deploymentId: number) => Promise<SnapshotStarts[number] | null>;
-  /** Whether `failure`, with which `chain` ended, says only that the time of the call was over. */
+  /** Whether `failure`, with which `chain` ended, says only that the call got no answer. */
   readonly ranOut: (failure: unknown) => boolean;
+  /** Told of the chains the page passes over at the end of a round, some of them again where an attempt is lost before it told how far it came. */
+  readonly passesOver: (chains: readonly IdentityEntry[]) => void;
 }
 
 /** The chains a shard's lookup answers at a time, and the shards asked and the chains whose answers one step reads together. */
@@ -68,6 +70,8 @@ interface Merged {
   /** The rounds in which it did not answer, and how often it was asked in vain; left out for none. */
   readonly rounds?: number;
   readonly tries?: number;
+  /** Set once it failed by itself, and not because a call got no answer. */
+  readonly failed?: true;
 }
 
 /**
@@ -163,6 +167,17 @@ const isAsked = ({ chain }: Merged): boolean => chain !== undefined;
 const roundsOf = ({ rounds = 0 }: Merged): number => rounds;
 
 /**
+ * The chains that do not answer an attempt which stood at a place, and when the last attempt that asked anybody was scheduled;
+ * `null` before one did. One that only got no answer in the first round is none of them: a Worker that has to replay
+ * hundreds of healthy ones leaves many of them unanswered then.
+ */
+export function unansweredIn({ merge, silence }: SnapshotPlace): Readonly<{ workflowIds: readonly string[]; seenMs: number }> | null {
+  return silence === undefined ? null : {
+    workflowIds: merge.least.flatMap((chain) => !isAsked(chain) && (chain.failed === true || roundsOf(chain) > 1) ? [chain.entry[0]] : []), seenMs: silence.seenMs,
+  };
+}
+
+/**
  * The chains of `least` to ask side by side in the round `round`: those not asked in vain in it yet go first, and in the first
  * round one that is known to be silent goes last. Every other round asks from the other end, since a Worker that spends all
  * the time a call has on one chain fails those behind it as well.
@@ -199,7 +214,8 @@ async function askedOn(read: SnapshotReaders, least: readonly Merged[], round: n
       return { shard, entry, chain: outcome.value };
     }
     failures.set(entry[0], outcome.reason);
-    return { shard, entry, rounds: counts(outcome.reason) ? round + 1 : round, tries: tries + 1 };
+    const failed = chain.failed === true || !read.ranOut(outcome.reason);
+    return { shard, entry, rounds: counts(outcome.reason) ? round + 1 : round, tries: tries + 1, ...(failed ? { failed } : {}) };
   });
   return [asked, failures];
 }
@@ -273,7 +289,7 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
       merge = { ...merge, least: merge.least.slice(1) };
       continue;
     }
-    if (silences.interrupted) merge = { ...merge, least: merge.least.map(({ rounds: _rounds, tries: _tries, ...chain }) => chain) };
+    if (silences.interrupted) merge = { ...merge, least: merge.least.map(({ rounds: _rounds, tries: _tries, failed: _failed, ...chain }) => chain) };
     const round = Math.min(...merge.least.filter((chain) => !isAsked(chain)).map(roundsOf));
     // A silence is told from a Worker or a server that is away by a registry shard that answers in the same attempt.
     if (round > 0 && !registryAnswered) await read.lookup(first.shard, null, 1);
@@ -288,6 +304,7 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
         note(place());
         throw failures.get(unanswered) ?? new Error(`${unanswered} did not answer: an attempt before this one asked it`);
       }
+      read.passesOver(silent.map(({ entry }) => entry));
       passed = silent.reduce<AskedInstances>((held, { entry: [workflowId, instanceId] }) => bothPassed(held, { passedOver: { count: 1, workflowId, instanceId } }), passed);
       merge = { ...merge, least: merge.least.map((chain) => isAsked(chain) ? chain : { shard: chain.shard, entry: chain.entry, chain: null }) };
     }

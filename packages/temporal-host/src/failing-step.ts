@@ -56,17 +56,22 @@ export enum PopulationStandCause {
   ShardLost = "shardLost",
   /** A call of its ingress fails for good (`actionFailedCode`). */
   ActionFailed = "actionFailed",
+  /** Its ingress asks an instance that does not answer, and goes on by itself once the wait for that one is over (`population-silent.ts`). */
+  InstanceSilent = "instanceSilent",
   /** What its ingress does now takes too long, mostly since a Workflow it asks does not answer. */
   StepWaits = "stepWaits",
   /** The same of the deployment under way, which the ingress makes beside its step. */
   DeploymentWaits = "deploymentWaits",
 }
 
-/** `sinceMs` is `null` where the ingress keeps no time: it tells that of a step or a deployment alone. */
-export interface PopulationStand {
-  readonly cause: PopulationStandCause;
-  readonly sinceMs: number | null;
-}
+/**
+ * `sinceMs` is `null` where the ingress keeps no time: it tells that of a step or a deployment alone, and that of a silent
+ * instance is its step's. `chain` is the instance, whose memo tells whose it is, `null` where the server holds none, and
+ * `others` how many more the ingress knows by now to be silent.
+ */
+export type PopulationStand =
+  | Readonly<{ cause: Exclude<PopulationStandCause, PopulationStandCause.InstanceSilent>; sinceMs: number | null }>
+  | Readonly<{ cause: PopulationStandCause.InstanceSilent; sinceMs: number; chain: Pick<FailingChain, "workflowId" | "memo">; others: number }>;
 
 /** What a population tells an operator of itself. */
 export interface PopulationStanding {

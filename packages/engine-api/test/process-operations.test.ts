@@ -214,6 +214,11 @@ test("what the ingress says of itself is told beside the instances, and its sile
       { atEpochMs: 5_000, processInstanceId: "ended long ago", reached: 1_000 },
       { atEpochMs: 5_000, processInstanceId: null, reached: 890 },
     ], failedSignals: reasons.map(([, reason]) => ({ ...line, reason })) });
+  const { memo } = (await host.processes.describe(workflowId))!;
+  const waits = async (named: typeof memo) => (await asking(async () => ({ stands: [{ cause: EngineStandCause.InstanceSilent, sinceMs: 7_000, chain: { workflowId, memo: named }, others: 2 }],
+    waiting, notices: { cut: [], failed: [] } }))).ingress.stands;
+  assert.deepEqual(await waits(memo), [{ cause: EngineStandCause.InstanceSilent, sinceEpochMs: 7_000, processInstanceId: "incident-instance", others: 2 }]);
+  assert.deepEqual(await waits(null), [{ cause: EngineStandCause.InstanceSilent, sinceEpochMs: 7_000, processInstanceId: null, others: 2 }]);
   const silent = new Error("no Worker answers");
   assert.deepEqual(await asking(() => Promise.reject(silent)), { parts: [], more: false, ingress: { known: false, stands: [], waiting: null, cutSignals: [], failedSignals: [] } });
   assert.deepEqual(reported, [silent]);

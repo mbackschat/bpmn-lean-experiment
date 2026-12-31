@@ -10,7 +10,7 @@
  * way, by the life, the number and the occurrence it names.
  */
 import { scriptProtocol } from "@bpmn-lean/kernel";
-import { CapacityBound, NotTakenError, capacityCode, scriptFailureReason, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type ScriptFailureReason, type UntakenReading, type WaitingRoom } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, NotTakenError, PopulationStandCause, capacityCode, scriptFailureReason, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type ScriptFailureReason, type UntakenReading, type WaitingRoom } from "@bpmn-lean/temporal-host/host";
 
 import { commandIdentifierRefusal } from "./command-identifier.js";
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
@@ -127,12 +127,20 @@ export type EngineFailingPart = Readonly<{ part: FailingPart["part"]; reason: Fa
 export type EngineCutSignal = Readonly<{ atEpochMs: number; processInstanceId: string | null; reached: number }>;
 
 /**
+ * One cause. An instance that does not answer the engine is named, `null` for one that the engine did not start, with how many
+ * more it knows by now not to answer.
+ */
+export type EngineStand =
+  | Readonly<{ cause: Exclude<PopulationStand["cause"], PopulationStandCause.InstanceSilent>; sinceEpochMs: number | null }>
+  | Readonly<{ cause: PopulationStandCause.InstanceSilent; sinceEpochMs: number; processInstanceId: string | null; others: number }>;
+
+/**
  * What the engine says of itself (`PopulationHost.standing`); `known` is false where it gave no answer, and the rest then empty.
  */
 export type EngineIngressReading = Readonly<{
   known: boolean;
   /** Why it takes no Message, Signal or new start although none of its steps fails, nothing while it goes on. */
-  stands: readonly Readonly<{ cause: PopulationStand["cause"]; sinceEpochMs: number | null }>[];
+  stands: readonly EngineStand[];
   /** How near it is to stopping each further instance that begins to wait, `null` where it ended or was never created. */
   waiting: WaitingRoom | null;
   /** The newest ones, the oldest of them first. A broadcast from outside is not among them: its answer told its caller. */
@@ -171,7 +179,7 @@ async function ingressReading(host: EngineHost): Promise<EngineIngressReading> {
   try {
     const { stands, waiting, notices } = await host.population.standing();
     return {
-      known: true, stands: stands.map(({ cause, sinceMs }) => ({ cause, sinceEpochMs: sinceMs })), waiting,
+      known: true, stands: stands.map(engineStand), waiting,
       cutSignals: notices.cut.map(({ processInstanceId, atMs, reached }) => ({ atEpochMs: atMs, processInstanceId, reached })),
       failedSignals: notices.failed.map(engineFailedSignal),
     };
@@ -179,6 +187,12 @@ async function ingressReading(host: EngineHost): Promise<EngineIngressReading> {
     reportUnanswered(host, error);
     return { known: false, stands: [], waiting: null, cutSignals: [], failedSignals: [] };
   }
+}
+
+function engineStand(stand: PopulationStand): EngineStand {
+  if (stand.cause !== PopulationStandCause.InstanceSilent) return { cause: stand.cause, sinceEpochMs: stand.sinceMs };
+  const { cause, sinceMs, chain, others } = stand;
+  return { cause, sinceEpochMs: sinceMs, processInstanceId: retainedInstanceId(chain.memo), others };
 }
 
 /**

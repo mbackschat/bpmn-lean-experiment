@@ -81,7 +81,7 @@ import { areRecords, isCount, isRecord, type NotingAttempt } from "./population-
 import { firstReceiver, isClosingPlace } from "./population-closing.js";
 import { PopulationGoneError } from "./population-gone.js";
 import { deploymentLostCode, withLost, type AskedDeployments } from "./population-lost.js";
-import { registryCapacity, type RegistryLookup, type WaitAddress } from "./population-registry.js";
+import { registryCapacity, type IdentityEntry, type RegistryLookup, type WaitAddress } from "./population-registry.js";
 import { expandStrings } from "./wire-codec.js";
 import { PageFill, type Gathered, type PackedChainSignals, type ScanCursor, type ScanPage } from "./population-scan.js";
 import { isSnapshotPlace, snapshotPage, type SnapshotPage, type SnapshotPlace } from "./population-snapshot.js";
@@ -260,12 +260,20 @@ function askShard<Answer, Args extends unknown[]>(client: Client, population: st
   return answeredBy(workflowId, () => atShard(client, workflowId, name, () => askOpenChain(client, workflowId, query, ...args)));
 }
 
-/** The gRPC status DEADLINE_EXCEEDED ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
-const grpcDeadlineExceeded = 4;
+/**
+ * The gRPC statuses of a call that got no answer, which says nothing of the Workflow it asked ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)):
+ * DEADLINE_EXCEEDED where the server told it, and CANCELLED where the transport of the Worker's own connection was first
+ * (tonic, `find_status_in_source_chain`, "Timeout expired"). Core's tests take both (SDK 1.27.0, `client_tests.rs`,
+ * `per_call_timeout_respected_one_call`). Nobody cancels a call here: an attempt that ends lets its calls run. CANCELLED also
+ * comes of a connection that was closed under the call (GOAWAY), once Core's own retries are over (`client/src/retry.rs`).
+ * And RESOURCE_EXHAUSTED: while a Workflow has a Task open the server holds one Query for it and refuses the next one
+ * (`ErrConsistentQueryBufferExceeded`), so whoever else reads a slow instance, as an open page does, has the look refused.
+ */
+const grpcUnanswered: readonly number[] = [1, 4, 8];
 
-/** Whether a call ended with `failure` only because its time was over. */
+/** Whether a call ended with `failure` only because its time was over or the server had no room for it. */
 function ranOut(failure: unknown): boolean {
-  for (let cause = failure; cause instanceof Error; cause = cause.cause) if (isGrpcServiceError(cause)) return cause.code === grpcDeadlineExceeded;
+  for (let cause = failure; cause instanceof Error; cause = cause.cause) if (isGrpcServiceError(cause)) return grpcUnanswered.includes(cause.code);
   return false;
 }
 
@@ -332,6 +340,8 @@ function unlessCancelled(): void {
 interface ScanPlace extends Gathered, AskedDeployments, Pick<ScanPage, "heard"> {
   readonly at: ScanCursor;
   readonly silence?: Silence;
+  /** The silence the attempt before ended at, until this one asked: for whoever looks from outside (`silent-places.ts`), never for the next attempt. */
+  readonly before?: Silence;
 }
 
 function isScanPlace(left: unknown): left is ScanPlace {
@@ -366,7 +376,7 @@ function openPage({ left, leave, note }: NotingAttempt<ScanPlace>, silent: Silen
   };
   const place = (at: ScanCursor): ScanPlace => ({ at, asked: page.fill.asked, chains: [...chains], starts: [...starts], ...page.lost, ...heardBy(page) });
   // The silence stands only once this attempt found it too: one that never came to ask the instance says nothing of it.
-  if (left?.silence !== undefined) note(place(left.at));
+  if (left?.silence !== undefined) note({ ...place(left.at), before: left.silence });
   return page;
 }
 
@@ -454,6 +464,22 @@ async function deploymentSignals(client: Client, population: string, action: Sig
   return asked?.answer ?? null;
 }
 
+/** How many of the instances passed over at once the log names, each on a line of its own. */
+const passedOverNamed = 10;
+
+/**
+ * Names the instances that a thrown Signal passes over in the Worker's log, the only place that names more than the last of
+ * them, and counts the others. It does not name the Signal: an expression can make that name of an instance's data (CIB-EXT-0041).
+ */
+function logPassedOver(chains: readonly IdentityEntry[]): void {
+  const { log } = Context.current();
+  for (const [silentWorkflow, processInstanceId] of chains.slice(0, passedOverNamed)) {
+    log.warn("an instance did not answer and was passed over: it may have missed a Signal", { silentWorkflow, processInstanceId });
+  }
+  const others = chains.length - passedOverNamed;
+  if (others > 0) log.warn("more instances did not answer and were passed over with them, not named here", { others });
+}
+
 /** A page of a cascade's snapshot, read in the kernel's order through the registry shards' identity-ordered lookups. */
 function snapshot(client: Client, request: SnapshotRequest, attempt: NotingAttempt<SnapshotPlace>): Promise<SnapshotPage> {
   const { population, action, openShards, silent = [], lately } = request;
@@ -475,6 +501,7 @@ function snapshot(client: Client, request: SnapshotRequest, attempt: NotingAttem
       return deploymentSignals(client, population, action, deploymentId);
     },
     ranOut,
+    passesOver: logPassedOver,
   }, action.deployments, request.from, request.want, attempt,
   { silent, ...lately === undefined ? {} : { lately }, nowMs: Context.current().info.currentAttemptScheduledTimestampMs });
 }

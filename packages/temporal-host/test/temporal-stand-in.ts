@@ -229,7 +229,7 @@ export interface Run {
   /** The Activities it scheduled, in order, each with its arguments and its Task Queue. */
   readonly scheduled: (readonly [string, readonly unknown[], string])[];
   /** What fails each of its Activities that did not close yet, by the name. */
-  readonly pending: Set<Readonly<{ name: string; fail: (cause: ApplicationFailure) => void; complete: (answer: unknown) => void }>>;
+  readonly pending: Set<Readonly<{ name: string; left: () => unknown; fail: (cause: ApplicationFailure) => void; complete: (answer: unknown) => void }>>;
   /** Whether it completed a Workflow Task. */
   tasked: boolean;
   /** Whether the Workflow Task under way is a step that leaves a mark (`change-mark.ts`), which this SDK's stand-in writes itself. */
@@ -574,7 +574,8 @@ export class TemporalStandIn {
         const { info: { firstExecutionRunId: firstRunId, historyLength }, startedMs } = run;
         const long = (value: number) => ({ toNumber: () => value });
         return { outcome: { workflowExecutionInfo: { status: statusCodes[run.status], execution: { workflowId, runId: run.info.runId }, firstRunId, historyLength: long(historyLength),
-          startTime: { seconds: long(Math.floor(startedMs / 1_000)), nanos: startedMs % 1_000 * 1_000_000 } } } };
+          startTime: { seconds: long(Math.floor(startedMs / 1_000)), nanos: startedMs % 1_000 * 1_000_000 } },
+        pendingActivities: [...run.pending].map(({ name, left }) => ({ activityType: { name }, heartbeatDetails: left() === undefined ? null : payloads([left()]) })) } };
       }),
       pollWorkflowExecutionUpdate: ({ updateRef: { workflowExecution: { workflowId, runId }, updateId } }: PollRequest) => this.exchange(`poll of an Update of ${this.name(workflowId)}`, () => {
         if (this.executions.get(workflowId)?.find(({ info }) => info.runId === runId)?.updates.has(updateId) !== true) throw notFound();
@@ -1110,11 +1111,11 @@ export class TemporalStandIn {
     const fails = (cause: Error, why: "NON_RETRYABLE_FAILURE" | "MAXIMUM_ATTEMPTS_REACHED" | "TIMEOUT"): void => {
       arrives(() => { reject(new ActivityFailure("Activity task failed", name, label, why, "worker", cause)); });
     };
-    const pending = { name, fail: (cause: ApplicationFailure): void => { fails(cause, "NON_RETRYABLE_FAILURE"); },
+    let heartbeatDetails: unknown;
+    const pending = { name, left: () => heartbeatDetails, fail: (cause: ApplicationFailure): void => { fails(cause, "NON_RETRYABLE_FAILURE"); },
       complete: (answer: unknown): void => { arrives(() => { resolve(answer); }, answer); } };
     run.pending.add(pending);
     const attempts = async (): Promise<void> => {
-      let heartbeatDetails: unknown;
       const scheduledTimestampMs = this.now;
       for (let attempt = 1; open && run.status === "RUNNING"; attempt += 1) {
         const waiting = this.unpolled.get(taskQueue);

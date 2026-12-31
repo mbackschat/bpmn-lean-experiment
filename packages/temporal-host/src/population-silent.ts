@@ -34,6 +34,12 @@ export const silenceGapMs = 180_000;
 /** Whether a silence last found at `seenMs` goes on at `nowMs`; not once the clock was set back, or it would last until the clock comes there again. */
 const goesOn = (seenMs: number, nowMs: number): boolean => seenMs <= nowMs && nowMs - seenMs <= silenceGapMs;
 
+/**
+ * How long the ingress does the same before an operator hears which instance it waits for: two minutes of the ten. A Worker
+ * that restarts or has much to do for a moment leaves an instance silent for less.
+ */
+export const silenceToldAfterMs = (): number => silenceLimit.ms / 5;
+
 /** How many instances it ended a wait for an ingress Run remembers, the newest. */
 export const silencesKept = 16;
 
