@@ -47,6 +47,7 @@ import {
   definitionScheduleHostId,
   messageStartPublicationCommandId,
   definitionStartProcessInstanceId,
+  instanceCallersWithin,
   messageStartPublicationProcessInstanceId,
   messageStartPublicationWorkflowId,
 } from "@bpmn-lean/platform-engine-gateway";
@@ -657,6 +658,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
   });
   const taskKeys = new TaskBusinessKeys({
     reader: dependencies.processRepository,
+    callersWithin: instanceCallersWithin,
     reportFailure: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
   });
   const workRoutes = new WorkHttpRoutes({

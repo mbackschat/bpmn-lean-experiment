@@ -23,19 +23,24 @@ export type EntrySearch = (entries: readonly SearchedEntry[]) => Promise<Readonl
 /**
  * Names in a list of tasks the business keys of each task's own instance and of the one that was started. It comes after the
  * actor's policy and the cut, so it asks for no more instances than two a shown task, and nobody gets a key of a task they may not
- * see. A search among all of the actor's tasks comes between the two. A key only helps to recognize a task: where the keys cannot be
+ * see. A search among all of the actor's tasks comes between the two, and also looks at the keys of the instances that a task's own was
+ * reached through, which no row shows. A key only helps to recognize a task: where the keys cannot be
  * read, the list goes on without them, which is reported once for each outage. A damaged key is reported once, since only some lists have it and would otherwise report it by turns.
  */
 export class TaskBusinessKeys {
   #isAwayTold = false;
   #isDamageTold = false;
 
-  constructor(private readonly options: Readonly<{ reader: BusinessKeyReader; reportFailure(failure: DiagnosedFailure): void }>) {}
+  constructor(private readonly options: Readonly<{
+    reader: BusinessKeyReader;
+    /** The instances that `processInstanceId` was reached through, its caller first and the hosting one last. */
+    callersWithin(hostingProcessInstanceId: string, processInstanceId: string): readonly string[];
+    reportFailure(failure: DiagnosedFailure): void;
+  }>) {}
 
   async addTo(snapshot: WorkTaskSnapshot): Promise<WorkTaskSnapshot> {
     if (snapshot.tasks.length === 0) return snapshot;
-    const read = await this.#read(snapshot.tasks.map(({ task, hostingInstance }) =>
-      ({ hostingProcessInstanceId: hostingInstance.processInstanceId, processInstanceId: task.id.processInstanceId })));
+    const read = await this.#read(snapshot.tasks.flatMap(({ task, hostingInstance: { processInstanceId: hosting } }) => hosted(hosting, [task.id.processInstanceId, hosting])));
     return read === null ? snapshot : { ...snapshot, tasks: snapshot.tasks.map((task) => ({ ...task, ...businessKeysOf(task, read.found) })) };
   }
 
@@ -48,20 +53,20 @@ export class TaskBusinessKeys {
     const matches = findTextMatcher(find);
     return async (entries) => {
       const byTexts = entries.map(({ texts }) => matches(texts));
-      const others = entries.filter((_, index) => !byTexts[index]);
-      if (others.length === 0) return { matches: byTexts, hasAllKeys: true };
-      const read = await this.#read(others);
+      const reached = entries.map(({ hostingProcessInstanceId: hosting, processInstanceId: own }, index) =>
+        byTexts[index] === true ? [] : hosted(hosting, [own, ...this.options.callersWithin(hosting, own), hosting]));
+      if (reached.every((instances) => instances.length === 0)) return { matches: byTexts, hasAllKeys: true };
+      const read = await this.#read(reached.flat());
       return {
-        matches: entries.map((entry, index) => byTexts[index] === true || (read !== null && matches([...entry.texts, ...keyTextsOf(entry, read.found)]))),
+        matches: entries.map(({ texts }, index) => byTexts[index] === true || (read !== null && matches([...texts, ...keyTextsOf(reached[index]!, read.found)]))),
         hasAllKeys: read?.isWhole ?? false,
       };
     };
   }
 
-  /** The keys of each entry's own instance and of the one that was started, `null` where none can be read. */
-  async #read(entries: readonly HostedInstance[]): Promise<Readonly<{ found: FoundKeys; isWhole: boolean }> | null> {
-    const instances = new Map(entries.flatMap(({ hostingProcessInstanceId, processInstanceId: own }) => [own, hostingProcessInstanceId].map((processInstanceId) =>
-      [keyOf(hostingProcessInstanceId, processInstanceId), { hostingProcessInstanceId, processInstanceId }] as const)));
+  /** The keys of `asked`, each instance read once, `null` where none can be read. */
+  async #read(asked: readonly HostedInstance[]): Promise<Readonly<{ found: FoundKeys; isWhole: boolean }> | null> {
+    const instances = new Map(asked.map((instance) => [keyOf(instance.hostingProcessInstanceId, instance.processInstanceId), instance] as const));
     try {
       const { keys, damaged } = await this.options.reader.readBusinessKeys([...instances.values()]);
       const found = new Map(keys.map(({ hostingProcessInstanceId, processInstanceId, processId, businessKey }) =>
@@ -82,9 +87,13 @@ export class TaskBusinessKeys {
   }
 }
 
-function keyTextsOf({ hostingProcessInstanceId, processInstanceId }: HostedInstance, found: FoundKeys): readonly string[] {
-  return [processInstanceId, hostingProcessInstanceId].flatMap((id) => {
-    const key = found.get(keyOf(hostingProcessInstanceId, id));
+function hosted(hostingProcessInstanceId: string, instances: readonly string[]): readonly HostedInstance[] {
+  return instances.map((processInstanceId) => ({ hostingProcessInstanceId, processInstanceId }));
+}
+
+function keyTextsOf(instances: readonly HostedInstance[], found: FoundKeys): readonly string[] {
+  return instances.flatMap(({ hostingProcessInstanceId, processInstanceId }) => {
+    const key = found.get(keyOf(hostingProcessInstanceId, processInstanceId));
     return key === undefined ? [] : [key.processId, key.businessKey];
   });
 }

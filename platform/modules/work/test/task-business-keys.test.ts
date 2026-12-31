@@ -23,7 +23,7 @@ function store(...keys: Key[]) {
         asked.hostingProcessInstanceId === stored.hostingProcessInstanceId && asked.processInstanceId === stored.processInstanceId)) };
     },
   };
-  const taskKeys = new TaskBusinessKeys({ reader, reportFailure: (failure) => { state.reported.push(failure); } });
+  const taskKeys = new TaskBusinessKeys({ reader, callersWithin: () => assert.fail("a row names only its own key and the original one"), reportFailure: (failure) => { state.reported.push(failure); } });
   const look = async (...tasks: PublicWorkTask[]) => (await taskKeys.addTo({ tasks } as WorkTaskSnapshot)).tasks.map(({ businessKeys }) => businessKeys);
   return { state, look, taskKeys };
 }

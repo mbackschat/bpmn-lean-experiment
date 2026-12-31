@@ -10,7 +10,7 @@ Local mode uses the exact SQLite schema. Shared mode uses the caller-owned Postg
 
 `WorkCompletionSubmission` alone sends a bound completion and records its outcome. A user's request, the recovery at a local start (`WorkCompletionReconciliationService`) and the shared `work.completion` family (`PostgresqlWorkCompletionRecoveryStep`) all go through it, and [the completion lifecycle](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#completion-lifecycle) owns what they may do.
 
-`TaskBusinessKeys` names the [business keys](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys) in a list that is already cut to what the actor sees, with one read for the whole list.
+`TaskBusinessKeys` names the [business keys](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys) in a list that is already cut to what the actor sees, with one read for the whole list. For a search it also reads those of the instances that a task's own was reached through, which the engine names from the instance's identity.
 
 ## Quick start
 

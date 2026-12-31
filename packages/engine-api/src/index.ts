@@ -250,6 +250,7 @@ export {
   type EngineWorkDetailRequest,
   type EngineWorkDetailResult,
 } from "./process-work.js";
+export { engineCallersWithin } from "./instance-callers.js";
 export { EngineSignalFailureReason, type EngineFailedSignal } from "./failed-signals.js";
 export {
   EngineIncidentObservationStatus,

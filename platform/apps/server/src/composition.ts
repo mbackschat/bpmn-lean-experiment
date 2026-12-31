@@ -60,6 +60,7 @@ import {
   definitionScheduleHostId,
   messageStartPublicationCommandId,
   definitionStartProcessInstanceId,
+  instanceCallersWithin,
   messageStartPublicationProcessInstanceId,
   messageStartPublicationWorkflowId,
 } from "@bpmn-lean/platform-engine-gateway";
@@ -724,6 +725,7 @@ async function createLocalPlatformServer(
     });
     const taskKeys = new TaskBusinessKeys({
       reader: processInstanceRepository,
+      callersWithin: instanceCallersWithin,
       reportFailure: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
     });
     const workRoutes = new WorkHttpRoutes({
