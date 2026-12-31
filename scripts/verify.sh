@@ -168,6 +168,13 @@ verify_temporal_failing() {
   ./scripts/pnpm.sh run test:temporal-failing:hosted:built
 }
 
+# An instance or an ingress that gives no answer, and what the others and the operator get meanwhile: these wait for calls to run
+# out. Split from the failing ones: together they held the job at 636 s of its 15 minutes, 314 s of them these (Verify run
+# 53006501691).
+verify_temporal_silent() {
+  ./scripts/pnpm.sh run test:temporal-silent:hosted:built
+}
+
 # The kernel's results against the real host's, over every scenario, split from the host's own suites: the two held the
 # job at 649 s of its 15 minutes, 370 s of them these (Verify run 52105643015).
 verify_temporal_differential() {
@@ -195,6 +202,7 @@ case "${1:-all}" in
     verify_temporal
     verify_temporal_capacity
     verify_temporal_failing
+    verify_temporal_silent
     verify_temporal_differential
     verify_pipeline
     ;;
@@ -210,8 +218,9 @@ case "${1:-all}" in
   temporal) verify_temporal ;;
   temporal-capacity) verify_temporal_capacity ;;
   temporal-failing) verify_temporal_failing ;;
+  temporal-silent) verify_temporal_silent ;;
   temporal-differential) verify_temporal_differential ;;
   pipeline) verify_pipeline ;;
-  *) echo "usage: $0 [all|lean-library|lean-checks|lean-clean|lean-increments|runtime|cib-oracle|differential|differential-invariance|schedule-oracle|temporal|temporal-capacity|temporal-failing|temporal-differential|pipeline]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|lean-library|lean-checks|lean-clean|lean-increments|runtime|cib-oracle|differential|differential-invariance|schedule-oracle|temporal|temporal-capacity|temporal-failing|temporal-silent|temporal-differential|pipeline]" >&2; exit 2 ;;
 esac
 exit "$verify_failed"
