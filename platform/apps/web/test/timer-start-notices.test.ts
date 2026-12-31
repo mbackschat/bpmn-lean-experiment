@@ -15,18 +15,24 @@ const change = { timer: held, alsoHeld: [] };
 
 test("a hold is a success only once the engine has confirmed it", () => {
   assert.equal(changeNotice(change).tone, "status");
-  assert.deepEqual(noticeOfReading(change, [held]), changeNotice(change));
-  const confirmed = noticeOfReading(change, [{ ...held, pending: false }]);
+  assert.deepEqual(noticeOfReading(change, { timerStarts: [held], more: false }), changeNotice(change));
+  const confirmed = noticeOfReading(change, { timerStarts: [{ ...held, pending: false }], more: true });
   assert.equal(confirmed.tone, "success");
   assert.match(confirmed.message, /Automatic starts are paused/u);
 });
 
 test("a change that somebody made since, or a timer that is gone, is no success of this one", () => {
   for (const timers of [[{ ...held, pending: false, revision: 9 }], []]) {
-    const { tone, message } = noticeOfReading(change, timers);
+    const { tone, message } = noticeOfReading(change, { timerStarts: timers, more: false });
     assert.equal(tone, "status");
     assert.match(message, /changed again since/u);
   }
+});
+
+test("a timer beyond the cut of the list is not told as changed again", () => {
+  const { tone, message } = noticeOfReading(change, { timerStarts: [{ ...held, version: 5 }], more: true });
+  assert.equal(tone, "status");
+  assert.match(message, /^The list does not show every timer, and not that of .*, so what became of the change is not known here\.$/u);
 });
 
 test("a reading leaves the rows where they are until others come or go", () => {

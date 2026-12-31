@@ -42,7 +42,9 @@ import { LaterPart, partFile } from "./later-part.ts";
 import { WorkTaskPage } from "./work-task-page.tsx";
 import { businessKeyLines } from "./business-key-lines.ts";
 import styles from "./work-inbox.module.css";
-import { AgedReadings, LostRecords, NewInstances, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
+import { EntryMark } from "./entry-mark.tsx";
+import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
+import { AgedReadings, LostRecords, NewInstances, NotReadAgain, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
 
 const tasksQueryKey = ["work", "tasks"] as const;
@@ -86,8 +88,14 @@ export function WorkInboxPanel({
   const tasks = useQuery({
     queryKey: tasksQueryKey,
     queryFn: () => api.listTasks(),
-    refetchInterval: 5_000,
+    // Else a browser that takes itself for offline holds the reading back without an end, and the page never tells that its list is old.
+    networkMode: "always",
+    refetchOnWindowFocus: false,
     retry: false,
+  });
+  const { isFailing, readNow } = useReadAgain({
+    isOn: true, afterMs: readAgainAfterMs.waiting, readAtMs: tasks.data === undefined ? null : tasks.dataUpdatedAt,
+    read: async () => await tasks.refetch({ cancelRefetch: false, throwOnError: true }),
   });
   const routeTask = navigation?.search.task;
   const listed = navigation === undefined ? localSelected
@@ -143,11 +151,11 @@ export function WorkInboxPanel({
     ]);
   };
   const toldRef = useRef(new Set<string>());
-  /** Shows what a claim or a release answered at once, also where the list cannot be read again. */
+  /** Shows what a claim or a release answered at once, also where the list cannot be read again, which stays as old as it was. */
   const showClaim = (task: PublicWorkTask, claim: PublicWorkTask["claim"], claimGeneration: number): void => {
     const rowId = workTaskRowId(task);
     const claimed = (shown: PublicWorkTask): PublicWorkTask => workTaskRowId(shown) === rowId ? { ...shown, claim, claimGeneration } : shown;
-    queryClient.setQueryData<WorkTaskSnapshot>(tasksQueryKey, (snapshot) => snapshot && { ...snapshot, tasks: snapshot.tasks.map(claimed) });
+    queryClient.setQueryData<WorkTaskSnapshot>(tasksQueryKey, (snapshot) => snapshot && { ...snapshot, tasks: snapshot.tasks.map(claimed) }, { updatedAt: tasks.dataUpdatedAt });
     queryClient.setQueryData<PublicTaskDetail>(["work", "linked-task", rowId], (detail) => detail && { ...detail, workTask: claimed(detail.workTask) });
   };
   const claim = useMutation({
@@ -207,12 +215,12 @@ export function WorkInboxPanel({
       }
     },
   });
-  const columns = useMemo<readonly DataTableColumn<PublicWorkTask>[]>(() => [{
+  const columns = useMemo<readonly DataTableColumn<WorkTaskSnapshot["tasks"][number]>[]>(() => [{
     cardWidth: DataTableCardWidth.Full,
     id: "task",
     header: "Task",
     responsiveLabel: "Task",
-    cell: (row) => <span>{row.task.name ?? row.task.id.elementId}</span>,
+    cell: (row) => <span>{row.task.name ?? row.task.id.elementId}<EntryMark mayBeOver={row.mayBeOver} /></span>,
   }, {
     cardWidth: DataTableCardWidth.Full,
     id: "process",
@@ -287,8 +295,9 @@ export function WorkInboxPanel({
       </div>
     ),
   }], [claim, release, complete, completionOperation, navigation]);
-  // What the person did comes first. A task's own page does not rest on the list, so it says nothing of it.
-  const error = selected === null ? claim.error ?? release.error ?? tasks.error : reading.error;
+  // What the person did comes first. A task's own page does not rest on the list, so it says nothing of it. Of a list that is shown, the
+  // line above it says since when it could not be read again.
+  const error = selected === null ? claim.error ?? release.error ?? (tasks.data === undefined ? tasks.error : null) : reading.error;
   const detailMismatch = selected !== null && detail !== undefined &&
     workTaskRowId(detail.workTask) !== workTaskRowId(selected);
   const backToTasks = () => {
@@ -363,12 +372,13 @@ export function WorkInboxPanel({
           <h2 id="human-work-heading" ref={collectionHeadingRef} tabIndex={-1}>Tasks</h2>
           <p>Claim a task, then choose Edit task to open it. Nothing is submitted until you complete the task.</p>
         </div>
-        <Button onPress={() => { void tasks.refetch(); }} isPending={tasks.isFetching}>
+        <Button onPress={readNow} isPending={tasks.isFetching}>
           Refresh
         </Button>
       </div>
       {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
       {tasks.isPending ? <p role="status">Loading current tasks…</p> : null}
+      <NotReadAgain sinceMs={isFailing && tasks.data !== undefined ? tasks.dataUpdatedAt : null} />
       <AgedReadings aged={tasks.data?.aged} />
       <OmittedEntries entries={[{ name: "tasks", shown: tasks.data?.tasks.length, omitted: tasks.data?.omittedTasks }]}>
         Those you have claimed come first, then the highest priority, then the Process instances that the platform has known longest. The others appear as those before them are done.
@@ -390,7 +400,7 @@ export function WorkInboxPanel({
           />
         </div>
       )}
-      <NewInstances unread={tasks.data?.unread} entries="open tasks" isEmpty={tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined} />
+      <NewInstances unread={tasks.data?.unread} entries="new tasks" isEmpty={tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined} />
       {tasks.data?.unsupportedTasks === undefined ? null : <UnsupportedTasks entries={tasks.data.unsupportedTasks} />}
     </section>
   );

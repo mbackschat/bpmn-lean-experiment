@@ -95,6 +95,7 @@ After a Retry, a Cancel, the release of a held step or the completion of a task 
 - Stop all servers and recovery Workers, as for every migration that raises the epoch. The migration writes two numbers into every stored item of the two lists, which are at most two rounds over the open instances, and reads nothing else of size. It adds one number to the control row of each list and three views.
 - What somebody did before the migration is taken as known to the stored lists. The next round replaces them.
 - The task list and the incident list have a new cause in `unread`, `taskCompleted`, and the cause `notReadYet` now also stands for instances whose entries are partly shown. A program that counts the causes as missing instances counts these too.
+- Entries of the two lists have the new optional field `mayBeOver`, and lines of untaken steps `mayBeOverInstances`, where [somebody acted on their instance](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-much-a-list-covers) since it was read. An open Incidents page now reads the lists again [every 30 seconds](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-a-page-keeps-up), which each open page adds to the load of the servers.
 - `GET /api/v1/incidents` has the new optional field `lostTaskRecords`, the number of records that the task list lost.
 - If records were lost before the upgrade, the notice stays until somebody says that [the loss is dealt with](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#if-records-of-instances-are-lost).
 

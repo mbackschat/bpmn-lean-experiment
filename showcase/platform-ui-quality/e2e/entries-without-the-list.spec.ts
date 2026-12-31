@@ -43,7 +43,7 @@ test("a claim shows on its row and opens its form also when the list cannot be r
   await expect(page.getByRole("button", { name: "Complete task", exact: true })).toBeVisible();
 });
 
-test("why a claim failed is said before why the list cannot be read", async ({ page }) => {
+test("a list that cannot be read again says since when and stays, and why a claim failed is said beside it", async ({ page }) => {
   await installPublicApiFixtures(page);
   await page.route("**/api/v1/work-tasks/**/claim", async (route) => {
     await route.fulfill({ status: 409, json: { error: { code: "conflict", message: "Somebody else has claimed it." } } });
@@ -55,7 +55,8 @@ test("why a claim failed is said before why the list cannot be read", async ({ p
     await route.fulfill({ status: 503, json: { error: { code: "workSnapshotUnavailable", message: "The current Work snapshot is unavailable." } } });
   });
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText("The current Work snapshot is unavailable.");
+  await expect(page.locator('[data-ui="not-read-again"]')).toContainText("This list could not be read again since");
+  await expect(page.getByRole("alert")).toHaveCount(0);
   await row.getByRole("button", { name: "Claim", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText("Somebody else has claimed it.");
 });

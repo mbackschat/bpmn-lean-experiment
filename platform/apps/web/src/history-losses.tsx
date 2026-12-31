@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback } from "react";
 
 import { assumedRetentionMs, maximumCountedHistories } from "@bpmn-lean/platform-contracts";
 import type { PublicHistoryInstances, PublicHistoryLosses } from "@bpmn-lean/platform-contracts";
@@ -7,12 +7,12 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import styles from "./history-losses.module.css";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
-import { LatestRequest } from "./latest-request.ts";
+import { usePagePart } from "./page-part.ts";
+import type { PartView } from "./page-part.ts";
 
 const heading = "Incomplete histories";
 
-/** The last answer, `"unknown"` where it did not come, `null` before the first one. */
-export type HistoryLossesView = PublicHistoryLosses | "unknown" | null;
+export type HistoryLossesView = PartView<PublicHistoryLosses>;
 
 /** Whether the view tells of steps that are lost unless somebody acts in time. */
 export function mayLoseSteps(view: HistoryLossesView): boolean {
@@ -21,19 +21,7 @@ export function mayLoseSteps(view: HistoryLossesView): boolean {
 
 /** Reads the losses beside the incidents: neither reading waits for the other or fails with it. */
 export function useHistoryLosses(api: Pick<IncidentOperationsApi, "readHistoryLosses">) {
-  const [view, setView] = useState<HistoryLossesView>(null);
-  const requests = useRef(new LatestRequest());
-  const load = useCallback(async (): Promise<void> => {
-    const generation = requests.current.begin();
-    let next: HistoryLossesView;
-    try {
-      next = await api.readHistoryLosses();
-    } catch {
-      next = "unknown";
-    }
-    if (requests.current.isCurrent(generation)) setView(next);
-  }, [api]);
-  return { view, load };
+  return usePagePart(useCallback(async () => await api.readHistoryLosses(), [api]));
 }
 
 /** The histories that lack steps, that may come to and that are not read on, with what an operator can do and which they are. */

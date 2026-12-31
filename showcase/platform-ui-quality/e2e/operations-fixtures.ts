@@ -17,6 +17,8 @@ export enum FixtureIncidentCollectionState {
   Untaken = "untaken",
   Incomplete = "incomplete",
   NewInstance = "newInstance",
+  /** Somebody acted on an instance after it was read, so that whatever is left of it may be over. */
+  ActedOn = "actedOn",
   Aged = "aged",
   AgedForNow = "agedForNow",
 }
@@ -201,6 +203,21 @@ async function fulfillIncidentCollection(
     case FixtureIncidentCollectionState.NewInstance:
       return json(route, !isNew() ? { incidents: [primaryIncident, secondaryIncident] }
         : { incidents: [secondaryIncident], unread: { causes: [{ cause: "notReadYet", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] } });
+    case FixtureIncidentCollectionState.ActedOn: {
+      const { hostingInstance, incident: { id: { effectId }, effect: { descriptor } } } = primaryIncident;
+      const { processId, version } = hostingInstance.definition;
+      return json(route, {
+        incidents: [{ ...primaryIncident, mayBeOver: true }, secondaryIncident],
+        heldSteps: [{ hostingInstance, mayBeOver: true, heldStep: {
+          id: { life: "life-000001", number: 1, occurrence: effectId }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer",
+        } }],
+        untakenSteps: { moreHandlers: 0, unknownInstances: 0, handlers: [{
+          handler: descriptor, reason: "notTaken", steps: 4, instances: 2, mayBeOverInstances: 1, since: "2026-12-28T00:00:00.000Z",
+          places: [{ processId, version, calledProcessId: null, elementId: effectId.elementId, among: false }], morePlaces: 0, example: hostingInstance,
+        }] },
+        unread: { causes: [{ cause: "notReadYet", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] },
+      });
+    }
     case FixtureIncidentCollectionState.Normal:
       return json(route, { incidents: [primaryIncident, secondaryIncident] });
     case FixtureIncidentCollectionState.Empty:

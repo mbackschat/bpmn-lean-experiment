@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 
-import type { PublicHeldStep, PublicIncidentSnapshot } from "@bpmn-lean/platform-contracts";
+import type { PublicHeldStep, PublicIncidentSnapshot, PublicListedHeldStep } from "@bpmn-lean/platform-contracts";
 import {
   Button,
   ConfirmationDialog,
@@ -10,6 +10,7 @@ import {
 } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
+import { EntryMark } from "./entry-mark.tsx";
 import {
   heldStepReasonText,
   heldStepReceivedText,
@@ -71,7 +72,7 @@ export function useHeldStepReleases(
 const warningId = "held-step-release-warning";
 
 /** The steps that wait because the engine could not use what their attempt brought, each with the one operation there is on it. */
-export function HeldSteps({ entries, releases }: Readonly<{ entries: readonly PublicHeldStep[]; releases: HeldStepReleases }>) {
+export function HeldSteps({ entries, releases }: Readonly<{ entries: readonly PublicListedHeldStep[]; releases: HeldStepReleases }>) {
   const [asked, setAsked] = useState<PublicHeldStep | null>(null);
   const { notice, busy } = releases;
   if (entries.length === 0 && notice === null) return null;
@@ -120,7 +121,7 @@ export function HeldSteps({ entries, releases }: Readonly<{ entries: readonly Pu
   );
 }
 
-function columnsFor(releases: HeldStepReleases, ask: (held: PublicHeldStep) => void): readonly DataTableColumn<PublicHeldStep>[] {
+function columnsFor(releases: HeldStepReleases, ask: (held: PublicHeldStep) => void): readonly DataTableColumn<PublicListedHeldStep>[] {
   return [{
     id: "processId", header: "Process ID", responsiveLabel: "Process ID",
     cell: ({ hostingInstance }) => <code>{hostingInstance.definition.processId}</code>,
@@ -129,10 +130,11 @@ function columnsFor(releases: HeldStepReleases, ask: (held: PublicHeldStep) => v
     cell: ({ hostingInstance }) => <code>{hostingInstance.processInstanceId}</code>,
   }, {
     id: "step", header: "Step", responsiveLabel: "Step",
-    cell: ({ hostingInstance, heldStep: { id: { occurrence } } }) => (
+    cell: ({ hostingInstance, heldStep: { id: { occurrence } }, mayBeOver }) => (
       <>
         <code>{occurrence.elementId}</code>
         {occurrence.processInstanceId === hostingInstance.processInstanceId ? null : <> in called instance <code>{occurrence.processInstanceId}</code></>}
+        <EntryMark mayBeOver={mayBeOver} />
       </>
     ),
   }, {

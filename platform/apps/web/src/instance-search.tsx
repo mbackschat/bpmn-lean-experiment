@@ -1,15 +1,15 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback } from "react";
 
 import type { PublicInstanceSearch } from "@bpmn-lean/platform-contracts";
 
 import styles from "./failing-instances.module.css";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
-import { LatestRequest } from "./latest-request.ts";
+import { usePagePart } from "./page-part.ts";
+import type { PartView } from "./page-part.ts";
 
 const heading = "Instances without a record";
 
-/** The last answer, `"unknown"` where it did not come, `null` before the first one. */
-export type InstanceSearchView = PublicInstanceSearch | "unknown" | null;
+export type InstanceSearchView = PartView<PublicInstanceSearch>;
 
 type UnrecordedVersion = PublicInstanceSearch["versions"][number];
 type UnrecordedDeployment = PublicInstanceSearch["deployments"][number];
@@ -21,19 +21,7 @@ export function tellsUnrecordedInstance(view: InstanceSearchView): boolean {
 
 /** Asks for the search beside the incidents: neither reading waits for the other or fails with it. */
 export function useInstanceSearch(api: Pick<IncidentOperationsApi, "readInstanceSearch">) {
-  const [view, setView] = useState<InstanceSearchView>(null);
-  const requests = useRef(new LatestRequest());
-  const load = useCallback(async (): Promise<void> => {
-    const generation = requests.current.begin();
-    let next: InstanceSearchView;
-    try {
-      next = await api.readInstanceSearch();
-    } catch {
-      next = "unknown";
-    }
-    if (requests.current.isCurrent(generation)) setView(next);
-  }, [api]);
-  return { view, load };
+  return usePagePart(useCallback(async () => await api.readInstanceSearch(), [api]));
 }
 
 /** The instances of the engine that the platform has no record of, and what an operator can do about each version they run. */

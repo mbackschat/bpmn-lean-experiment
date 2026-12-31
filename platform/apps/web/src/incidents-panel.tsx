@@ -1,7 +1,7 @@
 import { createRef, useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import type { PublicAgedReadings, PublicHeldStep, PublicIncident, PublicIncidentSnapshot, PublicUnreadInstances, PublicUnsupportedIncident, PublicUntakenSteps } from "@bpmn-lean/platform-contracts";
+import type { PublicAgedReadings, PublicIncident, PublicIncidentSnapshot, PublicListedHeldStep, PublicUnreadInstances, PublicUnsupportedIncident, PublicUntakenSteps } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import {
@@ -31,13 +31,11 @@ import type { NamedIncident } from "./incident-key.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import styles from "./incidents-panel.module.css";
-import { AgedReadings, awaitsReadings, LostRecords, NewInstances, OmittedEntries, UnreadInstances } from "./unread-instances.tsx";
+import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
+import { AgedReadings, awaitsReadings, LostRecords, NewInstances, NotReadAgain, OmittedEntries, UnreadInstances } from "./unread-instances.tsx";
 import { UnsupportedIncidents } from "./unsupported-entries.tsx";
 import { UntakenStepsSection } from "./untaken-steps.tsx";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
-
-/** As often as the inbox reads its tasks. */
-const listReadAgainAfterMs = 5_000;
 
 export type IncidentsPanelProps = Readonly<{
   api: IncidentOperationsApi;
@@ -52,9 +50,9 @@ export function IncidentsPanel({
   isActive,
   navigation,
 }: IncidentsPanelProps) {
-  const [incidents, setIncidents] = useState<readonly PublicIncident[]>([]);
+  const [incidents, setIncidents] = useState<PublicIncidentSnapshot["incidents"]>([]);
   const [unsupported, setUnsupported] = useState<readonly PublicUnsupportedIncident[]>([]);
-  const [held, setHeld] = useState<readonly PublicHeldStep[]>([]);
+  const [held, setHeld] = useState<readonly PublicListedHeldStep[]>([]);
   const [untaken, setUntaken] = useState<PublicUntakenSteps | null>(null);
   const [unread, setUnread] = useState<PublicUnreadInstances | null>(null);
   const [aged, setAged] = useState<PublicAgedReadings | null>(null);
@@ -63,7 +61,8 @@ export function IncidentsPanel({
   const [omitted, setOmitted] = useState<OmittedCounts>({});
   const [detailSelection, setDetailSelection] = useState<IncidentDetailSelection>(null);
   const [loading, setLoading] = useState(true);
-  const [shown, setShown] = useState(false);
+  /** When the list that is shown came, `null` before the first one. */
+  const [readAtMs, setReadAtMs] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState<string | null>(null);
   const requests = useRef(new LatestRequest());
@@ -82,14 +81,14 @@ export function IncidentsPanel({
   const latestNavigation = useRef(navigation);
   latestNavigation.current = navigation;
 
-  const { view: failing, load: loadFailing } = useFailingInstances(api);
-  const { view: losses, load: loadLosses } = useHistoryLosses(api);
-  const { view: engine, load: loadEngine } = useEnginePopulation(api);
-  const { view: search, load: loadSearch } = useInstanceSearch(api);
+  const { view: failing, load: loadFailing, loadAgain: loadFailingAgain } = useFailingInstances(api);
+  const { view: losses, load: loadLosses, loadAgain: loadLossesAgain } = useHistoryLosses(api);
+  const { view: engine, load: loadEngine, loadAgain: loadEngineAgain } = useEnginePopulation(api);
+  const { view: search, load: loadSearch, loadAgain: loadSearchAgain } = useInstanceSearch(api);
   const { view: unknown, load: loadUnknown } = useUnknownInstances(api);
 
   const show = useCallback((snapshot: PublicIncidentSnapshot) => {
-    setShown(true);
+    setReadAtMs(Date.now());
     setIncidents(snapshot.incidents);
     setUnsupported(snapshot.unsupportedIncidents ?? []);
     setHeld(snapshot.heldSteps ?? []);
@@ -164,25 +163,24 @@ export function IncidentsPanel({
     };
   }, [isActive, loadCollection, openIncident, routed]);
 
-  // The page reads its list when it is opened. It is read again only while the next reading may tell more: while instances are new or
-  // were just changed, whose entries are then added by themselves, and while it holds old readings.
-  useEffect(() => {
-    if (!isActive || loading || detailSelection !== null || (routed && routeIncident !== undefined) || (!awaitsReadings(unread) && aged === null)) return;
-    const timer = window.setTimeout(() => {
+  // While the page stands open, its list and its other parts are read again. The unknown instances are not: a person chooses among
+  // them, and what was chosen must not change meanwhile.
+  const isOpen = isActive && !loading && detailSelection === null && !(routed && routeIncident !== undefined);
+  const { isFailing } = useReadAgain({
+    isOn: isOpen, readAtMs, afterMs: awaitsReadings(unread) || aged !== null ? readAgainAfterMs.waiting : readAgainAfterMs.quiet,
+    read: useCallback(async () => {
       const generation = requests.current.begin();
-      void api.listIncidents().then((snapshot) => {
-        if (!requests.current.isCurrent(generation)) return;
-        show(snapshot);
-        setError(null);
-      }, () => {
-        // What is shown stays, and a new value begins the next wait.
-        if (!requests.current.isCurrent(generation)) return;
-        setUnread((shown) => shown && { ...shown });
-        setAged((shown) => shown && { ...shown });
-      });
-    }, listReadAgainAfterMs);
-    return () => { window.clearTimeout(timer); };
-  }, [aged, api, detailSelection, isActive, loading, routeIncident, routed, show, unread]);
+      const snapshot = await api.listIncidents();
+      if (!requests.current.isCurrent(generation)) return;
+      show(snapshot);
+      setError(null);
+    }, [api, show]),
+  });
+  useReadAgain({
+    isOn: isOpen, readAtMs: null, afterMs: readAgainAfterMs.quiet,
+    read: useCallback(async () => { await Promise.all([loadFailingAgain(), loadLossesAgain(), loadEngineAgain(), loadSearchAgain()]); },
+      [loadEngineAgain, loadFailingAgain, loadLossesAgain, loadSearchAgain]),
+  });
 
   useEffect(() => {
     if (!routed || !isActive || retainedAction.current) return;
@@ -285,7 +283,7 @@ export function IncidentsPanel({
   return (
     <IncidentsOverview
       incidents={incidents} unsupported={unsupported} held={held} untaken={untaken} unread={unread} aged={aged} lostRecords={lostRecords} lostTaskRecords={lostTaskRecords} omitted={omitted} failing={failing} losses={losses} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
-      loading={loading} shown={shown} error={error} announcement={announcement} heading={heading} releases={releases}
+      loading={loading} shown={readAtMs !== null} notReadSinceMs={isFailing && error === null ? readAtMs : null} error={error} announcement={announcement} heading={heading} releases={releases}
       {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
       onSelect={(incident) => {
         if (navigation === undefined) void openIncident(incident);
@@ -307,9 +305,9 @@ export function IncidentsPanel({
 type OmittedCounts = Readonly<{ incidents?: number | undefined; heldSteps?: number | undefined }>;
 
 type IncidentsOverviewProps = Readonly<{
-  incidents: readonly PublicIncident[];
+  incidents: PublicIncidentSnapshot["incidents"];
   unsupported: readonly PublicUnsupportedIncident[];
-  held: readonly PublicHeldStep[];
+  held: readonly PublicListedHeldStep[];
   untaken: PublicUntakenSteps | null;
   unread: PublicUnreadInstances | null;
   aged: PublicAgedReadings | null;
@@ -326,6 +324,8 @@ type IncidentsOverviewProps = Readonly<{
   loading: boolean;
   /** Whether a snapshot stands on the page, which another reading leaves in its place. */
   shown: boolean;
+  /** Since when the list could not be read again, `null` where it could. */
+  notReadSinceMs: number | null;
   error: string | null;
   announcement: string | null;
   heading: RefObject<HTMLHeadingElement | null>;
@@ -337,7 +337,7 @@ type IncidentsOverviewProps = Readonly<{
 
 /** All that asks for an operator, on one page. Of an empty page it says so, unless something else on it does. */
 export function IncidentsOverview({
-  incidents, unsupported, held, untaken, unread, aged, lostRecords, lostTaskRecords, omitted, failing, losses, engine, search, unknown, instanceReleases, loading, shown, error, announcement, heading, releases, openInstance, onSelect, rowRef,
+  incidents, unsupported, held, untaken, unread, aged, lostRecords, lostTaskRecords, omitted, failing, losses, engine, search, unknown, instanceReleases, loading, shown, notReadSinceMs, error, announcement, heading, releases, openInstance, onSelect, rowRef,
 }: IncidentsOverviewProps) {
   const opening = openInstance === undefined ? {} : { openInstance };
   const urgent = mayLoseSteps(losses);
@@ -358,6 +358,7 @@ export function IncidentsOverview({
         : shown ? <RefreshNote>Loading current incidents…</RefreshNote>
           : <p role="status" className={styles.status}>Loading current incidents…</p>}
       {error === null ? null : <p role="alert" className={styles.error}>{error}</p>}
+      <NotReadAgain sinceMs={notReadSinceMs} />
       <AgedReadings aged={aged} />
       <OmittedEntries entries={[
         { name: "incidents", shown: incidents.length, omitted: omitted.incidents },
@@ -377,7 +378,7 @@ export function IncidentsOverview({
       <StandingEngineSection view={failing} />
       {urgent ? lossesSection : null}
       {incidents.length === 0 ? null : <IncidentCollection incidents={incidents} onSelect={onSelect} rowRef={rowRef} />}
-      <NewInstances unread={unread} entries="incidents, held steps or untaken steps" isEmpty={isEmpty} />
+      <NewInstances unread={unread} entries="incidents, held steps and untaken steps" isEmpty={isEmpty} />
       <FailingInstancesSection view={failing} {...opening} />
       {urgent ? null : lossesSection}
       {tellsUnknownInstance(unknown) ? null : unknownSection}

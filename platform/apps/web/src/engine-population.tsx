@@ -1,15 +1,15 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback } from "react";
 
 import type { PublicEnginePopulation } from "@bpmn-lean/platform-contracts";
 
 import styles from "./failing-instances.module.css";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
-import { LatestRequest } from "./latest-request.ts";
+import { usePagePart } from "./page-part.ts";
+import type { PartView } from "./page-part.ts";
 
 const heading = "The engine of this environment";
 
-/** The last answer, `"unknown"` where it did not come, `null` before the first one. */
-export type EnginePopulationView = PublicEnginePopulation | "unknown" | null;
+export type EnginePopulationView = PartView<PublicEnginePopulation>;
 
 /** Whether Temporal shows something else than the engine as the platform knows it, so that much of the page may be wrong. */
 export function tellsForeignEngine(view: EnginePopulationView): boolean {
@@ -19,19 +19,7 @@ export function tellsForeignEngine(view: EnginePopulationView): boolean {
 
 /** Asks for the engine beside the incidents: neither reading waits for the other or fails with it. */
 export function useEnginePopulation(api: Pick<IncidentOperationsApi, "readEnginePopulation">) {
-  const [view, setView] = useState<EnginePopulationView>(null);
-  const requests = useRef(new LatestRequest());
-  const load = useCallback(async (): Promise<void> => {
-    const generation = requests.current.begin();
-    let next: EnginePopulationView;
-    try {
-      next = await api.readEnginePopulation();
-    } catch {
-      next = "unknown";
-    }
-    if (requests.current.isCurrent(generation)) setView(next);
-  }, [api]);
-  return { view, load };
+  return usePagePart(useCallback(async () => await api.readEnginePopulation(), [api]));
 }
 
 /** Which engine the platform works with, and what is wrong where Temporal does not show that one. */

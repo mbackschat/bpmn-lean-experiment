@@ -103,19 +103,20 @@ function rejectedReleaseText(
 /** No hold comes back under its number, so a list that still shows one the engine says is over was read before that answer. */
 function afterOver({ heldStep: { id } }: PublicHeldStep, snapshot: PublicIncidentSnapshot | null): string {
   if (snapshot === null) return "The held steps could not be read again.";
-  return isHeld(id, snapshot)
-    ? "The list still shows it and is older than this answer. If the step is held again, it appears there as a new entry."
-    : "If the step is held again, it appears in the list as a new entry.";
+  const again = snapshot.omittedHeldSteps === undefined
+    ? "If the step is held again, it appears in the list as a new entry."
+    : "If the step is held again, that is a new entry, which may not appear at once, since the list does not show every held step.";
+  return isHeld(id, snapshot) ? `The list still shows it and is older than this answer. ${again}` : again;
 }
 
 /**
- * A hold that no list shows any more was released or its step went on; that a list does not know it says neither. One that
- * still shows it proves nothing, since a server may answer from a stored list that is older than the action.
+ * A hold that is in no list any more was released or its step went on; that a list does not know it, or shows only some of the holds,
+ * says neither. One that still shows it proves nothing, since a server may answer from a stored list that is older than the action.
  */
 function standing({ hostingInstance, heldStep: { id } }: PublicHeldStep, snapshot: PublicIncidentSnapshot | null): string {
   if (snapshot === null) return "The held steps could not be read again, so look at them before you allow another attempt.";
   if (isHeld(id, snapshot)) return "The list still shows this hold and may be older than this action. If it stays there, you can allow one more attempt.";
-  const { unread, lostRecords } = snapshot;
+  const { unread, lostRecords, omittedHeldSteps } = snapshot;
   if (unread?.instances?.some((instance) => instance.hostingInstance.processInstanceId === hostingInstance.processInstanceId)) {
     return "Its Process instance could not be read, so whether the step is still held is not known.";
   }
@@ -124,8 +125,9 @@ function standing({ hostingInstance, heldStep: { id } }: PublicHeldStep, snapsho
   const isAllTold = lostRecords === undefined && (causes.length === 0 ||
     unread?.instances !== undefined && unread.omittedInstances === undefined && unread.unnamed === undefined &&
     causes.every(({ cause }) => cause !== UnreadCause.NotReadYet));
-  return !isAllTold
-    ? "Its Process instance is perhaps one of those that this list lacks, so whether the step is still held is not known."
+  if (!isAllTold) return "Its Process instance is perhaps one of those that this list lacks, so whether the step is still held is not known.";
+  return omittedHeldSteps !== undefined
+    ? "The list does not show every held step, and not this one, so whether it is still held is not known."
     : "The step is not held in that way any more: the attempt was allowed, or the step went on or ended. If it was held again, the list shows it as a new entry.";
 }
 

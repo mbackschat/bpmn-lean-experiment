@@ -1,0 +1,14 @@
+import styles from "./entry-mark.module.css";
+
+/** Says of an entry that something was done with its instance after that was read, as where one answer of a parallel review ends the others. */
+export function EntryMark({ mayBeOver }: Readonly<{ mayBeOver: true | undefined }>) {
+  return mayBeOver === undefined ? null : <span className={styles.mark}>Something was done in this Process instance just now, so this may be over.</span>;
+}
+
+/** The same of a line that stands for the steps of `instances` Process instances. */
+export function LineMark({ instances, mayBeOverInstances: marked }: Readonly<{ instances: number; mayBeOverInstances: number | undefined }>) {
+  if (marked === undefined) return null;
+  return instances === 1 ? <EntryMark mayBeOver /> : (
+    <span className={styles.mark}>{`Something was done in ${marked} of these Process instances just now, so ${marked === 1 ? "its" : "their"} steps may be over.`}</span>
+  );
+}

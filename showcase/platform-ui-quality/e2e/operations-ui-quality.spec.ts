@@ -101,12 +101,47 @@ test("an incomplete incident list names the instance it could not read and is no
 
 test("a new instance is told in a line that goes by itself once its incident is there @responsive", async ({ page }) => {
   await openIncidents(page, { incidents: FixtureIncidentCollectionState.NewInstance });
-  const line = page.getByText("1 Process instance has not been read yet. If it has incidents, held steps or untaken steps, they are added here by themselves.");
+  const line = page.getByText("Updating 1 Process instance. Some entries may have changed.");
   await expect(line).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.getByText("Loading current incidents…")).toHaveCount(0);
   await expect(line).toHaveCount(0, { timeout: 15_000 });
   await expect(page.locator('[data-ui="incident-collection"]')).toContainText(operationsFixtureLabels.element);
+});
+
+test("what is left of an instance somebody acted on says that it may be over @responsive", async ({ page }) => {
+  await openIncidents(page, { incidents: FixtureIncidentCollectionState.ActedOn });
+  const owner = page.locator('[data-ui="incident-collection"]');
+  const mark = "Something was done in this Process instance just now, so this may be over.";
+  await expect(page.getByRole("table", { name: "Current incidents" }).getByText(mark)).toHaveCount(1);
+  await expect(page.getByRole("table", { name: "Held steps" }).getByText(mark)).toHaveCount(1);
+  await expect(page.locator('[data-ui="untaken-steps"]')).toContainText("Something was done in 1 of these Process instances just now, so its steps may be over.");
+  await assertNoOverflow(owner, "incident collection after an action");
+});
+
+test("an open incident list on which nothing waits is read again by itself, and says since when it could not be", async ({ page }) => {
+  await page.clock.install();
+  await openIncidents(page, { incidents: FixtureIncidentCollectionState.Empty });
+  await expect(page.getByText("No current incidents.")).toBeVisible();
+  const answers = { isAway: false };
+  await page.route("**/api/v1/incidents", async (route) => {
+    if (answers.isAway) await route.fulfill({ status: 503, json: { error: { code: "incidentSnapshotUnavailable", message: "The current incident snapshot is unavailable." } } });
+    else await route.fulfill({ json: { incidents: [], lostRecords: 1 } });
+  });
+  const lost = page.getByText("The platform lost its record of 1 Process instance");
+  const line = page.locator('[data-ui="not-read-again"]');
+  // The next wait begins with each answer, so the time goes on until the page shows what the answer brings.
+  const linesLater = async (): Promise<readonly number[]> => {
+    await page.clock.fastForward(31_000);
+    return [await lost.count(), await line.count()];
+  };
+  await expect.poll(linesLater).toEqual([1, 0]);
+  answers.isAway = true;
+  await expect.poll(linesLater).toEqual([1, 1]);
+  await expect(line).toContainText("This list could not be read again since");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  answers.isAway = false;
+  await expect.poll(linesLater).toEqual([1, 0]);
 });
 
 test("an incident list with old readings is read again until they are renewed @responsive", async ({ page }) => {
