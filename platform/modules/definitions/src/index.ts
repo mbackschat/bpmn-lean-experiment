@@ -124,7 +124,7 @@ export {
 export {
   PostgresqlConfirmedProcessInstanceRepository,
 } from "./postgresql-confirmed-process-instance-repository.js";
-export { DefinitionHttpRoutes } from "./http-routes.js";
+export { DefinitionHttpRoutes, unansweredDefinitionRequest } from "./http-routes.js";
 export type {
   DefinitionHttpRoutesOptions,
   DefinitionPresentationResolver,

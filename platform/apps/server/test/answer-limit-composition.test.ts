@@ -8,6 +8,7 @@ import { setTimeout } from "node:timers/promises";
 import {
   decodeWorkTaskSnapshot,
   definitionCorrelatedMessagePublicationPath,
+  definitionSchedulePath,
   definitionVersionStartPath,
   incidentActionPath,
   messageStartPublicationPath,
@@ -15,6 +16,7 @@ import {
   workTaskCompletionPath,
   workTasksPath,
 } from "@bpmn-lean/platform-contracts";
+import { unansweredDefinitionRequest } from "@bpmn-lean/platform-definitions";
 import { defaultAnswerLimitMs } from "@bpmn-lean/platform-server";
 
 import { deploying, repositoryFile, withSilenceableServer } from "./support/silenceable-server.ts";
@@ -25,6 +27,13 @@ const answerLimitMs = 400;
 const settlementMessage = {
   channel: { kind: "operationMessage", interfaceId: "Interface_ClearingHouse", interfaceOperationId: "Operation_ConfirmSettlement", messageId: "Message_SettlementConfirmed" },
   correlationKeyId: "CorrelationKey_SettlementReference",
+};
+
+/** What the entries are told that can be repeated without a second effect. */
+const unansweredWith: Readonly<Record<string, readonly [number, object]>> = {
+  start: [503, { error: { code: "startUndecided", message: "It cannot be confirmed yet whether the instance was started; it may already exist. Wait, then repeat this request to exactly the same URL with the same body: that cannot create a second instance. Another version or another startId can." } }],
+  "Message start": [503, { error: { code: "startUndecided", message: "It cannot be confirmed yet whether this publication started an instance; one may already exist. Wait, then send exactly the same request again: that cannot start a second instance. Another publication ID can." } }],
+  "correlated Message": [503, { error: { code: "engineUnanswered", message: "The request got no answer in time, and the Message may still be delivered. Send exactly the same request again: the answer then tells what became of it, and it is not delivered twice." } }],
 };
 
 test("every entry is answered in time while the engine answers nothing, and the server closes", { timeout: 30_000 }, async () => {
@@ -62,9 +71,7 @@ test("every entry is answered in time while the engine answers nothing, and the 
     for (const [entry, sent] of Object.entries(entries)) {
       const asked = engine.unanswered();
       const { status, body } = await send(...sent);
-      assert.deepEqual([entry, status, body], entry === "correlated Message"
-        ? [entry, 503, { error: { code: "engineUnanswered", message: "The request got no answer in time, and the Message may still be delivered. Send exactly the same request again: the answer then tells what became of it, and it is not delivered twice." } }]
-        : [entry, 500, { error: { code: "internalFailure", message: "The request got no answer in time. It may still take effect." } }]);
+      assert.deepEqual([entry, status, body], [entry, ...unansweredWith[entry] ?? [500, { error: { code: "internalFailure", message: "The request got no answer in time. It may still take effect." } }]]);
       // The request goes on after its answer, so on a slow computer it may ask only then.
       for (const deadline = Date.now() + 5_000; engine.unanswered() === asked && Date.now() < deadline;) await setTimeout(10);
       assert.ok(engine.unanswered() > asked, `${entry} asked the engine nothing`);
@@ -79,6 +86,35 @@ test("every entry is answered in time while the engine answers nothing, and the 
     assert.ok(performance.now() - begun < answerLimitMs * 3, "closing waited for the engine");
     assert.equal((await waiting).status, 500);
   });
+});
+
+test("a start whose engine answers only after the limit is one instance, which the same request again tells", { timeout: 30_000 }, async () => {
+  await withSilenceableServer(async ({ engine, failures, send, deploy, restart }) => {
+    const review = await deploy("review.bpmn", "cibseven-2.2.0", await readFile(repositoryFile("scenarios/user-task-assignment-form-metadata/process.bpmn")));
+    const start = async () => await send("PUT", definitionVersionStartPath(review.processId, review.version, "late"), JSON.stringify({ initialVariables: [] }));
+    await restart(answerLimitMs);
+    engine.fallSilent();
+    assert.deepEqual([(await start()).status, failures.reports.length], [503, 1]);
+    engine.answerAgain();
+    const told = await start();
+    assert.ok(told.status === 200 || told.status === 201, JSON.stringify(told));
+    assert.deepEqual([(await start()).body, decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks.length], [told.body, 1]);
+  });
+});
+
+test("only a start by hand and a Message start are told at the limit to send the same request again after five seconds", () => {
+  const told = (method: string, path: string) => {
+    const response = unansweredDefinitionRequest(new Request(`https://platform.example${path}`, { method }));
+    return response === null ? null : [response.status, response.headers.get("retry-after")];
+  };
+  assert.deepEqual(told("PUT", definitionVersionStartPath("Process/1", 2, "start 1")), [503, "5"]);
+  for (const method of ["PUT", "GET"]) assert.deepEqual(told(method, messageStartPublicationPath("publication/1")), [503, "5"]);
+  for (const [method, path] of [
+    ["GET", definitionVersionStartPath("Process", 2, "start")],
+    ["PUT", definitionSchedulePath("Process", 2, "date")],
+    ["POST", "/api/v1/definitions"],
+    ["PUT", "/api/v1/message-start-publications/%"],
+  ] as const) assert.equal(told(method, path), null, path);
 });
 
 test("the evaluation set-up leaves the server the time to answer what still waits", async () => {
