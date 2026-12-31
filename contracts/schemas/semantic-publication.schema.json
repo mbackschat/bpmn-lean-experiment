@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://bpmn-lean.local/schemas/semantic-publication.schema.json",
   "title": "Committed semantic execution publication",
-  "description": "The execution publication the host derives from the kernel journal: one revision per kernel micro-step, one batch per committed input.",
+  "description": "The execution publication the host derives from the kernel journal: one revision per kernel micro-step, and for each committed input one batch or several consecutive ones with the same commandId, cut only between micro-steps.",
   "oneOf": [
     {
       "$ref": "#/$defs/publicationRequest"

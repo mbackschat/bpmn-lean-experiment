@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import * as views from "./fixtures/host-views.ts";
+import { firstDisagreement } from "./large-values.ts";
 
 const publication = await import(new URL("../dist/publication.js", import.meta.url).href) as
   typeof import("../src/publication.ts");
@@ -215,6 +216,6 @@ test("a reader that stops between two pairs of one input goes on after the one i
       occurrences.push(...page.occurrences);
       through = page.execution.at(-1)!.throughRevision;
     }
-    assert.deepEqual([execution, occurrences], [log.execution, log.occurrences]);
+    assert.equal(firstDisagreement([execution, occurrences], [log.execution, log.occurrences]), null);
   }
 });

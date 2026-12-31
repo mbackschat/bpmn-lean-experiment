@@ -36,7 +36,7 @@ export type ExecutionPublicationDecodeContext = DeepReadonly<
   PublicationIdentity & ExecutionPublicationRequest
 >;
 
-/** The kernel input a committed batch began with (`Kernel.Run.causeJson`). */
+/** The kernel input that the first batch of a committed input begins with (`Kernel.Run.causeJson`). */
 export const ExecutionInputKind = {
   Start: "start",
   Command: "command",

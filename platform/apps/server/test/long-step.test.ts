@@ -1,5 +1,6 @@
 /** An instance whose first step publishes three pairs of batches, as a person meets it: read whole or page by page, exported, counted and after a restart. */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import {
@@ -19,6 +20,8 @@ import type { CommittedTransitionBatch, ExecutionPublicationPage, FlowNodeMetric
 import { withSilenceableServer } from "./support/silenceable-server.ts";
 
 const flow = (from: string, to: string) => `<bpmn:sequenceFlow id="${from}_${to}" sourceRef="${from}" targetRef="${to}"/>`;
+/** A long history is compared by digest, never whole. */
+const digest = (batches: readonly CommittedTransitionBatch[]): string => createHash("sha256").update(JSON.stringify(batches)).digest("hex");
 /** An order of 42 lines, each checked, priced and booked in the step that starts it. */
 const order = `<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Definitions" targetNamespace="urn:order"><bpmn:process id="Order" isExecutable="true">
   <bpmn:startEvent id="Start"/><bpmn:subProcess id="Lines">
@@ -69,15 +72,17 @@ test("an order of 42 lines that starts in one step is read whole, whatever the p
     assert.ok(further.every(({ commandId, transitions: [step] }) => commandId === first!.commandId && step.role.kind !== "input"));
     const revisions = whole.batches.flatMap(({ transitions }) => transitions.map(({ revision }) => revision));
     assert.deepEqual(revisions, Array.from(revisions, (_, index) => index + 1), "each step once and in its order");
-    assert.deepEqual(await read(1), { batches: whole.batches, pages: 3 });
-    assert.deepEqual((await read(2)).batches, whole.batches);
+    const told = digest(whole.batches);
+    const byOne = await read(1);
+    assert.deepEqual([digest(byOne.batches), byOne.pages], [told, 3]);
+    assert.equal(digest((await read(2)).batches), told);
 
     const exported = async () => {
       const { status, body } = await send("GET", executionPublicationExportPath(processInstanceId));
       assert.equal(status, 200);
-      return decodeExecutionPublicationExport(body, { definition: (body as { definition: never }).definition, processInstanceId }).batches;
+      return decodeExecutionPublicationExport(body, { definition: (body as { definition: never }).definition, processInstanceId }).batches as readonly CommittedTransitionBatch[];
     };
-    assert.deepEqual(await exported(), whole.batches);
+    assert.equal(digest(await exported()), told);
     const counted = async () => {
       const { status, body } = await send("GET", metricsPath);
       assert.equal(status, 200, JSON.stringify(body));
@@ -90,13 +95,13 @@ test("an order of 42 lines that starts in one step is read whole, whatever the p
     assert.ok(JSON.stringify(body).includes(processInstanceId));
 
     await restart();
-    assert.deepEqual([(await read()).batches, await exported()], [whole.batches, whole.batches]);
+    assert.deepEqual([digest((await read()).batches), digest(await exported())], [told, told]);
     const taskId = decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks[0]?.task.id ?? assert.fail("the task is open");
     assert.equal((await send("PUT", workTaskClaimPath(taskId), JSON.stringify({ actionId: "claimed", expectedGeneration: 0 }))).status, 201);
     const approved = await send("PUT", workTaskCompletionPath("approved"), JSON.stringify({ taskId, expectedClaimGeneration: 1, submittedValues: [] }));
     assert.equal(approved.status, 200, JSON.stringify(approved.body));
     const { batches } = await read(1);
-    assert.deepEqual([batches.slice(0, 3), batches.length], [whole.batches, 4]);
+    assert.deepEqual([digest(batches.slice(0, 3)), batches.length], [told, 4]);
     assert.deepEqual((await counted()).Approve, [1, 1]);
     assert.deepEqual(failures.reports, []);
   });

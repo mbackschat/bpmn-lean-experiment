@@ -13,6 +13,7 @@ import { wireProgram } from "./fixtures/boundary-sequence.ts";
 import { firesAt } from "./fixtures/host-views.ts";
 import { chainOf, hosted, reached, waitsAt } from "./fixtures/hosted-population.ts";
 import { flows, user } from "./fixtures/service-tasks.ts";
+import { firstDisagreement } from "./large-values.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { chainCapacity } = await load("capacity") as { chainCapacity: { runWeightBytes: number } };
@@ -165,7 +166,7 @@ test("an input of three pairs of batches weighs all of them, and a replay, which
   const page = await pageAfter(false);
   assert.ok(page.kind === "available");
   assert.deepEqual(page.execution.map(({ commandId }) => commandId), ["start", "entered", "entered", "entered"]);
-  assert.deepEqual(await pageAfter(true), page);
+  assert.equal(firstDisagreement(await pageAfter(true), page), null);
   // More than two pairs hold, so without the third the Run would stay below it.
   markAt(context, 145 * 1_024);
   for (const replays of [false, true]) {
