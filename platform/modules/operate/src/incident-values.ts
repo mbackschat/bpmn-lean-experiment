@@ -12,6 +12,7 @@ import {
 import type { IncidentAuditSubject, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import type {
+  BoundIncident,
   BoundIncidentAction,
   ConfirmedProcessOperationsPublication,
   EffectIncident,
@@ -163,7 +164,7 @@ export function snapshotActionBinding(value: IncidentActionBinding): IncidentAct
     }
     return { ...bound, interaction };
   }
-  const incident = snapshotEffectIncident(incidentValue, publication.instance.processInstanceId);
+  const incident = snapshotBoundIncident(incidentValue, publication.instance.processInstanceId);
   requireInteractionMatches(interaction, incident.id, publication.instance.processInstanceId);
   return { ...bound, incident, interaction };
 }
@@ -416,14 +417,33 @@ function snapshotPublishedOperations(
   return { incident, interactions: [retry, cancel] };
 }
 
+/** What an action on `incident` keeps of it. */
+export function boundIncident({ effect: { id, descriptor }, ...incident }: EffectIncident): BoundIncident {
+  return { ...incident, effect: { id, descriptor, arguments: [] } };
+}
+
 function snapshotEffectIncident(value: unknown, hostingProcessInstanceId: string): EffectIncident {
+  const { inputs, effect, scriptFailure, ...incident } = snapshotIncidentParts(value, hostingProcessInstanceId, "withheldInputs");
+  if (typeof inputs !== "number" || !Number.isSafeInteger(inputs) || inputs < 0) {
+    throw new TypeError("effect incident does not count its withheld inputs");
+  }
+  return { ...incident, effect: { ...effect, withheldInputs: inputs }, ...scriptFailure };
+}
+
+function snapshotBoundIncident(value: unknown, hostingProcessInstanceId: string): BoundIncident {
+  const { inputs, effect, scriptFailure, ...incident } = snapshotIncidentParts(value, hostingProcessInstanceId, "arguments");
+  if (!Array.isArray(inputs) || inputs.length !== 0) throw new TypeError("incident of an action holds input values");
+  return { ...incident, effect: { ...effect, arguments: [] }, ...scriptFailure };
+}
+
+/** The parts of an incident in the order of its canonical text; `inputs` is the unread member that tells of the inputs. */
+function snapshotIncidentParts(value: unknown, hostingProcessInstanceId: string, inputsKey: "arguments" | "withheldInputs") {
   const failed = isRecord(value) && Object.hasOwn(value, "scriptFailure");
   if (!isRecord(value) || !hasOnlyKeys(value, ["kind", "id", "effect", ...(failed ? ["scriptFailure"] : [])]) ||
       value.kind !== "effectExecutionFailed" || !isRecord(value.effect) ||
-      !hasOnlyKeys(value.effect, ["id", "descriptor", "arguments"]) ||
+      !hasOnlyKeys(value.effect, ["id", "descriptor", inputsKey]) ||
       !isRecord(value.effect.descriptor) ||
-      !hasOnlyKeys(value.effect.descriptor, ["protocol", "operation"]) ||
-      !Array.isArray(value.effect.arguments) || value.effect.arguments.length !== 0) {
+      !hasOnlyKeys(value.effect.descriptor, ["protocol", "operation"])) {
     throw new TypeError("effect incident is malformed or unsupported");
   }
   const id = snapshotIncidentId(value.id);
@@ -432,7 +452,7 @@ function snapshotEffectIncident(value: unknown, hostingProcessInstanceId: string
     throw new TypeError("effect incident identities disagree");
   }
   return {
-    kind: "effectExecutionFailed",
+    kind: "effectExecutionFailed" as const,
     id,
     effect: {
       id: effectId,
@@ -440,9 +460,9 @@ function snapshotEffectIncident(value: unknown, hostingProcessInstanceId: string
         protocol: requireNonemptyString(value.effect.descriptor.protocol, "effect protocol"),
         operation: requireNonemptyString(value.effect.descriptor.operation, "effect operation"),
       },
-      arguments: [],
     },
-    ...(failed ? { scriptFailure: decodeScriptFailure(value.scriptFailure, "effect incident.scriptFailure") } : {}),
+    inputs: value.effect[inputsKey],
+    scriptFailure: failed ? { scriptFailure: decodeScriptFailure(value.scriptFailure, "effect incident.scriptFailure") } : {},
   };
 }
 

@@ -13,6 +13,8 @@ import type { IncidentAggregationServiceOptions } from "@bpmn-lean/platform-oper
 import { decodePublicIncidentSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
+import { keptIncident } from "./support/incident-action-repository-contract.ts";
+
 function aggregation(
   options: Omit<IncidentAggregationServiceOptions, "reportUnread" | "hasUnrecordedInstances"> & Readonly<{ unrecorded?: boolean }>,
   reported: DiagnosedFailure[] = [],
@@ -239,7 +241,7 @@ test("keeps the readable incidents beside the ones it cannot present", async () 
     await repository.recordConfirmed(publication("second"));
     await repository.recordConfirmed(publication("first"));
     const notice = { processInstanceId: "called", elementId: "Timer", reason: "timer" };
-    const script = { ...notice, elementId: "Job", reason: "effectArguments", scriptFailure: "scriptTime" };
+    const script = { ...notice, elementId: "Job", reason: "occurrenceRole", scriptFailure: "scriptTime" };
     const gateway = {
       observeIncidents: async ({ hostingProcessInstanceId }: { hostingProcessInstanceId: string }) => ({
         status: "observed",
@@ -251,7 +253,7 @@ test("keeps the readable incidents beside the ones it cannot present", async () 
     assert.deepEqual(snapshot.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["first", "second"]);
     assert.deepEqual(snapshot.unsupportedIncidents?.map(({ hostingInstance, entry }) => [
       hostingInstance.processInstanceId, entry.elementId, entry.reason, entry.scriptFailure,
-    ]), [["first", "Timer", "timer", undefined], ["second", "Job", "effectArguments", "scriptTime"], ["second", "Timer", "timer", undefined]]);
+    ]), [["first", "Timer", "timer", undefined], ["second", "Job", "occurrenceRole", "scriptTime"], ["second", "Timer", "timer", undefined]]);
     assert.deepEqual(snapshot.incidents.map(({ incident }) => incident.scriptFailure), ["scriptThrew", "scriptThrew"]);
     assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
   });
@@ -330,7 +332,7 @@ test("an incident and a held step are found by their own instance at one hundred
     for (const interaction of [retry, cancel, release]) {
       const found = await service.publishedSubject(interaction);
       assert.deepEqual([found?.registration.instance.processInstanceId, found?.subject],
-        [id, interaction === release ? { interaction } : { incident: published.incident, interaction }]);
+        [id, interaction === release ? { interaction } : { incident: keptIncident(published.incident), interaction }]);
     }
     assert.deepEqual((await service.findIncident(retry.incidentId))?.availableInteractions, [retry, cancel]);
     const later = { ...retry, incidentId: { ...retry.incidentId, generation: 2 } };
@@ -430,7 +432,7 @@ function operationsIncident(processInstanceId: string, elementId: string, genera
       effect: {
         id: effectId,
         descriptor: { protocol: "demo", operation: "invoke" },
-        arguments: [],
+        withheldInputs: 0,
       },
     },
     interactions: [{ kind: "retryIncident", incidentId }],

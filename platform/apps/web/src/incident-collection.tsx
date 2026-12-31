@@ -58,8 +58,8 @@ export function IncidentCollection({
     cell: (row) => <code>{row.hostingInstance.processInstanceId}</code>,
   }, {
     id: "element",
-    header: "Service Task element",
-    responsiveLabel: "Service Task element",
+    header: "Step",
+    responsiveLabel: "Step",
     cell: (row) => <><code>{row.incident.id.effectId.elementId}</code><EntryMark mayBeOver={row.mayBeOver}>This incident may no longer be open.</EntryMark></>,
   }, {
     id: "activation",

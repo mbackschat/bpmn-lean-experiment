@@ -62,7 +62,7 @@ const incident = {
     effect: {
       id: occurrence,
       descriptor: { protocol: "cibDelegate", operation: "fail" },
-      arguments: [],
+      withheldInputs: 0,
     },
   },
   availableInteractions: [retry, cancel],
@@ -75,8 +75,18 @@ test("decodes the exact incident and canonical snapshot", () => {
   });
 });
 
+test("an incident counts the input values of its step, and has no member for one or for its name", () => {
+  const given = (effect: object) => ({ ...incident, incident: { ...incident.incident, effect: { ...incident.incident.effect, ...effect } } });
+  for (const withheldInputs of [0, 1, 3, Number.MAX_SAFE_INTEGER]) assert.deepEqual(decodePublicIncident(given({ withheldInputs })), given({ withheldInputs }));
+  for (const withheldInputs of [-1, 0.5, "3", null, undefined, [], ["secret"]]) assert.throws(() => decodePublicIncident(given({ withheldInputs })), TypeError);
+  for (const other of [{ arguments: [] }, { arguments: ["secret"] }, { names: ["secret"] }]) assert.throws(() => decodePublicIncident(given(other)), TypeError);
+  assert.throws(() => decodePublicIncidentSnapshot({
+    incidents: [], unsupportedIncidents: [{ hostingInstance, entry: { processInstanceId: "process-1", elementId: "Step", reason: "effectArguments" } }],
+  }), TypeError, "input values are no reason for a notice");
+});
+
 test("an incident and a notice tell how a Script failed in the engine's fixed words, and nothing else", () => {
-  const step = { processInstanceId: "process-1", elementId: "Step", reason: "effectArguments" };
+  const step = { processInstanceId: "process-1", elementId: "Step", reason: "calledProcess" };
   const list = (scriptFailure: unknown) => ({
     incidents: [{ ...incident, incident: { ...incident.incident, scriptFailure } }],
     unsupportedIncidents: [{ hostingInstance, entry: { ...step, scriptFailure } }],
@@ -142,7 +152,7 @@ test("rejects nested identity drift and private locator fields", () => {
   );
 });
 
-test("rejects Cancel Process identity drift and nonempty effect arguments", () => {
+test("rejects Cancel Process identity drift", () => {
   assert.throws(
     () => decodePublicIncident({
       ...incident,
@@ -152,19 +162,6 @@ test("rejects Cancel Process identity drift and nonempty effect arguments", () =
       ],
     }),
     /Cancel Process identity must equal the incident Process identity/u,
-  );
-  assert.throws(
-    () => decodePublicIncident({
-      ...incident,
-      incident: {
-        ...incident.incident,
-        effect: {
-          ...incident.incident.effect,
-          arguments: [{ name: "private", value: "payload" }],
-        },
-      },
-    }),
-    /arguments must be empty/u,
   );
 });
 

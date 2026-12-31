@@ -28,7 +28,6 @@ export type UnsupportedTaskReason = typeof UnsupportedTaskReason[keyof typeof Un
 /** Why the incident contract cannot present an open incident the engine admits. */
 export const UnsupportedIncidentReason = {
   CalledProcess: "calledProcess",
-  EffectArguments: "effectArguments",
   Job: "job",
   OccurrenceRole: "occurrenceRole",
   Timer: "timer",

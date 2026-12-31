@@ -2,6 +2,7 @@ import {
   readOwn,
   requireExactKeys,
   requireNonemptyString,
+  requireNonnegativeSafeInteger,
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
@@ -82,7 +83,7 @@ export function decodePublicEffectIncidentId(
   };
 }
 
-/** Decodes one exact payload-free effect failure. */
+/** Decodes one exact effect failure, which has no member for a value. */
 export function decodePublicEffectIncident(
   value: unknown,
   label = "effect incident",
@@ -96,7 +97,7 @@ export function decodePublicEffectIncident(
   const id = decodePublicEffectIncidentId(readOwn(value, "id"), `${label}.id`);
   const effect = readOwn(value, "effect");
   requireObject(effect, `${label}.effect`);
-  requireExactKeys(effect, `${label}.effect`, ["arguments", "descriptor", "id"]);
+  requireExactKeys(effect, `${label}.effect`, ["descriptor", "id", "withheldInputs"]);
   const effectId = decodePublicEffectOccurrenceId(
     readOwn(effect, "id"),
     `${label}.effect.id`,
@@ -107,10 +108,6 @@ export function decodePublicEffectIncident(
   const descriptor = readOwn(effect, "descriptor");
   requireObject(descriptor, `${label}.effect.descriptor`);
   requireExactKeys(descriptor, `${label}.effect.descriptor`, ["operation", "protocol"]);
-  const argumentsValue = readOwn(effect, "arguments");
-  if (!Array.isArray(argumentsValue) || argumentsValue.length !== 0) {
-    throw new TypeError(`${label}.effect.arguments must be empty`);
-  }
   return {
     kind: "effectExecutionFailed",
     id,
@@ -126,7 +123,7 @@ export function decodePublicEffectIncident(
           `${label}.effect.descriptor.operation`,
         ),
       },
-      arguments: [],
+      withheldInputs: requireNonnegativeSafeInteger(readOwn(effect, "withheldInputs"), `${label}.effect.withheldInputs`),
     },
     ...(failed ? { scriptFailure: decodeScriptFailure(readOwn(value, "scriptFailure"), `${label}.scriptFailure`) } : {}),
   };

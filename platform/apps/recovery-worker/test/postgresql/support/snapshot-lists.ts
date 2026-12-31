@@ -132,7 +132,7 @@ export function failedEffect(processInstanceId: string) {
   return {
     incident: {
       kind: "effectExecutionFailed", id: incidentId,
-      effect: { id: effectId, descriptor: { protocol: "demo", operation: "invoke" }, arguments: [] },
+      effect: { id: effectId, descriptor: { protocol: "demo", operation: "invoke" }, withheldInputs: 0 },
     },
     interactions: [{ kind: "retryIncident", incidentId }],
   } as const;

@@ -27,6 +27,8 @@ import {
   PostgresqlIncidentMutationAggregation,
 } from "@bpmn-lean/platform-operate";
 
+import { keptIncident } from "./support/incident-action-repository-contract.ts";
+
 test("prepares one exact shared incident action without fleet observation", async () => {
   await withActionRepository(async ({ actions, processes }) => {
     const owningId = "instance\u0000A";
@@ -152,7 +154,7 @@ test("a stored entry is enough for an action however old it is, and shown withou
   const [retry] = entry.availableInteractions;
   for (const old of [false, true]) {
     const { aggregation, asked } = finding({ incident: entry, old, engine: observed(entry) });
-    assert.deepEqual((await aggregation.publishedSubject(retry))?.subject, { incident: entry.incident, interaction: retry });
+    assert.deepEqual((await aggregation.publishedSubject(retry))?.subject, { incident: keptIncident(entry.incident), interaction: retry });
     assert.deepEqual(asked, []);
     assert.deepEqual(await aggregation.findIncident(retry.incidentId), { value: entry, freshness: old ? null : { observedAfterEpochMs: 5, maxAgeMs: 1_000 } });
     assert.deepEqual(asked, old ? ["host"] : []);
@@ -168,7 +170,7 @@ test("an action the stored incident did not offer, and an entry that is not stor
   const [retry] = entry.availableInteractions;
   const cancel = { kind: "cancelIncidentProcess", processInstanceId: "host", incidentId: retry.incidentId } as const;
   const now: PublicIncident = { ...entry, availableInteractions: [retry, cancel] };
-  assert.deepEqual((await finding({ incident: entry, engine: observed(now) }).aggregation.publishedSubject(cancel))?.subject, { incident: entry.incident, interaction: cancel });
+  assert.deepEqual((await finding({ incident: entry, engine: observed(now) }).aggregation.publishedSubject(cancel))?.subject, { incident: keptIncident(entry.incident), interaction: cancel });
   const { aggregation, asked } = finding({ engine: observed(entry) });
   assert.equal((await aggregation.publishedSubject(retry))?.registration.locator, "locator");
   assert.equal(await aggregation.publishedSubject(cancel), null);
@@ -207,7 +209,7 @@ test("one stored entry is decoded alone, and damage in its row is told with its 
     incident_json: JSON.stringify(value), held_steps_json: null,
   };
   const lookup = (rows: readonly object[]) => new PostgresqlIncidentLookup({ runtime: { query: async () => ({ rows }) } as never, maxAgeMs: 1 });
-  assert.deepEqual(await lookup([row]).find(retry), { registration: hosting, subject: { incident: entry.incident, interaction: retry }, incident: value, observedAtEpochMs: 5 });
+  assert.deepEqual(await lookup([row]).find(retry), { registration: hosting, subject: { incident: keptIncident(entry.incident), interaction: retry }, incident: value, observedAtEpochMs: 5 });
   assert.equal((await lookup([{ ...row, fresh: false }]).find(retry))?.observedAtEpochMs, null);
   assert.equal(await lookup([]).find(retry), null);
   for (const damaged of [[row, row], [{ ...row, incident_generation: "2" }], [{ ...row, incident_json: "{}" }], [{ ...row, public_identity_json: null }]]) {
@@ -227,7 +229,7 @@ function stored(hosting: OperateProcessRegistration, entry: PublicIncident, inte
   const offered = entry.availableInteractions.some((candidate) => JSON.stringify(candidate) === JSON.stringify(interaction));
   return {
     registration: structuredClone(hosting),
-    subject: offered && interaction.kind !== "releaseHeldStep" ? { incident: entry.incident, interaction } : null,
+    subject: offered && interaction.kind !== "releaseHeldStep" ? { incident: keptIncident(entry.incident), interaction } : null,
     incident: structuredClone(entry),
     observedAtEpochMs: 5,
   };
@@ -288,7 +290,7 @@ function incident(processInstanceId: string): PublicIncident {
       effect: {
         id: effectId,
         descriptor: { protocol: "demo", operation: "invoke" },
-        arguments: [],
+        withheldInputs: 0,
       },
     },
     availableInteractions: [{ kind: "retryIncident", incidentId }],

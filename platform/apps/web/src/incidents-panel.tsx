@@ -366,7 +366,7 @@ export function IncidentsOverview({
         <div>
           <p className={styles.eyebrow}>Engine snapshot</p>
           <h2 id="current-incidents-heading" ref={heading} tabIndex={-1}>Current incidents</h2>
-          <p>Inspect failed Service Task effects and held steps before selecting an operation.</p>
+          <p>Inspect failed and held steps before selecting an operation.</p>
         </div>
       </div>
       {announcement === null ? null : <p role="status" className={styles.success}>{announcement}</p>}

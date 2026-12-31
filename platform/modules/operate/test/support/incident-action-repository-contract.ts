@@ -3,8 +3,10 @@ import { test } from "node:test";
 
 import type {
   BoundHeldStepRelease,
+  BoundIncident,
   BoundIncidentAction,
   BoundInstanceCancellation,
+  EffectIncident,
   IncidentActionBinding,
   IncidentActionRepository,
   IncidentActionResult,
@@ -52,6 +54,11 @@ export function incidentBinding(
     },
     interaction: { kind: "retryIncident", incidentId },
   };
+}
+
+/** What an action on `incident` keeps of it. */
+export function keptIncident({ id, effect: { id: effectId, descriptor } }: Pick<EffectIncident, "id" | "effect">): BoundIncident {
+  return { kind: "effectExecutionFailed", id, effect: { id: effectId, descriptor, arguments: [] } };
 }
 
 /** The release of hold `number` of a job's step in an instance the hosting one called. */

@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 
+import { HeldStepReceived } from "@bpmn-lean/platform-contracts";
 import type { PublicHeldStep, PublicIncidentSnapshot, PublicListedHeldStep } from "@bpmn-lean/platform-contracts";
 import {
   Button,
@@ -70,10 +71,26 @@ export function useHeldStepReleases(
   };
 }
 
-const warningId = "held-step-release-warning";
-const scriptNoteId = "held-step-script-note";
+/** What one more attempt of a held step does. */
+enum AttemptKind {
+  CallsHandler = "callsHandler",
+  RunsScript = "runsScript",
+  GoesOn = "goesOn",
+}
 
-const isScript = ({ heldStep }: PublicHeldStep): boolean => heldStep.script === true;
+/** A handler always leaves an answer or a failure, so a step where nothing had arrived was held as its Timer or its job came due. */
+function attemptOf({ heldStep: { script, received } }: PublicHeldStep): AttemptKind {
+  if (script === true) return AttemptKind.RunsScript;
+  return received === HeldStepReceived.None ? AttemptKind.GoesOn : AttemptKind.CallsHandler;
+}
+
+const noteIds: Readonly<Record<AttemptKind, string>> = {
+  [AttemptKind.CallsHandler]: "held-step-release-warning",
+  [AttemptKind.RunsScript]: "held-step-script-note",
+  [AttemptKind.GoesOn]: "held-step-no-handler-note",
+};
+
+const goesOnText = "One more attempt only tries to go on from the Timer or the asynchronous step that had come due. It calls no handler again, so nothing outside this Process is written twice.";
 
 /** The steps that wait because the engine could not use what their attempt brought, each with the one operation there is on it. */
 export function HeldSteps({ entries, releases }: Readonly<{ entries: readonly PublicListedHeldStep[]; releases: HeldStepReleases }>) {
@@ -87,20 +104,24 @@ export function HeldSteps({ entries, releases }: Readonly<{ entries: readonly Pu
   }
   if (entries.length === 0 && notice === null && closed === null) return null;
   const heading = "Held steps";
+  const has = (kind: AttemptKind) => entries.some((held) => attemptOf(held) === kind);
   return (
     <section className={styles.held} data-ui="held-steps" aria-label={heading}>
       <h3>{heading}</h3>
       {entries.length === 0 ? null : (
         <>
           <p>The engine could not use what these steps brought. Each one waits, and the rest of its Process goes on.</p>
-          {entries.every(isScript) ? null : (
-            <p className={styles.warning} id={warningId}>
+          {has(AttemptKind.CallsHandler) ? (
+            <p className={styles.warning} id={noteIds[AttemptKind.CallsHandler]}>
               One more attempt calls the handler of the step again, and anything the handler writes outside this Process can be written again.
               The call has the same idempotency key: a handler that keeps its answers under that key brings the same answer until the kept one is repaired too.
             </p>
-          )}
-          {entries.some(isScript) ? (
-            <p className={styles.warning} id={scriptNoteId}>{`Of a step that is a script: ${scriptAttemptText("One more attempt")}`}</p>
+          ) : null}
+          {has(AttemptKind.RunsScript) ? (
+            <p className={styles.warning} id={noteIds[AttemptKind.RunsScript]}>{`Of a step that is a script: ${scriptAttemptText("One more attempt")}`}</p>
+          ) : null}
+          {has(AttemptKind.GoesOn) ? (
+            <p className={styles.warning} id={noteIds[AttemptKind.GoesOn]}>{`Of a step where nothing had arrived: ${goesOnText}`}</p>
           ) : null}
         </>
       )}
@@ -136,18 +157,27 @@ export function HeldSteps({ entries, releases }: Readonly<{ entries: readonly Pu
           if (asked !== null) releases.release(asked);
         }}
       >
-        {asked !== null && isScript(asked) ? (
-          <p>{`This allows one attempt, not a series. ${scriptAttemptText("One more attempt")}`}</p>
-        ) : (
-          <>
-            <p>This allows one attempt, not a series. It calls the handler of the step again, and anything the handler writes outside this Process can be written again.</p>
-            <p>A handler that keeps its answers brings the same one until the kept one is repaired too.</p>
-          </>
-        )}
+        {asked === null ? null : <AttemptQuestion kind={attemptOf(asked)} />}
         <p>If the engine cannot use that attempt either, the step is held again.</p>
       </ConfirmationDialog>
     </section>
   );
+}
+
+function AttemptQuestion({ kind }: Readonly<{ kind: AttemptKind }>) {
+  switch (kind) {
+    case AttemptKind.CallsHandler:
+      return (
+        <>
+          <p>This allows one attempt, not a series. It calls the handler of the step again, and anything the handler writes outside this Process can be written again.</p>
+          <p>A handler that keeps its answers brings the same one until the kept one is repaired too.</p>
+        </>
+      );
+    case AttemptKind.RunsScript:
+      return <p>{`This allows one attempt, not a series. ${scriptAttemptText("One more attempt")}`}</p>;
+    case AttemptKind.GoesOn:
+      return <p>{`This allows one attempt, not a series. ${goesOnText}`}</p>;
+  }
 }
 
 function columnsFor(releases: HeldStepReleases, ask: (held: PublicHeldStep) => void): readonly DataTableColumn<PublicListedHeldStep>[] {
@@ -179,7 +209,7 @@ function columnsFor(releases: HeldStepReleases, ask: (held: PublicHeldStep) => v
     id: "action", header: "Action", responsiveLabel: "Action", cardWidth: DataTableCardWidth.Full,
     cell: (held) => releases.allowed(held) ? "One more attempt is allowed" : (
       <Button
-        aria-describedby={isScript(held) ? scriptNoteId : warningId}
+        aria-describedby={noteIds[attemptOf(held)]}
         isDisabled={releases.busy || releases.notice?.resubmit === true}
         onPress={() => { ask(held); }}
       >

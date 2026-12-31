@@ -174,6 +174,14 @@ The operations group [searches the process instances by a business key](../../..
 - `PUT /api/v1/message-start-publications/{publicationId}` takes the new optional field `businessKey`. A start without it is what it was, and a repeat of one from before the update is still recognized; one that now names a key is answered with 409, whose message says how to retry.
 - For the operations group the answer of the search has the new optional field `businessKeys`, which a strict reader of the former answer refuses.
 
+### Incidents of steps with input values
+
+The incident of a step that was given input values now has [Retry and Cancel](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#input-values-of-a-step). It was a notice without an action before. No migration belongs to this, but replace all servers and all recovery Workers together.
+
+- The stored list of incidents is in the former form until the recovery Workers have read each instance again, once or twice, which begins at once and takes as long as reading the list always does. Until then every instance with an incident is told as one that could not be read, the log of the server names it once with "The Process instance has incidents that cannot be read", and a Retry or Cancel of its incident is answered 503 `incidentSnapshotUnavailable`. Nothing is lost and nothing has to be done.
+- While a server and a recovery Worker of different releases run side by side, this lasts. Actions taken before are finished and recognized as before.
+- In the answers of `GET /api/v1/incidents` and of a single incident `effect.withheldInputs`, a number, takes the place of the empty list `effect.arguments`, and the notice reason `effectArguments` is gone. A strict reader of the former answer refuses the new one.
+
 ## Tests
 
 The ordinary package loop is database-free:

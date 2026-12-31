@@ -474,7 +474,7 @@ function incidentPublication(processInstanceId: string, cancellable: boolean) {
       effect: {
         id: effectId,
         descriptor: { protocol: "demo", operation: "invoke" },
-        arguments: [],
+        withheldInputs: 0,
       },
     },
     interactions: cancellable ? [retry, cancel] as const : [retry] as const,

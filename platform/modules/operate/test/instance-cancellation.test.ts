@@ -29,7 +29,8 @@ const actor: AuthorizedIncidentActor = { actorId: "operator" };
 const other: AuthorizedIncidentActor = { actorId: "colleague" };
 const publication = processPublication("incident-instance", "Incident_Process");
 const cancel = { kind: "cancelInstance", processInstanceId: "incident-instance" } as const;
-const { incident, interaction: retry } = incidentBinding("incident");
+const { incident: { effect: { id, descriptor }, ...failure }, interaction: retry } = incidentBinding("incident");
+const incident = { ...failure, effect: { id, descriptor, withheldInputs: 0 } };
 const { interaction: release } = heldStepBinding("release");
 const noStep = { status: "observed", incidents: [], unsupportedIncidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] } };
 

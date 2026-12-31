@@ -62,17 +62,41 @@ test("a held Script says why it stopped and that another attempt runs it again, 
   assert.match(both, /calls the handler of the step again/u);
   assert.equal(both.split(`aria-describedby="${id}"`).length, 2);
 
+  assert.match(asked(script(1)), /This allows one attempt, not a series\. One more attempt runs the same script again\./u);
+  assert.doesNotMatch(asked(script(1)), /handler/u);
+});
+
+test("a held Timer or asynchronous step warns of no handler, since none was called, and an answer or a failure does", () => {
+  const step = (number: number, received: string, role?: string) => {
+    const { heldStep: { id, ...rest }, ...held } = heldStep(number);
+    return { ...held, heldStep: { ...rest, id: { ...id, occurrence: { ...id.occurrence, ...(role === undefined ? {} : { role }) } }, reason: "stepFailed", received } } as PublicListedHeldStep;
+  };
+  const note = /<p[^>]* id="([^"]+)"[^>]*>Of a step where nothing had arrived: One more attempt only tries to go on from the Timer or the asynchronous step that had come due\. It calls no handler again, so nothing outside this Process is written twice\.<\/p>/u;
+  const html = render([step(1, "none"), step(2, "none", "job")]);
+  const id = note.exec(html)?.[1];
+  assert.ok(id !== undefined);
+  assert.equal(html.split(`aria-describedby="${id}"`).length, 3);
+  assert.doesNotMatch(html, /idempotency|can be written again/u);
+  assert.match(asked(step(1, "none")), /This allows one attempt, not a series\. One more attempt only tries to go on/u);
+  assert.doesNotMatch(asked(step(1, "none")), /calls the handler/u);
+  for (const received of ["answer", "failure", "unknown"]) {
+    assert.doesNotMatch(render([step(1, received)]), note);
+    assert.match(asked(step(1, received)), /It calls the handler of the step again/u, received);
+  }
+});
+
+/** What the question of the one held step says after its button was pressed. */
+function asked(held: PublicListedHeldStep): string {
   const page = pageOf(() => (HeldSteps as (props: Section) => ReactElement | null)({
-    entries: [script(1)], releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined } }));
+    entries: [held], releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined } }));
   const { columns, rows } = partsOf(page.result).find((props) => props.columns !== undefined)!;
   columns!.at(-1)!.cell(rows![0]!).props.onPress!();
   page.draw();
   const dialog = partsOf(page.result).find((props) => props.isOpen === true) as { children?: ReactNode };
-  const asked = renderToStaticMarkup(createElement("div", null, dialog.children));
-  assert.match(asked, /This allows one attempt, not a series\. One more attempt runs the same script again\./u);
-  assert.doesNotMatch(asked, /handler/u);
+  const question = renderToStaticMarkup(createElement("div", null, dialog.children));
   page.leave();
-});
+  return question;
+}
 
 test("a held step says that it may be over only where something was done in its instance since", () => {
   const line = "This step may no longer be held.";
