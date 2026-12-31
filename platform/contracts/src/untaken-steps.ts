@@ -21,6 +21,8 @@ export const UntakenStepReason = {
   NotTaken: "notTaken",
   /** An attempt ended without a result, as where its Worker died, and no Worker took the next one. */
   NextAttemptNotTaken: "nextAttemptNotTaken",
+  /** Workers took a Script again and again, the last time without a process to evaluate it in. */
+  NotBegun: "notBegun",
 } as const;
 
 export type UntakenStepReason = typeof UntakenStepReason[keyof typeof UntakenStepReason];

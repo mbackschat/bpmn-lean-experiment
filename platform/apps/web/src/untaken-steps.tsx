@@ -8,15 +8,17 @@ import styles from "./untaken-steps.module.css";
 const reasonText: Readonly<Record<UntakenStepReason, string>> = {
   notTaken: "No Worker has taken this step since it became due",
   nextAttemptNotTaken: "No Worker has taken the next attempt of this step",
+  notBegun: "Workers take this step again and again, but cannot begin it",
 };
 
 /** Scripts wait for a Worker of the engine, which evaluates only a few at a time, and the server does not tell which of the two it is. */
 const scriptReasonText: Readonly<Record<UntakenStepReason, string>> = {
   notTaken: "No Worker has taken this Script since it became due. Either no Worker of the engine is running, or all are busy with other Scripts",
   nextAttemptNotTaken: "No Worker has taken the next attempt of this Script. Either no Worker of the engine is running, or all are busy with other Scripts",
+  notBegun: "Workers take this Script again and again, but get no process to evaluate it in. They may lack memory, or may not be allowed to start processes",
 };
 
-const heading = "Steps no Worker has taken";
+const heading = "Steps waiting for a Worker";
 
 /**
  * The steps that wait for a Worker, by the handler they wait for. They are no failures and there is no operation on them:
@@ -31,8 +33,8 @@ export function UntakenStepsSection({ untaken, openInstance }: Readonly<{ untake
       {handlers.length === 0 ? null : (
         <>
           <p>
-            These steps have waited for five minutes or longer. Their Worker may be missing, stopped or busy.
-            Each one goes on by itself once a Worker takes it.
+            These steps have waited for five minutes or longer. Their Worker may be missing, stopped or busy, or unable to begin them.
+            Each one goes on by itself once a Worker begins it.
           </p>
           <DataTable
             aria-label={heading}

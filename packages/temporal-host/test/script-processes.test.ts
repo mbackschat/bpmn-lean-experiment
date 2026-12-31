@@ -6,9 +6,11 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { ApplicationFailure, CancelledFailure } from "@temporalio/activity";
@@ -148,6 +150,72 @@ test("a Script whose process cannot begin says nothing about the Script, and eac
   const processes = own({ places: 1 }, new URL("./fixtures/script-processes/missing.ts", import.meta.url));
   for (const error of await Promise.all([failing(processes.evaluate(scripted("1"), patient)), failing(processes.evaluate(scripted("2"), patient))])) {
     assert.ok(error instanceof ScriptNotBegun, String(error));
+  }
+});
+
+test("a Worker makes sure of one process before it has a Script, and the first Script gets that one", async () => {
+  const processes = own({}, standIn);
+  processes.assertStarts();
+  await processes.begin();
+  const { pid } = told(await processes.evaluate(scripted("tell"), patient));
+  await processes.begin();
+  assert.equal(told(await processes.evaluate(scripted("tell"), patient)).pid, pid);
+  processes.assertStarts();
+});
+
+test("where no process can be started, the Worker is told why and says so until one starts, though no Script asks", async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), "script-processes-"));
+  t.after(() => rm(folder, { recursive: true }));
+  const entry = join(folder, "entry.mjs");
+  const processes = own({ places: 1 }, pathToFileURL(entry));
+  const { message } = await failing(processes.begin());
+  assert.equal(message, "no process for Scripts can be started here: it ended with code 1 before it was ready");
+  assert.throws(() => { processes.assertStarts(); }, { message });
+  await writeFile(entry, "process.on('message', () => undefined); process.send({ ready: true });");
+  const says = (): boolean => {
+    try {
+      processes.assertStarts();
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  for (const until = performance.now() + 20_000; says();) {
+    assert.ok(performance.now() < until, "it never recovered");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+});
+
+test("a further process that cannot be started is told while another one goes on, and is tried again without a Script that waits", async () => {
+  const processes = own({ places: 2 }, standIn);
+  const { execPath } = process;
+  await processes.begin();
+  const busy = processes.evaluate(scripted("silent"), { ...patient, timeoutMs: 1_500, overrunMs: 0 });
+  process.execPath = "/nowhere/node";
+  try {
+    assert.ok(await failing(processes.evaluate(scripted("tell"), patient)) instanceof ScriptNotBegun);
+    assert.throws(() => { processes.assertStarts(); }, /ENOENT/u);
+  } finally {
+    process.execPath = execPath;
+  }
+  for (const until = performance.now() + 1_000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
+    try {
+      processes.assertStarts();
+      break;
+    } catch (error) {
+      assert.ok(performance.now() < until, String(error));
+    }
+  }
+  assert.ok(await failing(busy) instanceof ScriptBroken);
+});
+
+test("a machine that starts no process at all is told by the system's code, without a path", async () => {
+  const { execPath } = process;
+  process.execPath = "/nowhere/node";
+  try {
+    assert.equal((await failing(own({}, standIn).begin())).message, "no process for Scripts can be started here: ENOENT");
+  } finally {
+    process.execPath = execPath;
   }
 });
 

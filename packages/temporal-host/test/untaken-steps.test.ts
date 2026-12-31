@@ -13,6 +13,8 @@ import type { PendingStep } from "../src/untaken-steps.ts";
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs } = await load("untaken-steps") as typeof import("../src/untaken-steps.ts");
 const { pendingSteps } = await load("pending-steps") as typeof import("../src/pending-steps.ts");
+const { transportRetry } = await load("activity-retry") as typeof import("../src/activity-retry.ts");
+const { pausedBeforeMs } = await load("retry-pauses") as typeof import("../src/retry-pauses.ts");
 const { handlerQueue, scriptQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
 
 const now = Date.parse("2026-12-28T12:00:00.000Z");
@@ -20,7 +22,7 @@ const old = now - untakenAfterMs;
 const [ship, bill] = ["ship", "bill"].map((operation) => ({ protocol: "urn:p", operation })) as [{ protocol: string; operation: string }, { protocol: string; operation: string }];
 
 const pending = (id: string, over: Partial<PendingStep> = {}): PendingStep =>
-  ({ id, activity: "executeEffect", taskQueue: handlerQueue("engine", ship), stand: PendingStand.Waiting, attempt: 1, scheduledAtMs: old, ...over });
+  ({ id, activity: "executeEffect", taskQueue: handlerQueue("engine", ship), stand: PendingStand.Waiting, attempt: 1, scheduledAtMs: old, notBegun: false, ...over });
 const open = (elementId: string, key = ship, dueMs: number | null = null, activation = 1, called: string | null = null) => ({
   id: { processInstanceId: called ?? "I", elementId, activation }, ...(called === null ? {} : { definition: { key: called, version: activation } }),
   ends: { by: "host", input: "effectResult", effect: { ...key, arguments: [], failures: 0, retries: null, dueMs } } });
@@ -54,7 +56,7 @@ test("each state of the server reads as what it says of the Workers, and one it 
   const stands = [null, 0, 1, 2, 3, 4, 5, 99].map((state) => pendingSteps([raw(state)] as never)?.[0]?.stand);
   const { Unknown, Waiting, Taken, Over } = PendingStand;
   assert.deepEqual(stands, [Unknown, Unknown, Waiting, Taken, Over, Unknown, Taken, Unknown]);
-  assert.deepEqual(pendingSteps([raw(1)] as never), [{ id: "7", activity: "executeEffect", taskQueue: "q", stand: Waiting, attempt: 2, scheduledAtMs: 1_700_000_000_005 }]);
+  assert.deepEqual(pendingSteps([raw(1)] as never), [{ id: "7", activity: "executeEffect", taskQueue: "q", stand: Waiting, attempt: 2, scheduledAtMs: 1_700_000_000_005, notBegun: false }]);
   assert.deepEqual(await read([pending("1", { stand: Taken }), pending("2", { stand: Over })], [open("Ship")]), none);
   assert.deepEqual(await read([pending("1", { stand: Unknown }), pending("2")], [open("Ship")]), { known: false, untaken: [line] }, "a paused step hides no other");
   assert.deepEqual(await readUntakenSteps([pending("1", { stand: Unknown })], snapshot([open("Ship")]), "engine", now, never), { known: false, untaken: [] }, "and alone it does not pass for none");
@@ -158,4 +160,36 @@ test("a step that a Worker had before it gave its slot back never reads as one t
   assert.deepEqual(await told([true, false], [pending("1", { stand: PendingStand.Taken })]), [[NextAttemptNotTaken, 1, old - 100]], "a Worker has either of them");
   assert.deepEqual(await told([true], [pending("1", { stand: PendingStand.Taken })], [open("Ship")]), []);
   assert.deepEqual(await told([true], [pending("1", { activity: "evaluateScript", taskQueue: scriptQueue("engine") })], [open("Ship", { protocol: scriptProtocol, operation: "javascript" })]), [[NextAttemptNotTaken, 1, old - 100]]);
+});
+
+const notBegun = (attempt: number, scheduledAtMs: number): PendingStep =>
+  pending("1", { activity: "evaluateScript", taskQueue: scriptQueue("engine"), attempt, scheduledAtMs, notBegun: true });
+
+test("a Script that Workers take again and again without a process for it is told once its pauses alone make five minutes", async () => {
+  const waits = [open("Sum", { protocol: scriptProtocol, operation: "javascript" })];
+  // The pauses before the eleventh attempt: 1, 2, 4, 8, 16 and 32 s, then four of a minute.
+  const due = now + 60_000;
+  const since = due - 303_000;
+  const later = since + untakenAfterMs;
+  const told = { handler: null, reason: UntakenReason.NotBegun, steps: 1, sinceMs: since, elements: own("Sum"), among: false };
+  const at = (nowMs: number, step = notBegun(11, due), again = step) => readUntakenSteps([step], snapshot(waits), "engine", nowMs, async () => [again]);
+  assert.deepEqual(await at(later), { known: true, untaken: [told] }, "though the pause is not over");
+  assert.deepEqual(await at(later - 1), none);
+  assert.deepEqual(await at(later, notBegun(11, due), { ...notBegun(11, due), stand: PendingStand.Taken }), none, "a Worker may have begun it now");
+  assert.deepEqual(await at(later, { ...notBegun(11, due), notBegun: false }), none, "its last attempt was begun");
+  assert.deepEqual(await at(due + untakenAfterMs), { known: true, untaken: [{ ...told, reason: UntakenReason.NextAttemptNotTaken, sinceMs: due }] }, "and nobody takes it any more");
+});
+
+test("only the last failure of a Script's own Activity says that it was not begun", () => {
+  const raw = (name: string, type: string | null) => pendingSteps([{ activityId: "7", activityType: { name }, state: 1, attempt: 2, scheduledTime: { seconds: { toNumber: () => 1 } },
+    activityOptions: { taskQueue: { name: "q" } }, lastFailure: type === null ? null : { applicationFailureInfo: { type } } }] as never)?.[0]?.notBegun;
+  assert.deepEqual([raw("evaluateScript", "ScriptNotBegun"), raw("evaluateScript", "WorkerStopped"), raw("evaluateScript", null), raw("executeEffect", "ScriptNotBegun")], [true, false, false, false]);
+});
+
+test("the pauses reckoned with are those Temporal is told to make", () => {
+  const { initialInterval, backoffCoefficient, maximumInterval } = transportRetry;
+  for (let attempt = 1, paused = 0; attempt < 20; attempt += 1) {
+    assert.equal(pausedBeforeMs(attempt), paused, String(attempt));
+    paused += Math.min(maximumInterval, initialInterval * backoffCoefficient ** (attempt - 1));
+  }
 });

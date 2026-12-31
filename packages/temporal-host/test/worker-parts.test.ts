@@ -8,7 +8,7 @@ import type { EffectHandler } from "../src/handler-contract.ts";
 import { serverPlaces } from "./temporal-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { createHostWorker, waitingPlaces, workerParts } = await load("worker") as typeof import("../src/worker.ts");
+const { createHostWorker, openScriptWorker, waitingPlaces, workerParts } = await load("worker") as typeof import("../src/worker.ts");
 const { EngineWorker } = await load("engine-worker") as typeof import("../src/engine-worker.ts");
 const { DiscardableWorker } = await load("sdk-worker") as typeof import("../src/sdk-worker.ts");
 const { populationCapacity } = await load("population") as typeof import("../src/population.ts");
@@ -89,4 +89,13 @@ test("a Script limit that a Script's Activity could not keep is refused before a
   for (const scriptTimeoutMs of [0, -1, 1.5, 55_001, Number.NaN]) {
     assert.throws(() => parts({ scriptTimeoutMs }), { name: "TypeError", message: `scriptTimeoutMs must be a whole number from 1 to 55000, not ${String(scriptTimeoutMs)}` });
   }
+});
+
+test("the Worker of the Scripts opens only once a process for them stood ready", async () => {
+  const steps: string[] = [];
+  const opening = (begin: () => Promise<void>) => openScriptWorker({ begin }, async () => { steps.push("open"); return {} as never; });
+  await opening(async () => { steps.push("ready"); });
+  assert.deepEqual(steps, ["ready", "open"]);
+  await assert.rejects(opening(() => Promise.reject(new Error("no process"))), /no process/u);
+  assert.deepEqual(steps, ["ready", "open"]);
 });

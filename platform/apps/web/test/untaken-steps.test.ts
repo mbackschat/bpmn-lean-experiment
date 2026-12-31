@@ -61,6 +61,13 @@ test("a Script that waits is told so that it is true whether no Worker runs or a
   assert.doesNotMatch(handled!, /Script/u);
 });
 
+test("a Script that Workers take without a process for it is told as that, under words that are true of it too", () => {
+  const html = render({ handlers: [line({ handler: null, reason: "notBegun" })] });
+  assert.ok(html.includes("Workers take this Script again and again, but get no process to evaluate it in. They may lack memory, or may not be allowed to start processes"), html);
+  assert.ok(html.includes("Steps waiting for a Worker"), html);
+  assert.doesNotMatch(html, /no Worker has taken/iu);
+});
+
 test("what is not known is said, and claims neither that a step waits nor that none does", () => {
   const html = render({ unknownInstances: 3 });
   assert.match(html, /is not known for (?:<!-- -->)?3 Process instances/u);

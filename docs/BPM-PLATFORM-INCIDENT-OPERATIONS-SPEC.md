@@ -356,7 +356,7 @@ An index holds the stopped instances alone. The count reads its entries, and a p
 
 ### Steps no Worker has taken
 
-A step whose handler no Worker serves waits without an error: nothing refuses it, and its instance shows it like a step in a Worker's hands. The snapshot therefore tells the steps that have waited for five minutes or longer ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#untaken-steps)). They are no incidents and no failures, there is no operation on them, and they go on by themselves once a Worker takes them. CIB Seven's counterpart and the reasons for this form are in the [UI preflight](BPM-PLATFORM-UI-DESIGN-SPEC.md#untaken-steps-preflight).
+A step whose handler no Worker serves waits without an error: nothing refuses it, and its instance shows it like a step in a Worker's hands. The snapshot therefore tells the steps that have waited for five minutes or longer ([rule](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#untaken-steps)). They are no incidents and no failures, there is no operation on them, and they go on by themselves once a Worker takes them. For Scripts the page names both causes that Temporal does not tell apart, that no Worker of the engine runs or that all are busy, and tells apart a Script that Workers take but get no process for. CIB Seven's counterpart and the reasons for this form are in the [UI preflight](BPM-PLATFORM-UI-DESIGN-SPEC.md#untaken-steps-preflight).
 
 ```ts
 type PublicUntakenSteps = DeepReadonly<{
@@ -369,7 +369,8 @@ type PublicUntakenSteps = DeepReadonly<{
 type PublicUntakenHandler = DeepReadonly<{
   /** `null` for Scripts, which every Worker of the engine evaluates. */
   handler: { protocol: string; operation: string } | null;
-  reason: "notTaken" | "nextAttemptNotTaken";
+  /** `notBegun` only for Scripts: Workers take them again and again but get no process to evaluate them in. */
+  reason: "notTaken" | "nextAttemptNotTaken" | "notBegun";
   steps: number;
   instances: number;
   since: string;

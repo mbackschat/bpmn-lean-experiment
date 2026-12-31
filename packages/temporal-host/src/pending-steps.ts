@@ -1,6 +1,7 @@
 /** The pending Activities of a chain as Temporal's description of its Run lists them, read for `untaken-steps.ts`. */
 import type { WorkflowExecutionDescription } from "@temporalio/client";
 
+import { scriptNotBegunType } from "./activity-retry.js";
 import type { EffectRun } from "./host-machine.js";
 import type { PopulationActivities } from "./population-contract.js";
 import type { HostActivities } from "./protocol.js";
@@ -36,7 +37,7 @@ const stands: Readonly<Record<number, PendingStand>> = {
  */
 export function pendingSteps(raw: RawActivities): readonly PendingStep[] | null {
   const steps: PendingStep[] = [];
-  for (const { activityId, activityType, state, attempt, scheduledTime, activityOptions } of raw ?? []) {
+  for (const { activityId, activityType, state, attempt, scheduledTime, activityOptions, lastFailure } of raw ?? []) {
     const name = activityType?.name ?? "";
     if (!Object.hasOwn(stepWork, name)) return null;
     const activity = stepWork[name as ChainActivity];
@@ -45,7 +46,8 @@ export function pendingSteps(raw: RawActivities): readonly PendingStep[] | null 
     const seconds = scheduledTime?.seconds;
     if (!activityId || !taskQueue || seconds == null || !attempt) return null;
     steps.push({ id: activityId, activity, taskQueue, stand: stands[state ?? 0] ?? PendingStand.Unknown, attempt,
-      scheduledAtMs: seconds.toNumber() * 1_000 + Math.floor((scheduledTime?.nanos ?? 0) / 1_000_000) });
+      scheduledAtMs: seconds.toNumber() * 1_000 + Math.floor((scheduledTime?.nanos ?? 0) / 1_000_000),
+      notBegun: activity === "evaluateScript" && lastFailure?.applicationFailureInfo?.type === scriptNotBegunType });
   }
   return steps;
 }

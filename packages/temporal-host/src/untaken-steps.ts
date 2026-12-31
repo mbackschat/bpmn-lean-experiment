@@ -16,6 +16,7 @@ import { sameOccurrence } from "./held-steps.js";
 import type { HostSnapshot } from "./host-contract.js";
 import { WorkKind, hostWork, type EffectRun } from "./host-machine.js";
 import type { WaitView } from "./port.js";
+import { pausedBeforeMs } from "./retry-pauses.js";
 
 /** How the server says that an Activity stands with the Workers. */
 export enum PendingStand {
@@ -39,6 +40,8 @@ export interface PendingStep {
   readonly attempt: number;
   /** When this attempt entered its queue, or will after a pause, by the server's clock. */
   readonly scheduledAtMs: number;
+  /** Whether it is a Script whose attempt before this one got no process (`ScriptNotBegun`). */
+  readonly notBegun: boolean;
 }
 
 export enum UntakenReason {
@@ -46,6 +49,8 @@ export enum UntakenReason {
   NotTaken = "notTaken",
   /** An attempt was taken and ended without a result, as where its Worker died, and nobody took the next one. */
   NextAttemptNotTaken = "nextAttemptNotTaken",
+  /** A Script that Workers took again and again, the last time without a process to evaluate it in. */
+  NotBegun = "notBegun",
 }
 
 /** A step of a model. `calledProcessId` is the called Process it belongs to, `null` for one of the instance's own Process. */
@@ -83,6 +88,12 @@ export const untakenAfterMs = 300_000;
 /** What the work of an effect waits for: a handler's queue, or the evaluation of Scripts, which is one line whatever its queue. */
 const place = (activity: EffectRun["activity"], taskQueue: string): string => activity === "evaluateScript" ? activity : taskQueue;
 
+/**
+ * Since when `step` waits: this attempt for a Worker, or, where the one before got no process, the step itself for one. The
+ * latter counts only the pauses between its attempts, which the server does not tell, so it is never too early.
+ */
+const waitsSinceMs = ({ attempt, scheduledAtMs, notBegun }: PendingStep): number => notBegun ? scheduledAtMs - pausedBeforeMs(attempt) : scheduledAtMs;
+
 /** The key of the called definition `wait` belongs to, which a wait of the instance's own Process does not name. */
 function calledProcessId({ id, definition }: WaitView): string | null {
   if (definition === undefined || definition === null) return null;
@@ -106,7 +117,7 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
   again: () => Promise<readonly PendingStep[] | null | undefined>): Promise<UntakenReading> {
   if (first === null) return { known: false, untaken: [] };
   let known = first.every(({ stand }) => stand !== PendingStand.Unknown);
-  const candidates = first.filter(({ stand, scheduledAtMs }) => stand === PendingStand.Waiting && nowMs - scheduledAtMs >= untakenAfterMs);
+  const candidates = first.filter((step) => step.stand === PendingStand.Waiting && nowMs - waitsSinceMs(step) >= untakenAfterMs);
   if (candidates.length === 0 && givenBack.length === 0) return { known, untaken: [] };
   const second = await again();
   if (second === undefined) return { known: true, untaken: [] };
@@ -163,7 +174,8 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
     }
     const elements = [...new Map(opened.elements.map((element) => [JSON.stringify([element.calledProcessId ?? "", element.elementId]), element]))]
       .sort(([left], [right]) => left < right ? -1 : 1).map(([, element]) => element);
-    const later = steps.filter(({ attempt }) => attempt !== 1).map(({ scheduledAtMs }) => scheduledAtMs);
+    const notBegun = steps.filter(({ scheduledAtMs }) => nowMs - scheduledAtMs < untakenAfterMs).map(waitsSinceMs);
+    const later = steps.filter(({ attempt, scheduledAtMs }) => attempt !== 1 && nowMs - scheduledAtMs >= untakenAfterMs).map(({ scheduledAtMs }) => scheduledAtMs);
     const back = (returned.get(at) ?? []).sort((one, other) => one.sinceMs - other.sinceMs);
     // Those that waited longest are taken to be the ones a Worker has or that count as a later attempt.
     const surely = back.filter(({ certain }) => certain).slice((taken.get(at) ?? 0) + later.length);
@@ -174,6 +186,7 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
     for (const [reason, count, since] of [
       [UntakenReason.NotTaken, still - had.length, [...unmoved.slice(had.length), ...surely.filter((step) => !step.taken).map(({ sinceMs }) => sinceMs)]],
       [UntakenReason.NextAttemptNotTaken, later.length + had.length, [...later, ...had]],
+      [UntakenReason.NotBegun, notBegun.length, notBegun],
     ] as const) {
       if (count === 0) continue;
       untaken.push({ handler: opened.handler, reason, steps: count, sinceMs: Math.min(...since),

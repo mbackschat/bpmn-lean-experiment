@@ -18,9 +18,9 @@ import { EngineWorker, openEngineWorker } from "./engine-worker.js";
 import type { EffectRegistration } from "./handler-contract.js";
 import { scriptQueue, waitingQueue } from "./handler-queue.js";
 import { handlerParts, type WorkerPart } from "./handler-worker.js";
-import { scriptProcessLimits } from "./script-processes.js";
+import { scriptProcessLimits, scriptProcesses, type ScriptProcesses } from "./script-processes.js";
 import { openWorker } from "./sdk-worker.js";
-import { openWorkers, type GroupedWorker } from "./worker-group.js";
+import { openWorkers, type GroupedWorker, type OpenedWorker } from "./worker-group.js";
 
 export { createHostActivities, type HostActivityOptions } from "./activities.js";
 export type { EffectContext, EffectHandler, EffectRegistration, HandlerRequest } from "./handler-contract.js";
@@ -182,8 +182,18 @@ export function workerParts(options: Omit<HostWorkerOptions, "connection">): Wor
 export type HostWorker = GroupedWorker;
 
 /**
+ * Opens the Scripts' Worker once a process for them stood ready. One that can start none would take Scripts again and
+ * again, keep them from the Workers that could evaluate them, and evaluate none, so such a process of Workers serves nothing.
+ */
+export async function openScriptWorker(processes: Pick<ScriptProcesses, "begin">, open: () => Promise<OpenedWorker>): Promise<OpenedWorker> {
+  await processes.begin();
+  return open();
+}
+
+/**
  * The process's Workers over `options.connection`, none of which polls before `run`. A handler list no process can serve is
- * refused before any of them exists, and when one cannot be created, the others are ended before this fails.
+ * refused before any of them exists, and when one cannot be created, or no process for Scripts can be started, the others are
+ * ended before this fails.
  */
 export async function createHostWorker(options: HostWorkerOptions): Promise<HostWorker> {
   const { engine, waiting, scripts, handlers } = workerParts(options);
@@ -195,7 +205,9 @@ export async function createHostWorker(options: HostWorkerOptions): Promise<Host
   const workflowBundle = await loadWorkflowBundle();
   return openWorkers([
     () => openEngineWorker({ ...shared, ...engine, workflowBundle }),
-    ...[waiting, scripts, ...handlers].map((part) => () => openWorker({ ...shared, ...part })),
+    () => openWorker({ ...shared, ...waiting }),
+    () => openScriptWorker(scriptProcesses, () => openWorker({ ...shared, ...scripts })),
+    ...handlers.map((part) => () => openWorker({ ...shared, ...part })),
   ]);
 }
 
