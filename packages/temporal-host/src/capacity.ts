@@ -229,7 +229,10 @@ export interface RunUsage {
   readonly retainedPublicationBytes: number;
 }
 
-/** Whether the Run's Event History leaves no more room for a caller's input. */
+/**
+ * Whether the Run's Event History leaves no more room for a caller's input. Who is refused at this mark and at those of the
+ * fences below stands in `run-room.ts`, and only that module asks a fence.
+ */
 export function historySpent(usage: Pick<RunUsage, "historyEvents" | "historyBytes">): boolean {
   return usage.historyEvents >= chainCapacity.callerHistoryEvents || usage.historyBytes >= chainCapacity.callerHistoryBytes;
 }

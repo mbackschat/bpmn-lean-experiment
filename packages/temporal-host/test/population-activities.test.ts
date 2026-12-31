@@ -147,12 +147,22 @@ test("an offer refused since others of its chain wait at another Run is answered
   await assert.rejects(refused("another refusal"));
 });
 
-test("a delivery refused since its chain owes an earlier hand-off names that one, and any other refusal stays a failure", async () => {
+test("a delivery refused since its chain owes an earlier hand-off names that one, and a failure of another kind stays a failure", async () => {
   const emit = { revision: 3, commandId: "threw", count: 1 };
-  const refused = (message: string) => new MockActivityEnvironment(undefined, { client: refusingClient(message, emit) })
-    .run(createPopulationActivities().deliverInOrder, requests.deliverInOrder);
-  assert.deepEqual(await refused("earlier-emit-owed"), alone({ kind: "owes", emit }));
-  await assert.rejects(refused("another refusal"));
+  const delivered = (client: Client) => new MockActivityEnvironment(undefined, { client }).run(createPopulationActivities().deliverInOrder, requests.deliverInOrder);
+  assert.deepEqual(await delivered(refusingClient("earlier-emit-owed", emit)), alone({ kind: "owes", emit }));
+  await assert.rejects(deliveredAfter(failedUpdate(ApplicationFailure.create({ message: "earlier-emit-owed", type: "Error" })), new Map(), "RUNNING"));
+});
+
+test("a delivery refused with a code this version does not know failed for that, told once, whether or not its chain closes then", async () => {
+  const refusal = (...details: unknown[]) => failedUpdate(ApplicationFailure.create({ message: "a later code", type: "rejected", nonRetryable: true, details }));
+  const failed = alone({ kind: "failed", failure: { tag: "unsupported", code: "a later code" } });
+  for (const status of ["RUNNING", "TERMINATED"] as const) {
+    for (const details of [[], [null], ["text"], [{ kind: "committed", instanceId: "I", intents: [] }]]) {
+      assert.deepEqual(await deliveredAfter(refusal(...details), new Map(), status), failed, JSON.stringify(details));
+    }
+    assert.deepEqual(await deliveredAfter(refusal({ kind: "skipped" }), new Map(), status), alone({ kind: "skipped" }));
+  }
 });
 
 // Temporal gives a repeated Update the answer of its first sending, whose addresses the chain may have withdrawn since.
@@ -302,8 +312,10 @@ test("a delivery to a Run that takes no Update any more is refused for that, unl
 test("whatever else the population sends such a Run is not repeated: a start is read from the chain, a refusal and a wake are left out", async () => {
   const text = "The limit on the total number of distinct updates in this workflow has been reached (2000).";
   // An Update-with-Start names the refusal in the message alone; over a client's connection the details are of the call that holds both.
-  for (const details of ["Update-with-Start could not be executed.", ""]) {
-    const spent = new ServiceError("Workflow Update failed", { cause: Object.assign(new Error(text), { code: 9, details, metadata: { get: () => [] } }) });
+  const spentAs = (details: string) => new ServiceError("Workflow Update failed", { cause: Object.assign(new Error(text), { code: 9, details, metadata: { get: () => [] } }) });
+  // A chain that a Worker of another version runs may refuse any of them, which it would do at every repeat.
+  const notKnown = failedUpdate(ApplicationFailure.create({ message: "a code of a later release", type: "rejected", nonRetryable: true }));
+  for (const spent of [spentAs("Update-with-Start could not be executed."), spentAs(""), notKnown]) {
     let sent = 0;
     const refused = () => { sent += 1; return Promise.reject(spent); };
     const chain = (startOutcome: unknown, deployment = true) => new MockActivityEnvironment({ currentAttemptScheduledTimestampMs: Date.now() }, { client: {

@@ -6,6 +6,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
+import { ApplicationFailure } from "@temporalio/activity";
+
 import type { CommandAnswer, PopulationRefusal } from "../src/population-contract.ts";
 import type { HostConfig } from "../src/host-contract.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
@@ -101,6 +103,44 @@ for (const [name, fills] of ways) {
     assert.deepEqual(told?.stands, []);
     const { entries } = resolutionOf(await answer(broadcast("again", "S"))) as unknown as { readonly entries: readonly Entry[] };
     assert.deepEqual(receivers(entries), [["failed", "L"]]);
+  });
+}
+
+/** From now on the chain of `instanceId` refuses every delivery with `code`, as one that a Worker of another version runs may. */
+function refusing({ temporal }: World, instanceId: string, code: string, ...details: readonly unknown[]): void {
+  const { handlers } = temporal.run(chainOf(instanceId))!;
+  handlers.set("populationDeliver", { ...handlers.get("populationDeliver")!,
+    validator: () => { throw ApplicationFailure.create({ message: code, type: "rejected", nonRetryable: true, details: [...details] }); } });
+}
+const unknownRefusals: readonly (readonly [code: string, ...details: readonly unknown[]])[] = [
+  ["host.capacity.history", { kind: "failed", failure: { tag: "unsupported", code: "host.capacity.history" }, deploymentId: 2 }],
+  ["a code of a later release"],
+  ["another code of a later release", { kind: "of a later release" }],
+];
+for (const [code, ...details] of unknownRefusals) {
+  test(`an instance that refuses a delivery with ${code}, which the ingress does not know, fails for that, and everybody else is reached`, async () => {
+    const world = await hosted(forked);
+    const { temporal, publish, broadcast, answer } = world;
+    await answer(broadcast("first", "S"));
+    refusing(world, "R", code, ...details);
+    assert.deepEqual(failure(await answer(publish("refused", "Q"))), ["failed", "R", code]);
+    assert.ok(waitsAt(temporal, "R", "Second"), "it still waits");
+    assert.equal(temporal.history.filter((line) => line.startsWith(`populationDeliver ${chainOf("R")}`)).length, 1, "and is asked once");
+    assert.deepEqual(reached(await answer(publish("behind", "Z"))), ["committed", "L", undefined]);
+  });
+
+  test(`a Signal that an instance refuses with ${code} reaches the others, and the operator is told of it`, async () => {
+    const world = await hosted();
+    const { temporal, publish, answer, start } = world;
+    await start("L2", "L");
+    refusing(world, "L", code, ...details);
+    const { cascade } = resolutionOf(await answer(publish("first", "N"))) as unknown as { readonly cascade: readonly Entry[] };
+    assert.deepEqual(receivers(cascade), [["delivered", "L2"], ["failed", "L"]]);
+    let told: Awaited<ReturnType<InstanceType<typeof PopulationClient>["standing"]>> | undefined;
+    void temporal.as("an operator", () => new PopulationClient(temporal.client(), "P", { scheduling: "external" as never, historyEventBudget: null }).standing())
+      .then((answered) => { told = answered; });
+    await temporal.settle(() => told !== undefined);
+    assert.deepEqual(told?.notices.failed.map((failed) => [failed.code, failed.receiver]), [[code, { kind: "waits", processInstanceId: "L" }]]);
   });
 }
 
