@@ -84,7 +84,7 @@ test("a store that PostgreSQL refuses is none to work with, and one that is slow
     const fails = async () => { throw failure; };
     return [
       { ...options, runtime: { query: fails } as never },
-      ...["enqueueCandidates", "claimFirst", "complete"].map((write) => ({ ...options, leaseStore: { ...options.leaseStore, [write]: fails } as never })),
+      ...["enqueueCandidates", "claimFirst", "complete"].map((write) => ({ ...options, leaseStore: { ...options.leaseStore as object, [write]: fails } as never })),
     ];
   };
   const refusals = ["53100", "25006", "42501", "28P01", "3D000", "42P01"].map(coded);
