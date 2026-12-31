@@ -120,6 +120,7 @@ import {
   enqueueCommand,
   enqueueEmit,
   allInFlight,
+  messageSought,
   itemsInFlight,
   nextRunCode,
   populationCapacity,
@@ -178,6 +179,7 @@ import {
 } from "./population-registry.js";
 import { carriedSilence, heldAt, lineWaitAt, receiverUnansweredCode, remembered, silencesOf, stillSilent, type EndedFor, type LineWait, type PassedOver } from "./population-silent.js";
 import { WaitEnd, waitEnds } from "./population-waits.js";
+import { toldOf, withAnswered, withLookedThrough, withRefused, type UnansweredLine } from "./unanswered-messages.js";
 import { isLost, isOpen, shardLostCode, withOpen, type AtShard, type ShardName } from "./population-shards.js";
 import { RunFence, loads, noLoad, updateBudget, type Load, type Sender } from "./population-fence.js";
 import { budgetedScan, historyBound, loweredHistory, type ScanRun } from "./population-history.js";
@@ -519,8 +521,14 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     if (over.count > 1) silences = remembered(silences, { workflowId: null, atMs: Date.now(), count: over.count - 1 });
     silences = remembered(silences, { workflowId: over.workflowId, atMs: Date.now() });
   };
+  /** The Messages that this Run refused for a silent instance, since it began; never carried (`unanswered-messages.ts`). */
+  let refusedFor: readonly UnansweredLine[] = [];
+  const beganMs = Date.now();
   /** That `workflowId` runs: it answered, or it came by itself. */
-  const heard = (workflowId: string): void => { silences = silences.filter((silent) => silent.workflowId !== workflowId); };
+  const heard = (workflowId: string): void => {
+    silences = silences.filter((silent) => silent.workflowId !== workflowId);
+    refusedFor = withAnswered(refusedFor, workflowId, Date.now());
+  };
   /** This Run's deferred hand-offs, in arrival order; never carried (see the module comment). */
   let waiting: readonly EmitReference[] = [];
   /** Accepts the waiting hand-offs that now fit, in order; their chains learn of it when each settles. */
@@ -592,6 +600,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     stepSinceMs: rolling || state.queue.length > 0 || itemsInFlight(state).length > 0 ? steppedMs : null,
     deploymentSinceMs: [...judging].reduce<number | null>((oldest, { sinceMs }) => oldest === null || sinceMs < oldest ? sinceMs : oldest, deploymentSinceMs),
     waiting: waitingRoom(state), notices: state.notices,
+    looksFor: messageSought(state)?.told ?? null, unanswered: { sinceMs: beganMs, messages: toldOf(refusedFor) },
   } : null);
   setHandler(populationBacklogQuery, () => opened ? state.queue.length + itemsInFlight(state).length + waiting.length : null);
 
@@ -973,6 +982,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
       } catch (error) {
         if (error instanceof ScanUnanswered) {
           silences = remembered(silences, { workflowId: error.workflowId, atMs: Date.now() });
+          const sought = messageSought(state);
+          if (sought !== null) refusedFor = withRefused(refusedFor, sought, error.workflowId, Date.now());
           return { kind: "unanswered" };
         }
         if (!failedForGood(error)) throw error;
@@ -1001,6 +1012,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     if (!passes) lineWait = waitBefore;
     [waitBefore, passes] = [lineWait, false];
     if (action.kind === "deliver") heard(action.workflowId);
+    const lookedThrough = answered.kind === "messageScan" ? messageSought(state) : null;
+    if (lookedThrough !== null) refusedFor = withLookedThrough(refusedFor, lookedThrough, Date.now());
     const next = closed(() => answer(port, frame, state, answered, populationCapacity.receivers));
     if (reaches && answered.kind === "reached" && (answered.outcome.kind !== "committed" || answered.outcome.intents.length === 0)) {
       fence.reachedNext(state, next, answered.outcome.kind === "committed");

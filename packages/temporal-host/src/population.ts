@@ -18,6 +18,7 @@
 import { leastScanRefusal } from "@bpmn-lean/kernel";
 
 import { canonicalJson } from "./canonical-json.js";
+import { soughtMessage, type SoughtMessage } from "./unanswered-messages.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerRoom, committedEntry, fittedAtRest, ingressContinuationCode, startIdentity, type IngressFrame } from "./population-carry.js";
@@ -603,6 +604,13 @@ function scope<M>(state: IngressState<M>, selector: SelectorView | null): readon
   if ("deploymentId" in selector) return isRegistered(state, selector.deploymentId) ? [selector.deploymentId] : null;
   const named = inFlight(state).named;
   return named === null ? null : [named];
+}
+
+/** The Message whose receivers the item in flight looks for, `null` where it does something else. */
+export function messageSought<M>(state: IngressState<M>): SoughtMessage | null {
+  if (state.current?.phase.kind !== "messageScan" || state.current.view?.kind !== "publish") return null;
+  const { view } = state.current;
+  return soughtMessage(view, view.definition === null ? null : scope(state, view.definition)?.[0] ?? null);
 }
 
 /** The command in flight once its selector's deployments are known: refused when it names none, else its first scan. */

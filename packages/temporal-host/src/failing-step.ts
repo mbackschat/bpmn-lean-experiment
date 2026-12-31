@@ -1,5 +1,6 @@
 /** What is told of the Workflows whose step fails again and again (`failing-chains.ts` reads it from the server), without the Temporal SDK. */
 import type { SignalNotices } from "./signal-notices.js";
+import type { ToldMessage, UnansweredMessage } from "./unanswered-messages.js";
 import type { WaitingRoom } from "./population-registration.js";
 import type { JsonValue } from "./port.js";
 
@@ -64,14 +65,20 @@ export enum PopulationStandCause {
   DeploymentWaits = "deploymentWaits",
 }
 
+/** An instance by its chain, whose memo tells whose it is, `null` where the server holds none. */
+export type ToldChain = Pick<FailingChain, "workflowId" | "memo">;
+
+/** How often a Message was refused because an instance did not answer (`unanswered-messages.ts`). */
+export type RefusedMessage = Omit<UnansweredMessage, "workflowId"> & Readonly<{ chain: ToldChain }>;
+
 /**
  * `sinceMs` is `null` where the ingress keeps no time: it tells that of a step or a deployment alone, and that of a silent
- * instance is its step's. `chain` is the instance, whose memo tells whose it is, `null` where the server holds none, and
- * `others` how many more the ingress knows by now to be silent.
+ * instance is its step's. `chain` is the instance, `others` how many more the ingress knows by now to be silent, and `message`
+ * the Message that waits for it, `null` where it is a Signal.
  */
 export type PopulationStand =
   | Readonly<{ cause: Exclude<PopulationStandCause, PopulationStandCause.InstanceSilent>; sinceMs: number | null }>
-  | Readonly<{ cause: PopulationStandCause.InstanceSilent; sinceMs: number; chain: Pick<FailingChain, "workflowId" | "memo">; others: number }>;
+  | Readonly<{ cause: PopulationStandCause.InstanceSilent; sinceMs: number; chain: ToldChain; others: number; message: ToldMessage | null }>;
 
 /** What a population tells an operator of itself. */
 export interface PopulationStanding {
@@ -81,6 +88,8 @@ export interface PopulationStanding {
   readonly waiting: WaitingRoom | null;
   /** The newest thrown Signals that did not do what they were sent for. */
   readonly notices: SignalNotices;
+  /** The Messages refused for an instance that did not answer since `sinceMs`, `null` where nobody counts them, the newest last. */
+  readonly unanswered: Readonly<{ sinceMs: number | null; messages: readonly RefusedMessage[] }>;
 }
 
 /** A release that breaks one instance mostly breaks many, and each one told costs a reading of its history. */
