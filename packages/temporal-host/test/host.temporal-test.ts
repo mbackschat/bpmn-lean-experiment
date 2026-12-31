@@ -246,7 +246,8 @@ const firstStart: JsonValue = { kind: "start", commandId: "start", instanceId, v
 const isOpenTask = (name: string) => (snapshot: HostSnapshot): boolean =>
   snapshot.view?.openWaits.some(({ id, userTask }) => id.elementId === name && userTask !== undefined) ?? false;
 
-for (const [where, marked] of [["before", asyncBefore], ["after", asyncAfter]] as const) {
+// What is due already needs no Timer, but one brings the step behind a person's input into a later Workflow Task (`due-steps.ts`).
+for (const [where, marked, timers] of [["before", asyncBefore, 0], ["after", asyncAfter, 1]] as const) {
   test(`job: the host runs the asynchronous continuation ${where} a User Task, and the instance goes on without a caller`, async () => {
     const id = workflowId(`job-${where}`);
     const program = await model(marked(user("T")), user("V"), flows(["Start", "T"], ["T", "V"], ["V", "End"]));
@@ -255,7 +256,7 @@ for (const [where, marked] of [["before", asyncBefore], ["after", asyncAfter]] a
     assert.equal((await client.command(id, completeTask("complete-t", "T", 1))).outcome, "committed");
     await until("the User Task behind it", () => client.hostView(id), isOpenTask("V"));
     const history = await environment.client.workflow.getHandle(id).fetchHistory();
-    assert.equal(history.events?.filter((event) => event.timerFiredEventAttributes != null).length, 1, "one durable timer ran the job");
+    assert.equal(history.events?.filter((event) => event.timerFiredEventAttributes != null).length, timers);
     assert.equal((await client.command(id, completeTask("complete-v", "V", 1))).outcome, "committed");
     assert.equal((await client.result(id)).kind, ResultKind.Ended);
     finished.push(id);
@@ -272,7 +273,7 @@ test("job: a failing job runs again as its retry cycle states until its incident
   const standing = await until("the incident", () => client.hostView(id), (snapshot) => wait(snapshot)?.incident !== undefined);
   assert.deepEqual([wait(standing)?.incident, firesAt(wait(standing))], [{ generation: 1, cancellable: true }, undefined]);
   const fired = (await environment.client.workflow.getHandle(id).fetchHistory()).events?.filter((event) => event.timerFiredEventAttributes != null).length;
-  assert.equal(fired, 2, "the first run and the one the cycle set");
+  assert.equal(fired, 1, "the first run needs none, the one the cycle set does");
   assert.equal((await client.command(id, { kind: "command", commandId: "ready", occurrence: first.id,
     action: { kind: "setVariables", values: [{ name: "ready", value: { kind: "boolean", value: true } }] } } as unknown as JsonValue)).outcome, "committed");
   assert.equal((await client.command(id, { kind: "command", commandId: "retry", occurrence: first.id,

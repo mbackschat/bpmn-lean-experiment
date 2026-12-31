@@ -6,15 +6,15 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
-import type { HostConfig, HostSnapshot } from "../src/host-contract.ts";
+import type { HostConfig } from "../src/host-contract.ts";
 import type { JsonValue } from "../src/port.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
-import { firesAt } from "./fixtures/host-views.ts";
 import { chainOf, hosted, reached, waitsAt } from "./fixtures/hosted-population.ts";
 import { flows, user } from "./fixtures/service-tasks.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { chainCapacity } = await load("capacity") as { chainCapacity: { runWeightBytes: number } };
+const { kernelPort } = await load("kernel-port") as { kernelPort: { timerInput: (timer: { readonly elementId: string }, ...rest: never[]) => unknown } };
 const { ProcessClient } = await load("client") as typeof import("../src/client.ts");
 const { judgedWeightBytes } = await load("run-weight") as typeof import("../src/run-weight.ts");
 
@@ -49,39 +49,39 @@ async function atTask(deadline: boolean, variables: readonly JsonValue[]) {
 }
 
 /** How many dates the first Run of `R` made up for, once 50 seconds had passed in which no Worker ran it. */
-async function datesOfTheFirstRun(deadline: boolean, variables: readonly JsonValue[]): Promise<number> {
+async function datesOfTheFirstRun(context: TestContext, deadline: boolean, variables: readonly JsonValue[]): Promise<number> {
   const { temporal, holds } = await atTask(deadline, variables);
-  const due = (): number | undefined => {
-    const page = temporal.peek(chain, "hostView", 0) as { readonly text: string } | undefined;
-    const waits = page === undefined ? undefined : (JSON.parse(page.text) as HostSnapshot).view?.openWaits;
-    return firesAt(waits?.find(({ id }) => id.elementId === "Tick"));
+  let dates = 0;
+  const { timerInput } = kernelPort;
+  context.after(() => { kernelPort.timerInput = timerInput; });
+  kernelPort.timerInput = (timer, ...rest) => {
+    if (timer.elementId === "Tick" && temporal.run(chain)!.ordinal === 1) dates += 1;
+    return timerInput(timer, ...rest);
   };
-  const first = due()!;
   let over = false;
   holds(({ actor }) => actor === `task ${chain}`);
   temporal.after(50_000, "the test", "the test waited", () => { over = true; });
   assert.ok(await temporal.settle(() => over, { limit: 5_000 }));
   holds(() => false);
-  let last = first;
   assert.ok(await temporal.settle(() => {
     const { ordinal, taskFailure } = temporal.run(chain)!;
     assert.equal(taskFailure, null);
-    if (ordinal === 1) last = due() ?? last;
     return ordinal === 2;
   }, { limit: 5_000 }));
-  return (last - first) / 1_000;
+  kernelPort.timerInput = timerInput;
+  return dates;
 }
 
 test("a Run goes on after fewer steps the larger its state is", async (context) => {
-  markAt(context, 200 * 1_024);
-  const [small, beside] = [await datesOfTheFirstRun(false, []), await datesOfTheFirstRun(false, large)];
+  markAt(context, 64 * 1_024);
+  const [small, beside] = [await datesOfTheFirstRun(context, false, []), await datesOfTheFirstRun(context, false, large)];
   assert.ok(small < 49, `${String(small)} dates beside a small state`);
   assert.ok(beside < 0.75 * small, `${String(beside)} of ${String(small)} dates beside a large state`);
 });
 
 test("a judgement that a Run does not take counts like a step, since a replay judges it again", async (context) => {
   markAt(context, 200 * 1_024);
-  const [alone, behind] = [await datesOfTheFirstRun(false, large), await datesOfTheFirstRun(true, large)];
+  const [alone, behind] = [await datesOfTheFirstRun(context, false, large), await datesOfTheFirstRun(context, true, large)];
   assert.ok(behind < 0.75 * alone, `${String(behind)} dates with a deadline that is judged after each, ${String(alone)} without`);
 });
 

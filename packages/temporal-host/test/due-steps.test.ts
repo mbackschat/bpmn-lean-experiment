@@ -1,0 +1,250 @@
+/**
+ * Which steps that are due go at once and which wait (`due-steps.ts`): how soon a person has their next step, how fast missed dates are
+ * made up for, and how slow a loop stays. The compiled Workflows and clients run on the real kernel over the stand-in for Temporal.
+ */
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+
+import type { JsonValue } from "../src/port.ts";
+import { wireProgram } from "./fixtures/boundary-sequence.ts";
+import { firesAt } from "./fixtures/host-views.ts";
+import { kernelPort, onLateServer } from "./fixtures/late-server.ts";
+import { asyncAfter, asyncBefore, flows, instances, model, service, user } from "./fixtures/service-tasks.ts";
+import { TemporalStandIn, sleep, type Run } from "./temporal-stand-in.ts";
+
+const { chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as { chainCapacity: { runWeightBytes: number; callerWeightBytes: number } };
+
+const plain = (id: string): string => `<bpmn:manualTask id="${id}"/>`;
+const end = (id: string): string => `<bpmn:endEvent id="${id}"/>`;
+const xor = (id: string): string => `<bpmn:exclusiveGateway id="${id}"/>`;
+const split = `<bpmn:parallelGateway id="Split"/>`;
+const thrower = (id: string): string => `<bpmn:intermediateThrowEvent id="${id}"><bpmn:signalEventDefinition id="${id}D" signalRef="S"/></bpmn:intermediateThrowEvent>`;
+const boundary = (id: string, on: string, when: string, interrupts = false): string =>
+  `<bpmn:boundaryEvent id="${id}" attachedToRef="${on}" cancelActivity="${String(interrupts)}"><bpmn:timerEventDefinition id="${id}D">${when}</bpmn:timerEventDefinition></bpmn:boundaryEvent>`;
+const each = (period: string): string => `<bpmn:timeCycle>R/${period}</bpmn:timeCycle>`;
+const duration = (value: string): string => `<bpmn:timeDuration>${value}</bpmn:timeDuration>`;
+/** The flows along each line. */
+const along = (...lines: readonly (readonly string[])[]): string => flows(...lines.flatMap((line) => line.slice(1).map((to, index) => [line[index]!, to] as const)));
+const throwing = (...parts: readonly string[]): Promise<JsonValue> => wireProgram("message", [], parts.join(""), "S");
+const range = (count: number): readonly number[] => Array.from({ length: count }, (_, index) => index);
+
+/** `U`, reminded of each second by `Tick`, beside `Q`, which an automatic step and then `V` follow. */
+const besideReminders = () => model(split, user("U"), boundary("Tick", "U", each("PT1S")), end("End2"), user("Q"), asyncBefore(plain("A")), user("V"), end("End3"),
+  along(["Start", "Split", "U", "End"], ["Tick", "End2"], ["Split", "Q", "A", "V", "End3"]));
+type World = Awaited<ReturnType<typeof onLateServer>>;
+const caughtUp = ({ waits, temporal }: World, id = "Tick"): boolean => waits(id).length > 0 && waits(id).every((wait) => firesAt(wait)! > temporal.now);
+/** The most firings judged at one time, which is in one Workflow Task. */
+const mostAtOnce = ({ judged }: World): number => Math.max(...[...Map.groupBy(judged, ([, , atMs]) => atMs).values()].map(({ length }) => length));
+
+test("ten automatic steps behind a person's completion wait for one Timer together, and those behind services for none", async (context) => {
+  const ids = range(10).map((index) => `A${String(index)}`);
+  const steps = await onLateServer(context, await model(user("Q"), ...ids.map((id) => asyncBefore(plain(id))), user("V"), along(["Start", "Q", ...ids, "V", "End"])));
+  await steps.pass(5_000);
+  steps.complete("Q");
+  const tookMs = await steps.until(() => steps.waits("V").length === 1);
+  assert.ok(tookMs <= 1_001, String(tookMs));
+  await steps.replays();
+  const services = await onLateServer(context, await model(user("Q"), ...ids.map((id) => asyncAfter(service(id))), user("V"), along(["Start", "Q", ...ids, "V", "End"])));
+  await services.pass(5_000);
+  services.complete("Q");
+  assert.equal(await services.until(() => services.waits("V").length === 1), 0);
+  await services.replays();
+});
+
+test("sixty parallel tokens go together, though all are at one element", async (context) => {
+  const world = await onLateServer(context, await model(user("Q"), instances("M", 60, "asyncBefore"), along(["Start", "Q", "M", "End"])));
+  await world.pass(5_000);
+  world.complete("Q");
+  const tookMs = await world.until(() => world.waits("M").filter((wait) => wait.userTask !== undefined).length === 60);
+  assert.ok(tookMs <= 1_001, String(tookMs));
+  await world.replays();
+});
+
+test("the missed dates of a day are made up for in turns of 64, and one that is due only now waits for the next", async (context) => {
+  const world = await onLateServer(context, await model(user("U"), boundary("Tick", "U", each("PT1M")), end("End2"), along(["Start", "U", "End"], ["Tick", "End2"])));
+  await world.outage(86_400_000);
+  const tookMs = await world.until(() => caughtUp(world));
+  assert.ok(tookMs > 20_000 && tookMs < 25_000, String(tookMs));
+  assert.equal(mostAtOnce(world), 64);
+  assert.deepEqual(world.judged.map(([, dateMs]) => dateMs), world.judged.map((_, index) => world.judged[0]![1] + index * 60_000), "each date once");
+  await world.replays();
+});
+
+test("a person beside a catch-up has the next task after one turn, and an input refused meanwhile changes nothing for a replay", async (context) => {
+  const world = await onLateServer(context, await besideReminders());
+  await world.outage(600_000);
+  await world.pass(500);
+  const answer = world.complete("Q");
+  const refused = world.complete("V", 7);
+  assert.ok(await world.until(() => world.waits("V").length === 1) <= 1_001);
+  assert.ok(!caughtUp(world), "the reminders are far from made up for");
+  assert.equal(answer(), "committed");
+  await world.until(() => caughtUp(world));
+  assert.notEqual(refused(), "committed");
+  assert.equal(world.judged.filter(([id]) => id === "Tick").length, new Set(world.judged.map(([id, dateMs]) => `${id} ${String(dateMs)}`)).size - 1, "each date once");
+  await world.replays();
+});
+
+test("two reminders take turns by their dates", async (context) => {
+  const world = await onLateServer(context, await model(user("U"), boundary("Tick", "U", each("PT1S")), boundary("Tock", "U", each("PT2S")), end("End2"), end("End3"),
+    along(["Start", "U", "End"], ["Tick", "End2"], ["Tock", "End3"])));
+  await world.outage(20_000);
+  const begunMs = world.judged.length;
+  assert.equal(begunMs, 0);
+  await world.until(() => caughtUp(world) && caughtUp(world, "Tock"));
+  const first = world.judged[0]![1] - 1_000;
+  assert.deepEqual(world.judged.slice(0, 6).map(([id, dateMs]) => [id, (dateMs - first) / 1_000]), [["Tick", 1], ["Tock", 2], ["Tick", 2], ["Tock", 4], ["Tick", 3], ["Tock", 6]]);
+  await world.replays();
+});
+
+const loops: readonly (readonly [string, () => Promise<JsonValue>, Parameters<typeof onLateServer>[2], (world: World) => number, number])[] = [
+  ["through one automatic step", () => model(user("U"), split, xor("X"), asyncBefore(plain("A")), along(["Start", "Split", "U", "End"], ["Split", "X", "A", "X"])), {},
+    ({ judged }) => judged.length, 21],
+  ["through five automatic steps", () => model(user("U"), split, xor("X"), ...range(5).map((index) => asyncBefore(plain(`A${String(index)}`))),
+    along(["Start", "Split", "U", "End"], ["Split", "X", ...range(5).map((index) => `A${String(index)}`), "X"])), {}, ({ judged }) => judged.length, 25],
+  ["that asks a service", () => model(user("U"), split, xor("X"), asyncAfter(service("S1")), along(["Start", "Split", "U", "End"], ["Split", "X", "S1", "X"])), { services: 50 },
+    ({ calls }) => calls(), 21],
+  ["that throws a Signal", () => throwing(user("U"), split, xor("X"), asyncBefore(plain("A")), thrower("T"), along(["Start", "Split", "U", "End"], ["Split", "X", "A", "T", "X"])), { offers: 30, signals: true },
+    ({ thrown }) => thrown(), 21],
+  ["beside a service that answers all the time", () => model(user("U"), split, xor("X"), asyncBefore(plain("A")), xor("Y"), service("S1"),
+    along(["Start", "Split", "U", "End"], ["Split", "X", "A", "X"], ["Split", "Y", "S1", "Y"])), { services: 50 }, ({ judged }) => judged.length, 21],
+];
+for (const [what, program, options, rounds, most] of loops) {
+  test(`a loop ${what} goes on, and no faster than a step each second`, async (context) => {
+    const world = await onLateServer(context, await program(), options);
+    await world.pass(20_000);
+    assert.ok(rounds(world) <= most && rounds(world) >= most - 3, String(rounds(world)));
+    await world.replays();
+  });
+}
+
+test("a loop that another party answers at once goes no faster than a step each second", async (context) => {
+  const world = await onLateServer(context, await model(split, user("Z"), xor("X"), asyncBefore(plain("A")), user("U"), along(["Start", "Split", "Z", "End"], ["Split", "X", "A", "U", "X"])));
+  const from = world.temporal.now;
+  let rounds = 0;
+  while (world.temporal.now < from + 20_000) {
+    await world.until(() => world.waits("U").length === 1);
+    rounds += 1;
+    const answer = world.complete("U", rounds);
+    await world.until(() => answer() === "committed");
+  }
+  assert.ok(rounds > 17 && rounds < 23, String(rounds));
+  await world.replays();
+});
+
+test("a hundred instances one after another end one a second as the steps of a loop do", async (context) => {
+  const world = await onLateServer(context, await model(user("Q"),
+    service("M").replace("/>", `><bpmn:multiInstanceLoopCharacteristics isSequential="true" camunda:asyncAfter="true"><bpmn:loopCardinality>100</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics></bpmn:serviceTask>`),
+    user("V"), along(["Start", "Q", "M", "V", "End"])));
+  await world.pass(5_000);
+  world.complete("Q");
+  const tookMs = await world.until(() => world.waits("V").length === 1, 200_000);
+  assert.ok(tookMs > 95_000 && tookMs < 105_000, String(tookMs));
+  await world.replays();
+});
+
+test("ten automatic steps that throw Signals are done in seconds beside twenty completions a second", async (context) => {
+  const ids = range(10).map(String);
+  const world = await onLateServer(context, await throwing(split, user("Q"), xor("Y"), user("U"), ...ids.map((id) => asyncBefore(plain(`A${id}`)) + thrower(`T${id}`)), user("V"),
+    along(["Start", "Split", "Q", ...ids.flatMap((id) => [`A${id}`, `T${id}`]), "V", "End"], ["Split", "Y", "U", "Y"])), { offers: 30, signals: true });
+  await world.pass(5_000);
+  let round = 0;
+  const completes = (): void => {
+    if (world.waits("V").length === 1) return;
+    round += 1;
+    world.complete("U", round);
+    world.temporal.after(50, "the test", "the next person", completes);
+  };
+  completes();
+  await world.pass(500);
+  world.complete("Q");
+  const tookMs = await world.until(() => world.waits("V").length === 1);
+  assert.ok(tookMs < 2_000, String(tookMs));
+  assert.ok(round > 10, String(round));
+  await world.replays();
+});
+
+test("Timers that each lead into a step at the kernel's limit are spread over Workflow Tasks", async (context) => {
+  const ids = range(6).map(String);
+  const world = await onLateServer(context, await model(user("U"), ...ids.map((id) => boundary(`T${id}`, "U", duration("PT10S")) + xor(`G${id}`) + plain(`A${id}`) + plain(`B${id}`)),
+    along(["Start", "U", "End"], ...ids.map((id) => [`T${id}`, `G${id}`, `A${id}`, `B${id}`, `G${id}`]))));
+  await world.outage(20_000);
+  await world.until(() => world.snapshot()?.holds.length === 6);
+  assert.ok(mostAtOnce(world) <= 4, String(mostAtOnce(world)));
+  await world.replays();
+});
+
+test("a step of ours that throws takes no completion of a person back", async (context) => {
+  const world = await onLateServer(context, await model(user("Q"), asyncBefore(plain("A")), asyncBefore(plain("Bad")), user("V"), along(["Start", "Q", "A", "Bad", "V", "End"])));
+  const { timerInput } = kernelPort;
+  kernelPort.timerInput = (timer, ...rest) => {
+    if (timer.elementId === "Bad") throw new Error("a fault of ours");
+    return timerInput(timer, ...rest);
+  };
+  await world.pass(5_000);
+  const answer = world.complete("Q");
+  await world.pass(5_000);
+  assert.equal(answer(), "committed");
+  assert.match(String(world.temporal.run("W")!.taskFailure), /a fault of ours/u);
+});
+
+/** The silent service `Asked` and the reminders of `U` in `Sub`, which `Deadline` ends after 200.5 seconds. */
+const silentBesideReminders = () => model(`<bpmn:subProcess id="Sub"><bpmn:startEvent id="SubStart"/><bpmn:parallelGateway id="Fork"/>${service("Asked")}${user("U")}${boundary("Tick", "U", each("PT1S"))}${end("End2")}${end("End3")}`,
+  `${along(["SubStart", "Fork", "Asked", "End3"], ["Fork", "U", "End3"], ["Tick", "End2"]).replaceAll('id="F', 'id="I')}</bpmn:subProcess>`,
+  boundary("Deadline", "Sub", duration("PT200.5S"), true), user("Late"), along(["Start", "Sub", "End"], ["Deadline", "Late", "End"]));
+
+function markAt(context: TestContext, bytes: number): void {
+  const { runWeightBytes } = chainCapacity;
+  context.after(() => { chainCapacity.runWeightBytes = runWeightBytes; });
+  chainCapacity.runWeightBytes = bytes;
+}
+
+test("a full Run that waits for a silent service makes up for the reminders and then lets the deadline free it", async (context) => {
+  const world = await onLateServer(context, await silentBesideReminders(), { services: 1e12 });
+  await world.until(() => world.waits("U").length === 1);
+  markAt(context, 30 * 1_024);
+  await world.outage(400_000);
+  const tookMs = await world.until(() => world.waits("Late").length === 1);
+  assert.ok(tookMs < 8_000, String(tookMs));
+  assert.ok(world.temporal.run("W")!.ordinal > 1);
+  await world.replays();
+});
+
+test("the next Run goes on with the dates that its predecessor had not made up for, each once", async (context) => {
+  const world = await onLateServer(context, await besideReminders());
+  await world.outage(300_000);
+  await world.until(() => world.judged.length >= 64);
+  world.rolls(true);
+  world.complete("Q");
+  await world.until(() => world.temporal.run("W")!.ordinal > 1);
+  world.rolls(false);
+  await world.until(() => caughtUp(world) && world.waits("V").length === 1);
+  const dates = world.judged.filter(([id]) => id === "Tick").map(([, dateMs]) => dateMs);
+  assert.deepEqual(dates, dates.map((_, index) => dates[0]! + index * 1_000));
+  await world.replays();
+});
+
+test("an input and the Timer for what waits come to one Workflow Task, and the step behind that input waits for a later one", async (context) => {
+  const world = await onLateServer(context, await model(split, user("P1"), asyncBefore(plain("A")), user("V"), end("End2"), user("Q"), asyncBefore(plain("B")), user("W1"),
+    along(["Start", "Split", "P1", "A", "V", "End2"], ["Split", "Q", "B", "W1", "End"])));
+  await world.pass(5_000);
+  const first = world.complete("P1");
+  await world.until(() => first() === "committed");
+  world.complete("Q");
+  await world.outage(2_000);
+  await world.until(() => world.waits("V").length === 1);
+  assert.deepEqual(world.judged.map(([id]) => id), ["A"]);
+  await world.until(() => world.waits("W1").length === 1);
+  await world.replays();
+});
+
+test("a replay on the stand-in tells of a Run that decided by what its history does not hold", async () => {
+  let asked = 0;
+  const temporal = new TemporalStandIn({ activities: {}, workflows: { sleeps: async (args: unknown) => {
+    asked += 1;
+    await sleep((args as { readonly ms: number }).ms * asked);
+  } } });
+  const run = temporal.begin("sleeps", { workflowId: "W", args: [{ ms: 5 }] }, null) as Run;
+  assert.ok(await temporal.settle(() => run.status === "COMPLETED"));
+  assert.deepEqual(await temporal.replay(run), { sent: [["timer of 5 ms"], []], again: [["timer of 10 ms"], []] });
+});

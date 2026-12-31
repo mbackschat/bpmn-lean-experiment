@@ -1,5 +1,6 @@
 /**
- * Which Timers of a Run wait though their date has passed, and in what order they go. The three rules:
+ * Which Timers of a Run wait for another one, for the Signals of their instance or for the next Run though their date has passed. How
+ * soon the others go stands in `due-steps.ts`. The three rules:
  *
  * A Timer that was overdue when it was set, and whose firing throws a Signal, waits until the Signals its instance threw
  * before are settled. After an outage an instance fires every date its Timers missed, and it hands Signals on faster than
@@ -82,7 +83,7 @@ export interface WaitingTimers {
  * opened, which is the order of `openWaits`. Those that `rest` are left out, a held step, which fires only once a person
  * releases it, and one that waits for the next Run: no deadline must wait for either.
  */
-function inTurn(view: HostView, rest: ReadonlySet<string>): readonly { readonly key: string; readonly dueMs: number; readonly wait: WaitView }[] {
+export function inTurn(view: HostView, rest: ReadonlySet<string>): readonly { readonly key: string; readonly dueMs: number; readonly wait: WaitView }[] {
   return view.openWaits.flatMap((wait) => {
     const work = hostWork(wait);
     return work?.kind === WorkKind.Timer && !rest.has(work.key) ? [{ key: work.key, dueMs: work.dueMs, wait }] : [];
