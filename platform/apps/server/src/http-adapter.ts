@@ -34,11 +34,15 @@ export type PlatformHttpRoute = (
  */
 export const defaultAnswerLimitMs = 30_000;
 
+/** What a request is told that got no answer in time, `null` for one of an entry that has no words of its own for that. */
+export type UnansweredReply = (request: Request) => Response | null;
+
 export type PlatformHttpServerOptions = Readonly<{
   publicOrigin: string;
   routes: ReadonlyArray<PlatformHttpRoute>;
   reportInternalFailure: InternalFailureReporter;
   answerLimitMs?: number;
+  unanswered?: UnansweredReply;
 }>;
 
 type StreamingRequestInit = RequestInit & Readonly<{
@@ -54,6 +58,7 @@ export function createPlatformHttpServer(
     routes: options.routes,
     reportInternalFailure: options.reportInternalFailure,
     answerLimitMs: options.answerLimitMs ?? defaultAnswerLimitMs,
+    ...(options.unanswered === undefined ? {} : { unanswered: options.unanswered }),
   });
 }
 
@@ -63,12 +68,13 @@ export function createPlatformHttpServerFromValidatedOrigin(
     routes: ReadonlyArray<PlatformHttpRoute>;
     reportInternalFailure: InternalFailureReporter;
     answerLimitMs: number;
+    unanswered?: UnansweredReply;
   }>,
 ): Server {
   const publicOrigin = options.publicOrigin;
   const routes = snapshotRoutes(options.routes);
   const reportInternalFailure = options.reportInternalFailure;
-  const { answerLimitMs } = options;
+  const { answerLimitMs, unanswered = () => null } = options;
   const server = new PlatformHttpServer();
   server.on("request", (incoming, outgoing) => {
     void serveIncomingRequest(
@@ -76,6 +82,7 @@ export function createPlatformHttpServerFromValidatedOrigin(
       routes,
       reportInternalFailure,
       answerLimitMs,
+      unanswered,
       incoming,
       outgoing,
       isRead(incoming.method) ? server.signalOfRead(outgoing) : null,
@@ -119,6 +126,7 @@ async function serveIncomingRequest(
   routes: ReadonlyArray<PlatformHttpRoute>,
   reportInternalFailure: InternalFailureReporter,
   answerLimitMs: number,
+  unansweredReply: UnansweredReply,
   incoming: IncomingMessage,
   outgoing: ServerResponse,
   signal: AbortSignal | null,
@@ -132,8 +140,9 @@ async function serveIncomingRequest(
       error,
     });
   };
+  let request: Request | undefined;
   try {
-    const request = createFetchRequest(publicOrigin, incoming, signal);
+    request = createFetchRequest(publicOrigin, incoming, signal);
     const response = await answerWithin(answerLimitMs, incoming, dispatch(routes, request), report)
       ?? errorResponse(404, PublicApiErrorCode.NotFound, "Resource not found.");
     await writeFetchResponse(request.method, response, outgoing);
@@ -145,7 +154,8 @@ async function serveIncomingRequest(
       }
       return;
     }
-    const response = errorResponse(
+    const unansweredResponse = isUnanswered(error) && request !== undefined ? unansweredReply(request) : null;
+    const response = unansweredResponse ?? errorResponse(
       500,
       PublicApiErrorCode.InternalFailure,
       isUnanswered(error) ? "The request got no answer in time. It may still take effect." : "Internal server error.",
@@ -278,6 +288,11 @@ async function writeFetchResponse(
   response: Response,
   outgoing: ServerResponse,
 ): Promise<void> {
+  if (outgoing.destroyed) {
+    // The client hung up before.
+    await response.body?.cancel();
+    return;
+  }
   outgoing.statusCode = response.status;
   for (const [name, value] of response.headers) {
     if (name !== "set-cookie") {
@@ -299,7 +314,16 @@ async function writeFetchResponse(
     outgoing.end();
     return;
   }
-  await pipeline(Readable.fromWeb(response.body), outgoing);
+  try {
+    await pipeline(Readable.fromWeb(response.body), outgoing);
+  } catch (error: unknown) {
+    if (!isHangUp(error)) throw error;
+  }
+}
+
+/** Whether the client hung up within the answer. A body that fails has an error of its own. */
+function isHangUp(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ERR_STREAM_PREMATURE_CLOSE";
 }
 
 function errorResponse(

@@ -201,6 +201,7 @@ The operations group [searches the process instances by a business key](../../..
 
 - `GET /api/v1/process-instances` takes the new optional parameter `businessKey`, and answers 403 to everybody outside that group who sends it.
 - `PUT /api/v1/message-start-publications/{publicationId}` takes the new optional field `businessKey`. A start without it is what it was, and a repeat of one from before the update is still recognized; one that now names a key is answered with 409, whose message says how to retry.
+- The same request and its `GET` answer 503 with the error code `startUndecided` and `Retry-After` where the engine tells nothing of a start that may have been sent, where they answered 500 `internalFailure` before. The same request again cannot start a second instance.
 - For the operations group the answer of the search has the new optional field `businessKeys`, which a strict reader of the former answer refuses.
 
 ### Incidents of steps with input values
@@ -239,7 +240,17 @@ A version offers each Message once, for its channel and correlation key, however
 - **The address** is `PUT /api/v1/definitions/{processId}/versions/{version}/correlated-messages/publications/{commandId}`. The former one, with the ID of an element before `publications`, is answered 404.
 - **The body** needs `channel` and `correlationKeyId` beside `payload`, as `GET …/correlated-messages` gives them for the Message.
 - **In the answers** the list `catches` takes the place of `catchEventId`. Each entry has the `elementId`, and `calledProcess` where another file brought the element.
+- **What became of it** is told in `resolution` by other kinds than before. `capacity` and `infrastructureIndeterminate` are gone, and a strict reader of the former answers refuses the new ones:
+  - `semantic` is the engine's own answer, which it keeps for the same `commandId`. Beside `committed`, `rejectedNoMatch` and `rejectedAmbiguous`, its `outcome.kind` can be `refused`, with the engine's `refusal` and in `target` the instance that still waits (`null` where none was chosen), `rejectedNoLongerWaiting` for an instance that went on or ended first, and `rejectedKeyUnreadable` where an instance of the version waits with a key that has no text, with that instance in `target` (`null` where nobody could tell which). In all but `committed` no instance changed.
+  - `notTaken` means that the engine had no room at that moment. Nothing changed, and the same request can be sent again. It was 503 `correlationUnavailable` before.
+  - `notAccepted` means that this sending changed nothing and that the engine does not accept it as things stand, also because it stands still until an operator acts; `code` is for whoever runs the platform.
+  - `indeterminate` means that nobody knows. Send the same request again: the engine does not deliver it twice. It was 500 `internalFailure` before.
+- **The status** is `200` only where the Message was delivered. `rejectedNoMatch` and `rejectedAmbiguous` were `200` too, so a program that reads the status alone took them for a delivery. The body is the publication under each status, and [the specification](../../../docs/BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#correlated-messages-of-a-version) lists them: `409` where no instance was found, several were, or the one found could not take it, `422` where the engine refused it, and `503` for `notTaken`, `notAccepted` and `indeterminate`, with `Retry-After` where the same request again helps. A request that got no answer in time is `503` with the error code `engineUnanswered`. It was `500` before.
 - **A publication whose outcome was unknown** is not repeated after the update. Only the engine kept it, and [the update replaces the engine](#what-an-update-replaces), with the instance that the Message may have reached. Repeat it before the update, at the former address with the same `commandId` and body.
+
+### Versions without a diagram
+
+`GET /api/v1/definitions/{processId}/versions/{version}/presentation` answers 404 with the new error code `noDiagram` where the file contains no drawing and the platform cannot draw it, as for a file with more than one process or with a call activity, and where the file's own drawing leaves out a part of the process. The message says which. It was 500 `internalFailure` before, with a line in the operator log at each look. No migration belongs to it.
 
 ### Incidents in called processes
 

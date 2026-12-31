@@ -27,6 +27,14 @@ export function isEngineRefusalReason(reason: unknown): reason is EngineRefusalR
   return typeof reason === "string" && Object.hasOwn(reasons, reason);
 }
 
+/** Reads the optional `refusalReason` that stands beside a refusal told by its code alone. */
+export function decodeRefusalReason(value: object, label: string): Readonly<{ refusalReason?: EngineRefusalReason }> {
+  if (!Object.hasOwn(value, "refusalReason")) return {};
+  const refusalReason = readOwn(value, "refusalReason");
+  if (!isEngineRefusalReason(refusalReason)) throw new TypeError(`${label}.refusalReason is not public`);
+  return { refusalReason };
+}
+
 export function decodeEngineRefusal(value: unknown, label: string): EngineRefusal {
   requireObject(value, label);
   const isExplained = Object.hasOwn(value, "reason");

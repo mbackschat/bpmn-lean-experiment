@@ -10,10 +10,10 @@ import {
   operatorAuditExportFormat,
 } from "./operator-audit-export.js";
 import type { InstanceReleaseAudit, OperatorAuditExport } from "./operator-audit-export.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { sameCanonicalJsonBytes, serializeCanonicalJsonValue } from "./canonical-json.js";
-import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
+import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { decodeUnknownInstanceCause, requireReleaseId } from "./unknown-instances.js";
 import { requireBoolean } from "./work-task-snapshot-decoders.js";
 import { decodeWorkAuditEvent } from "./work-task-decoders.js";

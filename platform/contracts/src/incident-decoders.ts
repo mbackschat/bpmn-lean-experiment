@@ -40,7 +40,7 @@ import type {
   PublicIncidentSnapshot,
   PublicRetryIncidentInteraction,
 } from "./incidents.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import { decodePublicUnreadInstances } from "./unread-instances.js";
 import { decodeScriptFailure } from "./script-failures.js";
 import { decodePublicUnsupportedIncidents } from "./unsupported-entries.js";

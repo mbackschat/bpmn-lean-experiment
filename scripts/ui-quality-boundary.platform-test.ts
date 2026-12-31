@@ -232,7 +232,7 @@ test("diagram visual evidence waits for the completed render and marker mutation
 
   assert.match(
     component,
-    /data-diagram-status=\{rendering \? "rendering" : renderError === null \? "ready" : "failed"\}/u,
+    /data-diagram-status=\{rendering \? "rendering" : renderError === null \? "ready" : hasNoDiagram\(renderError\) \? "none" : "failed"\}/u,
   );
   assert.match(fixtures, /\[data-ui="definition-diagram-surface"\]\[data-diagram-status="ready"\]/u);
   assert.doesNotMatch(fixtures, /Rendering diagram[\s\S]{0,160}\.catch\(\(\) => undefined\)/u);

@@ -4,7 +4,7 @@ import {
   engineTooMuchDataCodes, engineTooMuchForScriptCode, engineValueTooLargeCodes,
 } from "@bpmn-lean/engine-api";
 import { CompletionRefusalReason, isEngineRefusalReason } from "@bpmn-lean/platform-contracts";
-import type { EngineRefusal } from "@bpmn-lean/platform-contracts";
+import type { EngineRefusal, EngineRefusalReason } from "@bpmn-lean/platform-contracts";
 
 import { commandOutcome } from "./process-command-result.js";
 
@@ -26,10 +26,16 @@ export function refusalReason(code: string | null): CompletionRefusalReason | nu
   return code === engineTooManyTimersCode ? CompletionRefusalReason.TooManyTimers : null;
 }
 
+/** The reason that `code` has whatever the engine refused, `null` where the platform has no words for it. */
+export function engineRefusalReason(code: string | null): EngineRefusalReason | null {
+  const reason = refusalReason(code);
+  return isEngineRefusalReason(reason) ? reason : null;
+}
+
 /** The public refusal of what the engine answered with `outcome`, any but `committed`, and `code`. */
 export function engineRefusal(outcome: string, code: string | null): EngineRefusal {
   const refused = commandOutcome(outcome);
   if (refused === "committed") throw new TypeError("what the engine committed is no refusal");
-  const reason = refusalReason(code);
-  return { outcome: refused, code: code === null ? null : codeWord(code), ...(isEngineRefusalReason(reason) ? { reason } : {}) };
+  const reason = engineRefusalReason(code);
+  return { outcome: refused, code: code === null ? null : codeWord(code), ...(reason === null ? {} : { reason }) };
 }

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  CompletionRefusalReason,
+  correlatedMessagePublicationAnswer,
   CorrelatedMessageApiErrorCodes,
   decodeDefinitionCorrelatedMessageCapabilities,
   decodeDefinitionCorrelatedMessagePublication,
@@ -16,6 +18,7 @@ import {
   PublicApiErrorCode,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  DefinitionCorrelatedMessageOutcome,
   DefinitionCorrelatedMessageCapabilities,
   DefinitionCorrelatedMessagePublication,
   DeployedDefinitionVersion,
@@ -204,71 +207,37 @@ test("decodes committed, no-match, and ambiguous semantic resolutions", () => {
   }
 });
 
-test("decodes capacity and infrastructure resolutions without host identity", () => {
+test("decodes each way in which a Message was not delivered, without host identity", () => {
+  const refusal = { outcome: "unsupported", code: "host.capacity.pendingTimers", reason: CompletionRefusalReason.TooManyTimers } as const;
+  const target = { processInstanceId: "process-instance-42" };
   const publications = [
-    {
-      definition,
-      correlatedMessage,
-      resolution: {
-        kind: DefinitionCorrelatedMessageResolutionKind.Capacity,
-        commandId: "command/42",
-        ingressOrdinal: null,
-        failure: {
-          kind: "publicationQueue",
-          measure: "count",
-          configuredBound: 32,
-          observedValue: 33,
-        },
-      },
-    },
-    {
-      definition,
-      correlatedMessage,
-      resolution: {
-        kind: DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate,
-        commandId: "command/42",
-        ingressOrdinal: null,
-        phase: "candidateFanout",
-        target: null,
-        failure: { kind: "unconfirmed" },
-      },
-    },
-    {
-      definition,
-      correlatedMessage,
-      resolution: {
-        kind: DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate,
-        commandId: "command/42",
-        ingressOrdinal: 7,
-        phase: "resultRecovery",
-        target: null,
-        failure: {
-          kind: "capacity",
-          boundary: "queryResponse",
-          configuredBound: 65_536,
-          observedValue: 65_537,
-        },
-      },
-    },
-    {
-      definition,
-      correlatedMessage,
-      resolution: {
-        kind: DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate,
-        commandId: "command/42",
-        ingressOrdinal: 7,
-        phase: "targetDelivery",
-        target: { processInstanceId: "process-instance-42" },
-        failure: { kind: "targetInconsistent" },
-      },
-    },
+    semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable, target }),
+    semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable, target: null }),
+    semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoLongerWaiting, target }),
+    semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target, refusal }),
+    semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target: null, refusal: { outcome: "rejected", code: "some-code" } }),
+    { definition, correlatedMessage, resolution: { kind: DefinitionCorrelatedMessageResolutionKind.NotTaken, commandId: "command/42", code: "host.population.queueFull" } },
+    { definition, correlatedMessage, resolution: { kind: DefinitionCorrelatedMessageResolutionKind.NotAccepted, commandId: "command/42", code: "definition-not-deployed" } },
+    { definition, correlatedMessage, resolution: { kind: DefinitionCorrelatedMessageResolutionKind.Indeterminate, commandId: "command/42" } },
   ] as const satisfies readonly DefinitionCorrelatedMessagePublication[];
 
-  for (const publication of publications) {
-    const decoded = decodeDefinitionCorrelatedMessagePublication(publication);
-    assert.deepEqual(decoded, publication);
-    assert.equal("workflowId" in decoded.resolution, false);
-  }
+  for (const publication of publications) assert.deepEqual(decodeDefinitionCorrelatedMessagePublication(publication), publication);
+});
+
+test("only a delivered Message has a status of success, and a status that asks for a repeat has a pause where waiting helps", () => {
+  const { Semantic, NotTaken, NotAccepted, Indeterminate } = DefinitionCorrelatedMessageResolutionKind;
+  const { Committed, RejectedNoMatch, RejectedAmbiguous, RejectedKeyUnreadable, RejectedNoLongerWaiting, Refused } = DefinitionCorrelatedMessageSemanticOutcomeKind;
+  const target = { processInstanceId: "process-instance-42" };
+  const semantic = (outcome: DefinitionCorrelatedMessageOutcome) =>
+    correlatedMessagePublicationAnswer({ kind: Semantic, commandId: "command", ingressOrdinal: 1, outcome });
+  assert.deepEqual(semantic({ kind: Committed, target }), { status: 200 });
+  for (const kind of [RejectedNoMatch, RejectedAmbiguous] as const) assert.deepEqual(semantic({ kind }), { status: 409 }, kind);
+  assert.deepEqual(semantic({ kind: RejectedNoLongerWaiting, target }), { status: 409 });
+  assert.deepEqual(semantic({ kind: RejectedKeyUnreadable, target: null }), { status: 409 });
+  assert.deepEqual(semantic({ kind: Refused, target, refusal: { outcome: "rejected", code: null } }), { status: 422 });
+  assert.deepEqual(correlatedMessagePublicationAnswer({ kind: NotTaken, commandId: "command", code: "full" }), { status: 503, retryAfterSeconds: 5 });
+  assert.deepEqual(correlatedMessagePublicationAnswer({ kind: NotAccepted, commandId: "command", code: "conflict" }), { status: 503 });
+  assert.deepEqual(correlatedMessagePublicationAnswer({ kind: Indeterminate, commandId: "command" }), { status: 503, retryAfterSeconds: 5 });
 });
 
 test("rejects private targets and impossible resolution combinations", () => {
@@ -301,35 +270,20 @@ test("rejects private targets and impossible resolution combinations", () => {
       message: /committed target must contain exactly its public fields/u,
     },
     {
-      value: {
-        ...committed,
-        resolution: {
-          kind: "infrastructureIndeterminate",
-          commandId: "command/42",
-          ingressOrdinal: 7,
-          phase: "candidateFanout",
-          target: { processInstanceId: "process-instance-42" },
-          failure: { kind: "targetInconsistent" },
-        },
-      },
-      message: /targetInconsistent requires targetDelivery/u,
+      value: { ...committed, resolution: { ...committed.resolution, outcome: { kind: "rejectedNoLongerWaiting", target: null } } },
+      message: /rejectedNoLongerWaiting target must be/u,
     },
     {
-      value: {
-        ...committed,
-        resolution: {
-          kind: "capacity",
-          commandId: "command/42",
-          ingressOrdinal: 1,
-          failure: {
-            kind: "publicationLedger",
-            measure: "canonicalBytes",
-            configuredBound: 32,
-            observedValue: 33,
-          },
-        },
-      },
-      message: /capacity resolution.ingressOrdinal must be null/u,
+      value: { ...committed, resolution: { ...committed.resolution, outcome: { kind: "refused", target: null, refusal: { outcome: "rejected", code: null, reason: "taskNotOpen" } } } },
+      message: /refusal\.reason is not public/u,
+    },
+    {
+      value: { ...committed, resolution: { kind: "notTaken", commandId: "command/42", code: "" } },
+      message: /code must not be empty/u,
+    },
+    {
+      value: { ...committed, resolution: { kind: "indeterminate", commandId: "command/42", code: "private" } },
+      message: /indeterminate resolution must contain exactly its public fields/u,
     },
   ];
 
@@ -406,7 +360,7 @@ test("rejects malformed or noncanonical correlated Message route identities", ()
   );
 });
 
-test("answers 503 correlationUnavailable on top of the ordinary route errors, and only there", () => {
+test("answers 503 correlationUnavailable and engineUnanswered on top of the ordinary route errors, and only there", () => {
   assert.deepEqual(CorrelatedMessageApiErrorCodes, [
     PublicApiErrorCode.InvalidRequest,
     PublicApiErrorCode.MethodNotAllowed,
@@ -416,6 +370,7 @@ test("answers 503 correlationUnavailable on top of the ordinary route errors, an
     PublicApiErrorCode.InternalFailure,
     PublicApiErrorCode.Conflict,
     PublicApiErrorCode.CorrelationUnavailable,
+    PublicApiErrorCode.EngineUnanswered,
   ]);
   for (const code of CorrelatedMessageApiErrorCodes) {
     const input = { error: { code, message: `${code} response` } };

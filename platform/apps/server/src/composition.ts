@@ -32,6 +32,7 @@ import {
   ConfirmedProcessInstancePublicationService,
   ConfirmedProcessInstanceState,
   DefinitionCorrelatedMessageHttpRoutes,
+  unansweredCorrelatedMessage,
   DefinitionCorrelatedMessageService,
   DefinitionDeploymentService,
   DefinitionHttpRoutes,
@@ -757,6 +758,7 @@ async function createLocalPlatformServer(
       publicOrigin: snapshot.publicOrigin,
       reportInternalFailure,
       answerLimitMs,
+      unanswered: unansweredCorrelatedMessage,
       routes: [
         (request) => operatorAuditRoutes.handle(request),
         (request) => incidentRoutes.handle(request),

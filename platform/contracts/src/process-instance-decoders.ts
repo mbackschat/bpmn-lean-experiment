@@ -11,10 +11,10 @@ import {
 import type {
   ProcessInstanceStartFailure,
   ProcessInstanceStartResult,
-  PublicProcessInstanceIdentity,
   RejectedProcessInstanceStartResult,
   StartedProcessInstanceResult,
 } from "./process-instances.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import { decodeEngineRefusal } from "./engine-refusals.js";
 import type { EngineRefusal } from "./engine-refusals.js";
 
@@ -56,25 +56,6 @@ function decodeStartedResult(value: object): StartedProcessInstanceResult {
     status: ProcessInstanceStartStatus.Started,
     contentCompared,
     instance: decodePublicProcessInstanceIdentity(readOwn(value, "instance")),
-  };
-}
-
-/** Decodes one semantic Process-instance identity and its exact definition. */
-export function decodePublicProcessInstanceIdentity(
-  value: unknown,
-  label = "instance",
-): PublicProcessInstanceIdentity {
-  requireObject(value, label);
-  requireExactKeys(value, label, ["definition", "processInstanceId"]);
-  return {
-    processInstanceId: requireNonemptyString(
-      readOwn(value, "processInstanceId"),
-      `${label}.processInstanceId`,
-    ),
-    definition: decodeDeployedDefinitionVersion(
-      readOwn(value, "definition"),
-      `${label}.definition`,
-    ),
   };
 }
 

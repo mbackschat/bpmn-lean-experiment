@@ -25,6 +25,7 @@ import {
   sourceContainsBpmnDiagram,
 } from "./xml-boundary.js";
 
+export { LayoutLimit, LayoutUnsupportedError } from "./layout-limit.js";
 export { readStepsOfFile } from "./step-names.js";
 export type { StepsOfFile } from "./step-names.js";
 export { BPMN_AUTO_LAYOUT_EFFECTIVE_GENERATOR_SHA256 } from "./generator-identity.js";
@@ -57,6 +58,7 @@ export interface BpmnPresentationAdapter {
     processId: string,
   ): Promise<SourceDiagramResolution>;
 
+  /** Rejects with `LayoutUnsupportedError` for a source that it does not draw. */
   generate(
     sourceXml: string,
     processId: string,

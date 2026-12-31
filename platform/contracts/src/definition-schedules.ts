@@ -2,6 +2,7 @@ import type {
   DeployedDefinitionVersion,
   PublicTimerStartCapability,
 } from "./definitions.js";
+import type { EngineRefusalReason } from "./engine-refusals.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
 /** Public terminal and pending states of one immutable definition schedule. */
@@ -49,6 +50,8 @@ export type DefinitionSchedule =
       instance: null;
       /** The engine's refusal code, such as `timer-start-superseded`. */
       refusal: string;
+      /** Why, where the platform has words for the code. */
+      refusalReason?: EngineRefusalReason;
     }>)
   | (DefinitionScheduleBase & Readonly<{
       status: typeof DefinitionScheduleStatus.Missed;

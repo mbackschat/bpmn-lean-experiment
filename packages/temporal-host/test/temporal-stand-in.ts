@@ -321,7 +321,7 @@ export interface StandInOptions {
   readonly activities: Activities;
   /** The verdict of the Worker on an instance's program, the kernel's own without it. */
   readonly verdict?: () => ProgramVerdict;
-  /** The Activity that judges a program to be registered, the kernel's own admission without it: its thread would answer in no order the scheduler knows. */
+  /** The Activity that judges a program to be registered, the kernel's own admission without it: its process would answer in no order the scheduler knows. */
   readonly judges?: (request: { readonly program: JsonValue }) => Promise<ProgramVerdict>;
   readonly scheduler?: Scheduler;
   /** A short name for a Workflow ID in labels; its type and arguments tell one from another. */

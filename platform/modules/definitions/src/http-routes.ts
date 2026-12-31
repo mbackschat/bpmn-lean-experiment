@@ -20,6 +20,8 @@ import type {
   ResolvedBpmnDiagramPresentation,
 } from "@bpmn-lean/platform-contracts";
 
+import { LayoutLimit, LayoutUnsupportedError } from "@bpmn-lean/platform-bpmn-definition-projection";
+import { DefinitionDrawingUnusableError } from "./definition-presentation-contracts.js";
 import {
   definitionDecisionFilesDriftCode, definitionDeploymentsFullCode, definitionMessageNameTakenCode, engineDeploymentCapacity,
 } from "@bpmn-lean/platform-engine-gateway";
@@ -559,13 +561,17 @@ export class DefinitionHttpRoutes {
     if (this.#presentationService === undefined) {
       throw new Error("definition presentation service is unavailable");
     }
-    const result = await this.#presentationService.resolve({
-      processId: decodeProcessId(rawProcessId),
-      version: parsePositiveVersion(rawVersion),
-    });
-    return result === null
-      ? errorResponse(404, PublicApiErrorCode.NotFound, "The definition version was not found.")
-      : jsonResponse(200, result);
+    const reference = { processId: decodeProcessId(rawProcessId), version: parsePositiveVersion(rawVersion) };
+    try {
+      const result = await this.#presentationService.resolve(reference);
+      return result === null
+        ? errorResponse(404, PublicApiErrorCode.NotFound, "The definition version was not found.")
+        : jsonResponse(200, result);
+    } catch (error: unknown) {
+      if (error instanceof LayoutUnsupportedError) return errorResponse(404, PublicApiErrorCode.NoDiagram, noDiagram(reference, error.limit));
+      if (error instanceof DefinitionDrawingUnusableError) return errorResponse(404, PublicApiErrorCode.NoDiagram, unusableDrawing(reference));
+      throw error;
+    }
   }
 }
 
@@ -653,6 +659,29 @@ function noMoreDeployments({ processId, version }: DefinitionReference): string 
 function replacedVersion({ definition: { processId, version }, evidence }: DefinitionEngineRegistrationError): string {
   return `Version ${version} of ${processId} cannot come into use any more and is not listed. ${evidence ?? `Another file of ${processId} was deployed before the engine took it.`} ` +
     "Look at the current version first; if yours is to be the current one, send the file again.";
+}
+
+function noDiagram({ processId, version }: DefinitionReference, limit: LayoutLimit): string {
+  return `The file of ${processId}, version ${version}, contains no drawing, and the platform cannot draw it because the file ${undrawn(limit)}. ` +
+    "That changes nothing in how the version runs. To see a diagram, draw the file in a BPMN editor and deploy it as a new version.";
+}
+
+function unusableDrawing({ processId, version }: DefinitionReference): string {
+  return `The file of ${processId}, version ${version}, contains a drawing that cannot be shown: it leaves out a part of this process or all of it, draws a part twice, or is not valid. ` +
+    "That changes nothing in how the version runs. To see a diagram, complete the drawing in a BPMN editor and deploy the file as a new version.";
+}
+
+function undrawn(limit: LayoutLimit): string {
+  switch (limit) {
+    case LayoutLimit.SeveralProcesses: return "has more than one process";
+    case LayoutLimit.Collaboration: return "has pools";
+    case LayoutLimit.CallActivity: return "has a call activity";
+    case LayoutLimit.DataStore: return "has a data store";
+    case LayoutLimit.Group: return "has a group";
+    case LayoutLimit.TextAnnotation: return "has a text annotation";
+    case LayoutLimit.Association: return "has an association without two drawn ends";
+    case LayoutLimit.SeveralDataSources: return "has a data association with several sources";
+  }
 }
 
 function notRestorable({ processId, version }: DefinitionReference): string {

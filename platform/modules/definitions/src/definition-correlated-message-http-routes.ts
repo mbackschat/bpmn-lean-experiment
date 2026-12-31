@@ -1,6 +1,8 @@
 import {
   CallerIdentifierTooLongError,
   CorrelatedMessageApiErrorCodes,
+  correlatedMessagePublicationAnswer,
+  correlatedMessageRetrySeconds,
   decodePutDefinitionCorrelatedMessagePublicationRequest,
   matchDefinitionCorrelatedMessagePublicationPath,
   matchDefinitionCorrelatedMessagesPath,
@@ -10,6 +12,7 @@ import {
   singleTextBodyByteLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  DefinitionCorrelatedMessagePublication,
   InternalFailureReporter,
   PublicApiErrorResponse,
   PutDefinitionCorrelatedMessagePublicationRequest,
@@ -92,7 +95,8 @@ export class DefinitionCorrelatedMessageHttpRoutes {
       });
       switch (result.status) {
         case DefinitionCorrelatedMessagePublishStatus.Resolved:
-          return jsonResponse(200, result.publication);
+          if ("cause" in result) this.#report(request, result.cause);
+          return publicationResponse(result.publication);
         case DefinitionCorrelatedMessagePublishStatus.DefinitionNotFound:
           return notFound("The definition version was not found.");
         case DefinitionCorrelatedMessagePublishStatus.CapabilityNotFound:
@@ -119,14 +123,38 @@ export class DefinitionCorrelatedMessageHttpRoutes {
     if (error instanceof DefinitionCorrelatedMessageUnavailableError) {
       return correlationUnavailable();
     }
-    reportInternalFailure(
-      this.#reportInternalFailure,
-      "DefinitionCorrelatedMessageHttpRoutes",
-      request,
-      error,
-    );
+    this.#report(request, error);
     return internalFailure();
   }
+
+  #report(request: Request, error: unknown): void {
+    reportInternalFailure(this.#reportInternalFailure, "DefinitionCorrelatedMessageHttpRoutes", request, error);
+  }
+}
+
+/**
+ * What a publication is told whose request got no answer in time, `null` for any other request. The Message may be on its way still,
+ * as where the engine told that it does not know, so the status is the same.
+ */
+export function unansweredCorrelatedMessage(request: Request): Response | null {
+  if (request.method !== "PUT") return null;
+  try {
+    if (matchDefinitionCorrelatedMessagePublicationPath(new URL(request.url).pathname) === null) return null;
+  } catch {
+    return null;
+  }
+  const body = {
+    error: {
+      code: PublicApiErrorCode.EngineUnanswered,
+      message: "The request got no answer in time, and the Message may still be delivered. Send exactly the same request again: the answer then tells what became of it, and it is not delivered twice.",
+    },
+  } as const satisfies PublicApiErrorResponse<typeof CorrelatedMessageApiErrorCodes[number]>;
+  return jsonResponse(503, body, { "retry-after": String(correlatedMessageRetrySeconds) });
+}
+
+function publicationResponse(publication: DefinitionCorrelatedMessagePublication): Response {
+  const { status, retryAfterSeconds } = correlatedMessagePublicationAnswer(publication.resolution);
+  return jsonResponse(status, publication, retryAfterSeconds === undefined ? {} : { "retry-after": String(retryAfterSeconds) });
 }
 
 async function readPublicationRequest(
@@ -168,10 +196,7 @@ function correlationUnavailable(): Response {
       message: "The deployment does not serve correlated Messages.",
     },
   } as const satisfies PublicApiErrorResponse<typeof CorrelatedMessageApiErrorCodes[number]>;
-  return new Response(JSON.stringify(body), {
-    status: 503,
-    headers: { "content-type": "application/json; charset=utf-8" },
-  });
+  return jsonResponse(503, body);
 }
 
 function invalidRequest(message: string): HttpRequestFailure {

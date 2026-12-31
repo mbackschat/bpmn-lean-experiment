@@ -7,6 +7,11 @@ type Population = EngineHost["population"];
 /** The codes with which a population that stands refuses a request. */
 const standing: ReadonlySet<string> = new Set([enginePopulationStandsCode, engineShardLostCode]);
 
+/** Whether a request was not taken for a reason that only whoever runs the platform ends, however long one waits. */
+export function needsOperator(code: string): boolean {
+  return standing.has(code);
+}
+
 /**
  * `population`, whose errors say so when it was never created, ended or stands; every other failure stays as it is. A
  * request it does not take while it stands stays a refusal for the moment, which nobody logs, so `reportFailure` is told.

@@ -4,11 +4,12 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { createElement } from "react";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
 import {
+  CompletionRefusalReason,
   DefinitionCorrelatedMessageResolutionKind,
   DefinitionCorrelatedMessageSemanticOutcomeKind,
 } from "@bpmn-lean/platform-contracts";
@@ -16,6 +17,8 @@ import type {
   DefinitionCorrelatedMessagePublication,
   PublicCorrelatedMessageCapability,
 } from "@bpmn-lean/platform-contracts";
+
+import { pageOf } from "./hook-page.ts";
 
 const dependencies = [
   "react/jsx-runtime",
@@ -62,6 +65,7 @@ for (const dependency of dependencies) {
 const panelModule = await import(
   `data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`
 ) as Readonly<{
+  CorrelatedMessagePanel: ComponentType<object>;
   CorrelatedMessagePublicationResult: ComponentType<Readonly<{
     publication: DefinitionCorrelatedMessagePublication;
   }>>;
@@ -70,7 +74,7 @@ const panelModule = await import(
     failure: Readonly<{ kind: "unavailable" | "error"; message: string }>;
   }>>;
 }>;
-const { CorrelatedMessageCapability, CorrelatedMessageFailureNotice, CorrelatedMessagePublicationResult } = panelModule;
+const { CorrelatedMessagePanel, CorrelatedMessageCapability, CorrelatedMessageFailureNotice, CorrelatedMessagePublicationResult } = panelModule;
 
 const base = {
   definition: {
@@ -150,45 +154,88 @@ test("renders unique, zero, and ambiguous outcomes as distinct user-visible stat
   }
 });
 
-test("renders capacity and infrastructure uncertainty without claiming semantic rejection", () => {
-  const capacity = {
-    ...base,
-    resolution: {
-      kind: DefinitionCorrelatedMessageResolutionKind.Capacity,
-      commandId: "command/42",
-      ingressOrdinal: null,
-      failure: {
-        kind: "publicationQueue",
-        measure: "count",
-        configuredBound: 32,
-        observedValue: 33,
-      },
-    },
-  } as const satisfies DefinitionCorrelatedMessagePublication;
-  const uncertain = {
-    ...base,
-    resolution: {
-      kind: DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate,
-      commandId: "command/42",
-      ingressOrdinal: 7,
-      phase: "resultRecovery",
-      target: null,
-      failure: { kind: "unconfirmed" },
-    },
-  } as const satisfies DefinitionCorrelatedMessagePublication;
+const told = (resolution: DefinitionCorrelatedMessagePublication["resolution"]): string =>
+  renderToStaticMarkup(createElement(CorrelatedMessagePublicationResult, { publication: { ...base, resolution } })).replaceAll("<!-- -->", "").replaceAll("&#x27;", "'");
+const outcome = (value: Parameters<typeof semantic>[0]): string => told(semantic(value).resolution);
+const target = { processInstanceId: "semantic-instance-42" };
+const { Refused, RejectedNoLongerWaiting, RejectedKeyUnreadable } = DefinitionCorrelatedMessageSemanticOutcomeKind;
 
-  const capacityHtml = renderToStaticMarkup(createElement(
-    CorrelatedMessagePublicationResult,
-    { publication: capacity },
-  ));
-  const uncertainHtml = renderToStaticMarkup(createElement(
-    CorrelatedMessagePublicationResult,
-    { publication: uncertain },
-  ));
-  assert.match(capacityHtml, /Publication not accepted/u);
-  assert.match(uncertainHtml, /Delivery indeterminate/u);
-  assert.match(uncertainHtml, /Retry the same command/u);
-  assert.doesNotMatch(`${capacityHtml}${uncertainHtml}`, /No matching subscription/u);
+test("a Message that the engine refused says that nothing changed, why, and that repeating the command does not help", () => {
+  const reasons = {
+    [CompletionRefusalReason.ValueTooLarge]: /longer than the engine stores/u,
+    [CompletionRefusalReason.ResultNotStorable]: /computes something from the instance's data that the engine cannot compute or store/u,
+    [CompletionRefusalReason.TooMuchData]: /hold or pass on more data at once than the engine can take/u,
+    [CompletionRefusalReason.TooMuchForScript]: /leads to a Script that names more text/u,
+    [CompletionRefusalReason.TooManySteps]: /run more steps at once than the engine can take/u,
+    [CompletionRefusalReason.TooManyTimers]: /wait for more Timers at once than the engine can keep\. .*once other waiting steps of the instance are over/u,
+  };
+  for (const [reason, why] of Object.entries(reasons)) {
+    const html = outcome({ kind: Refused, target, refusal: { outcome: "unsupported", code: "engine.code", reason: reason as keyof typeof reasons } });
+    assert.match(html, /Refused by the engine/u);
+    assert.match(html, /No Process changed, and Process instance <code>semantic-instance-42<\/code> still waits\./u);
+    assert.match(html, why);
+    assert.match(html, /gives the same answer.*“New command”/u);
+    assert.match(html, /<code>engine\.code<\/code>/u);
+    assert.doesNotMatch(html, /indeterminate/iu);
+  }
+  for (const [verdict, why] of [["rolledBack", /a later step fails/u], ["semanticFailure", /a later step fails/u], ["unsupported", /cannot carry out/u], ["rejected", /gives no further reason/u]] as const) {
+    assert.match(outcome({ kind: Refused, target, refusal: { outcome: verdict, code: null } }), why);
+  }
+  const before = outcome({ kind: Refused, target: null, refusal: { outcome: "rejected", code: "engine.code" } });
+  assert.match(before, /No Process changed\./u);
+  assert.doesNotMatch(before, /still waits/u);
+});
+
+test("an instance that went on, a key without a value and a busy engine each say what is left to do", () => {
+  assert.match(outcome({ kind: RejectedNoLongerWaiting, target }), /No Process changed\. Process instance <code>semantic-instance-42<\/code> went on or ended before the Message reached it.*“New command”/u);
+  const unreadable = outcome({ kind: RejectedKeyUnreadable, target: null });
+  assert.match(unreadable, /An instance of this version waits for this Message and has no text to compare the value with/u);
+  assert.match(unreadable, /Which instance it is could not be found out\./u);
+  const named = outcome({ kind: RejectedKeyUnreadable, target });
+  assert.match(named, /Process instance <code>semantic-instance-42<\/code> waits for this Message and has no text to compare the value with/u);
+  assert.match(named, /no instance of this version gets it.*“New command”/u);
+  assert.doesNotMatch(named, /could not be found out/u);
+  assert.match(unreadable, /no instance of this version gets it.*“New command”/u);
+  const { NotTaken, NotAccepted, Indeterminate } = DefinitionCorrelatedMessageResolutionKind;
+  const commandId = "command/42";
+  const busy = told({ kind: NotTaken, commandId, code: "host.population.queueFull" });
+  assert.match(busy, /No Process changed\. The engine had no room for the Message at that moment\. Send it again after a while, with the same command ID and Message value\./u);
+  const notAccepted = told({ kind: NotAccepted, commandId, code: "definition-not-deployed" });
+  assert.match(notAccepted, /tell whoever runs the platform.*<code>definition-not-deployed<\/code>/u);
+  assert.match(told({ kind: Indeterminate, commandId }), /Delivery indeterminate.*Nobody knows whether the Message was delivered\. Send it again with the same command ID and Message value/u);
+  for (const html of [busy, notAccepted]) assert.doesNotMatch(html, /indeterminate|does not serve/iu);
+});
+
+test("sending again takes the result of the sending before away, also where no answer comes back", async () => {
+  type Node = ReactElement<{ children?: unknown; onSubmit?: (event: object) => void }>;
+  const formOf = (node: unknown): Node | undefined => Array.isArray(node) ? node.map(formOf).find((found) => found !== undefined)
+    : typeof node !== "object" || node === null || !("props" in node) ? undefined
+    : (node as Node).type === "form" ? node as Node : formOf((node as Node).props.children);
+  const answers = [async () => semantic({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed, target }), async () => { throw new Error("No answer came back."); }];
+  const definition = base.definition;
+  const api = { getCapabilities: async () => ({ definition, messages: [base.correlatedMessage] }), publish: () => answers.shift()!() };
+  const page = pageOf(() => (CorrelatedMessagePanel as (own: object) => Node)({ api, definition }));
+  const told = () => renderToStaticMarkup(page.result);
+  const send = async () => {
+    formOf(page.result)!.props.onSubmit!({ preventDefault: () => undefined });
+    await page.settle();
+  };
+  await page.settle();
+  await send();
+  assert.match(told(), /Delivered to one matching Process/u);
+  await send();
+  assert.match(told(), /No answer came back\./u);
+  assert.doesNotMatch(told(), /Delivered to one matching Process/u);
+  page.leave();
+});
+
+test("the instance that waits without a key is opened from the answer", () => {
+  const opened: unknown[] = [];
+  const publication = semantic({ kind: RejectedKeyUnreadable, target });
+  const element = (CorrelatedMessagePublicationResult as (own: object) => ReactElement<{ children: unknown }>)({ publication, onOpenInstance: (...given: unknown[]) => opened.push(given) });
+  const button = (element.props.children as readonly unknown[]).find((child) => typeof child === "object" && child !== null && "props" in child && "onPress" in (child as ReactElement<object>).props) as ReactElement<{ onPress: () => void }>;
+  button.props.onPress();
+  assert.deepEqual(opened, [[{ processInstanceId: "semantic-instance-42", definition: base.definition }, false]]);
 });
 
 test("shows correlation unavailability as a status distinct from a failed request", () => {

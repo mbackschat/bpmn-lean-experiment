@@ -174,7 +174,7 @@ async function deployAndStart(page: Page, journey: InvoiceJourney): Promise<Publ
   await page.getByRole("button", { name: `Start version ${deployed.definition.version}`, exact: true }).click();
   const started = decodeProcessInstanceStartResult(await (await startResponse).json());
   expect(started.status).toBe("started");
-  if (started.status !== "started") throw new Error(started.failure.evidence);
+  if (started.status !== "started") throw new Error(JSON.stringify(started));
   expect(started.instance.definition).toEqual(deployed.definition);
   await expect(page.getByText("Process instance started", { exact: true })).toBeVisible();
   await expect(page.getByTestId("started-instance-id")).toHaveText(started.instance.processInstanceId);

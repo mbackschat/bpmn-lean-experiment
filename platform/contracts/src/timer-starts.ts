@@ -1,7 +1,9 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import { readOwn, requireArray, requireExactKeys, requireNonemptyString, requireNonnegativeSafeInteger, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
-import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
+import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
+import { decodeRefusalReason } from "./engine-refusals.js";
+import type { EngineRefusalReason } from "./engine-refusals.js";
 import { requireBoolean } from "./work-task-snapshot-decoders.js";
 
 /** What an operator, a deployment or the installation can want of the timer of a version. */
@@ -88,8 +90,11 @@ export type TimerStartNotMade = DeepReadonly<{
 /** That somebody looked at the first `count` of these dates and is done with them. */
 export type TimerStartDone = Readonly<{ count: number; actorId: string; at: string }>;
 
-/** `done` is `null` while nobody marked any of these dates; every further one opens the entry again. */
-export type PublicTimerStartNotMade = TimerStartNotMade & DeepReadonly<{ done: TimerStartDone | null }>;
+/**
+ * `done` is `null` while nobody marked any of these dates; every further one opens the entry again. `refusalReason` is why the engine
+ * refused, where the platform has words for its code.
+ */
+export type PublicTimerStartNotMade = TimerStartNotMade & DeepReadonly<{ refusalReason?: EngineRefusalReason; done: TimerStartDone | null }>;
 
 export const StartByHandState = {
   /** The engine was asked for the instance and has not confirmed it yet. */
@@ -239,9 +244,12 @@ export function decodeTimerStartReason(value: object, label: string): Pick<Timer
 
 function decodePublicNotMade(value: unknown, label: string): PublicTimerStartNotMade {
   requireObject(value, label);
-  const { done, ...counted } = value as Readonly<Record<string, unknown>>;
+  const { done, refusalReason: _, ...counted } = value as Readonly<Record<string, unknown>>;
   if (done === undefined) throw new TypeError(`${label}.done is missing`);
-  return { ...decodeNotMade(counted, label), done: done === null ? null : decodeDone(done, `${label}.done`) };
+  const entry = decodeNotMade(counted, label);
+  const explained = decodeRefusalReason(value, label);
+  if (explained.refusalReason !== undefined && entry.refusal === null) throw new TypeError(`${label}.refusalReason contradicts its reason`);
+  return { ...entry, ...explained, done: done === null ? null : decodeDone(done, `${label}.done`) };
 }
 
 function decodeDone(value: unknown, label: string): TimerStartDone {

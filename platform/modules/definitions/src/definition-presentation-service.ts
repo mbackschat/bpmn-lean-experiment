@@ -16,6 +16,7 @@ import type {
   ExactArtifactStore,
 } from "./contracts.js";
 import {
+  DefinitionDrawingUnusableError,
   DefinitionPresentationIntegrityError,
 } from "./definition-presentation-contracts.js";
 import type {
@@ -94,9 +95,7 @@ export class DefinitionPresentationService {
           presentationBpmnXml: sourceXml,
         };
       case "unusable":
-        throw new DefinitionPresentationIntegrityError(
-          `source BPMN DI is unusable: ${sourceResolution.evidence}`,
-        );
+        throw new DefinitionDrawingUnusableError(sourceResolution.evidence);
       case "absent":
         return await this.#resolveGenerated(definition, sourceXml);
     }

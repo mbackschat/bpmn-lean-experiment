@@ -11,14 +11,14 @@ import {
   BpmnDefinitionCorrelatedMessageGateway,
   DefinitionCorrelatedMessageCapabilityStatus,
   DefinitionCorrelatedMessagePublicationStatus,
-  DefinitionCorrelatedMessageResolutionKind,
-  DefinitionCorrelatedMessageSemanticOutcomeKind,
   DefinitionCompilationStatus,
   DefinitionStartStatus,
   ProcessIncidentObservationStatus,
   createBpmnEngineGatewayRuntime,
 } from "@bpmn-lean/platform-engine-gateway";
 import {
+  DefinitionCorrelatedMessageResolutionKind,
+  DefinitionCorrelatedMessageSemanticOutcomeKind,
   decodeFlowNodeOccurrencePublicationResult,
   decodeHeldSteps,
   decodeUntakenStepsReading,

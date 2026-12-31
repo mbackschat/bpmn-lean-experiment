@@ -228,7 +228,7 @@ function PublicationResult({
         <div className={`${styles.result} ${styles.indeterminate}`} aria-live="polite">
           <strong>Delivery indeterminate</strong>
           <code>{publication.publicationId}</code>
-          <p>No retained host execution establishes acceptance. No Process instance is published.</p>
+          <p>Nobody knows yet whether this publication started an instance. Refresh it later: it says so once the engine tells. Publishing again under the same ID never starts a second instance; under another ID it can.</p>
         </div>
       );
     case MessageStartPublicationStatus.Refused:

@@ -19,6 +19,7 @@ import { MockActivityEnvironment } from "@temporalio/testing";
 import type { ScriptRequest } from "../src/host-machine.ts";
 import type { Binding, EffectResult } from "../src/port.ts";
 import type { ScriptProcessLimits, ScriptTimes } from "../src/script-processes.ts";
+import { childrenOf, ends, lives } from "./fixtures/living-processes.ts";
 
 const { ScriptBroken, ScriptNotBegun, ScriptProcessLost, ScriptProcesses, scriptProcessLimits } =
   await import(new URL("../dist/script-processes.js", import.meta.url).href) as typeof import("../src/script-processes.ts");
@@ -46,22 +47,6 @@ interface Told { readonly pid: number; readonly heapLimit: number; readonly flag
 const told = (result: EffectResult): Told => JSON.parse(String((result as unknown as { outputs: { value: { value: string } }[] }).outputs[0]!.value.value)) as Told;
 
 const pidIn = (result: EffectResult): number => (result as unknown as { outputs: { value: { value: number } }[] }).outputs[0]!.value.value;
-
-const lives = (pid: number): boolean => {
-  try {
-    return process.kill(pid, 0);
-  } catch {
-    return false;
-  }
-};
-/** Whether the process `pid` ends within `withinMs`. */
-async function ends(pid: number, withinMs: number): Promise<boolean> {
-  for (const until = performance.now() + withinMs; performance.now() < until;) {
-    if (!lives(pid)) return true;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  return !lives(pid);
-}
 
 // Each of the first two ended the whole Worker, by Node's own answer to a rejection that nobody handles.
 for (const [what, source, expected] of [
@@ -302,9 +287,6 @@ test("a Worker that ends takes its idle processes with it, also one that hears n
   after(() => { if (lives(pid)) process.kill(pid, "SIGKILL"); });
   assert.ok(await ends(pid, 10_000));
 });
-
-const childrenOf = async (pid: number): Promise<number[]> =>
-  (await promisify(execFile)("pgrep", ["-P", String(pid)])).stdout.trim().split("\n").map(Number);
 
 test("a Script process outlives its Worker by no more than its Script's limit, and a signal to the whole group does not end the Script", async () => {
   const owner = spawn(process.execPath, [fileURLToPath(new URL("./fixtures/script-processes/owner.ts", import.meta.url)), "3000"], { stdio: ["ignore", "pipe", "inherit"] });

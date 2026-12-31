@@ -54,7 +54,7 @@ export enum EnginePopulationResolutionKind {
   FanOut = "fanOut",
   NoMatch = "noMatch",
   Ambiguous = "ambiguous",
-  /** The population refused the command before any receiver, with the kernel's code or a host refusal code. */
+  /** The population refused the command before any receiver, with the kernel's code or a host refusal code; see `locator` below. */
   Rejected = "rejected",
   /** The profile does not support the command; nothing changed. */
   Unsupported = "unsupported",
@@ -76,7 +76,12 @@ export type EnginePopulationResolution =
     }>
   | Readonly<{ kind: EnginePopulationResolutionKind.FanOut; entries: readonly EngineFanOutEntry[] }>
   | Readonly<{ kind: EnginePopulationResolutionKind.NoMatch | EnginePopulationResolutionKind.Ambiguous }>
-  | Readonly<{ kind: EnginePopulationResolutionKind.Rejected | EnginePopulationResolutionKind.Unsupported; code: string }>;
+  | Readonly<{
+      kind: EnginePopulationResolutionKind.Rejected | EnginePopulationResolutionKind.Unsupported;
+      code: string;
+      /** The waiting instance because of which a Message reached nobody, present only for such a refusal. */
+      locator?: EngineProcessLocator;
+    }>;
 
 /**
  * The registered deployments that a Signal thrown while the command was answered could not ask, since Temporal no longer
@@ -131,7 +136,7 @@ export async function observeEnginePopulationResult(
   }
 }
 
-/** `answer` in the engine API's form; `answer.chain` is the Workflow ID of the chain a delivery reached. */
+/** `answer` in the engine API's form; `answer.chain` is the Workflow ID of the chain a delivery reached, or whose wait refused a Message. */
 export function populationCommandResult(host: EngineHost, answer: CommandAnswer): EnginePopulationCommandResult {
   return {
     commandId: answer.commandId,
@@ -253,7 +258,7 @@ function resolutionOf(population: string, answer: CommandAnswer): EnginePopulati
       return { kind };
     case EnginePopulationResolutionKind.Rejected:
     case EnginePopulationResolutionKind.Unsupported:
-      return { kind, code: text(json, "code") };
+      return { kind, code: text(json, "code"), ...(answer.chain === null ? {} : { locator: chainLocator(answer) }) };
   }
   throw new TypeError(`a population resolution is not of kind ${String(kind)}`);
 }

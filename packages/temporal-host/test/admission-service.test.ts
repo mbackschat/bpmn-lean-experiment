@@ -1,33 +1,35 @@
 /**
- * The admission service: an admission of any cost holds up neither its caller's thread nor another program's
- * admission for long, and one that does not finish, for whatever reason, is no verdict and never a refusal.
+ * The admission service: an admission of any cost ends neither its caller nor holds it or another program's
+ * admission up for long, and one that does not finish, for whatever reason, is no verdict and never a refusal.
  *
  * The witness is 28 Parallel Gateways with a Sequence Flow to every later one: 69 KiB whose admission took 40 s of
  * processor time, against the 6 s it may run here. With 24 Gateways a fast hosted machine finished within the 6 s (both
  * 2026-12-28), so the witness needs that distance. Every claim about waiting is one
- * about order. An ordinary program keeps its place before an extreme one if a new thread answers it within 2 s, which takes
+ * about order. An ordinary program keeps its place before an extreme one if a new process answers it within 2 s, which takes
  * 0.2 s (2026-12-28), so only a machine that stands still for longer than that could reverse an order.
  */
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
 import type { JsonValue } from "../src/port.ts";
+import { childrenOf, ends, lives } from "./fixtures/living-processes.ts";
 import { meshed, programOf } from "./fixtures/programs.ts";
 
-const { AdmissionNotReached, AdmissionOutOfMemory, AdmissionService, AdmissionThreadFailed, AdmissionTookTooLong, admissionLimits } =
+const { AdmissionNotReached, AdmissionOutOfMemory, AdmissionProcessFailed, AdmissionService, AdmissionTookTooLong, admissionLimits } =
   await import(new URL("../dist/admission-service.js", import.meta.url).href) as typeof import("../src/admission-service.ts");
 
 /** Longer than any wait here lasts, so a test that reaches it fails by its assertion. */
 const patientMs = 30_000;
 
 const ordinary = await programOf(await readFile(new URL("../../../scenarios/user-task-preserved-notation/process.bpmn", import.meta.url)));
-/** What `spinning-thread.ts` never finishes. */
+/** What `spinning.ts` never finishes. */
 const endless = (spin: number): JsonValue => ({ spin });
-const spinning = new URL("./fixtures/admission-threads/spinning-thread.ts", import.meta.url);
+const standIn = (file: string): URL => new URL(`./fixtures/admission-processes/${file}.ts`, import.meta.url);
+const spinning = standIn("spinning");
 
 const errors = (): { reported: Error[]; report: (error: Error) => void } => {
   const reported: Error[] = [];
@@ -105,43 +107,79 @@ test("a caller that cannot wait gets no verdict, and the admission goes on for t
   assert.deepEqual(await service.admit(ordinary, patientMs, assert.fail), { refusals: [], skipped: [] });
 });
 
-for (const [what, file, expected] of [
-  ["cannot start", "unstartable-thread", AdmissionThreadFailed],
-  ["dies", "exiting-thread", AdmissionThreadFailed],
-  ["has no file", "missing-thread", AdmissionThreadFailed],
-  ["needs more memory than its heap may take", "greedy-thread", AdmissionOutOfMemory],
+for (const [what, file, cause] of [
+  ["cannot start", "unstartable", /ended with code 1$/u],
+  ["dies", "exiting", /ended with code 3$/u],
+  ["has no file", "missing", /ended with code 1$/u],
+  ["finds a mistake of its own", "faulty", /^Maximum call stack size exceeded$/u],
 ] as const) {
-  test(`a thread that ${what} is no verdict, told once with its cause`, async () => {
-    const service = new AdmissionService({ ...admissionLimits, heapMb: 32 }, new URL(`./fixtures/admission-threads/${file}.ts`, import.meta.url));
+  test(`a process that ${what} is no verdict, told once with its cause`, async () => {
+    const service = new AdmissionService(admissionLimits, standIn(file));
     const { reported, report } = errors();
     const unfinished = unfinishedOf(await service.admit(ordinary, patientMs, report));
-    assert.equal(unfinished.constructor, expected);
+    assert.ok(unfinished instanceof AdmissionProcessFailed);
     assert.match(unfinished.evidence, /That is no judgement of the model\./u);
     assert.deepEqual(reported, [unfinished]);
-    assert.ok(unfinished.cause !== undefined, "the log can tell what ended the thread");
+    assert.ok(unfinished.cause instanceof Error);
+    assert.match(unfinished.cause.message, cause);
   });
 }
 
-test("Node ends a thread that really fills its heap, and the process lives on", async () => {
-  // The heap limit the project's test wrapper sets for this process would replace the thread's in the child as well.
-  const { NODE_OPTIONS: options = "", ...env } = process.env;
-  const { stdout } = await promisify(execFile)(process.execPath, [fileURLToPath(new URL("./fixtures/filled-heap.ts", import.meta.url))],
-    { timeout: 60_000, env: { ...env, NODE_OPTIONS: options.replaceAll(/--max[-_]old[-_]space[-_]size=\S+/gu, "") } });
-  const { limit, unfinished } = JSON.parse(stdout) as { readonly limit: number; readonly unfinished: unknown };
-  assert.ok(limit < 256 * 1_048_576, `the thread's own limit of 32 MB held, with ${String(limit)} bytes for its whole heap`);
-  assert.equal(unfinished, "AdmissionOutOfMemory");
+for (const [how, program] of [["bit by bit", {}], ["with one array far past the limit", { atOnce: true }]] as const) {
+  test(`an admission that fills its heap ${how} ends alone, and the program gets that answer again at once`, async () => {
+    const service = new AdmissionService({ ...admissionLimits, heapMb: 32 }, standIn("filling"));
+    const { reported, report } = errors();
+    const unfinished = unfinishedOf(await service.admit(program, patientMs, report));
+    assert.ok(unfinished instanceof AdmissionOutOfMemory, String(unfinished.cause));
+    assert.equal(unfinishedOf(await service.admit(program, 0, assert.fail)), unfinished);
+    assert.deepEqual(reported, [unfinished]);
+  });
+}
+
+test("the kernel's own admission of a program that needs more than its heap ends alone", async () => {
+  const service = new AdmissionService({ ...admissionLimits, heapMb: 8 });
+  assert.ok(unfinishedOf(await service.admit(await meshed(18, "Extreme"), patientMs, () => undefined)) instanceof AdmissionOutOfMemory);
 });
 
-test("after a thread failed, the next request gets a new thread", async () => {
+/** The number of the process that admits now. */
+async function admittingProcess(service: InstanceType<typeof AdmissionService>, tell: number): Promise<number> {
+  const verdict = await service.admit({ tell }, patientMs, assert.fail);
+  assert.ok(typeof verdict === "object" && "refusals" in verdict);
+  return Number(verdict.refusals[0]!.code);
+}
+
+test("one process admits what comes within its time, and is ended when nothing does", async () => {
+  const service = new AdmissionService({ ...admissionLimits, idleMs: 500 }, spinning);
+  const pid = await admittingProcess(service, 1);
+  after(() => { if (lives(pid)) process.kill(pid, "SIGKILL"); });
+  assert.equal(await admittingProcess(service, 2), pid);
+  assert.ok(await ends(pid, 10_000));
+  assert.notEqual(await admittingProcess(service, 3), pid);
+});
+
+test("an admission outlives a server that is killed by no more than its limit", async () => {
+  const owner = spawn(process.execPath, [fileURLToPath(standIn("owner"))], { stdio: ["ignore", "pipe", "inherit"] });
+  after(() => { owner.kill("SIGKILL"); });
+  await once(owner.stdout, "data");
+  const [pid] = await childrenOf(owner.pid!);
+  assert.ok(pid !== undefined);
+  after(() => { if (lives(pid)) process.kill(pid, "SIGKILL"); });
+  owner.kill("SIGKILL");
+  await once(owner, "exit");
+  assert.ok(!await ends(pid, 500), "it is at its admission");
+  assert.ok(await ends(pid, 15_000), "it ended at the limit of 5 s");
+});
+
+test("after a process failed, the next request gets a new one", async () => {
   const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
-  const directory = await mkdtemp(`${tmpdir()}/admission-thread-`);
+  const directory = await mkdtemp(`${tmpdir()}/admission-process-`);
   try {
-    const file = new URL(`file://${directory}/thread.mjs`);
-    await writeFile(file, await readFile(new URL("./fixtures/admission-threads/unstartable-thread.ts", import.meta.url)));
+    const file = new URL(`file://${directory}/process.mjs`);
+    await writeFile(file, await readFile(standIn("unstartable")));
     const service = new AdmissionService(admissionLimits, file);
-    assert.ok(unfinishedOf(await service.admit(ordinary, patientMs, () => undefined)) instanceof AdmissionThreadFailed);
-    await writeFile(file, `import ${JSON.stringify(new URL("../dist/admission-thread.js", import.meta.url).href)};\n`);
+    assert.ok(unfinishedOf(await service.admit(ordinary, patientMs, () => undefined)) instanceof AdmissionProcessFailed);
+    await writeFile(file, `import ${JSON.stringify(new URL("../dist/admission-process.js", import.meta.url).href)};\n`);
     assert.deepEqual(await service.admit(ordinary, patientMs, assert.fail), { refusals: [], skipped: [] });
   } finally {
     await rm(directory, { recursive: true, force: true });

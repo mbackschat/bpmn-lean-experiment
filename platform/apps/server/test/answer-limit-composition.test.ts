@@ -62,8 +62,9 @@ test("every entry is answered in time while the engine answers nothing, and the 
     for (const [entry, sent] of Object.entries(entries)) {
       const asked = engine.unanswered();
       const { status, body } = await send(...sent);
-      assert.deepEqual([entry, status, body], [entry, 500,
-        { error: { code: "internalFailure", message: "The request got no answer in time. It may still take effect." } }]);
+      assert.deepEqual([entry, status, body], entry === "correlated Message"
+        ? [entry, 503, { error: { code: "engineUnanswered", message: "The request got no answer in time, and the Message may still be delivered. Send exactly the same request again: the answer then tells what became of it, and it is not delivered twice." } }]
+        : [entry, 500, { error: { code: "internalFailure", message: "The request got no answer in time. It may still take effect." } }]);
       // The request goes on after its answer, so on a slow computer it may ask only then.
       for (const deadline = Date.now() + 5_000; engine.unanswered() === asked && Date.now() < deadline;) await setTimeout(10);
       assert.ok(engine.unanswered() > asked, `${entry} asked the engine nothing`);

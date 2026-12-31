@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { admissionReachFindings, moduleNames } from "./kernel-guards-admission.ts";
 
-test("no Workflow reaches the kernel's admission, and nothing that serves callers admits in its own thread", () => {
+test("no Workflow reaches the kernel's admission, and nothing that serves callers admits in its own process", () => {
   assert.deepEqual(admissionReachFindings(), []);
 });
 
@@ -25,12 +25,12 @@ const clean: Readonly<Record<string, string>> = {
     "./workflow": { import: "./dist/workflows.js" }, "./worker": { import: "./dist/worker.js" }, "./testing": { import: "./dist/testing.js" } } }),
   "packages/temporal-host/src/kernel-port.ts": 'import { decode, runStep } from "@bpmn-lean/kernel";\nexport const port = {\n  decode, step: runStep,\n};\n',
   "packages/temporal-host/src/workflows.ts": 'import { port } from "./kernel-port.js";\nexport async function runProcess(program: unknown) {\n  return port.step(port.decode(program));\n}\n',
-  // It starts its thread by a URL, and what the thread's file holds is reached by nobody.
-  "packages/temporal-host/src/worker.ts": 'import type { Answer } from "./admission-thread.js";\nexport const thread = new URL("./admission-thread.js", import.meta.url);\n',
-  "packages/temporal-host/src/admission-thread.ts": 'import { admit } from "@bpmn-lean/kernel/admission";\nadmit(JSON.parse(""));\n',
+  // It starts its process by a URL, and what the process's file holds is reached by nobody.
+  "packages/temporal-host/src/worker.ts": 'import type { Answer } from "./admission-process.js";\nexport const entry = new URL("./admission-process.js", import.meta.url);\n',
+  "packages/temporal-host/src/admission-process.ts": 'import { admit } from "@bpmn-lean/kernel/admission";\nadmit(JSON.parse(""));\n',
   "packages/temporal-host/src/testing.ts": 'import { runScenario } from "@bpmn-lean/kernel";\nexport const run = runScenario;\n',
   "platform/apps/server/package.json": JSON.stringify({ name: "@bpmn-lean/server" }),
-  "platform/apps/server/src/main.ts": 'import { thread } from "@bpmn-lean/temporal-host/worker";\nimport { isScript } from "@bpmn-lean/kernel/admission";\nisScript(thread.href);\n',
+  "platform/apps/server/src/main.ts": 'import { entry } from "@bpmn-lean/temporal-host/worker";\nimport { isScript } from "@bpmn-lean/kernel/admission";\nisScript(entry.href);\n',
 };
 
 /** The findings of the small repository with `changed` files. */
@@ -47,7 +47,7 @@ function findings(changed: Readonly<Record<string, string>>): string[] {
   }
 }
 
-test("a tree whose admission runs in its thread and in the tests alone is clean", () => {
+test("a tree whose admission runs in its process and in the tests alone is clean", () => {
   assert.deepEqual(findings({}), []);
 });
 
@@ -90,5 +90,5 @@ test("what a Workflow reaches holds no import( by which it could load the admiss
   assert.deepEqual(findings({ "packages/temporal-host/src/kernel-port.ts":
     `import { decode, runStep } from "@bpmn-lean/kernel";\nasync function later() {\n  ${loading}  return check;\n}\nexport const port = {\n  decode, step: runStep, later,\n};\n` }),
   ["G4 packages/temporal-host/src/kernel-port.ts: a Workflow reaches an import( that this guard cannot follow: runProcess > port > later"]);
-  assert.deepEqual(findings({ "packages/temporal-host/src/worker.ts": 'export const thread = new URL(import.meta.url);\nexport const load = () => import("./testing.js");\n' }), []);
+  assert.deepEqual(findings({ "packages/temporal-host/src/worker.ts": 'export const entry = new URL(import.meta.url);\nexport const load = () => import("./testing.js");\n' }), []);
 });

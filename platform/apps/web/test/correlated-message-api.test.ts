@@ -14,6 +14,7 @@ import type {
 
 import {
   CorrelatedMessageApiClient,
+  CorrelatedMessageUnansweredError,
   CorrelatedMessageUnavailableError,
 } from "../src/correlated-message-api.ts";
 import {
@@ -56,6 +57,12 @@ const request = {
   payload: { kind: "string", value: "invoice-42" },
 } as const satisfies PutDefinitionCorrelatedMessagePublicationRequest;
 const commandId = "command/42";
+
+test("a publication without any answer is told as unknown, and a reading without one as failed", async () => {
+  const client = new CorrelatedMessageApiClient("https://platform.example", async () => { throw new TypeError("Failed to fetch"); });
+  await assert.rejects(client.publish(commandId, capabilities, correlatedMessage, request.payload), CorrelatedMessageUnansweredError);
+  await assert.rejects(client.getCapabilities(definition), /Failed to fetch/u);
+});
 const publication = {
   definition,
   correlatedMessage,
@@ -245,6 +252,22 @@ test("decodes route-owned API errors without collapsing conflict into transport 
         error.status === status && error.code === code,
     );
   }
+});
+
+test("reads what became of a Message under the one status that belongs to it", async () => {
+  const { NotTaken, Indeterminate } = DefinitionCorrelatedMessageResolutionKind;
+  const answering = (status: number, value: unknown) =>
+    new CorrelatedMessageApiClient("https://platform.test/", async () => jsonResponse(status, value)).publish(commandId, capabilities, correlatedMessage, request.payload);
+  for (const [status, resolution] of [
+    [409, { kind: DefinitionCorrelatedMessageResolutionKind.Semantic, commandId, ingressOrdinal: 1, outcome: { kind: "rejectedNoMatch" } }],
+    [422, { kind: DefinitionCorrelatedMessageResolutionKind.Semantic, commandId, ingressOrdinal: 1, outcome: { kind: "refused", target: null, refusal: { outcome: "rejected", code: null } } }],
+    [503, { kind: NotTaken, commandId, code: "full" }],
+    [503, { kind: Indeterminate, commandId }],
+  ] as const) {
+    assert.deepEqual(await answering(status, { ...publication, resolution }), { ...publication, resolution });
+    await assert.rejects(answering(200, { ...publication, resolution }), /status does not match/u);
+  }
+  await assert.rejects(answering(503, { error: { code: "engineUnanswered", message: "public" } }), CorrelatedMessageUnansweredError);
 });
 
 test("surfaces correlationUnavailable as a distinct unavailable outcome of both routes", async () => {

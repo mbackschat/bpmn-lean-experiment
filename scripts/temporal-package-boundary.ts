@@ -100,7 +100,7 @@ const environmentPolicies: Readonly<Record<Environment, EnvironmentPolicy>> = {
     workspacePackages: true,
     allowedSdk: new Set(),
   },
-  // Runs in the server too. Its thread needs a Node built-in, so the Workflow's own policy keeps every Workflow off it.
+  // Runs in the server too. Its process needs a Node built-in, so the Workflow's own policy keeps every Workflow off it.
   [Environment.Admission]: {
     entry: "src/admission-service.ts",
     nodeBuiltins: true,

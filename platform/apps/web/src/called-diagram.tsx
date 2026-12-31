@@ -52,7 +52,7 @@ export function CalledDiagramView({ api, called, highlight, onMissingElementIds,
   return (
     <>
       <p>
-        The called process {name}, has a file of its own, whose diagram this is.
+        The called process {name}, has a file of its own, shown here.
         {file.processId === called.processId && file.version === called.version ? null
           : <> The file is listed under Definitions as <code>{file.processId}</code>, version {file.version}.</>}
       </p>

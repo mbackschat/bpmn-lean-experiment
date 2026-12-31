@@ -5,6 +5,7 @@
  */
 import { TimerStartEngineLack, TimerStartSetter, TimerStartState, TimerStartWish, openNotMade } from "@bpmn-lean/platform-contracts";
 import type { PublicTimerStart, PublicTimerStartNotMade, TimerStartNotMade } from "@bpmn-lean/platform-contracts";
+import { engineRefusalReason } from "@bpmn-lean/platform-engine-gateway";
 import type { DefinitionTimer, DefinitionTimerAnswer, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
 
 import type { DefinitionReference } from "./contracts.js";
@@ -239,7 +240,8 @@ const withoutDates: DefinitionTimer = {
 function notMade({ engine, marks }: StoredTimerStart): readonly PublicTimerStartNotMade[] {
   return (engine?.notMade ?? []).map((entry) => {
     const mark = marks.find((other) => isSameReason(entry, other));
-    return { ...entry, done: mark === undefined ? null : { count: mark.count, actorId: mark.actorId, at: new Date(mark.atEpochMs).toISOString() } };
+    const refusalReason = engineRefusalReason(entry.refusal);
+    return { ...entry, ...(refusalReason === null ? {} : { refusalReason }), done: mark === undefined ? null : { count: mark.count, actorId: mark.actorId, at: new Date(mark.atEpochMs).toISOString() } };
   });
 }
 

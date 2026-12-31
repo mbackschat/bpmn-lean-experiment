@@ -13,12 +13,14 @@ import type {
   DeployedDefinitionVersion,
   PublicCorrelatedMessageCapability,
   PublicMessageCatch,
+  PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import { CorrelatedMessageUnavailableError } from "./correlated-message-api.ts";
 import type { CorrelatedMessageApi } from "./correlated-message-api.ts";
 import styles from "./correlated-message-panel.module.css";
+import { messageRefusalText } from "./correlated-message-refusal.ts";
 
 const CorrelatedMessageFailureKind = {
   Unavailable: "unavailable",
@@ -33,12 +35,16 @@ type CorrelatedMessageFailure = Readonly<{
 export type CorrelatedMessagePanelProps = Readonly<{
   api: CorrelatedMessageApi;
   definition: DeployedDefinitionVersion;
+  onOpenInstance?: OpenInstance;
 }>;
+
+type OpenInstance = (instance: PublicProcessInstanceIdentity, found: boolean) => void;
 
 /** Definition trigger for target-free Message correlation and exact retry identity. */
 export function CorrelatedMessagePanel({
   api,
   definition,
+  onOpenInstance,
 }: CorrelatedMessagePanelProps) {
   const [capabilities, setCapabilities] =
     useState<DefinitionCorrelatedMessageCapabilities | null>(null);
@@ -79,6 +85,7 @@ export function CorrelatedMessagePanel({
     if (capabilities === null || selected === undefined) return;
     setBusy("publish");
     setFailure(null);
+    setPublication(null);
     try {
       setPublication(await api.publish(
         commandId,
@@ -180,7 +187,7 @@ export function CorrelatedMessagePanel({
                 }}
                 required
               />
-              <small>Retry uses this unchanged ID and unchanged Message value.</small>
+              <small>The engine keeps its answer to a command: the same ID gives the same answer again, and “New command” takes another one.</small>
             </label>
             <label>
               Message value
@@ -214,7 +221,7 @@ export function CorrelatedMessagePanel({
 
       {failure === null ? null : <CorrelatedMessageFailureNotice failure={failure} />}
       {publication === null ? null : (
-        <CorrelatedMessagePublicationResult publication={publication} />
+        <CorrelatedMessagePublicationResult publication={publication} {...(onOpenInstance === undefined ? {} : { onOpenInstance })} />
       )}
     </section>
   );
@@ -261,7 +268,8 @@ export function CorrelatedMessageCapability({
 /** Pure renderer for the closed user-visible resolution union. */
 export function CorrelatedMessagePublicationResult({
   publication,
-}: Readonly<{ publication: DefinitionCorrelatedMessagePublication }>) {
+  onOpenInstance,
+}: Readonly<{ publication: DefinitionCorrelatedMessagePublication; onOpenInstance?: OpenInstance }>) {
   const { resolution } = publication;
   switch (resolution.kind) {
     case DefinitionCorrelatedMessageResolutionKind.Semantic:
@@ -286,21 +294,58 @@ export function CorrelatedMessagePublicationResult({
               </p>
             </ResultFrame>
           );
+        case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable: {
+          const { target } = resolution.outcome;
+          return (
+            <ResultFrame publication={publication} tone="rejected" title="A waiting instance has no key">
+              <p>
+                No Process changed. {target === null ? "An instance of this version" : <>Process instance <code>{target.processInstanceId}</code></>} waits for this Message and has no text to compare the value with, and while it waits so, no instance of this version gets it.{target === null ? " Which instance it is could not be found out." : ""} Once that instance has a text there, went on or was cancelled, send the Message again with “New command”. Tell whoever maintains the process model.
+              </p>
+              {target === null || onOpenInstance === undefined ? null
+                : <Button variant={ButtonVariant.Secondary} onPress={() => { onOpenInstance({ ...target, definition: publication.definition }, false); }}>View instance in Operations</Button>}
+            </ResultFrame>
+          );
+        }
+        case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoLongerWaiting:
+          return (
+            <ResultFrame publication={publication} tone="rejected" title="No longer waiting">
+              <p>
+                No Process changed. Process instance <code>{resolution.outcome.target.processInstanceId}</code> went on or ended before the Message reached it. If a step still waits for this value, send it again with “New command”.
+              </p>
+            </ResultFrame>
+          );
+        case DefinitionCorrelatedMessageSemanticOutcomeKind.Refused: {
+          const { target, refusal } = resolution.outcome;
+          return (
+            <ResultFrame publication={publication} tone="rejected" title="Refused by the engine">
+              <p>
+                No Process changed{target === null ? "." : <>, and Process instance <code>{target.processInstanceId}</code> still waits.</>} {messageRefusalText(refusal)} The same command gives the same answer again, so use “New command” once the cause is gone.
+                {refusal.code === null ? null : <> The engine&apos;s code is <code>{refusal.code}</code>.</>}
+              </p>
+            </ResultFrame>
+          );
+        }
         default:
           return assertNever(resolution.outcome);
       }
-    case DefinitionCorrelatedMessageResolutionKind.Capacity:
+    case DefinitionCorrelatedMessageResolutionKind.NotTaken:
       return (
-        <ResultFrame publication={publication} tone="indeterminate" title="Publication not accepted">
+        <ResultFrame publication={publication} tone="rejected" title="Not taken at this moment">
+          <p>No Process changed. The engine had no room for the Message at that moment. Send it again after a while, with the same command ID and Message value. The engine&apos;s code is <code>{resolution.code}</code>.</p>
+        </ResultFrame>
+      );
+    case DefinitionCorrelatedMessageResolutionKind.NotAccepted:
+      return (
+        <ResultFrame publication={publication} tone="rejected" title="Publication not accepted">
           <p>
-            The {resolution.failure.kind} {resolution.failure.measure} bound of {resolution.failure.configuredBound} was exceeded by {resolution.failure.observedValue}.
+            This sending changed nothing. If you sent this command before, that sending may have been delivered. The engine does not accept the Message as things stand, so tell whoever runs the platform the engine&apos;s code, <code>{resolution.code}</code>.
           </p>
         </ResultFrame>
       );
-    case DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate:
+    case DefinitionCorrelatedMessageResolutionKind.Indeterminate:
       return (
         <ResultFrame publication={publication} tone="indeterminate" title="Delivery indeterminate">
-          <p>Retry the same command ID and Message value. No semantic outcome is claimed.</p>
+          <p>Nobody knows whether the Message was delivered. Send it again with the same command ID and Message value: the engine then tells what became of it and does not deliver it twice.</p>
         </ResultFrame>
       );
     default:
@@ -330,7 +375,7 @@ function ResultFrame({
         </div>
         <div>
           <dt>Ingress ordinal</dt>
-          <dd>{publication.resolution.ingressOrdinal ?? "Not assigned"}</dd>
+          <dd>{"ingressOrdinal" in publication.resolution ? publication.resolution.ingressOrdinal : "Not assigned"}</dd>
         </div>
         <div>
           <dt>Message</dt>

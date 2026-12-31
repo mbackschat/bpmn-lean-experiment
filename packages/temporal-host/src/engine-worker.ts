@@ -14,7 +14,7 @@ import type { OpenedWorker } from "./worker-group.js";
 type Activation = Parameters<Workflow["activate"]>[0];
 type Init = NonNullable<NonNullable<Activation["jobs"]>[number]["initializeWorkflow"]>;
 
-/** How long opening waits for the first answer of the admission's thread; a new one took about 0.2 s (2026-12-28). */
+/** How long opening waits for the first answer of the admission's process; a new one took about 0.1 s (2026-12-31). */
 const readyMs = 20_000;
 
 class JudgingWorker extends DiscardableWorker {
@@ -61,7 +61,7 @@ export const EngineWorker: typeof DiscardableWorker = JudgingWorker;
 const payloadOf = (verdict: ProgramVerdict) =>
   ({ metadata: { encoding: Buffer.from("json/plain") }, data: Buffer.from(JSON.stringify(verdict)) });
 
-/** Opens an engine's Worker once the admission's thread answered, so that none polls for Runs it could not judge. */
+/** Opens an engine's Worker once the admission's process answered, so that none polls for Runs it could not judge. */
 export async function openEngineWorker(options: WorkerOptions & { readonly connection: NativeConnection }): Promise<OpenedWorker> {
   const ready = await programAdmission.admit({}, readyMs, () => undefined);
   if (ready !== "undecodable") throw new Error("the admission of programs does not run in this process", { cause: "unfinished" in ready ? ready.unfinished : ready });

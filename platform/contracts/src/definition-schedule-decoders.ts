@@ -1,3 +1,4 @@
+import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import {
   decodeDeployedDefinitionVersion,
   decodePublicTimerStartCapability,
@@ -7,8 +8,8 @@ import {
   requireExactKeys,
   requireNonemptyString,
   requireObject,
-  requireString,
 } from "./decoder-primitives.js";
+import { decodeRefusalReason } from "./engine-refusals.js";
 import { DefinitionScheduleStatus } from "./definition-schedules.js";
 import type {
   DefinitionSchedule,
@@ -20,10 +21,7 @@ import type {
 } from "./definition-schedules.js";
 import type { DeployedDefinitionVersion, PublicTimerStartCapability } from "./definitions.js";
 import { PublicApiErrorCode } from "./definitions.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
-
-const canonicalUtc =
-  /^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$/u;
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 
 /** Decodes the one-field immutable schedule request. */
 export function decodePutDefinitionScheduleRequest(
@@ -32,25 +30,6 @@ export function decodePutDefinitionScheduleRequest(
   requireObject(value, "schedule request");
   requireExactKeys(value, "schedule request", ["dueAt"]);
   return { dueAt: decodeCanonicalUtcInstant(readOwn(value, "dueAt"), "dueAt") };
-}
-
-/** Requires the exact `Date.prototype.toISOString` millisecond rendering of a real UTC instant. */
-export function decodeCanonicalUtcInstant(
-  value: unknown,
-  label: string,
-): string {
-  const instant = requireString(value, label);
-  if (!canonicalUtc.test(instant)) {
-    throw new TypeError(`${label} must be a canonical UTC instant`);
-  }
-  const milliseconds = Date.parse(instant);
-  if (
-    !Number.isFinite(milliseconds) ||
-    new Date(milliseconds).toISOString() !== instant
-  ) {
-    throw new TypeError(`${label} must be a canonical UTC instant`);
-  }
-  return instant;
 }
 
 /** Decodes one closed schedule item and validates its repeated exact identities. */
@@ -65,6 +44,7 @@ export function decodeDefinitionSchedule(
     "dueAt",
     "instance",
     ...(status === DefinitionScheduleStatus.Refused ? ["refusal"] : []),
+    ...(status === DefinitionScheduleStatus.Refused && Object.hasOwn(value, "refusalReason") ? ["refusalReason"] : []),
     "scheduleId",
     "status",
     "timerStart",
@@ -81,6 +61,7 @@ export function decodeDefinitionSchedule(
         status,
         instance,
         refusal: requireNonemptyString(readOwn(value, "refusal"), `${label}.refusal`),
+        ...decodeRefusalReason(value, label),
       };
     case DefinitionScheduleStatus.Scheduled:
     case DefinitionScheduleStatus.Missed:

@@ -23,6 +23,7 @@ import {
   definitionVersionStartPath,
   definitionVersionsPath,
   DefinitionDeployApiErrorCodes,
+  DefinitionPresentationApiErrorCodes,
   DefinitionStartApiErrorCodes,
   definitionVersionSourcePath,
   LegacyPublicApiErrorCodes,
@@ -33,6 +34,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionDeployApiErrorCode,
+  DefinitionPresentationApiErrorCode,
   DefinitionStartApiErrorCode,
   DefinitionVersionStartCommand,
   DefinitionCallersResponse,
@@ -69,7 +71,7 @@ export type DefinitionDeploymentInput = Readonly<{
   timerStart?: TimerStartWish;
 }>;
 
-type ErrorCode = DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode | typeof PublicApiErrorCode.Forbidden;
+type ErrorCode = DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode | DefinitionPresentationApiErrorCode | typeof PublicApiErrorCode.Forbidden;
 
 export class DefinitionApiError extends Error {
   readonly status: number;
@@ -279,7 +281,7 @@ export class DefinitionApiClient {
       headers: { accept: "application/json" },
     });
     if (response.status !== 200) {
-      return await this.#throwApiError(response);
+      return await this.#throwApiError(response, DefinitionPresentationApiErrorCodes);
     }
     const presentation = decodeResponse(
       await readJson(response),

@@ -7,6 +7,8 @@ import { ChainState, populationStarted, sendingBefore, type ListedChain } from "
 import { member, type EngineDefinitionIdentity, type EngineIntent } from "./common.js";
 import { engineDirectStartProtocol } from "./definition-start.js";
 import { engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
+import { engineProcessLocatorWorkflowId, type EngineProcessLocator } from "./process-locator.js";
+import { within } from "./process-observation.js";
 import { retainedInstanceId, retainedMemo } from "./start-dispatch.js";
 
 /**
@@ -54,6 +56,21 @@ function addresses(host: EngineHost, processInstanceId: string, workflowId: stri
     return engineProcessWorkflowId(host.population.population, processInstanceId) === workflowId;
   } catch {
     return false;
+  }
+}
+
+/**
+ * The instance at `locator`, by what its chain retains; `null` where it is none of this engine's, or where nobody tells within
+ * `limitMs`, which is reported. It takes no Worker.
+ */
+export async function engineInstanceIdAt(host: EngineHost, locator: EngineProcessLocator, limitMs: number): Promise<string | null> {
+  const workflowId = engineProcessLocatorWorkflowId(locator);
+  try {
+    const processInstanceId = retainedInstanceId((await within(limitMs, host.processes.describe(workflowId)))?.memo ?? null);
+    return processInstanceId !== null && addresses(host, processInstanceId, workflowId) ? processInstanceId : null;
+  } catch (error) {
+    reportUnanswered(host, error);
+    return null;
   }
 }
 
