@@ -219,7 +219,7 @@ export async function installExecutionPublicationFixtures(
     processInstanceId: alphaPublicationIdentity.processInstanceId,
   } as const;
 
-  function alphaPage(journey: AlphaFixtureJourney): unknown {
+  function alphaPage(journey: AlphaFixtureJourney): object {
     return muePreviewAlphaExecutionPage(alphaBase, journey, sequentialExecutionRequests);
   }
 
@@ -250,15 +250,15 @@ export async function installExecutionPublicationFixtures(
         }, publicResponses, 503);
       }
       if (state === ExecutionPublicationFixtureState.SequentialAlpha) {
-        return json(route, alphaPage(AlphaFixtureJourney.Running), publicResponses);
+        return json(route, followingPage(alphaPage(AlphaFixtureJourney.Running), request.url()), publicResponses);
       }
       if (state === ExecutionPublicationFixtureState.SequentialNatural) {
-        return json(route, alphaPage(AlphaFixtureJourney.Natural), publicResponses);
+        return json(route, followingPage(alphaPage(AlphaFixtureJourney.Natural), request.url()), publicResponses);
       }
       if (state === ExecutionPublicationFixtureState.SequentialInterrupted) {
-        return json(route, alphaPage(AlphaFixtureJourney.Interrupted), publicResponses);
+        return json(route, followingPage(alphaPage(AlphaFixtureJourney.Interrupted), request.url()), publicResponses);
       }
-      return json(route, pageBody, publicResponses);
+      return json(route, followingPage(pageBody, request.url()), publicResponses);
     }
     if (request.method() === "GET" && path === `${executionPath}/export`) {
       if (state === ExecutionPublicationFixtureState.MalformedExport) {
@@ -312,6 +312,16 @@ export async function installExecutionPublicationFixtures(
     return route.fallback();
   });
   return { publicResponses };
+}
+
+/**
+ * A stand-in's one page as it answers a request for what follows the cursor in `url`. A page that reads an instance again asks
+ * from the head it shows, and an answer from another revision would make it load everything anew.
+ */
+export function followingPage(page: object, url: string): object {
+  const { batches } = page as Readonly<{ batches: readonly Readonly<{ fromRevision: number }>[] }>;
+  const after = Number(new URL(url).searchParams.get("afterRevision"));
+  return { ...page, requestedAfterRevision: after, batches: batches.filter(({ fromRevision }) => fromRevision >= after) };
 }
 
 function isAlphaFixtureState(state: ExecutionPublicationFixtureState): boolean {

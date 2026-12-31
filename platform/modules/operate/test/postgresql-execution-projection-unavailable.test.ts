@@ -9,7 +9,7 @@ import {
 } from "@bpmn-lean/platform-operate";
 
 import { firstPage, registration, secondPage } from "./execution-publication-fixture.ts";
-import { canonical, context, headAt, rowsOf } from "./projection-rows-fixture.ts";
+import { asAnswered, canonical, context, headAt, rowsOf } from "./projection-rows-fixture.ts";
 import type { Row } from "./projection-rows-fixture.ts";
 
 const path = "/api/v1/process-instances/Instance_1/execution";
@@ -38,7 +38,7 @@ async function answer(rows: readonly Row[], target: string): Promise<readonly [s
   const response = await new ExecutionPublicationHttpRoutes({
     actors: { resolveActor: () => ({ id: "operator-1", groups: [] }) },
     authorization: { decide: () => "permitted" },
-    projectedReads: new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows }) } as never, maxAgeMs: 1_000 }),
+    projectedReads: new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows: asAnswered(rows) }) } as never, maxAgeMs: 1_000 }),
     reportInternalFailure: recorded.reporter,
   } as never).handle(new Request(`http://platform.test${target}`));
   return [response?.status, recorded.reports.length];
@@ -225,7 +225,7 @@ test("reports damaged batches and records of a projection that is not current, a
 });
 
 const freshnessOf = async (changed: Row) => {
-  const reader = new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows: rowsOf([first!, second!], changed) }) } as never, maxAgeMs: 1_000 });
+  const reader = new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows: asAnswered(rowsOf([first!, second!], changed)) }) } as never, maxAgeMs: 1_000 });
   const read = await reader.export(registration.instance.processInstanceId);
   return read.kind === "available" ? read.read.freshness : read;
 };
@@ -253,4 +253,13 @@ test("serves a finished instance of which nobody knows when it was confirmed las
   for (const unconfirmed of [{}, { confirmed_at_epoch_ms: null }]) {
     assert.deepEqual(await freshnessOf({ ...finished, ...unconfirmed }), { observedAfterEpochMs: 1_000, nowEpochMs: 1_000, maxAgeMs: 1_000 }, JSON.stringify(unconfirmed));
   }
+});
+
+test("serves the history of a released instance and tells it as released", async () => {
+  const rows = asAnswered(rowsOf([first!, second!], { status: "released", observation: "closed", confirmed_at_epoch_ms: null,
+    occurrence_status: "lost", occurrence_head_revision: "0", occurrence_producer_head_revision: null }));
+  const read = await new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows }) } as never, maxAgeMs: 1_000 })
+    .export(registration.instance.processInstanceId);
+  assert.ok(read.kind === "available");
+  assert.deepEqual([read.read.value.batches.length, read.read.value.current?.released], [2, true]);
 });

@@ -1,5 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 
+import { followingPage } from "./execution-publication-fixtures.ts";
 import { installPublicApiFixtures } from "./fixtures.ts";
 
 export enum FailedProcessFixtureStatus {
@@ -118,10 +119,10 @@ export function failedProcessExportBytes(
   return new TextEncoder().encode(canonicalJson(publication(message, status)));
 }
 
-/** The one page of the publication in the given status. */
-export function failedProcessExecutionPage(message: string | null, status: FailedProcessFixtureStatus) {
+/** The one page of the publication in the given status, as it answers the request of `url`. */
+export function failedProcessExecutionPage(message: string | null, status: FailedProcessFixtureStatus, url: string) {
   const { format: _format, ...body } = publication(message, status);
-  return { ...body, requestedAfterRevision: 0, pageThroughRevision: 2 };
+  return followingPage({ ...body, pageThroughRevision: 2 }, url);
 }
 
 export async function installFailedProcessFixtures(
@@ -139,7 +140,7 @@ export async function installFailedProcessFixtures(
       case "/api/v1/process-instances":
         return json(route, { instances: [instance], takenUp: [], released: [], nextCursor: null });
       case executionPath:
-        return json(route, failedProcessExecutionPage(message, status));
+        return json(route, failedProcessExecutionPage(message, status, request.url()));
       case `${executionPath}/export`:
         return attachment(route, failedProcessExportBytes(message, status), "execution-failed-process.json");
       case `/api/v1/process-instances/${encodeURIComponent(instance.processInstanceId)}/operator-audit/export`:

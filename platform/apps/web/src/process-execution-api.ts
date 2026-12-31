@@ -11,11 +11,13 @@ import {
   parseWireJson,
   ProjectionFreshnessHttpHeader,
   publicationIdentityForPublicProcessInstance,
+  samePublicationIdentity,
 } from "@bpmn-lean/platform-contracts";
 import type {
   CommittedTransitionBatch,
   ExecutionHistoryGap,
   ExecutionPublicationExport,
+  PublicationIdentity,
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
@@ -42,7 +44,8 @@ export type ExecutionPublicationDownload = Readonly<{
 export type ShownExecution = Aging<ExecutionPublicationExport & Readonly<{ inLocalMode: boolean }>>;
 
 export type ProcessExecutionApi = Readonly<{
-  getComplete(instance: PublicProcessInstanceIdentity): Promise<ShownExecution>;
+  /** `held` is what an earlier reading of the instance answered, which this one reads on from. */
+  getComplete(instance: PublicProcessInstanceIdentity, held?: ShownExecution): Promise<ShownExecution>;
   getExport(instance: PublicProcessInstanceIdentity): Promise<ExecutionPublicationDownload>;
   invalidate(): void;
 }>;
@@ -98,16 +101,33 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
     this.#fetch = fetcher ?? browserFetch;
   }
 
+  /**
+   * The complete history of the instance. `held` is what an earlier reading answered: only what follows its head is asked for, so
+   * that an instance that did not go on costs one request however long its history is. Where the server refuses that cursor or
+   * answers what does not go on from `held`, as it can after a restore of its database, everything is loaded anew, once.
+   */
   async getComplete(
     requestedInstance: PublicProcessInstanceIdentity,
+    held?: ShownExecution,
   ): Promise<ShownExecution> {
     const instance = snapshotInstance(requestedInstance);
     const identity = publicationIdentityForPublicProcessInstance(instance);
     const generation = this.#publicationRequests.begin();
-    const batches: CommittedTransitionBatch[] = [];
-    const gaps: ExecutionHistoryGap[] = [];
-    let afterRevision = 0;
-    let observedHead = 0;
+    if (held !== undefined && samePublicationIdentity(held, identity)) {
+      try {
+        return await this.#readOn(identity, generation, held);
+      } catch (error: unknown) {
+        if (!doesNotGoOn(error)) throw error;
+      }
+    }
+    return await this.#readOn(identity, generation);
+  }
+
+  async #readOn(identity: PublicationIdentity, generation: number, held?: ShownExecution): Promise<ShownExecution> {
+    const batches: CommittedTransitionBatch[] = [...held?.batches ?? []];
+    const gaps: ExecutionHistoryGap[] = [...held?.gaps ?? []];
+    let afterRevision = held?.headRevision ?? 0;
+    let observedHead = afterRevision;
     let movedHeadReads = 0;
 
     while (true) {
@@ -146,7 +166,7 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
       batches.push(...page.batches);
       gaps.push(...page.gaps);
       if (page.current !== null) {
-        const candidate = {
+        const candidate: ExecutionPublicationExport = {
           format: executionPublicationExportFormat,
           ...identity,
           headRevision: page.headRevision,
@@ -156,7 +176,9 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
         };
         try {
           return withAge({
-            ...decodeExecutionPublicationExport(candidate, identity),
+            // What is read on is whole by construction, as each page is checked to begin at the revision asked from. Checking
+            // all of it again at each reading would cost with the length of the history.
+            ...held === undefined ? decodeExecutionPublicationExport(candidate, identity) : candidate,
             inLocalMode: !response.headers.has(ProjectionFreshnessHttpHeader.ObservedAfterEpochMs),
           }, response.headers, cameAt);
         } catch (cause: unknown) {
@@ -253,6 +275,11 @@ export function downloadExecutionPublication(
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+/** Whether the server refused the cursor or answered what does not go on from what is held. */
+function doesNotGoOn(error: unknown): boolean {
+  return error instanceof ProcessExecutionProtocolError || (error instanceof ProcessExecutionApiError && error.status === 400);
 }
 
 async function readStrictJson(response: Response): Promise<unknown> {
