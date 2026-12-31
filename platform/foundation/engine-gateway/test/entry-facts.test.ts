@@ -153,6 +153,20 @@ test("how a Script failed is told on its incident, with variables or without, an
   assert.equal(told(effect, "script-memory-exceeded"), undefined);
 });
 
+test("the incident of a Script is told as one, also where the engine kept no reason", () => {
+  const told = (given: object, more: object = {}) => {
+    const entry = processIncident(read({ ...incident, effect: given, ...more }, id).incident, hosting);
+    assert.ok("incident" in entry);
+    const { script, scriptFailure } = decodePublicEffectIncident(entry.incident);
+    return [script, scriptFailure];
+  };
+  const script = { ...effect, protocol: "urn:bpmn-lean:effect-protocol:script-v1" };
+  assert.deepEqual(told(script), [true, undefined]);
+  assert.deepEqual(told(script, { cause: "connection refused" }), [true, undefined]);
+  assert.deepEqual(told(script, { cause: "script-time-exceeded" }), [true, "scriptTime"]);
+  assert.deepEqual(told(effect), [undefined, undefined]);
+});
+
 test("a group or field name is presented exactly where the Work contract decodes it", () => {
   const instance = {
     processInstanceId: hosting,

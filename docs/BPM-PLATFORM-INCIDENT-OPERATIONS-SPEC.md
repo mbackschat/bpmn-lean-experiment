@@ -109,7 +109,9 @@ type PublicEffectIncident = DeepReadonly<{
     /** How many input values the step was given; neither a value nor a name of one is told. */
     withheldInputs: number;
   };
-  /** Present exactly when the step is a Script and the engine told how it failed. */
+  /** Present exactly when the step is a Script. */
+  script?: true;
+  /** Present exactly when the engine told besides how the Script failed. */
   scriptFailure?: "scriptEnded" | "scriptLost" | "scriptMemory" | "scriptName" | "scriptThrew" | "scriptTime";
 }>;
 
@@ -229,7 +231,8 @@ So an instance registered later never takes the place of an entry that waits wit
 
 Decided 2026-12-31. The field "Find an incident or held step" works as [the one above the tasks](BPM-PLATFORM-HUMAN-WORK-SPEC.md#finding-a-task) does, on the server, among all entries before the cut to 500, and in the address of the page. Every word must occur in the step's element ID, the process ID, or the ID of the started instance or the called one the step belongs to.
 
-- It finds incidents, held steps and the incidents that cannot be shown. The other parts of the page, untaken steps included, stay as they are, and the field says that they are not searched.
+- It finds incidents, held steps and the incidents that cannot be shown. The result counts the last apart: "Found: 1 incident. 1 more match stands under “Open incidents that cannot be shown here”." The other parts of the page, untaken steps included, stay as they are, and the field says that they are not searched.
+- The name of a step finds nothing here, because the engine publishes an incident with the step's ID alone. An answer without a match says so: "Names of steps are not searched here. Use the step ID from the diagram."
 - A business key finds nothing here, because this list shows none. An answer without a match says so and names the way: find the instance by its key under Process instances, then search here by its ID.
 - An incident is published without a message or any text of its failure, so there is none to search.
 - A release of a held step that was refused, or whose outcome is unknown, looks at the whole list afterwards. That the hold is not among the matches would not prove that it is over.
@@ -273,11 +276,13 @@ A Service Task can be given input values, and a Script is given every variable i
 
 `withheldInputs` says how many there are, and the page says beside the actions: "This step was given 3 input values. They are not shown here. Retry sends the same values again." Of a Script the last sentence is part of [what the page says about it](#why-a-script-stopped). Neither a value nor a name of one is in an answer, the stored list, an action, its audit or a log, since either can hold data of the instance that whoever repairs it may not see.
 
-A stored action holds the incident without that number and with `arguments: []`, whether the step had input values or not. This is the form of every earlier release, so a repeat of an action from before the number was told is recognized, and a recovery Worker of either release can finish it.
+A stored action holds the incident without that number, without `script` and with `arguments: []`, whether the step had input values or not. This is the form of every earlier release, so a repeat of an action from before the number was told is recognized, and a recovery Worker of either release can finish it.
 
 ### Why a Script stopped
 
 An incident, a notice and a held step of a Script each say in one or two sentences what happened and what to change. The engine tells it in fixed words only, so the pages never show a text of the Script, of its error or of a value; the sentence for a thrown error says that the text is not shown and why.
+
+A Script that failed before the engine kept reasons has none. Its incident still says `script: true`, so the page speaks of no handler, and it reads: "The script failed, and the reason is not known, because the engine did not keep it at that time. If the script fails again after a Retry, the reason stands here."
 
 A Script is given the values that its step began with. So no sentence asks to correct a variable and try again: that does not help. The pages name what does: cancel the Process instance, correct the model, deploy it and start again. Only two causes say when another attempt can end differently: the time limit, if the computer was overloaded, and a process that was ended from outside, if the computer has more free memory by then. A Retry or one more attempt runs the same Script again and calls no handler, so the warning about a write that happens twice and about the handler's idempotency key is shown for a step alone whose handler had answered or failed. Where nothing had arrived, a Timer or an asynchronous step had come due and no handler was called, so the page says that one more attempt calls none again.
 

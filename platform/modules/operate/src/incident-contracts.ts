@@ -129,10 +129,10 @@ type ActionBindingOf<Subject> = Readonly<{
 
 /**
  * The incident of an action, in the form in which both databases hold it. `arguments` is always empty and says nothing of the
- * step, which can have had input values: an action keeps none, nor how many there were. A stored action is read in this exact
+ * step, which can have had input values: an action keeps none, nor how many there were, nor that the step is a Script. A stored action is read in this exact
  * form only, so whoever changes it has to rewrite the stored ones, or their repeats and their recovery fail.
  */
-export type BoundIncident = Omit<EffectIncident, "effect"> & Readonly<{
+export type BoundIncident = Omit<EffectIncident, "effect" | "script"> & Readonly<{
   effect: Pick<EffectIncident["effect"], "id" | "descriptor"> & Readonly<{ arguments: readonly [] }>;
 }>;
 

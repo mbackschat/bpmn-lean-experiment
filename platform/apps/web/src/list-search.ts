@@ -7,6 +7,9 @@ export type SearchResult = Readonly<{ sentence: string; reasons: readonly string
 
 type ListMarks = Pick<WorkTaskSnapshot, "unread" | "unrecordedInstances" | "lostRecords" | "aged">;
 
+/** Over the entries that match and have no row among the others. The result names it, because the section can stand far below. */
+export const unshownHeadings = { tasks: "Open tasks that cannot be shown here", incidents: "Open incidents that cannot be shown here" } as const;
+
 const keysUnsearched = "Business keys could not be searched just now.";
 
 /** The result of a search in the list of tasks. */
@@ -15,7 +18,7 @@ export function taskSearchResult(find: string, snapshot: WorkTaskSnapshot): Sear
   const matches = tasks.length + omittedTasks;
   if (matches > 0) {
     const counted = matches === 1 ? "1 task matches." : `${matches.toLocaleString("en-US")} tasks match.`;
-    return { sentence: unsearchedBusinessKeys === undefined ? counted : `${counted} ${keysUnsearched}`, reasons: [] };
+    return { sentence: `${counted}${moreMatches(unsupportedTasks, unshownHeadings.tasks)}${unsearchedBusinessKeys === undefined ? "" : ` ${keysUnsearched}`}`, reasons: [] };
   }
   return nothingShown(find, snapshot, {
     entries: "tasks", among: "the open tasks that you can see", hasHidden: unsupportedTasks !== undefined,
@@ -30,12 +33,20 @@ export function incidentSearchResult(find: string, snapshot: PublicIncidentSnaps
   const [found, held] = [incidents.length + omittedIncidents, (heldSteps?.length ?? 0) + omittedHeldSteps];
   if (found + held > 0) {
     const [ofIncidents, ofHeld] = [counted(found, "incident"), counted(held, "held step")];
-    return { sentence: `Found: ${found === 0 ? ofHeld : held === 0 ? ofIncidents : `${ofIncidents} and ${ofHeld}`}.`, reasons: [] };
+    return { sentence: `Found: ${found === 0 ? ofHeld : held === 0 ? ofIncidents : `${ofIncidents} and ${ofHeld}`}.${moreMatches(unsupportedIncidents, unshownHeadings.incidents)}`, reasons: [] };
   }
   return nothingShown(find, snapshot, {
     entries: "entries", among: "the current incidents and held steps", hasHidden: unsupportedIncidents !== undefined, doubts: [],
-    limits: ["Business keys are not searched here. Find the instance by its key under Process instances, then search here by its ID."],
+    limits: [
+      "Names of steps are not searched here. Use the step ID from the diagram.",
+      "Business keys are not searched here. Find the instance by its key under Process instances, then search here by its ID.",
+    ],
   });
+}
+
+function moreMatches(unshown: readonly unknown[] | undefined, heading: string): string {
+  const [number, stand] = [unshown?.length ?? 0, unshown?.length === 1 ? "match stands" : "matches stand"];
+  return number === 0 ? "" : ` ${number.toLocaleString("en-US")} more ${stand} under “${heading}”.`;
 }
 
 function counted(number: number, name: string): string {

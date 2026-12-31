@@ -13,7 +13,7 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import { EntryMark } from "./entry-mark.tsx";
 import { incidentKey } from "./incident-key.ts";
-import { scriptEndText } from "./script-end-texts.ts";
+import { scriptFailureText } from "./script-end-texts.ts";
 import styles from "./incident-collection.module.css";
 
 export type IncidentCollectionProps = Readonly<{
@@ -30,7 +30,7 @@ const scriptReasonColumn: DataTableColumn<PublicIncident & LaterActionMark> = {
   header: "Reason",
   responsiveLabel: "Reason",
   cardWidth: DataTableCardWidth.Full,
-  cell: ({ incident: { scriptFailure } }) => scriptFailure === undefined ? "The handler of the step failed" : scriptEndText[scriptFailure],
+  cell: ({ incident: { script, scriptFailure } }) => script === true ? scriptFailureText(scriptFailure) : "The handler of the step failed",
 };
 
 /** The current incidents that could be read, with navigation-only row affordances. */
@@ -74,7 +74,7 @@ export function IncidentCollection({
     header: "Generation",
     responsiveLabel: "Generation",
     cell: (row) => row.incident.id.generation,
-  }, ...(incidents.some(({ incident }) => incident.scriptFailure !== undefined) ? [scriptReasonColumn] : []), {
+  }, ...(incidents.some(({ incident }) => incident.script === true) ? [scriptReasonColumn] : []), {
     id: "available",
     header: "Available",
     responsiveLabel: "Available",

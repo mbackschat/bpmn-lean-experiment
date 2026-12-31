@@ -25,9 +25,9 @@ const task = ({ host = "host", own = host, name = null, elementId = "Step", grou
   structuredTask: null,
 } as SystemWorkTask);
 
-/** `keys` has the business key of an instance by `host/own`. */
-function listOf(tasks: readonly SystemWorkTask[], { keys = {}, damaged = 0, groups = ["reviewers"], shownTasks = 500, ...more }: Partial<SystemWorkSnapshot> & Readonly<{
-  keys?: Readonly<Record<string, string>>; damaged?: number; groups?: readonly string[]; shownTasks?: number;
+/** `keys` has the business key of an instance by `host/own`, and `callers` the instances that a called one was reached through. */
+function listOf(tasks: readonly SystemWorkTask[], { keys = {}, callers = {}, damaged = 0, groups = ["reviewers"], shownTasks = 500, ...more }: Partial<SystemWorkSnapshot> & Readonly<{
+  keys?: Readonly<Record<string, string>>; callers?: Readonly<Record<string, readonly string[]>>; damaged?: number; groups?: readonly string[]; shownTasks?: number;
 }> = {}) {
   const state = { damaged, isAway: false, asked: [] as string[], reported: 0 };
   const taskKeys = new TaskBusinessKeys({
@@ -37,6 +37,7 @@ function listOf(tasks: readonly SystemWorkTask[], { keys = {}, damaged = 0, grou
       if (state.isAway) throw new Error("the store is away");
       return { damaged: state.damaged, keys: ids.flatMap((id, index) => keys[id] === undefined ? [] : [{ ...instances[index]!, processId: "Credit", businessKey: keys[id] }]) };
     } },
+    callersWithin: (_, own) => callers[own] ?? [],
     reportFailure: () => { state.reported += 1; },
   });
   const refuse = async () => assert.fail("a list asks for no single task");
@@ -71,6 +72,18 @@ test("a task is found by its own process's business key and the original one's, 
   ], { keys: { "order/order": "Order 4711", "order/credit": long } });
   assert.deepEqual([await found("471"), await found("pack 4711"), await found("x-end check")], [["Check", "Pack"], ["Pack"], ["Check"]]);
   assert.equal("unsearchedBusinessKeys" in await answer("other"), false);
+});
+
+test("a task is found by the key of every process that it was reached through, and of no other one", async () => {
+  const { state, found } = listOf([
+    task({ elementId: "Check", host: "order", own: "credit" }), task({ elementId: "Book", host: "order", own: "payment" }), task({ elementId: "Ship", host: "order", own: "delivery" }),
+  ], {
+    keys: { "order/order": "ORDER-1", "order/payment": "PAY-22", "order/credit": "CREDIT-333", "order/delivery": "SHIP-4" },
+    callers: { credit: ["payment", "order"], payment: ["order"], delivery: ["order"] },
+  });
+  assert.deepEqual(await found("pay-22"), ["Check", "Book"]);
+  assert.equal(new Set(state.asked).size, state.asked.length, "each instance once");
+  assert.deepEqual([await found("order-1 pay-22 credit-333"), await found("ship-4"), await found("ship-4 pay-22")], [["Check"], ["Ship"], []]);
 });
 
 test("keys that cannot be read are said to be unsearched, and keep nobody from the matches by anything else", async () => {

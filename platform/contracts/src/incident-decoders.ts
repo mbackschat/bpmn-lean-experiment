@@ -90,7 +90,9 @@ export function decodePublicEffectIncident(
 ): PublicEffectIncident {
   requireObject(value, label);
   const failed = Object.hasOwn(value, "scriptFailure");
-  requireExactKeys(value, label, ["effect", "id", "kind", ...(failed ? ["scriptFailure"] : [])]);
+  const isScript = failed || Object.hasOwn(value, "script");
+  requireExactKeys(value, label, ["effect", "id", "kind", ...(isScript ? ["script"] : []), ...(failed ? ["scriptFailure"] : [])]);
+  if (isScript && readOwn(value, "script") !== true) throw new TypeError(`${label}.script must be true where it is present`);
   if (readOwn(value, "kind") !== "effectExecutionFailed") {
     throw new TypeError(`${label}.kind must be effectExecutionFailed`);
   }
@@ -125,6 +127,7 @@ export function decodePublicEffectIncident(
       },
       withheldInputs: requireNonnegativeSafeInteger(readOwn(effect, "withheldInputs"), `${label}.effect.withheldInputs`),
     },
+    ...(isScript ? { script: true } : {}),
     ...(failed ? { scriptFailure: decodeScriptFailure(readOwn(value, "scriptFailure"), `${label}.scriptFailure`) } : {}),
   };
 }
