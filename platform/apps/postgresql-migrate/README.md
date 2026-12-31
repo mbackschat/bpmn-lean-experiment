@@ -174,6 +174,13 @@ The operations group [searches the process instances by a business key](../../..
 - `PUT /api/v1/message-start-publications/{publicationId}` takes the new optional field `businessKey`. A start without it is what it was, and a repeat of one from before the update is still recognized; one that now names a key is answered with 409, whose message says how to retry.
 - For the operations group the answer of the search has the new optional field `businessKeys`, which a strict reader of the former answer refuses.
 
+### Search in the lists
+
+The lists of tasks, incidents and held steps have [a search](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#finding-a-task). No migration belongs to it.
+
+- `GET /api/v1/work-tasks` and `GET /api/v1/incidents` take the new optional parameter `find`. An answer without it is what it was.
+- In the answer to a search the tasks have the new optional field `unsearchedBusinessKeys`, always `true`, while a business key could not be read.
+
 ## Tests
 
 The ordinary package loop is database-free:

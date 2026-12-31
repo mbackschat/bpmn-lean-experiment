@@ -72,8 +72,8 @@ TanStack Router owns code-based typed hash routes for the static client. Opening
 | Shell | Work, Definitions, Operations or About workspace |
 | Definitions | Public Process ID, exact version and section target (legacy `tab` key) |
 | Showcase catalog | Catalog/detail view, selected model, search text `q` and additional-model toggle `all` |
-| Work | Exact published task selection and Form/Diagram/Details view |
-| Operations | Collection tab, selected public instance or incident, detail view, submitted filters and metrics process/version |
+| Work | Exact published task selection, Form/Diagram/Details view and the [search for tasks](BPM-PLATFORM-HUMAN-WORK-SPEC.md#finding-a-task) |
+| Operations | Collection tab, selected public instance or incident, detail view, submitted filters, the search among the incidents and metrics process/version |
 
 URL values are selection requests, never authorization or evidence of current availability. Reopening a location resolves it through public APIs and validates the returned exact identity and current prerequisites before presenting actions. Missing, stale, invalid or unauthorized selections remain non-actionable; no occurrence identity is constructed from an element name, route position, history or state difference. A public Start result can select its returned instance directly without inventing or searching for another identity.
 

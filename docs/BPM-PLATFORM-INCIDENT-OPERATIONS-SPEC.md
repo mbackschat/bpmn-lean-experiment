@@ -213,7 +213,7 @@ The work list and the incident list cover every registration that is not known t
 
 `PLATFORM_MAX_WORK_PROCESSES` changes the 100 of the local work list. An instance that ended is dropped from a shared list as soon as its registration says so, and from a local list when it is asked again.
 
-Each list shows at most 500 of each kind of its entries, that is of tasks, of incidents and of held steps, and counts the others in `omittedTasks`, `omittedIncidents` and `omittedHeldSteps`. The page says how many of how many it shows. `PLATFORM_MAX_WORK_TASKS` changes the number of tasks. An entry that is only counted appears when others before it are done. Until then nobody finds it here, because the lists have no search; whoever has its link can open it and act on it. Notices are shown without a limit. Of the instances that could not be read [at most 100](#instances-a-list-could-not-read) are named.
+Each list shows at most 500 of each kind of its entries, that is of tasks, of incidents and of held steps, and counts the others in `omittedTasks`, `omittedIncidents` and `omittedHeldSteps`. The page says how many of how many it shows. `PLATFORM_MAX_WORK_TASKS` changes the number of tasks. An entry that is only counted appears when others before it are done. Until then [the search above the list](#finding-an-incident-or-a-held-step) finds it, and whoever has its link can open it and act on it. Notices are shown without a limit. Of the instances that could not be read [at most 100](#instances-a-list-could-not-read) are named.
 
 Which entries are shown:
 
@@ -221,6 +221,15 @@ Which entries are shown:
 - **Incidents and held steps** are those of the instances registered first. Those shown stand in the order of their identities.
 
 So an instance registered later never takes the place of an entry that waits with the same priority. The age is that of the instance and not of the entry, because the engine does not publish since when a task is open: a new task of an older instance goes before. Only as many can do that as there are older instances, so nothing waits for ever behind them. A task with a higher priority always goes before.
+
+### Finding an incident or a held step
+
+Decided 2026-12-31. The field "Find an incident or held step" works as [the one above the tasks](BPM-PLATFORM-HUMAN-WORK-SPEC.md#finding-a-task) does, on the server, among all entries before the cut to 500, and in the address of the page. Every word must occur in the step's element ID, the process ID, or the ID of the started instance or the called one the step belongs to.
+
+- It finds incidents, held steps and the incidents that cannot be shown. The other parts of the page, untaken steps included, stay as they are, and the field says that they are not searched.
+- A business key finds nothing here, because this list shows none. An answer without a match says so and names the way: find the instance by its key under Process instances, then search here by its ID.
+- An incident is published without a message or any text of its failure, so there is none to search.
+- A release of a held step that was refused, or whose outcome is unknown, looks at the whole list afterwards. That the hold is not among the matches would not prove that it is over.
 
 ### One entry without the list
 
@@ -915,7 +924,7 @@ Wall-clock insertion order is platform audit order, never semantic execution ord
 
 The public routes are:
 
-- `GET /api/v1/incidents` for one complete current authorized snapshot;
+- `GET /api/v1/incidents` for one complete current authorized snapshot, with `?find=` for [the incidents and held steps in it that match](#finding-an-incident-or-a-held-step);
 - `GET /api/v1/incidents/{processInstanceId}/{elementId}/{activation}/generations/{generation}` for one exact current incident;
 - `PUT /api/v1/incident-actions/{actionId}` with one strict `IncidentActionRequest`;
 - `GET /api/v1/incident-audit` with exact optional filters and cursor;
