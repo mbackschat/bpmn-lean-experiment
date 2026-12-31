@@ -18,6 +18,11 @@ export const scriptEndText: Readonly<Record<ScriptHoldReason | ScriptFailure, st
   [HeldStepReason.ScriptVariableUnnamed]: "The script read a variable by a name that it puts together or finds only while it runs. The values of the instance are too long together to give a script all of them, so it got only those of the variables whose names are written out in it. Write out the name of every variable that the script reads.",
 };
 
+/** What the step, the task or the Event before a Script leads to when the engine refuses to go there. The Script can stand in a called Process or behind an Event of the instance, so it need not be the next one drawn. */
+export const tooMuchForScript = "leads to a Script that names more text than the engine hands to a script (64 KiB)";
+export const anyVariableNamed = "Each of the words this, globalThis, eval, Function, constructor or \\u counts as naming every variable, also in a comment.";
+export const tooMuchForScriptText = `${tooMuchForScript}. Shorten the texts, or let the script name fewer variables. ${anyVariableNamed}`;
+
 /** Of an incident that says that its step is a Script. An engine before the reasons kept none, and a Script that fails again gets one. */
 export function scriptFailureText(failure: ScriptFailure | undefined): string {
   return failure === undefined

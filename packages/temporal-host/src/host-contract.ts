@@ -85,6 +85,8 @@ export enum HoldReason {
   AnswerUnreadable = "answerUnreadable",
   /** The step would have taken the instance over a bound of its chain. */
   LimitReached = "limitReached",
+  /** The step leads to a Script that would have to be handed more than the bound on its request. */
+  TooMuchForScript = "tooMuchForScript",
   /** The Script ended the process it ran in. */
   ScriptEnded = "scriptEnded",
   /** The Script used `execution` or `Java`. */

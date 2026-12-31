@@ -99,6 +99,8 @@ export enum CapacityBound {
   State = "state",
   PublicationBatch = "publicationBatch",
   EffectRequest = "effectRequest",
+  /** A Script's request under the same limit, apart because the script can be written to need less (`script-variables.ts`). */
+  ScriptRequest = "scriptRequest",
   HandlerKey = "handlerKey",
   PendingTimers = "pendingTimers",
   EffectResult = "effectResult",
@@ -139,6 +141,7 @@ export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.State]: null,
   [CapacityBound.PublicationBatch]: null,
   [CapacityBound.EffectRequest]: null,
+  [CapacityBound.ScriptRequest]: null,
   [CapacityBound.HandlerKey]: null,
   [CapacityBound.PendingTimers]: null,
   [CapacityBound.EffectResult]: null,
@@ -184,8 +187,10 @@ export interface ChainMeasures {
   readonly stateBytes: number;
   /** The candidate's execution and occurrence batches together; 0 when its journal is empty. */
   readonly batchBytes: number;
-  /** The requests of all the candidate's open effects, those that wait for a slot included, under durable scheduling; empty otherwise. */
+  /** The requests of all the candidate's open effects but Scripts, those that wait for a slot included, under durable scheduling; empty otherwise. */
   readonly activityRequestBytes: readonly number[];
+  /** Those of its Scripts, likewise. */
+  readonly scriptRequestBytes: readonly number[];
   /** The effects among them whose handler no Worker can register (`handlerKeyRefusal`), over `handlerKeyBytes` or no text. */
   readonly unservableHandlers: number;
   /** Of each Signal it throws to the population, the largest inputs that are derived of it. */
@@ -200,6 +205,7 @@ export function chainRefusal(measures: ChainMeasures): CapacityBound | null {
   if (measures.stateBytes > chainCapacity.stateBytes) return CapacityBound.State;
   if (measures.batchBytes > chainCapacity.publicationBatchBytes) return CapacityBound.PublicationBatch;
   if (measures.activityRequestBytes.some((bytes) => bytes > chainCapacity.effectRequestBytes)) return CapacityBound.EffectRequest;
+  if (measures.scriptRequestBytes.some((bytes) => bytes > chainCapacity.effectRequestBytes)) return CapacityBound.ScriptRequest;
   if (measures.unservableHandlers > 0) return CapacityBound.HandlerKey;
   if (measures.handedOn.some(({ delivery, start }) => delivery > chainCapacity.stimulusBytes || start > chainCapacity.startBytes)) return CapacityBound.HandOff;
   if (measures.timers > chainCapacity.pendingTimers) return CapacityBound.PendingTimers;

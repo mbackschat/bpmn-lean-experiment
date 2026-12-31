@@ -73,7 +73,7 @@ One model puts a Script Task beside nine texts of 4,000 letters each, which is a
 |---|---|
 | [long-texts-one-named](long-texts-one-named.scenario.json) | [script-long-texts.bpmn](script-long-texts.bpmn): a Script that names one of the nine, which came with the completion, and answers with its last letter and its length. Predicted CIB answer: `è 4000`. |
 | [long-texts-one-named-in-job](long-texts-one-named-in-job.scenario.json) | The same of a text that came with the start, in the run of a job. The job is the `asyncAfter` of the manual task before the Script, since the runner reads no `asyncBefore` of a Script Task. Predicted CIB answer: `à 4000`. |
-| [long-texts-all-named](long-texts-all-named.scenario.json) | A Script that names all nine and answers with their last letters and the sum of their lengths. The kernel has no bound on this and runs it. The host refuses the completion that leads to it (`host.capacity.effectRequest`), but only where it evaluates Scripts itself and not in this comparison, where the result is an input. Predicted CIB answer: `àáâãäåæçè 36000`. |
+| [long-texts-all-named](long-texts-all-named.scenario.json) | A Script that names all nine and answers with their last letters and the sum of their lengths. The kernel has no bound on this and runs it. The host refuses the completion that leads to it (`host.capacity.scriptRequest`), but only where it evaluates Scripts itself and not in this comparison, where the result is an input. Predicted CIB answer: `àáâãäåæçè 36000`. |
 
 Notes for the target runners:
 

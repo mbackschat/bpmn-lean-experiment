@@ -137,6 +137,15 @@ test("a code that carries a text of its own is told without it, and a reporter t
   assert.deepEqual(told.map(({ code, reason }) => [code, reason]), [["malformed-stimulus…", null]]);
 });
 
+test("entries that lead to a script that names more text than the engine hands to one", async () => {
+  const { complete } = await started(`${task("First")}${task()}<bpmn:scriptTask id="Script" scriptFormat="javascript"><bpmn:script>1 // in this order</bpmn:script></bpmn:scriptTask>
+    <bpmn:endEvent id="End"/>${flow("Start", "First")}${flow("First", "Task")}${flow("Task", "Script")}${flow("Script", "End")}`);
+  const texts = (letters: string) => Object.fromEntries([...letters].map((letter) => [letter, text(letter.repeat(8_192))]));
+  assert.equal(await complete("first", texts("abcd"), "First"), "committed");
+  assert.equal(await complete("eight", texts("efgh")), CompletionRefusalReason.TooMuchForScript);
+  assert.equal(await complete("seven", texts("efg")), "committed");
+});
+
 test("the kernel still answers each code of its own that a reason is read from", () => {
   const kernel = new URL("../../../../packages/kernel/src/", import.meta.url).pathname;
   const sources = readdirSync(kernel, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts")).map((file) => readFileSync(join(kernel, file), "utf8")).join("\n");

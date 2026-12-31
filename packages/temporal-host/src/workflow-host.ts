@@ -857,7 +857,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const applied = commit(arrivalCommandId(arrival), arrivalInput(port, arrival, wait, instant()));
     if (applied.committed) return null;
     const handlers = arrival.kind === ArrivalKind.Effect && arrival.result.kind === EffectResultKind.Unsupported;
-    return { cause: arrivalCause(arrival, applied.capacity, isScript(wait)), ...(handlers ? {} : { code: applied.code }) };
+    return { cause: arrivalCause(arrival, applied, isScript(wait)), ...(handlers ? {} : { code: applied.code }) };
   };
   /** Applies `arrival`, whose wait is open, or holds its step under a number of its own, which the log alone tells the code of. */
   const settle = (arrival: Arrival, wait: WaitView): void => {

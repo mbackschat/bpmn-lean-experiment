@@ -202,7 +202,7 @@ test("what the ingress says of itself is told beside the instances, and its sile
   const failed = { deploymentId: 4, elementId: "Catch", count: 2, firstMs: 1_000, lastMs: 5_000, senderId: "S", receiver: { kind: "waits" as const, processInstanceId: "R" } };
   const line = { deploymentId: 4, elementId: "Catch", count: 2, firstEpochMs: 1_000, lastEpochMs: 5_000, senderId: "S", receiver: failed.receiver };
   const reasons = [["unknown-variable", EngineSignalFailureReason.DataMissing], ["juel.textCapacity", EngineSignalFailureReason.ResultNotStorable],
-    ["host.capacity.state", EngineSignalFailureReason.TooMuchData], ["host.capacity.handOff", EngineSignalFailureReason.TooMuchData], ["identifier-bound", EngineSignalFailureReason.ResultNotStorable],
+    ["host.capacity.state", EngineSignalFailureReason.TooMuchData], ["host.capacity.handOff", EngineSignalFailureReason.TooMuchData], ["host.capacity.scriptRequest", EngineSignalFailureReason.TooMuchForScript], ["identifier-bound", EngineSignalFailureReason.ResultNotStorable],
     ["closure-bound", EngineSignalFailureReason.TooManySteps], ["host.capacity.pendingTimers", EngineSignalFailureReason.TooManyTimers],
     ["host.population.instanceIdentityBound", EngineSignalFailureReason.NoIdentity], ["host.population.instanceIdentityInUse", EngineSignalFailureReason.NoIdentity],
     ["host.population.deploymentLost", EngineSignalFailureReason.VersionLost], ["workflow-closed", EngineSignalFailureReason.EndedFromOutside], ["a code of a later release", EngineSignalFailureReason.StepFailed]] as const;

@@ -45,6 +45,8 @@ export const HeldStepReason = {
   ScriptValue: "scriptValue",
   ScriptVariableUnnamed: "scriptVariableUnnamed",
   StepFailed: "stepFailed",
+  /** The step leads to a Script that names more text than the engine hands to one, or may name any. */
+  TooMuchForScript: "tooMuchForScript",
   Unknown: "unknown",
 } as const;
 

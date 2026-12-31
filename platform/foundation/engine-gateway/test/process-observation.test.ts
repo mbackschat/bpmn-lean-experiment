@@ -182,7 +182,7 @@ test("a refused completion is told by a reason of the platform's own, and a code
   const stimulus = { kind: "completeUserTaskInstance", commandId: "c", taskId: { processInstanceId: "I", elementId: "T", activation: 1 }, submittedValues: [] } as const;
   for (const [code, reason] of [
     ["host.capacity.stimulus", "valueTooLarge"], ["host.capacity.state", "tooMuchData"], ["host.capacity.publicationBatch", "tooManySteps"], ["closure-bound", "tooManySteps"],
-    ["host.capacity.continuation", "tooMuchData"], ["host.capacity.effectRequest", "tooMuchData"], ["host.capacity.handOff", "tooMuchData"], ["host.capacity.pendingTimers", "tooManyTimers"],
+    ["host.capacity.continuation", "tooMuchData"], ["host.capacity.effectRequest", "tooMuchData"], ["host.capacity.scriptRequest", "tooMuchForScript"], ["host.capacity.handOff", "tooMuchData"], ["host.capacity.pendingTimers", "tooManyTimers"],
     ["host.capacity.handlerKey", null], ["exclusive-gateway-no-outgoing-flow", null],
   ] as const) {
     const refusing = { ...host, processes: { command: async () => ({ outcome: "unsupported", code, revision: null }) } } as unknown as MemoryEngineHost;
