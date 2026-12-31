@@ -12,7 +12,8 @@ const effectId = { ...otherEffect, processInstanceId: "read" };
 const incidentId = { effectId, generation: 1 };
 const incident = { ...effectIncident, id: incidentId, effect: { id: effectId, descriptor: effectIncident.effect.descriptor, withheldInputs: 0 } };
 const interaction = { kind: "retryIncident", incidentId } as const;
-const retry = { ...action, hostingInstance: processPublication("read").instance, incident, interaction };
+const bound = { ...incident, effect: { id: effectId, descriptor: incident.effect.descriptor, arguments: [] } } as const;
+const retry = { ...action, hostingInstance: processPublication("read").instance, incident: bound, interaction };
 const storedIncident = {
   incident_process_instance_id: Buffer.from(effectId.processInstanceId), incident_element_id: Buffer.from(effectId.elementId), incident_activation: 1, incident_generation: 1,
   incident_json: JSON.stringify({ hostingInstance: retry.hostingInstance, incident: { kind: incident.kind, id: incidentId, effect: incident.effect }, availableInteractions: [interaction] }),
