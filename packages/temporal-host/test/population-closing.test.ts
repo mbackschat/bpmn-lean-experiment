@@ -87,6 +87,7 @@ async function run({ population: name, receivers, throws, wide = 0, used, waits 
       chain: async (workflowId) => ({ workflowId, instanceId: waiting!, refusesVariables: false, receivers: packReceivers(receiversOf(waiting!) as unknown as readonly JsonValue[]) }),
       deployment: async (deploymentId) => ({ deploymentId, receivers: [], refusesVariables: false, summary: null }),
       ranOut: () => false,
+      awaits: () => false,
       passesOver: () => undefined,
     }, action.deployments.slice(0, asks), from, want);
   };
@@ -216,7 +217,7 @@ test("a read of more than one Activity's request may hold goes in parts, in orde
   const told: unknown[] = [];
   const read = (answers: readonly import("../src/population-closing.ts").ClosingAnswer[]) => {
     let asked = 0;
-    return closed("P", deployments, wide, false, async (request) => {
+    return closed("P", deployments, wide, 0, async (request) => {
       const answer = answers[asked]!;
       told.push(request.lately);
       asked += 1;
@@ -230,7 +231,7 @@ test("a read of more than one Activity's request may hold goes in parts, in orde
   const over = (count: number, name: string) => ({ passedOver: { count, workflowId: name.repeat(1_000), instanceId: name.repeat(1_024) } });
   assert.deepEqual(await read([{ passed: 3, first: null, lost: { count: 1, first: 3 }, ...over(2, "\u0001") }, { passed: 3, first: null, lost, ...over(1, "\u0002") },
     { passed: 3, first: null, lost: null, ...over(1, "\u0003") }]), [3, { passed: 9, first: null, lost, ...over(4, "\u0003") }]);
-  assert.deepEqual(told, [undefined, true, true], "from the first one on nobody is waited for as long");
+  assert.deepEqual(told, [undefined, 2, 3], "from the first one on nobody is waited for as long");
   const held = closingBytes("P", deployments, wide);
   assert.ok(recorded <= held && recorded > held - 1_000, `${String(recorded)} B recorded of ${String(held)} B held`);
   assert.deepEqual(await read([{ passed: 3, first: null, lost: null }, { passed: 1, first: found, lost: null }]), [2, { passed: 4, first: found, lost: null }]);

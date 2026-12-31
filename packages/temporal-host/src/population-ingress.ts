@@ -509,7 +509,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   /** That a thrown Signal passed instances over, of which only the last is named. */
   const passedOver = (over: PassedOver | undefined): void => {
     if (over === undefined) return;
-    if (over.count > 1) silences = remembered(silences, { workflowId: null, atMs: Date.now() });
+    if (over.count > 1) silences = remembered(silences, { workflowId: null, atMs: Date.now(), count: over.count - 1 });
     silences = remembered(silences, { workflowId: over.workflowId, atMs: Date.now() });
   };
   /** That `workflowId` runs: it answered, or it came by itself. */
@@ -915,7 +915,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
         if (fitted === null) throw ApplicationFailure.create({ message: ingressContinuationCode, nonRetryable: true });
         const staysMs = unreadUntil(fitted, settledAt, populationCapacity.answerUnreadMs) - Date.now();
         if (staysMs <= 0) {
-          const { silentMs: _earlier, ...same } = args;
+          const { silentMs: _earlier, silentCount: _then, ...same } = args;
           return continueAsNew<(next: PopulationIngressArgs) => Promise<void>>({
             ...same, ...carriedSilence(held()), continuationBytes: loweredContinuation(frame), historyBytes: loweredHistory(frame.historyBytes),
             carried: carriedState(port, withoutAnswers(fitted)),

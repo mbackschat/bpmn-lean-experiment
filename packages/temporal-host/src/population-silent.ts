@@ -9,7 +9,9 @@
  * instance it ended a wait for has answered, shown otherwise that it runs or lapsed (`silenceKeptMs`), the ingress's Run ends
  * the wait for any instance that fails twice in a row within it. One failure alone never does. An instance that runs, but whose
  * Worker had too much to do both times, or spent the time on broken ones, is taken for a silent one then: nothing tells the
- * two apart.
+ * two apart. After a restart many instances that run are silent at once, though, since a Worker rebuilds one after the other
+ * (`rebuild-gate.ts`). So a thrown Signal's look, which would pass them over, ends the wait early only while no more are silent
+ * than one ended for lately, and a look counts none of which its own process knows that it stands in that line.
  *
  * Only attempts of the asking Activity count in which the instance's registry shard answered, and no time in which nobody
  * could ask (`silenceGapMs`), so that a Worker or a server that is away ends no wait. Time is the server's, the instant it
@@ -56,10 +58,11 @@ export interface Silence {
  */
 export const silenceKeptMs = 3_600_000;
 
-/** An instance for which a wait ended at `atMs`, by the ingress's clock; `null` for others of which nobody tells the name. */
+/** An instance for which a wait ended at `atMs`, by the ingress's clock; `null` for `count` others, one without it, of which nobody tells the names. */
 export interface EndedFor {
   readonly workflowId: string | null;
   readonly atMs: number;
+  readonly count?: number;
 }
 
 /** `kept` with `ended` as its newest. */
@@ -70,30 +73,36 @@ export const remembered = (kept: readonly EndedFor[], ended: EndedFor): readonly
 export interface Silent {
   /** Their Workflow IDs. */
   readonly silent: readonly string[];
-  /** That there were others besides, which nobody named. */
-  readonly lately?: true;
+  /** How many others there were besides, which nobody named; left out for none. */
+  readonly lately?: number;
 }
 
 /** `kept` at `nowMs` without what has lapsed, and a time to come cut to now: a clock that ran ahead would keep it until it comes there again. */
 export const heldAt = (kept: readonly EndedFor[], nowMs: number): readonly EndedFor[] =>
-  kept.map(({ workflowId, atMs }) => ({ workflowId, atMs: Math.min(atMs, nowMs) })).filter(({ atMs }) => nowMs - atMs < silenceKeptMs);
+  kept.map((ended) => ({ ...ended, atMs: Math.min(ended.atMs, nowMs) })).filter(({ atMs }) => nowMs - atMs < silenceKeptMs);
 
 /** What `held` tells a look. */
 export function stillSilent(held: readonly EndedFor[]): Silent {
   const silent = held.flatMap(({ workflowId }) => workflowId === null ? [] : [workflowId]);
-  return silent.length === held.length ? { silent } : { silent, lately: true };
+  const lately = held.reduce((total, { workflowId, count = 1 }) => workflowId === null ? total + count : total, 0);
+  return lately === 0 ? { silent } : { silent, lately };
 }
 
-/** What an ingress Run tells the next one of the waits that ended for silent instances: when the last one did, by its clock, and no name. */
+/** For how many instances a wait ended, as `silent` tells it. */
+export const endedForOf = ({ silent, lately = 0 }: Silent): number => silent.length + lately;
+
+/** What an ingress Run tells the next one of the waits that ended for silent instances: when the last one did, by its clock, for how many, and no name. */
 export interface CarriedSilence {
   readonly silentMs?: number;
+  readonly silentCount?: number;
 }
 
 /** What goes along of `held`. */
-export const carriedSilence = (held: readonly EndedFor[]): CarriedSilence => held.length === 0 ? {} : { silentMs: Math.max(...held.map(({ atMs }) => atMs)) };
+export const carriedSilence = (held: readonly EndedFor[]): CarriedSilence => held.length === 0 ? {} :
+  { silentMs: Math.max(...held.map(({ atMs }) => atMs)), silentCount: endedForOf(stillSilent(held)) };
 
 /** What a Run knows at its beginning: with the time alone it ends the wait for any instance that fails twice, until an hour after it. */
-export const silencesOf = ({ silentMs }: CarriedSilence): readonly EndedFor[] => silentMs === undefined ? [] : [{ workflowId: null, atMs: silentMs }];
+export const silencesOf = ({ silentMs, silentCount = 1 }: CarriedSilence): readonly EndedFor[] => silentMs === undefined ? [] : [{ workflowId: null, atMs: silentMs, count: silentCount }];
 
 /** The instances that a thrown Signal's look passed over: how many, and the last of them, by its chain and the instance the chain was started as. */
 export interface PassedOver {
@@ -134,9 +143,9 @@ class Known {
     return [...this.answers];
   }
 
-  /** Whether the wait for any instance ended lately, as far as the look knows. */
-  get any(): boolean {
-    return this.known.size > 0 || this.told.lately === true;
+  /** For how many instances a wait ended lately, as far as the look knows. */
+  get count(): number {
+    return this.known.size + (this.told.lately ?? 0);
   }
 
   has(workflowId: string): boolean {
@@ -155,7 +164,8 @@ class Known {
 export class Silences {
   private readonly known: Known;
 
-  constructor(told: Silent, heard: readonly number[], private left: Silence | null, private readonly nowMs: number) {
+  /** `awaits` tells of an instance that it only waits for its turn to be rebuilt, which is no silence. */
+  constructor(told: Silent, heard: readonly number[], private left: Silence | null, private readonly nowMs: number, private readonly awaits: (workflowId: string) => boolean = () => false) {
     this.known = new Known(told, heard);
   }
 
@@ -173,13 +183,13 @@ export class Silences {
   found(workflowId: string): Silence {
     const before = this.left?.workflowId === workflowId && goesOn(this.left.seenMs, this.nowMs) ? this.left : null;
     if (before?.seenMs === this.nowMs) return before;
-    this.left = { workflowId, sinceMs: before === null ? null : before.sinceMs ?? this.nowMs, seenMs: this.nowMs };
+    this.left = { workflowId, sinceMs: before === null || this.awaits(workflowId) ? null : before.sinceMs ?? this.nowMs, seenMs: this.nowMs };
     return this.left;
   }
 
   /** Whether the command is refused for `silence`. */
   refuses({ sinceMs, seenMs }: Silence): boolean {
-    return isOver(sinceMs, seenMs, this.known.any);
+    return isOver(sinceMs, seenMs, this.known.count > 0);
   }
 
   answered(workflowId: string): void {
@@ -236,8 +246,12 @@ export class Rounds {
     this.sinceMs = round === 0 ? null : this.sinceMs ?? this.nowMs;
   }
 
-  /** Whether the wait ends for those that gave no answer in the round that is over; `passed` once this look passed others over. */
-  over(passed: boolean): boolean {
-    return isOver(this.sinceMs, this.nowMs, passed || this.known.any);
+  /**
+   * Whether the wait ends for the `silent` that gave no answer in the round that is over; `passed` others this look passed over
+   * before. More than a wait ended for lately are no longer those alone: healthy ones may stand among them until they are rebuilt.
+   */
+  over(silent: number, passed: number): boolean {
+    const endedFor = this.known.count + passed;
+    return isOver(this.sinceMs, this.nowMs, endedFor > 0 && silent <= endedFor);
   }
 }

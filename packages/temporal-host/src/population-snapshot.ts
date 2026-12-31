@@ -49,6 +49,8 @@ export interface SnapshotReaders {
   readonly ranOut: (failure: unknown) => boolean;
   /** Told of the chains the page passes over at the end of a round, some of them again where an attempt is lost before it told how far it came. */
   readonly passesOver: (chains: readonly IdentityEntry[]) => void;
+  /** Whether the chain only waits for its turn to be rebuilt, as far as this process knows. Then nobody is passed over yet, and it comes to its turn. */
+  readonly awaits: (workflowId: string) => boolean;
 }
 
 /** The chains a shard's lookup answers at a time, and the shards asked and the chains whose answers one step reads together. */
@@ -299,7 +301,7 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
     merge = neededOf(fill, { ...merge, least: asked }, want - receivers);
     const silent = merge.least.filter((chain) => !isAsked(chain));
     if (silent.length > 0 && silent.every((chain) => roundsOf(chain) > round)) {
-      if (!silences.over(passed.passedOver !== undefined)) {
+      if (silent.some(({ entry: [workflowId] }) => read.awaits(workflowId)) || !silences.over(silent.length, passed.passedOver?.count ?? 0)) {
         const [unanswered] = silent[0]!.entry;
         note(place());
         throw failures.get(unanswered) ?? new Error(`${unanswered} did not answer: an attempt before this one asked it`);

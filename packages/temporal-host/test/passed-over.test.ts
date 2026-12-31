@@ -191,32 +191,33 @@ test("a silence counts from the second round, over any number of attempts, and b
   const nobody = { silent: [] };
   const first = new Rounds(nobody, 1_000, null);
   first.asks(0);
-  assert.deepEqual([first.left, first.over(true)], [{ sinceMs: null, seenMs: 1_000, heard: [] }, false], "one round alone passes nobody over");
+  assert.deepEqual([first.left, first.over(1, 1)], [{ sinceMs: null, seenMs: 1_000, heard: [] }, false], "one round alone passes nobody over");
   const second = new Rounds(nobody, 5_000, first.left);
   second.asks(1);
-  assert.deepEqual([second.left.sinceMs, second.over(false), second.over(true)], [5_000, false, true]);
+  assert.deepEqual([second.left.sinceMs, second.over(1, 0), second.over(1, 1)], [5_000, false, true]);
+  assert.deepEqual([second.over(3, 3), second.over(4, 3)], [true, false], "one more than a wait ended for may be healthy");
   // A round of a hundred that never answer takes several attempts, and more time than the gap.
   let last = second;
   for (let at = 5_000 + 2 * minute; at < 5_000 + silenceLimit.ms; at += 2 * minute) {
     last = new Rounds(nobody, at, last.left);
     assert.equal(last.interrupted, false);
     last.asks(2);
-    assert.deepEqual([last.left.sinceMs, last.over(false)], [5_000, false]);
+    assert.deepEqual([last.left.sinceMs, last.over(1, 0)], [5_000, false]);
   }
   const over = new Rounds(nobody, 5_000 + silenceLimit.ms, last.left);
   over.asks(3);
-  assert.equal(over.over(false), true);
+  assert.equal(over.over(1, 0), true);
   assert.equal(new Rounds(nobody, last.left.seenMs + silenceGapMs + 1, last.left).interrupted, true);
   assert.equal(new Rounds(nobody, last.left.seenMs - 1, last.left).interrupted, true, "the clock was set back");
 
   const told = new Rounds({ silent: ["X", "Y"] }, 5_000, first.left);
   told.asks(1);
-  assert.deepEqual([told.isKnown("X"), told.isKnown("Z"), told.over(false)], [true, false, true]);
+  assert.deepEqual([told.isKnown("X"), told.isKnown("Z"), told.over(2, 0), told.over(3, 0)], [true, false, true, false]);
   told.answered("X");
-  assert.deepEqual([told.left.heard, told.over(false)], [[0], true]);
+  assert.deepEqual([told.left.heard, told.over(1, 0), told.over(2, 0)], [[0], true, false]);
   told.answered("Y");
-  assert.deepEqual([told.left.heard, told.over(false)], [[0, 1], false], "all of them run again");
-  const others = new Rounds({ silent: [], lately: true }, 5_000, first.left);
+  assert.deepEqual([told.left.heard, told.over(1, 0)], [[0, 1], false], "all of them run again");
+  const others = new Rounds({ silent: ["X"], lately: 2 }, 5_000, first.left);
   others.asks(1);
-  assert.equal(others.over(false), true);
+  assert.deepEqual([others.over(3, 0), others.over(4, 0)], [true, false]);
 });

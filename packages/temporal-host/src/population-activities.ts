@@ -90,6 +90,7 @@ import { answerIn } from "./chain-candidate.js";
 import { populationPort } from "./population-port.js";
 import { TimerVerdictKind, type JsonValue, type ReachOutcome } from "./port.js";
 import { populationStartMemo } from "./process-port.js";
+import { awaitsRebuild } from "./rebuild-gate.js";
 import type { ReadPlaces } from "./run-history.js";
 import { judgedDeployment } from "./run-verdict.js";
 import { timerDates } from "./timer-dates.js";
@@ -371,7 +372,7 @@ function openPage({ left, leave, note }: NotingAttempt<ScanPlace>, silent: Silen
   const page: OpenPage = {
     fill: new PageFill(left), chains, starts, lost: left?.lost === undefined ? {} : { lost: left.lost },
     stand: (at) => { leave(place(at)); },
-    silences: new Silences(silent, left?.heard ?? [], left?.silence ?? null, Context.current().info.currentAttemptScheduledTimestampMs),
+    silences: new Silences(silent, left?.heard ?? [], left?.silence ?? null, Context.current().info.currentAttemptScheduledTimestampMs, awaitsRebuild),
     unheard: (at, workflowId) => { note({ ...place(at), silence: page.silences.found(workflowId) }); },
   };
   const place = (at: ScanCursor): ScanPlace => ({ at, asked: page.fill.asked, chains: [...chains], starts: [...starts], ...page.lost, ...heardBy(page) });
@@ -502,6 +503,7 @@ function snapshot(client: Client, request: SnapshotRequest, attempt: NotingAttem
     },
     ranOut,
     passesOver: logPassedOver,
+    awaits: awaitsRebuild,
   }, action.deployments, request.from, request.want, attempt,
   { silent, ...lately === undefined ? {} : { lately }, nowMs: Context.current().info.currentAttemptScheduledTimestampMs });
 }
@@ -783,7 +785,7 @@ export function createPopulationActivities(clock: () => number = () => performan
     askReceivers: (request) => unansweredOr(() => lostOr(() => continued(clock, isScanPlace, (attempt) => scan(Context.current().client, request, attempt)))),
     readSnapshot: (request) => lostOr(() => continued(clock, isSnapshotPlace, (attempt) => snapshot(Context.current().client, request, attempt))),
     findFirstReceiver: (request) => lostOr(() => continued(clock, isClosingPlace(request), (attempt) => firstReceiver(request,
-      (action, from, lately, page) => snapshot(Context.current().client, { population: request.population, action, from, want: 1, openShards: request.openShards, ...lately ? { lately } : {} }, page), attempt))),
+      (action, from, lately, page) => snapshot(Context.current().client, { population: request.population, action, from, want: 1, openShards: request.openShards, ...lately > 0 ? { lately } : {} }, page), attempt))),
     deliverInOrder: async (request) => {
       const { client } = Context.current();
       const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery, performing: request.performing };

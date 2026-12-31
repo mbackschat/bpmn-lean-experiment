@@ -63,14 +63,14 @@ export const isClosingPlace = ({ signals }: ClosingRequest) => (left: unknown): 
  * is left within a page and after it.
  */
 export async function firstReceiver(request: ClosingRequest,
-  page: (action: SnapshotAction, from: SnapshotCursor | null, lately: boolean, attempt: NotingAttempt<SnapshotPlace>) => Promise<SnapshotPage>,
+  page: (action: SnapshotAction, from: SnapshotCursor | null, lately: number, attempt: NotingAttempt<SnapshotPlace>) => Promise<SnapshotPage>,
   { left, leave, note }: NotingAttempt<ClosingPlace>): Promise<ClosingAnswer> {
   let { passed, from, asked, lost, page: begun }: ClosingPlace = left ?? { passed: 0, from: null, asked: {}, lost: null, page: null };
   let over: AskedInstances = left?.passedOver === undefined ? {} : { passedOver: left.passedOver };
   const at = (page: SnapshotPlace | null): ClosingPlace => ({ passed, from, asked, lost, page, ...over });
   while (passed < request.signals.length) {
     const { answer, next } = await page({ kind: "scanSnapshot", ...request.signals[passed]!, deployments: request.deployments, reach: 0 }, from,
-      request.lately === true || over.passedOver !== undefined, { left: begun, leave: (place) => { leave(at(place)); }, note: (place) => { note(at(place)); } });
+      (request.lately ?? 0) + (over.passedOver?.count ?? 0), { left: begun, leave: (place) => { leave(at(place)); }, note: (place) => { note(at(place)); } });
     begun = null;
     asked = bothLost(asked, answer);
     over = bothPassed(over, answer);
@@ -110,7 +110,7 @@ export function closingParts(signals: readonly ThrownSignal[]): readonly (readon
 /** What the requests of a closing read of `signals` record, and the answers of its parts that hold no receiver. */
 export function closingBytes(population: string, deployments: readonly number[], signals: readonly ThrownSignal[]): number {
   if (signals.length === 0) return 0;
-  const shell = canonicalBytes({ population, deployments: [], signals: [], lately: true } satisfies ClosingRequest) + openShardsBytes + bytesOf(deployments) + emptyAnswerBytes();
+  const shell = canonicalBytes({ population, deployments: [], signals: [], lately: Number.MAX_SAFE_INTEGER } satisfies ClosingRequest) + openShardsBytes + bytesOf(deployments) + emptyAnswerBytes();
   return closingParts(signals).length * shell + signals.reduce((total, signal) => total + bytesOf(signal) + 1, 0);
 }
 
@@ -118,12 +118,13 @@ const emptyAnswerBytes = (): number => canonicalBytes({ passed: Number.MAX_SAFE_
   lost: { count: Number.MAX_SAFE_INTEGER, first: Number.MAX_SAFE_INTEGER } } satisfies ClosingAnswer) + widestPassedOver;
 
 /** The closing read of `signals`, part after part until one holds a receiver; `lately` as a look is told it (`Silent`). */
-export async function closed(population: string, deployments: readonly number[], signals: readonly ThrownSignal[], lately: boolean,
+export async function closed(population: string, deployments: readonly number[], signals: readonly ThrownSignal[], lately: number,
   read: (request: ClosingRequest) => Promise<ClosingAnswer>): Promise<ClosingAnswer> {
   let [passed, lost]: [number, LostDeployments | null] = [0, null];
   let over: AskedInstances = {};
   for (const part of closingParts(signals)) {
-    const answer = await read({ population, deployments, signals: part, ...lately || over.passedOver !== undefined ? { lately: true } : {} });
+    const endedFor = lately + (over.passedOver?.count ?? 0);
+    const answer = await read({ population, deployments, signals: part, ...endedFor > 0 ? { lately: endedFor } : {} });
     passed += answer.passed;
     lost = mostLost(lost, answer.lost === null ? {} : { lost: answer.lost });
     over = bothPassed(over, answer);

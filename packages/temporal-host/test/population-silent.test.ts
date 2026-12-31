@@ -19,7 +19,7 @@ import { hosted, ingressId, withInstance } from "./fixtures/standing-host.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { PopulationStandsError } = await load("population-gone") as typeof import("../src/population-gone.ts");
-const { Silences, heldAt, remembered, silenceGapMs, silenceKeptMs, silencesKept, stillSilent } = await load("population-silent") as typeof import("../src/population-silent.ts");
+const { Silences, carriedSilence, heldAt, remembered, silenceGapMs, silenceKeptMs, silencesKept, silencesOf, stillSilent } = await load("population-silent") as typeof import("../src/population-silent.ts");
 const { registryShardWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 
 const code = "host.population.receiverUnanswered";
@@ -242,7 +242,7 @@ test("a silence counts from the second attempt that found it, and only while att
   assert.equal(finds(null, 1_000, another).refuses, false, "one failure alone never refuses");
   assert.equal(finds(one.silence, 5_000, another).refuses, true, "another instance was silent for the whole time");
   assert.equal(finds(one.silence, 5_000, another, [0]).refuses, false, "which answered since");
-  assert.equal(finds(one.silence, 5_000, { ...another, lately: true }, [0]).refuses, true, "there were others, of which nobody knows the names");
+  assert.equal(finds(one.silence, 5_000, { ...another, lately: 1 }, [0]).refuses, true, "there were others, of which nobody knows the names");
 });
 
 test("a silent instance is asked alone, those before it together, and the ingress hears which of them answered", () => {
@@ -263,6 +263,8 @@ test("a Run remembers the newest instances it refused commands for, each for an 
   assert.deepEqual([again.length, stillSilent(heldAt(again, silenceKeptMs - 1)).silent.length], [silencesKept, silencesKept]);
   assert.deepEqual([stillSilent(heldAt(again, silenceKeptMs)), stillSilent(heldAt(again, silenceKeptMs + minute))], [{ silent: ["5"] }, { silent: [] }]);
   const others = remembered(remembered(again, refused(null, minute)), refused(null, 2 * minute));
-  assert.deepEqual(stillSilent(heldAt(others, silenceKeptMs + minute)), { silent: [], lately: true }, "others, whom nobody named, count once and by the last of them");
+  assert.deepEqual(stillSilent(heldAt(others, silenceKeptMs + minute)), { silent: [], lately: 1 }, "others, whom nobody named, count once and by the last of them");
+  const run = [...many.slice(0, 2), { ...refused(null), count: 3 }];
+  assert.deepEqual([stillSilent(run).lately, stillSilent(silencesOf(carriedSilence(run)))], [3, { silent: [], lately: 5 }], "the next Run knows for how many a wait ended");
   assert.deepEqual(heldAt([refused("5", 24 * 60 * minute), refused("6")], minute), [refused("5", minute), refused("6")], "a time to come counts as now");
 });
