@@ -976,9 +976,13 @@ test("Messages of about 60 KB to an instance whose service is silent are refused
           start: { kind: "start", commandId: `start-${id}`, instanceId: id, variables: [] } });
         assert.equal(started.outcome, "committed");
       }
+      // Signals that the instance's Workflow does not know fill all but 4 MiB. By Messages alone it would be 538, one after the other, and
+      // one that reaches nobody takes 0.3 s already (hosted run of 2026-12-31): nearly three minutes, the time of a whole test.
+      const handle = environment.client.workflow.getHandle(full);
+      for (let filled = 4 * 1_048_576; filled < chainCapacity.populationHistoryBytes; filled += 1_048_576) await handle.signal("fills", "x".repeat(1_048_576));
       const send = sending(ingress);
       const began = performance.now();
-      const most = Math.ceil(chainCapacity.populationHistoryBytes / 60_000);
+      const most = Math.ceil(4 * 1_048_576 / 60_000);
       const answers: Awaited<ReturnType<typeof send>>[] = [];
       // Four senders, since the ingress takes no more than ten unfinished Updates; it performs one Message after the other.
       await Promise.all([1, 2, 3, 4].map(async (sender) => {
@@ -986,7 +990,7 @@ test("Messages of about 60 KB to an instance whose service is silent are refused
           answers.push(await send(`note-${String(sender)}-${String(answers.length)}`, "Note", variables));
         }
       }));
-      const { historySize = 0 } = await environment.client.workflow.getHandle(full).describe();
+      const { historySize = 0 } = await handle.describe();
       const refused = answers.filter(({ kind }) => kind !== "committed");
       context.diagnostic(`${String(answers.length - refused.length)} Messages were taken in ${String(Math.round(performance.now() - began))} ms, and the Run holds ${String(historySize)} bytes`);
       assert.ok(refused.length > 0, "the mark was reached");
