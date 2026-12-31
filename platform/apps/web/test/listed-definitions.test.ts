@@ -23,14 +23,18 @@ const readAtMs = Date.UTC(2026, 11, 31, 9);
 async function opened(t: TestContext, search: DefinitionSearch | undefined, stored: DeployedDefinitionVersion[], isAway = false, pending: [number, ...number[]] | null = null) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: readAtMs });
   visibleBrowser(t);
-  const server = { isAway, unnamed: {} as { unnamed?: number }, held: null as Promise<void> | null, stored, deploys: async (): Promise<DefinitionDeployResult> => { throw new Error("nothing to deploy"); } };
+  /** `unread` holds the processes whose newest version cannot be read. */
+  const server = { isAway, unread: new Set<string>(), unnamed: {} as { unnamed?: number }, held: null as Promise<void> | null, stored, deploys: async (): Promise<DefinitionDeployResult> => { throw new Error("nothing to deploy"); } };
   const answer = async <Answer>(value: Answer): Promise<Answer> => {
     await server.held;
     if (server.isAway) throw new Error("The definitions could not be read.");
     return value;
   };
   const api = {
-    listDefinitions: () => answer({ definitions: [...new Map(server.stored.map((entry) => [entry.processId, entry])).values()], ...server.unnamed }),
+    listDefinitions: () => answer({
+      definitions: [...new Map(server.stored.map((entry) => [entry.processId, entry])).values()].filter(({ processId }) => !server.unread.has(processId)),
+      ...server.unnamed, ...(server.unread.size === 0 ? {} : { unnamed: server.unread.size }),
+    }),
     listVersions: (processId: string) => answer({ processId, versions: server.stored.filter((entry) => entry.processId === processId), ...(pending === null ? {} : { pending }), ...server.unnamed }),
     deploy: () => server.deploys(),
   };
@@ -205,5 +209,22 @@ test("processes and versions that the lists lack are told as many as the last re
   await page.result.refresh();
   await pass(0);
   assert.deepEqual(told(), [undefined, undefined]);
+  page.leave();
+});
+
+test("an address of an older version opens it although the newest of its process cannot be read", async (t) => {
+  const { address, page, server, settle, shown } = await opened(t, { process: "Order", version: 1 }, [definition("Order", 1), definition("Invoice", 1)]);
+  server.unread.add("Order");
+  await page.result.refresh();
+  await settle();
+  assert.deepEqual(shown(), { selected: "Order 1", versions: [1], error: null, notReadSinceMs: null });
+  address.search = { process: "Order", version: 2 };
+  page.draw();
+  await settle();
+  assert.deepEqual([shown().selected, shown().error], [null, "Definition version unavailable. Choose a retained version."], "the one that cannot be read is not replaced by another");
+  address.search = { process: "Unknown", version: 1 };
+  page.draw();
+  await settle();
+  assert.deepEqual([shown().selected, shown().error], [null, "Definition unavailable. This process is not in the published definition list."]);
   page.leave();
 });

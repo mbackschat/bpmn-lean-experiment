@@ -105,13 +105,17 @@ export function useListedDefinitions(
     const exact = preferred ?? (route === undefined ? selectedDefinition.current : null);
     const requested = route?.search.process;
     const next = exact ?? (requested === undefined ? response.definitions[0] : response.definitions.find((entry) => entry.processId === requested));
-    const listed = next === undefined ? null : await api.listVersions(next.processId);
+    const version = preferred?.version ?? route?.search.version;
+    // The newest version of the asked process may be the one that the list counts as unreadable, and the address names another.
+    const unlisted = next === undefined && version !== undefined && response.unnamed !== undefined ? requested : undefined;
+    const asked = next?.processId ?? unlisted;
+    const answer = asked === undefined ? null : await api.listVersions(asked);
     if (!requests.current.isCurrent(generation)) return false;
     setReadAtMs(Date.now());
     setIsUnread(false);
-    const version = preferred?.version ?? route?.search.version;
-    const resolved = listed === null || next === undefined ? null
-      : version === undefined ? exact ?? listed.versions.at(-1) ?? next : listed.versions.find((entry) => entry.version === version) ?? null;
+    const listed = next === undefined && answer?.versions.length === 0 ? null : answer;
+    const resolved = listed === null ? null
+      : version === undefined ? exact ?? listed.versions.at(-1) ?? next ?? null : listed.versions.find((entry) => entry.version === version) ?? null;
     if (resolved === null) {
       showVersions([]);
       selectDefinition(null);
