@@ -6,8 +6,9 @@
  *
  * Message key correlation as the specification bounds it: a criterion names one correlation key and the expression its
  * single property's value is bound to in the subscription's scope; the delivered value is the Message payload's. Both
- * must be non-empty Strings, compared by exact equality, and the criterion is evaluated when a delivery is matched,
- * never when the subscription opens, so the current Property value decides.
+ * must be non-empty Strings, compared by exact equality, and the criterion is evaluated when a delivery is matched, so
+ * the current Property value decides. A commit evaluates it too, for every wait it leaves open, and refuses a step that
+ * would leave one without a usable key (`usableKeys` in `step/commit.ts`).
  *
  * An API criterion (CIB-EXT-0025, PC-MESSAGE-08) holds for a waiting item over the waiting instance's own state;
  * `criterionReads` alone decides which scopes' variables it reads.
@@ -19,7 +20,6 @@ import {
   compareStrings,
   elementActivity,
   programElement,
-  triggerMessage,
   workReceive,
   type CorrelationCriterion,
   type Trigger,
@@ -51,7 +51,7 @@ import {
   type State, orderedGet,
   requested,
 } from "../state.js";
-import { EvaluationTag, evalContext, subscriptionOf, type Ctx } from "../hooks.js";
+import { EvaluationTag, evalContext, subscriptionOf, triggerModeledKeys, type Ctx } from "../hooks.js";
 import { criteriaRefusal } from "../state/criteria.js";
 
 /**
@@ -222,13 +222,10 @@ export function criteriaHold(state: State, item: OpenItem, criteria: readonly Co
   return committed(criteria.every((entry) => criterionHolds(state, item, entry)));
 }
 
-function criteria(trigger: Trigger): readonly CorrelationCriterion[] {
-  return triggerMessage(trigger)?.correlation ?? [];
-}
-
 /**
- * The key a criterion binds, evaluated in `variables`. An unbound key is BPMN's uninitialized key (§8.4.2), which the
- * key domain excludes, so it is refused like an empty or non-String one, never read as a mismatch.
+ * The key a criterion binds, evaluated in `variables`. An unbound key lies outside the key domain, so it is refused like
+ * an empty or non-String one, never read as a mismatch, nor as the key BPMN calls not yet initialized, which the first
+ * Message would set (§8.4.2): the state does not tell a key never set from one whose variable was removed.
  */
 function keyValue(ctx: Ctx, context: EvalContext, criterion: CorrelationCriterion): Result<string> {
   const evaluation = ctx.evaluate(context, criterion.value);
@@ -346,7 +343,7 @@ export function correlationAccepts(
 ): Result<boolean> {
   switch (ctx.program.options.messageCorrelation) {
     case MessageCorrelation.ModeledKey:
-      return correlationMatches(ctx, evalContext(state, ctx.program, item.scope), criteria(trigger), correlation);
+      return correlationMatches(ctx, evalContext(state, ctx.program, item.scope), triggerModeledKeys(trigger), correlation);
     case MessageCorrelation.ApiCriteria:
       return criteriaHold(state, item, correlation);
   }
@@ -386,7 +383,7 @@ export function correlates(
     }
     return assertNever(ctx.program.options.messageCorrelation);
   }
-  if (criteria(subscription.trigger).length === 0 && ctx.program.options.messageCorrelation === MessageCorrelation.ModeledKey) {
+  if (triggerModeledKeys(subscription.trigger).length === 0 && ctx.program.options.messageCorrelation === MessageCorrelation.ModeledKey) {
     return committed(false);
   }
   return correlationAccepts(ctx, state, item, subscription.trigger, correlation);

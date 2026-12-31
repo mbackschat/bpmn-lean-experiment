@@ -1,7 +1,10 @@
 /** Why a Signal that an instance threw failed at a receiver, in words that hold no engine code. */
 import { chainGoneCode, deploymentLostCode, instanceIdentityBoundCode, instanceIdentityInUseCode, type FailedSignal } from "@bpmn-lean/temporal-host/host";
 
-import { engineComputedValueCodes, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineTooMuchForScriptCode } from "./completion-refusal.js";
+import {
+  engineComputedValueCodes, engineKeyEmptyCode, engineKeyMissingCode, engineKeyNotTextCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes,
+  engineTooMuchForScriptCode,
+} from "./completion-refusal.js";
 
 export enum EngineSignalFailureReason {
   /** A step after the Event reads a variable, or a part of one, that the instance does not have. */
@@ -14,6 +17,10 @@ export enum EngineSignalFailureReason {
   TooMuchForScript = "tooMuchForScript",
   TooManySteps = "tooManySteps",
   TooManyTimers = "tooManyTimers",
+  /** The receiver would wait for a Message by a correlation key that has no value, an empty one or no text. */
+  KeyMissing = "keyMissing",
+  KeyEmpty = "keyEmpty",
+  KeyNotText = "keyNotText",
   /** The new instance got no identity: it is too long, or an instance has it already. */
   NoIdentity = "noIdentity",
   /** The engine no longer has the version that the Signal starts, or may start. */
@@ -33,6 +40,9 @@ const reasons: ReadonlyMap<string, EngineSignalFailureReason> = new Map([
   [engineTooMuchForScriptCode, EngineSignalFailureReason.TooMuchForScript],
   ...engineTooManyStepsCodes.map((code) => [code, EngineSignalFailureReason.TooManySteps] as const),
   [engineTooManyTimersCode, EngineSignalFailureReason.TooManyTimers],
+  [engineKeyMissingCode, EngineSignalFailureReason.KeyMissing],
+  [engineKeyEmptyCode, EngineSignalFailureReason.KeyEmpty],
+  [engineKeyNotTextCode, EngineSignalFailureReason.KeyNotText],
   [instanceIdentityBoundCode, EngineSignalFailureReason.NoIdentity],
   [instanceIdentityInUseCode, EngineSignalFailureReason.NoIdentity],
   [deploymentLostCode, EngineSignalFailureReason.VersionLost],

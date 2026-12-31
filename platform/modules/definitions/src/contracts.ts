@@ -446,6 +446,31 @@ export class DefinitionStartUndecidedError extends Error {
   }
 }
 
+/** What is known of a start that the engine did not get from this request, by what was looked up after that failed. */
+export const KeptBackStart = {
+  /** Its row is stored and nobody has sent it. */
+  Unsent: "unsent",
+  /** Neither the platform nor the engine holds a start of its identity. */
+  None: "none",
+  /** This request stored and sent nothing, and whether an earlier one of its identity did is not known. */
+  Unknown: "unknown",
+} as const;
+export type KeptBackStart = typeof KeptBackStart[keyof typeof KeptBackStart];
+
+/**
+ * Raised for a direct start, a Message start or a planned date that the engine did not get, because of something that only whoever runs
+ * the platform ends, which `cause` tells.
+ */
+export class StartKeptBackError extends Error {
+  readonly start: KeptBackStart;
+
+  constructor(start: KeptBackStart, cause: unknown) {
+    super("the engine takes no start before an operator acts", { cause });
+    this.name = "StartKeptBackError";
+    this.start = start;
+  }
+}
+
 /** Raised for a start that stays open because the engine took it and fails again and again to carry its instance on. */
 export class DefinitionStartFailingError extends Error {
   constructor(definition: DefinitionReference, options?: ErrorOptions) {

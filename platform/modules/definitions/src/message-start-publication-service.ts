@@ -8,12 +8,13 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import { definitionProgramChangedCode, definitionUnregisteredCode } from "@bpmn-lean/platform-engine-gateway";
 
-import { HeldStartAddress } from "./contracts.js";
+import { HeldStartAddress, KeptBackStart, StartKeptBackError } from "./contracts.js";
 import type {
   DefinitionMessageStartCapability,
   DefinitionMetadata,
 } from "./contracts.js";
 import { cloneDefinitionMetadata, heldStartAddress } from "./definition-values.js";
+import { unlessKeptBack } from "./engine-population-words.js";
 import {
   MessageStartPublicationConflictError,
   MessageStartPublicationDeliveryUnavailableError,
@@ -89,16 +90,33 @@ export class MessageStartPublicationService {
     if (previous !== null) {
       return { created: false, publication: await this.#answer(previous, request) };
     }
-    const { start, request: prepared } = await this.#prepareNew(publicationId, request);
+    let fresh;
+    try {
+      fresh = await this.#readyNew(publicationId, request);
+    } catch (error: unknown) {
+      if (!(error instanceof StartKeptBackError)) throw error;
+      // As for a direct start: first the engine, then the row, which is stored before a start is sent.
+      const { workflowId } = messageStartPrivateIdentity(publicationId, this.#dependencies.identities);
+      const { status } = await this.#dependencies.host.describe({ workflowId, expectedIntent: null });
+      const held = await this.#dependencies.publications.get(publicationId);
+      if (held !== null) return { created: false, publication: await this.#answer(held, request) };
+      throw status === "missing" ? new StartKeptBackError(KeptBackStart.None, error.cause) : error;
+    }
+    const { start, readiness } = fresh;
     const { definition, intent } = start;
-    // A stored publication may be dispatched once only, so one the engine would refuse for now is not stored.
-    const readiness = await this.#dependencies.host.ready({ ...prepared, expectedIntent: { ...intent } });
     if (readiness.status !== "ready") throw unreadyPublication(readiness);
     const reservation = await this.#dependencies.publications.reserve(structuredClone(start));
     return {
       created: reservation.inserted,
       publication: await this.#answer(reservation.record, request, { definition, intent, readiness }),
     };
+  }
+
+  /** The start `request` asks for and whether it can be sent now. A stored publication may be dispatched once only, so one the engine would refuse for now is not stored. */
+  async #readyNew(publicationId: string, request: PutMessageStartPublicationRequest) {
+    const { start, request: prepared } = await this.#prepareNew(publicationId, request);
+    const asked = this.#dependencies.host.ready({ ...prepared, expectedIntent: { ...start.intent } });
+    return { start, readiness: await unlessKeptBack(KeptBackStart.Unknown, asked) };
   }
 
   /** Prepares the start `request` asks for, throwing the engine's refusal. */
@@ -109,7 +127,7 @@ export class MessageStartPublicationService {
     const identity = messageStartPrivateIdentity(publicationId, this.#dependencies.identities);
     const { businessKey } = request;
     const target = { definition, messageStart, identity, ...(businessKey === undefined ? {} : { businessKey }) };
-    const prepared = await this.#prepare(target);
+    const prepared = await unlessKeptBack(KeptBackStart.Unknown, this.#prepare(target));
     if ("refused" in prepared) {
       throw prepared.refused === "rejected"
         ? new MessageStartPublicationValidationError(prepared.evidence)
@@ -139,7 +157,14 @@ export class MessageStartPublicationService {
   async reconcileAll(options: StartRecoveryOptions): Promise<void> {
     await recoverAtStart(
       await this.#dependencies.publications.listForReconciliation(options.reportFailure),
-      (publicationId) => this.reconcilePublication(publicationId),
+      async (publicationId) => {
+        try {
+          await this.reconcilePublication(publicationId);
+        } catch (error: unknown) {
+          this.#dependencies.unsent?.add(publicationId);
+          throw error;
+        }
+      },
       options,
     );
   }
@@ -156,10 +181,22 @@ export class MessageStartPublicationService {
         await this.#dependencies.confirmedInstances.isConfirmed(current.identity.processInstanceId)
       )
     ) {
-      const settled = await this.#settle(current);
-      if (settled.state === MessageStartPublicationState.Reserved) {
-        throw new DiagnosedFailure(FailureDiagnosis.EngineStartUndecided);
+      try {
+        await this.#settle(current);
+      } catch (error: unknown) {
+        throw error instanceof StartKeptBackError ? error.cause : error;
       }
+    }
+  }
+
+  /** As `sendReserved` of a direct start: sends the publication if nobody has yet, and leaves a row alone that another request moved. */
+  async sendReserved(publicationId: string): Promise<void> {
+    const held = await this.#dependencies.publications.get(publicationId);
+    if (held?.state !== MessageStartPublicationState.Reserved) return;
+    try {
+      await this.#advance(held, null);
+    } catch (error: unknown) {
+      throw error instanceof StartKeptBackError ? error.cause : error;
     }
   }
 
@@ -309,7 +346,14 @@ export class MessageStartPublicationService {
   ): Promise<MessageStartPublicationRecord> {
     let record = observed;
     for (;;) {
-      const settled = await this.#advance(record, fresh);
+      let settled: MessageStartPublicationRecord | null;
+      try {
+        settled = await this.#advance(record, fresh);
+      } catch (error: unknown) {
+        // Whatever kept it from being sent, as a locked database, whoever looks for unsent ones judges the row anew.
+        if (record.state === MessageStartPublicationState.Reserved) this.#dependencies.unsent?.add(record.publicationId);
+        throw error;
+      }
       if (settled !== null) return settled;
       record = await this.#requireCurrent(record.publicationId);
     }
@@ -347,16 +391,24 @@ export class MessageStartPublicationService {
 
   /**
    * Sends a reserved start, which only here depends on what the engine compiles the version to now. A start the
-   * deployment keeps back is not sent, so its row stays `reserved` and the next request or recovery asks again.
+   * deployment keeps back is not sent and throws, so its row stays `reserved` and the next request or recovery asks again, unless
+   * another one sent it while this one asked.
    */
   async #send(
     record: MessageStartPublicationRecord,
     fresh: FreshReading | null,
   ): Promise<MessageStartPublicationRecord | null> {
-    const readiness = fresh !== null && sameIntent(fresh.intent, record.intent)
-      ? fresh.readiness
-      : await this.#dependencies.host.ready({ ...await this.#hostRequest(record), expectedIntent: { ...record.intent } });
-    if (readiness.status === "undecided") return record;
+    let readiness: MessageStartPublicationReadiness;
+    try {
+      readiness = fresh !== null && sameIntent(fresh.intent, record.intent)
+        ? fresh.readiness
+        : await unlessKeptBack(KeptBackStart.Unsent, this.#dependencies.host.ready({ ...await this.#hostRequest(record), expectedIntent: { ...record.intent } }));
+      if (readiness.status === "undecided") throw new StartKeptBackError(KeptBackStart.Unsent, new DiagnosedFailure(FailureDiagnosis.EngineStartUndecided));
+    } catch (error: unknown) {
+      if ((await this.#requireCurrent(record.publicationId)).state !== MessageStartPublicationState.Reserved) return null;
+      this.#dependencies.unsent?.add(record.publicationId);
+      throw error;
+    }
     if (readiness.status !== "ready") return await this.#invalidate(record, readiness.failure.evidence);
     const starting = await this.#move(record, MessageStartPublicationState.Starting);
     if (starting === null) return null;

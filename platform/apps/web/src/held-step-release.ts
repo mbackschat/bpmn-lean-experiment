@@ -12,6 +12,7 @@ export const heldStepReasonText: Readonly<Record<HeldStepReason, string>> = {
   [HeldStepReason.AnswerRefused]: "The engine could not go on with the answer",
   [HeldStepReason.AnswerTooLarge]: "The answer was larger than the engine takes",
   [HeldStepReason.AnswerUnreadable]: "The engine could not read the answer",
+  [HeldStepReason.KeyUnusable]: "After this step the instance would wait for a Message that finds it by a value, such as an order number, and that value is missing, empty or no text. If this step itself brings the value, have its handler corrected and then allow one more attempt. If another open task of the instance sets it, complete that task first and then allow one more attempt. No page of the platform sets the value. So only if neither can bring it, cancel the Process instance under Operations, Process instances, and let the model set the value before the Process waits.",
   [HeldStepReason.LimitReached]: "Going on would have passed a limit of the engine",
   [HeldStepReason.StepFailed]: "The step could not be carried out",
   [HeldStepReason.TooMuchForScript]: `The step ${tooMuchForScriptText}`,

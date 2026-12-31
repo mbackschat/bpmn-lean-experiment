@@ -81,6 +81,16 @@ export function StandingEngineSection({ view }: Readonly<{ view: FailingInstance
         Wholly or in part: Messages, Signals and new starts of this environment depend on work that the engine does for all of them. It takes
         them one after the other, so one that waits holds up all behind it. Steps that need none of this go on.
       </p>
+      <p>
+        Completing a task may get no answer: where the Process then waits for other Messages or Signals or sends a Signal, and after that for
+        every task of the same instance. The page of the task says after 30 seconds that the delivery is unknown, says so again after each
+        retry, and leads back to the tasks only once an answer came. The list of tasks, opened in another window, is only a hint: a task that is
+        still there may be the next one of a loop, and one that is gone may have ended in another way, as by a Timer or a cancellation.
+      </p>
+      <p>
+        The page of the Process instance tells it. Operator history names the action ID of the completion. If a record in History has the same ID as
+        its Command ID, the completion counts. If none has, it did not count up to the last step shown there, and it still may.
+      </p>
       {stands.map(({ cause, since }) => (
         <p key={cause}>
           <strong>{standText[cause].what}</strong>{since === null ? null : <> It began at <time dateTime={since}>{new Date(since).toLocaleString()}</time>.</>} {standText[cause].then}

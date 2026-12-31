@@ -1,6 +1,7 @@
 import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 import type { EngineRefusal, EngineRefusalReason } from "@bpmn-lean/platform-contracts";
 
+import { keyBeforeWait, waitWithoutKey } from "./message-key-texts.ts";
 import { anyVariableNamed, tooMuchForScript } from "./script-end-texts.ts";
 
 /** What whoever sent a start gave the Process with it: a Message start brings a business key alone. */
@@ -62,6 +63,10 @@ function reasonText(reason: EngineRefusalReason, input: StartInput | "nothing"):
       };
     case CompletionRefusalReason.TooManyTimers:
       return { cause: "The Process instance would wait for more Timers at once than the engine can keep.", help: "Other values may lead past it" };
+    case CompletionRefusalReason.KeyMissing:
+    case CompletionRefusalReason.KeyEmpty:
+    case CompletionRefusalReason.KeyNotText:
+      return { cause: `The Process instance would ${waitWithoutKey(reason)}`, help: "If the start asks for the value, enter it", model: ` Tell them ${keyBeforeWait}.` };
   }
 }
 

@@ -6,6 +6,7 @@ import type { FailureReport, StartRecoveryOptions } from "@bpmn-lean/platform-re
 
 import { readRetainedDefinitionArtifacts, readRetainedDefinitionSource } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
+import { KeptBackStart, StartKeptBackError } from "./contracts.js";
 import type {
   DefinitionMetadata,
   DefinitionReference,
@@ -41,6 +42,7 @@ import {
   DefinitionScheduleValidationError,
 } from "./definition-schedule-contracts.js";
 import { toPublicDefinition } from "./definition-public-values.js";
+import { unlessKeptBack } from "./engine-population-words.js";
 import type {
   DefinitionSchedule,
   DefinitionScheduleHostRequest,
@@ -119,7 +121,7 @@ export class DefinitionScheduleService {
       );
     }
     const reservation = current === null
-      ? await this.#reserve(reference, loaded, timerStart, dueAt)
+      ? await this.#reserveOrFind(reference, loaded, timerStart, dueAt)
       : { inserted: false, record: current };
     requireSameScheduleIntent(reservation.record, loaded.definition, timerStart, dueAt);
     const schedule = await this.#told(reservation.record, loaded.bytes);
@@ -270,6 +272,22 @@ export class DefinitionScheduleService {
     }
   }
 
+  /** The reserved schedule, or the one another request stored while the engine, having no population to ask, answered this one nothing. */
+  async #reserveOrFind(
+    reference: DefinitionScheduleReference,
+    loaded: LoadedDefinition,
+    timerStart: DefinitionScheduledTimerStart,
+    dueAt: string,
+  ) {
+    try {
+      return await this.#reserve(reference, loaded, timerStart, dueAt);
+    } catch (error: unknown) {
+      const record = error instanceof StartKeptBackError ? await this.#dependencies.schedules.get(reference) : null;
+      if (record === null) throw error;
+      return { inserted: false, record };
+    }
+  }
+
   /** Reserves the schedule under the engine's identity of the instance the occurrence `dueAt` starts. */
   async #reserve(
     reference: DefinitionScheduleReference,
@@ -277,7 +295,7 @@ export class DefinitionScheduleService {
     timerStart: DefinitionScheduledTimerStart,
     dueAt: string,
   ) {
-    const [occurrence] = await this.#occurrences(loaded, timerStart, dueAt, 1);
+    const [occurrence] = await unlessKeptBack(KeptBackStart.Unknown, this.#occurrences(loaded, timerStart, dueAt, 1));
     if (occurrence?.dueAt !== dueAt) {
       throw new DefinitionScheduleValidationError(
         "dueAt is no occurrence of the definition's Timer Start (timer-occurrence-unknown)",

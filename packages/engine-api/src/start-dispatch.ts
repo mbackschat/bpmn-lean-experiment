@@ -285,11 +285,11 @@ export enum EngineStartDescriptionStatus {
   Unavailable = "unavailable",
 }
 
-/** Whether the chain `described` is one the engine runs for the start `expected`. */
-function holdsStart(host: EngineHost, described: ProcessDescription, expected: EngineIntent): boolean {
+/** Whether the chain `described` is one the engine runs for the start `expected`, which no chain is for `null`. */
+function holdsStart(host: EngineHost, described: ProcessDescription, expected: EngineIntent | null): boolean {
   const retained = retainedMemo(described.memo);
   return described.workflowType === workflowType && described.taskQueue === host.taskQueue && retained !== null &&
-    sameIntent(retained.intent, expected);
+    expected !== null && sameIntent(retained.intent, expected);
 }
 
 /**
@@ -309,11 +309,14 @@ async function retainedStartVerdict(
   return described.chain === ChainState.Running ? EngineStartDescriptionStatus.Pending : EngineStartDescriptionStatus.NotCommitted;
 }
 
-/** Compares what the host retained under `workflowId` with the expected intent; transport failures are `unavailable`. */
+/**
+ * Compares what the host retained under `workflowId` with the expected intent; transport failures are `unavailable`. A caller that
+ * knows no intent, because the engine told it none, passes `null` and learns whether the address is free: `divergent` is any chain there.
+ */
 export async function describeStart(
   host: EngineHost,
   workflowId: string,
-  expected: EngineIntent,
+  expected: EngineIntent | null,
 ): Promise<EngineStartDescriptionStatus> {
   let described;
   try {

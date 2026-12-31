@@ -1,6 +1,6 @@
 {
   "kind": "populationScenario",
-  "id": "message-key-correlation-kernel-key-refusals-registration-order-standards",
+  "id": "message-key-correlation-kernel-equal-keys-registration-order-standards",
   "profile": "bpmn-2.0.2",
   "definitions": [
     {
@@ -36,7 +36,7 @@
             "name": "Property_SettlementReference",
             "value": {
               "kind": "string",
-              "value": ""
+              "value": "settlement-42"
             }
           }
         ]
@@ -54,12 +54,38 @@
           {
             "name": "Property_SettlementReference",
             "value": {
-              "kind": "integer",
-              "value": 42
+              "kind": "string",
+              "value": "settlement-42"
             }
           }
         ]
       }
+    },
+    {
+      "kind": "publish",
+      "commandId": "publish-in-start-order",
+      "address": {
+        "channel": {
+          "kind": "operationMessage",
+          "interfaceId": "Interface_ClearingHouse",
+          "interfaceOperationId": "Operation_ConfirmSettlement",
+          "messageId": "Message_SettlementConfirmed"
+        }
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "CorrelationKey_SettlementReference"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "settlement-42"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly"
     },
     {
       "kind": "instance",
@@ -81,7 +107,7 @@
     },
     {
       "kind": "publish",
-      "commandId": "publish-beside-two-keys-outside-the-domain",
+      "commandId": "publish-in-the-other-order",
       "address": {
         "channel": {
           "kind": "operationMessage",

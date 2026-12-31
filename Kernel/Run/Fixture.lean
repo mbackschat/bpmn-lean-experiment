@@ -157,7 +157,7 @@ def transientHooks (hooks : Hooks) (input : Json) : Except String Hooks := do
   pure (hooks.marking fun writes writer =>
     { writer with transients := (writes.filter fun binding => marked.contains (textOf binding)).map (·.1) })
 
-/-- What a step under `transientHooks` left: the instance root's variables, the names the journal's writes set and the
+/-- What a step left, one under `transientHooks` too: the instance root's variables, the names the journal's writes set and the
 open elements, or the failure's `{outcome, code}`. -/
 def transientWritesAnswer : Outcome → Except String Json
   | .ok next => pure (Json.mkObj [("variables", Codec.bindingsToJson (next.ownVariables State.root)),
@@ -173,6 +173,17 @@ def messageReceiversAnswer (hooks : Hooks) (program : Program) (state : State) (
     | .ok receivers => pure (Json.arr (receivers.map fun (ref, channel) =>
       Json.mkObj [("occurrence", referenceJson ref), ("channel", Codec.channelToJson channel)]).toArray)
     | .error failure => do pure (Json.mkObj (failureFields (← failure.recorded)))
+
+/-- `publish` of a `publication` at time 0 over instances in `states`, all of the one deployment of `program`: its
+resolution. -/
+def publishAnswer (hooks : Hooks) (program : Program) (states : List State) (input : Json) : Except String Json := do
+  let publication ← publicationFromJson (← input.getObjVal? "publication")
+  let key := (Population.deploymentSummary program).key
+  let deployment : Population.Deployment :=
+    { deploymentId := 1, definitionRef := key, key, versions := [(key, 1)], deployedAtMs := 0, program
+      ref := { sourceId := key, sourceSha256 := key, overlay := none, profile := key } }
+  let (_, resolution, _) ← Population.publish hooks [deployment] (states.map fun state => { deployment, state }) 0 publication
+  pure (resolutionJson resolution)
 
 /-- `messageStartCandidates` of a program for the address of a `publication`: each start with its channel. -/
 def startCandidatesAnswer (program : Program) (input : Json) : Except String Json := do

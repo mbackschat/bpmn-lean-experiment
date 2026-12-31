@@ -64,6 +64,12 @@ test("an engine that fails at no step and stands all the same says why, since wh
   assert.equal(tellsStandingEngine(saying({ cause: "gone", since: null })), true);
 });
 
+test("an engine that stands tells by what a completion without an answer is known to count, and of which tasks that is so", () => {
+  for (const view of [saying({ cause: "gone", since: null }), standing([part({ part: "registryShard" })])]) {
+    assert.match(render(view).replaceAll(/\s+/gu, " "), /Completing a task may get no answer:.*and after that for every task of the same instance\..*after 30 seconds that the delivery is unknown.*list of tasks, opened in another window, is only a hint:.*next one of a loop.*record in History has the same ID as its Command ID, the completion counts\./u);
+  }
+});
+
 test("an engine that did not answer is not said to go on, unless its failing entrance says why it cannot", () => {
   const silent = { known: false, stands: [], waiting: null, cutSignals: [], failedSignals: [] };
   const html = render(standing([], false, silent));

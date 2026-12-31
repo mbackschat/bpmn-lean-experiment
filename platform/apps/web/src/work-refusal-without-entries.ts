@@ -1,6 +1,7 @@
 import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 import type { WorkCompletionResult } from "@bpmn-lean/platform-contracts";
 
+import { keyBeforeWait, waitWithoutKey } from "./message-key-texts.ts";
 import { anyVariableNamed, tooMuchForScript } from "./script-end-texts.ts";
 
 type SemanticRefusal = Extract<Extract<WorkCompletionResult, { state: "rejected" }>["engineResult"], { kind: "semantic" }>;
@@ -24,6 +25,10 @@ export function refusalWithoutEntries({ outcome, reason }: SemanticRefusal): str
       return `After this task the Process would run more steps at once than the engine can take, as in a loop that does not end. ${unchanged} Please ${tell}`;
     case CompletionRefusalReason.TooManyTimers:
       return `After this task the Process instance would wait for more Timers at once than the engine can keep. ${unchanged} Complete it again once other waiting steps of the instance are over; if that does not help, ${tell}`;
+    case CompletionRefusalReason.KeyMissing:
+    case CompletionRefusalReason.KeyEmpty:
+    case CompletionRefusalReason.KeyNotText:
+      return `After this task the Process instance would ${waitWithoutKey(reason)} ${unchanged} Please ${tell.slice(0, -1)} ${keyBeforeWait}.`;
     case CompletionRefusalReason.EntriesExpected:
       return entriesExpectedMessage;
     case CompletionRefusalReason.ValueTooLarge:

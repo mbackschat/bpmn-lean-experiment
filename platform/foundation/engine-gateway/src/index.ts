@@ -224,7 +224,8 @@ export type PreparedDefinitionVersionStartRequest = DefinitionVersionStartReques
 
 export type DefinitionVersionStartDescriptionRequest = Readonly<{
   processInstanceId: string;
-  expectedIntent: DefinitionStartIntent;
+  /** `null` asks only whether the instance's address is free: `missing` says so, and `divergent` is any start there. */
+  expectedIntent: DefinitionStartIntent | null;
 }>;
 
 /** A stored definition version, named as Product 2 stored it, to register with the engine's population. */
@@ -243,7 +244,7 @@ export { engineCalledOvertakenCode as definitionCalledOvertakenCode } from "@bpm
 
 export { engineCallersOf as instanceCallersOf, engineCallersWithin as instanceCallersWithin, engineCallsWithin as instanceCallsWithin } from "@bpmn-lean/engine-api";
 
-export { needsOperator as notTakenNeedsOperator } from "./diagnosed-population.js";
+export { EnginePopulationTrouble, needsOperator as notTakenNeedsOperator, populationTrouble } from "./diagnosed-population.js";
 
 /** How many deployments an engine takes in all, by its own numbers, and the code of every registration after the last. */
 export { engineDeploymentCapacity, engineDeploymentCapacityCode as definitionDeploymentsFullCode } from "@bpmn-lean/engine-api";

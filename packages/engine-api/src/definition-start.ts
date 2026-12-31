@@ -131,7 +131,8 @@ export type EngineDefinitionStartResult = EngineStartedDefinition | EngineDefini
 export type EngineDefinitionStartDescriptionRequest = Readonly<{
   host: EngineHost;
   processInstanceId: string;
-  expectedIntent: EngineIntent;
+  /** `null` asks only whether the address is free (`describeStart`). */
+  expectedIntent: EngineIntent | null;
 }>;
 
 /**
@@ -228,7 +229,7 @@ export async function startBpmnDefinitionVersion(request: EngineDefinitionStartR
 export function describeBpmnDefinitionVersionStart(
   request: EngineDefinitionStartDescriptionRequest,
 ): Promise<EngineStartDescriptionStatus> {
-  return describeStart(request.host, engineProcessWorkflowId(request.host.population.population, request.processInstanceId), {
+  return describeStart(request.host, engineProcessWorkflowId(request.host.population.population, request.processInstanceId), request.expectedIntent === null ? null : {
     protocol: request.expectedIntent.protocol,
     intentSha256: request.expectedIntent.intentSha256,
   });

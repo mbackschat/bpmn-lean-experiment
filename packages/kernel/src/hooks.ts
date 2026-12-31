@@ -26,10 +26,12 @@ import {
   elementEnvelope,
   elementEvent,
   elementGateway,
+  elementHeader,
   elementScope,
   elementStart,
   eventPayloadCatch,
   programBoundary,
+  triggerMessage,
   RootOutputsRerun,
   AbnormalScopeEnd,
   InterruptedScopeEnd,
@@ -40,6 +42,8 @@ import {
   utf8ByteSize,
   type ActivityPayload,
   type Boundary,
+  type CorrelationCriterion,
+  type Element,
   type ElementId,
   type Envelope,
   type EventPayload,
@@ -1125,22 +1129,50 @@ export function itemOf(ctx: Ctx, state: State, occurrence: OccurrenceRef, detail
 }
 
 /**
- * The subscription the element `id` opens its item with: a boundary's, a catch Event's or an Event Sub-Process start's;
- * an Activity's own subscription (a Receive Task) is the work feature's. Subscriptions and Correlation share it here
- * because features never import each other; Subscriptions asks it of an open item's element and of an element a ranking
- * names.
+ * Lean's `ownSubscription?`: the subscription `element` itself opens its item with, a catch Event's or an Event
+ * Sub-Process start's. An Activity's own subscription (a Receive Task) is the work feature's.
+ */
+function ownSubscription(ctx: Ctx, element: Element): Subscription | null {
+  const event = elementEvent(element);
+  const catchEvent = event === null ? null : eventPayloadCatch(event[1]);
+  if (catchEvent !== null) return catchEvent;
+  const start = elementStart(element);
+  const parent = start === null || start[0].parent === null ? null : programElement(ctx.program, start[0].parent);
+  const scope = parent === null ? null : elementScope(parent);
+  return (scope === null ? null : ctx.eventStart(scope[1]))?.[0] ?? null;
+}
+
+/**
+ * The subscription the element `id` opens its item with: a boundary's or its own (`ownSubscription`). Subscriptions and
+ * Correlation share it here because features never import each other; Subscriptions asks it of an open item's element and
+ * of an element a ranking names.
  */
 export function subscriptionOf(ctx: Ctx, id: ElementId): Subscription | null {
   const boundary = programBoundary(ctx.program, id);
   if (boundary !== null) return boundary[1].subscription;
   const element = programElement(ctx.program, id);
-  const event = element === null ? null : elementEvent(element);
-  const catchEvent = event === null ? null : eventPayloadCatch(event[1]);
-  if (catchEvent !== null) return catchEvent;
-  const start = element === null ? null : elementStart(element);
-  const parent = start === null || start[0].parent === null ? null : programElement(ctx.program, start[0].parent);
-  const scope = parent === null ? null : elementScope(parent);
-  return (scope === null ? null : ctx.eventStart(scope[1]))?.[0] ?? null;
+  return element === null ? null : ownSubscription(ctx, element);
+}
+
+/**
+ * Lean's `subscribers`: every element of the program that opens an item with a subscription, with that subscription: all
+ * `subscriptionOf` finds, in one pass over the program.
+ */
+export function subscribers(ctx: Ctx): readonly (readonly [ElementId, Subscription])[] {
+  return ctx.program.elements.flatMap((element) => {
+    const boundaries = (elementEnvelope(element)?.boundaries ?? []).map((boundary) => [boundary.id, boundary.subscription] as const);
+    const own = ownSubscription(ctx, element);
+    return own === null ? boundaries : [...boundaries, [elementHeader(element).id, own] as const];
+  });
+}
+
+/**
+ * Lean's `Trigger.modeledKeys`: the correlation keys a trigger models, which a publication is matched with: the one
+ * reading of them, which `Hooks.correlates` asks of a waiting item and the commit of every subscriber (`keyedElements` in
+ * `step/commit.ts`).
+ */
+export function triggerModeledKeys(trigger: Trigger): readonly CorrelationCriterion[] {
+  return triggerMessage(trigger)?.correlation ?? [];
 }
 
 /**

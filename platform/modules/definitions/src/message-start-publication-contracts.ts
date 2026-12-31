@@ -20,6 +20,7 @@ import type {
 import type {
   ConfirmedProcessInstancePublicationService,
 } from "./confirmed-process-instance-publication-service.js";
+import type { UnsentStarts } from "./unsent-starts.js";
 
 export const MessageStartPublicationState = {
   Reserved: "reserved",
@@ -177,9 +178,10 @@ export interface MessageStartPublicationHost {
   readonly ready: (
     request: MessageStartPublicationHostRequest & Readonly<{ expectedIntent: MessageStartPublicationIntent }>,
   ) => Promise<MessageStartPublicationReadiness>;
+  /** Without an intent it tells only whether the address is free: `missing` says so, and `divergent` is any start there. */
   readonly describe: (request: Readonly<{
     workflowId: string;
-    expectedIntent: MessageStartPublicationIntent;
+    expectedIntent: MessageStartPublicationIntent | null;
   }>) => Promise<MessageStartPublicationDescriptionResult>;
 }
 
@@ -193,6 +195,8 @@ export type MessageStartPublicationServiceDependencies = Readonly<{
   locators: ProcessWorkLocatorFactory;
   /** Told why a sent start had no answer, after which the engine is asked what became of it. */
   reportFailure: FailureReport;
+  /** Told of each publication that stays stored and unsent, or may, where nothing else finds it by its row. */
+  unsent?: Pick<UnsentStarts, "add">;
 }>;
 
 export type PutMessageStartPublicationResult = Readonly<{

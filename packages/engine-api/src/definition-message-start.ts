@@ -112,7 +112,8 @@ export type EngineDefinitionMessageStartResult =
 export type EngineDefinitionMessageStartDescriptionRequest = Readonly<{
   host: EngineHost;
   workflowId: string;
-  expectedIntent: EngineIntent;
+  /** `null` asks only whether the address is free (`describeStart`). */
+  expectedIntent: EngineIntent | null;
 }>;
 
 /** The canonical Workflow ID of a Message-started instance, the same address as a direct start's. */
@@ -181,8 +182,8 @@ function refusedDispatch(refusal: StartRefusal): Refusal {
 export async function describeBpmnDefinitionMessageStart(
   request: EngineDefinitionMessageStartDescriptionRequest,
 ): Promise<EngineStartDescriptionStatus> {
-  if (request.expectedIntent.protocol !== engineMessageStartProtocol) return EngineStartDescriptionStatus.Missing;
-  return await describeStart(request.host, requireWireString(request.workflowId, "workflowId"), {
+  if (request.expectedIntent !== null && request.expectedIntent.protocol !== engineMessageStartProtocol) return EngineStartDescriptionStatus.Missing;
+  return await describeStart(request.host, requireWireString(request.workflowId, "workflowId"), request.expectedIntent === null ? null : {
     protocol: request.expectedIntent.protocol,
     intentSha256: request.expectedIntent.intentSha256,
   });

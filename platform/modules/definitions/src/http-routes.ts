@@ -34,6 +34,8 @@ import {
   DefinitionNotRestorableError,
   DefinitionStartFailingError,
   DefinitionStartUndecidedError,
+  KeptBackStart,
+  StartKeptBackError,
   DefinitionVersionPendingError,
   DefinitionVersionStartStatus,
   versionReplacedCode,
@@ -47,6 +49,7 @@ import type {
 } from "./contracts.js";
 import { DefinitionCallersCursorError } from "./definition-calls.js";
 import type { DefinitionDeploymentService } from "./definition-deployment-service.js";
+import { keptBackWords, populationWords, withPopulationWords } from "./engine-population-words.js";
 import { pendingVersionWords } from "./pending-version-words.js";
 import { readDefinitionDeploymentBody } from "./http-deployment-request.js";
 import { readDefinitionVersionStartCommand } from "./definition-start-http-request.js";
@@ -208,6 +211,11 @@ export class DefinitionHttpRoutes {
           { "retry-after": String(undecidedStartRetrySeconds) },
         );
       }
+      if (error instanceof StartKeptBackError) {
+        // Why a stored one could not be sent was told there.
+        if (error.start !== KeptBackStart.Unsent) reportInternalFailure(this.#reportInternalFailure, "DefinitionHttpRoutes", request, error.cause);
+        return errorResponse(503, PublicApiErrorCode.OperatorNeeded, keptBackWords(error));
+      }
       // Nor is this one's for the operator: its sender alone can end it, or time does.
       if (error instanceof DefinitionVersionPendingError && error.cause instanceof DefinitionCallsUnfitError) {
         return pendingVersion(error);
@@ -245,12 +253,13 @@ export class DefinitionHttpRoutes {
       }
       if (error instanceof DefinitionEngineVersionsUntoldError) {
         return errorResponse(503, PublicApiErrorCode.EngineVersionsUnavailable,
-          "The engine did not say in time which versions it already has, so no version number could be given. Nothing was stored. Try again; if it stays so, check that the engine runs.");
+          `Nothing was stored. ${populationWords(error) ??
+            "The engine did not say in time which versions it already has, so no version number could be given. Try again; if it stays so, check that the engine runs."}`);
       }
       return errorResponse(
         500,
         PublicApiErrorCode.InternalFailure,
-        "The definition request could not be completed.",
+        withPopulationWords("The definition request could not be completed.", error),
       );
     }
   }

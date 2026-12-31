@@ -8,7 +8,7 @@ import {
   definitionSchedulePath,
   definitionSchedulesPath,
   DefinitionScheduleStatus,
-  LegacyPublicApiErrorCodes,
+  DefinitionScheduleApiErrorCodes,
   parseWireJson,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -213,7 +213,7 @@ export class DefinitionScheduleApiClient {
   async #throwApiError(response: Response): Promise<never> {
     const decoded = decodeResponse(
       await readJson(response),
-      (value) => decodePublicApiErrorResponse(value, LegacyPublicApiErrorCodes),
+      (value) => decodePublicApiErrorResponse(value, DefinitionScheduleApiErrorCodes),
       "definition-schedule API error response",
     );
     throw new DefinitionApiError(

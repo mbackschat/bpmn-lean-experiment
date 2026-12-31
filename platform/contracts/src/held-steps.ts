@@ -32,6 +32,8 @@ export const HeldStepReason = {
   AnswerRefused: "answerRefused",
   AnswerTooLarge: "answerTooLarge",
   AnswerUnreadable: "answerUnreadable",
+  /** The step leads to a wait for a Message that is found by a value of the instance, and that value is missing, empty or no text. */
+  KeyUnusable: "keyUnusable",
   LimitReached: "limitReached",
   ScriptEnded: ScriptFailure.Ended,
   ScriptHostObject: "scriptHostObject",

@@ -432,7 +432,7 @@ export const mvpBpmnCapabilities = Object.freeze([
     family: "Message correlation",
     element: "Message key correlation",
     support: BpmnCapabilitySupport.BoundedStandard,
-    restriction: "Under messageCorrelation = modeledKey, the standards reading, a correlated catch's key is one non-empty String evaluated when a publication is matched; a publication that reaches exactly one waiting instance is delivered, and zero or several reject it and change no instance, while a key outside that domain makes it unsupported. Under the cibseven profiles a modeled key is refused (message.correlation.modeled, CIB-LIM-0002), and under every profile one on a boundary, a start or a Receive Task (message.correlation, work.receive.correlation).",
+    restriction: "Under messageCorrelation = modeledKey, the standards reading, a correlated catch's key is one non-empty String, and a step that would leave the catch open without such a key is refused as a whole (correlation-key-unbound, correlation-key-empty, correlation-key-type), so the model assigns the value first and then waits; the key is evaluated when a publication is matched; a publication that reaches exactly one waiting instance is delivered, and zero or several reject it and change no instance, while a key outside that domain makes it unsupported. Under the cibseven profiles a modeled key is refused (message.correlation.modeled, CIB-LIM-0002), and under every profile one on a boundary, a start or a Receive Task (message.correlation, work.receive.correlation).",
     cibEvidence: notSelected,
   },
   {

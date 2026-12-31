@@ -15,6 +15,8 @@ export {
   DefinitionStartUndecidedError,
   DefinitionVersionStartStatus,
   HeldStartAddress,
+  KeptBackStart,
+  StartKeptBackError,
 } from "./contracts.js";
 export type {
   DeployedDefinitionDeployment,
@@ -52,6 +54,7 @@ export type {
 export { DefinitionDeploymentService } from "./definition-deployment-service.js";
 export { announcingRegistrations } from "./definition-engine-registration.js";
 export { DefinitionStartService } from "./definition-start-service.js";
+export { UnsentStarts } from "./unsent-starts.js";
 export type { DefinitionStartReference, StartedProcessInstanceId } from "./definition-start-service.js";
 export {
   DefinitionCorrelatedMessageIntegrityError,

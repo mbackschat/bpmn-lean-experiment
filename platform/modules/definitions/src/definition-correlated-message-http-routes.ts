@@ -25,6 +25,7 @@ import {
 import type {
   DefinitionCorrelatedMessageOperations,
 } from "./definition-correlated-message-contracts.js";
+import { populationWords } from "./engine-population-words.js";
 import {
   errorResponse,
   jsonResponse,
@@ -121,10 +122,12 @@ export class DefinitionCorrelatedMessageHttpRoutes {
     }
     // The engine's refusal code stays server-side: the public code names the condition, not the engine's vocabulary.
     if (error instanceof DefinitionCorrelatedMessageUnavailableError) {
-      return correlationUnavailable();
+      return correlationUnavailable("The deployment does not serve correlated Messages.");
     }
     this.#report(request, error);
-    return internalFailure();
+    // Only the engine tells which Messages the called processes of other files wait for.
+    const words = populationWords(error);
+    return words === null ? internalFailure() : correlationUnavailable(`The Messages of this version cannot be told now, and nothing was sent by this request. ${words}`);
   }
 
   #report(request: Request, error: unknown): void {
@@ -189,11 +192,11 @@ async function readPublicationRequest(
   }
 }
 
-function correlationUnavailable(): Response {
+function correlationUnavailable(message: string): Response {
   const body = {
     error: {
       code: PublicApiErrorCode.CorrelationUnavailable,
-      message: "The deployment does not serve correlated Messages.",
+      message,
     },
   } as const satisfies PublicApiErrorResponse<typeof CorrelatedMessageApiErrorCodes[number]>;
   return jsonResponse(503, body);

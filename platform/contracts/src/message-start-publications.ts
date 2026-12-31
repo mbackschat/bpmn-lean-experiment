@@ -6,8 +6,8 @@ import type {
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import type { EngineRefusal } from "./engine-refusals.js";
 
-/** The error codes of the Message Start routes: `startUndecided` (503) as of a direct start, whose outcome cannot be confirmed yet. */
-export const MessageStartApiErrorCodes = [...LegacyPublicApiErrorCodes, PublicApiErrorCode.StartUndecided] as const;
+/** The error codes of the Message Start routes: `startUndecided` and `operatorNeeded` (both 503) as of a direct start. */
+export const MessageStartApiErrorCodes = [...LegacyPublicApiErrorCodes, PublicApiErrorCode.StartUndecided, PublicApiErrorCode.OperatorNeeded] as const;
 
 /** Public lifecycle states of one immutable Message Start publication. */
 export const MessageStartPublicationStatus = {

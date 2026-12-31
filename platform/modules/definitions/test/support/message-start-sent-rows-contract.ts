@@ -11,6 +11,7 @@ import {
   ConfirmedProcessInstancePublicationService,
   DefinitionsRecoveryFamily,
   InMemoryConfirmedProcessInstanceRepository,
+  KeptBackStart,
   MessageStartPublicationConflictError,
   MessageStartPublicationIntegrityError,
   MessageStartPublicationService,
@@ -18,6 +19,7 @@ import {
   PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryStepKind,
   PostgresqlMessageStartRecoveryStep,
+  StartKeptBackError,
   encodeDefinitionsRecoveryCandidateKey,
 } from "@bpmn-lean/platform-definitions";
 import type {
@@ -362,12 +364,12 @@ export function registerMessageStartSentRowsContract(name: string, open: () => P
     });
   }
 
-  scenario("a reserved row the engine leaves undecided is answered as pending and waits until the engine decides", async (fixture) => {
+  scenario("a reserved row the engine leaves undecided is answered as kept back and waits until the engine decides", async (fixture) => {
     await fixture.leaveIn(Reserved);
     fixture.host.answers.ready = async () => refusedStart("undecided", "definition-not-deployed");
-    assert.equal((await fixture.get())?.status, "pending");
-    const { publication } = await fixture.put() as Awaited<ReturnType<MessageStartPublicationService["put"]>>;
-    assert.equal(publication.status, "pending");
+    const isKeptBack = (error: unknown): boolean => error instanceof StartKeptBackError && error.start === KeptBackStart.Unsent;
+    await assert.rejects(async () => await fixture.get(), isKeptBack);
+    await assert.rejects(async () => await fixture.put(), isKeptBack);
     await fixture.recover().catch(() => undefined);
     assert.equal(await fixture.state(), Reserved);
     assert.ok(!fixture.host.calls.includes("start"));

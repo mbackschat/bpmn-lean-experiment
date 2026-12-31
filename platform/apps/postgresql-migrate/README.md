@@ -233,6 +233,13 @@ Migration 0051 adds three empty tables: what a version declares and calls, with 
 - The operator log has the new line `EngineCallsUnfit` for a version that the engine does not take with the processes it calls, once for each reason.
 - A recovery Worker makes two more reads for a process with pending versions, however many those are: the pending versions of all processes with what they declare and call, and the numbers stored for its own. For each version that it is about to ask for it makes one more, which reads by key whether a file stored later has one of its processes in force; one that has ends the version, with one statement more for the reason. An answer is recorded in one statement as before, which now writes one row for the version, one for each process of its file, one for each version in another file that it reaches and, for each file from before the update that it calls, one for that file and one for each called process of it. A reason that keeps a version back is one statement more, when it changes.
 
+### Starts that wait for an operator
+
+Starts, Message starts and planned dates have the new error code `operatorNeeded`, with the status 503 and without `Retry-After`. It means that the engine cannot take the start before whoever runs the platform acts, so a program that repeats requests by itself should stop and tell somebody. The message says what is known of the start: that it is stored and is sent once the engine takes it, that neither the platform nor the engine knows it, or only that this request stored and started nothing. No migration belongs to it.
+
+- Without a population, or while the engine stands still, `PUT` of a start, of a Message start and of a planned date was 500 `internalFailure`, and so was `GET` of a Message start.
+- A stored start that the settings of the server keep back, or whose version the engine has not registered, was 503 `startUndecided` with `Retry-After`. A stored Message start in that state was told as `pending`, by `PUT` with 202 and by `GET` with 200.
+
 ### Correlated Messages of a version
 
 A version offers each Message once, for its channel and correlation key, however many elements wait for it. This concerns every program that publishes one through Product 2, also after an update that replaced everything. No migration belongs to it.
@@ -244,7 +251,7 @@ A version offers each Message once, for its channel and correlation key, however
   - `semantic` is the engine's own answer, which it keeps for the same `commandId`. Beside `committed`, `rejectedNoMatch` and `rejectedAmbiguous`, its `outcome.kind` can be `refused`, with the engine's `refusal` and in `target` the instance that still waits (`null` where none was chosen), `rejectedNoLongerWaiting` for an instance that went on or ended first, and `rejectedKeyUnreadable` where an instance of the version waits with a key that has no text, with that instance in `target` (`null` where nobody could tell which). In all but `committed` no instance changed.
   - `notTaken` means that the engine had no room at that moment. Nothing changed, and the same request can be sent again. It was 503 `correlationUnavailable` before.
   - `notAccepted` means that this sending changed nothing and that the engine does not accept it as things stand, also because it stands still until an operator acts or no longer exists; `code` is for whoever runs the platform.
-  - `held` means that the engine took the Message and stands still. It decides once when it goes on, and the same request then tells how. `code` is for whoever runs the platform.
+  - `held` means that the engine took the Message and stands still, or under the `code` `host.population.receiverUnanswered` that one step of it takes more than 15 minutes, which may end by itself. It decides once when it goes on, and the same request then tells how. `code` is for whoever runs the platform.
   - `indeterminate` means that nobody knows. Send the same request again: the engine does not deliver it twice. It was 500 `internalFailure` before.
 - **The status** is `200` only where the Message was delivered. `rejectedNoMatch` and `rejectedAmbiguous` were `200` too, so a program that reads the status alone took them for a delivery. The body is the publication under each status, and [the specification](../../../docs/BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#correlated-messages-of-a-version) lists them: `409` where no instance was found, several were, or the one found could not take it, `422` where the engine refused it, and `503` for `notTaken`, `notAccepted`, `held` and `indeterminate`, with `Retry-After` where the same request again helps. A request that got no answer in time is `503` with the error code `engineUnanswered`. It was `500` before.
 - **A publication whose outcome was unknown** is not repeated after the update. Only the engine kept it, and [the update replaces the engine](#what-an-update-replaces), with the instance that the Message may have reached. Repeat it before the update, at the former address with the same `commandId` and body.
@@ -283,9 +290,15 @@ If you [go on all the same](#if-you-go-on-all-the-same), look for these instance
 - **Messages:** an instance that refused a Message is not held either, and no list names it. Only the sender was told, by the answer `infrastructureIndeterminate` with the phase `targetDelivery`, which names the instance and gives no reason.
 - Instances whose task was refused to the person who completed it are not affected: that left nothing in their history.
 
+### Messages for an instance without a key
+
+A step after which an instance would wait for a correlated Message is refused while the value of the correlation key is missing, empty or no text ([the rule and its cure](../../../docs/BPM-PLATFORM-MESSAGE-INGRESS-SPEC.md#a-wait-needs-its-key)). This concerns only versions of a profile that reads modeled correlation keys, as `bpmn-2.0.2` does, also after an update that replaced everything: a model whose key is filled only while the wait is already open can no longer be started without it. Assign the number first, then wait.
+
+If you [go on all the same](#if-you-go-on-all-the-same), use **Cancel Process** before the update for each instance that waits, or ever waited, without its key. The new engine refuses a step that the earlier one carried out, so it cannot continue that instance.
+
 For every update:
 
-- A held step can have the new reasons `scriptVarUnnamed` and `tooMuchForScript`, and a refused completion and a failed Signal the second one. A strict reader of the former answers refuses them, so replace all servers and recovery Workers together.
+- A held step can have the new reasons `scriptVarUnnamed`, `tooMuchForScript` and `keyUnusable`. A refused completion, start or Message and a failed Signal can have `tooMuchForScript`, `keyMissing`, `keyEmpty` and `keyNotText`. A strict reader of the former answers refuses them, so replace all servers and recovery Workers together.
 
 ### Lists read by what changed
 

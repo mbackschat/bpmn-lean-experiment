@@ -77,7 +77,7 @@ export type {
   MessageChannel, OccurrenceRef, Outcome, RecordedFailure, ScopeOccurrenceId, ScriptRequest, SignalAddress, StartInput, StartTrigger, State,
 } from "./state.js";
 export {
-  criteriaRefusal, leastRefusal, messageReceivers, messageStartCandidates, publicationFormRefusal, startCriteriaRefusal,
+  criteriaRefusal, leastScanRefusal, messageReceivers, messageStartCandidates, publicationFormRefusal, startCriteriaRefusal,
 } from "./population/messages.js";
 export {
   FanOutNextTag,

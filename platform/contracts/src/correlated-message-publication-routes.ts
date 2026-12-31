@@ -4,7 +4,7 @@ import { LegacyPublicApiErrorCodes, PublicApiErrorCode } from "./definitions.js"
 
 /**
  * The error codes of the correlated Message routes: the ordinary set, `correlationUnavailable` (503) while the
- * engine cannot match a Message to an open wait by its correlation, and `engineUnanswered` (503) for a publication that got no
+ * engine cannot match a Message to an open wait by its correlation, or cannot be asked which Messages a version waits for, and `engineUnanswered` (503) for a publication that got no
  * answer in time and whose Message may still be delivered.
  */
 export const CorrelatedMessageApiErrorCodes = [

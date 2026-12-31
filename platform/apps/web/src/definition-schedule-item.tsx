@@ -14,6 +14,9 @@ export type DefinitionScheduleItemProps = Readonly<{
   onCancel: () => void;
 }>;
 
+/** A date fires with its next whole second, and the engine needs a moment to answer it. */
+const answeredWithinMs = 60_000;
+
 /** One schedule with what may be done to it. */
 export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onCancel }: DefinitionScheduleItemProps) {
   const outcomeUnknown = schedule.status === DefinitionScheduleStatus.OutcomeUnknown;
@@ -49,6 +52,11 @@ export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onC
         ) : null}
       </dl>
       {schedule.status === DefinitionScheduleStatus.Refused ? <p className={styles.hint}>{refusedDateMessage(schedule.refusal, "planned", schedule.refusalReason)}</p> : null}
+      {schedule.status === DefinitionScheduleStatus.Scheduled && Date.parse(schedule.dueAt) + answeredWithinMs < Date.now() ? (
+        <p className={styles.hint}>
+          Its date has passed, and the engine has not said yet whether an instance started. Refresh to ask again. If it is still so after some minutes, tell whoever runs the platform.
+        </p>
+      ) : null}
       {outcomeUnknown ? (
         <p className={styles.hint}>
           Its date has passed, and the engine no longer holds anything that tells whether it started an instance.

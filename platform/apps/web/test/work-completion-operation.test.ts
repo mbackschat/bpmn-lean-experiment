@@ -59,6 +59,9 @@ test("each refusal of the engine tells the person what became of the task and wh
     [semantic("rejected", "tooMuchForScript"), /leads to a Script that names more text than the engine hands to a script \(64 KiB\).*Shorter texts can help.*this, globalThis, eval, Function, constructor or \\u counts as naming every variable, also in a comment/u],
     [semantic("unsupported", "tooManySteps"), /more steps at once than the engine can take, as in a loop that does not end, or would pass long business keys to many called Processes.*Check your entries.*shorten a business key/u],
     [semantic("unsupported", "tooManyTimers"), /more Timers at once than the engine can keep/u],
+    [semantic("unsupported", "keyMissing"), /and that value is missing\. Nothing was changed, and the task stays open\. If the task asks for the value, enter it/u],
+    [semantic("unsupported", "keyEmpty"), /and that value is empty\./u],
+    [semantic("unsupported", "keyNotText"), /and that value is not a text, but for example a number\./u],
     [semantic("rolledBack"), /because a later step failed.*Check your entries, since that step may depend on them/u],
     [semantic("semanticFailure"), /because a later step failed.*Check your entries, since that step may depend on them/u],
     [semantic("unsupported"), /something that the engine cannot carry out/u],
@@ -69,7 +72,7 @@ test("each refusal of the engine tells the person what became of the task and wh
     assert.doesNotMatch(message, /semantic|rolledBack|unsupported|host\.|undefined/u);
     assert.equal(message.includes("tell whoever"), message.includes("Name action 7f3a to them"), "whoever is told needs what the log names it by");
   }
-  assert.equal(new Set(messages.map(([message]) => message)).size, 10, "only a rolled back and a failed step read alike");
+  assert.equal(new Set(messages.map(([message]) => message)).size, 13, "only a rolled back and a failed step read alike");
   assert.doesNotMatch(semantic("unsupported", "tooManySteps"), /horter texts/u, "of the texts only a business key counts there");
 });
 

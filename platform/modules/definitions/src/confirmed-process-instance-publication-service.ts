@@ -22,6 +22,7 @@ import type {
   DirectProcessInstanceReservation,
 } from "./confirmed-process-instance-contracts.js";
 import { operatePublication, sameStart } from "./confirmed-process-instance-values.js";
+import type { UnsentStarts } from "./unsent-starts.js";
 
 export type ConfirmedProcessInstancePublicationDependencies = Readonly<{
   repository: ConfirmedProcessInstanceRepository;
@@ -29,6 +30,8 @@ export type ConfirmedProcessInstancePublicationDependencies = Readonly<{
   work: ConfirmedProcessInstanceWorkSubscriber;
   /** Told why the host failed a start whose row then says only how far it came. */
   reportFailure: FailureReport;
+  /** Told of each direct start that stays stored and unsent, or may, where nothing else finds it by its row. */
+  unsent?: Pick<UnsentStarts, "add">;
   /** How long a request waits for the start that another one, or recovery, is sending: by default, five seconds. */
   waitForSenderMs?: number;
 }>;
@@ -39,6 +42,7 @@ export class ConfirmedProcessInstancePublicationService {
   readonly #operate: ConfirmedProcessInstanceOperateSubscriber;
   readonly #work: ConfirmedProcessInstanceWorkSubscriber;
   readonly #reportFailure: FailureReport;
+  readonly #unsent: Pick<UnsentStarts, "add"> | undefined;
   readonly #waitForSenderMs: number;
 
   constructor(dependencies: ConfirmedProcessInstancePublicationDependencies) {
@@ -46,6 +50,7 @@ export class ConfirmedProcessInstancePublicationService {
     this.#operate = dependencies.operate;
     this.#work = dependencies.work;
     this.#reportFailure = guardedFailureReport(dependencies.reportFailure);
+    this.#unsent = dependencies.unsent;
     this.#waitForSenderMs = dependencies.waitForSenderMs ?? 5_000;
   }
 
@@ -71,10 +76,19 @@ export class ConfirmedProcessInstancePublicationService {
     reservation: DirectProcessInstanceReservation,
     host: DirectProcessInstanceHost,
   ): Promise<ConfirmedProcessInstanceRecord> {
-    const started = await this.#startDirect(reservation, host);
+    const started = await this.#startDirect(reservation, host).catch((error: unknown) => {
+      this.#keepUnsent(reservation.instance.processInstanceId, error);
+      throw error;
+    });
     if (!("unready" in started)) return started;
     this.#reportFailure(started.unready);
     return started.record;
+  }
+
+  /** Lets the start be tried again if `error` left its row `reserved`, as a locked database does; the two errors that end a row do not. */
+  #keepUnsent(processInstanceId: string, error: unknown): void {
+    if (error instanceof ConfirmedProcessInstanceIntegrityError || error instanceof ConfirmedProcessInstanceRefusedError) return;
+    this.#unsent?.add(processInstanceId);
   }
 
   /** The row after the start, or as it stays `reserved`, with why the host could not make the start ready. */
@@ -86,31 +100,38 @@ export class ConfirmedProcessInstancePublicationService {
     let record = (await this.#repository.reserveDirect(snapshot)).record;
     let dispatch: Extract<DirectProcessInstanceReadiness, { status: "ready" }> | null = null;
     if (record.state === ConfirmedProcessInstanceState.Reserved) {
-      let readiness: DirectProcessInstanceReadiness;
+      let readiness: DirectProcessInstanceReadiness | null = null;
+      let unready: unknown = new DiagnosedFailure(FailureDiagnosis.EngineStartUndecided);
       try {
         readiness = await host.ready(snapshot);
-      } catch (unready: unknown) {
-        return { record, unready };
+      } catch (error: unknown) {
+        unready = error;
       }
-      if (readiness.status === "undecided") {
-        return { record, unready: new DiagnosedFailure(FailureDiagnosis.EngineStartUndecided) };
-      }
-      const next = await this.#repository.compareAndSetState(
-        record,
-        readiness.status === "ready"
-          ? ConfirmedProcessInstanceState.Starting
-          : ConfirmedProcessInstanceState.IntegrityFailure,
-      );
-      if (next === null) {
+      if (readiness === null || readiness.status === "undecided") {
+        // Another request or recovery may have sent the start while this one asked.
         record = await this.#requireStart(record);
-      } else if (readiness.status === "ready") {
-        record = next;
-        dispatch = readiness;
+        if (record.state === ConfirmedProcessInstanceState.Reserved) {
+          this.#unsent?.add(record.instance.processInstanceId);
+          return { record, unready };
+        }
       } else {
-        throw new ConfirmedProcessInstanceIntegrityError(
-          record.instance.processInstanceId,
-          `the reserved start is ${readiness.status}: ${readiness.evidence}`,
+        const next = await this.#repository.compareAndSetState(
+          record,
+          readiness.status === "ready"
+            ? ConfirmedProcessInstanceState.Starting
+            : ConfirmedProcessInstanceState.IntegrityFailure,
         );
+        if (next === null) {
+          record = await this.#requireStart(record);
+        } else if (readiness.status === "ready") {
+          record = next;
+          dispatch = readiness;
+        } else {
+          throw new ConfirmedProcessInstanceIntegrityError(
+            record.instance.processInstanceId,
+            `the reserved start is ${readiness.status}: ${readiness.evidence}`,
+          );
+        }
       }
     }
 
@@ -263,6 +284,7 @@ export class ConfirmedProcessInstancePublicationService {
         await this.reconcileDirectProcessInstance(processInstanceId, host);
       } catch (error: unknown) {
         reported.add(processInstanceId);
+        this.#keepUnsent(processInstanceId, error);
         throw error;
       }
     }, options);
@@ -298,10 +320,23 @@ export class ConfirmedProcessInstancePublicationService {
     ) {
       return;
     }
+    await this.#reconcileOpen(initial, host);
+  }
+
+  /**
+   * Sends the direct start of `processInstanceId` if it is still `reserved`, and throws why it cannot. A row in any other state is
+   * left as it is: another request of the same server may be sending it, and a description would find nothing of it yet.
+   */
+  async sendReserved(processInstanceId: string, host: DirectProcessInstanceHost): Promise<void> {
+    const held = await this.#repository.get(processInstanceId);
+    if (held?.state === ConfirmedProcessInstanceState.Reserved) await this.#reconcileOpen(held, host);
+  }
+
+  async #reconcileOpen(initial: ConfirmedProcessInstanceRecord, host: DirectProcessInstanceHost): Promise<void> {
     if (initial.intent === null || initial.startCommandBytes === null) {
       await this.#transitionToIntegrity(initial);
       throw new ConfirmedProcessInstanceIntegrityError(
-        processInstanceId,
+        initial.instance.processInstanceId,
         "the durable direct start lacks its retained intent or command",
       );
     }

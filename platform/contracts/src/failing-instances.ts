@@ -88,6 +88,10 @@ export const SignalFailureReason = {
   TooMuchForScript: "tooMuchForScript",
   TooManySteps: "tooManySteps",
   TooManyTimers: "tooManyTimers",
+  /** The receiver would wait for a Message that is found by a value of it, and that value is missing, empty or no text. */
+  KeyMissing: "keyMissing",
+  KeyEmpty: "keyEmpty",
+  KeyNotText: "keyNotText",
   /** The engine could give the new instance no identity. */
   NoIdentity: "noIdentity",
   /** The engine no longer has the version that the Signal starts, or may start. */

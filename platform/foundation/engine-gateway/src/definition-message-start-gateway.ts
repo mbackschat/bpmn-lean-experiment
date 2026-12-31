@@ -42,7 +42,8 @@ export type DefinitionMessageStartReadinessRequest = DefinitionMessageStartReque
 
 export type DefinitionMessageStartDescribeRequest = Readonly<{
   workflowId: string;
-  expectedIntent: DefinitionMessageStartIntent;
+  /** `null` asks only whether the instance's address is free: `missing` says so, and `divergent` is any start there. */
+  expectedIntent: DefinitionMessageStartIntent | null;
 }>;
 
 export enum DefinitionMessageStartStatus {

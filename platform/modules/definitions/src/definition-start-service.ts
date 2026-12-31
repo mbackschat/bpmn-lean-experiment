@@ -2,6 +2,7 @@ import {
   definitionStartAddressTakenCode,
   DefinitionStartReadinessStatus,
   DefinitionStartStatus as EngineDefinitionStartStatus,
+  populationTrouble,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
   DefinitionStartReadiness,
@@ -12,6 +13,8 @@ import type {
 } from "@bpmn-lean/platform-engine-gateway";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 import {
+  DiagnosedFailure,
+  FailureDiagnosis,
   decodeCanonicalDefinitionVersionStartCommand,
   serializeDefinitionVersionStartCommand,
 } from "@bpmn-lean/platform-contracts";
@@ -28,6 +31,8 @@ import {
   DefinitionArtifactIntegrityError,
   DefinitionVersionStartStatus,
   HeldStartAddress,
+  KeptBackStart,
+  StartKeptBackError,
 } from "./contracts.js";
 import type {
   ConflictingDefinitionVersionStart,
@@ -61,6 +66,7 @@ import type {
 import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
 import { lacksStartCommand, sameIntent, sameStartCommandBytes } from "./confirmed-process-instance-values.js";
 import { toPublicDefinition } from "./definition-public-values.js";
+import { unlessKeptBack } from "./engine-population-words.js";
 
 /** One start of one definition version, under the identity its caller chose. */
 export type DefinitionStartReference = DefinitionReference & Readonly<{ startId: string }>;
@@ -97,11 +103,33 @@ export class DefinitionStartService {
    * Starts one instance for `reference`, however often it is asked. A repeat is answered from the stored start and sends
    * nothing that an earlier request may have sent, whatever became of the instance and of its Workflow since. `actorId` is who asks,
    * kept where a timer starts instances of the version as well.
+   *
+   * Where the engine has no population to ask, another request may have stored or sent the start while this one asked, and a restored
+   * database may lack one that runs. So the engine is asked for the address and then the row is read, which is stored before a start is
+   * sent: only when neither holds one is it told as unknown to both.
    */
   async start(
     reference: DefinitionStartReference,
     command: DefinitionVersionStartCommand,
     actorId: string | null = null,
+  ): Promise<DefinitionVersionStartResult> {
+    try {
+      return await this.#startAsRead(reference, command, actorId);
+    } catch (error: unknown) {
+      if (!(error instanceof StartKeptBackError) || error.start !== KeptBackStart.Unknown) throw error;
+      const processInstanceId = this.#processInstanceId(reference);
+      const { status } = await this.#starter.describeDefinitionVersionStart({ processInstanceId, expectedIntent: null });
+      const held = await this.#confirmedInstances.find(processInstanceId);
+      if (held === null) throw status === "missing" ? new StartKeptBackError(KeptBackStart.None, error.cause) : error;
+      if (lacksStartCommand(held) || !answersByItself(held, serializeDefinitionVersionStartCommand(command))) throw error;
+      return await this.#startAsRead(reference, command, actorId);
+    }
+  }
+
+  async #startAsRead(
+    reference: DefinitionStartReference,
+    command: DefinitionVersionStartCommand,
+    actorId: string | null,
   ): Promise<DefinitionVersionStartResult> {
     const startCommandBytes = serializeDefinitionVersionStartCommand(command);
     const capturedCommand = decodeCanonicalDefinitionVersionStartCommand(
@@ -144,7 +172,7 @@ export class DefinitionStartService {
       ...(sourceOverlay === null ? {} : { sourceOverlay }),
       resources,
     } satisfies DefinitionVersionStartRequest;
-    const prepared = await this.#starter.prepareDefinitionVersion(request);
+    const prepared = await unlessKeptBack(KeptBackStart.Unknown, this.#starter.prepareDefinitionVersion(request));
     requireExactDefinitionBinding(
       prepared,
       processInstanceId,
@@ -162,12 +190,12 @@ export class DefinitionStartService {
         } satisfies DirectProcessInstanceReservation;
         if (held !== null && !uncompared) return await this.#contest(held, reservation, definition, selectedReference);
         // A stored start may be sent once only, so one that cannot be sent now is not stored.
-        const readiness = await this.#starter.readyDefinitionVersionStart({
+        const readiness = await unlessKeptBack(KeptBackStart.Unknown, this.#starter.readyDefinitionVersionStart({
           ...request,
           ...decodeCanonicalDefinitionVersionStartCommand(startCommandBytes),
           expectedIntent: prepared.intent,
           deployment: prepared.deployment,
-        });
+        }));
         if (uncompared) return await this.#repeatFound(held, reservation, readiness.status === DefinitionStartReadinessStatus.Ready, selectedReference);
         switch (readiness.status) {
           case DefinitionStartReadinessStatus.Ready:
@@ -336,9 +364,11 @@ export class DefinitionStartService {
     // The publication lifecycle answers a thrown dispatch with a description; when that leaves the start
     // unresolved, the thrown engine failure is the only account of why, so it travels as the error's cause.
     let dispatchFailure: unknown;
+    let unready: unknown;
     let failing = false;
     try {
       record = await this.#confirmedInstances.startDirect(reservation, observedDispatch(host, {
+        unready: (error) => { unready = error; },
         sending: () => { created = true; },
         failed: (error) => { dispatchFailure = error; },
         described: ({ status }) => { failing = status === "failing"; },
@@ -350,6 +380,7 @@ export class DefinitionStartService {
       throw error;
     }
     if (record.state !== ConfirmedProcessInstanceState.Confirmed) {
+      if (record.state === ConfirmedProcessInstanceState.Reserved && isKeptBack(unready)) throw new StartKeptBackError(KeptBackStart.Unsent, unready);
       const options = dispatchFailure === undefined ? undefined : { cause: dispatchFailure };
       if (failing) throw new DefinitionStartFailingError(reference, options);
       // Why a start could not be sent, or got no answer, was told where it happened.
@@ -377,6 +408,11 @@ export class DefinitionStartService {
       processInstanceId,
       this.directStartRecoveryHost(),
     );
+  }
+
+  /** Sends one stored start that nobody has sent yet, and leaves any other alone. */
+  async sendReserved(processInstanceId: string): Promise<void> {
+    await this.#confirmedInstances.sendReserved(processInstanceId, this.directStartRecoveryHost());
   }
 
   /**
@@ -592,10 +628,16 @@ function assertNever(value: never): never {
   throw new TypeError(`Unsupported definition start result: ${String(value)}`);
 }
 
-/** The host telling when it sends the start, and with which failure that ended, which still propagates unchanged. */
+/** Whether only an operator ends what kept a stored start from being sent, unlike a reading that failed for the moment. */
+function isKeptBack(unready: unknown): boolean {
+  return populationTrouble(unready) !== null || (unready instanceof DiagnosedFailure && unready.diagnosis === FailureDiagnosis.EngineStartUndecided);
+}
+
+/** The host telling when it sends the start, and with which failure that or the preparation ended, which still propagates unchanged. */
 function observedDispatch(
   host: DirectProcessInstanceHost,
   observe: Readonly<{
+    unready: (error: unknown) => void;
     sending: () => void;
     failed: (error: unknown) => void;
     described: (description: DirectProcessInstanceDescription) => void;
@@ -603,7 +645,11 @@ function observedDispatch(
 ): DirectProcessInstanceHost {
   return {
     ready: async (reservation) => {
-      const readiness = await host.ready(reservation);
+      const readiness = await host.ready(reservation).catch((error: unknown): never => {
+        observe.unready(error);
+        throw error;
+      });
+      if (readiness.status === "undecided") observe.unready(new DiagnosedFailure(FailureDiagnosis.EngineStartUndecided));
       if (readiness.status !== "ready") return readiness;
       return {
         status: "ready",
