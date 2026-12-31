@@ -7,6 +7,7 @@
  *   hosted-start.ts start <lanes>     pushes the branch and starts each lane once, the compile lane first
  *   hosted-start.ts start --measure <lane or workflow> [-f name=value]...
  *
+ * The lanes are showcase (the compile lane), verify, verify-cib, platform, postgresql, ui and walkthrough.
  * `check` leaves a receipt for the commit below the Git directory, never in the tree; `start` refuses without one, and
  * starts no other lane before the compile lane is green for that very commit. Nothing is forced, and neither a tag nor
  * `main` is pushed. Compiling is no part of `check`: a build of every project runs only on GitHub.
