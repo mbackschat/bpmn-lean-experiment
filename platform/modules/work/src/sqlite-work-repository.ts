@@ -3,7 +3,7 @@ import type { SQLOutputValue } from "node:sqlite";
 
 import { DamagedEntryKind, readableAuditEvents } from "@bpmn-lean/platform-contracts";
 import type { WorkAuditEvent } from "@bpmn-lean/platform-contracts";
-import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
+import { exactRows, readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   WorkRepositoryIntegrityError,
@@ -35,6 +35,7 @@ import {
   completionResult,
   decodeStoredCompletionAction,
   isStoredWorkDamage,
+  leftOutTasks,
   requireCompletionColumns,
   requireNonnegativeSafeInteger,
   requireObservation,
@@ -217,15 +218,18 @@ export class SqliteWorkRepository {
     }
   }
 
+  /** Rejects with a `DiagnosedFailure` where the stored claim cannot be read, and with another error where the database fails. */
   async getClaim(task: WorkTaskReference): Promise<WorkClaimSnapshot> {
-    return this.#getClaim(task);
+    const row = this.#claimRow(snapshotTaskReference(task));
+    try {
+      return readClaim(row);
+    } catch (cause: unknown) {
+      throw leftOutTasks(task.hostingProcessInstanceId, cause);
+    }
   }
 
   #getClaim(task: WorkTaskReference): WorkClaimSnapshot {
-    const exact = snapshotTaskReference(task);
-    const row = this.#claimRow(exact);
-    if (row === undefined) return { claimGeneration: 0, claim: null };
-    return decodeClaimRow(row);
+    return readClaim(this.#claimRow(snapshotTaskReference(task)));
   }
 
   async getClaimReleaseAction(actionId: string): Promise<StoredWorkClaimReleaseAction | null> {
@@ -533,11 +537,11 @@ export class SqliteWorkRepository {
   }
 
   #claimRow(task: WorkTaskReference): Record<string, SQLOutputValue> | undefined {
-    return this.#database.prepare(`
+    return exactRows(this.#database.prepare(`
       SELECT claim_generation, actor_id FROM work_claims
       WHERE hosting_process_instance_id = ? AND task_process_instance_id = ?
         AND element_id = ? AND activation = ?
-    `).get(...taskKey(task));
+    `), ...taskKey(task))[0];
   }
 
   #upsertClaim(task: WorkTaskReference, generation: number, actorId: string | null): void {
@@ -663,7 +667,8 @@ function decodeRegistrationRow(processInstanceId: string, row: Record<string, SQ
   };
 }
 
-function decodeClaimRow(row: Record<string, SQLOutputValue>): WorkClaimSnapshot {
+function readClaim(row: Record<string, SQLOutputValue> | undefined): WorkClaimSnapshot {
+  if (row === undefined) return { claimGeneration: 0, claim: null };
   const generation = requireNonnegativeSafeInteger(row.claim_generation, "claim_generation");
   const actorId = row.actor_id;
   return {

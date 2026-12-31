@@ -200,6 +200,8 @@ export class WorkService {
   readonly #options: WorkServiceOptions;
   readonly #open: OpenRegistrations<WorkProcessRegistration, WorkObservation>;
   readonly #endFailures = new Set<string>();
+  /** Since when each open instance with a claim that cannot be read is known to have one. */
+  #claimsUnreadSince: ReadonlyMap<string, number> = new Map();
   /** Since when each open instance whose own registration is damaged is known to be. */
   #damagedSince: ReadonlyMap<string, number> = new Map();
 
@@ -253,19 +255,39 @@ export class WorkService {
     if (!read.complete) {
       throw read.failure === undefined ? new WorkSnapshotUnavailableError() : unreadableTasks(read.failure.registration, read.failure.cause);
     }
-    const unsupportedTasks = read.readings.flatMap(({ registration: { instance }, observed }) =>
+    const { tasks, claimsUnread } = await this.#claimedTasks(read.readings);
+    const shown = read.readings.filter(({ registration: { instance } }) => !claimsUnread.has(instance.processInstanceId));
+    const unsupportedTasks = shown.flatMap(({ registration: { instance }, observed }) =>
       observed.unsupportedTasks.map((entry) => ({ hostingInstance: structuredClone(instance), entry })));
-    const tasks: SystemWorkTask[] = [];
-    for (const { registration, observed } of read.readings) {
-      for (const task of observed.tasks) tasks.push(await this.#systemTask(registration, task));
-    }
-    const unread = read.unread.map(({ registration, ...mark }) => ({ hostingInstance: structuredClone(registration.instance), ...mark }));
+    const unread = [...read.unread.map(({ registration, ...mark }) => ({ hostingInstance: structuredClone(registration.instance), ...mark })), ...claimsUnread.values()];
     const unnamedSinceEpochMs = await this.#unnamed();
-    const times = read.readings.map(({ readEpochMs }) => readEpochMs);
+    const times = shown.map(({ readEpochMs }) => readEpochMs);
     const aged = publicAgedReadings(times, {
       openInstances: times.length + unread.length + unnamedSinceEpochMs.length, lastReadingEpochMs: Math.max(0, ...times), nowEpochMs: Date.now(), maxAgeMs: localReadingMaxAgeMs,
     });
     return { tasks, unsupportedTasks, unread, ...(unnamedSinceEpochMs.length === 0 ? {} : { unnamedSinceEpochMs }), ...(aged === null ? {} : { aged }) };
+  }
+
+  /** The tasks with their claims, and each instance of which a claim cannot be read, without its tasks; it is reported when it begins to be one. */
+  async #claimedTasks(readings: readonly Readonly<{ registration: WorkProcessRegistration; observed: Readonly<{ tasks: readonly SystemWorkTask["task"][] }> }>[]) {
+    const before = this.#claimsUnreadSince;
+    const tasks: SystemWorkTask[] = [];
+    const claimsUnread = new Map<string, SystemWorkSnapshot["unread"][number]>();
+    for (const { registration, observed } of readings) {
+      const { instance } = registration;
+      try {
+        const own: SystemWorkTask[] = [];
+        for (const task of observed.tasks) own.push(await this.#systemTask(registration, task));
+        tasks.push(...own);
+      } catch (error: unknown) {
+        if (!(error instanceof DiagnosedFailure)) throw error;
+        const since = before.get(instance.processInstanceId);
+        claimsUnread.set(instance.processInstanceId, { hostingInstance: structuredClone(instance), cause: UnreadCause.Unreadable, sinceEpochMs: since ?? Date.now() });
+        if (since === undefined) this.#options.reportUnread(error);
+      }
+    }
+    this.#claimsUnreadSince = new Map([...claimsUnread].map(([id, { sinceEpochMs }]) => [id, sinceEpochMs]));
+    return { tasks, claimsUnread };
   }
 
   /** One time for each open instance that nobody can name; each is reported when it begins to be one. */

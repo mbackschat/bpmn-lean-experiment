@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 import { DamagedEntryKind, UndecodableValueError, decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
+import { exactRows } from "@bpmn-lean/platform-recovery-runtime";
 import { storedTexts } from "./definition-values.js";
 
 import { failTheList, passOverBefore, readableEntries, type PassOver } from "./damaged-entries.js";
@@ -14,7 +15,6 @@ import { changedTimers, heldTimerStart, newTimerStart } from "./definition-timer
 import type { TimerWishBefore } from "./definition-timer-start-rules.js";
 import { decodeTimerStart, timerStartSqlColumnNames, timerStartSqlColumns, timerStartSqlValues } from "./definition-timer-start-values.js";
 import { definitionTimerStartNotesTablesSql, definitionTimerStartsTableSql, latestTimersSql, runningVersionsSql, timerStartNotesSql } from "./definition-timer-start-sqlite-table.js";
-import { exactRows } from "./sqlite-exact-rows.js";
 import { immediately } from "./sqlite-immediate-transaction.js";
 
 const defaultBusyTimeoutMs = 5_000;
