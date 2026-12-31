@@ -114,6 +114,7 @@ import {
   WorkKind,
   type Arrival,
   type EffectRun,
+  type InputArrival,
   type ReadOrRefused,
 } from "./host-machine.js";
 import { unansweredType } from "./handler-failures.js";
@@ -216,6 +217,7 @@ import { distinctAddresses, registrationSupersededCode, type RegistrationRefusal
 import { packMessageScan, packReceivers } from "./population-scan.js";
 import type { TaskObservation } from "./process-port.js";
 import { initialCursor, openLog, readPage } from "./publication.js";
+import { waitingTimers } from "./waiting-timers.js";
 import { internStrings } from "./wire-codec.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
@@ -836,6 +838,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   };
   const timers = new Map<string, CancellationScope>();
   const arrivals: Arrival[] = [];
+  const madeUp = waitingTimers();
 
   /** The number of commits the work was last planned for; -1 when it must be planned again without one. */
   let reconciled = -1;
@@ -895,7 +898,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       scriptOf, !draining || releases.size > 0, Date.now());
     for (const key of plan.cancelTimers) { timers.get(key)?.cancel(); timers.delete(key); }
     for (const key of plan.cancelEffects) { effects.get(key)?.cancel(); effects.delete(key); }
-    for (const { key, timer, deadlineMs } of plan.armTimers) {
+    madeUp.keep(timers);
+    for (const arm of plan.armTimers) {
+      const { key, timer, deadlineMs } = arm;
+      madeUp.set(arm, Date.now());
       own(timers, key, () => sleep(timerDelayMs(deadlineMs, Date.now())),
         () => { arrivals.push({ kind: ArrivalKind.Timer, key, timer, deadlineMs }); });
     }
@@ -925,20 +931,27 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return assertNever(arrival);
   };
 
+  const judgeArrival = (arrival: InputArrival, wait: WaitView): Judged<S> => judge(arrivalCommandId(arrival), arrivalInput(port, arrival, wait, instant()));
   /**
    * Applies `arrival`, whose wait is open: why its step is held, `null` when it commits. `code` is that of the kernel or of
    * the bound that refused it; an answer of `unsupported` has none, since whoever ran the effect wrote its code.
    */
-  const apply = (arrival: Arrival, wait: WaitView): { readonly cause: HoldCause; readonly code?: string } | null => {
+  const apply = (arrival: Arrival, wait: WaitView, before: Judged<S> | null): { readonly cause: HoldCause; readonly code?: string } | null => {
     if (arrival.kind === ArrivalKind.EffectFailure) return { cause: arrival.cause };
-    const applied = commit(arrivalCommandId(arrival), arrivalInput(port, arrival, wait, instant()));
-    if (applied.committed) return null;
+    const applied = before ?? judgeArrival(arrival, wait);
+    if (applied.committed) {
+      commitJudged(applied);
+      return null;
+    }
     const handlers = arrival.kind === ArrivalKind.Effect && arrival.result.kind === EffectResultKind.Unsupported;
     return { cause: arrivalCause(arrival, applied, isScript(wait)), ...(handlers ? {} : { code: applied.code }) };
   };
-  /** Applies `arrival`, whose wait is open, or holds its step under a number of its own, which the log alone tells the code of. */
-  const settle = (arrival: Arrival, wait: WaitView): void => {
-    const refused = apply(arrival, wait);
+  /**
+   * Applies `arrival`, whose wait is open and which was judged `before` if at all, or holds its step under a number of its
+   * own, which the log alone tells the code of.
+   */
+  const settle = (arrival: Arrival, wait: WaitView, before: Judged<S> | null = null): void => {
+    const refused = apply(arrival, wait, before);
     const work = hostWork(wait);
     if (refused === null || work === null) return;
     const { cause, ...code } = refused;
@@ -1058,13 +1071,26 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
         return continueAsNew<(next: RunProcessArgs) => Promise<ProcessResult>>(successor(instance));
       }
     }
-    await condition(() => arrivals.length > 0 || commits !== reconciled || halt !== null || offerDue() ||
+    const goesOn = (): boolean => madeUp.some() && held.emits.length === 0;
+    await condition(() => arrivals.length > 0 || goesOn() || commits !== reconciled || halt !== null || offerDue() ||
       (draining ? effects.size === 0 : rolloverDue()));
+    const waited = arrivals.length === 0 && goesOn() ? madeUp.next() : null;
+    if (waited !== null) arrivals.push(waited);
     while (mayApply()) {
       await ownEntry();
       if (!mayApply()) break;
       const [arrival] = arrivals.splice(nextArrival(arrivals), 1);
       if (arrival === undefined || instance === null) break;
+      const wait = awaited(instance.view, arrival);
+      let judged: Judged<S> | null = null;
+      if (wait !== null && arrival.kind === ArrivalKind.Timer && held.emits.length > 0 && madeUp.isOverdue(arrival.key)) {
+        judged = judgeArrival(arrival, wait);
+        // It stays among the host's Timers, so it is not set again, and goes with its wait. A Run that may end does not wait for it.
+        if (judged.committed && judged.carry.emits.length > held.emits.length) {
+          madeUp.waits(arrival);
+          continue;
+        }
+      }
       taken += 1;
       ownerOf(arrival).delete(arrival.key);
       if (arrival.kind !== ArrivalKind.Timer) {
@@ -1072,8 +1098,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
         line = new Map([...line].filter(([key]) => key !== arrival.key));
         reconciled = -1;
       }
-      const wait = awaited(instance.view, arrival);
-      if (wait !== null) settle(arrival, wait);
+      if (wait !== null) settle(arrival, wait, judged);
     }
   }
 

@@ -786,6 +786,45 @@ for (const [how, lose] of losses) {
   });
 }
 
+// `overdue-timers.test.ts` decides the orders; here the server fires the Timers, and the history is replayed.
+test("missed dates: an instance whose Worker was away for 20 s beside a Timer of each second hands its Signals on one at a time", async () => {
+  const queue = `${taskQueue}-missed-dates`;
+  const name = `witness-${randomUUID()}`;
+  const id = processInstanceWorkflowId(name, instanceId);
+  const config: HostConfig = { scheduling: Scheduling.Durable, historyEventBudget: null };
+  const processes = new ProcessClient(environment.client, queue);
+  const population = await createdPopulation(environment.client, queue, name, config);
+  const program = await wireProgram("signal", ["S"], [user("U"), `<bpmn:boundaryEvent id="Tick" attachedToRef="U" cancelActivity="false"><bpmn:timerEventDefinition id="TickD"><bpmn:timeCycle>R/PT1S</bpmn:timeCycle></bpmn:timerEventDefinition></bpmn:boundaryEvent>`,
+    `<bpmn:intermediateThrowEvent id="Throw"><bpmn:signalEventDefinition id="ThrowD" signalRef="S"/></bpmn:intermediateThrowEvent><bpmn:endEvent id="End2"/>`,
+    flows(["Start", "U"], ["U", "End"], ["Tick", "Throw"], ["Throw", "End2"])].join(""));
+  /** For each Signal the instance offered the ingress, how many were not settled then, itself among them. */
+  const underWay = async (): Promise<readonly number[]> => {
+    let open = 0;
+    return ((await environment.client.workflow.getHandle(id).fetchHistory()).events ?? []).flatMap((event) => {
+      if (event.workflowExecutionSignaledEventAttributes?.signalName === emitSettledSignal.name) open -= 1;
+      if (event.activityTaskScheduledEventAttributes?.activityType?.name !== "offerEmit") return [];
+      open += 1;
+      return [open];
+    });
+  };
+  await (await workerOf(queue)).runUntil(async () => {
+    const deployed = await population.registerDeployment({ deploymentRequestId: "reminds", label: null, digest: "reminds", program });
+    assert.ok("deploymentId" in deployed, JSON.stringify(deployed));
+    assert.equal((await processes.start({ workflowId: id, program, config, population: { population: name, deploymentId: deployed.deploymentId },
+      start: { kind: "start", commandId: "start", instanceId, variables: [] } })).outcome, "committed");
+  });
+  const before = (await underWay()).length;
+  await new Promise((resolve) => setTimeout(resolve, 20_000));
+  await (await workerOf(queue)).runUntil(async () => {
+    const offers = await until("fifteen of the missed dates", underWay, ({ length }) => length >= before + 15, 60_000);
+    // The first of them was set before the Worker went, so it was in time and waited for nothing.
+    assert.deepEqual(offers.slice(before + 1, before + 15), Array.from({ length: 14 }, () => 1));
+    assert.equal((await processes.command(id, completeTask("complete", "U", 1))).outcome, "committed");
+    assert.equal((await processes.result(id)).kind, ResultKind.Ended);
+  });
+  await replayClosedRuns(id, await chainHistories(environment.client, id));
+});
+
 /** Fails `times` Workflow Tasks of `queue`, whose Worker is gone, as one that cannot run their chain does. */
 async function failTasks(queue: string, times: number): Promise<void> {
   const { options: { namespace }, workflowService } = environment.client;
