@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
@@ -29,9 +29,11 @@ export function useExecutionDownload(
   const [isPending, setPending] = useState(false);
   const [failure, setFailure] = useState<Readonly<{ why: string | null }> | null>(null);
   const requests = useMemo(() => new LatestRequest(), []);
+  const underWay = useRef<AbortController | null>(null);
 
   function drop(): void {
     requests.invalidate();
+    underWay.current?.abort();
     setPending(false);
     setFailure(null);
   }
@@ -41,10 +43,11 @@ export function useExecutionDownload(
 
   async function start(): Promise<void> {
     const generation = requests.begin();
+    const end = underWay.current = new AbortController();
     setPending(true);
     setFailure(null);
     try {
-      const exact = await api.getExport(instance);
+      const exact = await api.getExport(instance, end.signal);
       if (requests.isCurrent(generation)) downloadExecutionPublication(exact);
     } catch (cause: unknown) {
       const isTold = cause instanceof ProcessExecutionUnavailableError || cause instanceof ProcessExecutionIncompleteDownloadError;

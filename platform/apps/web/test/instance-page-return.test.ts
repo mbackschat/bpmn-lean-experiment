@@ -20,15 +20,18 @@ const instance = { processInstanceId: "order-1" } as unknown as PublicProcessIns
 
 test("a download under way when the reader leaves is dropped, tells nothing later and leaves its button free", async () => {
   const asked: PromiseWithResolvers<ExecutionPublicationDownload>[] = [];
-  const api = { getExport: () => { asked.push(Promise.withResolvers()); return asked.at(-1)!.promise; } };
+  const ends: (AbortSignal | undefined)[] = [];
+  const api = { getExport: (_instance: unknown, end?: AbortSignal) => { ends.push(end); asked.push(Promise.withResolvers()); return asked.at(-1)!.promise; } };
   let isActive = true;
   const page = pageOf(() => useExecutionDownload(api, instance, isActive));
   const look = (next: boolean) => { isActive = next; page.draw(); page.draw(); };
   page.result.start();
   page.draw();
   assert.equal(page.result.isPending, true);
+  assert.equal(ends[0]?.aborted, false);
   look(false);
   assert.equal(page.result.isPending, false);
+  assert.equal(ends[0]?.aborted, true, "the server reads on for nobody otherwise");
   look(true);
   asked[0]!.reject(new Error("superseded"));
   await page.settle();

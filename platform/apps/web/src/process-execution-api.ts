@@ -11,6 +11,7 @@ import {
   ProjectionFreshnessHttpHeader,
   publicationIdentityForPublicProcessInstance,
   samePublicationIdentity,
+  serializeCanonicalExecutionPublicationValue,
 } from "@bpmn-lean/platform-contracts";
 import type {
   CommittedTransitionBatch,
@@ -45,7 +46,8 @@ export type ShownExecution = Aging<ExecutionPublicationExport & Readonly<{ inLoc
 export type ProcessExecutionApi = Readonly<{
   /** `held` is what an earlier reading of the instance answered, which this one reads on from. */
   getComplete(instance: PublicProcessInstanceIdentity, held?: ShownExecution): Promise<ShownExecution>;
-  getExport(instance: PublicProcessInstanceIdentity): Promise<ExecutionPublicationDownload>;
+  /** `end` ends the request, and with it the server's reading, once nobody waits for the file. */
+  getExport(instance: PublicProcessInstanceIdentity, end?: AbortSignal): Promise<ExecutionPublicationDownload>;
   invalidate(): void;
 }>;
 
@@ -204,17 +206,18 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
 
   async getExport(
     requestedInstance: PublicProcessInstanceIdentity,
+    end?: AbortSignal,
   ): Promise<ExecutionPublicationDownload> {
     const identity = publicationIdentityForPublicProcessInstance(requestedInstance);
     const generation = this.#exportRequests.begin();
     const response = await this.#fetch(this.#url(
       executionPublicationExportPath(identity.processInstanceId),
-    ), { headers: { accept: jsonMediaType } });
+    ), { headers: { accept: jsonMediaType }, signal: end ?? null });
     this.#requireCurrent(this.#exportRequests, generation);
     if (response.status !== 200) await this.#throwApiError(response);
     requireJsonMediaType(response, "execution publication export");
     const filename = requireAttachmentFilename(response.headers.get("content-disposition"));
-    const file = await wholeFile(response);
+    const file = await wholeFile(response, identity.processInstanceId);
     this.#requireCurrent(this.#exportRequests, generation);
     return { file, filename };
   }
@@ -302,7 +305,7 @@ function requireJsonMediaType(response: Response, label: string): void {
  * The body of an answer, as a file only where all of it came. The page does not read it: the server judges the history that
  * it sends, part by part, and ends the answer short where it finds a fault too late to refuse.
  */
-async function wholeFile(response: Response): Promise<Blob> {
+async function wholeFile(response: Response, processInstanceId: string): Promise<Blob> {
   let file: Blob;
   try {
     file = await response.blob();
@@ -314,7 +317,22 @@ async function wholeFile(response: Response): Promise<Blob> {
   if (length !== null && response.headers.get("content-encoding") === null && file.size !== Number(length)) {
     throw new ProcessExecutionIncompleteDownloadError();
   }
+  if (!await endsAsWhole(file, processInstanceId)) throw new ProcessExecutionIncompleteDownloadError();
   return file;
+}
+
+/**
+ * Whether `file` ends as a whole export does. A proxy may drop the length and end an answer by closing the connection, which
+ * looks like the answer's own end. The file is canonical JSON, whose last two members are the head revision and the
+ * instance, and the server writes them after every batch. An occurrence within a batch ends with the instance too, so the
+ * head revision before it is looked for as well.
+ */
+async function endsAsWhole(file: Blob, processInstanceId: string): Promise<boolean> {
+  const named = serializeCanonicalExecutionPublicationValue({ processInstanceId }).subarray(1);
+  // Forty bytes are more than the head revision and its name take.
+  const end = await file.slice(-(named.byteLength + 40)).text();
+  const last = new TextDecoder().decode(named);
+  return end.endsWith(last) && /"headRevision":\d+,$/u.test(end.slice(0, -last.length));
 }
 
 function requireAttachmentFilename(value: string | null): string {

@@ -255,8 +255,11 @@ test("tells the reason that the server gives for an unavailable publication", as
 
 const exportHeaders = { "content-type": "application/json; charset=utf-8", "content-disposition": 'attachment; filename="execution-Instance_1.json"' };
 
+/** How a whole file of `Instance_1` ends, with whatever stands before it here. */
+const wholeEnd = '"headRevision":2,"processInstanceId":"Instance_1"}';
+
 test("an export is saved as it arrived, since the server checked each part of the history that it sent", async () => {
-  const sent = '{ "as": "sent" }';
+  const sent = `{ "as": "sent", ${wholeEnd}`;
   const api = new ProcessExecutionApiClient("https://platform.test", async () =>
     new Response(sent, { status: 200, headers: { ...exportHeaders, "content-length": String(sent.length) } }));
 
@@ -269,12 +272,33 @@ test("an export is saved as it arrived, since the server checked each part of th
 test("an export that did not arrive whole is no file", async () => {
   const answering = (answer: () => Response) => new ProcessExecutionApiClient("https://platform.test", async () => answer()).getExport(instance);
   const brokenOff = () => new Response(new ReadableStream({ start: (controller) => { controller.error(new TypeError("terminated")); } }), { headers: exportHeaders });
-  const short = () => new Response("{", { headers: { ...exportHeaders, "content-length": "2" } });
+  const short = () => new Response(`{${wholeEnd}`, { headers: { ...exportHeaders, "content-length": "200" } });
   for (const answer of [brokenOff, short]) await assert.rejects(answering(answer), ProcessExecutionIncompleteDownloadError);
 
+  // A proxy may drop the length and end the answer by closing the connection. Only the end of the file tells then.
+  for (const cut of [
+    "",
+    '{"batches":[',
+    // Each occurrence of the instance ends as the file does, but for the head revision before it.
+    '{"batches":[{"id":{"activation":1,"elementId":"Task_1","processInstanceId":"Instance_1"}',
+    '{"batches":[],"headRevision":2,"processInstanceId":"Instance_2"}',
+  ]) {
+    for (const headers of [exportHeaders, { ...exportHeaders, "content-encoding": "gzip" }]) {
+      await assert.rejects(answering(() => new Response(cut, { headers })), ProcessExecutionIncompleteDownloadError, cut);
+    }
+  }
+
   // Behind a compressing proxy the length is that of what was sent, and the browser hands over what that held.
-  const unpacked = await answering(() => new Response("{}", { headers: { ...exportHeaders, "content-encoding": "gzip", "content-length": "22" } }));
-  assert.equal(await unpacked.file.text(), "{}");
+  const unpacked = await answering(() => new Response(`{${wholeEnd}`, { headers: { ...exportHeaders, "content-encoding": "gzip", "content-length": "22" } }));
+  assert.equal(await unpacked.file.text(), `{${wholeEnd}`);
+});
+
+test("a download that its owner ends is ended at the server too", async () => {
+  const owner = new AbortController();
+  let asked: AbortSignal | null | undefined;
+  const api = new ProcessExecutionApiClient("https://platform.test", async (_input, init) => { asked = init?.signal; return exportResponse(); });
+  await api.getExport(instance, owner.signal);
+  assert.equal(asked, owner.signal);
 });
 
 test("a delayed response cannot satisfy a superseded complete-history request", async () => {
