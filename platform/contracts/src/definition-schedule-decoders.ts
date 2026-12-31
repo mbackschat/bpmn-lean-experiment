@@ -22,6 +22,7 @@ import type {
 import type { DeployedDefinitionVersion, PublicTimerStartCapability } from "./definitions.js";
 import { PublicApiErrorCode } from "./definitions.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
+import { requireBoolean } from "./work-task-snapshot-decoders.js";
 
 /** Decodes the one-field immutable schedule request. */
 export function decodePutDefinitionScheduleRequest(
@@ -43,6 +44,7 @@ export function decodeDefinitionSchedule(
     "definition",
     "dueAt",
     "instance",
+    ...(status === DefinitionScheduleStatus.IdTaken ? ["cancelling"] : []),
     ...(status === DefinitionScheduleStatus.Refused ? ["refusal"] : []),
     ...(status === DefinitionScheduleStatus.Refused && Object.hasOwn(value, "refusalReason") ? ["refusalReason"] : []),
     "scheduleId",
@@ -71,6 +73,11 @@ export function decodeDefinitionSchedule(
         throw new TypeError(`${status} schedule.instance must be null`);
       }
       return { ...base, status, instance };
+    case DefinitionScheduleStatus.IdTaken:
+      if (instance !== null) {
+        throw new TypeError(`${status} schedule.instance must be null`);
+      }
+      return { ...base, status, instance, cancelling: requireBoolean(readOwn(value, "cancelling"), `${label}.cancelling`) };
     case DefinitionScheduleStatus.Started: {
       if (instance === null) {
         throw new TypeError(

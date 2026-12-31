@@ -269,14 +269,18 @@ function decodeRejectedEngineResult(
       return { kind };
     case "semantic": {
       const isExplained = Object.hasOwn(value, "reason");
-      requireExactKeys(value, "Work completion result.engineResult", ["kind", "outcome", ...(isExplained ? ["reason"] : [])]);
+      const isNamed = Object.hasOwn(value, "names");
+      requireExactKeys(value, "Work completion result.engineResult", ["kind", "outcome", ...(isExplained ? ["reason"] : []), ...(isNamed ? ["names"] : [])]);
       const outcome = readOwn(value, "outcome");
       switch (outcome) {
         case "rolledBack":
         case "rejected":
         case "semanticFailure":
         case "unsupported":
-          return { kind, outcome, ...(isExplained ? { reason: decodeRefusalReason(readOwn(value, "reason")) } : {}) };
+          return {
+            kind, outcome, ...(isExplained ? { reason: decodeRefusalReason(readOwn(value, "reason")) } : {}),
+            ...(isNamed ? { names: decodeMissingNames(readOwn(value, "names"), readOwn(value, "reason")) } : {}),
+          };
         default:
           throw new TypeError("Work completion result.engineResult.outcome is not public");
       }
@@ -284,6 +288,12 @@ function decodeRejectedEngineResult(
     default:
       throw new TypeError("Work completion result.engineResult.kind is not public");
   }
+}
+
+function decodeMissingNames(value: unknown, reason: unknown): string[] {
+  const label = "Work completion result.engineResult.names";
+  if (reason !== CompletionRefusalReason.EntriesExpected || !Array.isArray(value) || value.length === 0) throw new TypeError(`${label} must name the missing values of ${CompletionRefusalReason.EntriesExpected}`);
+  return value.map((name, index) => requireWireString(name, `${label}[${String(index)}]`, false));
 }
 
 function decodeRefusalReason(value: unknown): CompletionRefusalReason {

@@ -19,11 +19,13 @@ import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gatewa
 import {
   ConfirmedProcessInstancePublicationService,
   DefinitionScheduleConflictError,
+  DefinitionScheduleIdTakenError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleService,
   DefinitionScheduleState,
   InMemoryConfirmedProcessInstanceRepository,
   PostgresqlDefinitionsRecoveryStepKind,
+  definitionScheduleIdTaken,
   definitionScheduleOutcomeUnknown,
 } from "@bpmn-lean/platform-definitions";
 import type {
@@ -80,6 +82,39 @@ export function registerScheduleCancellationContract(
     assert.equal((await stale).schedule.status, DefinitionScheduleState.Cancelled);
     assert.equal(fixture.host.schedules.created.length, created);
     assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "paused"]);
+  });
+
+  scenario("the engine's ID that another installation holds is told as that until it is free, and a cancellation is kept until then", async (fixture) => {
+    const { schedules } = fixture.host;
+    const own = schedules.stored;
+    await fixture.reserveInterrupted("after");
+    schedules.stored = (request) => ({ ...own(request)!, taskQueue: "of-the-other" });
+    const refused = async (request: Promise<unknown>, state: DefinitionScheduleState): Promise<void> => {
+      await assert.rejects(request, (error: unknown) => error instanceof DefinitionScheduleIdTakenError && error.record.state === state);
+    };
+    const isRead = async (cancelling: boolean): Promise<void> => {
+      const read = await fixture.service().get(fixture.reference);
+      assert.deepEqual([read?.status, read?.instance, read !== null && "cancelling" in read && read.cancelling], [definitionScheduleIdTaken, null, cancelling]);
+      assert.deepEqual(await fixture.service().list(fixture.reference), [read]);
+    };
+    /** Asked for again after ever longer pauses, since the other one may stay for months. */
+    const isAskedLater = async (): Promise<void> => {
+      const failures = await fixture.recover();
+      assert.deepEqual(failures.map((failure) => [fixture.waitsLonger(failure), fixture.causeOf(failure) instanceof DefinitionScheduleIdTakenError]), [[true, true]]);
+    };
+    await refused(fixture.service().put({ ...fixture.reference, dueAt }), DefinitionScheduleState.CreatingHost);
+    await isRead(false);
+    await isAskedLater();
+    await refused(fixture.service().delete(fixture.reference), DefinitionScheduleState.Cancelling);
+    await isRead(true);
+    await isAskedLater();
+    const instanceId = await fixture.instanceId();
+    assert.deepEqual(fixture.diagnoses(), Array.from({ length: 6 }, () => [FailureDiagnosis.PlannedStartIdTaken, instanceId]), "each request tells the operator log, which holds repeats back");
+    assert.deepEqual([schedules.created.length, schedules.paused, schedules.deleted], [1, [], []], "the other one is left alone");
+
+    await schedules.delete(hostScheduleId);
+    schedules.stored = own;
+    assert.equal((await fixture.service().delete(fixture.reference))?.status, DefinitionScheduleState.Cancelled);
   });
 
   for (const [who, late] of [
@@ -301,7 +336,7 @@ export function registerScheduleCancellationContract(
     await fixture.reserveInterrupted();
     fixture.serve({ timers: false });
     const [failure, ...others] = await fixture.recover();
-    assert.deepEqual([fixture.retries(failure), others], [true, []]);
+    assert.deepEqual([fixture.waitsLonger(failure), others], [true, []], "it may serve it again only after months");
     assert.deepEqual(fixture.host.schedules.created, []);
     assert.equal((await fixture.service().delete(fixture.reference))?.status, DefinitionScheduleState.Cancelled);
     assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "paused"]);
@@ -397,9 +432,14 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
     at: (epochMs: number) => { now = epochMs; },
     serve: (changed: Partial<typeof served>) => { served = { ...served, ...changed }; },
     beforeNextCreate: (step: () => Promise<void>, answered = true) => { waiting.push({ step, answered }); },
-    /** Whether recovery tries again after `failure`: a local platform does at its next start, the worker unless it failed for good. */
-    retries: (failure: unknown) => failure instanceof Error ||
-      (failure as PostgresqlDefinitionsRecoveryStepResult).kind === PostgresqlDefinitionsRecoveryStepKind.Retry,
+    /** Whether recovery tries again after `failure` without asking at a fixed pace: a local platform does at its next start, the worker after ever longer pauses. */
+    waitsLonger: (failure: unknown) => failure instanceof Error ||
+      (failure as PostgresqlDefinitionsRecoveryStepResult).kind === PostgresqlDefinitionsRecoveryStepKind.Undecided,
+    causeOf: (failure: unknown) => {
+      if (failure instanceof Error) return failure;
+      const result = failure as PostgresqlDefinitionsRecoveryStepResult;
+      return "cause" in result ? result.cause?.error : undefined;
+    },
     recover: (steps?: number) => store.recover(service(), gateway, steps),
     /** Leaves the row reserved at the host, the platform having stopped before or after its create call. */
     reserveInterrupted: async (when: "before" | "after" = "before") => {

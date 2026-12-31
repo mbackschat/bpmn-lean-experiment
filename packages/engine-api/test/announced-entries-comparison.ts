@@ -176,7 +176,7 @@ export function comparison() {
     const bindings = variablesList(state.variables).flatMap(([, own]) => own);
     const holding = new Map(entered.map((name) => [name, bindings.filter(([, value]) => entriesIn(value, [name]).length > 0).map(([key]) => key)]));
     const lost = entered.filter((name) => holding.get(name)!.length === 0).sort();
-    const announcedLost = lostEntries.filter(({ by }) => by.some(({ kind }) => kind === "scopeInput") === isScopeEnded).map(({ name }) => name).sort();
+    const announcedLost = lostEntries.filter(({ by }) => by.some((taker) => taker.kind !== "output" && taker.scope !== null) === isScopeEnded).map(({ name }) => name).sort();
     if (!isDeepStrictEqual(announcedLost, lost)) differences.push(`${where} announces ${JSON.stringify(lostEntries)} as lost, and the engine loses ${JSON.stringify(lost)}`);
     return entered.filter((name) => holding.get(name)!.length > 0 && holding.get(name)!.every((key) => key === name));
   };

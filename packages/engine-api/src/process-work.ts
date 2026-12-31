@@ -3,7 +3,9 @@
  * completion as the kernel's `completeUserTask` command on the task's occurrence.
  */
 import { requireWireString, snapshotValue, type EngineBinding, type EngineOccurrenceId, type EngineValue, type JsonValue } from "./common.js";
+import { engineMissingValueCodes } from "./completion-refusal.js";
 import type { EngineHost } from "./host.js";
+import { missingEntries } from "./missing-entries.js";
 import {
   ObservedKind,
   observeProcess,
@@ -134,17 +136,27 @@ export async function readWorkDetail(request: EngineWorkDetailRequest): Promise<
   }
 }
 
+/** The answer to a completion, with the values that the task's outputs need and that nothing gave where it was refused for some (`missingEntries`). */
+export type EngineCompletionResult =
+  | Exclude<EngineCommandResult, { kind: "semantic" }>
+  | (Extract<EngineCommandResult, { kind: "semantic" }> & Readonly<{ missing?: readonly string[] }>);
+
 /** Completes the task with the submitted values; the kernel judges the command against the current state (`submitCommand`). */
-export function completeWork(request: EngineCompleteWorkRequest, sendBeforeEpochMs: number): Promise<EngineCommandResult> {
+export async function completeWork(request: EngineCompleteWorkRequest, sendBeforeEpochMs: number): Promise<EngineCompletionResult> {
   const taskId = requireOccurrence(request.completion.taskId, "taskId");
   const values = request.completion.values.map((binding) => ({
     name: requireWireString(binding.name, "values.name"),
     value: snapshotValue(binding.value, "values.value"),
   }));
-  return submitCommand(request.host, parseEngineProcessLocator(request.locator), request.hostingProcessInstanceId, {
+  const { host, hostingProcessInstanceId } = request;
+  const locator = parseEngineProcessLocator(request.locator);
+  const result = await submitCommand(host, locator, hostingProcessInstanceId, {
     kind: "command",
     commandId: requireWireString(request.completion.commandId, "commandId"),
     occurrence: taskId,
     action: { kind: "completeUserTask", values: values as unknown as JsonValue },
   }, sendBeforeEpochMs);
+  if (result.kind !== "semantic" || result.code === null || !engineMissingValueCodes.includes(result.code)) return result;
+  const missing = await missingEntries(host, locator, hostingProcessInstanceId, taskId, values.map(({ name }) => name));
+  return missing.length === 0 ? result : { ...result, missing };
 }

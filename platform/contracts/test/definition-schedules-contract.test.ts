@@ -159,6 +159,8 @@ test("decodes every closed public schedule status and reconstructs nested values
     { ...scheduled, status: DefinitionScheduleStatus.Missed },
     { ...scheduled, status: DefinitionScheduleStatus.Cancelled },
     { ...scheduled, status: DefinitionScheduleStatus.OutcomeUnknown },
+    { ...scheduled, status: DefinitionScheduleStatus.IdTaken, cancelling: false },
+    { ...scheduled, status: DefinitionScheduleStatus.IdTaken, cancelling: true },
     { ...scheduled, status: DefinitionScheduleStatus.Refused, refusal: "timer-start-superseded" },
     { ...scheduled, status: DefinitionScheduleStatus.Refused, refusal: "host.capacity.pendingTimers", refusalReason: CompletionRefusalReason.TooManyTimers },
     {
@@ -174,6 +176,12 @@ test("decodes every closed public schedule status and reconstructs nested values
     assert.notStrictEqual(decoded, schedule);
     assert.notStrictEqual(decoded.definition, schedule.definition);
     assert.notStrictEqual(decoded.timerStart, schedule.timerStart);
+  }
+});
+
+test("only a schedule whose ID is taken tells of a cancellation, and always does", () => {
+  for (const [status, more] of [[DefinitionScheduleStatus.IdTaken, {}], [DefinitionScheduleStatus.IdTaken, { cancelling: "yes" }], [DefinitionScheduleStatus.Scheduled, { cancelling: false }]] as const) {
+    assert.throws(() => decodeDefinitionSchedule({ ...scheduled, status, ...more }), /exactly its public fields|cancelling must be a Boolean/u);
   }
 });
 

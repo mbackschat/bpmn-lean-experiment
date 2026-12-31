@@ -438,6 +438,8 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
     case "platform.taskPerhapsNotClaimable":
       return <>Task <code>{element}</code>: {claimHindrances[detail] ?? `its ${detail} is not supported`} if an expression says so as the task opens, and then nobody can claim it in Tasks. {unclaimedTaskText}</>;
     case "platform.entryNotKept":
+    case "platform.entryNotDeclared":
+    case "platform.fieldNamedLikeLoopCounter":
       return <>Task <code>{element}</code>: {detail}</>;
     case "reader.valueListIgnored":
       return <>Task <code>{element}</code>: its decision has a list of allowed values, first at <code>{detail}</code>. The list is not checked, by CIB Seven or by this engine: a value outside it is compared with the rules like any other.</>;

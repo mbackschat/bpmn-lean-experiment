@@ -107,7 +107,7 @@ export async function claimUnlessHopeless(api: Pick<WorkApiClient, "getTask" | "
 
 function computedText(names: readonly string[]): string {
   const [hold, they] = names.length === 1 ? ["holds", "it holds"] : ["hold", "they hold"];
-  return `The process model computes what ${new Intl.ListFormat("en").format(names)} ${hold} once the task is completed, and that replaces what ${they} now.`;
+  return `The process model computes what ${new Intl.ListFormat("en").format(names)} ${hold} once the task is completed, and that replaces whatever ${they} now.`;
 }
 
 function copiedNowhereText(names: readonly string[], isBesideOthers: boolean): string {

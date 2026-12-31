@@ -41,6 +41,7 @@ import {
   type ConditionTrigger,
   type Element,
   type ElementId,
+  type Expression,
   type Program,
   type Subscription,
 } from "./types.js";
@@ -239,6 +240,21 @@ export const heldReads = (element: Element): NameSet =>
     return [...(condition === null ? [] : [condition.condition]), ...(message?.correlation ?? []).map(({ value }) => value)]
       .reduce((reads, expression) => union(reads, expressionReads(expression)), union(found, armingReads(subscription.trigger)));
   }, noNames);
+
+/**
+ * The conditions evaluated as the Activity or Scope `id` ends: on the flows leaving it, that of its loop, and those of the Conditional
+ * Events elsewhere. Lean has no counterpart, since only a host asks for them, to tell people what can still read a value.
+ */
+export function endConditions(program: Program, id: ElementId): Readonly<Record<"flows" | "loop" | "events", readonly Expression[]>> {
+  const element = programElement(program, id);
+  const stated = (expression: Expression | null | undefined): readonly Expression[] => expression === null || expression === undefined ? [] : [expression];
+  return {
+    flows: element === null ? [] : elementOutgoing(element).flatMap((flow) => stated(programFlow(program, flow)?.condition)),
+    loop: element === null ? [] : stated(elementEnvelope(element)?.multiInstance?.completionCondition),
+    events: program.elements.filter((other) => other !== element).flatMap(carriedSubscriptions)
+      .flatMap((subscription) => stated(triggerView(subscription.trigger).condition?.condition)),
+  };
+}
 
 /**
  * What `element` evaluates between its begin and its leaving, when an input reaches it: through its subscriptions (`heldReads`)

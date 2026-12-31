@@ -104,6 +104,8 @@ export const DefinitionScheduleHostPhase = {
   Unserved: "unserved",
   /** Nothing the engine can still ask tells whether the occurrence fired. */
   OutcomeUnknown: "outcomeUnknown",
+  /** Another installation holds the Schedule's identifier in the engine, so this one's is not there. It can be free again later. */
+  IdTaken: "idTaken",
   IntegrityFailure: "integrityFailure",
 } as const;
 
@@ -111,7 +113,7 @@ export type DefinitionScheduleHostResult =
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Pending | typeof DefinitionScheduleHostPhase.Firing; paused: boolean }>
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Started; processInstanceId: string; processLocator: string }>
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Refused; code: string }>
-  | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Missed }>
+  | Readonly<{ phase: typeof DefinitionScheduleHostPhase.Missed | typeof DefinitionScheduleHostPhase.IdTaken }>
   /** `firingFailed`: Temporal still has the firing, which ended without an answer; otherwise nothing of it is left. */
   | Readonly<{ phase: typeof DefinitionScheduleHostPhase.OutcomeUnknown; evidence: string; firingFailed: boolean }>
   | Readonly<{
@@ -294,6 +296,7 @@ function mapHostResult(result: EngineDefinitionScheduleResult): DefinitionSchedu
       };
     case EngineDefinitionScheduleStatus.Rejected:
     case EngineDefinitionScheduleStatus.IntegrityFailure:
+      if (result.failure.code === EngineDefinitionScheduleIntegrityCode.ScheduleIdTaken) return { phase: DefinitionScheduleHostPhase.IdTaken };
       return { phase: DefinitionScheduleHostPhase.IntegrityFailure, evidence: result.failure.evidence };
   }
 }
