@@ -102,6 +102,8 @@ The search goes on from the time in the backup, in a round every ten minutes. Wi
 
 “The engine of this environment” must not speak of an older state here. If it does, the backup of Product 2 is newer than that of Temporal: stop, and put back an older one. A start that was planned for a time between the backup and now is told as missed and does not happen any more.
 
+**Reload every page of Product 2 that is still open.** An open history can otherwise mix steps from before and after, and tells of damage in old steps only once it is reloaded.
+
 ## If only Temporal was put back
 
 Product 2 [says so](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment) if it notices, which it does only while Temporal shows less than it saw before.
@@ -135,18 +137,21 @@ The instance itself runs on, with its tasks and incidents, since the engine does
 
 A page says that something “is missing here, because the platform cannot read its record”, or a line in the log names the title of this section. Then Product 2 has a row that it cannot read. Everything else goes on. The log of the server or of the recovery Worker names each such record once after its start. The names are in `entry`, with the kind of the record, the process, the version, the planned start, the release or the number of an audit event, as far as they can be read, or in `processInstanceId`. A page only counts them.
 
+**In local mode, `errcode` 11 or 26 in a line of the log means that the file itself is damaged:** [put back the whole data directory](#local-mode).
+
 A failing disk can be the reason, and a mistake in a new release as well. From inside the two mostly look the same, so keep to this order. Only where the line says that the record may be sound, a mistake is the likely reason: then repair nothing and put nothing back, as the table says.
 
 1. **Was Product 2 updated shortly before?** Then the records are probably whole, above all when many are named at once. Repair nothing and put nothing back. Report the line, or go back to the former release. That one reads the database only as it was before the update, so it needs [the copy from then](#taking-a-backup), and what happened since is lost.
 2. **Otherwise check the disk, and [copy the database](#taking-a-backup) as it is now.** A failing disk mostly shows itself in the log of the PostgreSQL server too.
-3. **Repair the one record,** as the table says. The statements run in `psql -X --dbname="$DATABASE"`. Write the names from the log line in place of those here.
+3. **Repair the one record,** as the table says. Begin with [what comes before every repair](#before-every-repair), also where the table only says to deploy a file again: it can be all that is needed. The statements run in `psql -X --dbname="$DATABASE"`, with Compose in `docker compose exec postgresql psql -X --username=bpmn_admin --dbname=bpmn_platform`. Write the names from the log line in place of those here.
 4. **[Put back Product 2's database](#putting-back-product-2s-database)** only where many records are damaged. This is for the whole database and loses what the backup lacks.
 
 | The log line names | What does not go on meanwhile | What to do |
 |---|---|---|
 | `definitionVersion`, and the version was in use | The version cannot be opened here. If it is the newest one, its process is missing from the list, and an older version is opened by its address only. Its instances run on. | Deploy its file again. It becomes the next version, and the process is in the list again. Its timer goes on as the engine had it. Where the engine cannot be asked about the damaged version, the new timer is held: release it under Operations, Timers, if it should run. |
-| `definitionVersion`, and the engine had not taken the version yet | Neither this version nor a later one of the process comes into use, nor a version of another process that calls it. A caller of another process in the same file can be told that this process is not deployed. Where the entry does not name the process, no waiting version of any process comes into use, nor does a file deployed meanwhile, which is stored and waits. That lasts until the version has its process back. In local mode a new file of that process is refused with an internal error until then. | With the process in the entry, [bring the version on](#bringing-a-waiting-version-on). Without it, [give the version its process back](#giving-a-waiting-version-its-process-back). |
-| `timerStart` | The timer goes on in the engine as it was. Nobody can hold or release it here. A newer version takes over from the engine whether it was active or held, and is held where the engine cannot tell. | [Have the timer read anew](#having-a-timer-read-anew). |
+| `definitionVersion`, and the engine had not taken the version yet | Neither this version nor a later one of the process comes into use, nor a version of another process that calls it. A caller of another process in the same file can be told that this process is not deployed. | [Bring the version on](#bringing-a-waiting-version-on). |
+| `definitionVersion` without its process or without its version | The version is missing from the lists or stands there under a name that is not its own, and an older one can stand there as the newest. Its instances run on. If the engine had not taken it yet, neither it nor a later version of its process comes into use. Where the process is missing, then no waiting version of any process does, nor a file deployed meanwhile, which is stored and waits. In local mode a new file of its process can be refused with an internal error. | What comes [before every repair](#before-every-repair) can give it its process back, and tells what to do where it cannot. |
+| `timerStart` | The timer goes on in the engine as it was. Nobody can hold or release it here. A newer version takes over from the engine whether it was active or held, and is held where the engine cannot tell. **Where the entry lacks the process or the version, a newer version does not know that the timer was held, and can start instances.** So as long as the record lacks one of them, deploy a process with a timer only with “Hold the timer” or “Start instances by itself” chosen, never with “Same as the version before”. | [Have the timer read anew](#having-a-timer-read-anew), if the record is not whole after what comes [before every repair](#before-every-repair). |
 | `plannedStart` | The start can still start its instance on its date. Nobody can see or cancel it here. | [Take it away](#taking-a-planned-start-away), and plan it again under another ID if it is still needed. |
 | `callsOfVersion` | Nothing. The page of a called process counts this caller without its name, or cannot say what to deploy. | Deploy the file of the caller again. Its older version stays counted among the older ones. |
 | `processInstanceId`, and the line speaks of the record for the operations or for the tasks, or of the stored record | Nothing changes for the instance in the engine, whether it runs or has ended. Tasks or incidents of a running one can be missing here, and its history and the step metrics of its version may not be available. Each list that would name it counts it without its name, and an unknown one cannot be released. | Nothing here repairs such a record alone. Report the line, which names the instance. |
@@ -158,13 +163,76 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 | `incidentAuditEvent` or `workAuditEvent`, with a shared database | The recovery Worker cannot read an audit event. It delivers every event before it, and none after it. The action history cannot be shown. Tasks are claimed, released and completed as before. With `incidentAuditEvent` the pages also take what an operator does with incidents and held steps, and the cancellation of an instance, and answer that the outcome is not known yet. **But the platform sends none of it to the engine** when its request stands behind the event. It sends all of it once the event can be read, however late that is: a cancellation then ends its instance, also when somebody has repaired it meanwhile, and nobody can withdraw it. | Ask the operators to act on no incident or held step and to cancel no instance until this is over. Repair nothing in the database, for the reason in the row above. After an update, report the line, or go back to the former release. Otherwise [put back Product 2's database](#putting-back-product-2s-database) from a backup from before the damage, which also loses the actions recorded since, or report the line. |
 | `processInstanceId`, and the line speaks of the search | An instance found without a record is not taken up. The lists go on saying that instances are missing. | [Begin the search anew](#beginning-the-search-for-instances-anew). |
 
-In local mode, stop the server first and copy the data directory. The tables are in `definitions.sqlite`, without `bpmn_platform.` before their names, and that of the search is `instance_search` in `operate.sqlite`. Write `'Check'` for `convert_to('Check', 'UTF8')`, `host_schedule_id` for `convert_from(host_schedule_id, 'UTF8')`, `kept.process_id` for `convert_from(kept.process_id, 'UTF8')`, `REINDEX` for `REINDEX TABLE`, `lower(hex(process_id))` for `encode(process_id, 'hex')`, `source_id` for `encode(source_id, 'escape')` and `0` for `false`.
+In local mode, stop the server first and copy the data directory. The statements run in the root directory of the checkout with `node scripts/local-database.ts .data/platform/definitions.sqlite`: paste them, then press Enter and Ctrl-D. The tables have no `bpmn_platform.` before their names there, and that of the search is `instance_search` in `process-instances.sqlite`. Write `0` for `false`, and for whatever stands in place of `x` here: `x` for `convert_to(x, 'UTF8')`, `convert_from(x, 'UTF8')`, `encode(x, 'escape')` and `decode(x, 'escape')`, and `lower(hex(x))` for `encode(x, 'hex')`.
 
-If the log still names the record after you started the server and the recovery Workers again, repair nothing more by hand and report the line.
+If the log still names the record after its repair, when you started the server and the recovery Workers again, repair nothing more by hand and report the line.
+
+### Before every repair
+
+A failing disk can hide a record that is whole, or take its process or its version from it. No statement finds it by its name then. These steps are the same with a shared database and in local mode:
+
+1. **Stop every server and every recovery Worker of Product 2,** with Compose by `docker compose stop platform-api platform-recovery-worker`. The engine Workers and Temporal go on. Nothing warns you if one still runs. In the published bundle set [its three names](#with-compose) first, in the same shell.
+2. **Have the database note anew where each record stands.** This changes no record, and PostgreSQL has [a statement for it](https://www.postgresql.org/docs/18/sql-reindex.html). Paste the statements into `psql -X --dbname="$DATABASE"`, with Compose into `docker compose exec postgresql psql -X --username=bpmn_admin --dbname=bpmn_platform`. If one of the five fails, it has changed nothing. Report what it said, and leave out steps 4 and 5, since the query can then read what is damaged. Until that is solved, a list can show an entry twice.
+
+```sql
+REINDEX TABLE bpmn_platform.definition_versions;
+REINDEX TABLE bpmn_platform.definition_processes;
+REINDEX TABLE bpmn_platform.definition_engine_registrations;
+REINDEX TABLE bpmn_platform.definition_timer_starts;
+REINDEX TABLE bpmn_platform.definition_schedules;
+```
+
+In local mode paste these, into `node scripts/local-database.ts .data/platform/definitions.sqlite`, then Enter and Ctrl-D:
+
+```sql
+REINDEX definition_versions;
+REINDEX definition_processes;
+REINDEX definition_engine_registrations;
+REINDEX definition_timer_starts;
+REINDEX definition_schedules;
+```
+
+3. **Look for records without their process or version,** in the root directory of the checkout or of the bundle. The [query](../deploy/repair/find-damaged-records.sql) only reads. If `psql` runs on another computer, copy this one file there, under the same path. With the settings [from below](#what-to-set-first):
+
+```sh
+psql -X --expanded --dbname="${DATABASE:?}" --file=deploy/repair/find-damaged-records.sql
+```
+
+With Compose:
+
+```sh
+docker compose exec -T postgresql psql -X --expanded --username=bpmn_admin --dbname=bpmn_platform < deploy/repair/find-damaged-records.sql
+```
+
+In local mode:
+
+```sh
+node scripts/local-database.ts .data/platform/definitions.sqlite < deploy/repair/find-damaged-records.local.sql
+```
+
+| It shows | What that is |
+|---|---|
+| `database` | the one that was asked. **It has to be the one in use:** a restore keeps an old one, with a time in its name. |
+| `record` | the table, or nothing if no damaged record was found |
+| `stored`, `version` | what stands there now, the process as the hexadecimal digits of its bytes |
+| `repair` | the statement that writes the right process and version back |
+| `answer` | what the database has to answer to it |
+
+A `repair` is there only if one single record is damaged and another record proves what belongs there. That is mostly a process, and hardly ever a version.
+
+4. **Copy what the query showed into a file, then run the `repair` as it stands,** where you pasted the statements of step 2. The old process and version stand behind its `WHERE`, and nothing else keeps them. If the answer is not the one under `answer`, run nothing more and report it. **If the process in the `repair` is not the one that the log or the page lacks, do not run it, and report it:** where several bytes of a record, more than two records or also another part of a record are damaged, the query can still name the wrong one.
+5. **Run the query again.** Repeat step 4 if it shows another `repair`.
+6. **Write nothing for a record without a `repair`, and report it.** With several damaged records none has one, and whole records that belong to a damaged one are shown too. Even all can be whole: a version that has waited since before an update can look the same, and as long as it waits, no other record has a `repair`. If the log names one and other versions wait for it, only [putting back Product 2's database](#putting-back-product-2s-database), in local mode [the whole data directory](#local-mode), from a copy from before the damage ends the wait. That loses what happened since.
+7. **Start the servers and the recovery Workers again,** with Compose by `docker compose up --no-build --wait`. What waited comes into use by itself, which can take five minutes.
+8. **Open the page of the record.** Go on with the repair in the table if the page still lacks it or the log names it again.
+
+If the servers went on after the damage, a version that waited can have come into use too early. Its page can then show that it calls an older version of another process than it should: deploy its file again. Or it stands in the list under a wrong number, such as 130 after 2: nothing here repairs that, so report it.
+
+If the query shows no record, that does not prove that nothing is damaged. It cannot see a name or a number that became that of another record.
 
 ### Bringing a waiting version on
 
-First write anew what the version's BPMN file says. Open that file in a text editor. In `declared_json` stand the IDs of all its processes in the order of the file, also where it has only one, as `["Check", "Check_2"]` for two. In `called_json` stand the IDs of the processes that it calls in other files: what `calledElement` of each `callActivity` names, without the processes of the file itself, and `[]` where there is none. Leave none out. If another version of a called process waits as well, this one waits for it only by that name, and would else call the older one for good. The rest is known again as soon as the engine is asked:
+First write anew what the version's BPMN file says. Open that file in a text editor. In `declared_json` stand the IDs of all its processes, first that of the version itself and then the others in the order of the file, also where it has only one, as `["Check", "Check_2"]` for two. In `called_json` stand the IDs of the processes that it calls in other files: what `calledElement` of each `callActivity` names, without the processes of the file itself, and `[]` where there is none. Leave none out. If another version of a called process waits as well, this one waits for it only by that name, and would else call the older one for good. The rest is known again as soon as the engine is asked:
 
 ```sql
 UPDATE bpmn_platform.definition_processes SET declared_json = '["Check"]', called_json = '["Score"]'
@@ -179,35 +247,6 @@ VALUES (convert_to('Check', 'UTF8'), 2, 'refused', 'platform.version.unreadable'
 ```
 
 It is in no list any more, its number is not given out again, and the later versions go on. If there is no later version, change something in its file, if only a comment, and deploy it as a new version. Do not deploy the very same file. The engine may have taken it before the damage, and then the file counts as the version that was given up: the page answers “deployed” or with an error, but the process never gets the version.
-
-### Giving a waiting version its process back
-
-The database keeps the name of the process in the row of the version and once more in the index of the table, and only one of the two may be damaged. The other records of the version still have the name. First have the index made anew from the rows, which changes no row. PostgreSQL has [this statement for a damaged index](https://www.postgresql.org/docs/18/sql-reindex.html), and no version is stored while it runs:
-
-```sql
-REINDEX TABLE bpmn_platform.definition_versions;
-```
-
-Always go on with this query, which only reads, since a damaged row may show itself only now. If it shows nothing, the index alone was damaged, and nothing more is to do. Otherwise the row is damaged too: the query shows what stands there in the place of the name, the name that the other records have, and the name of the file that was sent:
-
-```sql
-SELECT encode(damaged.process_id, 'hex') AS stored, damaged.version, convert_from(kept.process_id, 'UTF8') AS process, encode(damaged.source_id, 'escape') AS file
-FROM bpmn_platform.definition_versions AS damaged
-LEFT JOIN bpmn_platform.definition_processes AS kept ON kept.version = damaged.version AND NOT EXISTS (
-  SELECT 1 FROM bpmn_platform.definition_versions AS known WHERE known.process_id = kept.process_id AND known.version = kept.version
-)
-WHERE NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_processes AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version)
-  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_engine_registrations AS answered WHERE answered.process_id = damaged.process_id AND answered.version = damaged.version);
-```
-
-Write that name back, with `stored` and the version from the same line:
-
-```sql
-UPDATE bpmn_platform.definition_versions SET process_id = convert_to('Score', 'UTF8')
-WHERE encode(process_id, 'hex') = 'ff636f7265' AND version = 1;
-```
-
-The version and all that waited then come into use by themselves, which can take five minutes. If the query shows several names for one version, the right one is the ID of a process in the file that it names. If it shows a version without a name, or one of the statements fails, nothing here repairs the version. Then report the line. Until that is solved, only [putting back Product 2's database](#putting-back-product-2s-database), in local mode [the whole data directory](#local-mode), from a copy from before the damage ends the wait, which loses what happened since.
 
 ### Having a timer read anew
 
@@ -766,6 +805,14 @@ PostgreSQL's own program [`dropdb`](https://www.postgresql.org/docs/18/app-dropd
 
 ### With Compose
 
+In the published bundle set these first, in its folder and in each new shell. They need [Docker Compose 2.23](https://github.com/docker/compose/releases/tag/v2.23.0) or newer, which `docker compose version` tells. They stand for the options with which `deploy/evaluation/demo` starts it, and every `docker compose` here then means that installation:
+
+```sh
+export COMPOSE_PROJECT_NAME=bpmn-lean-evaluation-published
+export COMPOSE_ENV_FILES=deploy/evaluation/published-images.env
+export COMPOSE_FILE=compose.yaml:deploy/evaluation/published-images.compose.yaml
+```
+
 Run these in the folder of `compose.yaml`, with the options that you start it with. Each stands for the one above with the same name, and [the table of failures](#when-a-command-fails) holds here too. A query that this guide prints alone runs in `docker compose exec postgresql psql --username=bpmn_admin --dbname=` with the name of the database behind it.
 
 #### Taking a backup of both
@@ -839,7 +886,7 @@ The second one unpacks the backup into a new folder and then moves it to its pla
     set -e
     cd /var/lib/temporal
     if ls temporal.db* 2> /dev/null; then echo "error: a state of Temporal is there already"; exit 1; fi
-    new="$(mktemp -d ./incoming_XXXXXX)"
+    new="$(mktemp -d ./incoming_)"
     tar -C "$new" -xf -
     mv "$new"/temporal.db* .
     rmdir "$new"
@@ -975,7 +1022,7 @@ To start on the copy, set [a new `BEFORE`](#what-to-set-first-with-compose), and
     set -e
     cd /var/lib/postgresql
     if [ -e "$BEFORE" ]; then echo "error: $BEFORE is there already"; exit 1; fi
-    new="$(mktemp -d ./incoming_XXXXXX)"
+    new="$(mktemp -d ./incoming_)"
     tar -C "$new" -xpf -
     mkdir "$BEFORE"
     mv 18 "$BEFORE"/

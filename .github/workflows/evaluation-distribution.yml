@@ -149,12 +149,14 @@ jobs:
           environment_file="$bundle_root/deploy/evaluation/published-images.env"
           mkdir -p \
             "$bundle_root/deploy/evaluation/postgresql" \
+            "$bundle_root/deploy/repair" \
             "$bundle_root/docs/assets" \
             "$bundle_root/scenarios" \
             .artifacts/build-metadata
           cp compose.yaml "$bundle_root/compose.yaml"
           cp deploy/evaluation/demo deploy/evaluation/published-images.compose.yaml "$bundle_root/deploy/evaluation/"
           cp deploy/evaluation/postgresql/001_roles.sql "$bundle_root/deploy/evaluation/postgresql/"
+          cp deploy/repair/find-damaged-records.sql "$bundle_root/deploy/repair/"
           cp docs/BPM-PLATFORM-BROWSER-WALKTHROUGH.md "$bundle_root/docs/"
           cp -R docs/assets/bpm-platform-browser-walkthrough "$bundle_root/docs/assets/"
           cp -R scenarios/expense-exception-review scenarios/service-task-effect scenarios/sequential-multi-instance "$bundle_root/scenarios/"

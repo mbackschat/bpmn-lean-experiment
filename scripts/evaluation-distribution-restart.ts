@@ -264,6 +264,7 @@ export async function restoreCommand(): Promise<readonly string[]> {
   const settings = await backupGuideCommands("What to set first with Compose");
   const back = await backupGuideCommands("Seeing that it is back with Compose");
   const start = await backupGuideCommands("Starting with Compose");
+  const damaged = (await printedBlocks(guide, "Before every repair")).find((block) => block.startsWith("docker compose "))!;
   const psql = "docker compose exec -T postgresql psql -X --username=bpmn_admin --dbname=postgres --set=ON_ERROR_STOP=1 --tuples-only --no-align";
   const named = (name: string): string => `test "$(${psql} --command="SELECT count(*) FROM pg_database WHERE datname LIKE '${name}'")" = 1`;
   // The one backup and the one copy that the walk has made.
@@ -297,6 +298,7 @@ export async function restoreCommand(): Promise<readonly string[]> {
     named("bpmn_platform_unfinished_%"),
     putBackDatabase,
     back,
+    `${damaged} | tee /dev/stderr | grep --extended-regexp '^record +\\| *$'`,
     part("the file of a lost version"),
     `export CHECKSUM="$(sha256sum "${model}" | cut -d ' ' -f 1)"`,
     await backupGuideCommands("Getting the file of a lost version with Compose"),

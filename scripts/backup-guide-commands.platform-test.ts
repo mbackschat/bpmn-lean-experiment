@@ -8,9 +8,11 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { everyPrintedBlock, guide, headingsOfDefinitionRepairs, headingsRunOnServers, headingsRunWithCompose, printedBlocks } from "./backup-guide-commands.ts";
+import { damagedRecordsQuery, everyPrintedBlock, guide, headingsOfDefinitionRepairs, headingsRunOnServers, headingsRunWithCompose, inLocalMode, printedBlocks } from "./backup-guide-commands.ts";
 
 const read = (file: string): Promise<string> => readFile(new URL(`../${file}`, import.meta.url), "utf8");
 const readme = new URL("../platform/apps/server/README.md", import.meta.url);
@@ -34,6 +36,7 @@ const quickStartRunners: readonly Runner[] = [
 ];
 const notRun: Readonly<Record<string, string>> = {
   "What to set first": "its values are a reader's own; the guide's test compares its names with those that it sets",
+  "With Compose": "its names are compared with those of the bundle's start script below",
   "Begin anew": "deletes a folder, by one command",
 };
 
@@ -51,6 +54,62 @@ test("every printed block of the guide and the quick start is run by a test or e
         assert.ok(text.includes(heading), `${file} does not name "${heading}"`);
       }
     }
+  }
+});
+
+test("every local file that the guide names is one that the server opens", async () => {
+  const named = new Set((await readFile(guide, "utf8")).match(/[\w-]+\.sqlite\b/gu));
+  const server = await read("platform/apps/server/src/composition.ts");
+  assert.ok(named.size > 0);
+  assert.deepEqual([...named].filter((file) => !server.includes(`"${file}"`)), []);
+});
+
+test("the two files with the query for damaged records ask the same, and each kind of installation has its own", async () => {
+  const [shared, local] = [await readFile(damagedRecordsQuery.shared, "utf8"), await readFile(damagedRecordsQuery.local, "utf8")];
+  assert.equal(local, inLocalMode(shared));
+  assert.notEqual(local, shared);
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const named = (await printedBlocks(guide, "Before every repair")).map((block) => /deploy\/repair\/\S+$/u.exec(block)?.[0]);
+  const [forShared, forLocal] = [damagedRecordsQuery.shared, damagedRecordsQuery.local].map((file) => path.relative(root, fileURLToPath(file)));
+  assert.deepEqual(named, [forShared, forShared, forLocal]);
+  // The published bundle has no checkout beside it, and runs with Compose alone.
+  assert.ok((await read(".github/workflows/evaluation-distribution.yml")).includes(`cp ${forShared!} "$bundle_root/deploy/repair/"\n`));
+});
+
+test("in the published bundle the guide's commands mean the installation that its start script starts", async () => {
+  const [names, ...others] = await printedBlocks(guide, "With Compose");
+  assert.equal(others.length, 0);
+  const script = await read("deploy/evaluation/demo");
+  const folder = "deploy/evaluation";
+  const [, project] = /project_name=\$\{\w+:-([\w-]+)\}/u.exec(script)!;
+  const [, environment] = /environment_file=\$\{\w+:-"\$script_directory\/([\w.-]+)"\}/u.exec(script)!;
+  const files = [...script.matchAll(/ -f "\$(\w+)\/([\w.-]+)"/gu)].map(([, from, name]) => from === "bundle_root" ? name! : `${folder}/${name!}`);
+  assert.equal(names, `export COMPOSE_PROJECT_NAME=${project!}
+export COMPOSE_ENV_FILES=${folder}/${environment!}
+export COMPOSE_FILE=${files.reduce((all, one) => `${all}:${one}`)}`);
+});
+
+test("the local command goes on after a refused statement, stops at what is none, and makes no file", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "bpmn-lean-local-database-"));
+  try {
+    const file = path.join(folder, "some.sqlite");
+    const run = (name: string, input: string) => {
+      const { status, stdout, stderr } = spawnSync("node", [fileURLToPath(new URL("local-database.ts", import.meta.url)), name], { encoding: "utf8", input });
+      return [status, stdout, stderr];
+    };
+    const mistyped = path.join(folder, "other.sqlite");
+    assert.deepEqual(run(mistyped, "SELECT 1;"), [1, "", `error: there is no file ${mistyped}\n`]);
+    assert.deepEqual(await readdir(folder), []);
+    new DatabaseSync(file).close();
+    assert.deepEqual(run(file, "CREATE TABLE a (b TEXT UNIQUE);\nINSERT INTO a VALUES ('x;'), (NULL);\nINSERT INTO a VALUES ('x;');\n-- both\nSELECT b, X'ff' AS bytes FROM a ORDER BY b DESC;\n"), [
+      1, "CREATE\nINSERT 2\nerror: UNIQUE constraint failed: a.b\nINSERT INTO a VALUES ('x;');\n-[ RECORD 1 ]-\nb     | x;\nbytes | ff\n-[ RECORD 2 ]-\nb     | \nbytes | ff\n", "",
+    ]);
+    assert.deepEqual(run(file, "DELETE FROM a WHERE b = 'x;'; DELET FROM a; DELETE FROM a;"), [1, "DELETE 1\n", 'error: near "DELET": syntax error\n']);
+    assert.deepEqual(run(file, "BEGIN;\nDELETE FROM a;\n"), [1, "BEGIN\nDELETE 1\n", "error: a transaction was begun and not ended, so nothing of it is kept\n"]);
+    assert.deepEqual(run(file, "BEGIN; COMMIT; -- the end\n/* of all */ "), [0, "BEGIN\nCOMMIT\n", ""]);
+    assert.match(String(run(file, "SELECT count(*) AS n FROM a;")[1]), /^n \| 1$/mu);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
   }
 });
 
