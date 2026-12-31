@@ -36,8 +36,10 @@ import {
   decodeStoredProcessInstanceIdentity,
   encodeProcessInstanceIdentity,
   isStoredInstanceDamage,
+  requireNotHeldBack,
   storedValue,
 } from "./process-instance-values.js";
+import type { InstancesHeldBack } from "./process-instance-values.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 
 const defaultBusyTimeoutMs = 5_000;
@@ -51,7 +53,7 @@ type ExactStart = ConfirmedProcessOperationsPublication & Readonly<{ encoded: st
 export type ConfirmedStartFinding = Readonly<{ damage: unknown; held?: ConfirmedProcessOperationsPublication; mayBeSound?: boolean }>;
 
 /** Durable exact confirmed-Process registry and private observation classification. */
-export class SqliteProcessInstanceRepository implements ProcessInstanceRepository {
+export class SqliteProcessInstanceRepository implements ProcessInstanceRepository, InstancesHeldBack {
   readonly #database: DatabaseSync;
   /** Why the record of an instance is not the one of its confirmed start or was not compared with it, by the ID, as the start of this process found it. */
   readonly #refused = new Map<string, unknown>();
@@ -133,6 +135,10 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
    */
   refuse(processInstanceId: string, damage: unknown): void {
     this.#refused.set(processInstanceId, damage instanceof ProcessInstanceIdentityIntegrityError ? new ProcessInstanceStoredValueError(damage) : damage);
+  }
+
+  refusal(processInstanceId: string): Readonly<{ cause: unknown }> | undefined {
+    return this.#refused.has(processInstanceId) ? { cause: this.#refused.get(processInstanceId) } : undefined;
   }
 
   async takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean, lost: boolean): Promise<void> {
@@ -302,8 +308,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
   }
 
   #unrefused(row: Record<string, SQLOutputValue>): Record<string, SQLOutputValue> {
-    const key = storedKey(row);
-    if (this.#refused.has(key)) throw this.#refused.get(key);
+    requireNotHeldBack(this, storedKey(row));
     return row;
   }
 

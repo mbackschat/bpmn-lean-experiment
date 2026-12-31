@@ -10,6 +10,7 @@ import type { StepStatisticsCut } from "./flow-node-metrics-aggregation-service.
 import { noStepTotals } from "./flow-node-metrics-tally.js";
 import type { StepTotals } from "./flow-node-metrics-tally.js";
 import { sameJson } from "./incident-values.js";
+import { nobodyHeldBack } from "./process-instance-values.js";
 import { SqliteExecutionPublicationRepository } from "./sqlite-execution-publication-repository.js";
 import { readSqliteOccurrences, requireNonnegative } from "./sqlite-flow-node-occurrence-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
@@ -27,7 +28,7 @@ const uncountedPerCut = 100;
 export class SqliteStepStatisticsRepository {
   readonly #database: DatabaseSync;
 
-  constructor(databaseFile: string, busyTimeoutMs = 5_000) {
+  constructor(databaseFile: string, busyTimeoutMs = 5_000, private readonly heldBack = nobodyHeldBack) {
     this.#database = new DatabaseSync(databaseFile);
     this.#database.exec(`PRAGMA busy_timeout = ${String(busyTimeoutMs)}`);
     try {
@@ -106,7 +107,7 @@ export class SqliteStepStatisticsRepository {
     return stoppedInstancesPage(count, rows.map((row) => ({
       processInstanceId: String(row.process_instance_id), identityJson: row.public_identity_json, stopped: row.stopped, stopReason: row.stop_reason,
       noticedAtEpochMs: requireNonnegative(row.noticed_at_epoch_ms, "noticed_at_epoch_ms"),
-    })));
+    })), this.heldBack);
   }
 
   #totals(exact: readonly [string, number, string]): StepTotals {

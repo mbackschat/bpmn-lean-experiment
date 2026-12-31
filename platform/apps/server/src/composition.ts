@@ -304,9 +304,10 @@ async function createLocalPlatformServer(
         executionPublicationRepository,
         undefined,
         now,
+        processInstanceRepository,
       );
     resources.push(flowNodeOccurrenceRepository);
-    const stepStatisticsRepository = new SqliteStepStatisticsRepository(processInstanceDatabaseFile);
+    const stepStatisticsRepository = new SqliteStepStatisticsRepository(processInstanceDatabaseFile, undefined, processInstanceRepository);
     resources.push(stepStatisticsRepository);
     const enginePopulationRepository = new SqliteEnginePopulationRepository(processInstanceDatabaseFile, now);
     resources.push(enginePopulationRepository);
@@ -318,7 +319,7 @@ async function createLocalPlatformServer(
     });
     const instanceSearchRepository = new SqliteInstanceSearchRepository(processInstanceDatabaseFile, now);
     resources.push(instanceSearchRepository);
-    const instanceReleases = new SqliteInstanceReleaseRepository(processInstanceDatabaseFile, now);
+    const instanceReleases = new SqliteInstanceReleaseRepository(processInstanceDatabaseFile, now, undefined, processInstanceRepository);
     resources.push(instanceReleases);
     const instanceReleaseService = new InstanceReleaseService({ repository: instanceReleases, population: enginePopulation, engine: engineRuntime.processOperations });
     const processInstances = new ProcessInstanceSearchService(

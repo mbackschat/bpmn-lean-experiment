@@ -1,7 +1,7 @@
 import { FailureDiagnosis, UndecodableValueError, parseStoredJson } from "@bpmn-lean/platform-contracts";
 import type { DiagnosedFailure, PublicHistoryInstances, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
-import { decodeStoredProcessInstanceIdentity, leftOutInstance } from "./process-instance-values.js";
+import { decodeStoredProcessInstanceIdentity, leftOutInstance, nobodyHeldBack, requireNotHeldBack } from "./process-instance-values.js";
 
 /** How many instances the store counted, the ones it names of them, and one failure for each that would stand among these and cannot be read. */
 export type HistoryInstancesReading = Readonly<{ count: number; first: readonly PublicProcessInstanceIdentity[]; damaged?: readonly DiagnosedFailure[] }>;
@@ -10,11 +10,12 @@ export type HistoryInstancesReading = Readonly<{ count: number; first: readonly 
 export type HistoryInstanceRow = Readonly<{ processInstanceId: string; identityJson: unknown }>;
 
 /** The first of `count` instances. A record that cannot be read leaves out only its own instance. */
-export function readHistoryInstances(count: number, rows: readonly HistoryInstanceRow[]): HistoryInstancesReading {
+export function readHistoryInstances(count: number, rows: readonly HistoryInstanceRow[], heldBack = nobodyHeldBack): HistoryInstancesReading {
   const first: PublicProcessInstanceIdentity[] = [];
   const damaged: DiagnosedFailure[] = [];
   for (const { processInstanceId, identityJson } of rows) {
     try {
+      requireNotHeldBack(heldBack, processInstanceId);
       if (typeof identityJson !== "string") throw new UndecodableValueError("an instance has no stored identity");
       const instance = decodeStoredProcessInstanceIdentity(identityJson);
       if (instance.processInstanceId !== processInstanceId) throw new UndecodableValueError("the stored identity is that of another instance");

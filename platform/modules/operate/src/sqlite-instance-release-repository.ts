@@ -4,6 +4,7 @@ import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 import { maximumCountedHistories, maximumNamedHistories, maximumNamedReleases, maximumReleasedInstances, serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
 import type { InstanceReleaseAudit } from "@bpmn-lean/platform-contracts";
 
+import { ProcessInstanceStoredValueError } from "./contracts.js";
 import { enginePopulationColumns, readEnginePopulationRow } from "./engine-population-storage.js";
 import { ExecutionPublicationProjectionStatus } from "./execution-publication-contracts.js";
 import { projectionIdentityFromRegistration } from "./execution-publication-projection.js";
@@ -14,6 +15,7 @@ import { readingNotedWithinMs, refusedRelease, releasedAskedAgainMs, releasedAsk
 import type { InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
 import { heldInstance, heldKind, readReleaseAudit, readReleaseRow, readReleases, readUnknownInstances, unknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
 import type { HeldInstance, HeldRegistration } from "./instance-release-storage.js";
+import { nobodyHeldBack, requireNotHeldBack } from "./process-instance-values.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 import { decodeRegistrationRow } from "./sqlite-process-instance-repository.js";
 import { sqliteStepStatisticsTables } from "./sqlite-step-statistics.js";
@@ -43,7 +45,7 @@ function heldRegistration(row: Record<string, SQLOutputValue>): HeldRegistration
 export class SqliteInstanceReleaseRepository implements InstanceReleaseRepository {
   readonly #database: DatabaseSync;
 
-  constructor(databaseFile: string, private readonly now: () => number = Date.now, busyTimeoutMs = 5_000) {
+  constructor(databaseFile: string, private readonly now: () => number = Date.now, busyTimeoutMs = 5_000, private readonly heldBack = nobodyHeldBack) {
     this.#database = new DatabaseSync(databaseFile);
     this.#database.exec(`PRAGMA busy_timeout = ${String(busyTimeoutMs)}`);
     try {
@@ -74,10 +76,13 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
       `).all();
       return {
         withoutEnd, unknown: unknown.length, tooEarly: unknown.filter((row) => row.too_early === 1).length,
-        ...readUnknownInstances(unknown.slice(0, maximumReleasedInstances).map((row) => ({ processInstanceId: String(row.process_instance_id), row })), heldRegistration),
+        ...readUnknownInstances(unknown.slice(0, maximumReleasedInstances).map((row) => ({ processInstanceId: String(row.process_instance_id), row })), (row) => {
+          requireNotHeldBack(this.heldBack, String(row.process_instance_id));
+          return heldRegistration(row);
+        }),
         ...readReleases(this.#database.prepare(`SELECT * FROM instance_releases ORDER BY recorded_at_epoch_ms DESC, release_id LIMIT ${String(maximumNamedReleases)}`).all(), readReleaseRow),
         runningAgain: readHistoryInstances(again.length, again.slice(0, maximumNamedHistories)
-          .map((row) => ({ processInstanceId: String(row.process_instance_id), identityJson: row.public_identity_json }))),
+          .map((row) => ({ processInstanceId: String(row.process_instance_id), identityJson: row.public_identity_json })), this.heldBack),
       };
     });
   }
@@ -196,7 +201,12 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
       return row === undefined ? [] : [[id, heldInstance(() => heldKind({
         isReleased: row.execution_status === ExecutionPublicationProjectionStatus.Released, hasStoredEnd: row.has_stored_end === 1,
         unknownSinceEpochMs: wholeOrNull(row.unknown_since_epoch_ms), lastReadAtEpochMs: wholeOrNull(row.read_at_epoch_ms),
-      }), () => heldRegistration(row))] as const];
+      }), () => {
+        const refusal = this.heldBack.refusal(id);
+        // Also where a mistake keeps it back, since the list does not offer it either.
+        if (refusal !== undefined) throw new ProcessInstanceStoredValueError(refusal.cause);
+        return heldRegistration(row);
+      })] as const];
     }));
   }
 

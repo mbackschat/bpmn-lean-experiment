@@ -19,10 +19,10 @@ export function sqliteInstanceReleaseStore() {
   const databaseFile = join(directory, "operate.sqlite");
   const at = { now: 1_000 * 86_400_000 };
   const now = () => at.now;
-  const repository = new SqliteInstanceReleaseRepository(databaseFile, now);
   const instances = new SqliteProcessInstanceRepository(databaseFile);
+  const repository = new SqliteInstanceReleaseRepository(databaseFile, now, 5_000, instances);
   const executions = new SqliteExecutionPublicationRepository(databaseFile, 5_000, now);
-  const occurrences = new SqliteFlowNodeOccurrenceRepository(databaseFile, executions, 5_000, now);
+  const occurrences = new SqliteFlowNodeOccurrenceRepository(databaseFile, executions, 5_000, now, instances);
   const population = new SqliteEnginePopulationRepository(databaseFile, now);
   after(() => {
     for (const opened of [repository, instances, executions, occurrences, population]) opened.close();

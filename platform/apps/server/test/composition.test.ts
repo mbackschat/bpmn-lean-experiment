@@ -23,9 +23,12 @@ import {
   definitionSchedulesPath,
   DiagnosedFailure,
   FailureDiagnosis,
+  historyLossesPath,
   incidentsPath,
   messageStartPublicationPath,
   processInstancesPath,
+  stoppedInstancesPath,
+  unknownInstancesPath,
   workAuditPath,
   workTaskClaimPath,
   workTaskCompletionPath,
@@ -731,6 +734,12 @@ test("a damaged record of one instance keeps the local server from nothing but t
     const operate = new DatabaseSync(join(dataDirectory, "process-instances.sqlite"));
     operate.prepare("UPDATE process_instances SET process_locator = 'another' WHERE process_instance_id = ?").run(moved);
     operate.prepare("UPDATE process_instances SET public_identity_json = substr(public_identity_json, 1, 20) WHERE process_instance_id = ?").run(cut);
+    for (const id of [moved, sound]) {
+      operate.prepare("INSERT OR REPLACE INTO engine_readings VALUES (?, NULL, 1)").run(id);
+      operate.prepare("INSERT INTO noticed_stops VALUES (?, 1)").run(id);
+      operate.prepare("INSERT INTO execution_history_gaps VALUES (?, 0, 1, 1, 0)").run(id);
+      operate.prepare("INSERT OR IGNORE INTO execution_publications (process_instance_id, identity_json, status, head_revision) VALUES (?, '{}', 'healthy', 0)").run(id);
+    }
     operate.close();
     const work = new DatabaseSync(join(dataDirectory, "work.sqlite"));
     work.prepare("UPDATE work_processes SET public_instance_json = substr(public_instance_json, 1, 20) WHERE process_instance_id = ?").run(cut);
@@ -754,6 +763,12 @@ test("a damaged record of one instance keeps the local server from nothing but t
     assert.equal(incidents.unread?.unnamed, 2);
     const page = decodeProcessInstanceSearchPage(await (await ask(processInstancesPath({}))).json());
     assert.deepEqual([page.instances.map(({ processInstanceId }) => processInstanceId).toSorted(), page.unnamed], [[outvoted, sound].toSorted(), 2]);
+    // The first one can be read in Operate's file, and only the start knows that it is not to be trusted.
+    const answer = async (path: string) => await (await ask(path)).json() as Record<string, any>;
+    const [stops, unknown, { withGap }] = [await answer(stoppedInstancesPath()), await answer(unknownInstancesPath()), await answer(historyLossesPath())];
+    assert.deepEqual([stops.count, stops.named.map((one: any) => one.instance.processInstanceId), stops.unnamed], [2, [sound], 1]);
+    assert.deepEqual([unknown.unknown, unknown.instances.map((one: any) => one.instance.processInstanceId), unknown.unreadable], [2, [sound], 1]);
+    assert.deepEqual([withGap.count, withGap.first.map((one: any) => one.processInstanceId), withGap.unnamed], [2, [sound], 1]);
     for (const damaged of [moved, cut]) assert.equal((await ask(processInstancesPath({ processInstanceId: damaged }))).status, 500);
   } finally {
     await runtime.close();
