@@ -11,10 +11,12 @@
  * Usage: `node scripts/evaluation-distribution-restart.ts source` restarts the Compose project in the working
  * directory; `node scripts/evaluation-distribution-restart.ts published <launcher>` restarts the published bundle
  * through its launcher; `node scripts/evaluation-distribution-restart.ts restored` puts a backup back, and once more after the
- * loss of both volumes, with the commands that the backup and restore guide prints. `BPMN_EVALUATION_ORIGIN` names the public origin (default `http://127.0.0.1:3000`).
+ * loss of both volumes, with the commands that the backup and restore guide prints; `node scripts/evaluation-distribution-restart.ts
+ * hung` makes the engine's Worker hang in place of a restart, and requires that it ends itself and that a Message sent meanwhile arrives. `BPMN_EVALUATION_ORIGIN` names the public origin (default `http://127.0.0.1:3000`).
  */
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -23,6 +25,8 @@ import { backupGuideCommands, guide, printedBlocks } from "./backup-guide-comman
 
 /** The model that the proof deploys, which is also the first one of the local quick start. */
 export const proofModelUrl = new URL("../scenarios/user-task-assignment-form-metadata/process.bpmn", import.meta.url);
+/** The model that a Message starts while the Worker hangs. */
+const messageModelUrl = new URL("../scenarios/message-start-event/process.bpmn", import.meta.url);
 const semanticProfile = "cibseven-2.2.0";
 /** The one field of the User Task's form, as the published task detail names it. */
 const approvalKey = "approved";
@@ -32,6 +36,8 @@ const taskDeadlineMs = 90_000;
 /** A restart brings every service back through its health checks before the API answers. */
 const restartDeadlineMs = 180_000;
 const pollIntervalMs = 1_000;
+/** A Worker that hangs ends itself after a minute, and then the work that it had taken comes back within another. */
+const hangDeadlineMs = 240_000;
 
 export type RestartProofHost = Readonly<{
   origin: string;
@@ -56,11 +62,7 @@ export type RestartProofReport = Readonly<{
 type Json = unknown;
 
 export async function proveRestartPreservesWork(host: RestartProofHost): Promise<RestartProofReport> {
-  const deployed = record(await call(host, "POST",
-    `/api/v1/definitions?sourceId=${encodeURIComponent(`restart-proof-${host.token}.bpmn`)}&semanticProfile=${semanticProfile}`,
-    { contentType: "application/bpmn+xml", body: host.source }, [201]), "deploy result");
-  if (deployed["status"] !== "deployed") throw new Error(`the proof model was not deployed: ${JSON.stringify(deployed)}`);
-  const definition = record(deployed["definition"], "deployed definition");
+  const definition = await deploy(host, `restart-proof-${host.token}.bpmn`, host.source);
   const processId = text(definition["processId"], "processId");
   const version = integer(definition["version"], "version");
   host.log(`RESTART_PROOF deployed processId=${processId} version=${String(version)}`);
@@ -109,7 +111,7 @@ export async function proveRestartPreservesWork(host: RestartProofHost): Promise
   await eventually(host, "the committed completion", taskDeadlineMs, async () => {
     const result = record(await call(host, "PUT", `/api/v1/work-task-completions/${encodeURIComponent(completionActionId)}`,
       { contentType: "application/json", body: completion }, [200, 202]), "completion result");
-    if (result["state"] === "rejected") throw new CompletionRefused(JSON.stringify(result));
+    if (result["state"] === "rejected") throw new Refused(JSON.stringify(result));
     return result["state"] === "committed" ? result : undefined;
   });
   host.log("RESTART_PROOF completed");
@@ -120,7 +122,34 @@ export async function proveRestartPreservesWork(host: RestartProofHost): Promise
   return { processId, version, processInstanceId, claimGeneration };
 }
 
-class CompletionRefused extends Error {}
+async function deploy(host: RestartProofHost, sourceId: string, source: Uint8Array): Promise<Record<string, Json>> {
+  const deployed = record(await call(host, "POST",
+    `/api/v1/definitions?sourceId=${encodeURIComponent(sourceId)}&semanticProfile=${semanticProfile}`,
+    { contentType: "application/bpmn+xml", body: source }, [201]), "deploy result");
+  if (deployed["status"] !== "deployed") throw new Error(`the proof model was not deployed: ${JSON.stringify(deployed)}`);
+  return record(deployed["definition"], "deployed definition");
+}
+
+/** Sends the Message that starts `source` right after `hang` made the engine's Worker hang, and answers how long it took to arrive. */
+export async function proveMessageOutlastsHang(host: RestartProofHost, source: Uint8Array, hang: () => Promise<void>): Promise<number> {
+  const definition = await deploy(host, `hang-proof-${host.token}.bpmn`, source);
+  const [messageStart] = array(record(definition["startCapabilities"], "start capabilities")["messageStarts"], "Message starts");
+  if (messageStart === undefined) throw new Error("the proof model has no Message start");
+  const { processId, version } = definition;
+  await hang();
+  const sentMs = host.now();
+  // The same publication never starts a second instance, so it is sent again until the engine took it.
+  await eventually(host, "the Message sent while the Worker hangs", hangDeadlineMs, async () => {
+    const publication = record(await call(host, "PUT", `/api/v1/message-start-publications/${encodeURIComponent(`hang-proof-${host.token}`)}`,
+      { contentType: "application/json", body: JSON.stringify({ definition: { processId, version }, messageStart }) }, [200, 201, 202, 422]), "publication");
+    if (publication["status"] === "refused") throw new Refused(JSON.stringify(publication));
+    return publication["status"] === "accepted" ? true : undefined;
+  });
+  return host.now() - sentMs;
+}
+
+/** An answer that repeating the request does not change. */
+class Refused extends Error {}
 
 type OpenTask = Readonly<{
   id: Readonly<{ processInstanceId: string; elementId: string; activation: number }>;
@@ -192,7 +221,7 @@ async function eventually<T>(host: RestartProofHost, label: string, deadlineMs: 
       const value = await attempt();
       if (value !== undefined) return value;
     } catch (error) {
-      if (error instanceof CompletionRefused) throw error;
+      if (error instanceof Refused) throw error;
       last = error;
     }
     if (host.now() >= deadline) {
@@ -331,25 +360,82 @@ export async function restoreCommand(): Promise<readonly string[]> {
   return ["bash", "-euxo", "pipefail", "-c", script.join("\n")];
 }
 
-function run(command: readonly string[]): Promise<void> {
+/** What the Worker's program loads first in the proof of a hang: once the file is there, its main thread stands. The product itself has nothing that makes it hang. */
+const hangFile = "/tmp/hang";
+const hangHook = `import { existsSync, rmSync } from "node:fs";
+if (process.argv[1]?.endsWith("evaluation-worker-main.js")) setInterval(() => {
+  if (!existsSync("${hangFile}")) return;
+  rmSync("${hangFile}");
+  for (;;);
+}, 200).unref();`;
+
+/** A Compose file beside the distribution's own that has the Worker load it. */
+export const hangCompose = `services:
+  bpmn-worker:
+    environment:
+      NODE_OPTIONS: ${JSON.stringify(`--import=data:text/javascript,${encodeURIComponent(hangHook)}`)}
+`;
+
+const shell = (...lines: readonly string[]): readonly string[] => ["bash", "-euxo", "pipefail", "-c", lines.join("\n")];
+
+/** `prepare` starts a Worker that can be made to hang, `hang` does it, and `ended` holds only if it ended itself, with word of it, and was started again. Then it is stopped as ever, and `restore` starts the distribution's own. */
+export function hangCommands(composeFile: string): Readonly<Record<"prepare" | "hang" | "ended" | "restore", readonly string[]>> {
+  const inspected = (what: string): string => `docker inspect --format '{{${what}}}' "$(docker compose ps --all --quiet bpmn-worker)"`;
+  return {
+    prepare: shell(`docker compose -f compose.yaml -f "${composeFile}" up --no-build --pull never --no-deps --wait bpmn-worker`),
+    // It takes the file away right before it stands.
+    hang: shell(`docker compose exec -T bpmn-worker touch ${hangFile}`,
+      `tries=30; while docker compose exec -T bpmn-worker test -e ${hangFile}; do tries=$((tries - 1)); test "$tries" -gt 0; sleep 0.2; done`),
+    ended: shell(
+      `test "$(${inspected(".RestartCount")})" = 1`,
+      "docker compose logs --no-color bpmn-worker > \"$TMPDIR/worker.log\"",
+      `grep --fixed-strings "Evaluation BPMN Worker hangs and ends itself: its main thread has not run for 60 s, since " "$TMPDIR/worker.log"`,
+      `if grep --fixed-strings "still hangs" "$TMPDIR/worker.log"; then exit 1; fi`,
+      "docker compose stop bpmn-worker",
+      `test "$(${inspected(".State.ExitCode")})" = 0`,
+    ),
+    restore: shell("docker compose up --no-build --pull never --wait"),
+  };
+}
+
+function run(command: readonly string[], environment: NodeJS.ProcessEnv = process.env): Promise<void> {
   return new Promise((resolve, reject) => {
     const [program, ...args] = command;
-    const child = spawn(program!, args, { stdio: "inherit" });
+    const child = spawn(program!, args, { stdio: "inherit", env: environment });
     child.once("error", reject);
     child.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`${command.join(" ").split("\n")[0]!} exited with ${String(code)}; its own output above says why`)));
   });
 }
 
+async function hang(host: RestartProofHost): Promise<void> {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "bpmn-hang-"));
+  try {
+    const composeFile = path.join(folder, "hang.compose.yaml");
+    await writeFile(composeFile, hangCompose);
+    const commands = hangCommands(composeFile);
+    await run(commands.prepare);
+    const tookMs = await proveMessageOutlastsHang(host, new Uint8Array(await readFile(messageModelUrl)), () => run(commands.hang));
+    host.log(`HANG_PROOF the Message arrived after ${String(Math.round(tookMs / 1_000))} s`);
+    // The only Worker stands for a minute, so an earlier arrival would say that it did not hang.
+    if (tookMs < 45_000) throw new Error("the Message arrived though the Worker should have hung");
+    await run(commands.ended, { ...process.env, TMPDIR: folder });
+    await run(commands.restore);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
 async function main(args: readonly string[]): Promise<void> {
   const [stack, launcher, ...rest] = args;
-  if ((stack !== "source" && stack !== "restored" && stack !== "published") || rest.length > 0 || (stack === "published") === (launcher === undefined)) {
-    throw new TypeError("usage: node scripts/evaluation-distribution-restart.ts source | restored | published <launcher>");
+  if ((stack !== "source" && stack !== "restored" && stack !== "hung" && stack !== "published") || rest.length > 0 || (stack === "published") === (launcher === undefined)) {
+    throw new TypeError("usage: node scripts/evaluation-distribution-restart.ts source | restored | hung | published <launcher>");
   }
-  const commands = stack === "restored" ? [await restoreCommand()] : restartCommands(stack, launcher);
-  const report = await proveRestartPreservesWork({
+  const commands = stack === "hung" ? [] : stack === "restored" ? [await restoreCommand()] : restartCommands(stack, launcher);
+  const host: RestartProofHost = {
     origin: process.env["BPMN_EVALUATION_ORIGIN"] ?? "http://127.0.0.1:3000",
     fetch,
     restart: async () => {
+      if (stack === "hung") return hang(host);
       for (const command of commands) await run(command);
     },
     sleep: (ms) => delay(ms),
@@ -357,7 +443,8 @@ async function main(args: readonly string[]): Promise<void> {
     source: new Uint8Array(await readFile(proofModelUrl)),
     token: `${String(Date.now())}-${String(process.pid)}`,
     log: (line) => process.stdout.write(`${line}\n`),
-  });
+  };
+  const report = await proveRestartPreservesWork(host);
   process.stdout.write(`RESTART_PROOF_PASSED ${JSON.stringify(report)}\n`);
 }
 

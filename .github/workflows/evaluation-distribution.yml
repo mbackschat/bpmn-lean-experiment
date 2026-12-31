@@ -66,6 +66,10 @@ jobs:
       - name: Prove that a no-build, no-pull restart preserves open work
         run: node scripts/evaluation-distribution-restart.ts source
 
+      - name: Prove that an engine Worker that hangs ends itself and a Message still arrives
+        timeout-minutes: 8
+        run: node scripts/evaluation-distribution-restart.ts hung
+
       - name: Prove that the guide's commands bring back open work after both volumes are gone
         timeout-minutes: 8
         run: node scripts/evaluation-distribution-restart.ts restored

@@ -348,12 +348,14 @@ async function unansweredOr<T>(scan: () => Promise<T>): Promise<T | ReceiverUnan
   }
 }
 
+const noAnswerType = "NoAnswer";
+
 /** What `ask` answers; its failure names the Workflow asked, which the SDK's does not and an operator looks for. */
 async function answeredBy<T>(workflowId: string, ask: () => Promise<T>): Promise<T> {
   try {
     return await ask();
   } catch (cause) {
-    throw ApplicationFailure.create({ message: `${workflowId} did not answer: ${cause instanceof Error ? cause.message : String(cause)}`, type: "NoAnswer", ...cause instanceof Error ? { cause } : {} });
+    throw ApplicationFailure.create({ message: `${workflowId} did not answer: ${cause instanceof Error ? cause.message : String(cause)}`, type: noAnswerType, ...cause instanceof Error ? { cause } : {} });
   }
 }
 
@@ -575,6 +577,28 @@ async function scan(client: Client, request: ScanRequest, attempt: NotingAttempt
 /** The gRPC status of a request the service will never take ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
 const grpcInvalidArgument = 3;
 
+/** `error` and its causes by name and message alone. */
+const withoutTraces = (error: Error): Error => Object.assign(
+  new Error(error.message, error.cause instanceof Error ? { cause: withoutTraces(error.cause) } : {}), { name: error.name, stack: "" });
+
+/** Where `error` arose, without its message, which can quote a value, as that of a `SyntaxError` does. */
+const arose = ({ name, message, stack = "" }: Error): readonly string[] =>
+  [name, ...stack.replace(message, "").split("\n").filter((line) => /^\s+at /u.test(line)).map((line) => line.trim())];
+
+/**
+ * The failure of an Activity as Temporal is to keep it. It keeps 4 KB of one and puts another in place of a longer one, which
+ * names nobody: with the traces of its causes that of `answeredBy` had 4.3 to 5.3 KB (2026-12-31). So those stay in the log.
+ */
+function kept(error: unknown): unknown {
+  if (!(error instanceof ApplicationFailure) || error.type !== noAnswerType || !(error.cause instanceof Error)) return error;
+  const causes: string[] = [];
+  for (let cause: unknown = error.cause; cause instanceof Error; cause = cause.cause) causes.push(...arose(cause));
+  Context.current().log.warn("where the causes of the Activity's failure arose", { causes });
+  const told = ApplicationFailure.create({ message: error.message, type: noAnswerType, cause: withoutTraces(error.cause) });
+  told.stack = error.stack ?? "";
+  return told;
+}
+
 /**
  * A service failure that no retry cures, as a failure of the type `invalidRequestType`; any other failure unchanged. The
  * failure itself does not forbid a retry: a standing ingress has Temporal repeat it (`population-ingress.ts`). Temporal
@@ -590,7 +614,7 @@ function failingForGood(error: unknown): never {
       throw ApplicationFailure.create({ message: cause.details || cause.message, type: invalidRequestType, cause });
     }
   }
-  throw error;
+  throw kept(error);
 }
 
 // What each read of a closed chain finds in the server's records of its last Run, `undefined` when only a replay could tell.

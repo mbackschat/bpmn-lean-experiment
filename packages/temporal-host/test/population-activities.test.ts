@@ -7,8 +7,8 @@ import { test } from "node:test";
 
 import { CancelledFailure } from "@temporalio/activity";
 import {
-  ApplicationFailure, QueryNotRegisteredError, QueryRejectedError, ServiceError, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, WorkflowUpdateFailedError,
-  defaultPayloadConverter, type Client,
+  ApplicationFailure, QueryNotRegisteredError, ServiceError, WorkflowExecutionAlreadyStartedError, WorkflowNotFoundError, WorkflowUpdateFailedError,
+  Client, Connection, defaultPayloadConverter,
 } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
@@ -657,23 +657,41 @@ test("a scan leaves out a chain that is closed for good and answers nothing for 
         assert.deepEqual(answer.chains, [], status);
       } else {
         await assert.rejects(run(name, request), ({ cause, message }: Error) =>
-          cause instanceof QueryRejectedError && cause.status === statusCodes[status] && message.startsWith("chain did not answer: "), status);
+          cause instanceof Error && cause.name === "QueryRejectedError" && message === `chain did not answer: ${cause.message}`, status);
       }
       assert.deepEqual(asked.map(({ workflowId, rejectsClosed }) => [workflowId, rejectsClosed]), [["chain", true]]);
     }
   }
 });
 
+/** What the Activity `name` answers whose every call ends with `error`, and the lines it logs. */
+function failing(name: keyof PopulationActivities, error: Error): { readonly answer: Promise<unknown>; readonly lines: readonly (readonly [string, unknown])[] } {
+  const lines: (readonly [string, unknown])[] = [];
+  const keep = (message: string, about?: unknown): void => { lines.push([message, about]); };
+  const client = { ...describes(() => null), withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
+    workflow: { getHandle: () => ({ executeUpdate: () => Promise.reject(error), query: () => Promise.reject(error) }) } } as unknown as Client;
+  const environment = new MockActivityEnvironment(undefined, { client, logger: { log: keep, trace: keep, debug: keep, info: keep, warn: keep, error: keep } });
+  return { answer: environment.run(createPopulationActivities()[name] as (request: unknown) => Promise<unknown>, requests[name]), lines };
+}
+
+/** The SDK's own, which it hands out by a client alone. This one never connects. */
+const { failureConverter } = new Client({ connection: Connection.lazy() }).options.loadedDataConverter;
+
+/** What the SDK sends Temporal of `error` and its causes, by their messages and in bytes. */
+function sent(error: unknown): { readonly messages: readonly string[]; readonly bytes: number } {
+  const failure = failureConverter.errorToFailure(error, defaultPayloadConverter);
+  const messages: string[] = [];
+  for (let cause: typeof failure | null | undefined = failure; cause; cause = cause.cause) messages.push(cause.message ?? "");
+  return { messages, bytes: Buffer.byteLength(JSON.stringify(failure)) };
+}
+
 test("a write that a shard's Workflow does not take, and a deployment that does not answer, fail with the Workflow's name", async () => {
-  const failing = (error: Error) => ({ ...describes(() => null), withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
-    workflow: { getHandle: () => ({ executeUpdate: () => Promise.reject(error), query: () => Promise.reject(error) }) } }) as unknown as Client;
-  const run = (name: keyof PopulationActivities, error: Error) => new MockActivityEnvironment(undefined, { client: failing(error) })
-    .run(createPopulationActivities()[name] as (request: unknown) => Promise<unknown>, requests[name]);
+  const run = (name: keyof PopulationActivities, error: Error) => failing(name, error).answer;
   for (const [name, workflowId, gone] of [["registerAtShard", registryShardWorkflowId("p", 0), { lostShard: { kind: "registry", shard: 0 } }],
     ["writeShardRecords", keyShardWorkflowId("p", 0), { lostShard: { kind: "keys", shard: 0 } }],
     ["readDeployment", deploymentWorkflowId("p", requests.readDeployment.deploymentId), null]] as const) {
     const cause = new ServiceError("Failed to reach the Workflow");
-    await assert.rejects(run(name, cause), (error: unknown) => error instanceof ApplicationFailure && !error.nonRetryable && error.cause === cause &&
+    await assert.rejects(run(name, cause), (error: unknown) => error instanceof ApplicationFailure && !error.nonRetryable && error.cause?.name === cause.name && error.cause.message === cause.message &&
       error.message === `${workflowId} did not answer: Failed to reach the Workflow`, name);
     assert.deepEqual(await run(name, new WorkflowNotFoundError("closed", workflowId, undefined)), gone, `${name}: a Workflow that is gone is no silent one`);
   }
@@ -695,4 +713,44 @@ test("what a closed chain did is read whether it closed or not: its delivery, it
   assert.deepEqual(await run("startPopulation", requests.startPopulation), alone({ kind: "committed" }));
   assert.deepEqual(await run("readPopulationIntents", requests.readPopulationIntents), { intents: [] });
   assert.deepEqual(read, ["recordedAnswer", "populationStartOutcome", "pendingIntents"]);
+});
+
+test("the failure that names the Workflow which gave no answer fits what the server keeps of a failure", async () => {
+  // As deep as the host's calls were in a hosted run whose failures the server cut (53047596100, 2026-12-31).
+  const from = (depth: number, make: () => Error): Error => depth === 0 ? make() : from(depth - 1, make);
+  const timedOut = from(30, () => Object.assign(new Error("Timeout expired"), { code: 1, details: "Timeout expired", metadata: { get: () => [] } }));
+  const { run } = oneChain(async () => { throw from(30, () => new ServiceError("Failed to query Workflow", { cause: timedOut })); });
+  assert.ok(String(timedOut.stack).length > 1_000, "the inner failure has a trace as long as in the run");
+  for (const [name, request] of scans) {
+    const error = await run(name, request).then(() => assert.fail("it answered"), (failure: unknown) => failure);
+    assert.deepEqual(sent(error).messages, ["chain did not answer: Failed to query Workflow", "Failed to query Workflow", "Timeout expired"]);
+    assert.ok(sent(error).bytes < 3_000, `${name}: ${String(sent(error).bytes)} bytes`);
+  }
+});
+
+test("a failure whose cause came from Temporal with a long trace fits as well", async () => {
+  // The SDK keeps what it decoded and sends that again, whatever became of the error's own trace.
+  const refused = failureConverter.failureToError({ message: "the shard cannot take it", stackTrace: "    at somewhere (workflow.js:1:1)\n".repeat(200),
+    applicationFailureInfo: { type: "Broken" } }, defaultPayloadConverter);
+  const error = await failing("registerAtShard", new WorkflowUpdateFailedError("Workflow Update failed", refused)).answer.then(() => assert.fail("it answered"), (failure: unknown) => failure);
+  assert.deepEqual(sent(error).messages.slice(1), ["Workflow Update failed", "the shard cannot take it"]);
+  assert.ok(sent(error).bytes < 3_000, `${String(sent(error).bytes)} bytes`);
+});
+
+test("the log says once where the cause arose, with no word of its message, and the caught error stays as it was", async () => {
+  // The message of such an error quotes what could not be read.
+  let caught: Error | undefined;
+  try { JSON.parse('{"iban": DE00-secret'); } catch (error) { caught = error as Error; }
+  caught!.message += "\n    at secret (never.js:1:1)";
+  const { stack } = caught!;
+  const { answer, lines } = failing("readDeployment", caught!);
+  await assert.rejects(answer, /did not answer/u);
+  assert.equal(caught!.stack, stack);
+  // Beside the SDK's own line, which tells the failure as Temporal gets it.
+  const own = lines.filter(([message]) => message.startsWith("where the causes"));
+  assert.equal(own.length, 1);
+  const line = JSON.stringify(own[0]);
+  assert.match(line, /SyntaxError/u);
+  assert.match(line, /population-activities\.test\.ts/u);
+  assert.doesNotMatch(line, /secret|iban/u);
 });

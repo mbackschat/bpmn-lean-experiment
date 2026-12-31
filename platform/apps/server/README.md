@@ -84,7 +84,7 @@ It worked if the last line is `The engine is set up.` An error begins with `Eval
 - **`create-population`** makes only the population, in a Namespace that exists. You need it only if the command above broke off after it had made the Namespace: `node packages/temporal-host/dist/evaluation-worker-main.js create-population`.
 - **Run neither if the file of Temporal is lost or empty but `.data/platform` is still there.** Both would make a new engine that knows none of your instances and versions, and the server does not go on with it. First look whether Temporal was started in another directory. Else put [a copy of `.data`](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#local-mode) back, if you made one, or [begin anew](#begin-anew).
 
-Now start the Worker in the same terminal. It goes on running:
+Now start the Worker in the same terminal. It goes on running. If it ever hangs, it [ends itself](../../../docs/ARCHITECTURE.md#an-engine-worker-that-hangs) after a minute, and you start it again with the same command:
 
 ```sh
 node packages/temporal-host/dist/evaluation-worker-main.js

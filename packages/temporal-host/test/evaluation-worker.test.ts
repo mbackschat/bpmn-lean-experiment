@@ -204,6 +204,7 @@ function dependencies(log: string[], overrides: Partial<NonNullable<Dependencies
       log.push(`health ${String(port)}`);
       return { close: async () => void log.push("health closed") };
     },
+    watch: () => void log.push("watch"),
     ...overrides,
   };
 }
@@ -252,7 +253,7 @@ test("each command sets up what it names, once, with the settings given", async 
 test("the Worker serves health until it stops, then closes the health endpoint before the runtime", async () => {
   const log: string[] = [];
   await runEvaluationWorkerCommand(environment, [], dependencies(log));
-  assert.deepEqual(log, ["connect", "health 8080", "health closed", "shutdown"]);
+  assert.deepEqual(log, ["connect", "health 8080", "watch", "health closed", "shutdown"]);
 });
 
 test("a poller failure is reported after the Worker closes down", async () => {
@@ -265,7 +266,7 @@ test("a poller failure is reported after the Worker closes down", async () => {
     } })),
     (error) => error === failure,
   );
-  assert.deepEqual(log, ["connect", "health 8080", "health closed", "shutdown"]);
+  assert.deepEqual(log, ["connect", "health 8080", "watch", "health closed", "shutdown"]);
 });
 
 test("the process of a Worker that failed ends, though something of the SDK still keeps it alive", async () => {
