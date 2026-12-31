@@ -6,7 +6,8 @@ public import Lean.Data.Json
 /-! # Identifier and value codecs
 
 Element and flow identifiers travel as plain strings, and a `Value` in the scenario contract's `variableValue`
-form. Part of `Kernel.Codec`, which re-exports it.
+form, and one compiled copy of the derived decoders' error wrapping (`mapErrorOnce`). Part of `Kernel.Codec`, which
+re-exports it.
 -/
 
 public section
@@ -14,6 +15,20 @@ public section
 namespace Kernel.Codec
 
 open Lean (Json FromJson ToJson fromJson? toJson)
+
+universe u v w
+
+/-- `Except.mapError` as compiled code runs it. A derived decoder names the field in the refusal of each field it reads
+through `Except.mapError` (`Lean/Elab/Deriving/FromToJson.lean:103` of v4.34.1), which is always inlined, so each field of
+each decoder held its own copy: on 2026-12-25 the decoder of `ProfileOptions` alone was 12,448 lines of generated C. -/
+@[noinline] def mapErrorOnce {ε : Type u} {ε' : Type v} {α : Type w} (f : ε → ε') : Except ε α → Except ε' α
+  | .error refusal => .error (f refusal)
+  | .ok value => .ok value
+
+-- guard-exception(6): the compiler takes a replacement only with its proof, and applies it only where it is imported
+@[csimp] theorem mapError_eq_mapErrorOnce : @Except.mapError = @mapErrorOnce := by
+  funext ε ε' α f result
+  cases result <;> rfl
 
 instance : ToJson ElementId := ⟨fun id => Json.str id.value⟩
 instance : FromJson ElementId := ⟨fun json => (ElementId.mk ·) <$> json.getStr?⟩
