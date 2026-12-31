@@ -98,6 +98,8 @@ export type PublicListedIncident = PublicIncident & LaterActionMark & ListedStep
  * there are any that nobody has dealt with, and what they have may be missing here without a name. `lostTaskRecords` counts in the
  * same way those that the list of open tasks lacks: the two have records of their own.
  * `aged` is present exactly when an instance was read longer ago than the permitted age.
+ * `everyInstanceAskedSinceEpochMs` is no warning: where the list follows the changes that the engine reports, it says since when each of the
+ * open instances that were read was asked itself, too. It is absent where every reading is such a question, and where none was read.
  * `omittedIncidents` and `omittedHeldSteps` count those not shown, and are present exactly when there are any. Shown are those
  * of the instances registered first.
  * In the answer to a search the incidents, `unsupportedIncidents` and held steps are the matches, `omittedIncidents` and
@@ -114,6 +116,7 @@ export type PublicIncidentSnapshot = DeepReadonly<{
   lostRecords?: number;
   lostTaskRecords?: number;
   aged?: PublicAgedReadings;
+  everyInstanceAskedSinceEpochMs?: number;
   omittedIncidents?: number;
   omittedHeldSteps?: number;
   lostStepNames?: true;

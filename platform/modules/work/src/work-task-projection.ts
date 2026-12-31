@@ -108,6 +108,7 @@ function listOf(system: SystemWorkSnapshot, { tasks, unsupportedTasks: entries }
     ...(tasks.length > shownTasks ? { omittedTasks: tasks.length - shownTasks } : {}),
     ...(system.lostRecords === undefined ? {} : { lostRecords: system.lostRecords }),
     ...(system.aged === undefined ? {} : { aged: system.aged }),
+    ...(system.everyInstanceAskedSinceEpochMs === undefined ? {} : { everyInstanceAskedSinceEpochMs: system.everyInstanceAskedSinceEpochMs }),
     ...(unsupportedTasks === null ? {} : { unsupportedTasks }),
     ...(unread === null ? {} : { unread: isOperator(policies) ? unread : { causes: unread.causes } }),
   };

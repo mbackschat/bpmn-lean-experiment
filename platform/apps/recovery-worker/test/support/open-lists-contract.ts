@@ -487,6 +487,27 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     }
   },
 
+  "both lists tell since when every open instance was asked itself, however fresh Temporal's list keeps them": async (runtime) => {
+    const p = openLists(runtime);
+    const lists = p.lists();
+    const askedAgo = async () => await Promise.all(lists.map(async (list) => {
+      const { askedSince, aged } = await list.read();
+      assert.equal(aged, undefined, list.name);
+      return askedSince === undefined ? null : Math.round((Date.now() - askedSince) / minute);
+    }));
+    await p.start("first", "second");
+    await p.look();
+    assert.deepEqual(await askedAgo(), [null, null], "the instances without a reading are told by themselves");
+    await p.turn();
+    await p.pass(3 * minute);
+    await p.look();
+    assert.deepEqual(await askedAgo(), [3, 3]);
+    await p.store(await p.prepare(Buffer.from("first")));
+    assert.deepEqual(await askedAgo(), [3, 3]);
+    await p.store(await p.prepare(Buffer.from("second")));
+    assert.deepEqual(await askedAgo(), [0, 0]);
+  },
+
   "after the clock of the database was put back, newer answers are stored all the same, and a reading of a time to come is never told as fresh": async (runtime) => {
     const p = openLists(runtime);
     const lists = p.lists();

@@ -214,7 +214,8 @@ test("a list says how old it is and how much of it is shown, and an old empty on
   const listed = render({ incidents: [incident], aged, omitted: { incidents: 41, heldSteps: undefined } });
   assert.match(listed, /3 of 512 open Process instances were read some time ago, the oldest at <time/u);
   assert.match(listed, /1 of 42 incidents are shown\./u);
-  assert.doesNotMatch(listed, /held steps are shown|role="(?:status|alert)"/u);
+  assert.doesNotMatch(listed, /held steps are shown|role="(?:status|alert)"|checked by itself/u);
+  assert.match(render({ incidents: [incident], askedSinceEpochMs: 1_798_372_800_000 }), /<table.*<p>This list follows the changes that the engine reports\. Every Process instance behind it was last checked by itself at <time/su);
   const silent = render({ aged: { ...aged, nothingReadSinceEpochMs: 1_798_372_820_000 } });
   assert.match(silent, /role="status">Nothing has been read from the engine since <time/u);
   assert.match(silent, /There were no incidents then\./u);

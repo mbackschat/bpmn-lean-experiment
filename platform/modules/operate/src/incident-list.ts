@@ -30,6 +30,8 @@ export type IncidentListParts = Readonly<{
   /** How many instances the list of open tasks has no registration of any more. */
   lostTaskRecords?: number;
   aged: PublicAgedReadings | null;
+  /** Since when each instance of `read` has been asked itself, present where the list follows the changes that the engine reports. */
+  everyInstanceAskedSinceEpochMs?: number;
   /** What a search could not look at everywhere. */
   unsearched?: Pick<PublicIncidentSnapshot, "lostStepNames" | "unsearchedBusinessKeys" | "unsearchedStepNames">;
 }>;
@@ -49,7 +51,7 @@ export type IncidentSearch = (read: readonly ReadInstance[]) => Promise<Readonly
  * registered first, and counts the rest. As those shown are dealt with, the next ones follow, and what a new instance adds
  * takes the place of none that waits. The untaken steps are told by handler, in a bounded number of lines.
  */
-export function currentIncidentList({ read, unread, unnamedSinceEpochMs, lostRecords = 0, lostTaskRecords = 0, aged, unsearched }: IncidentListParts, shownEntries: number): PublicIncidentSnapshot {
+export function currentIncidentList({ read, unread, unnamedSinceEpochMs, lostRecords = 0, lostTaskRecords = 0, aged, everyInstanceAskedSinceEpochMs, unsearched }: IncidentListParts, shownEntries: number): PublicIncidentSnapshot {
   const incidents = read.flatMap((instance) => instance.incidents.toSorted(comparePublicIncidents).map((incident) => ({ ...incident, ...markOf(instance) })));
   const unsupportedIncidents = publicUnsupportedEntries(read.flatMap(({ hostingInstance, unsupportedIncidents: entries }) =>
     entries.map((entry) => ({ hostingInstance, entry }))));
@@ -68,6 +70,7 @@ export function currentIncidentList({ read, unread, unnamedSinceEpochMs, lostRec
     ...(lostRecords === 0 ? {} : { lostRecords }),
     ...(lostTaskRecords === 0 ? {} : { lostTaskRecords }),
     ...(aged === null ? {} : { aged }),
+    ...(everyInstanceAskedSinceEpochMs === undefined ? {} : { everyInstanceAskedSinceEpochMs }),
     ...unsearched,
   };
 }

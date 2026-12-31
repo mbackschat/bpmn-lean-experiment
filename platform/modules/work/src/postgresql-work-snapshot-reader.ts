@@ -1,4 +1,4 @@
-import { decodeUnreadCause, DiagnosedFailure, FailureDiagnosis, publicAgedReadings, UnreadCause } from "@bpmn-lean/platform-contracts";
+import { decodeUnreadCause, DiagnosedFailure, everyInstanceAskedSince, FailureDiagnosis, publicAgedReadings, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { ProjectionRead, PublicUnreadInstance, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -291,7 +291,7 @@ type DecodedRead = Readonly<{
   damaged: ReadonlyMap<string, DiagnosedFailure>;
 }>;
 
-type ReadingOfInstance = Readonly<{ hostingInstance: PublicUnreadInstance["hostingInstance"]; readEpochMs: number; later: readonly LaterAction[] }>;
+type ReadingOfInstance = Readonly<{ hostingInstance: PublicUnreadInstance["hostingInstance"]; readEpochMs: number; askedEpochMs: number; later: readonly LaterAction[] }>;
 
 function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): DecodedRead {
   const first = rows[0];
@@ -346,6 +346,7 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): Decoded
   const aged = publicAgedReadings([...read.values()].map(({ readEpochMs }) => readEpochMs), {
     openInstances: instances.size, lastReadingEpochMs, nowEpochMs, maxAgeMs,
   });
+  const askedSince = everyInstanceAskedSince([...read.values()].map(({ askedEpochMs }) => askedEpochMs));
   return {
     deletedReadings: countOrZero(first.deleted_readings),
     actionHeads: { work: safeCount(first.work_action_head, "work action head"), operate: safeCount(first.operate_action_head, "operate action head") },
@@ -356,6 +357,7 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): Decoded
         ...(unnamedSinceEpochMs.length === 0 ? {} : { unnamedSinceEpochMs }),
         ...(lostRecords === 0 ? {} : { lostRecords }),
         ...(aged === null ? {} : { aged }),
+        ...(askedSince === null ? {} : { everyInstanceAskedSinceEpochMs: askedSince }),
       },
       freshness: { observedAfterEpochMs, maxAgeMs },
     },
@@ -390,6 +392,7 @@ function decodeInstance(
   return {
     hostingInstance,
     readEpochMs: Math.min(nowEpochMs, safeCount(row.fresh_at_epoch_ms, "time of a reading")),
+    askedEpochMs: safeCount(row.read_at_epoch_ms, "time of a question"),
     later: decodeLaterActions(row.later_actions),
     tasks,
     unsupportedTasks: decodeStoredUnsupportedTasks(row.unsupported_tasks_json).map((entry) => ({ hostingInstance, entry })),

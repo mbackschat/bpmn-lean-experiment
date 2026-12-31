@@ -29,6 +29,14 @@ export function publicAgedReadings(
   };
 }
 
+/**
+ * Since when every open instance that a list was read of has been asked itself, `null` for a list of none. `asked` are the times of those
+ * questions, which are older than the times of `publicAgedReadings`: an instance counts as read as long as the engine reports no change of it.
+ */
+export function everyInstanceAskedSince(asked: readonly number[]): number | null {
+  return asked.length === 0 ? null : asked.reduce((oldest, epochMs) => Math.min(oldest, epochMs));
+}
+
 export function decodePublicAgedReadings(value: unknown, label: string): PublicAgedReadings {
   requireObject(value, label);
   requireExactKeys(value, label, ["nothingReadSinceEpochMs", "ofProcessInstances", "oldestEpochMs", "processInstances"]);

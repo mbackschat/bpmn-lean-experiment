@@ -62,6 +62,18 @@ export function AgedReadings({ aged }: Readonly<{ aged: PublicAgedReadings | nul
   );
 }
 
+/**
+ * The quiet line about a list that follows what the engine reports: since when it knows each instance from the instance itself. It is no
+ * warning and stands behind everything, and is not announced, because it changes with every reading.
+ */
+export function CheckedInstances({ sinceEpochMs }: Readonly<{ sinceEpochMs: number | null | undefined }>) {
+  return sinceEpochMs === null || sinceEpochMs === undefined ? null : (
+    <div className={styles.notices} data-ui="checked-instances">
+      <p>This list follows the changes that the engine reports. Every Process instance behind it was last checked by itself at <Since epochMs={sinceEpochMs} /> or later.</p>
+    </div>
+  );
+}
+
 /** Says how many entries are not shown, and by `children` when they will be. */
 export function OmittedEntries({ entries, children }: Readonly<{
   entries: readonly Readonly<{ name: string; shown: number | undefined; omitted: number | undefined }>[];

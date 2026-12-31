@@ -174,6 +174,7 @@ type WorkTaskSnapshot = DeepReadonly<{
   unrecordedInstances?: true;
   lostRecords?: number;
   aged?: PublicAgedReadings;
+  everyInstanceAskedSinceEpochMs?: number;
   omittedTasks?: number;
   unsearchedBusinessKeys?: true;
 }>;
@@ -181,7 +182,7 @@ type WorkTaskSnapshot = DeepReadonly<{
 
 `task.id.processInstanceId` is the semantic owner of the task occurrence. `hostingInstance.processInstanceId` is the root Process whose private locator addresses the Workflow. They may differ for a called Process and are never collapsed.
 
-`unread`, `lostRecords` and `unrecordedInstances` say that the list lacks tasks or may lack some: those of [instances it could not read, that somebody just acted on or whose record is lost](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) and of [instances not taken up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-that-are-in-no-list-yet). `aged` says [how old it is](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is).
+`unread`, `lostRecords` and `unrecordedInstances` say that the list lacks tasks or may lack some: those of [instances it could not read, that somebody just acted on or whose record is lost](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) and of [instances not taken up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-that-are-in-no-list-yet). `aged` and `everyInstanceAskedSinceEpochMs` say [how old it is](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is).
 
 `businessKeys` is only in the list and only where a key is known: `thisProcess` is that of the instance the task belongs to, `originalProcess` that of the started one where that is another, at any depth. `between` has keys of the instances between them, the nearest first, and is only in the answer to [a search](#finding-a-task) that found the task by them.
 

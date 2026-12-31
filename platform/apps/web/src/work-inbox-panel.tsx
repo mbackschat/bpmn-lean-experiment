@@ -46,7 +46,7 @@ import { EntryMark } from "./entry-mark.tsx";
 import { FindEntries } from "./find-entries.tsx";
 import { taskSearchResult } from "./list-search.ts";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
-import { AgedReadings, LostRecords, NewInstances, NotReadAgain, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
+import { AgedReadings, CheckedInstances, LostRecords, NewInstances, NotReadAgain, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
 import { WhyMissing } from "./why-missing.ts";
 
@@ -423,6 +423,7 @@ export function WorkInboxPanel({
       )}
       <NewInstances unread={tasks.data?.unread} entries="new tasks" isEmpty={tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined} />
       {tasks.data?.unsupportedTasks === undefined ? null : <UnsupportedTasks entries={tasks.data.unsupportedTasks} />}
+      <CheckedInstances sinceEpochMs={tasks.data?.everyInstanceAskedSinceEpochMs} />
     </section>
   );
 }

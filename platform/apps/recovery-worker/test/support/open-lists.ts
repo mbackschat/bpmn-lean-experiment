@@ -232,7 +232,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
       const { value, freshness } = await incidentReader.read();
       return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.causes ?? [], lost: value.lostRecords ?? 0, lostTasks: value.lostTaskRecords ?? 0,
         mayBeOver: [...value.incidents, ...value.heldSteps ?? []].filter(({ mayBeOver }) => mayBeOver).map(({ hostingInstance }) => hostingInstance.processInstanceId),
-        held: (value.heldSteps ?? []).map(({ hostingInstance }) => hostingInstance.processInstanceId), aged: value.aged, from: freshness!.observedAfterEpochMs };
+        held: (value.heldSteps ?? []).map(({ hostingInstance }) => hostingInstance.processInstanceId), aged: value.aged, from: freshness!.observedAfterEpochMs, askedSince: value.everyInstanceAskedSinceEpochMs };
     },
   }, {
     name: "work", registrations: "bpmn_platform.work_processes", part: "bpmn_platform.work_instance_readings", reported,
@@ -242,7 +242,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
       return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId),
         mayBeOver: value.tasks.filter(({ mayBeOver }) => mayBeOver).map(({ registration }) => registration.instance.processInstanceId),
         claims: value.tasks.map(({ claim }) => [claim.claim?.actorId ?? null, claim.claimGeneration]), unread: publicUnreadInstances(value.unread, value.unnamedSinceEpochMs)?.causes ?? [], lost: value.lostRecords ?? 0,
-        aged: value.aged, from: freshness!.observedAfterEpochMs };
+        aged: value.aged, from: freshness!.observedAfterEpochMs, askedSince: value.everyInstanceAskedSinceEpochMs };
     },
   }] as const;
 }

@@ -148,6 +148,7 @@ type PublicIncidentSnapshot = DeepReadonly<{
   lostRecords?: number;
   lostTaskRecords?: number;
   aged?: PublicAgedReadings;
+  everyInstanceAskedSinceEpochMs?: number;
   omittedIncidents?: number;
   omittedHeldSteps?: number;
   lostStepNames?: true;
@@ -158,7 +159,7 @@ type PublicIncidentSnapshot = DeepReadonly<{
 
 In the list each incident, notice and held step also has the `ListedStepTexts` that are known; [finding an entry](#finding-an-incident-or-a-held-step) says which. A single incident has none.
 
-`unread`, `lostRecords` and `lostTaskRecords` say [what the lists lack](#instances-a-list-could-not-read), `aged` [how old it is](#how-old-a-list-is), `omittedIncidents` and `omittedHeldSteps` [how many entries it does not show](#how-much-a-list-covers). `unsearchedBusinessKeys`, `unsearchedStepNames` and `lostStepNames` are only in the answer to a search.
+`unread`, `lostRecords` and `lostTaskRecords` say [what the lists lack](#instances-a-list-could-not-read), `aged` and `everyInstanceAskedSinceEpochMs` [how old it is](#how-old-a-list-is), `omittedIncidents` and `omittedHeldSteps` [how many entries it does not show](#how-much-a-list-covers). `unsearchedBusinessKeys`, `unsearchedStepNames` and `lostStepNames` are only in the answer to a search.
 
 The incident ID, nested effect ID, effect ID, hosting public Process identity, and Cancel Process identity must all agree exactly for these root-hosted profiles. The complete interaction is copied from the engine publication. The client chooses one published interaction but never constructs an occurrence or broad cancellation request.
 
@@ -279,6 +280,8 @@ A list may hold readings that are older than the permitted age, because the engi
 | `nothingReadSinceEpochMs` | the time of the last reading of any instance, where that is longer ago than permitted too, and otherwise `null` |
 
 The permitted age is `PLATFORM_PROJECTION_MAX_AGE_MS` in shared mode and 30 seconds in local mode. The pages say it in one line above the entries. Only the sentence that nothing at all has been read is announced to assistive technology, because the other changes with every reading.
+
+In shared mode a list follows the changes that the engine reports, and an instance counts as read as long as none is reported of it. So the times above rest on that report, which could lack a change without a sign of it. The snapshot therefore carries `everyInstanceAskedSinceEpochMs` too, at any age: the last time by which each open instance that was read had been asked itself. An instance that could not be read is told by `unread` instead. The field is absent where none was read, and in local mode, where every reading is such a question. It is no warning: with many instances and nothing to do, [the turn through all of them](BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#readings-of-the-open-instances) takes minutes by design. The pages say it in a quiet line below the entries, which is not announced.
 
 An old reading decides nothing. Every action and every opened entry goes [by its own key](#one-entry-without-the-list), and nobody is told that an entry is gone because an old list lacks it.
 

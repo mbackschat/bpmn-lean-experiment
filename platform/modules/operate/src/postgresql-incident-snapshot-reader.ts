@@ -8,6 +8,7 @@ import {
   decodeUntakenStepsReading,
   DiagnosedFailure,
   FailureDiagnosis,
+  everyInstanceAskedSince,
   publicAgedReadings,
   UnreadCause,
 } from "@bpmn-lean/platform-contracts";
@@ -212,8 +213,8 @@ function withoutEnded(earlier: DecodedRead, rows: readonly ChangeRow[]): Decoded
   return { ...earlier, readings, parts: { ...earlier.parts, read, unread: earlier.parts.unread.filter(isOpen) } };
 }
 
-/** When an instance was read, and what was done with it since. */
-type Reading = Readonly<{ readEpochMs: number; later: readonly LaterAction[] }>;
+/** Up to when the reading of an instance holds, when the instance was asked itself, and what was done with it since. */
+type Reading = Readonly<{ readEpochMs: number; askedEpochMs: number; later: readonly LaterAction[] }>;
 
 /** The parts with the instances whose reading is out of date, and without what an action ended. What stays of such an instance may be over too. */
 function withLaterActions(parts: IncidentListParts, readings: DecodedRead["readings"]): IncidentListParts {
@@ -294,10 +295,14 @@ function decodeRead(
   const aged = publicAgedReadings([...readings.values()].map(({ readEpochMs }) => readEpochMs), {
     openInstances: instances.size, lastReadingEpochMs, nowEpochMs, maxAgeMs,
   });
+  const askedSince = everyInstanceAskedSince([...readings.values()].map(({ askedEpochMs }) => askedEpochMs));
   return {
     deletedReadings: countOrZero(first.deleted_readings),
     actionHeads: { work: safeCount(first.work_action_head), operate: safeCount(first.operate_action_head) },
-    parts: { read, unread, unnamedSinceEpochMs, lostRecords, lostTaskRecords: safeCount(first.lost_task_records), aged },
+    parts: {
+      read, unread, unnamedSinceEpochMs, lostRecords, lostTaskRecords: safeCount(first.lost_task_records), aged,
+      ...(askedSince === null ? {} : { everyInstanceAskedSinceEpochMs: askedSince }),
+    },
     readings,
     freshness: { observedAfterEpochMs, maxAgeMs },
     damaged,
@@ -333,6 +338,7 @@ function decodeInstance(
   }
   return {
     readEpochMs: Math.min(nowEpochMs, safeCount(row.fresh_at_epoch_ms)),
+    askedEpochMs: safeCount(row.read_at_epoch_ms),
     later: decodeLaterActions(row.later_actions),
     read: { hostingInstance, incidents, unsupportedIncidents, heldSteps, untakenSteps: decodeStoredUntakenSteps(row.untaken_steps_json) },
   };

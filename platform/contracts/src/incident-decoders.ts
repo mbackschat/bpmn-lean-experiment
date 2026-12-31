@@ -229,6 +229,7 @@ export function decodePublicIncidentSnapshot(
 ): PublicIncidentSnapshot {
   requireObject(value, "public incident snapshot");
   const hasAged = Object.hasOwn(value, "aged");
+  const tellsAsked = Object.hasOwn(value, "everyInstanceAskedSinceEpochMs");
   const omitsIncidents = Object.hasOwn(value, "omittedIncidents");
   const omitsHeldSteps = Object.hasOwn(value, "omittedHeldSteps");
   const lostRecords = Object.hasOwn(value, "lostRecords");
@@ -240,6 +241,7 @@ export function decodePublicIncidentSnapshot(
   const unsearched = (["lostStepNames", "unsearchedBusinessKeys", "unsearchedStepNames"] as const).filter((mark) => Object.hasOwn(value, mark));
   requireExactKeys(value, "public incident snapshot", [
     ...(hasAged ? ["aged"] : []),
+    ...(tellsAsked ? ["everyInstanceAskedSinceEpochMs"] : []),
     ...(hasHeldSteps ? ["heldSteps"] : []),
     "incidents",
     ...(lostRecords ? ["lostRecords"] : []),
@@ -279,6 +281,9 @@ export function decodePublicIncidentSnapshot(
     ...(lostRecords ? { lostRecords: requirePositiveSafeInteger(readOwn(value, "lostRecords"), "public incident snapshot.lostRecords") } : {}),
     ...(lostTaskRecords ? { lostTaskRecords: requirePositiveSafeInteger(readOwn(value, "lostTaskRecords"), "public incident snapshot.lostTaskRecords") } : {}),
     ...(hasAged ? { aged: decodePublicAgedReadings(readOwn(value, "aged"), "public incident snapshot.aged") } : {}),
+    ...(tellsAsked
+      ? { everyInstanceAskedSinceEpochMs: requireNonnegativeSafeInteger(readOwn(value, "everyInstanceAskedSinceEpochMs"), "public incident snapshot.everyInstanceAskedSinceEpochMs") }
+      : {}),
     ...(hasUnsupported
       ? { unsupportedIncidents: decodePublicUnsupportedIncidents(
           readOwn(value, "unsupportedIncidents"),

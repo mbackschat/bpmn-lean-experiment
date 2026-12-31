@@ -106,6 +106,8 @@ export type SystemWorkSnapshot = Readonly<{
   lostRecords?: number;
   /** Present exactly when an instance was read longer ago than the permitted age. */
   aged?: PublicAgedReadings;
+  /** Since when each open instance that was read has been asked itself, present where the list follows the changes that the engine reports. */
+  everyInstanceAskedSinceEpochMs?: number;
 }>;
 
 export type ActorVisibleSystemWorkTask = SystemWorkTask & Readonly<{

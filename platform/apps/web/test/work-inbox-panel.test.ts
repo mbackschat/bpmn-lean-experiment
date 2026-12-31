@@ -917,6 +917,10 @@ test("the inbox says how old it is and how much of it is shown", () => {
   assert.match(listed, /1 of 512 open Process instances was read some time ago, the oldest at <time/u);
   assert.match(listed, /1 of 512 tasks are shown\. Those you have claimed come first, then the highest priority,/u);
   assert.match(listed, /<table/u);
+  assert.doesNotMatch(listed, /checked by itself/u);
+  const followed = render({ tasks: [task], everyInstanceAskedSinceEpochMs: 1_798_372_800_000 });
+  assert.match(followed, /This list follows the changes that the engine reports\. Every Process instance behind it was last checked by itself at <time [^>]*>[^<]*<\/time> or later\./u);
+  assert.doesNotMatch(followed.slice(followed.indexOf("This list follows") - 80), /role="status"/u, "it changes with every reading, so nobody is told of it");
   const empty = render({ tasks: [], aged });
   assert.match(empty, /There were no open tasks then\./u);
   assert.doesNotMatch(empty, /No current tasks/u);

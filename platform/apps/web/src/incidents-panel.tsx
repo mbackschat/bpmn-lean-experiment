@@ -41,7 +41,7 @@ import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import styles from "./incidents-panel.module.css";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
-import { AgedReadings, awaitsReadings, LostRecords, NewInstances, NotReadAgain, OmittedEntries, UnreadInstances } from "./unread-instances.tsx";
+import { AgedReadings, awaitsReadings, CheckedInstances, LostRecords, NewInstances, NotReadAgain, OmittedEntries, UnreadInstances } from "./unread-instances.tsx";
 import { UnsupportedIncidents } from "./unsupported-entries.tsx";
 import { UntakenStepsSection } from "./untaken-steps.tsx";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
@@ -65,6 +65,7 @@ export function IncidentsPanel({
   const [untaken, setUntaken] = useState<PublicUntakenSteps | null>(null);
   const [unread, setUnread] = useState<PublicUnreadInstances | null>(null);
   const [aged, setAged] = useState<PublicAgedReadings | null>(null);
+  const [askedSinceEpochMs, setAskedSinceEpochMs] = useState<number | null>(null);
   const [lostRecords, setLostRecords] = useState<number | null>(null);
   const [lostTaskRecords, setLostTaskRecords] = useState<number | null>(null);
   const [omitted, setOmitted] = useState<OmittedCounts>({});
@@ -112,6 +113,7 @@ export function IncidentsPanel({
     setUntaken(snapshot.untakenSteps ?? null);
     setUnread(snapshot.unread ?? null);
     setAged(snapshot.aged ?? null);
+    setAskedSinceEpochMs(snapshot.everyInstanceAskedSinceEpochMs ?? null);
     setLostRecords(snapshot.lostRecords ?? null);
     setLostTaskRecords(snapshot.lostTaskRecords ?? null);
     setOmitted({ incidents: snapshot.omittedIncidents, heldSteps: snapshot.omittedHeldSteps });
@@ -324,7 +326,7 @@ export function IncidentsPanel({
   return (
     <IncidentsOverview
       find={find} onFind={seek} result={isAnswered ? answered?.result ?? null : null}
-      incidents={isAnswered ? incidents : []} unsupported={isAnswered ? unsupported : []} held={isAnswered ? held : []} untaken={untaken} unread={unread} aged={aged} lostRecords={lostRecords} lostTaskRecords={lostTaskRecords} omitted={isAnswered ? omitted : {}} failing={failing} losses={losses} stopped={stopped} olderStopped={olderStopped} isStoppedAged={isStoppedAged} loadOlderStopped={() => { void loadOlderStopped(); }} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
+      incidents={isAnswered ? incidents : []} unsupported={isAnswered ? unsupported : []} held={isAnswered ? held : []} untaken={untaken} unread={unread} aged={aged} askedSinceEpochMs={askedSinceEpochMs} lostRecords={lostRecords} lostTaskRecords={lostTaskRecords} omitted={isAnswered ? omitted : {}} failing={failing} losses={losses} stopped={stopped} olderStopped={olderStopped} isStoppedAged={isStoppedAged} loadOlderStopped={() => { void loadOlderStopped(); }} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
       loading={loading || (!isAnswered && error === null)} shown={readAtMs !== null && isAnswered} notReadSinceMs={isFailing && error === null ? readAtMs : null} error={error} announcement={announcement} heading={heading} releases={releases}
       {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
       onSelect={(incident) => {
@@ -357,6 +359,7 @@ type IncidentsOverviewProps = Readonly<{
   untaken: PublicUntakenSteps | null;
   unread: PublicUnreadInstances | null;
   aged: PublicAgedReadings | null;
+  askedSinceEpochMs?: number | null;
   lostRecords: number | null;
   /** Of the list of open tasks, which has records of its own. The incidents are whole without them. */
   lostTaskRecords: number | null;
@@ -387,7 +390,7 @@ type IncidentsOverviewProps = Readonly<{
 
 /** All that asks for an operator, on one page. Of an empty page it says so, unless something else on it does. */
 export function IncidentsOverview({
-  find, onFind, result, incidents, unsupported, held, untaken, unread, aged, lostRecords, lostTaskRecords, omitted, failing, losses, stopped, olderStopped = "idle", isStoppedAged = false, loadOlderStopped, engine, search, unknown, instanceReleases, loading, shown, notReadSinceMs, error, announcement, heading, releases, openInstance, onSelect, rowRef,
+  find, onFind, result, incidents, unsupported, held, untaken, unread, aged, askedSinceEpochMs = null, lostRecords, lostTaskRecords, omitted, failing, losses, stopped, olderStopped = "idle", isStoppedAged = false, loadOlderStopped, engine, search, unknown, instanceReleases, loading, shown, notReadSinceMs, error, announcement, heading, releases, openInstance, onSelect, rowRef,
 }: IncidentsOverviewProps) {
   const opening = openInstance === undefined ? {} : { openInstance };
   const urgent = mayLoseSteps(losses);
@@ -449,6 +452,7 @@ export function IncidentsOverview({
       <HeldSteps entries={held} releases={releases} />
       {untaken === null ? null : <UntakenStepsSection untaken={untaken} {...opening} />}
       {unsupported.length === 0 ? null : <UnsupportedIncidents entries={unsupported} />}
+      <CheckedInstances sinceEpochMs={askedSinceEpochMs} />
       {tellsUnrecordedInstance(search) ? null : <InstanceSearchSection view={search} />}
       {tellsForeignEngine(engine) ? null : <EnginePopulationSection view={engine} />}
     </section>

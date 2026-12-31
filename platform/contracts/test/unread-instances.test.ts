@@ -114,6 +114,11 @@ test("both lists carry their age and what they leave out, and refuse every other
       undefined, null, {}, { ...aged, processInstances: 0 }, { ...aged, processInstances: 6 }, { ...aged, nothingReadSinceEpochMs: 49 }, { ...aged, message: "secret" },
     ]) assert.throws(() => decode({ aged: invalid }), TypeError);
   }
+  for (const decode of lists) {
+    assert.equal(decode({ everyInstanceAskedSinceEpochMs: 50 }).everyInstanceAskedSinceEpochMs, 50);
+    assert.equal(Object.hasOwn(decode({}), "everyInstanceAskedSinceEpochMs"), false);
+    for (const invalid of [undefined, null, -1, 1.5, "50"]) assert.throws(() => decode({ everyInstanceAskedSinceEpochMs: invalid }), TypeError);
+  }
   const [tasks, incidents] = lists;
   assert.deepEqual(tasks!({ omittedTasks: 1 }), { tasks: [], omittedTasks: 1 });
   assert.deepEqual(incidents!({ omittedIncidents: 1, omittedHeldSteps: 2 }), { incidents: [], omittedIncidents: 1, omittedHeldSteps: 2 });
