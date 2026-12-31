@@ -108,7 +108,8 @@ async function minuteOver(context: TestContext, population: string, name: string
 /** The one instance that `population` names, once it does, without the time and the memo. */
 async function named(context: TestContext, population: PopulationClient) {
   const began = performance.now();
-  const stands = await seen("the name of the instance", () => nameIn(population), (told) => told.length > 0, 40_000);
+  // Workers that just took over may replay the ingress for longer than such a question lasts; the limit of the wait still holds.
+  const stands = await seen("the name of the instance", () => nameIn(population).catch(() => []), (told) => told.length > 0, 40_000);
   context.diagnostic(`named after ${String(Math.round(performance.now() - began))} ms more`);
   assert.equal(stands.length, 1);
   const { asked, chain: { workflowId }, others, message } = stands[0]!;
