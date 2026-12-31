@@ -38,6 +38,8 @@ The ordinal-0045 migration adds the [wishes for a new reading](../../../docs/BPM
 
 The ordinal-0046 migration adds two indexes over the stored occurrences: one of the open ones, from which a step of recovery goes on, and a unique one over their keys, which refuses an occurrence that starts again after it ended. The rules are in the [suffix projection](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#suffix-projection). Local databases need neither.
 
+The ordinal-0047 migration adds the table of the business keys, as the local database has one too: the key of a started instance, kept with its registration, and the own key of each instance it calls, kept with the batch of steps that tells of its beginning. There is a row only where there is a key, so recovery makes one statement more for a page with keys and none for any other. `readBusinessKeys` answers the keys of the instances it is asked for, and a row that cannot be read keeps nobody from the others.
+
 ## Quick start
 
 ```sh

@@ -8,7 +8,7 @@ import {
   incidentAuditSubjectKeys,
   isEngineResultOf,
 } from "@bpmn-lean/platform-contracts";
-import type { IncidentAuditSubject } from "@bpmn-lean/platform-contracts";
+import type { IncidentAuditSubject, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import type {
   BoundIncidentAction,
