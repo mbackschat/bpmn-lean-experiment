@@ -134,6 +134,13 @@ test("a corrected version is advised only where a step of the Process failed, no
   assert.equal(advised(SignalFailureReason.NoIdentity, SignalFailureReason.DataMissing), true);
 });
 
+test("where a new version is advised, the page says what to deploy for a step in another file's process", () => {
+  const told = (over: Parameters<typeof failed>[0]) => render(FailedSignalsSection, saying({ failedSignals: [failed({ last: new Date().toISOString(), ...over })] }))
+    .includes("deploy that file first, and then the files of the processes that call it");
+  const begins = { kind: "start", processId: "Order" } as const;
+  assert.deepEqual([told({}), told({ receiver: begins }), told({ receiver: begins, reason: SignalFailureReason.VersionLost })], [true, true, false]);
+});
+
 test("a lost version that a Signal could not ask is told as a Process that may not have started, never as one that did not", () => {
   const html = render(FailedSignalsSection, saying({ failedSignals: [failed({ last: new Date().toISOString(), elementId: null, process: null, reason: SignalFailureReason.VersionLost, receiver: { kind: "mayStart" } })] }));
   for (const text of ["A Process whose version the engine lost may not have been started", "which Signals start that Process", "Everybody else was reached", "Deploy it again, so that later Signals start it"]) assert.ok(html.includes(text), text);
