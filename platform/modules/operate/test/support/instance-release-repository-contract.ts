@@ -29,6 +29,8 @@ export type InstanceReleaseStore = Readonly<{
   damage(processInstanceId: string): Promise<void>;
   /** Stores another digest of the file beside an identity that can be read. */
   contradict(processInstanceId: string): Promise<void>;
+  /** Has the sums of the version hold the instance by step counts that nobody can read. */
+  damageCounted(processInstanceId: string): Promise<void>;
   /** Stores a time of the release that is no date. */
   damageRelease(releaseId: string): Promise<void>;
   /** What the search tells of its release. */
@@ -106,6 +108,25 @@ export async function exerciseContradictedInstance(store: InstanceReleaseStore):
   assert.equal((await repository.release(write(offered))).kind, "released");
   const left = await repository.read(day);
   assert.deepEqual([left.unknown, left.instances, left.unreadable.length], [1, [], 1]);
+}
+
+/** An instance that the sums hold by counts nobody can read could never be taken out of them, so releasing it would leave a wrong sum for good. */
+export async function exerciseDamagedCounts(store: InstanceReleaseStore): Promise<void> {
+  const { repository } = store;
+  const now = await store.now();
+  await store.engine({ ...knownEngine, sameSinceEpochMs: now - 2 * hour });
+  for (const id of ["a", "b", "c"]) {
+    await store.register(id);
+    await store.unknown(id, now - 2 * hour, null);
+  }
+  await store.damageCounted("b");
+  const { instances, unreadable } = await repository.read(day);
+  assert.deepEqual([instances.map(({ instance }) => instance.processInstanceId), unreadable.map(({ processInstanceId }) => processInstanceId)], [["a", "c"], ["b"]]);
+  const before = await store.stored("b");
+  assert.deepEqual(await repository.release(write(["a", "b", "c"])), { kind: "refused", refused: { reason: "unknownInstancesChanged", changed: [{ processInstanceId: "b", why: "unreadable" }] } });
+  assert.deepEqual(await store.totals(1), [0, 0, 0, 0]);
+  assert.equal((await repository.release(write(["a", "c"]))).kind, "released");
+  assert.deepEqual([await store.totals(1), await store.stored("b")], [[2, 2, 2, 0], before]);
 }
 
 /** Each reason alone lets nothing be written, also for the instances beside it. */

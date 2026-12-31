@@ -106,6 +106,7 @@ export class InstanceReleaseHttpRoutes {
       const answer = await this.options.releases.release(actorId, releaseId, wanted);
       switch (answer.kind) {
         case "released":
+          for (const failure of answer.damagedCounts ?? []) this.#report(request, failure);
           return jsonResponse(200, decodeInstanceReleaseResult({ releaseId, recordedAt: instant(answer.recordedAtEpochMs), released: wanted.processInstanceIds.length }));
         case "refused":
           return jsonResponse(409, decodeInstanceReleaseRefusal({ refused: answer.refused }));

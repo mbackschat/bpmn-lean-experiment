@@ -64,9 +64,12 @@ export type InstanceReleaseWrite = Readonly<{
   retentionMs: number | null;
 }>;
 
+/** `damagedCounts` has one failure for each instance whose step counts could not be read. No sum held them, so nothing is wrong or lost by it. */
+export type ReleasedInstances = Readonly<{ kind: "released"; recordedAtEpochMs: number; damagedCounts?: readonly DiagnosedFailure[] }>;
+
 /** `stored` is the release that another request with the same ID wrote meanwhile. */
 export type InstanceReleaseWritten =
-  | Readonly<{ kind: "released"; recordedAtEpochMs: number }>
+  | ReleasedInstances
   | Readonly<{ kind: "refused"; refused: InstanceReleaseRefusal }>
   | Readonly<{ kind: "stored"; release: StoredInstanceRelease }>
   | Readonly<{ kind: "unconfirmed" }>;
@@ -131,7 +134,7 @@ export function refusedRelease(
 }
 
 export type InstanceReleaseAnswer =
-  | Readonly<{ kind: "released"; recordedAtEpochMs: number }>
+  | ReleasedInstances
   | Readonly<{ kind: "refused"; refused: InstanceReleaseRefusal }>
   /** The release ID belongs to another request, or to another actor. */
   | Readonly<{ kind: "conflict" | "forbidden" }>

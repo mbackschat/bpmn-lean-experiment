@@ -18,7 +18,11 @@ export function heldKind(
   return unknownSinceEpochMs === null ? { kind: "known" } : { kind: "unknown", unknownSinceEpochMs, lastReadAtEpochMs };
 }
 
-/** What a release takes over of an instance from the store's row. */
+/**
+ * What a release takes over of an instance from the store's row. Its reader refuses an instance that the sums of its version hold by step
+ * counts nobody can read: it could not be taken out of them, and they would count it twice for good. They hold none whose end is not stored,
+ * so that takes two contradictions at once.
+ */
 export type HeldRegistration = Readonly<{ registration: OperateProcessRegistration; headRevision: number }>;
 
 /** How an instance stands, and what a release takes over of one that is unknown. */

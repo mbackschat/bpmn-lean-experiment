@@ -1,10 +1,11 @@
-import { UndecodableValueError, maximumCountedHistories, maximumNamedHistories, maximumNamedReleases, maximumReleasedInstances, serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, UndecodableValueError, maximumCountedHistories, maximumNamedHistories, maximumNamedReleases, maximumReleasedInstances, serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
 import type { InstanceReleaseAudit } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import { ExecutionPublicationProjectionStatus } from "./execution-publication-contracts.js";
 import { projectionIdentityFromRegistration } from "./execution-publication-projection.js";
+import { FlowNodeOccurrenceStoredValueError } from "./flow-node-occurrence-projection.js";
 import { readStoredContribution } from "./flow-node-occurrence-storage.js";
 import { namedInstanceSql, readHistoryInstances, readNamedInstances } from "./history-instances.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
@@ -18,13 +19,14 @@ import { historyFaultsTable } from "./postgresql-instance-history-state.js";
 import { decodePostgresqlOperateRegistration, storedKey } from "./postgresql-process-instance-repository.js";
 import { settleStepContribution } from "./postgresql-step-statistics.js";
 import { encodePostgresqlByteText } from "./process-instance-values.js";
-import { releasedContribution } from "./step-contribution.js";
+import { releasedContribution, requireCountedContribution } from "./step-contribution.js";
 
 const processes = "bpmn_platform.operate_process_instances";
 const executions = "bpmn_platform.operate_execution_publications";
 const releases = "bpmn_platform.operate_instance_releases";
 const released = "bpmn_platform.operate_released_instances";
 const watched = "bpmn_platform.operate_released_instance_watch";
+const contributions = "bpmn_platform.operate_step_contributions";
 const nowSql = "floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint";
 
 /** Where the store holds the end of the instance whose execution's header is `execution`, by an operator's release too. */
@@ -33,9 +35,13 @@ const hasStoredEndSql = `(execution.status IN ('endedOutside', 'released') OR (
   AND (execution.current_process_status <> 'running' OR execution.current_stopped IS NOT NULL)
 ))`;
 
-/** The columns of a registration that a decoder needs, of the instance `process`. */
+/** The columns of a registration that a decoder needs, and whether the sums hold the instance, of the instance `process`. */
 const registrationSql = `process.ordinal, process.process_instance_id, process.process_id, process.definition_version, process.source_sha256, process.public_identity_json,
-  process.process_locator, process.observation`;
+  process.process_locator, process.observation, process.counted`;
+
+/** The step counts by which the sums hold the instance `instance`, which none of an unknown one does. */
+const countedJsonSql = (instance: string) =>
+  `CASE WHEN ${instance}.counted THEN (SELECT contribution_json FROM ${contributions} AS contribution WHERE contribution.process_instance_id = ${instance}.process_instance_id) END`;
 
 /** When the instance was last read whole. A registration begins with its own time, which is none of a reading. */
 const lastReadSql = "CASE WHEN execution.head_revision > 0 THEN NULLIF(process.history_read_at_epoch_ms, 0) END";
@@ -65,7 +71,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
             SELECT jsonb_build_object(
               'ordinal', ordinal, 'process_instance_id', encode(process_instance_id, 'hex'), 'process_id', encode(process_id, 'hex'), 'definition_version', definition_version,
               'source_sha256', source_sha256, 'public_identity_json', public_identity_json, 'process_locator', encode(process_locator, 'hex'), 'observation', observation,
-              'head_revision', head_revision, 'unknown_since_epoch_ms', unknown_since, 'last_read_at_epoch_ms', last_read
+              'head_revision', head_revision, 'counted', counted, 'counted_json', ${countedJsonSql("unknown")}, 'unknown_since_epoch_ms', unknown_since, 'last_read_at_epoch_ms', last_read
             )::text
             FROM unknown ORDER BY too_early DESC, unknown_since, process_instance_id LIMIT ${maximumReleasedInstances}
           ) AS instances,
@@ -141,9 +147,11 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
         if (other === null) throw new Error("a release that is there cannot be read");
         return { kind: "stored", release: other };
       }
+      const damagedCounts: DiagnosedFailure[] = [];
       // Whoever holds the totals of a version waits for no instance, and two releases take the versions in the same order.
       for (const { registration, headRevision, reading } of unknownInstances(rows.values()).toSorted((left, right) => byVersion(left.registration.instance, right.registration.instance))) {
-        await this.#releaseInstance(session, registration, headRevision);
+        const damaged = await this.#releaseInstance(session, registration, headRevision);
+        if (damaged !== null) damagedCounts.push(damaged);
         await session.query({
           text: `
             INSERT INTO ${released} (process_instance_id, release_id, cause, unknown_since_epoch_ms, last_read_at_epoch_ms) VALUES ($1, $2, $3, $4, $5)
@@ -156,12 +164,12 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
         text: `INSERT INTO ${watched} (process_instance_id, asks_at_epoch_ms) SELECT released_id, $2::bigint FROM unnest($1::bytea[]) AS released_id`,
         values: [request.processInstanceIds.map(encodePostgresqlByteText), nowEpochMs + releasedAskedEveryMs],
       });
-      return { kind: "released", recordedAtEpochMs: nowEpochMs };
+      return { kind: "released", recordedAtEpochMs: nowEpochMs, ...damagedCounts.length === 0 ? {} : { damagedCounts } };
     });
   }
 
-  /** What is stored of the steps stays as it is, damaged or not: nothing here reads it. */
-  async #releaseInstance(session: PostgresqlSession, registration: OperateProcessRegistration, headRevision: number): Promise<void> {
+  /** What is stored of the steps stays as it is, damaged or not: nothing here reads it. Their counts are replaced, and damaged ones are told. */
+  async #releaseInstance(session: PostgresqlSession, registration: OperateProcessRegistration, headRevision: number): Promise<DiagnosedFailure | null> {
     const { instance } = registration;
     const id = encodePostgresqlByteText(instance.processInstanceId);
     await session.query({
@@ -180,7 +188,16 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
       values: [id, new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(projectionIdentityFromRegistration(registration))), ExecutionPublicationProjectionStatus.Released],
     });
     await loseFlowNodeOccurrences(session, registration);
-    await settleStepContribution(session, instance, await readStoredContribution(session, instance.processInstanceId), releasedContribution(headRevision));
+    const { processInstanceId } = instance;
+    let damaged: DiagnosedFailure | null = null;
+    const counts = await readStoredContribution(session, processInstanceId).catch((cause: unknown) => {
+      if (!(cause instanceof FlowNodeOccurrenceStoredValueError)) throw cause;
+      // The sums hold nothing of it, or `heldRegistration` had refused the instance.
+      damaged = new DiagnosedFailure(FailureDiagnosis.StepCountsDamaged, { processInstanceId, cause });
+      return null;
+    });
+    await settleStepContribution(session, instance, counts, releasedContribution(headRevision));
+    return damaged;
   }
 
   async audit(processInstanceId: string): Promise<InstanceReleaseAudit | null> {
@@ -256,8 +273,9 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
 
 type Reader = Pick<PostgresqlSession, "query">;
 
-/** What a release takes over of an instance from a row with `registrationSql` and `head_revision`. */
+/** What a release takes over of an instance from a row with `registrationSql`, `counted_json` and `head_revision`. */
 function heldRegistration(row: PostgresqlRow): HeldRegistration {
+  if (row.counted === true) requireCountedContribution(row.counted_json);
   return { registration: decodePostgresqlOperateRegistration(row), headRevision: whole(row.head_revision) };
 }
 
@@ -279,7 +297,7 @@ async function readHeld(session: Reader, processInstanceIds: readonly string[]):
   const { rows: [clock] } = await session.query({ text: `SELECT ${nowSql}::text AS now_epoch_ms` });
   const { rows } = await session.query({
     text: `
-      SELECT ${registrationSql}, process.unknown_to_engine_since_epoch_ms::text AS unknown_since_epoch_ms,
+      SELECT ${registrationSql}, ${countedJsonSql("process")} AS counted_json, process.unknown_to_engine_since_epoch_ms::text AS unknown_since_epoch_ms,
         (${lastReadSql})::text AS last_read_at_epoch_ms,
         COALESCE(execution.head_revision, 0)::text AS head_revision, execution.status AS execution_status, ${hasStoredEndSql} IS TRUE AS has_stored_end
       FROM ${processes} AS process LEFT JOIN ${executions} AS execution USING (process_instance_id)

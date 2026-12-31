@@ -1,4 +1,4 @@
-import { FlowNodeOccurrenceRole, FlowNodeOccurrenceTerminalKind, ProcessStop } from "@bpmn-lean/platform-contracts";
+import { FlowNodeOccurrenceRole, FlowNodeOccurrenceTerminalKind, parseStoredJson, ProcessStop, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
 import { ExecutionPublicationProjectionStatus } from "./execution-publication-contracts.js";
@@ -176,8 +176,8 @@ export function encodeStepContribution({ headRevision, final, stopped, steps, ga
 }
 
 export function decodeStepContribution(encoded: unknown): StepContribution {
-  if (typeof encoded !== "string") throw new TypeError("stored step contribution is not text");
-  const value = JSON.parse(encoded) as StepContribution;
+  const value = parseStoredJson(encoded, "a stored step contribution") as StepContribution | null;
+  if (typeof value !== "object" || value === null) throw new UndecodableValueError("stored step contribution is no object");
   const { headRevision, final, stopped, steps, gap, released } = value;
   if (
     !isCount(headRevision) || typeof final !== "boolean" ||
@@ -187,9 +187,14 @@ export function decodeStepContribution(encoded: unknown): StepContribution {
     (steps === null ? stopped === null && gap === undefined : !Array.isArray(steps) || !steps.every(isStepCounts)) ||
     encodeStepContribution(value) !== encoded
   ) {
-    throw new TypeError("stored step contribution is invalid");
+    throw new UndecodableValueError("stored step contribution is invalid");
   }
   return value;
+}
+
+/** Requires the counts of an instance that the sums of its version hold, by which alone it can be taken out of them again. */
+export function requireCountedContribution(encoded: unknown): void {
+  if (!decodeStepContribution(encoded).final) throw new UndecodableValueError("the sums hold an instance by a step contribution that is not final");
 }
 
 function isStepCounts(value: unknown): value is StepCounts {

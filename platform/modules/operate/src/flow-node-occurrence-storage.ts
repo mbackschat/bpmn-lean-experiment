@@ -1,4 +1,5 @@
 import {
+  UndecodableValueError,
   decodePublicProcessInstanceIdentity,
   serializeCanonicalExecutionPublicationValue,
 } from "@bpmn-lean/platform-contracts";
@@ -274,6 +275,7 @@ export async function readStoredContribution(session: PostgresqlSession, process
   try {
     return row === undefined ? null : decodeStoredContribution(row);
   } catch (error: unknown) {
+    if (!(error instanceof UndecodableValueError)) throw error;
     throw new FlowNodeOccurrenceStoredValueError(error);
   }
 }

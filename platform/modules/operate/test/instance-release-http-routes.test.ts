@@ -105,6 +105,13 @@ test("a release is handed over with the actor and the request, and answered with
   assert.deepEqual(surfaces, [OperationsAuthorizationSurface.UnknownInstanceRelease]);
 });
 
+test("counts that a release could not read are reported, and the release is answered like any other", async () => {
+  const damagedCounts = ["early", "late"].map((processInstanceId) => new DiagnosedFailure(FailureDiagnosis.StepCountsDamaged, { processInstanceId }));
+  const { release, reports } = routes({ answer: { kind: "released", recordedAtEpochMs: now, damagedCounts } });
+  assert.deepEqual((await release())?.body, { releaseId: releaseId(1), recordedAt: "2026-12-28T12:00:00.000Z", released: 1 });
+  assert.equal(reports.length, 2);
+});
+
 test("each way in which nothing is released has its own answer", async () => {
   const refused = { reason: "unknownInstancesChanged", changed: [{ processInstanceId: "early", why: "known" }] } as const;
   const { release } = routes({ answer: { kind: "refused", refused } });

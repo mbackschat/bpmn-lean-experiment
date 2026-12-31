@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import {
   OperatePostgresqlRecoveryFamily, PostgresqlEnginePopulationRepository, PostgresqlExecutionProjectionReader, PostgresqlExecutionRecoveryStep, PostgresqlFlowNodeMetricsReader,
   PostgresqlFlowNodeOccurrenceRecoveryStep, PostgresqlInstanceReleaseRepository, PostgresqlOperateRecoveryCandidateSource, PostgresqlOperateRecoveryFenceError, PostgresqlProcessInstanceRepository, readPostgresqlHistoryLosses,
@@ -10,7 +11,7 @@ import type { InstanceReleaseWritten } from "@bpmn-lean/platform-operate";
 import { completedPage, firstPage, pageOf, registration } from "../execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "../flow-node-occurrence-fixture.ts";
 import { knownEngine } from "../support/engine-population-repository-contract.ts";
-import { day, exerciseContradictedInstance, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId, write } from "../support/instance-release-repository-contract.ts";
+import { day, exerciseContradictedInstance, exerciseDamagedCounts, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId, write } from "../support/instance-release-repository-contract.ts";
 import type { InstanceReleaseStore } from "../support/instance-release-repository-contract.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
 import { assertListsAreWhole, candidateKey, confirmedLongAgo, observeExecution, observeOccurrence, prepareExecution, prepareOccurrence, readExecution, readOccurrences, unsettledHistories } from "./postgresql-projection-fixture.ts";
@@ -31,6 +32,9 @@ if (baseUrl === undefined) {
 
   const ask = async (text: string, ...values: unknown[]) => (await runtime.query({ text, values })).rows;
   const exact = async (id: string) => (await instances.getRegistration(id))!;
+  const damageCounts = async (id: string) => {
+    await ask("INSERT INTO bpmn_platform.operate_step_contributions VALUES ($1, '{}') ON CONFLICT (process_instance_id) DO UPDATE SET contribution_json = '{}'", Buffer.from(id));
+  };
   const store: InstanceReleaseStore = {
     repository,
     now: async () => await runtime.databaseClockEpochMs(),
@@ -66,6 +70,10 @@ if (baseUrl === undefined) {
     },
     damage: async (id) => { await ask("UPDATE bpmn_platform.operate_process_instances SET public_identity_json = '{}' WHERE process_instance_id = $1", Buffer.from(id)); },
     contradict: async (id) => { await ask("UPDATE bpmn_platform.operate_process_instances SET source_sha256 = repeat('0', 64) WHERE process_instance_id = $1", Buffer.from(id)); },
+    damageCounted: async (id) => {
+      await ask("UPDATE bpmn_platform.operate_process_instances SET counted = true WHERE process_instance_id = $1", Buffer.from(id));
+      await damageCounts(id);
+    },
     damageRelease: async (id) => { await ask("UPDATE bpmn_platform.operate_instance_releases SET recorded_at_epoch_ms = 9007199254740991 WHERE release_id = $1", id); },
     found: async (processInstanceId) => (await instances.search({ processInstanceId, limit: 1 }))[0]!.released,
     stored: async (id) => {
@@ -88,6 +96,7 @@ if (baseUrl === undefined) {
 
   test("PostgreSQL tells which instances are unknown, and which of them too early", async () => { await exerciseUnknownInstances(store); });
   test("PostgreSQL offers for release what a release can read", async () => { await exerciseContradictedInstance(store); });
+  test("PostgreSQL releases no instance that would leave a wrong sum", async () => { await exerciseDamagedCounts(store); });
   test("PostgreSQL releases every named instance or none", async () => { await exerciseRefusedReleases(store); });
   test("PostgreSQL ends a released instance for good and looks for it again", async () => { await exerciseRelease(store); });
 
@@ -123,6 +132,18 @@ if (baseUrl === undefined) {
       assert.deepEqual(answers(both), ["released", "released"]);
     }
     assert.deepEqual([await store.totals(1), await store.totals(2)], [[10, 10, 10, 0], [10, 10, 10, 0]]);
+  });
+
+  test("counts that nobody can read keep no instance from being released while no sum holds them, and are told once", async () => {
+    await lost(["a", "b"]);
+    await observeExecution(runtime, await exact("b"), pageOf(firstPage(), "b"));
+    await observeOccurrence(runtime, await exact("b"), pageOf(occurrenceFirstPage(), "b"));
+    await store.unknown("b", await store.now() - 2 * hour, 1);
+    await damageCounts("b");
+    assert.equal((await repository.read(day)).instances.length, 2);
+    const written = await repository.release(write(["a", "b"]));
+    assert.deepEqual(written.kind === "released" && written.damagedCounts?.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId]), [[FailureDiagnosis.StepCountsDamaged, "b"]]);
+    assert.deepEqual([await store.totals(1), (await store.stored("b"))[1]], [[2, 2, 2, 0], "released"]);
   });
 
   test("200 instances are released at once", async () => {
