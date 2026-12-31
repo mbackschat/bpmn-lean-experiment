@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { decodePublicIncident, decodePublicIncidentSnapshot, definitionVersionStartPath, incidentActionPath, incidentDetailPath, incidentsPath } from "@bpmn-lean/platform-contracts";
+import { calledDefinitionPath, decodeCalledDefinitionResponse, decodePublicIncident, decodePublicIncidentSnapshot, definitionVersionStartPath, incidentActionPath, incidentDetailPath, incidentsPath } from "@bpmn-lean/platform-contracts";
 import type { PublicIncident } from "@bpmn-lean/platform-contracts";
 
 import { localWorkflowIdQuery } from "../../../modules/definitions/test/support/open-start-guide.ts";
@@ -72,6 +72,11 @@ for (const [where, { files, named }] of Object.entries(cases)) {
         return found;
       };
       await fail();
+      const { incident: { calledProcess } } = await called();
+      if (calledProcess !== undefined) {
+        const { definition } = decodeCalledDefinitionResponse((await send("GET", calledDefinitionPath("Order", 1, calledProcess))).body);
+        assert.deepEqual([definition?.processId, definition?.version, definition?.source.sha256], ["Payment", 1, checksum]);
+      }
       await use(server, { hosting, called, fail, waits });
       assert.deepEqual(failures.reports, []);
     });

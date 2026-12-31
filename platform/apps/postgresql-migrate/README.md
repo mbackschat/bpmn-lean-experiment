@@ -210,6 +210,7 @@ A service task or Script that failed inside a called process now has [Retry and 
 - An instance with such a notice is told as one that could not be read until the recovery Workers have read it again, which begins at once. The log of the server names it once with "The Process instance has incidents that cannot be read". Nothing is lost and nothing has to be done.
 - In the answers of `GET /api/v1/incidents` and of a single incident an incident and a notice, and in `GET /api/v1/work-tasks` a notice, have the new optional field `calledProcess`, and the notice reason `calledProcess` is gone. `hostingInstance.processInstanceId` and `incident.id.effectId.processInstanceId` can now differ. A strict reader of the former answer refuses the new one.
 - Actions taken before are finished and recognized as before.
+- The pages of an incident and of a Process instance ask the new route `GET /api/v1/definitions/{processId}/versions/{version}/calls/{calledProcessId}/{calledVersion}/{sourceSha256}` for the file of a called process. A server from before does not have it, and the page then says that the file could not be read.
 
 ### Retry cycles of Manual Tasks
 

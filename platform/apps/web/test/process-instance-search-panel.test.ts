@@ -127,6 +127,7 @@ const inertOperatorAuditApi = {
   invalidate() {},
 };
 const inertDefinitionApi = {
+  async getCalledDefinition() { throw new Error("unused"); },
   async getPresentation() { throw new Error("unused"); },
 };
 

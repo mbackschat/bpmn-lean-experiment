@@ -21,6 +21,8 @@ export enum FixtureIncidentCollectionState {
   ActedOn = "actedOn",
   Aged = "aged",
   AgedForNow = "agedForNow",
+  /** One step, in a called process of another file, with the ID of a step that the caller's own file has too. */
+  Called = "called",
 }
 
 export enum FixtureIncidentActionState {
@@ -84,6 +86,19 @@ const secondaryIncident = incident(
   2,
 );
 
+const calledFile = { processId: "Payment", version: 4, sourceSha256: "e".repeat(64) } as const;
+const paymentVersion = definitionVersion(calledFile.processId, "cibseven-2.2.0");
+/** The upload has another number than the engine gave the called version. */
+const calledDefinition = { ...paymentVersion, version: 2, source: { ...paymentVersion.source, sha256: calledFile.sourceSha256 } } as const;
+const effectOfCalled = { ...primaryIncident.incident.effect.id, processInstanceId: "called-payment-1" } as const;
+const calledIncident = {
+  ...primaryIncident,
+  incident: {
+    ...primaryIncident.incident, id: { effectId: effectOfCalled, generation: 1 }, effect: { ...primaryIncident.incident.effect, id: effectOfCalled }, calledProcess: calledFile,
+  },
+  availableInteractions: [{ kind: "retryIncident", incidentId: { effectId: effectOfCalled, generation: 1 } }],
+} as const;
+
 export async function installOperationsApiFixtures(
   page: Page,
   options: OperationsFixtureOptions = {},
@@ -138,6 +153,12 @@ export async function installOperationsApiFixtures(
       path.endsWith("/presentation")
     ) {
       return json(route, incidentDiagramPresentation());
+    }
+    if (request.method() === "GET" && path === `/api/v1/definitions/${processId}/versions/1/calls/${calledFile.processId}/${calledFile.version}/${calledFile.sourceSha256}`) {
+      return json(route, { called: calledFile, definition: calledDefinition });
+    }
+    if (request.method() === "GET" && path === `/api/v1/definitions/${calledFile.processId}/versions/2/presentation`) {
+      return json(route, incidentDiagramPresentation(calledDefinition));
     }
     return route.fallback();
   });
@@ -204,6 +225,8 @@ async function fulfillIncidentCollection(
   isNew: () => boolean,
 ): Promise<void> {
   switch (state) {
+    case FixtureIncidentCollectionState.Called:
+      return json(route, { incidents: [calledIncident] });
     case FixtureIncidentCollectionState.NewInstance:
       return json(route, !isNew() ? { incidents: [primaryIncident, secondaryIncident] }
         : { incidents: [secondaryIncident], unread: { causes: [{ cause: "notReadYet", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] } });
@@ -378,19 +401,19 @@ function auditEvent(eventId: string, outcome: "committed" | "reserved") {
 }
 
 function incidentFromDetailPath(path: string) {
-  const candidates = [primaryIncident, secondaryIncident] as const;
+  const candidates = [primaryIncident, secondaryIncident, calledIncident] as const;
   return candidates.find((candidate) => {
     const id = candidate.incident.id;
     return path === `/api/v1/incidents/${encodeURIComponent(id.effectId.processInstanceId)}/${encodeURIComponent(id.effectId.elementId)}/${id.effectId.activation}/generations/${id.generation}`;
   });
 }
 
-function incidentDiagramPresentation() {
-  const presentationBpmnXml = incidentDiagrammedBpmnXml();
+function incidentDiagramPresentation(of: typeof definition | typeof calledDefinition = definition) {
+  const presentationBpmnXml = incidentDiagrammedBpmnXml(of.processId);
   return {
     schemaEpoch: 1,
-    definition,
-    sourceSha256,
+    definition: of,
+    sourceSha256: of.source.sha256,
     presentationSha256: createHash("sha256").update(presentationBpmnXml, "utf8").digest("hex"),
     provenance: {
       kind: "generated",
@@ -402,17 +425,17 @@ function incidentDiagramPresentation() {
   };
 }
 
-function incidentDiagrammedBpmnXml(): string {
+function incidentDiagrammedBpmnXml(drawnProcessId: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" id="Definitions_Incident_UI_Quality" targetNamespace="https://bpmn-lean.local/incident-ui-quality">
-  <bpmn:process id="${processId}" isExecutable="true">
+  <bpmn:process id="${drawnProcessId}" isExecutable="true">
     <bpmn:startEvent id="StartEvent_Incident"><bpmn:outgoing>Flow_Incident_1</bpmn:outgoing></bpmn:startEvent>
     <bpmn:serviceTask id="${operationsFixtureLabels.element}" name="Transmit validated onboarding"><bpmn:incoming>Flow_Incident_1</bpmn:incoming><bpmn:outgoing>Flow_Incident_2</bpmn:outgoing></bpmn:serviceTask>
     <bpmn:endEvent id="EndEvent_Incident"><bpmn:incoming>Flow_Incident_2</bpmn:incoming></bpmn:endEvent>
     <bpmn:sequenceFlow id="Flow_Incident_1" sourceRef="StartEvent_Incident" targetRef="${operationsFixtureLabels.element}"/>
     <bpmn:sequenceFlow id="Flow_Incident_2" sourceRef="${operationsFixtureLabels.element}" targetRef="EndEvent_Incident"/>
   </bpmn:process>
-  <bpmndi:BPMNDiagram id="Diagram_Incident"><bpmndi:BPMNPlane id="Plane_Incident" bpmnElement="${processId}">
+  <bpmndi:BPMNDiagram id="Diagram_Incident"><bpmndi:BPMNPlane id="Plane_Incident" bpmnElement="${drawnProcessId}">
     <bpmndi:BPMNShape id="StartEvent_Incident_di" bpmnElement="StartEvent_Incident"><dc:Bounds x="140" y="122" width="36" height="36"/></bpmndi:BPMNShape>
     <bpmndi:BPMNShape id="ServiceTask_Incident_di" bpmnElement="${operationsFixtureLabels.element}"><dc:Bounds x="240" y="100" width="180" height="80"/></bpmndi:BPMNShape>
     <bpmndi:BPMNShape id="EndEvent_Incident_di" bpmnElement="EndEvent_Incident"><dc:Bounds x="490" y="122" width="36" height="36"/></bpmndi:BPMNShape>

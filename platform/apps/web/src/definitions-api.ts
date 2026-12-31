@@ -1,6 +1,8 @@
 import {
   DefinitionDeployStatus,
   ProcessInstanceStartStatus,
+  calledDefinitionPath,
+  decodeCalledDefinitionResponse,
   decodeDefinitionCallersResponse,
   decodeDefinitionCallsResponse,
   decodeDefinitionDecisionFilesResponse,
@@ -43,6 +45,7 @@ import type {
   DeployedDefinitionVersion,
   LostDefinitionVersionsResponse,
   ProcessInstanceStartResult,
+  PublicCalledProcess,
   ResolvedBpmnDiagramPresentation,
   TimerStartWish,
 } from "@bpmn-lean/platform-contracts";
@@ -252,6 +255,17 @@ export class DefinitionApiClient {
       throw new DefinitionProtocolError("callers response does not match the requested definition version");
     }
     return callers;
+  }
+
+  /** The version whose file brought `called` into the program of `hosting`, `null` where the platform does not have that file. */
+  async getCalledDefinition(hosting: Pick<DeployedDefinitionVersion, "processId" | "version">, called: PublicCalledProcess): Promise<DeployedDefinitionVersion | null> {
+    const response = await this.#fetch(this.#url(calledDefinitionPath(hosting.processId, hosting.version, called)), { headers: { accept: "application/json" } });
+    if (response.status !== 200) return await this.#throwApiError(response);
+    const answer = decodeResponse(await readJson(response), decodeCalledDefinitionResponse, "called-definition response");
+    if (answer.called.processId !== called.processId || answer.called.version !== called.version || answer.called.sourceSha256 !== called.sourceSha256) {
+      throw new DefinitionProtocolError("called-definition response does not match the requested process");
+    }
+    return answer.definition;
   }
 
   async getPresentation(

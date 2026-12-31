@@ -155,8 +155,9 @@ test("an incident in a called process names it, says what Retry repeats and what
     assert.equal(html.includes("<dt>Called Process</dt><dd><code>Payment</code>, version 4</dd>"), "calledProcess" in more);
   }
   assert.doesNotMatch(page(incident), /called/iu);
-  assert.match(page(called({ calledProcess }), "diagram"), /It is not in the diagram of <code>Order<\/code>/u);
-  for (const own of [called({}), incident]) assert.doesNotMatch(page(own, "diagram"), /not in the diagram/u, "a process of the same file is in its diagram");
+  assert.match(page(called({ calledProcess }), "diagram"), /Looking for the file of the called process <code>Payment<\/code>, version 4…/u);
+  assert.doesNotMatch(page(called({ calledProcess }), "diagram"), /The diagram of/u, "never the caller's, whatever IDs it has");
+  for (const own of [called({}), incident]) assert.match(page(own, "diagram"), /The diagram of Order with Charge/u, "a process of the same file is in its diagram");
 });
 
 test("a repeated Retry whose outcome is uncertain is submitted again under the same warning on every tab", () => {
@@ -215,7 +216,7 @@ async function loadPage(): Promise<Readonly<{ IncidentDetailPage: ComponentType<
   if (chunk === undefined) throw new Error("The incident page test bundle is missing.");
   let runnable = chunk.code.replace(
     /import \{ DefinitionDiagram \} from ['"][^'"]+['"];/u,
-    "const DefinitionDiagram = () => null;",
+    "const DefinitionDiagram = ({ definition, highlight }) => `The diagram of ${definition.processId} with ${highlight.elementId}`;",
   );
   for (const dependency of dependencies) {
     for (const quote of ["'", '"']) {

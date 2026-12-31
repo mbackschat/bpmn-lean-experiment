@@ -37,7 +37,7 @@ import { WhyMissing } from "./why-missing.ts";
 
 export type ProcessInstanceSearchPanelProps = Readonly<{
   api: ProcessInstanceSearchApi;
-  definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation">;
   executionApi: ProcessExecutionApi;
   incidentApi: Pick<IncidentOperationsApi, "submitAction" | "listFailingInstances">;
   operatorAuditApi: OperatorAuditApi;

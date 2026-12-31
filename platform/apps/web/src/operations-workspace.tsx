@@ -20,7 +20,7 @@ import { isOperationsTab, type OperationsSearch, type WorkspaceNavigation } from
 import styles from "./operations-workspace.module.css";
 
 export type OperationsWorkspaceProps = Readonly<{
-  definitionApi: Pick<DefinitionApiClient, "getPresentation" | "listDefinitions" | "listVersions">;
+  definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation" | "listDefinitions" | "listVersions">;
   metricsApi: FlowNodeMetricsApi;
   incidentApi: IncidentOperationsApi;
   workAuditApi: Pick<WorkApiClient, "readAudit">;

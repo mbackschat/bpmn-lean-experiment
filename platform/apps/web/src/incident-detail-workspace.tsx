@@ -4,7 +4,6 @@ import type { RefObject } from "react";
 import type {
   IncidentActionRequest,
   IncidentActionResult,
-  PublicCalledProcess,
   PublicIncident,
 } from "@bpmn-lean/platform-contracts";
 import {
@@ -25,6 +24,7 @@ import {
   unknownIncidentActionMessage,
 } from "./incident-action-operation.ts";
 import type { EndedIncidentActionNotice, IncidentActionRefusal } from "./incident-action-operation.ts";
+import { CalledDiagram } from "./called-diagram.tsx";
 import { CancelProcessDialog } from "./cancel-process-dialog.tsx";
 import { incidentDetailPresentation } from "./incident-workspace-presentation.ts";
 import { IncidentAuditPanel } from "./incident-audit-panel.tsx";
@@ -40,7 +40,7 @@ import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-s
 export type IncidentDetailWorkspaceProps = Readonly<{
   navigation?: WorkspaceNavigation<OperationsSearch>;
   api: IncidentOperationsApi;
-  definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation">;
   incident: PublicIncident;
   onBack: () => void;
   onCommitted: (announcement: string) => void;
@@ -236,7 +236,7 @@ export type IncidentDetailPageProps = Readonly<{
   actionNotice: ActionNotice | null;
   api: IncidentOperationsApi;
   busy: boolean;
-  definitionApi: Pick<DefinitionApiClient, "getPresentation">;
+  definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation">;
   headingRef?: RefObject<HTMLHeadingElement | null>;
   incident: PublicIncident;
   onBack: () => void;
@@ -327,16 +327,7 @@ export function IncidentDetailPage({
         }, {
           id: "diagram",
           label: "Diagram",
-          content: incident.incident.calledProcess !== undefined ? <StepOfAnotherFile incident={incident} called={incident.incident.calledProcess} /> : (
-            <DefinitionDiagram
-              api={definitionApi}
-              definition={incident.hostingInstance.definition}
-              highlight={{
-                elementId: incident.incident.effect.id.elementId,
-                markerKind: BpmnDiagramMarkerKind.Incident,
-              }}
-            />
-          ),
+          content: <IncidentDiagram api={definitionApi} incident={incident} />,
         }, {
           id: "audit",
           label: "Audit",
@@ -353,15 +344,14 @@ export function IncidentDetailPage({
   );
 }
 
-/** In place of the diagram: the step is not in that of the hosting instance's file, where another step can have the same ID. */
-function StepOfAnotherFile({ incident, called }: Readonly<{ incident: PublicIncident; called: PublicCalledProcess }>) {
-  return (
-    <p>
-      The step <code>{incident.incident.id.effectId.elementId}</code> is in the process <code>{called.processId}</code>, version {called.version}, which
-      has a file of its own. It is not in the diagram of <code>{incident.hostingInstance.definition.processId}</code>. The page of the
-      process <code>{called.processId}</code> under Definitions shows its diagram.
-    </p>
-  );
+/** The step in the diagram of the file it came with. Another file's can have a step with the same ID. */
+function IncidentDiagram({ api, incident: { hostingInstance: { definition }, incident: { calledProcess, id: { effectId: { elementId } } } } }: Readonly<{
+  api: IncidentDetailPageProps["definitionApi"];
+  incident: PublicIncident;
+}>) {
+  const highlight = { elementId, markerKind: BpmnDiagramMarkerKind.Incident };
+  return calledProcess === undefined ? <DefinitionDiagram api={api} definition={definition} highlight={highlight} />
+    : <CalledDiagram api={api} hosting={definition} called={calledProcess} highlight={highlight} />;
 }
 
 const repeatedRetryWarningId = "incident-repeated-retry-warning";
