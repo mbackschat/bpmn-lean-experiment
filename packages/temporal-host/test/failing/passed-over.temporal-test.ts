@@ -75,7 +75,9 @@ async function hangingDuring(queue: string, work: () => Promise<void>): Promise<
   let queries = 0;
   const polling = (async () => {
     while (!over.signal.aborted) {
-      const { query } = await connection.withAbortSignal(over.signal, () => workflowService.pollWorkflowTaskQueue({ namespace, taskQueue: { name: queue }, identity: "hangs" }));
+      // The server refuses a poll without a deadline, and answers one that found no task with an empty token.
+      const { query } = await connection.withAbortSignal(over.signal, () => connection.withDeadline(Date.now() + 30_000, () =>
+        workflowService.pollWorkflowTaskQueue({ namespace, taskQueue: { name: queue }, identity: "hangs" })));
       if (query != null) queries += 1;
     }
   })().catch((error: unknown) => { if (!over.signal.aborted) throw error; });
