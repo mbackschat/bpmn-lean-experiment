@@ -33,6 +33,8 @@ It is a whole number of milliseconds from a second to a day. A changed one holds
 
 **Run a long calculation in a `worker_threads` thread or in a process of its own.** One thread serves all handlers of your program. While one of them calculates without a pause, none of the others goes on, and nobody tells Temporal that the program still lives. After about 60 seconds Temporal takes all its calls for lost and makes them again. The calculation then begins anew each time, for ever, and its answer no longer counts.
 
+**Write a line to your log when a call begins and one when it ends,** with the instance and the step, which `occurrence` names. A program that hangs or is ended writes nothing afterwards. The Incidents page then tells every step whose calls were lost with it and cannot tell which of them stopped it. It is one of those that began and did not end.
+
 **Do not let one call last for hours.** A busy instance may have to wait for it before it starts any other step, and its callers may be refused meanwhile. Start the long work with a short call, and let a Message tell the process that it is done.
 
 ### What it answers

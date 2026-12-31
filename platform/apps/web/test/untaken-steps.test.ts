@@ -76,11 +76,12 @@ test("a service that does not answer is told as that, with a time that is only t
   assert.doesNotMatch(render({ handlers: [line()] }), /At least since/u);
 });
 
-test("a step whose calls are lost with their Worker is told with what a person can do", () => {
+test("a step whose calls are lost with their program is told with what to do, and as one that need not be the cause", () => {
   const html = render({ handlers: [line({ reason: "workerLost" })] }).replaceAll("&#x27;", "'");
-  for (const text of ["This step was called at least five times without a result, and at the last call its Worker gave no sign of life any more: it ended, hangs or lost its connection to Temporal",
-    "Look at the program that serves this handler and restart it", "an input of this step may be the cause", "end the Process instance with Cancel Process",
-    "At least since <time", "or the Workers that take them are lost"]) assert.ok(html.includes(text), text);
+  const inOrder = ["This step was called at least five times without a result. At the last call that ended", "gave no sign of life any more",
+    "Restart that program.", "this step need not be the cause", "in that program's own log", "Use Cancel Process only for an instance that is known to be the cause."];
+  assert.deepEqual(inOrder.map((text) => html.indexOf(text)).toSorted((left, right) => left - right), inOrder.map((text) => html.indexOf(text)));
+  for (const text of [...inOrder, "At least since <time", "or the Workers that take them are lost"]) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /no Worker has taken|<button/iu);
 });
 
