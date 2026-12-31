@@ -15,6 +15,7 @@ export enum FixtureIncidentCollectionState {
   Unsupported = "unsupported",
   Held = "held",
   Untaken = "untaken",
+  Waiting = "waiting",
   Incomplete = "incomplete",
   NewInstance = "newInstance",
   /** Somebody acted on an instance after it was read, so that whatever is left of it may be over. */
@@ -270,6 +271,23 @@ async function fulfillIncidentCollection(
         handler: descriptor, reason: "unanswered", steps: 1, instances: 1, since: "2026-12-28T01:00:00.000Z",
         places: [{ processId, version, calledProcessId: null, elementId, among: false }], morePlaces: 0, example: hostingInstance,
       }] } });
+    }
+    case FixtureIncidentCollectionState.Waiting: {
+      const { hostingInstance, incident: { id: { effectId } } } = primaryIncident;
+      const awaited = { ...effectId, elementId: operationsFixtureLabels.secondElement };
+      return json(route, { incidents: [], waitingSteps: {
+        moreInstances: 3, moreNotKnown: 0, notKnown: [{ ...hostingInstance, processInstanceId: operationsFixtureLabels.secondProcess }],
+        instances: [{
+          cause: "calls", hostingInstance, occurrence: effectId, stepName: "Transmit validated onboarding", dueAt: "2026-12-28T00:00:00.000Z", moreSteps: 2,
+          awaitedSteps: [{ occurrence: awaited }], moreAwaitedCalls: 41,
+        }, {
+          cause: "earlierSignals", hostingInstance: { ...hostingInstance, processInstanceId: "waits-for-its-signals" }, occurrence: effectId,
+          stepName: "Remind onboarding owner", dueAt: "2026-12-28T00:05:00.000Z", moreSteps: 0,
+        }, {
+          cause: "earlierDates", hostingInstance: { ...hostingInstance, processInstanceId: "waits-for-its-dates" }, occurrence: effectId,
+          stepName: "Close onboarding", dueAt: "2026-12-28T00:10:00.000Z", moreSteps: 0, follows: { occurrence: awaited, stepName: "Remind onboarding owner" },
+        }],
+      } });
     }
     case FixtureIncidentCollectionState.Incomplete: {
       const sinceEpochMs = 1_798_372_800_000;

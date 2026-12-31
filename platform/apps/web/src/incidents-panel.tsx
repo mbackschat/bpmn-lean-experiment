@@ -1,7 +1,7 @@
 import { createRef, useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import type { PublicAgedReadings, PublicIncident, PublicIncidentSnapshot, PublicListedHeldStep, PublicUnreadInstances, PublicUnsupportedIncident, PublicUntakenSteps } from "@bpmn-lean/platform-contracts";
+import type { PublicAgedReadings, PublicIncident, PublicIncidentSnapshot, PublicListedHeldStep, PublicUnreadInstances, PublicUnsupportedIncident, PublicUntakenSteps, PublicWaitingSteps } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import {
@@ -47,6 +47,7 @@ import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
 import { AgedReadings, awaitsReadings, CheckedInstances, LostRecords, NewInstances, NotReadAgain, OldReading, OmittedEntries, UnreadInstances } from "./unread-instances.tsx";
 import { UnsupportedIncidents } from "./unsupported-incidents.tsx";
 import { UntakenStepsSection } from "./untaken-steps.tsx";
+import { WaitingStepsSection } from "./waiting-steps.tsx";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 
 export type IncidentsPanelProps = Readonly<{
@@ -66,6 +67,7 @@ export function IncidentsPanel({
   const [unsupported, setUnsupported] = useState<readonly PublicUnsupportedIncident[]>([]);
   const [held, setHeld] = useState<readonly PublicListedHeldStep[]>([]);
   const [untaken, setUntaken] = useState<PublicUntakenSteps | null>(null);
+  const [waiting, setWaiting] = useState<PublicWaitingSteps | null>(null);
   const [unread, setUnread] = useState<PublicUnreadInstances | null>(null);
   const [aged, setAged] = useState<PublicAgedReadings | null>(null);
   const [age, setAge] = useState<AnswerAge>();
@@ -118,6 +120,7 @@ export function IncidentsPanel({
     setUnsupported(snapshot.unsupportedIncidents ?? []);
     setHeld(snapshot.heldSteps ?? []);
     setUntaken(snapshot.untakenSteps ?? null);
+    setWaiting(snapshot.waitingSteps ?? null);
     setUnread(snapshot.unread ?? null);
     setAged(snapshot.aged ?? null);
     setAge(snapshot.age);
@@ -355,7 +358,7 @@ export function IncidentsPanel({
   return (
     <IncidentsOverview
       find={find} onFind={seek} result={isAnswered ? answered?.result ?? null : null}
-      incidents={isAnswered ? incidents : []} unsupported={isAnswered ? unsupported : []} held={isAnswered ? held : []} untaken={untaken} unread={unread} aged={aged} oldSinceEpochMs={oldSinceEpochMs} askedSinceEpochMs={askedSinceEpochMs} lostRecords={lostRecords} lostTaskRecords={lostTaskRecords} omitted={isAnswered ? omitted : {}} failing={failing} losses={losses} stopped={stopped} olderStopped={olderStopped} isStoppedAged={isStoppedAged} loadOlderStopped={() => { void loadOlderStopped(); }} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
+      incidents={isAnswered ? incidents : []} unsupported={isAnswered ? unsupported : []} held={isAnswered ? held : []} untaken={untaken} waiting={waiting} unread={unread} aged={aged} oldSinceEpochMs={oldSinceEpochMs} askedSinceEpochMs={askedSinceEpochMs} lostRecords={lostRecords} lostTaskRecords={lostTaskRecords} omitted={isAnswered ? omitted : {}} failing={failing} losses={losses} stopped={stopped} olderStopped={olderStopped} isStoppedAged={isStoppedAged} loadOlderStopped={() => { void loadOlderStopped(); }} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
       loading={loading || (!isAnswered && error === null)} shown={readAtMs !== null && isAnswered} notReadSinceMs={isFailing && error === null ? readAtMs : null} oldSinceMs={isReadingOld && (!isFailing || loading) && error === null && isAnswered ? readAtMs : null} error={error} announcement={announcement} heading={heading} releases={releases}
       {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
       onSelect={(incident) => {
@@ -386,6 +389,7 @@ type IncidentsOverviewProps = Readonly<{
   unsupported: readonly PublicUnsupportedIncident[];
   held: readonly PublicListedHeldStep[];
   untaken: PublicUntakenSteps | null;
+  waiting: PublicWaitingSteps | null;
   unread: PublicUnreadInstances | null;
   aged: PublicAgedReadings | null;
   /** Since when the list may have changed, where it has become old on the page. */
@@ -423,12 +427,12 @@ type IncidentsOverviewProps = Readonly<{
 
 /** All that asks for an operator, on one page. Of an empty page it says so, unless something else on it does. */
 export function IncidentsOverview({
-  find, onFind, result, incidents, unsupported, held, untaken, unread, aged, oldSinceEpochMs = null, askedSinceEpochMs = null, lostRecords, lostTaskRecords, omitted, failing, losses, stopped, olderStopped = "idle", isStoppedAged = false, loadOlderStopped, engine, search, unknown, instanceReleases, loading, shown, notReadSinceMs, oldSinceMs, error, announcement, heading, releases, openInstance, onSelect, rowRef,
+  find, onFind, result, incidents, unsupported, held, untaken, waiting, unread, aged, oldSinceEpochMs = null, askedSinceEpochMs = null, lostRecords, lostTaskRecords, omitted, failing, losses, stopped, olderStopped = "idle", isStoppedAged = false, loadOlderStopped, engine, search, unknown, instanceReleases, loading, shown, notReadSinceMs, oldSinceMs, error, announcement, heading, releases, openInstance, onSelect, rowRef,
 }: IncidentsOverviewProps) {
   const opening = openInstance === undefined ? {} : { openInstance };
   const urgent = mayLoseSteps(losses);
   const unknownSection = <UnknownInstancesSection view={unknown} releases={instanceReleases} {...opening} />;
-  const isEmpty = incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null;
+  const isEmpty = incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && waiting === null;
   const lossesSection = <HistoryLossesSection view={losses} {...opening} />;
   return (
     <section className={styles.panel} data-ui="incident-collection" aria-labelledby="current-incidents-heading">
@@ -463,9 +467,9 @@ export function IncidentsOverview({
           ? "The others appear as these are dealt with. The search above finds them too."
           : "Add a word to see fewer."}
       </OmittedEntries>
-      <LostRecords count={lostRecords} entries="incidents, held steps and untaken steps may be missing here">{lostTaskRecords === null ? lossHelp : null}</LostRecords>
+      <LostRecords count={lostRecords} entries="incidents, held steps, untaken steps and waiting steps may be missing here">{lostTaskRecords === null ? lossHelp : null}</LostRecords>
       <LostRecords count={lostTaskRecords} entries="tasks may be missing on the Work page">{lossHelp}</LostRecords>
-      {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps and untaken steps" />}
+      {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps, untaken steps and waiting steps" />}
       {find === undefined && (shown || !loading) && error === null && isEmpty && unread === null && lostRecords === null && !tellsFailingInstance(failing) && !tellsSignal(failing) && !tellsStandingEngine(failing) && scarceWaitingRoom(failing) === null && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
         ? <p className={styles.empty}>{aged === null && oldSinceEpochMs === null ? "No current incidents." : "There were no incidents then."}</p>
         : null}
@@ -476,7 +480,7 @@ export function IncidentsOverview({
       <WaitingRoomSection view={failing} />
       {urgent ? lossesSection : null}
       {incidents.length === 0 ? null : <IncidentCollection {...(find === undefined ? {} : { label: "Matching incidents" })} incidents={incidents} onSelect={onSelect} rowRef={rowRef} />}
-      <NewInstances unread={unread} entries="incidents, held steps and untaken steps" isEmpty={isEmpty} />
+      <NewInstances unread={unread} entries="incidents, held steps, untaken steps and waiting steps" isEmpty={isEmpty} />
       <FailingInstancesSection view={failing} {...opening} />
       <StoppedInstancesSection view={stopped} isAged={isStoppedAged} older={olderStopped} {...(loadOlderStopped === undefined ? {} : { loadOlder: loadOlderStopped })} {...opening} />
       <CutSignalsSection view={failing} {...opening} />
@@ -484,6 +488,7 @@ export function IncidentsOverview({
       {urgent ? null : lossesSection}
       {tellsUnknownInstance(unknown) ? null : unknownSection}
       <HeldSteps entries={held} releases={releases} />
+      {waiting === null ? null : <WaitingStepsSection waiting={waiting} {...opening} />}
       {untaken === null ? null : <UntakenStepsSection untaken={untaken} {...opening} />}
       {unsupported.length === 0 ? null : <UnsupportedIncidents entries={unsupported} />}
       <CheckedInstances sinceEpochMs={askedSinceEpochMs} />

@@ -10,7 +10,7 @@
  * way, by the life, the number and the occurrence it names.
  */
 import { scriptProtocol } from "@bpmn-lean/kernel";
-import { CapacityBound, NotTakenError, PopulationStandCause, capacityCode, scriptFailureReason, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type ScriptFailureReason, type UntakenReading, type WaitingRoom } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, NotTakenError, PopulationStandCause, capacityCode, scriptFailureReason, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type ScriptFailureReason, type UntakenReading, type WaitingRoom, type WaitingSteps } from "@bpmn-lean/temporal-host/host";
 
 import { commandIdentifierRefusal } from "./command-identifier.js";
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
@@ -45,7 +45,9 @@ export enum EngineIncidentObservationStatus {
 export type EngineIncidentObservationResult =
   | Readonly<{ status: EngineIncidentObservationStatus.Observed; incidents: readonly EngineIncidentWait[]; holds: readonly EngineHeldStep[]; untaken: UntakenReading;
       /** The service steps that start once another one of the instance ended or gave its slot back. */
-      waitingForSlot: number }>
+      waitingForSlot: number;
+      /** The due steps that wait until calls of the instance have ended, absent where none does. */
+      waitingSteps?: WaitingSteps }>
   | Readonly<{ status: EngineIncidentObservationStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{
       status: EngineIncidentObservationStatus.Closed | EngineIncidentObservationStatus.Unknown |
@@ -98,9 +100,12 @@ export async function observeEngineProcessIncidents(
 
 export async function openIncidents(host: EngineHost, observed: Observed, nowEpochMs: number): Promise<EngineIncidentObservationResult> {
   switch (observed.kind) {
-    case ObservedKind.Running:
+    case ObservedKind.Running: {
+      const waitingSteps = lateSteps(observed.snapshot.waitingSteps, nowEpochMs);
       return { status: EngineIncidentObservationStatus.Observed, incidents: observed.waits.incidents, holds: observed.holds,
-        untaken: await untakenSteps(host, observed, nowEpochMs), waitingForSlot: observed.snapshot.slots.waiting };
+        untaken: await untakenSteps(host, observed, nowEpochMs), waitingForSlot: observed.snapshot.slots.waiting,
+        ...(waitingSteps === undefined ? {} : { waitingSteps }) };
+    }
     case ObservedKind.Closed:
       return { status: EngineIncidentObservationStatus.Closed };
     case ObservedKind.Unknown:
@@ -110,6 +115,21 @@ export async function openIncidents(host: EngineHost, observed: Observed, nowEpo
     case ObservedKind.Unreadable:
       return { status: EngineIncidentObservationStatus.Unreadable, cause: observed.cause };
   }
+}
+
+/** A step that is due and waits is told once it is this late: what waits for a moment is nothing to act on. */
+const waitingToldAfterMs = 60_000;
+
+/**
+ * The waiting steps that are late enough to be told. The host tells every one at once, since its answer has no clock of its own.
+ * It sorts them by date, so where a listed step is left out, so is every step beyond the list. A date that is no number is not
+ * left out, so that whoever reads it tells the steps as not known.
+ */
+function lateSteps(waiting: WaitingSteps | undefined, nowEpochMs: number): WaitingSteps | undefined {
+  if (waiting === undefined) return undefined;
+  const [first, ...rest] = waiting.steps.filter(({ dueMs }) => !(nowEpochMs - dueMs < waitingToldAfterMs));
+  if (first === undefined) return undefined;
+  return { ...waiting, steps: [first, ...rest], moreSteps: rest.length + 1 === waiting.steps.length ? waiting.moreSteps : 0 };
 }
 
 /** An instance whose step the engine fails to carry out, five times in a row or more; `sinceEpochMs` is `null` where it is not known since when. */

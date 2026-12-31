@@ -41,8 +41,8 @@ function store() {
   const untaken = { handler: null, reason: "nextAttemptNotTaken", steps: 1, since: "2026-12-28T00:00:00.000Z", elements: [{ elementId: "Sum", calledProcessId: "Totals" }], among: false };
   const rows = () => {
     return [
-      row("read", 1, { ...storedIncident, read_at_epoch_ms: 999, unanswered_since_epoch_ms: null, fresh_at_epoch_ms: 999, unsupported_incidents_json: "[]", held_steps_json: JSON.stringify(held), later_actions: state.later.length === 0 ? null : state.later, untaken_steps_json: JSON.stringify({ known: true, untaken: [untaken] }) }),
-      row("silent", 2, { read_at_epoch_ms: null, unanswered_since_epoch_ms: 500, fresh_at_epoch_ms: null, unsupported_incidents_json: null, held_steps_json: null, untaken_steps_json: null }),
+      row("read", 1, { ...storedIncident, read_at_epoch_ms: 999, unanswered_since_epoch_ms: null, fresh_at_epoch_ms: 999, unsupported_incidents_json: "[]", held_steps_json: JSON.stringify(held), later_actions: state.later.length === 0 ? null : state.later, untaken_steps_json: JSON.stringify({ known: true, untaken: [untaken] }), waiting_steps_json: null }),
+      row("silent", 2, { read_at_epoch_ms: null, unanswered_since_epoch_ms: 500, fresh_at_epoch_ms: null, unsupported_incidents_json: null, held_steps_json: null, untaken_steps_json: null, waiting_steps_json: null }),
     ].filter(({ process_instance_id: id }) => !state.ended.has(id.toString()));
   };
   const reader = new PostgresqlIncidentSnapshotReader({

@@ -24,6 +24,9 @@ export {
   type ReleaseReceipt,
   type RunProcessArgs,
   type ToldHeldStep,
+  WaitingCause,
+  type WaitingStep,
+  type WaitingSteps,
 } from "./host-contract.js";
 export { canonicalJson } from "./canonical-json.js";
 export { keyUnusableCodes } from "./held-steps.js";

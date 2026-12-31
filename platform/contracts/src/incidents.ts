@@ -18,6 +18,7 @@ import type { ScriptFailure } from "./script-failures.js";
 import type { PublicUnreadInstances } from "./unread-instances.js";
 import type { PublicUnsupportedIncident } from "./unsupported-entries.js";
 import type { PublicUntakenSteps } from "./untaken-steps.js";
+import type { PublicWaitingSteps } from "./waiting-steps.js";
 
 /** Exact semantic identity of one engine-published effect occurrence, in the hosting instance or in one it called. */
 export type PublicEffectOccurrenceId = DeepReadonly<{
@@ -92,8 +93,10 @@ export type PublicListedIncident = PublicIncident & LaterActionMark & ListedStep
  * `unsupportedIncidents` is present exactly when an open incident cannot be presented; `incidents` never holds it.
  * `heldSteps` is present exactly when an open instance has a held step.
  * `untakenSteps` is present exactly when no Worker has taken a step of an open instance, or when that is not known of one that was read.
- * `unread` is present exactly when an open instance could not be read, so its incidents, held steps and untaken steps are missing here,
- * or has changed since.
+ * `waitingSteps` is present exactly when due steps of an open instance wait, or when that cannot be told of one; no search narrows
+ * it.
+ * `unread` is present exactly when an open instance could not be read, so its incidents, held steps, untaken and waiting steps are
+ * missing here, or has changed since.
  * `lostRecords` counts the instances whose own record the platform has lost, ended ones included; it is present exactly when
  * there are any that nobody has dealt with, and what they have may be missing here without a name. `lostTaskRecords` counts in the
  * same way those that the list of open tasks lacks: the two have records of their own.
@@ -112,6 +115,7 @@ export type PublicIncidentSnapshot = DeepReadonly<{
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
   heldSteps?: [PublicListedHeldStep, ...PublicListedHeldStep[]];
   untakenSteps?: PublicUntakenSteps;
+  waitingSteps?: PublicWaitingSteps;
   unread?: PublicUnreadInstances;
   lostRecords?: number;
   lostTaskRecords?: number;

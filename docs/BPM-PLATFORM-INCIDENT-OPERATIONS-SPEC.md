@@ -144,6 +144,8 @@ type PublicIncidentSnapshot = DeepReadonly<{
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
   heldSteps?: [PublicHeldStep, ...PublicHeldStep[]];
   untakenSteps?: PublicUntakenSteps;
+  /** The instances with due steps that wait. */
+  waitingSteps?: PublicWaitingSteps;
   unread?: PublicUnreadInstances;
   lostRecords?: number;
   lostTaskRecords?: number;
@@ -196,7 +198,7 @@ One instance that cannot be read keeps neither the incident list nor the work li
 
 Both storage modes tell a record that cannot be read in this way, one claim of a task and one stored time included, whatever the reason: one that is damaged, or a sound one at which the program makes a mistake. Only the server's log says which it is, once for each instance: damage by the diagnosis of the list, a mistake by one of its own that asks to repair nothing and names the class of the error. The same holds for the search, the unknown and the stopped instances, the incomplete histories and the past releases. Whoever asks for a single instance at which the program makes a mistake gets 500 `internalFailure`. The note holds no message, no value and no damaged place; those stay in the operator's records. The detail of one entry and the actions on it [need no list](#one-entry-without-the-list). The page says above the entries that the list is incomplete, and never calls it empty while something is missing. If the engine stops answering for everybody, the list stays [as it was](#how-old-a-list-is). It is unavailable as a whole only where nothing was ever read.
 
-Instances whose reading is to come are no failure, so the pages tell them apart from the others in one line behind the entries: "Updating 2 Process instances. Some entries may have changed." On an empty page it is "Checking 2 Process instances for new tasks.", and on the Incidents page "for incidents, held steps and untaken steps". The cause does not tell a new instance from one that an operator acted on, so the line does not say that an instance was never read. Instances with a completed task count in it only where the page shows no entry. Beside entries the line would else come and go with everybody's work; there each entry of such an instance [says it of itself](#how-much-a-list-covers). The line names no instance and is not announced to assistive technology, because it can change with every reading.
+Instances whose reading is to come are no failure, so the pages tell them apart from the others in one line behind the entries: "Updating 2 Process instances. Some entries may have changed." On an empty page it is "Checking 2 Process instances for new tasks.", and on the Incidents page "for incidents, held steps, untaken steps and waiting steps". The cause does not tell a new instance from one that an operator acted on, so the line does not say that an instance was never read. Instances with a completed task count in it only where the page shows no entry. Beside entries the line would else come and go with everybody's work; there each entry of such an instance [says it of itself](#how-much-a-list-covers). The line names no instance and is not announced to assistive technology, because it can change with every reading.
 
 **Lost records.** In shared mode the platform counts the instances it registers. Where registrations are gone from its database, by a failing disk or because somebody deleted rows, both lists go on with the others and carry `lostRecords`, the number that is gone. The two lists have registrations of their own, so the incident list carries `lostTaskRecords` as well, the number that is gone for the tasks, and the Incidents page tells both. Everyone who may read the list is told it. Whether such an instance has ended or still has a task, and which one it is, nobody can tell from what is left there, so the page says in one line above the entries that something may be missing, never calls the list concerned empty, and says to operators [what they can do](BACKUP-AND-RESTORE-GUIDE.md#if-records-of-instances-are-lost). The server's log names the loss once, and again when more is lost. The number does not go down by itself, also when an instance is recorded again: it gets a new number then, and nothing tells whose the missing ones were. An operator who has dealt with the loss [says so in the database](BACKUP-AND-RESTORE-GUIDE.md#if-records-of-instances-are-lost), which keeps for each list how many losses are settled. The notices then end, and what is lost later is told again. Whoever deletes records on purpose has to settle their number in the same transaction. The history of every other instance stays available; asked for an instance without a record, the platform answers 503 and not 404, since it may be a lost one. The [step metrics](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#platform-consumption) of every version stay available too and carry the number, those whose sums still hold such an instance also after the loss is settled. Local mode does not count its instances and cannot notice such a loss.
 
@@ -469,9 +471,60 @@ One missing Worker can stop thousands of steps, so there is one line for each ha
 
 A place names the Process and version of the hosting instance. For a step of a Process that instance called, `calledProcessId` names that Process, since the step stands in its model and not in the hosting one.
 
-What is not known never passes for none. `unknownInstances` counts the instances that were read while the engine could not tell of every step: Temporal gave no usable answer, somebody paused the Activity of a step there, or the stored reading is older than this feature. The snapshot carries `untakenSteps` exactly when it has a line or such an instance, and the page says for how many instances it is not known. An instance that could not be read at all stands in `unread` instead.
+What is not known never passes for none. `unknownInstances` counts the instances that were read while the engine could not tell of every step: Temporal gave no usable answer, somebody paused the Activity of a step there, the stored reading is older than this feature, or what was told or stored of these steps [cannot be read](#steps-that-are-due-and-wait). The snapshot carries `untakenSteps` exactly when it has a line or such an instance, and the page says for how many instances it is not known. An instance that could not be read at all stands in `unread` instead.
 
 A local list asks when it is read. A shared list tells what the instance's last observation found, five minutes counted at that moment, and `untaken_steps_json` of the stored reading keeps it.
+
+### Steps that are due and wait
+
+A step that is due does not always run at once. Each waiting step has a cause, and where several hold for one step the engine names the first in this order:
+
+| `cause` | Why the step waits |
+|---|---|
+| `calls` | The engine has done nearly as much for the instance as it may without a fresh start, and cannot make that start while a step of the instance has not finished. What becomes due then waits, a Timer, an automatic step and the repeat of a failed step alike, until every unfinished step has finished. |
+| `earlierDates` | A Timer waits behind another that is due before it. `follows` names the open Timer step due first among those it waits behind. |
+| `earlierSignals` | The Signals that the instance sent earlier are delivered first. |
+
+A step is listed once it is a minute late, whatever it waits for. The engine tells it from the moment it waits; `engine-api` leaves out the less late ones, and counts none beyond the listed where it left one out.
+
+That is no failure and there is no operation on it. The steps go on by themselves, except where dates never end, as in a loop that repeats a date already passed, which only Cancel Process ends. A wait for earlier dates or Signals can last long, as while the engine takes no Messages and new starts. Cancel Process is committed but not confirmed while the engine does not answer the instance's Signals, so the page does not offer it for `earlierSignals`.
+
+The list tells instances and not steps, one entry for each, that of the step due first:
+
+```ts
+type PublicWaitingSteps = DeepReadonly<{
+  instances: (LaterActionMark & {
+    hostingInstance: PublicProcessInstanceIdentity;
+    /** The waiting step that was due first; one of a called Process is in the called instance. */
+    occurrence: PublicHeldStepId["occurrence"];
+    stepName?: string;
+    dueAt: string;
+    /** How many other steps of the instance wait, for whichever cause. */
+    moreSteps: number;
+  } & (
+    | {
+      cause: "calls";
+      /** At most three of the unfinished steps, each once. */
+      awaitedSteps: { occurrence: PublicHeldStepId["occurrence"]; stepName?: string }[];
+      /** How many runs have not finished beyond one of each step named. */
+      moreAwaitedCalls: number;
+    }
+    /** The step that it follows, by its ID where the file of the instance has no name for it. */
+    | { cause: "earlierDates"; follows: { occurrence: PublicHeldStepId["occurrence"]; stepName?: string } }
+    | { cause: "earlierSignals" }
+  ))[];
+  moreInstances: number;
+  /** The instances of which this cannot be told. */
+  notKnown: PublicProcessInstanceIdentity[];
+  moreNotKnown: number;
+}>;
+```
+
+The engine's answer and the stored reading hold more than the list shows: `steps`, at most 64 waiting steps with `occurrence`, `dueAt`, `cause` and for `earlierDates` `follows`, the one due first first; `moreSteps` for those beyond; and `awaitedCalls` with `moreAwaitedCalls`, at least one call where a listed step waits for calls. The page of a Process instance shows a waiting Timer among its open waits, without its date or why it waits.
+
+`waitingSteps` is present exactly when it names an instance. `instances` stands in the order of `dueAt` and `notKnown` in that of the instance IDs; each holds at most 64, and the count beside it the others. The entries do not count toward the 500, a search does not narrow them, and the page is not called empty while there is one. The page says of each instance why its first step waits; the words for `calls` hold for every kind of step, a Script and a step that no Worker has taken too. An instance that could not be read at all stands in `unread` instead.
+
+The untaken and the waiting steps only tell of waiting, so each is read by itself. Where the engine's answer or the stored value of one of them cannot be read, the instance keeps its incidents, held steps and tasks and everything that can be done with them: its untaken steps count in `unknownInstances`, or it stands in `notKnown`, and the log of the server or of the recovery Worker says why.
 
 ### Steps the engine fails to carry out
 

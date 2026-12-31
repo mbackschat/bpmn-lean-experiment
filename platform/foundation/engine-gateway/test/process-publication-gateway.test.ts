@@ -22,14 +22,19 @@ test("an instance without a committed step is asked for again, only one the engi
   };
   for (const processInstanceId of ["started", "unheard-of"]) {
     const place = { locator: locators.canonicalLocator(processInstanceId), definition, processInstanceId, afterRevision: 0 };
-    const { mark, running, revision, activities, ...parts } = await new BpmnProcessReadingGateway(host).read(place);
+    const { mark, running, revision, activities, lookAgainAtMs, ...parts } = await new BpmnProcessReadingGateway(host).read(place);
     const incidents = await new BpmnProcessOperationsGateway(host).observeIncidents({ ...place, hostingProcessInstanceId: processInstanceId });
     assert.deepEqual(parts, {
       work: await locators.observeOpenWork({ ...place, hostingProcessInstanceId: processInstanceId }), incidents,
       execution: await new BpmnProcessExecutionPublicationGateway(host).observe(place), occurrences: await new BpmnProcessFlowNodeOccurrenceGateway(host).observe(place),
     }, "one reading tells what the four single questions do");
-    assert.deepEqual([typeof mark, running, revision !== null, activities], processInstanceId === "started" ? ["string", true, true, false] : ["object", false, false, false]);
+    assert.deepEqual([typeof mark, running, revision !== null, activities, lookAgainAtMs], processInstanceId === "started" ? ["string", true, true, false, null] : ["object", false, false, false, null]);
   }
+  // A time that the host names comes with the reading, so that the instance is read again though nothing changes its mark.
+  const view = host.processes.hostView.bind(host.processes);
+  host.processes.hostView = async (id) => ({ ...await view(id), lookAgainAtMs: 5_000 });
+  assert.equal((await new BpmnProcessReadingGateway(host).read({ locator: locators.canonicalLocator("started"), definition, processInstanceId: "started", afterRevision: 0 })).lookAgainAtMs, 5_000);
+  host.processes.hostView = view;
   for (const gateway of [new BpmnProcessExecutionPublicationGateway(host), new BpmnProcessFlowNodeOccurrenceGateway(host)]) {
     const observe = async (processInstanceId: string) =>
       await gateway.observe({ locator: locators.canonicalLocator(processInstanceId), definition, processInstanceId, afterRevision: 0 });

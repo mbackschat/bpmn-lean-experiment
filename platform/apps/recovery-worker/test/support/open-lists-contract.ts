@@ -59,6 +59,46 @@ async function standingStill(runtime: PostgresqlRuntime, becomes: "reviewed" | "
 }
 
 export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRuntime) => Promise<void>>> = {
+  "a step that waits for a call is stored with its instance and listed until its reading tells none, is unusable or its instance ends": async (runtime) => {
+    const p = openLists(runtime);
+    const [incidents] = p.lists();
+    await p.start("waits", "other");
+    assert.equal(await p.look(), null);
+    await p.turn();
+    const waiting = async () => (await incidents.read()).waiting;
+    assert.deepEqual(await waiting(), [["waits", "Remind"]]);
+    for (const [change, expected] of [
+      [() => { p.engine.lets = false; }, []],
+      [() => { p.engine.lets = true; }, [["waits", "Remind"]]],
+      [() => { p.engine.states.set("waits", "unreadable"); }, []],
+      [() => { p.engine.states.set("waits", "running"); }, [["waits", "Remind"]]],
+      [() => { p.engine.states.set("waits", "closed"); }, []],
+    ] as const) {
+      change();
+      p.engine.step("waits");
+      assert.equal(await p.look(), null);
+      // An instance whose answer could not be used is asked again only after a pause.
+      await p.pass(maxAgeMs);
+      await p.turn();
+      assert.deepEqual(await waiting(), expected);
+    }
+  },
+  "what cannot be read of an instance's waiting steps leaves its incident listed, says that they are not known and is reported": async (runtime) => {
+    const p = openLists(runtime);
+    const [incidents] = p.lists();
+    p.engine.isGarbled = true;
+    await p.start("waits", "other");
+    assert.equal(await p.look(), null);
+    const causes: unknown[] = [];
+    for (const key of await p.due()) {
+      const outcome = await p.prepare(key);
+      if (outcome.cause !== null) causes.push(outcome.cause.error);
+      await p.store(outcome);
+    }
+    const { told, unread, waiting, notKnown } = await incidents.read();
+    assert.deepEqual([told.toSorted(), unread, waiting, notKnown], [["other", "waits"], [], [], ["waits"]]);
+    assert.deepEqual(causes.map((error) => error instanceof DiagnosedFailure && [error.diagnosis, error.processInstanceId]), [[FailureDiagnosis.StepNoticesUnreadable, "waits"]]);
+  },
   "nothing is told before the first look, and from then on each open instance is told as not read yet until its own reading is through": async (runtime) => {
     const p = openLists(runtime);
     const lists = p.lists();
@@ -542,6 +582,27 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     assert.deepEqual(await p.turn(), []);
     await p.pass(2_000);
     assert.deepEqual([await p.turn(), (await incidents.read()).aged], [["calls"], undefined], "soon enough for lists that may be 30 seconds old");
+  },
+
+  "an instance whose engine names a time is read again as one with an Activity out, so that its reading stays young": async (runtime) => {
+    const p = openLists(runtime);
+    const [incidents] = p.lists();
+    await p.start("later");
+    assert.equal(await p.look(), null);
+    p.engine.lookAgainInMs = 45_000;
+    await p.turn();
+    // The list shows the mark of the step that was read, so only the named time brings the instance back.
+    assert.equal(await p.look(), null);
+    await p.pass(19_000);
+    assert.deepEqual(await p.turn(), []);
+    await p.pass(2_000);
+    await p.look();
+    assert.deepEqual([await p.turn(), (await incidents.read()).aged], [["later"], undefined], "before the named time, or the list would call the reading old");
+    p.engine.lookAgainInMs = null;
+    await p.pass(21_000);
+    assert.deepEqual(await p.turn(), ["later"], "the time that was named before the last answer");
+    await p.pass(61_000);
+    assert.deepEqual(await p.turn(), []);
   },
 
   "an instance without an answer is told as such since its first question, and one that was read before keeps what was read": async (runtime) => {

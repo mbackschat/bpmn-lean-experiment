@@ -66,7 +66,6 @@ if (connectionString === undefined) {
       "UPDATE bpmn_platform.operate_open_incidents SET incident_element_id = 'x'",
       "UPDATE bpmn_platform.operate_process_instances SET process_id = 'x'",
       "UPDATE bpmn_platform.operate_instance_readings SET held_steps_json = '[ ]'",
-      `UPDATE bpmn_platform.operate_instance_readings SET untaken_steps_json = '{ "known": true, "untaken": [] }'`,
       "UPDATE bpmn_platform.operate_instance_readings SET unread_cause = 'unreadable', unread_since_epoch_ms = 1, untaken_steps_json = NULL",
     ]) {
       await resetOperateDatabase(runtime);
@@ -79,6 +78,17 @@ if (connectionString === undefined) {
       const [incidents] = await unreadIn(reported);
       const { unread } = (await reader({ reported: [] }).read()).value;
       assert.deepEqual([incidents, unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), reported.map(({ diagnosis }) => diagnosis)], [1, [["unreadable", 1]], [FailureDiagnosis.IncidentsUnreadable]], damage);
+    }
+  });
+
+  test("a damaged column of steps that only wait leaves the instance's incident listed and is reported", async () => {
+    for (const damage of ["waiting_steps_json = '{}'", `untaken_steps_json = '{ "known": true, "untaken": [] }'`]) {
+      await resetOperateDatabase(runtime);
+      await repository.recordConfirmed(processPublication("damaged"));
+      await storeIncidents(runtime, "damaged", { incidents: [failedEffect("damaged", "Pay")] });
+      await runtime.query({ text: `UPDATE bpmn_platform.operate_instance_readings SET ${damage}` });
+      const reported: DiagnosedFailure[] = [];
+      assert.deepEqual([await unreadIn(reported), reported.map(({ diagnosis }) => diagnosis)], [[1, []], [FailureDiagnosis.StepNoticesUnreadable]], damage);
     }
   });
 
