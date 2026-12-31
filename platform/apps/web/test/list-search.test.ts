@@ -37,7 +37,7 @@ test("a search among the incidents counts both kinds, and one without a match le
     "Found: 1 incident and 1 held step. 2 more matches stand under “Open incidents that cannot be shown here”.");
   assert.deepEqual(incidentSearchResult("4711", { incidents: [] }), {
     sentence: "No matches found in the current incidents and held steps.",
-    reasons: ["Names of steps are not searched here. Use the step ID from the diagram.", "Business keys are not searched here. Find the instance by its key under Process instances, then search here by its ID."],
+    reasons: ["Names of steps are not searched here. Use the step ID from the BPMN model.", "Business keys are not searched here. Find the instance by its key under Process instances, then search here by its ID."],
   });
   assert.equal(incidentSearchResult("4711", { incidents: [], unread }).sentence, "No matches found so far.");
 });

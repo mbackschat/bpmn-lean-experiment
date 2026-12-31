@@ -232,7 +232,7 @@ So an instance registered later never takes the place of an entry that waits wit
 Decided 2026-12-31. The field "Find an incident or held step" works as [the one above the tasks](BPM-PLATFORM-HUMAN-WORK-SPEC.md#finding-a-task) does, on the server, among all entries before the cut to 500, and in the address of the page. Every word must occur in the step's element ID, the process ID, or the ID of the started instance or the called one the step belongs to.
 
 - It finds incidents, held steps and the incidents that cannot be shown. The result counts the last apart: "Found: 1 incident. 1 more match stands under “Open incidents that cannot be shown here”." The other parts of the page, untaken steps included, stay as they are, and the field says that they are not searched.
-- The name of a step finds nothing here, because the engine publishes an incident with the step's ID alone. An answer without a match says so: "Names of steps are not searched here. Use the step ID from the diagram."
+- The name of a step finds nothing here, because the engine publishes an incident with the step's ID alone. An answer without a match says so: "Names of steps are not searched here. Use the step ID from the BPMN model."
 - A business key finds nothing here, because this list shows none. An answer without a match says so and names the way: find the instance by its key under Process instances, then search here by its ID.
 - An incident is published without a message or any text of its failure, so there is none to search.
 - A release of a held step that was refused, or whose outcome is unknown, looks at the whole list afterwards. That the hold is not among the matches would not prove that it is over.
