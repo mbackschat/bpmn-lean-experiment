@@ -38,7 +38,7 @@ export function UnsupportedTasks({ entries }: Readonly<{ entries: readonly Publi
 }
 
 export function UnsupportedIncidents({ entries }: Readonly<{ entries: readonly PublicUnsupportedIncident[] }>) {
-  return <UnsupportedEntries entries={entries} reasonOf={incidentReason} heading={unshownHeadings.incidents} remedy="There is no action here for one of them alone." />;
+  return <UnsupportedEntries entries={entries} reasonOf={incidentReason} heading={unshownHeadings.incidents} remedy="There is no action here for one of them alone. You can cancel the Process instance under Operations, Process instances." />;
 }
 
 type Row<Entry extends UnsupportedEntry<string>> = Readonly<{ id: string; notice: PublicUnsupportedEntry<Entry> }>;

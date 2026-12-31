@@ -49,8 +49,8 @@ class ReservedInstances extends InMemoryConfirmedProcessInstanceRepository {
 /** A profile of the standard's reading alone, whose options differ from those of `profile`. */
 export const standardReading = "standard-reading";
 
-/** `engineHost` is another platform's, for two stores over one engine; `Gateway` the double that takes files which call processes of others. */
-export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ taskQueue: "decision-files", now: () => 1_000 }).host, Gateway = BpmnEngineGateway, databaseFile = ":memory:") {
+/** `engineHost` is another platform's, for two stores over one engine. */
+export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ taskQueue: "decision-files", now: () => 1_000 }).host, databaseFile = ":memory:") {
   const content = new Map<string, Uint8Array>();
   const artifacts: ExactArtifactStore = {
     put: async ({ sha256: digest, bytes }) => { content.set(digest, Uint8Array.from(bytes)); return { status: "stored" }; },
@@ -58,7 +58,7 @@ export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ ta
   };
   const host = engineHost;
   const relations = (id: string) => id === standardReading ? [] : profile.bpmn.relationships;
-  const engine = new Gateway({ ...limits, host, profileRelations: relations });
+  const engine = new BpmnEngineGateway({ ...limits, host, profileRelations: relations });
   const context = gatewayContext(limits, host, relations);
   // PostgreSQL's foreign key. SQLite has none, as its artifacts are files outside the database.
   const definitions = new class extends SqliteDefinitionRepository {

@@ -1,7 +1,8 @@
 /**
- * The parts of an installation as an operator runs them, for a restore of either database: a Temporal server that keeps its state in
+ * The parts of an installation as an operator runs them, whose databases a test can put back or change: a Temporal server that keeps its state in
  * a file, one engine Worker, and the migration, the platform's server and its recovery Worker as processes of their own over PostgreSQL.
  */
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
@@ -11,7 +12,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { engineProcessWorkflowId } from "@bpmn-lean/engine-api";
-import { enginePopulationPath, instanceSearchPath } from "@bpmn-lean/platform-contracts";
+import { decodeWorkClaimResult, decodeWorkCompletionResult, enginePopulationPath, instanceSearchPath, workTaskClaimPath, workTaskCompletionPath } from "@bpmn-lean/platform-contracts";
+import type { PublicWorkTaskId } from "@bpmn-lean/platform-contracts";
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { showcaseEngineDeploymentEnvironment } from "../../../engine-deployment.ts";
@@ -165,6 +167,52 @@ export async function withPlatform<Result>(connectionString: string, temporal: T
   } finally {
     await Promise.all(parts.map(async ({ stop }) => { await stop(); }));
   }
+}
+
+/** Copies the database `from` of the server at `base`, to which nobody may be connected; a connection can end a moment later than its process. */
+export async function copyDatabase(base: string, from: string, to: string): Promise<void> {
+  await withDatabase(base, async (sql) => {
+    for (let left = 20; ; left -= 1) {
+      try {
+        await sql(`CREATE DATABASE ${to} TEMPLATE ${from}`);
+        return;
+      } catch (error: unknown) {
+        if (left === 0) throw error;
+        await delay(250);
+      }
+    }
+  });
+}
+
+/**
+ * Lets ten minutes pass for the search as soon as it rests: every time that it keeps moves back, how far it searched with the others,
+ * since no round begins before that is ten minutes old. An instance that a caller began just before is taken up only in the second one.
+ */
+export async function letTenMinutesPass(database: string): Promise<void> {
+  await withDatabase(database, async (sql) => await sql(`
+    WITH passed AS (
+      UPDATE bpmn_platform.operate_instance_search
+      SET rests_until_epoch_ms = rests_until_epoch_ms - 600000, searched_to_epoch_ms = searched_to_epoch_ms - 600000, revision = revision + 1
+      WHERE rests_until_epoch_ms > floor(extract(epoch FROM clock_timestamp()) * 1000)
+      RETURNING 1
+    )
+    UPDATE bpmn_platform.operate_unrecorded_instances SET asks_at_epoch_ms = greatest(0, asks_at_epoch_ms - 600000) WHERE EXISTS (SELECT 1 FROM passed)
+  `));
+}
+
+/** Claims and completes a task that nobody claimed before; an answer that is not final yet is asked for again under the same identity. */
+export async function completeTask({ ask }: Platform, taskId: PublicWorkTaskId, action: string, submittedValues: readonly object[]): Promise<void> {
+  const json = (value: object) => ({ type: "application/json", content: JSON.stringify(value) });
+  const claimed = await ask("PUT", workTaskClaimPath(taskId), json({ actionId: `claim-${action}`, expectedGeneration: 0 }));
+  assert.equal(claimed.status, 201, JSON.stringify(claimed.body));
+  const completion = json({ taskId, expectedClaimGeneration: decodeWorkClaimResult(claimed.body).claim.generation, submittedValues });
+  let completed = await ask("PUT", workTaskCompletionPath(action), completion);
+  for (let left = 40; completed.status === 202 && left > 0; left -= 1) {
+    await delay(250);
+    completed = await ask("PUT", workTaskCompletionPath(action), completion);
+  }
+  assert.equal(completed.status, 200, JSON.stringify(completed.body));
+  assert.equal(decodeWorkCompletionResult(completed.body).state, "committed");
 }
 
 /** How far the search for instances came, for whoever reads a red run: its rows, and what the platform tells of it and of the engine. */

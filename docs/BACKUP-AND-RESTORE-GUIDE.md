@@ -69,6 +69,7 @@ A task that somebody claims and completes is two actions. The last row was measu
 3. **Put the database back,** and use the release that the backup belongs to. For a later release, [run its migrations](../platform/apps/postgresql-migrate/README.md#before-a-migration) first.
 4. **Check the address, the Namespace and the Task Queue** in the settings of Product 2. They have to be the ones from before.
 5. **Start the recovery Workers and the servers, and let only operators in until step 9 is done.** If you cannot keep the others out, tell them to start and deploy nothing until then. An instance that is still missing looks like one that was never started, and whoever starts it again gets a second one. Leave the programs of step 1 stopped.
+   - **If a version waited for the engine at the time of the backup, start only the servers for now.** `SELECT convert_from(process_id, 'UTF8'), version FROM bpmn_platform.definition_versions EXCEPT SELECT convert_from(process_id, 'UTF8'), version FROM bpmn_platform.definition_engine_registrations;` names such versions. The recovery Workers bring them into use, and one can then replace a process that a lost file has in a newer version. So do step 8 first, choose there the number of every version, also of the one with the highest, and then start the recovery Workers and go on with step 6.
 6. **Open Operations, Incidents, and look at “The engine of this environment”.** It has to name no fault. If it does, [its table](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment) says what to do, and nothing else comes before that.
 7. **Wait until “Instances without a record” names a time after the one you noted.** [How long that takes](#how-long-the-search-takes) stands below. The versions it names can be brought back meanwhile.
 8. **Bring back the versions that were lost.** That section and “Add BPMN definition” name each with its number and its checksum. Restore them before you deploy anything new of the same process, for the reason under [Timer starts](#timer-starts). Begin with the one that has the highest number, which comes back by its files alone. Choose “Hold the timer” with a version that must start nothing by itself for now. For each older one choose the version to restore: without that choice its file becomes a new version, and the Timer starts of the current one end for good. [The specification](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#versions-lost-with-the-database) has every case, also that of a version the engine had refused.
@@ -104,6 +105,16 @@ Product 2 [says so](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-
 - **An instance that went on after that backup** has a history here that the engine no longer knows. It can stay wrong, and Product 2 can give it up.
 - **A version that was deployed after that backup** stands here and is not known to the engine. Deploy its files again; they get a new number. Until then nothing starts this process by a timer. A timer with a fixed date that has passed starts at once then, so read [this](#before-the-users-come-back) first.
 - **A timer** goes on from its state in that backup until Product 2 has read it, also one that was held since. [Below](#when-temporal-alone-was-put-back) is what follows.
+
+## Processes that call processes of other files
+
+A version holds the processes of other files that it calls, as they were when the engine took it. So an instance and a new start of it need nothing but that version, whatever else is missing. What is different after a restore:
+
+- **Product 2 lost a caller.** Bring it back like any other version, before or after the files that it calls. The engine still has it with the versions that it called then, also where newer ones were deployed since.
+- **Product 2 lost a called version.** The callers go on. Their pages name the called version and say that this platform does not know it, and its open tasks are shown without their form, priority and texts until its file is back.
+- **A caller is deployed anew before everything is back.** It calls the newest versions that the engine has, also those that Product 2 lost. The answer names them.
+- **Temporal lost a called version and still has its callers.** They start and run as before. A new version of a caller is refused with the name of the missing process until that one is deployed again.
+- **Temporal lost both.** Deploy the called file first, then its callers, up the chain. They get new numbers, and the callers then call the newest versions, which can be others than before.
 
 ## If a stored history is damaged
 

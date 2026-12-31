@@ -263,6 +263,10 @@ export async function admissionRejection(read: ReadDefinition, waitMs: number, r
     complete: complete && verdict.skipped.length === 0 };
 }
 
+export function programCapabilities(program: Program): EngineDefinitionCapabilities {
+  return engineDefinitionCapabilitiesFromJson(capabilitiesJson(definitionCapabilities(program)));
+}
+
 /** What a source compiles to, for a caller that knows it is admitted or lets its registration decide. */
 export function compiledDefinition({ source, profile, overlay, resources, program, decoded, notices }: ReadDefinition): CompiledDefinition {
   return {
@@ -278,7 +282,7 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
       resources: decoded.decisionResources.map(({ decisions }, index) => ({ ...resources[index]!, decisions: decisions.map(({ id }) => id) }))
         .sort((left, right) => ordinal(left.name, right.name)),
       hostRequirements: hostRequirements(decoded),
-      capabilities: engineDefinitionCapabilitiesFromJson(capabilitiesJson(definitionCapabilities(decoded))),
+      capabilities: programCapabilities(decoded),
       userTasks: definitionUserTasks(decoded),
       notices,
       declaredProcesses: declaredProcesses(decoded),

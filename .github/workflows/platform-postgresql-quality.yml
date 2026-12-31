@@ -121,6 +121,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: ./scripts/pnpm.sh run test:restore:hosted:built
 
+      - name: Verify the calls between files
+        if: ${{ !cancelled() }}
+        run: ./scripts/pnpm.sh run test:calls:hosted:built
+
       # ENGINEERING-POLICY: a job stays below about 70% of its limit; past that it is split, never given a larger one.
       - name: Warn past 70% of the job's limit
         env:

@@ -59,7 +59,7 @@ export function MissingForm({ isClaimed }: Readonly<{ isClaimed: boolean }>) {
   return <p role="status">{missingFormText}{isClaimed ? " Release the task, so that it does not wait under your name." : null}</p>;
 }
 
-const missingFormText = "The process model expects a value from this task and names no form for it, so nobody can complete it here. Tell whoever maintains the process model: a form in a new version helps the instances started after it. This instance waits here until an operator cancels it under Operations, Process instances, or a program completes the task.";
+const missingFormText = "The process model expects a value from this task and names no form for it, so nobody can complete it here. Tell whoever maintains the process model: a form in a new version helps the instances started after it, and where other files call the process, those of the callers that are deployed again after it. This instance waits here until an operator cancels it under Operations, Process instances, or a program completes the task.";
 
 /** Stands in place of a completion that the engine refuses only until another step has stored the values of these `names`. */
 export function MissingValues({ names, isClaimed }: Readonly<{ names: readonly string[]; isClaimed: boolean }>) {

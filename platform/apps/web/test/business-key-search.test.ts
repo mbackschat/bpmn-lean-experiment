@@ -16,7 +16,9 @@ test("the list says whose key it shows", () => {
 });
 
 test("nothing found by a key says why a match might be missing, and by the other filters says nothing of keys", () => {
-  assert.deepEqual(nothingFound({ processId: "Order" }), { sentences: ["No process instances match these filters."], reasons: [] });
+  assert.deepEqual(nothingFound({ version: 3 }), { sentences: ["No process instances match these filters."], reasons: [] });
+  assert.deepEqual(nothingFound({ processId: "Order" }).sentences,
+    ["No process instances match these filters.", "An instance that another process called is listed under the process that was started."]);
   const { sentences, reasons } = nothingFound({ businessKey: "4711", limit: 2 });
   assert.deepEqual(sentences, ["No matches found for this business key."]);
   assert.deepEqual(reasons, [

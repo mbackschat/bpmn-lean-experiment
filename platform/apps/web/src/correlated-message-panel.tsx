@@ -269,7 +269,7 @@ export function CorrelatedMessagePublicationResult({
         case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoMatch:
           return (
             <ResultFrame publication={publication} tone="rejected" title="No matching subscription">
-              <p>No Process changed. The current population contained no exact key match.</p>
+              <p>No Process changed. No instance of this version waits for this key. Where another Process calls this one, send the Message on the page of the calling version.</p>
             </ResultFrame>
           );
         case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous:

@@ -126,7 +126,7 @@ export {
   type EngineDefinitionMessageStartResult,
   type EngineMessageStartSelection,
 } from "./definition-message-start.js";
-export { engineCrossDeploymentCallCode, type EngineBoundCall, type EngineProcessVersion, type EngineUnboundCall } from "./caller-program.js";
+export { EngineCallRefusalCode, type EngineBoundCall, type EngineProcessVersion, type EngineUnboundCall } from "./caller-program.js";
 export {
   EngineDeploymentIntegrityCode,
   EngineDeploymentStatus,
@@ -141,6 +141,7 @@ export {
   engineDeploymentScope,
   engineProgramChangedCode,
   registerEngineDeployment,
+  registeredCorrelatedChannels,
   type EngineDeployableCompilation,
   type EngineDeploymentRequest,
   type EngineDeploymentResult,
