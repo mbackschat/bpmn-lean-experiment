@@ -367,3 +367,34 @@ test("a listener request is a host failure, never a recorded outcome, so its opa
   const payload = { key: "on1:I1:Tc3;0;e0;", holder: "T", event: "end", position: 0, bindings: [] };
   assert.throws(() => hostRecorded({ tag: "request", request: { tag: "listener", payload } } as never), /host-request-unanswered/u);
 });
+
+// The host takes a view after every committed step, and again for each step of a replay. While each wait climbed to its
+// instance's root twice and looked its occurrence up twice, views took a quarter of the steps' time beside 200 open waits
+// (2026-12-31).
+test("a view climbs to a scope's instance once, however many waits stand in it, and finds each occurrence once", async () => {
+  const waits = Array.from({ length: 12 }, (_, index) => String(index));
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="D"
+  targetNamespace="urn:t" expressionLanguage="urn:bpmn-lean:expression:simple-boolean:v1">
+  <bpmn:process id="P" isExecutable="true">
+    <bpmn:startEvent id="S"/><bpmn:sequenceFlow id="f1" sourceRef="S" targetRef="Inner"/>
+    <bpmn:subProcess id="Inner"><bpmn:startEvent id="S1"/><bpmn:parallelGateway id="Split"/><bpmn:sequenceFlow id="f2" sourceRef="S1" targetRef="Split"/>
+      ${waits.map((n) => `<bpmn:intermediateCatchEvent id="W${n}"><bpmn:timerEventDefinition><bpmn:timeDuration>PT1S</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
+      <bpmn:sequenceFlow id="g${n}" sourceRef="Split" targetRef="W${n}"/><bpmn:endEvent id="E${n}"/><bpmn:sequenceFlow id="h${n}" sourceRef="W${n}" targetRef="E${n}"/>`).join("\n")}
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="f3" sourceRef="Inner" targetRef="E"/><bpmn:endEvent id="E"/>
+  </bpmn:process>
+</bpmn:definitions>`;
+  const program = kernelPort.decodeProgram(await inlineProgramWire(xml, "test-profile", kernelProfileOptions([])));
+  const started = kernelPort.step(program, null,
+    kernelPort.decodeStimulus({ kind: "start", commandId: "start", instanceId: "I", variables: [], at: 0 }).input);
+  assert.ok(started.committed);
+  const state = started.state;
+  const reads = { scopes: 0, occurrences: 0 };
+  const watched = { ...state, get scopes() { reads.scopes += 1; return state.scopes; }, get occurrences() { reads.occurrences += 1; return state.occurrences; } };
+  const view = kernelPort.hostView(program, watched);
+  assert.deepEqual(view, kernelPort.hostView(program, state));
+  assert.equal(view.openWaits.length, waits.length);
+  assert.ok(reads.scopes < waits.length, `the scopes were read ${String(reads.scopes)} times`);
+  assert.equal(reads.occurrences, waits.length);
+});

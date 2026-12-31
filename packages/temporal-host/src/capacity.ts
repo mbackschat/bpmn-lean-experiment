@@ -175,8 +175,14 @@ export function utf8Bytes(text: string): number {
   return bytes;
 }
 
+/**
+ * How many bytes `canonicalJson` writes for `value`, counted without its sorted copy, since no order of names changes the length.
+ * It counts also where `canonicalJson` itself would run out of stack, so it guards nobody against depth (`nestsTooDeep`).
+ * A chain measures its whole state so after every step, also of a rebuild: with 220 KiB of state the sorting took more than a
+ * quarter of a step's time (2026-12-31).
+ */
 export function canonicalBytes(value: unknown): number {
-  return utf8Bytes(canonicalJson(value));
+  return utf8Bytes(JSON.stringify(value));
 }
 
 /**
