@@ -32,7 +32,7 @@ export type SnapshotCursor =
 
 export type SnapshotStarts = Extract<PackedScanAnswer, { readonly kind: "signalScan" }>["starts"];
 
-export interface SnapshotPage extends Pick<ScanPage, "heard"> {
+export interface SnapshotPage extends Pick<ScanPage, "heard">, Pick<Silent, "awaitedMs"> {
   readonly answer: Extract<PackedScanAnswer, { readonly kind: "signalScan" }>;
   readonly next: SnapshotCursor | null;
 }
@@ -49,6 +49,8 @@ export interface SnapshotReaders {
   readonly ranOut: (failure: unknown) => boolean;
   /** Told of the chains the page passes over at the end of a round, some of them again where an attempt is lost before it told how far it came. */
   readonly passesOver: (chains: readonly IdentityEntry[]) => void;
+  /** Whether the chain only waits for its turn to be rebuilt, as far as this process knows. Then nobody is passed over yet (`Rounds.over`). */
+  readonly awaits: (workflowId: string) => boolean;
 }
 
 /** The chains a shard's lookup answers at a time, and the shards asked and the chains whose answers one step reads together. */
@@ -116,7 +118,8 @@ export function isSnapshotPlace(left: unknown): left is SnapshotPlace {
 }
 
 const isRoundsLeft = (left: unknown): boolean =>
-  isRecord(left) && (left["sinceMs"] === null || isCount(left["sinceMs"])) && isCount(left["seenMs"]) && Array.isArray(left["heard"]) && left["heard"].every(isCount);
+  isRecord(left) && (left["sinceMs"] === null || isCount(left["sinceMs"])) && isCount(left["seenMs"]) && Array.isArray(left["heard"]) && left["heard"].every(isCount) &&
+  isCount(left["awaitedMs"]) && typeof left["awaits"] === "boolean";
 
 /** The position of `shard`'s entries past the merged read's `from`: equal identities follow by shard, then Workflow ID. */
 function shardAfter(from: Extract<SnapshotCursor, { kind: "chains" }> | null, shard: number): IdentityAfter | null {
@@ -256,8 +259,8 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
   let receivers = chains.reduce((total, chain) => total + chain.receivers.count, 0) + starts.reduce((total, start) => total + start.receivers.length, 0);
   const answer = (): SnapshotPage["answer"] => ({ kind: "signalScan", chains: [...chains], starts: [...starts], ...lost, ...passed });
   const page = (next: SnapshotCursor | null): SnapshotPage => {
-    const { heard } = silences.left;
-    return { answer: answer(), next, ...(heard.length === 0 ? {} : { heard }) };
+    const { heard, awaitedMs } = silences.left;
+    return { answer: answer(), next, ...(heard.length === 0 ? {} : { heard }), ...(awaitedMs === 0 ? {} : { awaitedMs }) };
   };
   const place = (): SnapshotPlace => ({ at, asked: fill.asked, answer: answer(), merge, silence: silences.left });
   const stand = (): void => { leave(place()); };
@@ -299,7 +302,7 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
     merge = neededOf(fill, { ...merge, least: asked }, want - receivers);
     const silent = merge.least.filter((chain) => !isAsked(chain));
     if (silent.length > 0 && silent.every((chain) => roundsOf(chain) > round)) {
-      if (!silences.over(passed.passedOver !== undefined)) {
+      if (!silences.over(silent.length, passed.passedOver?.count ?? 0, silent.some(({ entry: [workflowId] }) => read.awaits(workflowId)))) {
         const [unanswered] = silent[0]!.entry;
         note(place());
         throw failures.get(unanswered) ?? new Error(`${unanswered} did not answer: an attempt before this one asked it`);

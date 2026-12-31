@@ -143,11 +143,15 @@ const scriptPolls = 2;
  * and 16.0 s without a setting, 16.3 s with four polls and 3.2 s with eight (hosted measurement, 2026-12-29).
  *
  * Eight, because each partition but the first lends one waiting poll to the first, so that only a second one stays where the work
- * arrives. The price: beside eight such questions at a time a command took 25 ms in the median, not 10. A waiting poll holds one of
- * the Worker's 40 places for Workflow Tasks, so seven fewer are left to the instances in memory. A number also switches off the
+ * arrives. The price: beside eight such questions at a time a command took 25 ms in the median, not 10. A number also switches off the
  * scaling that a server may ask for (`poller_autoscaling_auto_enroll`), which 1.31.2 does not.
+ *
+ * A place for Workflow Tasks is held by each waiting poll and by each instance that waits to be rebuilt (`rebuild-gate.ts`). With the
+ * SDK's 40, forty of these kept the last of sixty new instances waiting for 7.3 and 11.8 s, with 100 for 0.8 and 1.2 s, and 200 gave
+ * no more (hosted run 53016230607, 2026-12-31). The price is memory: with each Task the core holds one page of its Run's history
+ * (1.27.0, `history_update.rs`), which is the whole one where that has few and large Events (`docs/ARCHITECTURE.md`, The memory of an engine Worker).
  */
-export const workflowPolls = { maxConcurrentWorkflowTaskPolls: 16, nonStickyToStickyPollRatio: 0.5 } as const;
+export const workflowPolls = { maxConcurrentWorkflowTaskPolls: 16, nonStickyToStickyPollRatio: 0.5, maxConcurrentWorkflowTaskExecutions: 100 } as const;
 
 export interface WorkerParts {
   /** The engine's own Worker, which also runs the Workflows. */

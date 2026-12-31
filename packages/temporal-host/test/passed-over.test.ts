@@ -15,7 +15,8 @@ import { listener, quiet } from "./fixtures/closed-receiver.ts";
 import { config, hosted, ingressId } from "./fixtures/standing-host.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { Rounds, silenceGapMs, silenceLimit } = await load("population-silent") as typeof import("../src/population-silent.ts");
+const { Rounds, awaitedLimitMs, silenceGapMs, silenceLimit } = await load("population-silent") as typeof import("../src/population-silent.ts");
+const { RebuildGate } = await load("rebuild-gate") as typeof import("../src/rebuild-gate.ts");
 const { PopulationClient } = await load("client") as typeof import("../src/client.ts");
 const { registryShardWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
 
@@ -191,32 +192,122 @@ test("a silence counts from the second round, over any number of attempts, and b
   const nobody = { silent: [] };
   const first = new Rounds(nobody, 1_000, null);
   first.asks(0);
-  assert.deepEqual([first.left, first.over(true)], [{ sinceMs: null, seenMs: 1_000, heard: [] }, false], "one round alone passes nobody over");
+  assert.deepEqual([first.left, first.over(1, 1, false)], [{ sinceMs: null, seenMs: 1_000, heard: [], awaitedMs: 0, awaits: false }, false], "one round alone passes nobody over");
   const second = new Rounds(nobody, 5_000, first.left);
   second.asks(1);
-  assert.deepEqual([second.left.sinceMs, second.over(false), second.over(true)], [5_000, false, true]);
+  assert.deepEqual([second.left.sinceMs, second.over(1, 0, false), second.over(1, 1, false)], [5_000, false, true]);
+  assert.deepEqual([second.over(3, 3, false), second.over(4, 3, false)], [true, false], "one more than a wait ended for may be healthy");
   // A round of a hundred that never answer takes several attempts, and more time than the gap.
   let last = second;
   for (let at = 5_000 + 2 * minute; at < 5_000 + silenceLimit.ms; at += 2 * minute) {
     last = new Rounds(nobody, at, last.left);
     assert.equal(last.interrupted, false);
     last.asks(2);
-    assert.deepEqual([last.left.sinceMs, last.over(false)], [5_000, false]);
+    assert.deepEqual([last.left.sinceMs, last.over(1, 0, false)], [5_000, false]);
   }
   const over = new Rounds(nobody, 5_000 + silenceLimit.ms, last.left);
   over.asks(3);
-  assert.equal(over.over(false), true);
+  assert.equal(over.over(1, 0, false), true);
   assert.equal(new Rounds(nobody, last.left.seenMs + silenceGapMs + 1, last.left).interrupted, true);
   assert.equal(new Rounds(nobody, last.left.seenMs - 1, last.left).interrupted, true, "the clock was set back");
 
   const told = new Rounds({ silent: ["X", "Y"] }, 5_000, first.left);
   told.asks(1);
-  assert.deepEqual([told.isKnown("X"), told.isKnown("Z"), told.over(false)], [true, false, true]);
+  assert.deepEqual([told.isKnown("X"), told.isKnown("Z"), told.over(2, 0, false), told.over(3, 0, false)], [true, false, true, false]);
   told.answered("X");
-  assert.deepEqual([told.left.heard, told.over(false)], [[0], true]);
+  assert.deepEqual([told.left.heard, told.over(1, 0, false), told.over(2, 0, false)], [[0], true, false]);
   told.answered("Y");
-  assert.deepEqual([told.left.heard, told.over(false)], [[0, 1], false], "all of them run again");
-  const others = new Rounds({ silent: [], lately: true }, 5_000, first.left);
+  assert.deepEqual([told.left.heard, told.over(1, 0, false)], [[0, 1], false], "all of them run again");
+  const others = new Rounds({ silent: ["X"], lately: 2 }, 5_000, first.left);
   others.asks(1);
-  assert.equal(others.over(false), true);
+  assert.deepEqual([others.over(3, 0, false), others.over(4, 0, false)], [true, false]);
+});
+
+test("a look waits for those that await their turn to be rebuilt, for half an hour in all, in which a time without any attempt does not count", () => {
+  const lately = { silent: [], lately: 9 };
+  /** How a look goes on from `left` with a round every minute, of which one that stands in the line stays silent, and for how many. */
+  const waits = (from: number, left: import("../src/population-silent.ts").RoundsLeft | null, told: import("../src/population-silent.ts").Silent = lately) => {
+    for (let round = 0; ; round += 1) {
+      const rounds: InstanceType<typeof Rounds> = new Rounds(told, from + round * minute, left);
+      rounds.asks(round);
+      if (rounds.over(1, 0, true)) return { rounds: round, left: rounds.left };
+      left = rounds.left;
+      assert.ok(round < 100, "it has no end");
+    }
+  };
+  const whole = waits(0, null);
+  assert.deepEqual([whole.rounds * minute, whole.left.awaitedMs, whole.left.awaits], [awaitedLimitMs, awaitedLimitMs, false], "two failed attempts are not enough for it, half an hour is");
+  const page = waits(0, null, { ...lately, awaitedMs: awaitedLimitMs - 5 * minute });
+  assert.equal(page.rounds, 5, "what the pages before it waited counts");
+  const left = { sinceMs: 0, seenMs: 0, heard: [], awaitedMs: 7 * minute, awaits: true };
+  const back = new Rounds(lately, silenceGapMs + 1, left);
+  back.asks(0);
+  assert.equal(back.left.awaitedMs, 7 * minute, "the Worker was away");
+  const others = new Rounds(lately, minute, { ...left, awaits: false });
+  others.asks(1);
+  assert.equal(others.left.awaitedMs, 7 * minute, "nobody awaited a turn");
+});
+
+test("a thrown Signal waits twenty minutes for an instance in its Worker's line, though another one was passed over, and for half an hour in all with the Signals behind it", async () => {
+  const { temporal, publishing, settled, starting, thrown, waitsAt, passes, failed } = await listened("B");
+  temporal.breaks("B");
+  assert.deepEqual((await thrown("first"))[0], []);
+  for (const name of ["A", "C"]) assert.equal((await settled(starting(name, listener, 2), true)).outcome, "committed");
+  const stopping = new AbortController();
+  const gate = new RebuildGate(stopping.signal, () => undefined);
+  // Longer than the test may take, since the gate opens by the time of this process.
+  const waiting = (workflowId: string) => gate.enter({ workflowId, runId: workflowId, taskMs: 1_800_000, attempt: async () => null });
+  const leave = await waiting("nobody");
+  const missed = async () => (await failed())[0]?.count;
+  try {
+    temporal.breaks("C");
+    waiting("A").catch(() => undefined);
+    temporal.breaks("A");
+    publishing("second", "N");
+    await passes(20);
+    assert.deepEqual([waitsAt("A"), await missed()], [["Heard"], 1], "nobody was passed over");
+    temporal.mends("A");
+    await passes(2);
+    assert.deepEqual([waitsAt("A"), await missed()], [["Last"], 3], "B and C were passed over once A answered");
+    waiting("C").catch(() => undefined);
+    const { info } = temporal.run(ingressId)!;
+    info.continueAsNewSuggested = true;
+    const [, third] = await thrown("third");
+    assert.notEqual(temporal.run(ingressId)!.info.runId, info.runId);
+    assert.ok(third > 7 && third < 13, `${String(third)} minutes of the half hour were left, in the next Run`);
+    const [, fourth] = await thrown("fourth");
+    assert.ok(fourth < 1, `${String(fourth)} minutes`);
+    assert.equal(await missed(), 7);
+    await passes(61);
+    publishing("fifth", "N");
+    await passes(20);
+    assert.equal(await missed(), 7, "an hour later the half hour begins anew");
+  } finally {
+    stopping.abort();
+    leave(false);
+  }
+});
+
+test("a Signal that everybody answered in the end leaves the whole half hour to those behind it", async () => {
+  const { temporal, publishing, settled, starting, waitsAt, passes, failed } = await listened();
+  const stopping = new AbortController();
+  const gate = new RebuildGate(stopping.signal, () => undefined);
+  const waiting = (workflowId: string) => gate.enter({ workflowId, runId: workflowId, taskMs: 1_800_000, attempt: async () => null });
+  const leave = await waiting("nobody");
+  try {
+    for (const [name, commandId] of [["A", "first"], ["B", "second"]] as const) {
+      assert.equal((await settled(starting(name, listener, 2), true)).outcome, "committed");
+      waiting(name).catch(() => undefined);
+      temporal.breaks(name);
+      publishing(commandId, "N");
+      await passes(25);
+      assert.deepEqual([waitsAt(name), await failed()], [["Heard"], []], `${commandId}: nobody was passed over in 25 minutes`);
+      temporal.mends(name);
+      await passes(2);
+      assert.deepEqual([waitsAt(name), await failed()], [["Last"], []]);
+    }
+  } finally {
+    stopping.abort();
+    leave(false);
+  }
 });

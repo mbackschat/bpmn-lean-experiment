@@ -19,6 +19,8 @@ const { createPopulationActivities } = await load("population-activities") as ty
 const { snapshotPage } = await load("population-snapshot") as typeof import("../src/population-snapshot.ts");
 const { scanPageBytes, scanPageEnvelopeBytes, scanPageWorkflows } = await load("population-scan") as typeof import("../src/population-scan.ts");
 const { silentIn } = await load("silent-places") as typeof import("../src/silent-places.ts");
+const { awaitedLimitMs } = await load("population-silent") as typeof import("../src/population-silent.ts");
+const { RebuildGate } = await load("rebuild-gate") as typeof import("../src/rebuild-gate.ts");
 const registry = await load("population-registry") as typeof import("../src/population-registry.ts");
 const { canonicalJson } = await load("canonical-json") as typeof import("../src/canonical-json.ts");
 const { canonicalBytes } = await load("capacity") as typeof import("../src/capacity.ts");
@@ -400,18 +402,49 @@ for (const [how, silent] of silences) {
 }
 
 // More than eighty of them take a round of the look longer than three minutes, half a minute for each sixteen.
-for (const [silentOnes, lately, atLeast, atMost] of [[1, false, 10, 13], [100, false, 10, 25], [1, true, 1, 3], [100, true, 10, 12]] as const) {
-  test(`a thrown Signal passes over ${String(silentOnes)} instances that never answer${lately ? " once another one was silent" : ""}, and reaches everybody else in the kernel's order`, async () => {
+for (const [silentOnes, lately, atLeast, atMost] of [[1, 0, 10, 13], [100, 0, 10, 25], [1, 1, 1, 3], [2, 1, 10, 14], [16, 1, 10, 18], [16, 16, 1, 7], [100, 100, 10, 12]] as const) {
+  test(`a thrown Signal passes over ${String(silentOnes)} instances that never answer${lately > 0 ? `, once ${String(lately)} were passed over lately` : ""}, and reaches everybody else in the kernel's order`, async () => {
     const broken = new Set([...inOrder].sort((one, other) => one - other).slice(0, silentOnes));
     const hanging = new Set([...broken].map(chainId));
     const { answer, took } = await answered("readSnapshot", everybody, { client: world(), takes: quick, hangs: (workflowId) => hanging.has(workflowId), pauseMs: 60_000, most: 300,
-      silent: { silent: [], ...lately ? { lately } : {} } });
+      silent: { silent: [], ...lately > 0 ? { lately } : {} } });
     const { found, passedOver } = snapshotOf(answer);
     assert.deepEqual(found, inOrder.filter((index) => !broken.has(index)));
     assert.equal(passedOver?.count, silentOnes);
     assert.ok(took >= atLeast * 60_000 && took <= atMost * 60_000, `${String(took / 60_000)} minutes`);
   });
 }
+
+test("an instance that stands in this Worker's line is waited for longer than other silent ones, by a Signal for half an hour and by a command for ten minutes, and heard once its turn came", async () => {
+  /** Each look, how many Queries of the instance are in vain, each of a minute and a half, and the minutes after which the look goes on without it, `null` where it is heard. */
+  for (const [name, request, vain, ends] of [["readSnapshot", everybody, 12, null], ["readSnapshot", everybody, Infinity, [30, 36]],
+    ["askReceivers", requests[0]![1], 4, null], ["askReceivers", requests[0]![1], Infinity, [10, 14]]] as const) {
+    const stopping = new AbortController();
+    const gate = new RebuildGate(stopping.signal, () => undefined);
+    const [first, later] = [chainId(inOrder[0]!), chainId(100)];
+    const taskMs = 1_800_000;
+    const leave = await gate.enter({ workflowId: first, runId: "first", taskMs, attempt: async () => null });
+    try {
+      const turn = gate.enter({ workflowId: later, runId: "later", taskMs, attempt: async () => null });
+      let asked = 0;
+      const { answer, took } = await answered(name, request, { client: world(), takes: quick, hangs: (workflowId) => workflowId === later && (asked += 1) <= vain, pauseMs: 60_000, most: 300, silent: { silent: [], lately: 5 } });
+      const minutes = took / 60_000;
+      // One that stands nowhere would be left out after two vain Queries, since others were lately.
+      if (ends === null) assert.ok(minutes > (vain - 1) * 1.5, `${name}: ${String(minutes)} minutes`);
+      else assert.ok(minutes >= ends[0] && minutes <= ends[1], `${name}: ${String(minutes)} minutes`);
+      if (name === "readSnapshot") {
+        assert.deepEqual([snapshotOf(answer).found, snapshotOf(answer).passedOver?.workflowId], ends === null ? [inOrder, undefined] : [inOrder.filter((index) => index !== 100), later]);
+        const { awaitedMs = 0 } = answer as import("../src/population-snapshot.ts").SnapshotPage;
+        assert.ok(ends === null ? awaitedMs > 0 && awaitedMs < awaitedLimitMs : awaitedMs >= awaitedLimitMs, `${String(awaitedMs)} ms, which the next page is told`);
+      } else assert.equal((answer as { readonly unanswered?: string }).unanswered, ends === null ? undefined : later);
+      leave(true);
+      (await turn)(true);
+    } finally {
+      stopping.abort();
+      leave(false);
+    }
+  }
+});
 
 /** The lines of the Worker's log on instances passed over, each with what tells the instance, or how many it stands for. */
 const linesOf = (logged: Awaited<ReturnType<typeof answered>>["logged"]) => logged.filter(({ message }) => message.includes("passed over")).map(({ about }) => about);
@@ -509,10 +542,10 @@ for (const [mixture, isBroken, seconds, atMost] of [
   ["fifteen", (place: number) => place % 13 === 0 && place < 195, 8, 50],
 ] as const) {
   for (const [lately, code] of [[false, cancelled], [true, deadlineExceeded]] as const) {
-    test(`a thrown Signal passes over ${mixture} of 200 instances whose replay fails after ${String(seconds)} s${lately ? ", once another one was silent" : ""}, and over no healthy one`, async () => {
+    test(`a thrown Signal passes over ${mixture} of 200 instances whose replay fails after ${String(seconds)} s${lately ? ", once as many were passed over" : ""}, and over no healthy one`, async () => {
       const broken = new Set(all.filter((_index, place) => isBroken(place)));
       const { answer, took } = await answered("readSnapshot", { population, action: { kind: "scanSnapshot", ...sent, deployments: [], reach: 999 }, from: null, want: 1_000 },
-        { client: populationClient(chains, 0), takes: quick, cold: { ms: seconds * 1_000, broken: new Set([...broken].map(chainId)), code }, pauseMs: 60_000, most: 2_000, silent: { silent: [], ...lately ? { lately } : {} } });
+        { client: populationClient(chains, 0), takes: quick, cold: { ms: seconds * 1_000, broken: new Set([...broken].map(chainId)), code }, pauseMs: 60_000, most: 2_000, silent: { silent: [], ...lately ? { lately: broken.size } : {} } });
       const { found, passedOver } = snapshotOf(answer);
       assert.deepEqual([all.filter((index) => !broken.has(index) && !found.includes(index)), found.length, passedOver?.count], [[], chains - broken.size, broken.size]);
       assert.ok(took <= atMost * 60_000, `${String(took / 60_000)} minutes`);
@@ -566,6 +599,7 @@ async function inPages(shards: readonly (readonly Entry[])[], answers: (workflow
     }),
     deployment: async () => null,
     ranOut: () => false,
+    awaits: () => false,
     passesOver: () => undefined,
   };
   const pages: (readonly [string, unknown])[] = [];

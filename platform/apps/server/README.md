@@ -153,6 +153,16 @@ node platform/apps/server/dist/main.js
 
 It worked if **Operations → Process instances** shows the instances of the day before, and **Work** their open tasks. A timer inside an instance that fell due in the meantime fires now.
 
+After a restart of the Worker, instances that have done much come back one after the other, and until its turn an instance's page says that it does not answer. One with about 1,600 steps in its present Run takes about 3 to 6 seconds, twelve of them took 45 to 78. A smaller one takes less, one that goes on beside a service without an answer can take more, and all take longer while others make up timers that they missed. A second Worker likely shortens this, which is not measured. Start it in a terminal of its own, in the root directory of the checkout, with another port for its health:
+
+```sh
+nvm use
+. .data/local-mode.sh
+BPMN_WORKER_HEALTH_PORT=8090 BPMN_WORKER_IDENTITY=local-bpmn-worker-2 node packages/temporal-host/dist/evaluation-worker-main.js
+```
+
+With Compose it is `docker compose up --detach --no-recreate --scale bpmn-worker=2`, and with `bpmn-worker=1` there is one again.
+
 **Keep the checkout at its version as long as you need what is stored.** A newer version [does not go on with it](../postgresql-migrate/README.md#what-an-update-replaces), so after a `git pull` build again as in step 1 and begin anew.
 
 ### Begin anew

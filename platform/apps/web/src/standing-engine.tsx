@@ -142,11 +142,12 @@ function Stand({ stand, openInstance }: Readonly<{ stand: PublicEngineStand; ope
       </p>
       <p>
         First wait: an instance also answers late after a new start of the engine Workers, or while they have much to do. The engine goes on by itself once the instance
-        answers, and else gives it up, after at least ten minutes and later if there are many, or sooner if it gave another one up within the last hour. Until the
-        instance answers, Cancel Process on its page gets no answer either.
+        answers, and else gives it up, after at least ten minutes and later if there are many, or sooner if it gave another one up within the last hour. If a Signal
+        asks an instance that only waits to be rebuilt after a restart of the engine Worker, this can take about an hour, and longer if very many wait. Until the instance answers, Cancel
+        Process on its page gets no answer either.
       </p>
       <p>
-        If a Message from outside asks the instance, it waits as well, and is refused once the engine gives the instance up: send it again as a new one once the instance answers.
+        If a Message from outside asks the instance, it waits as well, ten minutes at most for each silent instance and so longer if there are many, and is refused once the engine gives one up: send it again as a new one once the instance answers.
         If it is a Signal that an instance sent, it then goes to all others, and this page names the last instance that may have missed it.
       </p>
       <p>

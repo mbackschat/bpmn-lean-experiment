@@ -133,8 +133,7 @@ export async function budgetedScan(population: string, action: ScanAction, run: 
   if (scanned !== null) return scanned.answer;
   if (run.mayRoll()) return null;
   if (action.kind !== "scanSnapshot") return { kind: "historyBudget" };
-  const { silent, lately = silent.length > 0 } = run.silent();
-  return { kind: "closed", ...await closed(population, action.deployments, run.ahead(), lately,
+  return { kind: "closed", ...await closed(population, action.deployments, run.ahead(), run.silent(),
     (request) => run.holding(scanPageCost(request), historyBudget.pageEvents, () => readers.closing(request))) };
 }
 

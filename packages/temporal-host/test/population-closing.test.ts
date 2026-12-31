@@ -87,6 +87,7 @@ async function run({ population: name, receivers, throws, wide = 0, used, waits 
       chain: async (workflowId) => ({ workflowId, instanceId: waiting!, refusesVariables: false, receivers: packReceivers(receiversOf(waiting!) as unknown as readonly JsonValue[]) }),
       deployment: async (deploymentId) => ({ deploymentId, receivers: [], refusesVariables: false, summary: null }),
       ranOut: () => false,
+      awaits: () => false,
       passesOver: () => undefined,
     }, action.deployments.slice(0, asks), from, want);
   };
@@ -216,9 +217,9 @@ test("a read of more than one Activity's request may hold goes in parts, in orde
   const told: unknown[] = [];
   const read = (answers: readonly import("../src/population-closing.ts").ClosingAnswer[]) => {
     let asked = 0;
-    return closed("P", deployments, wide, false, async (request) => {
+    return closed("P", deployments, wide, { silent: [] }, async (request) => {
       const answer = answers[asked]!;
-      told.push(request.lately);
+      told.push([request.lately, request.awaitedMs]);
       asked += 1;
       const bytes = canonicalBytes(request);
       assert.ok(bytes < 2_000_000, `${String(bytes)} B in one payload`);
@@ -228,9 +229,9 @@ test("a read of more than one Activity's request may hold goes in parts, in orde
   };
   // Instances passed over for any of the Signals are counted together, and the last is named by names as wide as any.
   const over = (count: number, name: string) => ({ passedOver: { count, workflowId: name.repeat(1_000), instanceId: name.repeat(1_024) } });
-  assert.deepEqual(await read([{ passed: 3, first: null, lost: { count: 1, first: 3 }, ...over(2, "\u0001") }, { passed: 3, first: null, lost, ...over(1, "\u0002") },
+  assert.deepEqual(await read([{ passed: 3, first: null, lost: { count: 1, first: 3 }, ...over(2, "\u0001"), awaitedMs: 7 }, { passed: 3, first: null, lost, ...over(1, "\u0002") },
     { passed: 3, first: null, lost: null, ...over(1, "\u0003") }]), [3, { passed: 9, first: null, lost, ...over(4, "\u0003") }]);
-  assert.deepEqual(told, [undefined, true, true], "from the first one on nobody is waited for as long");
+  assert.deepEqual(told, [[undefined, undefined], [2, 7], [3, 7]], "from the first one on nobody is waited for as long, and for how long the look waited for a line counts on");
   const held = closingBytes("P", deployments, wide);
   assert.ok(recorded <= held && recorded > held - 1_000, `${String(recorded)} B recorded of ${String(held)} B held`);
   assert.deepEqual(await read([{ passed: 3, first: null, lost: null }, { passed: 1, first: found, lost: null }]), [2, { passed: 4, first: found, lost: null }]);
@@ -242,11 +243,14 @@ test("the lost deployments of a cascade's closing read are those of the Signal t
   // Three Signals over two pages each, whose pages lose 1 and 1, 2 and 3, and 1 and none.
   const lost = [[1, 1], [2, 3], [1, 0]];
   let signals = 0;
-  const answer = await firstReceiver({ population: "P", deployments: [], signals: [signal, signal, signal] }, async (_action, from) => {
+  const awaited: unknown[] = [];
+  const answer = await firstReceiver({ population: "P", deployments: [], signals: [signal, signal, signal], awaitedMs: 5 }, async (_action, from, { awaitedMs }) => {
+    awaited.push(awaitedMs);
     const count = lost[signals]![from === null ? 0 : 1]!;
     if (from !== null) signals += 1;
-    return { next: from === null ? { kind: "starts", index: 1 } : null,
+    return { next: from === null ? { kind: "starts", index: 1 } : null, ...(awaited.length === 2 ? { awaitedMs: 9 } : {}),
       answer: { kind: "signalScan", chains: [], starts: [], ...(count === 0 ? {} : { lost: { count, first: from === null ? 1 : 9 } }) } };
   }, unhurried());
-  assert.deepEqual(answer, { passed: 3, first: null, lost: { count: 5, first: 1 } });
+  assert.deepEqual(answer, { passed: 3, first: null, lost: { count: 5, first: 1 }, awaitedMs: 9 });
+  assert.deepEqual(awaited, [5, 5, 9, 9, 9, 9], "each page is told for how long those before it waited for the Worker's line");
 });
