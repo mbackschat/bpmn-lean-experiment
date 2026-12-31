@@ -109,6 +109,7 @@ import type {
   RegistryShardArgs,
   ScanRequest,
 } from "./population-contract.js";
+import { emitWakeMs } from "./population-contract.js";
 import {
   actionFailedCode,
   admitWaiting,
@@ -229,7 +230,7 @@ const activities = proxyActivities<Calls>({ startToCloseTimeout: "1m", retry: re
  * A word to a chain that its own Timer makes good if the chain does not take it (`emit-offers.ts`): one attempt within a
  * time, since a chain whose Worker cannot run it never answers and must not keep a Run from ending.
  */
-const kindly = proxyActivities<Pick<Calls, "wakePopulationEmit">>({ startToCloseTimeout: "10s", scheduleToCloseTimeout: "10s", retry: { maximumAttempts: 1 } });
+const kindly = proxyActivities<Pick<Calls, "wakePopulationEmit">>({ startToCloseTimeout: emitWakeMs, scheduleToCloseTimeout: emitWakeMs, retry: { maximumAttempts: 1 } });
 
 /**
  * The same for a call that failed for good before. No time bounds it as a whole, since `scheduleToCloseTimeout` has no
