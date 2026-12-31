@@ -15,6 +15,7 @@ import {
   type HoldReceived,
   type HostSnapshot,
   type ProcessDescription,
+  type TaskObservation,
   type UntakenReading,
 } from "@bpmn-lean/temporal-host/host";
 
@@ -91,25 +92,36 @@ export async function observeProcess(
   const workflowId = engineProcessLocatorWorkflowId(locator);
   requireWireString(processInstanceId, "processInstanceId");
   try {
-    const description = await host.processes.describe(workflowId);
-    if (description === null) return { kind: ObservedKind.Unknown };
-    if (retainedInstanceId(description.memo) !== processInstanceId) return { kind: ObservedKind.Unknown };
-    if (description.chain !== ChainState.Running) return { kind: ObservedKind.Closed };
-    const { state, values } = asked === null ? { state: await host.processes.observation(workflowId), values: null }
-      : await host.processes.taskObservation(workflowId, asked.task, asked.names);
-    if (state === null) return { kind: ObservedKind.Unknown };
-    // Read whole before anything is concluded from it: a damaged state proves no end.
-    const waits = engineObservation(state);
-    if (waits.status !== running) return { kind: ObservedKind.Closed };
-    // Asked second: a halt is never taken back, so an instance without one now had none when its state was read.
-    const snapshot = await host.processes.hostView(workflowId);
-    if (snapshot.halt !== null) return { kind: ObservedKind.Closed };
-    return { kind: ObservedKind.Running, workflowId, description, waits, values, holds: heldSteps(snapshot), snapshot };
+    return await observedOf(await host.processes.describe(workflowId), processInstanceId, () => asked === null
+      ? host.processes.observation(workflowId).then((state) => ({ state, values: null }))
+      : host.processes.taskObservation(workflowId, asked.task, asked.names), () => host.processes.hostView(workflowId));
   } catch (error) {
-    if (error instanceof EngineObservationIntegrityError) return { kind: ObservedKind.Unreadable, cause: error };
-    reportUnanswered(host, error);
-    return { kind: ObservedKind.Unavailable };
+    return unanswered(host, error);
   }
+}
+
+/** What `description` and the answers to the two further questions tell, each asked only where the one before leaves it open; a damaged state is thrown. */
+export async function observedOf(
+  description: ProcessDescription | null, processInstanceId: string, state: () => Promise<TaskObservation>, hostView: () => Promise<HostSnapshot>,
+): Promise<Observed> {
+  if (description === null || retainedInstanceId(description.memo) !== processInstanceId) return { kind: ObservedKind.Unknown };
+  if (description.chain !== ChainState.Running) return { kind: ObservedKind.Closed };
+  const read = await state();
+  if (read.state === null) return { kind: ObservedKind.Unknown };
+  // Read whole before anything is concluded from it: a damaged state proves no end.
+  const waits = engineObservation(read.state);
+  if (waits.status !== running) return { kind: ObservedKind.Closed };
+  // Asked second: a halt is never taken back, so an instance without one now had none when its state was read.
+  const snapshot = await hostView();
+  if (snapshot.halt !== null) return { kind: ObservedKind.Closed };
+  return { kind: ObservedKind.Running, workflowId: description.workflowId, description, waits, values: read.values, holds: heldSteps(snapshot), snapshot };
+}
+
+/** What a question of `observedOf` that failed leaves to be told; a lost answer is reported. */
+export function unanswered(host: EngineHost, error: unknown): Extract<Observed, { kind: ObservedKind.Unreadable | ObservedKind.Unavailable }> {
+  if (error instanceof EngineObservationIntegrityError) return { kind: ObservedKind.Unreadable, cause: error };
+  reportUnanswered(host, error);
+  return { kind: ObservedKind.Unavailable };
 }
 
 /** The holds of `snapshot`, each named by the life that same snapshot tells. */

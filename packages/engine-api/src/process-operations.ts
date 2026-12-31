@@ -28,6 +28,7 @@ import {
   type EngineCommandResult,
   type EngineHeldStep,
   type EngineHoldId,
+  type Observed,
 } from "./process-observation.js";
 import type { EngineIncidentDetail, EngineIncidentWait, EngineObservationIntegrityError } from "./open-waits.js";
 import { engineProcessLocatorWorkflowId, parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
@@ -92,11 +93,14 @@ export async function observeEngineProcessIncidents(
   request: EngineIncidentObservationRequest,
   nowEpochMs: number = Date.now(),
 ): Promise<EngineIncidentObservationResult> {
-  const observed = await observeProcess(request.host, parseEngineProcessLocator(request.locator), request.hostingProcessInstanceId);
+  return await openIncidents(request.host, await observeProcess(request.host, parseEngineProcessLocator(request.locator), request.hostingProcessInstanceId), nowEpochMs);
+}
+
+export async function openIncidents(host: EngineHost, observed: Observed, nowEpochMs: number): Promise<EngineIncidentObservationResult> {
   switch (observed.kind) {
     case ObservedKind.Running:
       return { status: EngineIncidentObservationStatus.Observed, incidents: observed.waits.incidents, holds: observed.holds,
-        untaken: await untakenSteps(request.host, observed, nowEpochMs), waitingForSlot: observed.snapshot.slots.waiting };
+        untaken: await untakenSteps(host, observed, nowEpochMs), waitingForSlot: observed.snapshot.slots.waiting };
     case ObservedKind.Closed:
       return { status: EngineIncidentObservationStatus.Closed };
     case ObservedKind.Unknown:

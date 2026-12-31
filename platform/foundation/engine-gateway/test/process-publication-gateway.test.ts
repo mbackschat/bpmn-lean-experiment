@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { BpmnEngineGateway, BpmnProcessExecutionPublicationGateway, BpmnProcessFlowNodeOccurrenceGateway, BpmnProcessWorkGateway } from "@bpmn-lean/platform-engine-gateway";
+import { BpmnEngineGateway, BpmnProcessExecutionPublicationGateway, BpmnProcessFlowNodeOccurrenceGateway, BpmnProcessOperationsGateway, BpmnProcessReadingGateway, BpmnProcessWorkGateway } from "@bpmn-lean/platform-engine-gateway";
 
 import { limits, profileRelations, register, scenarioBytes, sha256, standardProfile, testHost } from "./support.ts";
 
@@ -20,6 +20,16 @@ test("an instance without a committed step is asked for again, only one the engi
   const definition = {
     ref: { definitionKey: version.expectedProcessId, version: 1, sha256: version.expectedSha256 }, profile: standardProfile, sourceOverlay: null,
   };
+  for (const processInstanceId of ["started", "unheard-of"]) {
+    const place = { locator: locators.canonicalLocator(processInstanceId), definition, processInstanceId, afterRevision: 0 };
+    const { mark, revision, activities, ...parts } = await new BpmnProcessReadingGateway(host).read(place);
+    const incidents = await new BpmnProcessOperationsGateway(host).observeIncidents({ ...place, hostingProcessInstanceId: processInstanceId });
+    assert.deepEqual(parts, {
+      work: await locators.observeOpenWork({ ...place, hostingProcessInstanceId: processInstanceId }), incidents,
+      execution: await new BpmnProcessExecutionPublicationGateway(host).observe(place), occurrences: await new BpmnProcessFlowNodeOccurrenceGateway(host).observe(place),
+    }, "one reading tells what the four single questions do");
+    assert.deepEqual([typeof mark, revision !== null, activities], processInstanceId === "started" ? ["string", true, false] : ["object", false, false]);
+  }
   for (const gateway of [new BpmnProcessExecutionPublicationGateway(host), new BpmnProcessFlowNodeOccurrenceGateway(host)]) {
     const observe = async (processInstanceId: string) =>
       await gateway.observe({ locator: locators.canonicalLocator(processInstanceId), definition, processInstanceId, afterRevision: 0 });

@@ -297,6 +297,7 @@ export {
   type EngineVariableCommandRequest,
   type EngineVariableSubject,
 } from "./process-variables.js";
+export { readEngineProcess, type EngineProcessReading } from "./process-reading.js";
 export {
   EnginePublicationStatus,
   EngineStop,

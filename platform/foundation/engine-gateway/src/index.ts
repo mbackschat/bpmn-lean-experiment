@@ -72,6 +72,7 @@ import {
   BpmnProcessExecutionPublicationGateway,
   BpmnProcessFlowNodeOccurrenceGateway,
 } from "./process-publication-gateway.js";
+import { BpmnProcessReadingGateway } from "./process-reading-gateway.js";
 import { BpmnProcessWorkGateway, type RefusedCompletion } from "./process-work-gateway.js";
 import { BpmnTimerStartGateway } from "./timer-start-gateway.js";
 import { BpmnDefinitionUserTaskGateway, definitionUserTask, type DefinitionUserTask } from "./user-task-gateway.js";
@@ -476,6 +477,7 @@ export class BpmnEngineGatewayRuntime {
   readonly processOperations: BpmnProcessOperationsGateway;
   readonly processExecution: BpmnProcessExecutionPublicationGateway;
   readonly processFlowNodeOccurrences: BpmnProcessFlowNodeOccurrenceGateway;
+  readonly processReading: BpmnProcessReadingGateway;
   readonly #runtime: EngineHostRuntime;
 
   constructor(options: BpmnEngineGatewayRuntimeOptions) {
@@ -504,6 +506,7 @@ export class BpmnEngineGatewayRuntime {
     this.processOperations = new BpmnProcessOperationsGateway(host);
     this.processExecution = new BpmnProcessExecutionPublicationGateway(host);
     this.processFlowNodeOccurrences = new BpmnProcessFlowNodeOccurrenceGateway(host);
+    this.processReading = new BpmnProcessReadingGateway(host);
   }
 
   /** The engine population this runtime serves, named by its Task Queue; it scopes every process-instance address. */
@@ -626,6 +629,7 @@ export {
   type ProcessPublicationObservationRequest,
   type SerializedProcessPublicationLocator,
 } from "./process-publication-gateway.js";
+export { BpmnProcessReadingGateway, type ProcessReading } from "./process-reading-gateway.js";
 export {
   BpmnProcessWorkGateway,
   ProcessWorkDetailStatus,

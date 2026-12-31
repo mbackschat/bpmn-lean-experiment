@@ -11,6 +11,7 @@ import {
   sameOccurrence,
   submitCommand,
   type EngineCommandResult,
+  type Observed,
 } from "./process-observation.js";
 import { EngineObservationIntegrityError, engineBindings, type EngineUserTaskWait } from "./open-waits.js";
 import { parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
@@ -79,7 +80,10 @@ export type EngineWorkCompletion = Readonly<{
 export type EngineCompleteWorkRequest = EngineOpenWorkRequest & Readonly<{ completion: EngineWorkCompletion }>;
 
 export async function observeOpenWork(request: EngineOpenWorkRequest): Promise<EngineOpenWorkResult> {
-  const observed = await observeProcess(request.host, parseEngineProcessLocator(request.locator), request.hostingProcessInstanceId);
+  return openWork(await observeProcess(request.host, parseEngineProcessLocator(request.locator), request.hostingProcessInstanceId));
+}
+
+export function openWork(observed: Observed): EngineOpenWorkResult {
   switch (observed.kind) {
     case ObservedKind.Running:
       return { status: EngineOpenWorkStatus.Open, openUserTasks: observed.waits.userTasks };

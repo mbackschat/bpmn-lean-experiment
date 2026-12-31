@@ -11,7 +11,9 @@ import {
   observeEngineProcessFlowNodeOccurrences,
   parseEngineProcessLocator,
   type EngineCommittedState,
+  type EngineExecutionPublicationResult,
   type EngineHost,
+  type EngineOccurrenceBatch,
   type EnginePublicationRequest,
   type EnginePublicationResult,
 } from "@bpmn-lean/engine-api";
@@ -43,7 +45,7 @@ export type ProcessPublicationObservationRequest = Readonly<{
 export type ProcessExecutionPublicationObservationResult = ExecutionPublicationResult;
 export type ProcessFlowNodeOccurrenceObservationResult = FlowNodeOccurrencePublicationResult;
 
-function engineRequest(host: EngineHost, request: ProcessPublicationObservationRequest): EnginePublicationRequest {
+export function engineRequest(host: EngineHost, request: ProcessPublicationObservationRequest): EnginePublicationRequest {
   return {
     host,
     locator: parseEngineProcessLocator(request.locator),
@@ -113,6 +115,34 @@ function currentExecution({ revision, state, stopped, stopReason }: EngineCommit
   };
 }
 
+/** The execution page that `result` answers `request` with. */
+export function processExecution(result: EngineExecutionPublicationResult, request: ProcessPublicationObservationRequest): ProcessExecutionPublicationObservationResult {
+  if (result.status !== EnginePublicationStatus.Available) return withoutPage(result);
+  if (result.headRevision === 0) return nothingCommitted;
+  const batches = structuredClone(result.batches) as unknown as CommittedTransitionBatch[];
+  return {
+    kind: ExecutionPublicationResultKind.Available,
+    page: {
+      ...pageFrame(request, result.headRevision, batches),
+      batches,
+      current: result.current === null ? null : currentExecution(result.current),
+    },
+  };
+}
+
+/** The page of flow-node occurrences that `result` answers `request` with. */
+export function processOccurrences(
+  result: EnginePublicationResult<EngineOccurrenceBatch>, request: ProcessPublicationObservationRequest,
+): ProcessFlowNodeOccurrenceObservationResult {
+  if (result.status !== EnginePublicationStatus.Available) return withoutPage(result);
+  if (result.headRevision === 0) return nothingCommitted;
+  const batches = structuredClone(result.batches) as unknown as FlowNodeOccurrenceBatch[];
+  return {
+    kind: FlowNodeOccurrencePublicationResultKind.Available,
+    page: { ...pageFrame(request, result.headRevision, batches), batches },
+  };
+}
+
 export class BpmnProcessExecutionPublicationGateway {
   readonly #host: EngineHost;
 
@@ -121,18 +151,7 @@ export class BpmnProcessExecutionPublicationGateway {
   }
 
   async observe(request: ProcessPublicationObservationRequest): Promise<ProcessExecutionPublicationObservationResult> {
-    const result = await observeEngineProcessExecution(engineRequest(this.#host, request));
-    if (result.status !== EnginePublicationStatus.Available) return withoutPage(result);
-    if (result.headRevision === 0) return nothingCommitted;
-    const batches = structuredClone(result.batches) as unknown as CommittedTransitionBatch[];
-    return {
-      kind: ExecutionPublicationResultKind.Available,
-      page: {
-        ...pageFrame(request, result.headRevision, batches),
-        batches,
-        current: result.current === null ? null : currentExecution(result.current),
-      },
-    };
+    return processExecution(await observeEngineProcessExecution(engineRequest(this.#host, request)), request);
   }
 }
 
@@ -144,13 +163,6 @@ export class BpmnProcessFlowNodeOccurrenceGateway {
   }
 
   async observe(request: ProcessPublicationObservationRequest): Promise<ProcessFlowNodeOccurrenceObservationResult> {
-    const result = await observeEngineProcessFlowNodeOccurrences(engineRequest(this.#host, request));
-    if (result.status !== EnginePublicationStatus.Available) return withoutPage(result);
-    if (result.headRevision === 0) return nothingCommitted;
-    const batches = structuredClone(result.batches) as unknown as FlowNodeOccurrenceBatch[];
-    return {
-      kind: FlowNodeOccurrencePublicationResultKind.Available,
-      page: { ...pageFrame(request, result.headRevision, batches), batches },
-    };
+    return processOccurrences(await observeEngineProcessFlowNodeOccurrences(engineRequest(this.#host, request)), request);
   }
 }

@@ -8,10 +8,10 @@
  */
 import {
   CapacityBound, ChainState, EndedUnreadableError, PageKind, addressKeyCapacityCode, capacityCode, instanceIdentityBoundCode, registrationCapacityCode, registrationSupersededCode, registryShardFullCode,
-  type Batch, type ExecutionTransition, type OccurrenceTransition, type RegistrationRefusalCode,
+  type Batch, type ExecutionTransition, type HostSnapshot, type OccurrenceTransition, type ProcessDescription, type RegistrationRefusalCode,
 } from "@bpmn-lean/temporal-host/host";
 
-import { requireWireString, type EngineDefinitionIdentity } from "./common.js";
+import { requireWireString, type EngineDefinitionIdentity, type JsonValue } from "./common.js";
 import { reportUnanswered, type EngineHost } from "./host.js";
 import { running, type EngineStateObservation } from "./process-observation.js";
 import { engineProcessLocatorWorkflowId, parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
@@ -111,17 +111,22 @@ export async function observeEngineProcessExecution(
   request: EnginePublicationRequest,
 ): Promise<EngineExecutionPublicationResult> {
   const named = snapshot(request);
-  const observed = await observe(named, (page) => page.execution);
-  if (observed.status !== EnginePublicationStatus.Available) return observed;
-  const through = observed.batches.at(-1)?.throughRevision ?? named.afterRevision;
+  const { processes } = named.host;
+  return await executionOf(await observe(named), named, () => processes.observation(named.workflowId), () => processes.hostView(named.workflowId));
+}
+
+/** The execution batches of `published`, with the state at the head where they reach it, which is only then asked for. */
+export async function executionOf(
+  published: PublishedPage, { host, afterRevision }: Pick<PublicationQuestion, "host" | "afterRevision">, state: () => Promise<JsonValue | null>, hostView: () => Promise<HostSnapshot>,
+): Promise<EngineExecutionPublicationResult> {
+  if (published.status !== EnginePublicationStatus.Available) return published;
+  const { status, headRevision, execution: batches, chain } = published;
+  const through = batches.at(-1)?.throughRevision ?? afterRevision;
   try {
-    const current = through === observed.headRevision && observed.headRevision > 0
-      ? await headState(named.host, named.workflowId, observed.headRevision, observed.chain)
-      : null;
-    const { chain: _chain, ...page } = observed;
-    return { ...page, current };
+    const current = through === headRevision && headRevision > 0 ? await headState(state, hostView, headRevision, chain) : null;
+    return { status, headRevision, batches, current };
   } catch (error) {
-    reportUnanswered(named.host, error);
+    reportUnanswered(host, error);
     return { status: EnginePublicationStatus.Unavailable };
   }
 }
@@ -129,14 +134,17 @@ export async function observeEngineProcessExecution(
 export async function observeEngineProcessFlowNodeOccurrences(
   request: EnginePublicationRequest,
 ): Promise<EnginePublicationResult<EngineOccurrenceBatch>> {
-  const observed = await observe(snapshot(request), (page) => page.occurrences);
-  if (observed.status !== EnginePublicationStatus.Available) return observed;
-  const { chain: _chain, ...page } = observed;
-  return page;
+  return occurrencesOf(await observe(snapshot(request)));
+}
+
+export function occurrencesOf(published: PublishedPage): EnginePublicationResult<EngineOccurrenceBatch> {
+  if (published.status !== EnginePublicationStatus.Available) return published;
+  const { status, headRevision, occurrences: batches } = published;
+  return { status, headRevision, batches };
 }
 
 /** What a request named when it was made: its caller may change it while its several reads run, which must read one instance. */
-function snapshot(request: EnginePublicationRequest) {
+export function snapshot(request: EnginePublicationRequest) {
   const { host, afterRevision, limit = 100 } = request;
   const workflowId = engineProcessLocatorWorkflowId(parseEngineProcessLocator(request.locator));
   const processInstanceId = requireWireString(request.processInstanceId, "processInstanceId");
@@ -147,16 +155,23 @@ function snapshot(request: EnginePublicationRequest) {
   return { host, workflowId, processInstanceId, definition: structuredClone(request.definition), afterRevision, limit };
 }
 
+export type PublicationQuestion = ReturnType<typeof snapshot>;
+
+/** One page as the chain published it, both kinds of batches in it, with how the chain stood before it was read. */
+export type PublishedPage =
+  | Readonly<{ status: EnginePublicationStatus.Available; headRevision: number; execution: readonly EngineExecutionBatch[]; occurrences: readonly EngineOccurrenceBatch[]; chain: ChainState }>
+  | Exclude<EnginePublicationResult<never>, { status: EnginePublicationStatus.Available }>;
+
 /**
  * The state at `headRevision`. The host answers the state and the publication as separate reads, so the state counts
  * as the head's only when the head has not moved after it was read. `chain` was described before all of it, so what a
  * closed one published by then is everything.
  */
 async function headState(
-  host: EngineHost, workflowId: string, headRevision: number, chain: ChainState,
+  readState: () => Promise<JsonValue | null>, hostView: () => Promise<HostSnapshot>, headRevision: number, chain: ChainState,
 ): Promise<EngineCommittedState | null> {
-  const state = await host.processes.observation(workflowId) as unknown as EngineStateObservation | null;
-  const { revision, halt } = await host.processes.hostView(workflowId);
+  const state = await readState() as unknown as EngineStateObservation | null;
+  const { revision, halt } = await hostView();
   if (state === null || revision !== headRevision) return null;
   const stopped = state.status !== running ? null
     : halt !== null ? EngineStop.StoppedByEngine
@@ -167,13 +182,22 @@ async function headState(
   return { revision, state, ...(stopped === null ? {} : { stopped }), ...(stopReason === undefined ? {} : { stopReason }) };
 }
 
-async function observe<B>(
-  { host, workflowId, processInstanceId, definition, afterRevision, limit }: ReturnType<typeof snapshot>,
-  select: (page: Readonly<{ execution: readonly EngineExecutionBatch[]; occurrences: readonly EngineOccurrenceBatch[] }>) =>
-    readonly B[],
-): Promise<EnginePublicationResult<B, Readonly<{ chain: ChainState }>>> {
+async function observe(question: PublicationQuestion): Promise<PublishedPage> {
+  let described;
   try {
-    const described = await host.processes.describe(workflowId);
+    described = await question.host.processes.describe(question.workflowId);
+  } catch (error) {
+    reportUnanswered(question.host, error);
+    return { status: EnginePublicationStatus.Unavailable };
+  }
+  return await publishedPage(question, described);
+}
+
+/** The page of the chain that `described` tells of. */
+export async function publishedPage(
+  { host, workflowId, processInstanceId, definition, afterRevision, limit }: PublicationQuestion, described: ProcessDescription | null,
+): Promise<PublishedPage> {
+  try {
     if (described === null) return { status: EnginePublicationStatus.Unknown };
     if (!await retainedStartRuns(host, described.memo, definition, processInstanceId)) {
       return {
@@ -184,7 +208,7 @@ async function observe<B>(
     const page = await host.processes.publication(workflowId, afterRevision, limit);
     switch (page.kind) {
       case PageKind.Available:
-        return { status: EnginePublicationStatus.Available, headRevision: page.headRevision, batches: select(page), chain: described.chain };
+        return { status: EnginePublicationStatus.Available, headRevision: page.headRevision, execution: page.execution, occurrences: page.occurrences, chain: described.chain };
       case PageKind.Gap:
         return { status: EnginePublicationStatus.Gap, retainedAfterRevision: page.retainedAfterRevision, headRevision: page.headRevision, early: page.early };
       // No failure, so nobody is told: how a part could not be read is thrown once and then reported below.

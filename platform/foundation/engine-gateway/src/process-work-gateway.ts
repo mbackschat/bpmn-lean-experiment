@@ -22,6 +22,7 @@ import {
   type EngineHost,
   type EngineObservationIntegrityError,
   type EngineOccurrenceId,
+  type EngineOpenWorkResult,
   type EngineUserTaskWait,
 } from "@bpmn-lean/engine-api";
 import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
@@ -131,6 +132,18 @@ export function processWorkTask(wait: EngineUserTaskWait): ProcessWorkTask | Uns
   };
 }
 
+export function processOpenWork(result: EngineOpenWorkResult): ProcessWorkObservationResult {
+  if (result.status !== EngineOpenWorkStatus.Open) return result;
+  const openUserTasks: ProcessWorkTask[] = [];
+  const unsupportedTasks: UnsupportedTask[] = [];
+  for (const wait of result.openUserTasks) {
+    const task = processWorkTask(wait);
+    if ("reason" in task) unsupportedTasks.push(task);
+    else openUserTasks.push(task);
+  }
+  return { status: result.status, openUserTasks, unsupportedTasks };
+}
+
 /** The called process that another file brought. One of the caller's own file has neither a version nor a file of its own. */
 function calledProcessOf({ definition }: EngineUserTaskWait): Pick<ProcessWorkTask, "calledProcess"> {
   if (definition === null || definition.version === null || definition.sourceSha256 === null) return {};
@@ -158,15 +171,7 @@ export class BpmnProcessWorkGateway {
       locator: parseEngineProcessLocator(request.locator),
       hostingProcessInstanceId: request.hostingProcessInstanceId,
     });
-    if (result.status !== EngineOpenWorkStatus.Open) return result;
-    const openUserTasks: ProcessWorkTask[] = [];
-    const unsupportedTasks: UnsupportedTask[] = [];
-    for (const wait of result.openUserTasks) {
-      const task = processWorkTask(wait);
-      if ("reason" in task) unsupportedTasks.push(task);
-      else openUserTasks.push(task);
-    }
-    return { status: result.status, openUserTasks, unsupportedTasks };
+    return processOpenWork(result);
   }
 
   async readWorkDetail(request: ProcessWorkDetailRequest): Promise<ProcessWorkDetailResult> {

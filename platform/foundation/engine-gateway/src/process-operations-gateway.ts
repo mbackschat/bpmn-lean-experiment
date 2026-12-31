@@ -22,6 +22,7 @@ import {
   type EngineHost,
   type EngineInstanceStartAnswer,
   type EngineListedInstances,
+  type EngineIncidentObservationResult,
   type EngineIncidentWait,
   type EngineObservationIntegrityError,
   type EngineSighting,
@@ -145,6 +146,19 @@ export function processIncident(wait: EngineIncidentWait, hostingProcessInstance
   };
 }
 
+export function processIncidents(result: EngineIncidentObservationResult, hostingProcessInstanceId: string): ProcessIncidentObservationResult {
+  if (result.status !== EngineIncidentObservationStatus.Observed) return result;
+  const incidents: ProcessIncident[] = [];
+  const unsupportedIncidents: UnsupportedIncident[] = [];
+  for (const wait of result.incidents) {
+    const incident = processIncident(wait, hostingProcessInstanceId);
+    if ("reason" in incident) unsupportedIncidents.push(incident);
+    else incidents.push(incident);
+  }
+  const heldSteps = result.holds.map(processHeldStep).toSorted((left, right) => left.id.number - right.id.number);
+  return { status: result.status, incidents, unsupportedIncidents, heldSteps, untakenSteps: processUntakenSteps(result.untaken) };
+}
+
 export class BpmnProcessOperationsGateway {
   readonly #host: EngineHost;
 
@@ -158,16 +172,7 @@ export class BpmnProcessOperationsGateway {
       locator: parseEngineProcessLocator(request.locator),
       hostingProcessInstanceId: request.hostingProcessInstanceId,
     });
-    if (result.status !== EngineIncidentObservationStatus.Observed) return result;
-    const incidents: ProcessIncident[] = [];
-    const unsupportedIncidents: UnsupportedIncident[] = [];
-    for (const wait of result.incidents) {
-      const incident = processIncident(wait, request.hostingProcessInstanceId);
-      if ("reason" in incident) unsupportedIncidents.push(incident);
-      else incidents.push(incident);
-    }
-    const heldSteps = result.holds.map(processHeldStep).toSorted((left, right) => left.id.number - right.id.number);
-    return { status: result.status, incidents, unsupportedIncidents, heldSteps, untakenSteps: processUntakenSteps(result.untaken) };
+    return processIncidents(result, request.hostingProcessInstanceId);
   }
 
   /** From `sendBeforeEpochMs` on nothing is sent any more; `Infinity` for a caller that never gives up (`submitCommand`). */
