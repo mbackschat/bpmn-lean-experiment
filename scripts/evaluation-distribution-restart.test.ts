@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { backupGuideCommands, blocksMissingFrom, everyPrintedBlock, guide, headingsRunWithCompose, printedBlocks } from "./backup-guide-commands.ts";
-import { HangingService, hangCommands, hangCompose, proveMessageOutlastsHang, proveRestartPreservesWork, restartCommands, restoreCommand } from "./evaluation-distribution-restart.ts";
+import { HangingService, hangCommands, hangCompose, proveMessageOutlastsHang, proveRecoveryWorkerWorksAgain, proveRestartPreservesWork, restartCommands, restoreCommand } from "./evaluation-distribution-restart.ts";
 import type { RestartProofHost } from "./evaluation-distribution-restart.ts";
 
 type FetchInput = Parameters<typeof fetch>[0];
@@ -203,6 +203,26 @@ test("a Message sent while the Worker hangs is sent again until the engine took 
     else assert.equal(await sent, 3_000);
     assert.deepEqual(events, ["hangs", ...Array.from({ length: pending + 1 }, () => "sent")]);
   }
+});
+
+test("the restarted recovery Worker is proven by the task of an instance that was started while it hung", async () => {
+  const seen: string[] = [];
+  const platform = new FakePlatform("keepsWork");
+  const { host: proof } = host(platform);
+  const mark = (event: string) => async () => { seen.push(`${event} after ${platform.requests.map(({ method }) => method).join(" ")}`); };
+  await proveRecoveryWorkerWorksAgain(proof, mark("hangs"), mark("ended"));
+  assert.deepEqual(seen, ["hangs after POST", "ended after POST PUT"]);
+  assert.deepEqual(platform.requests.slice(2).map(({ path: asked }) => asked), Array.from({ length: 3 }, () => "/api/v1/work-tasks"));
+
+  const unread = new FakePlatform("keepsWork");
+  unread.projectionLag = Number.POSITIVE_INFINITY;
+  await assert.rejects(proveRecoveryWorkerWorksAgain(host(unread).host, async () => undefined, async () => undefined),
+    /User Task of the instance started while the recovery Worker hung was not observed within 90000 ms/u);
+});
+
+test("a Worker counts as healthy again only once its container runs", () => {
+  assert.match(hangCommands("/tmp/hang.compose.yaml", HangingService.Recovery).healthy.at(-1)!,
+    /^tries=90; until test "\$\(docker inspect --format '\{\{\.State\.Status\}\} \{\{\.State\.Health\.Status\}\}' .+ = "running healthy"; do .+ sleep 1; done$/u);
 });
 
 test("the file that makes a Worker hang does so in the Worker's program alone, once, and a shell can read the commands of the proof", async () => {

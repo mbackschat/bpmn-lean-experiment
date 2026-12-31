@@ -13,7 +13,8 @@
  * through its launcher; `node scripts/evaluation-distribution-restart.ts restored` puts a backup back, and once more after the
  * loss of both volumes, with the commands that the backup and restore guide prints; `node scripts/evaluation-distribution-restart.ts
  * hung` makes the engine's Worker hang in place of a restart, and requires that it ends itself and that a Message sent meanwhile arrives;
- * then the same of the recovery Worker, without a Message. `BPMN_EVALUATION_ORIGIN` names the public origin (default `http://127.0.0.1:3000`).
+ * then makes the recovery Worker hang, and requires that it ends itself, becomes healthy again and lists the User Task of an
+ * instance started meanwhile. `BPMN_EVALUATION_ORIGIN` names the public origin (default `http://127.0.0.1:3000`).
  */
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -68,11 +69,7 @@ export async function proveRestartPreservesWork(host: RestartProofHost): Promise
   const version = integer(definition["version"], "version");
   host.log(`RESTART_PROOF deployed processId=${processId} version=${String(version)}`);
 
-  const started = record(await call(host, "PUT",
-    `/api/v1/definitions/${encodeURIComponent(processId)}/versions/${String(version)}/starts/${encodeURIComponent(`restart-proof-${host.token}`)}`,
-    { contentType: "application/json", body: '{"initialVariables":[]}' }, [201]), "start result");
-  if (started["status"] !== "started") throw new Error(`the proof model was not started: ${JSON.stringify(started)}`);
-  const processInstanceId = text(record(started["instance"], "started instance")["processInstanceId"], "processInstanceId");
+  const processInstanceId = await start(host, processId, version, `restart-proof-${host.token}`);
   host.log(`RESTART_PROOF started processInstanceId=${processInstanceId}`);
 
   const open = await eventually(host, "the started instance's User Task", taskDeadlineMs,
@@ -129,6 +126,30 @@ async function deploy(host: RestartProofHost, sourceId: string, source: Uint8Arr
     { contentType: "application/bpmn+xml", body: source }, [201]), "deploy result");
   if (deployed["status"] !== "deployed") throw new Error(`the proof model was not deployed: ${JSON.stringify(deployed)}`);
   return record(deployed["definition"], "deployed definition");
+}
+
+/** Starts an instance of the proof's model and answers its id. */
+async function start(host: RestartProofHost, processId: string, version: number, startId: string): Promise<string> {
+  const started = record(await call(host, "PUT",
+    `/api/v1/definitions/${encodeURIComponent(processId)}/versions/${String(version)}/starts/${encodeURIComponent(startId)}`,
+    { contentType: "application/json", body: '{"initialVariables":[]}' }, [201]), "start result");
+  if (started["status"] !== "started") throw new Error(`the proof model was not started: ${JSON.stringify(started)}`);
+  return text(record(started["instance"], "started instance")["processInstanceId"], "processInstanceId");
+}
+
+/**
+ * Starts an instance right after `hang` made the recovery Worker hang, and requires that the inbox lists its User Task once `ended` has
+ * seen the Worker end and start again. The recovery Worker alone reads instances for the lists, so nobody but the program that
+ * was started again can have read this one: claims, completions and the instances read before go on without it.
+ */
+export async function proveRecoveryWorkerWorksAgain(host: RestartProofHost, hang: () => Promise<void>, ended: () => Promise<void>): Promise<void> {
+  const definition = await deploy(host, `recovery-proof-${host.token}.bpmn`, host.source);
+  await hang();
+  const processInstanceId = await start(
+    host, text(definition["processId"], "processId"), integer(definition["version"], "version"), `recovery-proof-${host.token}`);
+  await ended();
+  await eventually(host, "the User Task of the instance started while the recovery Worker hung", taskDeadlineMs,
+    async () => taskOf(await workTasks(host), processInstanceId));
 }
 
 /** Sends the Message that starts `source` right after `hang` made the engine's Worker hang, and answers how long it took to arrive. */
@@ -388,10 +409,11 @@ const shell = (...lines: readonly string[]): readonly string[] => ["bash", "-eux
 
 /**
  * `prepare` starts a Worker that can be made to hang, `hang` does it, and `ended` holds only if it ended itself within a minute and a
- * half, with word of it, and was started again. `stopped` stops it as ever, and `restore` starts the distribution's own.
+ * half, with word of it, and was started again. `healthy` waits until the start of the new program has succeeded. `stopped` stops it
+ * as ever, and `restore` starts the distribution's own.
  */
-export function hangCommands(composeFile: string, service: HangingService): Readonly<Record<"prepare" | "hang" | "ended" | "stopped" | "restore", readonly string[]>> {
-  const inspected = (what: string): string => `docker inspect --format '{{${what}}}' "$(docker compose ps --all --quiet ${service})"`;
+export function hangCommands(composeFile: string, service: HangingService): Readonly<Record<"prepare" | "hang" | "ended" | "healthy" | "stopped" | "restore", readonly string[]>> {
+  const inspected = (...what: readonly string[]): string => `docker inspect --format '${what.map((each) => `{{${each}}}`).join(" ")}' "$(docker compose ps --all --quiet ${service})"`;
   return {
     prepare: shell(`docker compose -f compose.yaml -f "${composeFile}" up --no-build --pull never --no-deps --wait ${service}`),
     // It takes the file away right before it stands.
@@ -403,6 +425,8 @@ export function hangCommands(composeFile: string, service: HangingService): Read
       `grep --fixed-strings "${hangingNames[service]} hangs and ends itself: its main thread has not run for 60 s, since " "$TMPDIR/worker.log"`,
       `if grep --fixed-strings "still hangs" "$TMPDIR/worker.log"; then exit 1; fi`,
     ),
+    // The health alone could still be that of the program that ended, while Docker is about to start the next one.
+    healthy: shell(`tries=90; until test "$(${inspected(".State.Status", ".State.Health.Status")})" = "running healthy"; do tries=$((tries - 1)); test "$tries" -gt 0; sleep 1; done`),
     stopped: shell(`docker compose stop ${service}`, `test "$(${inspected(".State.ExitCode")})" = 0`),
     restore: shell("docker compose up --no-build --pull never --wait"),
   };
@@ -433,8 +457,12 @@ async function hang(host: RestartProofHost): Promise<void> {
     await run(commands.ended, environment);
     await run(commands.stopped);
     await run(commands.restore);
-    // That it works again shows in what follows: without it the lists of tasks grow old and are refused.
-    for (const command of [recovery.prepare, recovery.hang, recovery.ended]) await run(command, environment);
+    await run(recovery.prepare, environment);
+    await proveRecoveryWorkerWorksAgain(host, () => run(recovery.hang), async () => {
+      await run(recovery.ended, environment);
+      await run(recovery.healthy);
+    });
+    host.log("HANG_PROOF the recovery Worker works again");
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
