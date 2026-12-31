@@ -39,6 +39,7 @@ test("a round sends each unsent start once, keeps every one that failed, and rep
   for (const id of ["goes", "stays", "fails"]) unsent.add(id);
   const failure = new Error("the database is locked");
   let isLocked = true;
+  let nowMs = 0;
   const rounds = startRegistrationRounds({
     service: { reconcileAll: async () => { asked.push("versions"); } },
     direct: { unsent, service: { sendReserved: async (id) => {
@@ -49,14 +50,17 @@ test("a round sends each unsent start once, keeps every one that failed, and rep
     } } },
     message: { unsent: new UnsentStarts(), service: { sendReserved: async () => undefined } },
     reportFailure: (error) => { reported.push(error); },
+    now: () => nowMs,
     wait: (run) => { due.push(run); return undefined as never; },
   });
-  for (const round of [0, 1, 2]) {
-    if (round === 2) isLocked = false;
+  // Asked again after 10 seconds, then after 20: the round between them leaves both alone.
+  for (const [round, atMs] of [[0, 0], [1, 10_000], [2, 20_000], [3, 30_000]] as const) {
+    if (round === 3) isLocked = false;
+    nowMs = atMs;
     due[round]!();
     await new Promise((resolve) => { setImmediate(resolve); });
   }
   await rounds.close();
-  assert.deepEqual(asked, ["versions", "goes", "stays", "fails", "versions", "stays", "fails", "versions", "stays", "fails"], "a start waits for its version's registration");
+  assert.deepEqual(asked, ["versions", "goes", "stays", "fails", "versions", "stays", "fails", "versions", "versions", "stays", "fails"], "a start waits for its version's registration");
   assert.deepEqual(reported, [failure]);
 });

@@ -1,7 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { recoverAtStart } from "../dist/index.js";
+import { GrowingPauses, recoverAtStart } from "../dist/index.js";
+
+test("an item of a repeated round waits twice as long after each failure, five minutes at most, and anew after it was settled", () => {
+  let nowMs = 0;
+  const pauses = new GrowingPauses(10_000, () => nowMs);
+  const waits: number[] = [];
+  for (let failure = 0; failure < 7; failure += 1) {
+    assert.equal(pauses.isDue("a"), true);
+    pauses.failed("a");
+    const failedAtMs = nowMs;
+    while (!pauses.isDue("a")) nowMs += 10_000;
+    waits.push((nowMs - failedAtMs) / 1_000);
+  }
+  assert.deepEqual(waits, [10, 20, 40, 80, 160, 300, 300]);
+  pauses.failed("a");
+  assert.equal(pauses.isDue("b"), true, "another item waits for none");
+  pauses.settled("a");
+  pauses.failed("a");
+  nowMs += 10_000;
+  assert.equal(pauses.isDue("a"), true);
+});
 
 test("a start asks for all items at once, so that none waits for another's answer", async () => {
   const asked: number[] = [];

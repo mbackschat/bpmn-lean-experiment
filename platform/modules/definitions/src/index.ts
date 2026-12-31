@@ -55,6 +55,7 @@ export { DefinitionDeploymentService } from "./definition-deployment-service.js"
 export { announcingRegistrations } from "./definition-engine-registration.js";
 export { DefinitionStartService } from "./definition-start-service.js";
 export { UnsentStarts } from "./unsent-starts.js";
+export { GrowingPauses } from "@bpmn-lean/platform-recovery-runtime";
 export type { DefinitionStartReference, StartedProcessInstanceId } from "./definition-start-service.js";
 export {
   DefinitionCorrelatedMessageIntegrityError,

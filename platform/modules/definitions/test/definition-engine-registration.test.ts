@@ -29,6 +29,7 @@ import {
   DefinitionRegistrationUndecidedError,
   DefinitionVersionPendingError,
   DefinitionsRecoveryFamily,
+  GrowingPauses,
   encodeDefinitionsRecoveryCandidateKey,
   PostgresqlDefinitionsRecoveryStepKind,
   PostgresqlEngineRegistrationRecoveryStep,
@@ -240,6 +241,24 @@ for (const [refuser, answer, diagnosis] of [["the engine for the moment", "undec
     });
   });
 }
+
+test("rounds ask ever more rarely for a version that stays pending, and at once for one of another process", async () => {
+  await withService(async (service, engine) => {
+    engine.answer("P/1", "undecide", "undecide", "undecide", "undecide");
+    await assert.rejects(deploy(service, "P", "1"), DefinitionVersionPendingError);
+    engine.answer("Q/1", "undecide");
+    let nowMs = 0;
+    const pauses = new GrowingPauses(10_000, () => nowMs);
+    const asked: (readonly string[])[] = [];
+    for (nowMs = 0; nowMs <= 70_000; nowMs += 10_000) {
+      if (nowMs === 40_000) await assert.rejects(deploy(service, "Q", "1"), DefinitionVersionPendingError);
+      engine.requests.length = 0;
+      await service.reconcileAll({ reportFailure: () => undefined, pauses });
+      asked.push([...engine.requests]);
+    }
+    assert.deepEqual(asked, [["P/1"], ["P/1"], [], ["P/1"], ["Q/1"], [], [], ["P/1"]]);
+  });
+});
 
 test("a deployment the engine is silent about says in time that its version is stored, and the answer is recorded when it comes", { timeout: 5_000 }, async () => {
   await withService(async (_service, engine, _waits, _damage, repository) => {

@@ -17,7 +17,7 @@ import type {
 } from "@bpmn-lean/platform-bpmn-definition-projection";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DefinitionCallersResponse, DefinitionCallsResponse, HumanTaskCatalogV1, PublicCalledProcess } from "@bpmn-lean/platform-contracts";
-import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
+import type { RoundOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
 import {
@@ -329,7 +329,7 @@ export class DefinitionDeploymentService {
    * ends the caller's wait but not the reconciliation, which records an answer that comes later. It may be repeated: of each version one
    * failure is reported in all, and none is asked for while an earlier question is still out.
    */
-  async reconcileAll(options: StartRecoveryOptions): Promise<void> {
+  async reconcileAll(options: RoundOptions): Promise<void> {
     await recoverPendingRegistrations({
       definitions: this.#repository,
       register: async (processId, beforeEach) => await registerInVersionOrder(this.#order(UnproducibleVersion.LeavePending, options.reportFailure), processId, undefined, beforeEach),

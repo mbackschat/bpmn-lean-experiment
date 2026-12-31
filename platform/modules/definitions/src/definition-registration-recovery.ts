@@ -1,6 +1,6 @@
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
-import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
+import type { GrowingPauses, RoundOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import {
   DefinitionArtifactIntegrityError,
@@ -51,11 +51,12 @@ type Interruption = Readonly<{ version: PendingDefinitionReference; unanswered: 
  * version at most one failure is reported; one report stands for every version still unanswered when the wait ends.
  *
  * A version that waits for another pending one is asked for once more after the others had their turn, for as long as that takes versions.
- * One that the engine refused for what it calls is asked for once: a deployment ends that, and no repetition does.
+ * One that the engine refused for what it calls is asked for once: a deployment ends that, and no repetition does. With `pauses` a
+ * process whose versions stay pending round after round is left out until it is due.
  */
 export async function recoverPendingRegistrations(
   { definitions, register, wait, memory: { reported, asking } = { reported: new Set(), asking: new Set() } }: RegistrationRecoveryOwners,
-  { reportFailure, ...options }: StartRecoveryOptions,
+  { reportFailure, pauses, ...options }: RoundOptions,
 ): Promise<void> {
   const reportOnce = (key: string, failure: unknown): void => {
     if (reported.has(key)) return;
@@ -94,7 +95,7 @@ export async function recoverPendingRegistrations(
   try {
     const pending = await definitions.listPendingEngineRegistrations();
     left = pending.length;
-    processIds = [...new Set(pending.map(({ processId }) => processId))].filter((processId) => !asking.has(processId));
+    processIds = [...new Set(pending.map(({ processId }) => processId))].filter((processId) => !asking.has(processId) && (pauses?.isDue(processId) ?? true));
   } catch (error: unknown) {
     reportOnce(String(error), error);
     return;
@@ -116,6 +117,14 @@ export async function recoverPendingRegistrations(
       open.delete(processId);
     }
   };
+  /** A store that does not tell what is still pending leaves each of them waiting. */
+  const notePauses = async (asked: readonly string[], pauses: GrowingPauses): Promise<void> => {
+    const pending = await definitions.listPendingEngineRegistrations().then((versions) => new Set(versions.map(({ processId }) => processId)), () => null);
+    for (const processId of asked) {
+      if (pending?.has(processId) ?? true) pauses.failed(processId);
+      else pauses.settled(processId);
+    }
+  };
   for (const processId of processIds) asking.add(processId);
   await recoverAtStart([processIds], async (all) => {
     try {
@@ -128,6 +137,7 @@ export async function recoverPendingRegistrations(
         turn = left < before ? [...waiting] : [];
       }
     } finally {
+      if (pauses !== undefined && all.length > 0) await notePauses(all, pauses);
       for (const processId of all) asking.delete(processId);
     }
   }, { reportFailure, ...options });
