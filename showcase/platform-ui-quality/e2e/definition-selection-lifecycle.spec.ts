@@ -219,6 +219,7 @@ test("start results stay with the exact version that was started", async ({ page
   await page.getByRole("button", { name: "Start version 7" }).click();
   await requested.promise;
   await page.getByRole("combobox", { name: "Version", exact: true }).selectOption("8");
+  await expect(page.getByRole("button", { name: "Start version 8" })).toBeVisible();
   const response = page.waitForResponse("**/versions/7/starts/*");
   pending.resolve();
   await response;
