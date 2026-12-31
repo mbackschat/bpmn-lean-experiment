@@ -118,7 +118,7 @@ export async function observedOf(
 }
 
 /** What a question of `observedOf` that failed leaves to be told; a lost answer is reported. */
-export function unanswered(host: EngineHost, error: unknown): Extract<Observed, { kind: ObservedKind.Unreadable | ObservedKind.Unavailable }> {
+export function unanswered(host: EngineHost, error: unknown): Observed {
   if (error instanceof EngineObservationIntegrityError) return { kind: ObservedKind.Unreadable, cause: error };
   reportUnanswered(host, error);
   return { kind: ObservedKind.Unavailable };

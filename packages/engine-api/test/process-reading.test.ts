@@ -66,6 +66,8 @@ test("one reading tells of a running instance, a stopped one and an ended one wh
   assert.deepEqual([running.revision, running.activities], [(await host.processes.hostView(running.workflowId)).revision, false]);
   assert.equal((await same({ hostView: async (id) => ({ ...await host.processes.hostView(id), halt }) }, questions)).work.status, EngineOpenWorkStatus.Closed);
   assert.equal((await same({ describe: async (id) => ({ ...(await host.processes.describe(id))!, chain: ChainState.EndedOutside }) }, questions)).work.status, EngineOpenWorkStatus.Closed);
+  const untold = await same({ describe: async (id) => ({ ...(await host.processes.describe(id))!, pending: null }) }, questions);
+  assert.equal(untold.activities, true, "one of which the server's answer lacks something may be under way");
   await complete();
   assert.equal((await same({}, questions)).incidents.status, EngineIncidentObservationStatus.Closed);
 });

@@ -24,7 +24,10 @@ export type EngineProcessReading = Readonly<{
   mark: string | null;
   /** The revision through which the instance has published, `null` where nothing told it. */
   revision: number | null;
-  /** Whether an Activity is under way or waits for a Worker, which changes without a step and so without a mark. */
+  /**
+   * Whether an Activity is under way or waits for a Worker, which changes without a step and so without a mark. Also `true` where the
+   * server's answer lacked something of one.
+   */
   activities: boolean;
   work: EngineOpenWorkResult;
   incidents: EngineIncidentObservationResult;
@@ -63,7 +66,7 @@ export async function readEngineProcess(request: EnginePublicationRequest, nowEp
   const [incidents, execution] = await Promise.all([openIncidents(host, instance, nowEpochMs), executionOf(published, question, state, hostView)]);
   return {
     workflowId, mark: instance.kind === ObservedKind.Unknown ? null : description?.mark ?? null, revision,
-    activities: description?.chain === ChainState.Running && description.pending.length > 0,
+    activities: description?.chain === ChainState.Running && description.pending?.length !== 0,
     work: openWork(instance), incidents, execution, occurrences: occurrencesOf(published),
   };
 }
