@@ -1,6 +1,6 @@
 /**
  * A step whose thrown Signal no receiver could be handed is refused before it commits (`chain-candidate.ts`,
- * `judgeCommitted`): once it committed, only the ingress would learn that the Signal is too large, and nobody asks it.
+ * `judgeCommitted`): once it committed, only the ingress would learn that the Signal is too large, and whoever acted is never told.
  * So the largest Signal a step may throw reaches the receivers whose identities take the most room.
  */
 import assert from "node:assert/strict";
