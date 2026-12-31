@@ -34,6 +34,8 @@ const { awaitsRebuild } = await load("rebuild-gate") as typeof import("../../src
 
 /** The Task Queue of a Worker that is gone gives its Workflow Tasks back after ten seconds. */
 const leftAloneMs = 12_000;
+/** How long a Workflow Task of `longOnes` may take. */
+const taskMs = 10_000;
 
 type Built = (activation: Readonly<{ runId?: string | null }>, ...rest: unknown[]) => Promise<unknown>;
 const sdk = Worker.prototype as unknown as { createWorkflow: Built };
@@ -98,7 +100,7 @@ async function completed(client: ProcessClient, { id }: Chain, elementId: string
   assert.equal((await client.command(id, command)).outcome, "committed");
 }
 
-/** `count` instances with a Run of `events` Events at least, a Workflow Task of which may take ten seconds, and which no Worker has in memory any more. */
+/** `count` instances with a Run of `events` Events at least, a Workflow Task of which may take `taskMs`, and which no Worker has in memory any more. */
 async function longOnes(count: number, events: number): Promise<Readonly<{ queue: string; chains: readonly Chain[] }>> {
   const queue = `rebuild-gate-${randomUUID()}`;
   const client = new ProcessClient(environment.client, queue);
@@ -108,7 +110,7 @@ async function longOnes(count: number, events: number): Promise<Readonly<{ queue
     for (let index = 0; index < count; index += 1) {
       const id = `rebuilt-${randomUUID()}`;
       // The engine's own start gives a Task `instanceTaskTimeout`, in which so few Runs would get home beside each other.
-      const { firstExecutionRunId: runId } = await environment.client.workflow.start(workflowType, { taskQueue: queue, workflowId: id, workflowTaskTimeout: "10s", args: [{
+      const { firstExecutionRunId: runId } = await environment.client.workflow.start(workflowType, { taskQueue: queue, workflowId: id, workflowTaskTimeout: taskMs, args: [{
         kind: RunKind.Start, program, config: { scheduling: Scheduling.Durable, historyEventBudget: null }, population: null,
         start: { kind: "start", commandId: "start", instanceId, variables: quiet(false) },
       }] });
@@ -161,6 +163,12 @@ function hold({ runId }: Chain): Readonly<{ goes: () => void }> {
 const wake = ({ id, runId }: Chain): Promise<void> => environment.client.workflow.getHandle(id, runId).signal("wake");
 const isBuilt = ({ runId }: Chain) => until("its turn", async () => built.includes(runId), (value) => value, 20_000);
 const waits = ({ id }: Chain) => until("a place in the line", async () => awaitsRebuild(id), (value) => value, 20_000);
+
+/** For how long `chain` had its turn, once that is over. */
+async function turnMs({ id, runId }: Chain, withinMs: number): Promise<number> {
+  await until("its turn is over", async () => built.includes(runId) && !awaitsRebuild(id), (value) => value, withinMs);
+  return Math.round(performance.now() - begunMs.get(runId)!);
+}
 
 /** The Events of `chain` since it was woken, once it answered a Workflow Task among them. */
 async function home({ id, runId }: Chain, withinMs = 20_000): Promise<readonly RunHistoryEvent[]> {
@@ -255,22 +263,23 @@ test("one that cannot be built lets the next one pass, a Worker told to stop doe
 });
 
 /**
- * They rest at about 960 Events, and an Event took 1.4 to 2.5 ms (hosted run 53050287023, 2026-12-31, in which ten of 1,440 were built 11 and
- * 12 times). So side by side the ten would be under way for 13 to 24 s, longer than the ten seconds, and the simulation of
- * `rebuild-gate.test.ts` has ten that take as long home after at most 26 s, built 10 or 11 times, and on a machine half as fast after 62 s,
- * built 13 times.
+ * They rest at about 1,440 Events, and an Event took 1.4 to 2.5 ms (hosted run 53050287023, 2026-12-31, in which such ten were built 11 and 12
+ * times). A machine on which the ten builds together stay within the time of one Workflow Task would show nothing: there they get home without
+ * the gate too. So the test fails on it, and its message says why.
  */
 test("ten long Runs get home, of which none would in the time of a Workflow Task beside the others", { timeout: 175_000 }, async (context) => {
-  const { queue, chains } = await longOnes(10, 820);
+  const { queue, chains } = await longOnes(10, 1_300);
   await rebuiltBy(queue, async (warned) => {
     const from = performance.now();
     for (const chain of chains) await wake(chain);
-    const homeMs = await Promise.all(chains.map(async (chain) => {
+    const [homeMs, turns] = await Promise.all([Promise.all(chains.map(async (chain) => {
       const events = await home(chain, 80_000);
       return [Math.round(performance.now() - from), events.filter((event) => event.workflowTaskTimedOutEventAttributes != null).length] as const;
-    }));
+    })), Promise.all(chains.map((chain) => turnMs(chain, 80_000)))]);
+    const togetherMs = turns.reduce((total, ms) => total + ms, 0);
     context.diagnostic(`home after ${homeMs.map(([ms]) => String(ms)).sort((one, other) => Number(one) - Number(other)).join(", ")} ms, built ${String(built.length)} times, ` +
-      `${String(homeMs.reduce((total, [, ranOut]) => total + ranOut, 0))} Tasks ran out`);
+      `${String(homeMs.reduce((total, [, ranOut]) => total + ranOut, 0))} Tasks ran out, the ten builds took ${String(togetherMs)} ms together`);
+    assert.ok(togetherMs > 1.1 * taskMs, `this machine is too fast for the proof: the ten builds took ${String(togetherMs)} ms together, less than a Workflow Task may; let the Runs grow longer`);
     // Beside each other all would be built again for each Task that ran out.
     assert.ok(built.length <= chains.length + 3, `${String(built.length)} times built`);
     assert.deepEqual(warned, []);
@@ -288,6 +297,9 @@ const reminders = 4;
  * 53050287023, 2026-12-31), so the long ones have grown after about 50 s, the Worker is gone after 53 and the next one comes after 65; it
  * takes about 30 s for the rebuilds, the dates and the Signals beside each other. That makes about 95 s (calculated from that run, in which
  * 1,800 Events and 9 dates took 139). The 25 s behind the bound are for the reading of a failure and the Worker's end.
+ *
+ * What this guards is the order of dates and deadlines, that each Signal comes once, and that all of it is over in time beside rebuilds.
+ * It would not notice that the gate is missing: side by side the four long Runs took 6 to 11 s (calculated), and a Task has 30.
  */
 const madeUpMs = 150_000;
 
@@ -330,10 +342,7 @@ test("after an outage ten instances make up for what they missed beside each oth
     const sinceStart = (): number => Math.round(performance.now() - from);
     const waiting = await Worker.create({ connection: environment.nativeConnection, ...partsOf(queue).waiting });
     await waiting.runUntil(async () => {
-      const tookMs = await Promise.all(Object.values(chains).flat().map(async ({ id, runId }) => {
-        await until("its turn is over", async () => built.includes(runId) && !awaitsRebuild(id), (value) => value, leftMs());
-        return Math.round(performance.now() - begunMs.get(runId)!);
-      }));
+      const tookMs = await Promise.all(Object.values(chains).flat().map((chain) => turnMs(chain, leftMs())));
       const homeMs = sinceStart();
       /** How many steps `chain` took, and how often each of its elements waits; `Often` is each of the 40 Timers. */
       const stand = async ({ id }: Chain) => {
