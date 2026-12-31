@@ -8,17 +8,20 @@ import type {
 } from "./confirmed-process-instance-contracts.js";
 import { operatePublication, samePublication } from "./confirmed-process-instance-values.js";
 
-/** What is wrong with a record, and what it says instead of the confirmed start where it can be read. */
-export type ConfirmedProcessInstanceDamage = Readonly<{ damage: unknown; held?: ConfirmedProcessInstancePublication }>;
+/**
+ * What is wrong with a record, and what it says instead of the confirmed start where it can be read. With `mayBeSound` the record was not
+ * compared, because the program made a mistake, and nobody knows of any damage.
+ */
+export type ConfirmedProcessInstanceDamage = Readonly<{ damage: unknown; held?: ConfirmedProcessInstancePublication; mayBeSound?: boolean }>;
 
 /** A store with a record of its own for each instance. */
 export interface ConfirmedProcessInstanceStore {
   /**
-   * Compares its record with the confirmed start. Only damage is told: every other failure, such as a file that another program has
-   * locked, rejects.
+   * Compares its record with the confirmed start and tells why it is not known to be the same. A failure of the store itself, such as a
+   * file that another program has locked, rejects.
    */
   replayConfirmed(publication: ConfirmedProcessInstanceOperatePublication): Promise<ConfirmedProcessInstanceDamage | null>;
-  /** Shows nobody the record of this instance as right from now on, though it can be read. */
+  /** Shows nobody the record of this instance as right from now on, though it may be readable. */
   refuse(processInstanceId: string, damage: unknown): void;
 }
 
@@ -33,7 +36,9 @@ export type ConfirmedProcessInstanceOperateBootstrapDependencies = Readonly<{
  * once and passed over: one damaged row must not keep the server and all other
  * instances from the start. A record that contradicts the start is refused, unless
  * the records of all stores say the same: then the start is the damaged one, and the
- * instance stays usable. Any other failure ends the replay with its own cause.
+ * instance stays usable. A record that could not be compared because of a mistake in the
+ * program is reported as such and refused until a later start compares it. A failure of a
+ * store itself ends the replay with its own cause.
  * When a row also waits for a delivery, the recovery of the open rows reports it
  * once more, since the two passes share no state.
  */
@@ -61,7 +66,10 @@ export class ConfirmedProcessInstanceOperateBootstrap {
       const damaged: (ConfirmedProcessInstanceDamage & Readonly<{ store: ConfirmedProcessInstanceStore }>)[] = [];
       for (const store of this.#stores) {
         const found = await store.replayConfirmed(publication);
-        if (found !== null) damaged.push({ ...found, store });
+        if (found?.mayBeSound === true) {
+          store.refuse(processInstanceId, found.damage);
+          reportFailure(new DiagnosedFailure(FailureDiagnosis.RecordNotUnderstood, { processInstanceId, cause: found.damage }));
+        } else if (found !== null) damaged.push({ ...found, store });
       }
       const [first] = damaged;
       if (first === undefined) continue;

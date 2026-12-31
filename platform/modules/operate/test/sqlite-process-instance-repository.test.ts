@@ -353,6 +353,36 @@ test("under a filter, a row counts as damaged that belongs to it by one of its c
   });
 });
 
+test("a mistake anywhere in the comparison with a confirmed start is told as one, and leaves the record as it was and uncompared", async () => {
+  await withRepository(async (repository, databaseFile) => {
+    await repository.recordConfirmed(publication(instance("hit", 1)));
+    const database = new DatabaseSync(databaseFile);
+    const records = () => database.prepare("SELECT (SELECT json_group_array(process_instance_id) FROM process_instances) AS instances, (SELECT count(*) FROM business_keys) AS keys").get();
+    try {
+      const start = { ...publication(instance("hit", 1)), businessKey: "order 7" };
+      let sound = 0;
+      for (; ; sound += 1) {
+        const found = await withMistakeAt("hit", async () => await repository.replayConfirmed(start), sound);
+        if (found === null) break;
+        assert.deepEqual(found, { damage: mistake, mayBeSound: true }, `after ${String(sound)} checks`);
+      }
+      assert.ok(sound > 4, "the reading of the record and its comparison were met too");
+      for (let checks = 0; checks < 3; checks += 1) {
+        assert.equal((await withMistakeAt("absent", async () => await repository.replayConfirmed({ ...publication(instance("absent", 1)), businessKey: "order 8" }), checks))?.damage, mistake);
+      }
+      assert.deepEqual({ ...records() }, { instances: '["hit"]', keys: 1 }, "nothing is recorded for what was not compared");
+      assert.equal(await repository.replayConfirmed(publication(instance("absent", 1))), null);
+
+      // Nobody compared it, so it may contradict its start: it is held back until a start compares it, and not as damaged.
+      repository.refuse("hit", mistake);
+      await assert.rejects(repository.getRegistration("hit"), mistake);
+      assert.deepEqual([(await repository.listNonclosed(10)).length, await repository.listUnreadable()], [1, [{ processInstanceId: "hit", cause: mistake }]]);
+    } finally {
+      database.close();
+    }
+  });
+});
+
 test("a readable record that contradicts its confirmed start is refused like a damaged one, and only damage is told as such", async () => {
   await withRepository(async (repository, databaseFile) => {
     for (const id of ["sound", "wrong", "cut"]) await repository.recordConfirmed(publication(instance(id, 1)));

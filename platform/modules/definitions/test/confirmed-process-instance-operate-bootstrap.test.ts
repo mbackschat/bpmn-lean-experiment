@@ -102,6 +102,22 @@ test("reports an instance once whose record is damaged in any store, and goes on
   assert.deepEqual([first.asked, second.asked], [publications, publications]);
 });
 
+test("passes over an instance at whose record the program makes a mistake, tells it apart from damage and holds the uncompared record back", async () => {
+  const repository = new InMemoryConfirmedProcessInstanceRepository();
+  const publications = ["a", "b", "c"].map((name) => confirmedPublication(`instance-${name}`, `locator-${name}`));
+  for (const each of publications) await repository.confirm(each);
+  const mistake = { damage: new RangeError("a mistake"), mayBeSound: true };
+  const contradicting = { damage: new TypeError("contradicts"), held: confirmedPublication("instance-b", "another") };
+  const operate = new Store({ "instance-a": mistake, "instance-b": contradicting });
+  const work = new Store({ "instance-b": mistake });
+  assert.deepEqual(await reportedBy(new ConfirmedProcessInstanceOperateBootstrap({ repository, stores: [operate, work] })), [
+    [FailureDiagnosis.RecordNotUnderstood, "instance-a", "RangeError"],
+    [FailureDiagnosis.RecordNotUnderstood, "instance-b", "RangeError"], [FailureDiagnosis.InstanceRecordDamaged, "instance-b", "TypeError"],
+  ]);
+  assert.deepEqual([operate.refused, work.refused], [["instance-a", "instance-b"], ["instance-b"]]);
+  assert.deepEqual([operate.asked, work.asked], [publications, publications]);
+});
+
 // A locked file was once reported as damage of every instance, with the advice to put back a copy.
 test("ends with the true cause where a store or the list itself fails, and reports no damage", async () => {
   const repository = new InMemoryConfirmedProcessInstanceRepository();

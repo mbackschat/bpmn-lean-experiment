@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 import { UndecodableValueError, decodeDeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
-import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+import type { DeployedDefinitionVersion, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { findCalledWithSqliteBusinessKey, readSqliteBusinessKeys, storeSqliteBusinessKeys } from "./business-keys.js";
 import type { BusinessKeyReading, HostedInstance, StoredBusinessKey } from "./business-keys.js";
@@ -35,17 +35,26 @@ import { readReleasedAt } from "./instance-release-storage.js";
 import {
   decodeStoredProcessInstanceIdentity,
   encodeProcessInstanceIdentity,
+  isStoredInstanceDamage,
   storedValue,
 } from "./process-instance-values.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 
 const defaultBusyTimeoutMs = 5_000;
 
+type ExactStart = ConfirmedProcessOperationsPublication & Readonly<{ encoded: string; keys: readonly StoredBusinessKey[] }>;
+
+/**
+ * Why the record of an instance is not known to be the one of its confirmed start: it says something else, which is `held`, or could not be
+ * read. `mayBeSound` tells a mistake in the program from damage.
+ */
+export type ConfirmedStartFinding = Readonly<{ damage: unknown; held?: ConfirmedProcessOperationsPublication; mayBeSound?: boolean }>;
+
 /** Durable exact confirmed-Process registry and private observation classification. */
 export class SqliteProcessInstanceRepository implements ProcessInstanceRepository {
   readonly #database: DatabaseSync;
-  /** What contradicts the confirmed start of an instance, by the ID, as the start of this process found it. */
-  readonly #contradicted = new Map<string, unknown>();
+  /** Why the record of an instance is not the one of its confirmed start or was not compared with it, by the ID, as the start of this process found it. */
+  readonly #refused = new Map<string, unknown>();
 
   constructor(databaseFile: string, busyTimeoutMs: number = defaultBusyTimeoutMs) {
     requirePositiveSafeInteger(busyTimeoutMs, "busyTimeoutMs");
@@ -64,22 +73,20 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
   }
 
   /** Serializes same-ID writers so exact publication bytes converge and drift fails. */
-  async recordConfirmed(
-    { businessKey, ...publication }: ConfirmedProcessStart,
-  ): Promise<number> {
-    const exact = snapshotConfirmedPublication(publication);
-    const encoded = encodeProcessInstanceIdentity(exact.instance);
-    const key = startedBusinessKey(exact.instance, businessKey);
+  async recordConfirmed(start: ConfirmedProcessStart): Promise<number> {
+    const recorded = this.#record(exactStart(start));
+    if (typeof recorded === "number") return recorded;
+    throw recorded.damage;
+  }
+
+  /** The place of the instance, or why its record is not the one of `start`; then nothing is written. Only a failure of the database throws. */
+  #record({ instance, locator, encoded, keys }: ExactStart): number | ConfirmedStartFinding {
     return this.#transaction(() => {
-      storeSqliteBusinessKeys(this.#database, key);
-      const existing = this.#registrationRow(exact.instance.processInstanceId);
-      if (existing !== undefined) {
-        const stored = decodeRegistrationRow(existing);
-        if (!sameJson(stored.instance, exact.instance) || stored.locator !== exact.locator) {
-          throw new ProcessInstanceIdentityIntegrityError(exact.instance.processInstanceId);
-        }
-        return stored.ordinal;
-      }
+      const existing = this.#registrationRow(instance.processInstanceId);
+      const compared = existing === undefined ? null : comparedWithStart(existing, instance, locator);
+      if (compared !== null && typeof compared !== "number") return compared;
+      storeSqliteBusinessKeys(this.#database, keys);
+      if (compared !== null) return compared;
       const result = this.#database.prepare(`
         INSERT INTO process_instances (
           process_instance_id,
@@ -91,12 +98,12 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
           observation
         ) VALUES (?, ?, ?, ?, ?, ?, 'active')
       `).run(
-        exact.instance.processInstanceId,
-        exact.instance.definition.processId,
-        exact.instance.definition.version,
-        exact.instance.definition.source.sha256,
+        instance.processInstanceId,
+        instance.definition.processId,
+        instance.definition.version,
+        instance.definition.source.sha256,
         encoded,
-        exact.locator,
+        locator,
       );
       return requirePositiveSafeInteger(
         result.lastInsertRowid,
@@ -106,24 +113,26 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
   }
 
   /**
-   * Records an instance like `recordConfirmed` and tells what is wrong where its record cannot be read or says something else, in the
-   * latter case with what it says. Every other failure rejects.
+   * Records an instance like `recordConfirmed` and tells what is wrong where its record says something else, with what it says, or could not
+   * be compared. A failure of the database rejects.
    */
-  async replayConfirmed(start: ConfirmedProcessStart): Promise<Readonly<{ damage: unknown; held?: ConfirmedProcessOperationsPublication }> | null> {
+  async replayConfirmed(start: ConfirmedProcessStart): Promise<ConfirmedStartFinding | null> {
+    let exact: ExactStart;
     try {
-      await this.recordConfirmed(start);
-      return null;
+      exact = exactStart(start);
     } catch (damage: unknown) {
-      if (damage instanceof ProcessInstanceStoredValueError) return { damage };
-      if (!(damage instanceof ProcessInstanceIdentityIntegrityError)) throw damage;
-      const { instance, locator } = decodeRegistrationRow(this.#registrationRow(start.instance.processInstanceId)!);
-      return { damage, held: { instance, locator } };
+      return { damage, mayBeSound: true };
     }
+    const recorded = this.#record(exact);
+    return typeof recorded === "number" ? null : recorded;
   }
 
-  /** A record that contradicts its start could be read as right, so this object refuses it from now on like one that cannot be read. */
+  /**
+   * A record that contradicts its start, or that nobody could compare with it, could be read as right, so this object refuses it from now
+   * on like one that cannot be read, for the reason `damage`.
+   */
   refuse(processInstanceId: string, damage: unknown): void {
-    this.#contradicted.set(processInstanceId, damage);
+    this.#refused.set(processInstanceId, damage instanceof ProcessInstanceIdentityIntegrityError ? new ProcessInstanceStoredValueError(damage) : damage);
   }
 
   async takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean, lost: boolean): Promise<void> {
@@ -149,7 +158,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     const row = this.#registrationRow(
       requireNonemptyString(processInstanceId, "processInstanceId"),
     );
-    return row === undefined ? null : decodeRegistrationRow(this.#uncontradicted(row));
+    return row === undefined ? null : decodeRegistrationRow(this.#unrefused(row));
   }
 
   async listNonclosed(
@@ -267,7 +276,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
       LIMIT ?
     `).all(...parameters).flatMap((row) => {
       try {
-        return [{ ...decodeIdentityRow(this.#uncontradicted(row)), takenUp: row.taken_up === 1, released: storedValue(() => readReleasedAt(row.released_at)) }];
+        return [{ ...decodeIdentityRow(this.#unrefused(row)), takenUp: row.taken_up === 1, released: storedValue(() => readReleasedAt(row.released_at)) }];
       } catch (cause: unknown) {
         if (passOver === undefined) throw cause;
         passOver({ ordinal: requirePositiveSafeInteger(row.ordinal, "ordinal"), processInstanceId: storedKey(row), cause });
@@ -282,25 +291,25 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
 
   /**
    * Filters like `addFilter`, and finds damaged rows with the others: a row also matches by its identity, by one that cannot be read,
-   * and where it contradicts its confirmed start, since nobody can say then that it does not belong to the filter.
+   * and where it is refused, since nobody can say then that it does not belong to the filter.
    */
   #addFilterWithDamaged(where: string, parameters: SQLInputValue[], column: string, path: string, value: string | number | undefined): string {
     if (value === undefined) return where;
-    parameters.push(value, path, value, JSON.stringify([...this.#contradicted.keys()]));
+    parameters.push(value, path, value, JSON.stringify([...this.#refused.keys()]));
     return appendSqlPredicate(where, `(${column} = ?
       OR CASE WHEN json_valid(public_identity_json) THEN json_extract(public_identity_json, ?) = ? ELSE 1 END
       OR process_instance_id IN (SELECT value FROM json_each(?)))`);
   }
 
-  #uncontradicted(row: Record<string, SQLOutputValue>): Record<string, SQLOutputValue> {
-    const cause = this.#contradicted.get(storedKey(row));
-    if (cause !== undefined) throw new ProcessInstanceStoredValueError(cause);
+  #unrefused(row: Record<string, SQLOutputValue>): Record<string, SQLOutputValue> {
+    const key = storedKey(row);
+    if (this.#refused.has(key)) throw this.#refused.get(key);
     return row;
   }
 
   #readRegistrationRow(row: Record<string, SQLOutputValue>): OperateProcessRegistration | UnreadableRegistration {
     try {
-      return decodeRegistrationRow(this.#uncontradicted(row));
+      return decodeRegistrationRow(this.#unrefused(row));
     } catch (cause: unknown) {
       return { processInstanceId: storedKey(row), cause };
     }
@@ -332,6 +341,22 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
       if (this.#database.isTransaction) this.#database.exec("ROLLBACK");
       throw error;
     }
+  }
+}
+
+function exactStart({ businessKey, ...publication }: ConfirmedProcessStart): ExactStart {
+  const { instance, locator } = snapshotConfirmedPublication(publication);
+  return { instance, locator, encoded: encodeProcessInstanceIdentity(instance), keys: startedBusinessKey(instance, businessKey) };
+}
+
+/** Called in the transaction that writes, so that no change comes between the reading and what follows from it. */
+function comparedWithStart(row: Record<string, SQLOutputValue>, instance: PublicProcessInstanceIdentity, locator: string): number | ConfirmedStartFinding {
+  try {
+    const stored = decodeRegistrationRow(row);
+    if (sameJson(stored.instance, instance) && stored.locator === locator) return stored.ordinal;
+    return { damage: new ProcessInstanceIdentityIntegrityError(instance.processInstanceId), held: { instance: stored.instance, locator: stored.locator } };
+  } catch (damage: unknown) {
+    return isStoredInstanceDamage(damage) ? { damage } : { damage, mayBeSound: true };
   }
 }
 

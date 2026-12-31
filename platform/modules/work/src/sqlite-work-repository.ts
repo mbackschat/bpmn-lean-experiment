@@ -6,7 +6,6 @@ import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runt
 
 import {
   WorkRepositoryIntegrityError,
-  WorkRepositoryStoredValueError,
 } from "./work-contracts.js";
 import type {
   ConfirmedProcessWorkPublication,
@@ -66,8 +65,8 @@ const defaultBusyTimeoutMs = 5_000;
 /** Owns the M3 platform state and audit outbox, never semantic task truth. */
 export class SqliteWorkRepository {
   readonly #database: DatabaseSync;
-  /** What contradicts the confirmed start of an instance, by the ID, as the start of this process found it. */
-  readonly #contradicted = new Map<string, unknown>();
+  /** Why the registration of an instance is not the one of its confirmed start or was not compared with it, by the ID, as the start of this process found it. */
+  readonly #refused = new Map<string, unknown>();
 
   constructor(databaseFile: string, busyTimeoutMs = defaultBusyTimeoutMs) {
     requirePositiveSafeInteger(busyTimeoutMs, "busyTimeoutMs");
@@ -109,26 +108,30 @@ export class SqliteWorkRepository {
 
   /**
    * Compares the registration of an instance with its confirmed start and records nothing, which the delivery does. It tells what is
-   * wrong where the registration cannot be read or says something else, in the latter case with what it says.
+   * wrong where the registration says something else, with what it says, or could not be compared; `mayBeSound` tells a mistake in the
+   * program from damage. A failure of the database rejects.
    */
-  async replayConfirmed({ instance, locator }: ConfirmedProcessWorkPublication): Promise<Readonly<{ damage: unknown; held?: ConfirmedProcessWorkPublication }> | null> {
-    const exact = snapshotPublication({ instance, locator });
-    const { processInstanceId } = exact.instance;
+  async replayConfirmed({ instance, locator }: ConfirmedProcessWorkPublication): Promise<Readonly<{ damage: unknown; held?: ConfirmedProcessWorkPublication; mayBeSound?: boolean }> | null> {
+    const { processInstanceId } = instance;
     const row = this.#registrationRow(processInstanceId);
     if (row === undefined) return null;
-    const stored = this.#readRegistrationRow(row);
-    if ("cause" in stored) {
-      if (!isStoredWorkDamage(stored.cause)) throw stored.cause;
-      return { damage: stored.cause };
+    try {
+      const exact = snapshotPublication({ instance, locator });
+      const stored = decodeRegistrationRow(processInstanceId, row);
+      if (sameJson(stored.instance, exact.instance) && stored.locator === exact.locator) return null;
+      const damage = new WorkRepositoryIntegrityError(`Work registration ${processInstanceId} contradicts its confirmed start`);
+      return { damage, held: { instance: stored.instance, locator: stored.locator } };
+    } catch (damage: unknown) {
+      return isStoredWorkDamage(damage) ? { damage } : { damage, mayBeSound: true };
     }
-    if (sameJson(stored.instance, exact.instance) && stored.locator === exact.locator) return null;
-    const damage = new WorkRepositoryIntegrityError(`Work registration ${processInstanceId} contradicts its confirmed start`);
-    return { damage, held: { instance: stored.instance, locator: stored.locator } };
   }
 
-  /** A registration that contradicts its start could be read as right, so this object refuses it from now on like one that cannot be read. */
+  /**
+   * A registration that contradicts its start, or that nobody could compare with it, could be read as right, so this object refuses it from
+   * now on like one that cannot be read, for the reason `damage`.
+   */
   refuse(processInstanceId: string, damage: unknown): void {
-    this.#contradicted.set(processInstanceId, damage);
+    this.#refused.set(processInstanceId, damage);
   }
 
   /** At most `limit` registrations that are not closed and can be read, as they were registered, from the one behind `after` on. */
@@ -168,8 +171,8 @@ export class SqliteWorkRepository {
   #readRegistrationRow(row: Record<string, SQLOutputValue>): WorkProcessRegistration | UnreadableRegistration {
     const { process_instance_id: key } = row;
     const processInstanceId = typeof key === "string" ? key : "";
-    const contradiction = this.#contradicted.get(processInstanceId);
-    if (contradiction !== undefined) return { processInstanceId, cause: new WorkRepositoryStoredValueError(contradiction) };
+    const refusal = this.#refused.get(processInstanceId);
+    if (refusal !== undefined) return { processInstanceId, cause: refusal };
     try {
       return decodeRegistrationRow(requireString(key, "process_instance_id"), row);
     } catch (cause: unknown) {
@@ -178,8 +181,8 @@ export class SqliteWorkRepository {
   }
 
   #decodeRegistration(processInstanceId: string, row: Record<string, SQLOutputValue>): WorkProcessRegistration {
-    const contradiction = this.#contradicted.get(processInstanceId);
-    if (contradiction !== undefined) throw contradiction;
+    const refusal = this.#refused.get(processInstanceId);
+    if (refusal !== undefined) throw refusal;
     return decodeRegistrationRow(processInstanceId, row);
   }
 

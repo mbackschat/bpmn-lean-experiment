@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { SqliteWorkRepository, WorkRepositoryStoredValueError } from "@bpmn-lean/platform-work";
+import { SqliteWorkRepository } from "@bpmn-lean/platform-work";
 
 import { mistake, withMistakeAt } from "../../../contracts/test/support/mistaken-decoder.ts";
 
@@ -90,11 +90,10 @@ test("a readable registration that contradicts its confirmed start is refused li
     const contradicting = await repository.replayConfirmed(confirmedPublication("wrong"));
     assert.match(String(contradicting?.damage), /contradicts its confirmed start/u);
     assert.equal(contradicting?.held?.locator, "another");
-    repository.refuse("wrong", new TypeError("contradicts its confirmed start"));
+    repository.refuse("wrong", contradicting?.damage);
     await assert.rejects(repository.getProcessRegistration("wrong"), /contradicts its confirmed start/u);
     assert.deepEqual((await repository.listNonclosed(10)).map(({ instance }) => instance.processInstanceId), ["sound"]);
     assert.deepEqual((await repository.listUnreadable()).map(({ processInstanceId }) => processInstanceId), ["wrong", "cut"]);
-    assert.ok((await repository.listUnreadable())[0]!.cause instanceof WorkRepositoryStoredValueError, "whatever class refused it, its record is what is wrong");
 
     database.exec("BEGIN EXCLUSIVE");
     await assert.rejects(repository.replayConfirmed(confirmedPublication("sound")), { code: "ERR_SQLITE_ERROR", errcode: 5 });
@@ -103,6 +102,23 @@ test("a readable registration that contradicts its confirmed start is refused li
     repository.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("a mistake anywhere in the comparison with a confirmed start is told as one, and leaves the registration uncompared", async () => {
+  await withRepository(async (repository) => {
+    await repository.recordConfirmedProcessInstance(confirmedPublication("hit"));
+    let sound = 0;
+    for (; ; sound += 1) {
+      const found = await withMistakeAt("hit", async () => await repository.replayConfirmed(confirmedPublication("hit")), sound);
+      if (found === null) break;
+      assert.deepEqual(found, { damage: mistake, mayBeSound: true });
+    }
+    assert.ok(sound > 1, "the comparison was met too");
+    // Nobody compared it, so it may contradict its start: it is held back until a start compares it, and not as damaged.
+    repository.refuse("hit", mistake);
+    assert.deepEqual([await repository.listNonclosed(10), await repository.listUnreadable()], [[], [{ processInstanceId: "hit", cause: mistake }]]);
+    await assert.rejects(repository.getProcessRegistration("hit"), mistake);
+  });
 });
 
 test("a mistake while one registration is decoded leaves it alone out of the list, and fails who asks for it", async () => {

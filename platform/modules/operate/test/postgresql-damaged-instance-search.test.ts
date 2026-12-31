@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import { PostgresqlProcessInstanceRepository, ProcessInstanceSearchService } from "@bpmn-lean/platform-operate";
+import { PostgresqlInstanceSearchRepository, PostgresqlProcessInstanceRepository, ProcessInstanceSearchService } from "@bpmn-lean/platform-operate";
 
 import { mistake } from "../../../contracts/test/support/mistaken-decoder.ts";
 import { processPublication } from "./support/process-instance-repository-contract.ts";
@@ -44,6 +44,15 @@ test("a mistake in the program passes over its instance alone and is not told as
   const { instances, unnamed } = await service.searchProcessInstances({});
   assert.deepEqual([instances.map(({ processInstanceId }) => processInstanceId), unnamed, reported], [["b"], 1, [[FailureDiagnosis.RecordNotUnderstood, "a", mistake]]]);
   await assert.rejects(service.searchProcessInstances({ processInstanceId: "a" }), mistake);
+});
+
+test("the recovery passes over a found instance at whose row the program makes a mistake, tells it as such and leaves it due", async () => {
+  const found = (id: string) => ({ process_instance_id: Buffer.from(id), start_state: "committed", definition_json: null, deployment_id: null, begun: false });
+  const hit = Object.defineProperty(found("hit"), "definition_json", { get: () => { throw mistake; } });
+  const search = new PostgresqlInstanceSearchRepository({ query: async () => ({ rows: [found("first"), hit, found("last")] }) } as never);
+  const passedOver: unknown[] = [];
+  const due = await search.due(1, 10, ({ diagnosis, processInstanceId, cause }) => { passedOver.push([diagnosis, processInstanceId, cause]); });
+  assert.deepEqual([due.map(({ processInstanceId }) => processInstanceId), passedOver], [["first", "last"], [[FailureDiagnosis.RecordNotUnderstood, "hit", mistake]]]);
 });
 
 test("a row whose key is no text is told by its bytes", async () => {
