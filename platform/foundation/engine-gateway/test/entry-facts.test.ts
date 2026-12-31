@@ -26,7 +26,7 @@ import {
   decodeUnsupportedIncident,
   decodeUnsupportedTask,
   decodeWorkTaskSnapshot,
-  UnsupportedIncidentReason,
+  type UnsupportedIncidentReason,
   UnsupportedTaskReason,
 } from "@bpmn-lean/platform-contracts";
 
@@ -60,7 +60,6 @@ const incidentExamples: Readonly<Record<UnsupportedIncidentReason, Readonly<{ id
   job: { id: { ...id, role: "job" }, detail: { ...withoutEffect, job: { phase: "before", flow: null, dueMs: 0 } } },
   timer: { id, detail: { ...withoutEffect, timer: { deadlineMs: 1, recurrence: null } } },
   occurrenceRole: { id: { ...id, role: "multiInstanceBody" }, detail: incident },
-  calledProcess: { id: { ...id, processInstanceId: "called-instance" }, detail: incident },
 };
 
 function wait(detail: object, occurrence: object = id) {
@@ -132,14 +131,12 @@ test("each fact Product 2 cannot present is told as the step and its fixed reaso
   }
   for (const [reason, example] of Object.entries(incidentExamples)) {
     const entry = processIncident(read(example.detail, example.id).incident, hosting);
-    assert.deepEqual(entry, {
-      processInstanceId: reason === UnsupportedIncidentReason.CalledProcess ? "called-instance" : hosting, elementId: "Step", reason,
-    });
+    assert.deepEqual(entry, { processInstanceId: hosting, elementId: "Step", reason });
     assert.deepEqual(decodeUnsupportedIncident(entry), entry);
   }
 });
 
-test("how a Script failed is told on its incident, with variables or without, and on the notice of one in a called process, but no other text of a cause", () => {
+test("how a Script failed is told on its incident, with variables or without, in a called process too, but no other text of a cause", () => {
   const script = { ...effect, protocol: "urn:bpmn-lean:effect-protocol:script-v1" };
   const told = (given: object, cause: string, instance = hosting) => {
     const entry = processIncident(read({ ...incident, effect: given, cause }, { ...id, processInstanceId: instance }).incident, hosting);
@@ -289,14 +286,42 @@ test("one entry Product 2 cannot present leaves the instance's others in its obs
   assert.deepEqual(incidents.heldSteps, []);
 });
 
+test("an incident in a called process has its actions, whose Cancel names the hosting instance, and tells the called version that another file brought", () => {
+  const calledId = { ...id, processInstanceId: "called-instance" };
+  const definition = { key: "Check", version: 3, versionTag: null, deployment: 7, tenant: null, sourceSha256: "c".repeat(64) };
+  const calledProcess = { processId: "Check", version: 3, sourceSha256: "c".repeat(64) };
+  const told = (detail: object, occurrence: object, called: object | null) => {
+    const { incidents } = engineObservation({ status: "running", openWaits: [{ ...wait(detail, occurrence), definition: called }] });
+    return processIncident(incidents[0]!, hosting);
+  };
+  for (const [called, named] of [[definition, { calledProcess }], [null, {}], [{ ...definition, version: null, deployment: null, sourceSha256: null }, {}]] as const) {
+    const incidentId = { effectId: calledId, generation: 1 };
+    const presented = told(incident, calledId, called);
+    assert.ok("incident" in presented);
+    assert.deepEqual(presented.incident, {
+      kind: "effectExecutionFailed", id: incidentId, effect: { id: calledId, descriptor: { protocol: "demo", operation: "invoke" }, withheldInputs: 0 }, ...named,
+    });
+    assert.equal(JSON.stringify(decodePublicEffectIncident(presented.incident)), JSON.stringify(presented.incident));
+    assert.deepEqual(presented.interactions, [
+      { kind: "retryIncident", incidentId }, { kind: "cancelIncidentProcess", processInstanceId: hosting, incidentId },
+    ]);
+    const notice = told({ ...withoutEffect, timer: { deadlineMs: 1, recurrence: null } }, calledId, called);
+    assert.deepEqual(notice, { processInstanceId: "called-instance", elementId: "Step", reason: "timer", ...named });
+    assert.equal(JSON.stringify(decodeUnsupportedIncident(notice)), JSON.stringify(notice));
+  }
+});
+
 test("a task tells the called version that another file brought, and nothing of a deployment", () => {
   const called = { key: "Check", version: 3, versionTag: null, deployment: 7, tenant: null, sourceSha256: "c".repeat(64) };
-  const taskOf = (definition: object | null) => {
-    const { userTasks } = engineObservation({ status: "running", openWaits: [{ ...wait(userTask), definition }] });
+  const taskOf = (definition: object | null, detail: object = userTask) => {
+    const { userTasks } = engineObservation({ status: "running", openWaits: [{ ...wait(detail), definition }] });
     return processWorkTask(userTasks[0]!);
   };
   assert.deepEqual("calledProcess" in taskOf(called) && taskOf(called), {
     ...taskOf(null), calledProcess: { processId: "Check", version: 3, sourceSha256: "c".repeat(64) },
   });
   assert.equal("calledProcess" in taskOf({ ...called, version: null, deployment: null, sourceSha256: null }), false, "one of the caller's own file has no version of its own");
+  const notice = taskOf(called, { ...userTask, formKey: "embedded:form.html" });
+  assert.deepEqual(notice, { processInstanceId: hosting, elementId: "Step", reason: "formKey", calledProcess: { processId: "Check", version: 3, sourceSha256: "c".repeat(64) } });
+  assert.deepEqual(decodeUnsupportedTask(notice), notice);
 });

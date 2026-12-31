@@ -141,6 +141,24 @@ test("an incident says how many input values its step was given, that they are n
   for (const html of [given(3), script]) assert.match(html, />Retry<\/button>[\s\S]*>Cancel Process<\/button>/u);
 });
 
+test("an incident in a called process names it, says what Retry repeats and what Cancel ends, and shows no diagram of another file as its own", () => {
+  const effectId = { processInstanceId: "called-1", elementId: "Charge", activation: 1 };
+  const called = (more: object) => ({ ...incident, incident: { ...incident.incident, id: { generation: 1, effectId }, ...more } }) as unknown as PublicIncident;
+  const calledProcess = { processId: "Payment", version: 4, sourceSha256: "a".repeat(64) };
+  const page = (of: PublicIncident, tab: typeof tabs[number] = "overview") => render({ incident: of, tab }).replaceAll("<!-- -->", "");
+  const note = /This step is in a called Process\. Retry repeats this step alone\. Cancelling ends the whole instance\s+of <code>Order<\/code> with every instance it called\./u;
+  for (const more of [{}, { calledProcess }]) {
+    const html = page(called(more));
+    assert.match(html, note);
+    assert.match(html, /<dt>Called Process instance<\/dt><dd><code>called-1<\/code>/u);
+    assert.match(html, />Retry<\/button>[\s\S]*>Cancel Process<\/button>/u);
+    assert.equal(html.includes("<dt>Called Process</dt><dd><code>Payment</code>, version 4</dd>"), "calledProcess" in more);
+  }
+  assert.doesNotMatch(page(incident), /called/iu);
+  assert.match(page(called({ calledProcess }), "diagram"), /It is not in the diagram of <code>Order<\/code>/u);
+  for (const own of [called({}), incident]) assert.doesNotMatch(page(own, "diagram"), /not in the diagram/u, "a process of the same file is in its diagram");
+});
+
 test("a repeated Retry whose outcome is uncertain is submitted again under the same warning on every tab", () => {
   for (const tab of tabs) {
     for (const notice of notices.filter(({ retryable }) => retryable)) {

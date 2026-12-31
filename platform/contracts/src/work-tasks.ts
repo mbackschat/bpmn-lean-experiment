@@ -2,6 +2,7 @@ import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import type { PublicAgedReadings } from "./aged-readings.js";
 import type { AuditOrder } from "./audit-cursor.js";
+import type { PublicCalledProcess } from "./called-process.js";
 import { PublicApiErrorCode } from "./definitions.js";
 import type {
   PublicApiErrorCode as LegacyPublicApiErrorCode,
@@ -74,12 +75,6 @@ export type PublicWorkTaskMetadata =
 export type PublicWorkTaskCatalogPresentation = DeepReadonly<{
   worklistPriority: number;
 }>;
-
-/**
- * The process that a called task belongs to where another file brought it: the engine's number of its version, which can differ from
- * that of the upload, and the checksum of the file, by which the platform finds the upload.
- */
-export type PublicCalledProcess = DeepReadonly<{ processId: string; version: number; sourceSha256: string }>;
 
 /**
  * One current actor-visible task with its distinct semantic and hosting identities. The list of tasks names the business keys

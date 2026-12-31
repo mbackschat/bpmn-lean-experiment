@@ -1,3 +1,5 @@
+import { decodeCalledProcess } from "./called-process.js";
+import type { PublicCalledProcess } from "./called-process.js";
 import {
   compareStrings,
   readOwn,
@@ -29,7 +31,6 @@ export type UnsupportedTaskReason = typeof UnsupportedTaskReason[keyof typeof Un
 
 /** Why the incident contract cannot present an open incident the engine admits. */
 export const UnsupportedIncidentReason = {
-  CalledProcess: "calledProcess",
   Job: "job",
   OccurrenceRole: "occurrenceRole",
   Timer: "timer",
@@ -40,12 +41,14 @@ export type UnsupportedIncidentReason =
 
 /**
  * One open entry of an instance that Product 2 cannot present: the step, in the hosting instance or in one it called,
- * and the fixed reason. It carries no value of the entry, so a notice tells nobody what the entry holds.
+ * and the fixed reason. It carries no value of the entry, so a notice tells nobody what the entry holds. `calledProcess` is
+ * present exactly when the step belongs to a called process of another file.
  */
 export type UnsupportedEntry<Reason extends string> = Readonly<{
   processInstanceId: string;
   elementId: string;
   reason: Reason;
+  calledProcess?: PublicCalledProcess;
 }>;
 
 export type UnsupportedTask = UnsupportedEntry<UnsupportedTaskReason>;
@@ -142,12 +145,14 @@ function decodeEntry<Reason extends string>(
   reasons: Readonly<Record<string, Reason>>,
 ): UnsupportedEntry<Reason> {
   requireObject(value, label);
-  requireExactKeys(value, label, ["elementId", "processInstanceId", "reason"]);
+  const isCalled = Object.hasOwn(value, "calledProcess");
+  requireExactKeys(value, label, [...(isCalled ? ["calledProcess"] : []), "elementId", "processInstanceId", "reason"]);
   const reason = Object.values(reasons).find((candidate) => candidate === readOwn(value, "reason"));
   if (reason === undefined) throw new TypeError(`${label}.reason is not a public reason`);
   return {
     processInstanceId: requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`),
     elementId: requireNonemptyString(readOwn(value, "elementId"), `${label}.elementId`),
     reason,
+    ...(isCalled ? { calledProcess: decodeCalledProcess(readOwn(value, "calledProcess"), `${label}.calledProcess`) } : {}),
   };
 }

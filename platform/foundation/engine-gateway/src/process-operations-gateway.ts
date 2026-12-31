@@ -39,7 +39,7 @@ import type {
   UntakenStepsReading,
 } from "@bpmn-lean/platform-contracts";
 
-import { unsupportedEntry, unsupportedIncidentReason } from "./entry-facts.js";
+import { calledProcessOf, unsupportedEntry, unsupportedIncidentReason } from "./entry-facts.js";
 import { occurrenceId } from "./gateway-context.js";
 import { processCommandResult, type ProcessCommandResult } from "./process-command-result.js";
 import { recordedVersion, registeredVersion, type NumberedDefinition, type RecordedDefinitionVersion, type RegisteredDefinitionVersion } from "./registered-versions.js";
@@ -120,10 +120,10 @@ function processUntakenSteps({ known, untaken }: EngineUntakenReading): UntakenS
 /** The incident of one open incident wait, or the notice of one Product 2 cannot present (`entry-facts.ts`). */
 export function processIncident(wait: EngineIncidentWait, hostingProcessInstanceId: string): ProcessIncident | UnsupportedIncident {
   const { detail } = wait;
-  const reason = unsupportedIncidentReason(wait.id, detail, hostingProcessInstanceId);
+  const reason = unsupportedIncidentReason(wait.id, detail);
   const failure = engineScriptFailure(detail);
   const scriptFailure = failure === null ? {} : { scriptFailure: failure };
-  if (reason !== null) return { ...unsupportedEntry(wait.id, reason), ...scriptFailure };
+  if (reason !== null) return { ...unsupportedEntry(wait, reason), ...scriptFailure };
   if (detail.effect === undefined) throw new TypeError("an incident of a job or Timer passed for presentable");
   const incidentId = { effectId: occurrenceId(wait.id), generation: detail.generation };
   const retry: PublicRetryIncidentInteraction = { kind: "retryIncident", incidentId };
@@ -136,6 +136,7 @@ export function processIncident(wait: EngineIncidentWait, hostingProcessInstance
         descriptor: { protocol: detail.effect.protocol, operation: detail.effect.operation },
         withheldInputs: detail.effect.arguments.length,
       },
+      ...calledProcessOf(wait),
       ...(engineIncidentOfScript(detail) ? { script: true } : {}),
       ...scriptFailure,
     },

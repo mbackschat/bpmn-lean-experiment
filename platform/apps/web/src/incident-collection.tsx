@@ -14,7 +14,7 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import { EntryMark } from "./entry-mark.tsx";
 import { incidentKey } from "./incident-key.ts";
 import { scriptFailureText } from "./script-end-texts.ts";
-import { BusinessKeyLines, ListedStep } from "./listed-step.tsx";
+import { BusinessKeyLines, CalledInstance, ListedStep } from "./listed-step.tsx";
 import styles from "./incident-collection.module.css";
 
 export type IncidentCollectionProps = Readonly<{
@@ -64,7 +64,13 @@ export function IncidentCollection({
     id: "element",
     header: "Step",
     responsiveLabel: "Step",
-    cell: (row) => <><ListedStep elementId={row.incident.id.effectId.elementId} stepName={row.stepName} /><EntryMark mayBeOver={row.mayBeOver}>This incident may no longer be open.</EntryMark></>,
+    cell: ({ hostingInstance, incident: { id: { effectId }, calledProcess }, stepName, mayBeOver }) => (
+      <>
+        <ListedStep elementId={effectId.elementId} stepName={stepName} />
+        <CalledInstance hosting={hostingInstance.processInstanceId} own={effectId.processInstanceId} calledProcess={calledProcess} />
+        <EntryMark mayBeOver={mayBeOver}>This incident may no longer be open.</EntryMark>
+      </>
+    ),
   }, {
     id: "activation",
     header: "Activation",

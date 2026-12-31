@@ -132,7 +132,7 @@ type ActionBindingOf<Subject> = Readonly<{
  * step, which can have had input values: an action keeps none, nor how many there were, nor that the step is a Script. A stored action is read in this exact
  * form only, so whoever changes it has to rewrite the stored ones, or their repeats and their recovery fail.
  */
-export type BoundIncident = Omit<EffectIncident, "effect" | "script"> & Readonly<{
+export type BoundIncident = Omit<EffectIncident, "calledProcess" | "effect" | "script"> & Readonly<{
   effect: Pick<EffectIncident["effect"], "id" | "descriptor"> & Readonly<{ arguments: readonly [] }>;
 }>;
 

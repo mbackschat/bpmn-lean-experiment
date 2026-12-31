@@ -240,6 +240,25 @@ export function registerIncidentActionRepositoryContract(
     }
   });
 
+  test(`${label} binds an action to the called instance of its incident beside the hosting one`, async () => {
+    const fixture = await create();
+    try {
+      await fixture.processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+      const own = incidentBinding("called-repair");
+      const effectId = { ...own.incident.id.effectId, processInstanceId: "call:17:incident-instance:3:Pay:1" };
+      const incidentId = { ...own.incident.id, effectId };
+      const binding = { ...own, incident: { ...own.incident, id: incidentId, effect: { ...own.incident.effect, id: effectId } }, interaction: { kind: "retryIncident", incidentId } } as const;
+      assert.equal((await fixture.incidents.reserve(binding, incidentAudit(binding, "reserved"))).kind, "reserved");
+      assert.deepEqual((await fixture.incidents.get(binding.actionId))?.binding, binding);
+      assert.deepEqual(await fixture.incidents.reserve(own, incidentAudit(own, "reserved")), { kind: "conflict" });
+      const [event] = await fixture.incidents.listUndeliveredAuditEvents();
+      assert.deepEqual(event?.event, incidentAudit(binding, "reserved"));
+      assert.equal(event.event.hostingProcessInstanceId, "incident-instance");
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
   test(`${label} ends an action whose outcome nobody can tell any more as unknown, for good`, async () => {
     const fixture = await create();
     try {

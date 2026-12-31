@@ -4,6 +4,7 @@ import type { RefObject } from "react";
 import type {
   IncidentActionRequest,
   IncidentActionResult,
+  PublicCalledProcess,
   PublicIncident,
 } from "@bpmn-lean/platform-contracts";
 import {
@@ -326,7 +327,7 @@ export function IncidentDetailPage({
         }, {
           id: "diagram",
           label: "Diagram",
-          content: (
+          content: incident.incident.calledProcess !== undefined ? <StepOfAnotherFile incident={incident} called={incident.incident.calledProcess} /> : (
             <DefinitionDiagram
               api={definitionApi}
               definition={incident.hostingInstance.definition}
@@ -349,6 +350,17 @@ export function IncidentDetailPage({
         }]}
       />
     </section>
+  );
+}
+
+/** In place of the diagram: the step is not in that of the hosting instance's file, where another step can have the same ID. */
+function StepOfAnotherFile({ incident, called }: Readonly<{ incident: PublicIncident; called: PublicCalledProcess }>) {
+  return (
+    <p>
+      The step <code>{incident.incident.id.effectId.elementId}</code> is in the process <code>{called.processId}</code>, version {called.version}, which
+      has a file of its own. It is not in the diagram of <code>{incident.hostingInstance.definition.processId}</code>. The page of the
+      process <code>{called.processId}</code> under Definitions shows its diagram.
+    </p>
   );
 }
 
@@ -399,7 +411,8 @@ function IncidentOverview({
   onOpenInstance,
   onRetry,
 }: IncidentOverviewProps) {
-  const { id: { effectId, generation }, effect: { withheldInputs }, script, scriptFailure } = incident.incident;
+  const { id: { effectId, generation }, effect: { withheldInputs }, calledProcess, script, scriptFailure } = incident.incident;
+  const isCalled = effectId.processInstanceId !== incident.hostingInstance.processInstanceId;
   const offers = (kind: IncidentActionRequest["kind"]): boolean =>
     actionsOffered && !checking && incident.availableInteractions.some((interaction) => interaction.kind === kind);
   const repeatedRetry = isReopened(incident) && offers("retryIncident");
@@ -410,7 +423,8 @@ function IncidentOverview({
       ) : (
         <>
           <dl className={styles.facts}>
-            <div><dt>Process instance</dt><dd><code>{effectId.processInstanceId}</code></dd></div>
+            <div><dt>{isCalled ? "Called Process instance" : "Process instance"}</dt><dd><code>{effectId.processInstanceId}</code></dd></div>
+            {calledProcess === undefined ? null : <div><dt>Called Process</dt><dd><code>{calledProcess.processId}</code>, version {calledProcess.version}</dd></div>}
             <div><dt>Hosting Process instance</dt><dd><code>{incident.hostingInstance.processInstanceId}</code></dd></div>
             <div><dt>Step</dt><dd><code>{effectId.elementId}</code></dd></div>
             <div><dt>Activation</dt><dd>{effectId.activation}</dd></div>
@@ -430,6 +444,12 @@ function IncidentOverview({
             </>
           )}
           {repeatedRetry ? <RepeatedRetryWarning /> : null}
+          {isCalled && actionsOffered && !checking ? (
+            <p className={styles.note}>
+              This step is in a called Process. Retry repeats this step alone. Cancelling ends the whole instance
+              of <code>{incident.hostingInstance.definition.processId}</code> with every instance it called.
+            </p>
+          ) : null}
           <div className={styles.actions}>
             {offers("retryIncident") ? (
               <Button isDisabled={busy} onPress={onRetry} {...(repeatedRetry ? describedByRepeatedRetryWarning : {})}>Retry</Button>

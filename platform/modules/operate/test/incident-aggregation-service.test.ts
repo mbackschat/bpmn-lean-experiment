@@ -338,7 +338,7 @@ test("a search finds an entry by its step's name and by a key, and its row says 
     const gateway = {
       observeIncidents: async ({ hostingProcessInstanceId: id }: { hostingProcessInstanceId: string }) => ({
         status: "observed", untakenSteps: { known: true, untaken: [] }, incidents: [operationsIncident(id, id === "third" ? "Task_9" : "Task_1")],
-        unsupportedIncidents: [{ processInstanceId: `${id}-called`, elementId: "Task_2", reason: "calledProcess" }],
+        unsupportedIncidents: [{ processInstanceId: `${id}-called`, elementId: "Task_2", reason: "timer" }],
         heldSteps: [{ id: { life: "life-1", number: 1, occurrence: { processInstanceId: `${id}-called`, elementId: "Task_3", activation: 1 } }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer" }],
       }),
     };
@@ -389,7 +389,7 @@ test("a search finds incidents and held steps behind the shown ones by step, pro
     const gateway = {
       observeIncidents: async ({ hostingProcessInstanceId: id }: { hostingProcessInstanceId: string }) => ({
         status: "observed", untakenSteps, incidents: [operationsIncident(id, "Charge")],
-        unsupportedIncidents: [{ processInstanceId: "called", elementId: "Pay", reason: "calledProcess" }],
+        unsupportedIncidents: [{ processInstanceId: "called", elementId: "Pay", reason: "timer" }],
         heldSteps: [{ id: { life: "life-1", number: 1, occurrence: { processInstanceId: "called", elementId: "Ship", activation: 1 } }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer" }],
       }),
     };

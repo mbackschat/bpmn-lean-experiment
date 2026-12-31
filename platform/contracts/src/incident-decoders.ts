@@ -7,6 +7,7 @@ import {
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
 import { decodePublicAgedReadings } from "./aged-readings.js";
+import { decodeCalledProcess } from "./called-process.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { PublicApiErrorCode } from "./definitions.js";
 import type {
@@ -92,7 +93,8 @@ export function decodePublicEffectIncident(
   requireObject(value, label);
   const failed = Object.hasOwn(value, "scriptFailure");
   const isScript = failed || Object.hasOwn(value, "script");
-  requireExactKeys(value, label, ["effect", "id", "kind", ...(isScript ? ["script"] : []), ...(failed ? ["scriptFailure"] : [])]);
+  const isCalled = Object.hasOwn(value, "calledProcess");
+  requireExactKeys(value, label, [...(isCalled ? ["calledProcess"] : []), "effect", "id", "kind", ...(isScript ? ["script"] : []), ...(failed ? ["scriptFailure"] : [])]);
   if (isScript && readOwn(value, "script") !== true) throw new TypeError(`${label}.script must be true where it is present`);
   if (readOwn(value, "kind") !== "effectExecutionFailed") {
     throw new TypeError(`${label}.kind must be effectExecutionFailed`);
@@ -128,6 +130,7 @@ export function decodePublicEffectIncident(
       },
       withheldInputs: requireNonnegativeSafeInteger(readOwn(effect, "withheldInputs"), `${label}.effect.withheldInputs`),
     },
+    ...(isCalled ? { calledProcess: decodeCalledProcess(readOwn(value, "calledProcess"), `${label}.calledProcess`) } : {}),
     ...(isScript ? { script: true } : {}),
     ...(failed ? { scriptFailure: decodeScriptFailure(readOwn(value, "scriptFailure"), `${label}.scriptFailure`) } : {}),
   };
@@ -160,11 +163,6 @@ export function decodeIncidentActionRequest(
         readOwn(value, "incidentId"),
         `${label}.incidentId`,
       );
-      if (processInstanceId !== incidentId.effectId.processInstanceId) {
-        throw new TypeError(
-          `${label}.Cancel Process identity must equal the incident Process identity`,
-        );
-      }
       return { kind, processInstanceId, incidentId };
     }
     case "cancelInstance":
@@ -197,9 +195,6 @@ export function decodePublicIncident(
     readOwn(value, "incident"),
     `${label}.incident`,
   );
-  if (hostingInstance.processInstanceId !== incident.id.effectId.processInstanceId) {
-    throw new TypeError(`${label}.hosting identity must equal the incident Process identity`);
-  }
   const availableInteractions = readOwn(value, "availableInteractions");
   if (
     !Array.isArray(availableInteractions) ||
@@ -222,7 +217,7 @@ export function decodePublicIncident(
   requireIncidentIdEqual(cancel.incidentId, incident.id, `${label} Cancel`);
   if (cancel.processInstanceId !== hostingInstance.processInstanceId) {
     throw new TypeError(
-      `${label}.Cancel Process identity must equal the incident Process identity`,
+      `${label}.Cancel Process identity must equal the hosting Process identity`,
     );
   }
   return { hostingInstance, incident, availableInteractions: [retry, cancel] };
