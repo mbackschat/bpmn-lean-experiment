@@ -121,11 +121,14 @@ test("an incident says that it may be over only where something was done in its 
 });
 
 test("the list tells why a Script stopped, and of one in a called process what is left instead of where it is", () => {
-  const script = { ...incident, incident: { ...incident.incident, scriptFailure: "scriptMemory" } };
+  const script = { ...incident, incident: { ...incident.incident, script: true, scriptFailure: "scriptMemory" } };
   const why = "The script needed more memory than a script may use.";
   assert.doesNotMatch(render({ incidents: [incident] }), /Reason/u);
   const listed = render({ incidents: [incident, script] });
   assert.ok(listed.includes("The handler of the step failed") && listed.includes(why));
+  const unknown = render({ incidents: [{ ...incident, incident: { ...incident.incident, script: true } }] });
+  assert.ok(unknown.includes("The script failed, and the reason is not known"));
+  assert.doesNotMatch(unknown, /handler/u);
   const entry = { processInstanceId: "order-1", elementId: "Sum", reason: "calledProcess" };
   const notice = (rest: object) => render({ unsupported: [{ hostingInstance: instance, entry: { ...entry, ...rest } }] });
   assert.match(notice({}), /It is in a called Process/u);

@@ -417,17 +417,21 @@ function snapshotPublishedOperations(
   return { incident, interactions: [retry, cancel] };
 }
 
-/** What an action on `incident` keeps of it. */
-export function boundIncident({ effect: { id, descriptor }, ...incident }: EffectIncident): BoundIncident {
+/** What an action on `incident` keeps of it: neither how many inputs there were nor that the step is a Script. */
+export function boundIncident({ effect: { id, descriptor }, script: _script, ...incident }: EffectIncident): BoundIncident {
   return { ...incident, effect: { id, descriptor, arguments: [] } };
 }
 
 function snapshotEffectIncident(value: unknown, hostingProcessInstanceId: string): EffectIncident {
-  const { inputs, effect, scriptFailure, ...incident } = snapshotIncidentParts(value, hostingProcessInstanceId, "withheldInputs");
+  if (!isRecord(value)) throw new TypeError("effect incident is malformed or unsupported");
+  const isScript = Object.hasOwn(value, "script");
+  const { script, ...parts } = value;
+  if (isScript ? script !== true : Object.hasOwn(value, "scriptFailure")) throw new TypeError("effect incident does not say whether its step is a Script");
+  const { inputs, effect, scriptFailure, ...incident } = snapshotIncidentParts(parts, hostingProcessInstanceId, "withheldInputs");
   if (typeof inputs !== "number" || !Number.isSafeInteger(inputs) || inputs < 0) {
     throw new TypeError("effect incident does not count its withheld inputs");
   }
-  return { ...incident, effect: { ...effect, withheldInputs: inputs }, ...scriptFailure };
+  return { ...incident, effect: { ...effect, withheldInputs: inputs }, ...(isScript ? { script: true } : {}), ...scriptFailure };
 }
 
 function snapshotBoundIncident(value: unknown, hostingProcessInstanceId: string): BoundIncident {

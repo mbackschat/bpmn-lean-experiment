@@ -8,7 +8,7 @@ import { PostgresqlIncidentLookup, PostgresqlIncidentSnapshotReader, IncidentSna
 import { incidentBinding } from "./support/incident-action-repository-contract.ts";
 import { processPublication } from "./support/process-instance-repository-contract.ts";
 
-const { boundIncident, decodeStoredAction, snapshotObservationResult } = await import(new URL("../dist/incident-values.js", import.meta.url).href) as
+const { boundIncident, decodeStoredAction, snapshotActionBinding, snapshotObservationResult } = await import(new URL("../dist/incident-values.js", import.meta.url).href) as
   typeof import("../src/incident-values.ts");
 
 const effectId = { processInstanceId: "incident-instance", elementId: "Service_Task", activation: 1 } as const;
@@ -35,6 +35,19 @@ test("an action is stored as every earlier release stored it, however many input
     const incident = boundIncident(observed.incidents[0]!.incident);
     assert.equal(JSON.stringify({ ...incidentBinding("retry-1"), incident, interaction }), storedBefore);
   }
+  const ofScript = (more: object) => {
+    const observed = snapshotObservationResult({
+      status: "observed", incidents: [{ incident: { ...published({ withheldInputs: 1 }), script: true, ...more }, interactions: [interaction] }],
+      unsupportedIncidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] },
+    }, "incident-instance");
+    assert.ok(observed.status === "observed");
+    assert.equal(observed.incidents[0]!.incident.script, true);
+    return JSON.stringify(snapshotActionBinding({ ...incidentBinding("retry-1"), incident: boundIncident(observed.incidents[0]!.incident), interaction }));
+  };
+  assert.equal(ofScript({}), storedBefore, "that the step is a Script is told to the page and not kept with the action");
+  const withReason = storedBefore.replace('"arguments":[]}},', '"arguments":[]},"scriptFailure":"scriptTime"},');
+  assert.equal(ofScript({ scriptFailure: "scriptTime" }), withReason);
+  assert.equal(JSON.stringify(decodeStoredAction(withReason, "reserved", null).binding), withReason);
   assert.throws(() => decodeStoredAction(storedBefore.replace('"arguments":[]', '"arguments":["secret"]'), "reserved", null), TypeError);
 });
 

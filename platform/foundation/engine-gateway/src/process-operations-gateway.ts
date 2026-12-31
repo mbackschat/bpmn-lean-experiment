@@ -8,6 +8,7 @@ import {
   engineSighting,
   engineInstanceStart,
   engineInstanceTooLargeCode,
+  engineIncidentOfScript,
   engineInstancesSince,
   engineScriptFailure,
   failingEngineInstances,
@@ -121,8 +122,8 @@ export function processIncident(wait: EngineIncidentWait, hostingProcessInstance
   const { detail } = wait;
   const reason = unsupportedIncidentReason(wait.id, detail, hostingProcessInstanceId);
   const failure = engineScriptFailure(detail);
-  const script = failure === null ? {} : { scriptFailure: failure };
-  if (reason !== null) return { ...unsupportedEntry(wait.id, reason), ...script };
+  const scriptFailure = failure === null ? {} : { scriptFailure: failure };
+  if (reason !== null) return { ...unsupportedEntry(wait.id, reason), ...scriptFailure };
   if (detail.effect === undefined) throw new TypeError("an incident of a job or Timer passed for presentable");
   const incidentId = { effectId: occurrenceId(wait.id), generation: detail.generation };
   const retry: PublicRetryIncidentInteraction = { kind: "retryIncident", incidentId };
@@ -135,7 +136,8 @@ export function processIncident(wait: EngineIncidentWait, hostingProcessInstance
         descriptor: { protocol: detail.effect.protocol, operation: detail.effect.operation },
         withheldInputs: detail.effect.arguments.length,
       },
-      ...script,
+      ...(engineIncidentOfScript(detail) ? { script: true } : {}),
+      ...scriptFailure,
     },
     interactions: detail.cancellable
       ? [retry, { kind: "cancelIncidentProcess", processInstanceId: hostingProcessInstanceId, incidentId }]

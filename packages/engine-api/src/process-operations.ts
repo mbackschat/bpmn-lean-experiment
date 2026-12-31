@@ -53,12 +53,17 @@ export type EngineIncidentObservationResult =
 
 export type EngineScriptFailure = `${ScriptFailureReason}`;
 
+/** Whether the step of an open incident is a Script, which has no handler and writes nothing outside its Process. */
+export function engineIncidentOfScript({ effect }: EngineIncidentDetail): boolean {
+  return effect?.protocol === scriptProtocol;
+}
+
 /**
  * How the Script of an open incident failed, `null` for any other incident and for a cause that is not the engine's own: a
  * cause can hold what somebody wrote, and none of that is told on.
  */
-export function engineScriptFailure({ effect, cause }: EngineIncidentDetail): EngineScriptFailure | null {
-  return effect?.protocol === scriptProtocol && cause !== undefined ? scriptFailureReason(cause) : null;
+export function engineScriptFailure(detail: EngineIncidentDetail): EngineScriptFailure | null {
+  return engineIncidentOfScript(detail) && detail.cause !== undefined ? scriptFailureReason(detail.cause) : null;
 }
 
 export type EngineIncidentObservationRequest = Readonly<{

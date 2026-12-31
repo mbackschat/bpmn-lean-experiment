@@ -261,6 +261,7 @@ export {
   failingEngineInstances,
   observeEngineProcessIncidents,
   releaseEngineHold,
+  engineIncidentOfScript,
   engineScriptFailure,
   submitEngineIncidentOperation,
   type EngineFailing,

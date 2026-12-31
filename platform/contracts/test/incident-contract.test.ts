@@ -88,7 +88,7 @@ test("an incident counts the input values of its step, and has no member for one
 test("an incident and a notice tell how a Script failed in the engine's fixed words, and nothing else", () => {
   const step = { processInstanceId: "process-1", elementId: "Step", reason: "calledProcess" };
   const list = (scriptFailure: unknown) => ({
-    incidents: [{ ...incident, incident: { ...incident.incident, scriptFailure } }],
+    incidents: [{ ...incident, incident: { ...incident.incident, script: true, scriptFailure } }],
     unsupportedIncidents: [{ hostingInstance, entry: { ...step, scriptFailure } }],
   });
   for (const failure of Object.values(ScriptFailure)) assert.deepEqual(decodePublicIncidentSnapshot(list(failure)), list(failure));
@@ -96,6 +96,14 @@ test("an incident and a notice tell how a Script failed in the engine's fixed wo
     const { incidents, unsupportedIncidents } = list(wrong);
     assert.throws(() => decodePublicIncidentSnapshot({ incidents }), TypeError);
     assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], unsupportedIncidents }), TypeError);
+  }
+});
+
+test("an incident of a Script says so with or without a reason, and no other one has a reason", () => {
+  const of = (more: object) => ({ ...incident, incident: { ...incident.incident, ...more } });
+  assert.deepEqual(decodePublicIncident(of({ script: true })), of({ script: true }));
+  for (const wrong of [{ script: false }, { script: undefined }, { script: "javascript" }, { scriptFailure: "scriptThrew" }]) {
+    assert.throws(() => decodePublicIncident(of(wrong)), TypeError);
   }
 });
 

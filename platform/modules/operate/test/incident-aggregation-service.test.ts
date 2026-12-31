@@ -245,7 +245,7 @@ test("keeps the readable incidents beside the ones it cannot present", async () 
     const gateway = {
       observeIncidents: async ({ hostingProcessInstanceId }: { hostingProcessInstanceId: string }) => ({
         status: "observed",
-        incidents: [operationsIncident(hostingProcessInstanceId, "Task")].map((own) => ({ ...own, incident: { ...own.incident, scriptFailure: "scriptThrew" } })),
+        incidents: [operationsIncident(hostingProcessInstanceId, "Task")].map((own) => ({ ...own, incident: { ...own.incident, script: true, scriptFailure: "scriptThrew" } })),
         heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: hostingProcessInstanceId === "second" ? [notice, script] : [notice],
       }),
     };

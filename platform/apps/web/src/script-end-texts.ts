@@ -17,6 +17,13 @@ export const scriptEndText: Readonly<Record<ScriptHoldReason | ScriptFailure, st
   [HeldStepReason.ScriptValue]: "The script read a variable whose value no script can be given, such as a Decimal or a date. Change the model so that the script does not read it, or that the value is stored as a text or a number.",
 };
 
+/** Of an incident that says that its step is a Script. An engine before the reasons kept none, and a Script that fails again gets one. */
+export function scriptFailureText(failure: ScriptFailure | undefined): string {
+  return failure === undefined
+    ? "The script failed, and the reason is not known, because the engine did not keep it at that time. If the script fails again after a Retry, the reason stands here."
+    : scriptEndText[failure];
+}
+
 const values = "The script is given the values that its step began with, so changing a variable now does not help.";
 const newStart = "cancel the Process instance under Operations, Process instances, correct the model, deploy it and start again.";
 

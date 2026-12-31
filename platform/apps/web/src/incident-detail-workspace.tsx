@@ -32,7 +32,7 @@ import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import { DefinitionDiagram } from "./definition-diagram.tsx";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { BpmnDiagramMarkerKind } from "./bpmn-viewer-contract.ts";
-import { scriptAttemptText, scriptEndText } from "./script-end-texts.ts";
+import { scriptAttemptText, scriptFailureText } from "./script-end-texts.ts";
 import styles from "./incident-detail-workspace.module.css";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 
@@ -364,7 +364,7 @@ function RepeatedRetryWarning() {
 
 /** Only a Retry reopens a failed step, so a later generation has had one, and its handler has run before. A Script has none and writes nothing outside. */
 function isReopened({ incident }: PublicIncident): boolean {
-  return incident.id.generation > 1 && incident.scriptFailure === undefined;
+  return incident.id.generation > 1 && incident.script !== true;
 }
 
 type IncidentOverviewProps = Readonly<{
@@ -399,7 +399,7 @@ function IncidentOverview({
   onOpenInstance,
   onRetry,
 }: IncidentOverviewProps) {
-  const { id: { effectId, generation }, effect: { withheldInputs }, scriptFailure } = incident.incident;
+  const { id: { effectId, generation }, effect: { withheldInputs }, script, scriptFailure } = incident.incident;
   const offers = (kind: IncidentActionRequest["kind"]): boolean =>
     actionsOffered && !checking && incident.availableInteractions.some((interaction) => interaction.kind === kind);
   const repeatedRetry = isReopened(incident) && offers("retryIncident");
@@ -422,10 +422,10 @@ function IncidentOverview({
               <dd>{checking ? "Being checked" : <InteractionLabels interactions={incident.availableInteractions} />}</dd>
             </div>
           </dl>
-          {withheldInputs === 0 ? null : <p className={styles.note}>{withheldInputsText(withheldInputs, scriptFailure !== undefined)}</p>}
-          {scriptFailure === undefined ? null : (
+          {withheldInputs === 0 ? null : <p className={styles.note}>{withheldInputsText(withheldInputs, script === true)}</p>}
+          {script !== true ? null : (
             <>
-              <p className={styles.warning}>{scriptEndText[scriptFailure]}</p>
+              <p className={styles.warning}>{scriptFailureText(scriptFailure)}</p>
               <p className={styles.warning}>{scriptAttemptText("Retry")}</p>
             </>
           )}

@@ -110,7 +110,7 @@ test("a repeated Retry is offered with the warning that the handler runs and may
 test("a Script's incident says why it stopped, what a Retry does and what else is left, and warns of no handler", () => {
   for (const generation of [1, 2]) {
     const of = incidentOf(generation);
-    const html = render({ incident: { ...of, incident: { ...of.incident, scriptFailure: "scriptTime" } } });
+    const html = render({ incident: { ...of, incident: { ...of.incident, script: true, scriptFailure: "scriptTime" } } });
     assert.match(html, /The script did not end within its time limit\. Another attempt can end differently only if the computer was overloaded\./u);
     assert.match(html, /Retry runs the same script again\. The script is given the values that its step began with, so changing a variable now does not help\. If it ends the same way, cancel the Process instance/u);
     assert.match(html, />Retry<\/button>/u);
@@ -119,13 +119,23 @@ test("a Script's incident says why it stopped, what a Retry does and what else i
   assert.doesNotMatch(render({}), /script/u);
 });
 
+test("a Script that stopped before its reason was kept says so, what a Retry does, and nothing of a handler", () => {
+  for (const generation of [1, 2]) {
+    const of = incidentOf(generation);
+    const html = render({ incident: { ...of, incident: { ...of.incident, script: true, effect: { ...of.incident.effect, withheldInputs: 2 } } } });
+    assert.match(html, /The script failed, and the reason is not known, because the engine did not keep it at that time\. If the script fails again after a Retry, the reason stands here\./u);
+    assert.match(html, /Retry runs the same script again\./u);
+    assert.doesNotMatch(html, /handler|sends the same/u);
+  }
+});
+
 test("an incident says how many input values its step was given, that they are not shown, and that a Retry sends the same ones", () => {
   const given = (withheldInputs: number, more: object = {}) =>
     render({ incident: { ...incident, incident: { ...incident.incident, effect: { ...incident.incident.effect, withheldInputs }, ...more } } });
   assert.ok(given(3).includes("This step was given 3 input values. They are not shown here. Retry sends the same values again."));
   assert.ok(given(1).includes("This step was given 1 input value. It is not shown here. Retry sends the same value again."));
   assert.doesNotMatch(given(0), /input value/u);
-  const script = given(3, { scriptFailure: "scriptThrew" });
+  const script = given(3, { script: true, scriptFailure: "scriptThrew" });
   assert.match(script, /This step was given 3 input values\. They are not shown here\.<[\s\S]*Retry runs the same script again\. The script is given the values that its step began with/u);
   assert.doesNotMatch(script, /sends the same/u, "said once");
   for (const html of [given(3), script]) assert.match(html, />Retry<\/button>[\s\S]*>Cancel Process<\/button>/u);

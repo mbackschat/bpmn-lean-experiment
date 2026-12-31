@@ -16,6 +16,7 @@ import {
   EngineStandCause,
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
+  engineIncidentOfScript,
   engineScriptFailure,
   EngineUntakenReason,
   cancelEngineProcess,
@@ -103,6 +104,14 @@ test("only a Script's incident tells how it failed, and only by the engine's own
     .map((cause) => engineScriptFailure(detail(scriptProtocol, cause))), ["scriptThrew", "scriptMemory", "scriptName", "scriptEnded", "scriptLost", "scriptTime", null, null, null]);
   assert.equal(engineScriptFailure(detail("another", "script-error-thrown")), null);
   assert.equal(engineScriptFailure({ kind: "incident", generation: 1, cancellable: true, job: { phase: "before", flow: null, dueMs: 0 }, cause: "script-error-thrown" }), null);
+});
+
+test("an incident of a Script is told as one whether its cause is known or not", () => {
+  const incident = { kind: "incident", generation: 1, cancellable: true } as const;
+  const detail = (protocol: string, cause?: string) => ({ ...incident, effect: { protocol, operation: "javascript", arguments: [], failures: 1, send: null }, ...(cause === undefined ? {} : { cause }) });
+  assert.deepEqual([undefined, "script-error-thrown", "any text"].map((cause) => engineIncidentOfScript(detail(scriptProtocol, cause))), [true, true, true]);
+  assert.equal(engineIncidentOfScript(detail("another", "script-error-thrown")), false);
+  assert.equal(engineIncidentOfScript({ ...incident, job: { phase: "before", flow: null, dueMs: 0 } }), false);
 });
 
 test("Retry of the open generation commits and closes the incident", async () => {
