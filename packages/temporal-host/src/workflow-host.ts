@@ -141,7 +141,6 @@ import type {
   EmitWake,
   OwedEmit,
   PopulationActivities,
-  RefusedRegistration,
   RegistrationRequest,
   Told,
   PopulationCarry,
@@ -182,7 +181,7 @@ import {
   populationSignalQuery,
   populationStartOutcomeQuery,
   populationStartedUpdate,
-  registrationRefusedUpdate,
+  registrationRefusedSignal,
   observationQuery,
   taskObservationQuery,
   stateQuery,
@@ -529,7 +528,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     emitWake: (_wake: EmitWake): void => { refuseWithoutRoom(runRoom[WayIn.Wake](used())); },
     populationDeliver: (sent: PopulationDelivery): void => { judgeDelivery(sent); },
     populationStart: (_reach: string): void => { refuseWithoutRoom(runRoom[WayIn.StartQuestion](used())); },
-    registrationRefused: (_refusal: RefusedRegistration): void => { refuseWithoutRoom(runRoom[WayIn.RefusedRegistration](used())); },
   } satisfies Record<PopulationUpdate, (given: never) => void>;
   const refuseWithoutRoom = (answer: Outright): void => {
     switch (answer.room) {
@@ -686,9 +684,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   }), { validator: populationValidators.populationDeliver });
   // A refusal may arrive long after its registration: it says nothing once a later one was handed over, or one of its
   // revision or a later one stands. The main loop's own registration then decides.
-  setHandler(registrationRefusedUpdate, counted(({ revision, code }: RefusedRegistration) => {
+  setHandler(registrationRefusedSignal, ({ revision, code }) => {
+    taken += 1;
     if (handedOver?.revision === revision && standing < revision) haltUnregistered(code);
-  }), { validator: populationValidators.registrationRefused });
+  });
   let startAsked = false;
   setHandler(populationStartedUpdate, counted(async (reach: string) => {
     startAsked = true;

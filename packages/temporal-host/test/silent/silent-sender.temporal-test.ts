@@ -1,6 +1,7 @@
 /**
  * An instance that threw a Signal and that no Worker can replay from then on, on the pinned server: the ingress takes the hand-off,
- * is given no answer, reads the Signal in the instance's history, and goes on. Its rules in detail are simulated
+ * is given no answer, reads the Signal in the instance's history, and goes on. Nor does it wait where it tells such an instance
+ * that a registration was refused. Its rules in detail are simulated
  * (`silent-sender.test.ts`, `population-activities.test.ts`).
  */
 import assert from "node:assert/strict";
@@ -8,7 +9,8 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import type { TestWorkflowEnvironment } from "@temporalio/testing";
+import { Client } from "@temporalio/client";
+import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";
 import { Worker } from "@temporalio/worker";
 
 import { ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
@@ -23,6 +25,7 @@ import { bundleOfRelease } from "../fixtures/other-release.ts";
 import { flows, user } from "../fixtures/service-tasks.ts";
 
 const { EngineWorker } = await import(new URL("../../dist/engine-worker.js", import.meta.url).href) as typeof import("../../src/engine-worker.ts");
+const { createPopulationActivities } = await import(new URL("../../dist/population-activities.js", import.meta.url).href) as typeof import("../../src/population-activities.ts");
 
 const config = { scheduling: Scheduling.Durable, historyEventBudget: null };
 const signal = (element: "intermediateCatchEvent" | "intermediateThrowEvent", id: string): string =>
@@ -83,8 +86,13 @@ test("the Signal of an instance that no Worker can replay once it offered it rea
       context.diagnostic(`the Signal arrived and the Message behind it was answered after ${String(Math.round(performance.now() - began))} ms`);
       assert.ok(told.kind === "settled" && "resolution" in told.answer, JSON.stringify(told));
       assert.equal((told.answer.resolution as { readonly kind?: string }).kind, "fanOut");
+      // As the ingress does it, of a revision that the instance never handed over, so that it changes nothing there.
+      const workersClient = new Client({ connection, namespace: client.options.namespace });
+      await new MockActivityEnvironment(undefined, { client: workersClient }).run(createPopulationActivities().refuseRegistration,
+        { workflowId: thrower, refusal: { revision: 1_000, code: "host.population.registryShardFull" } });
       const { events } = await chain.fetchHistory();
-      assert.equal(events?.filter((event) => event.workflowExecutionSignaledEventAttributes?.signalName === "emitSettled").length, 1, "it is told that its Signal is dealt with");
+      assert.deepEqual(events?.flatMap(({ workflowExecutionSignaledEventAttributes: told }) => told?.signalName ?? []), ["emitSettled", "registrationRefused"],
+        "it is told once that its Signal is dealt with");
     });
   }));
   assert.equal((await chain.describe()).status.name, "RUNNING", "it goes on once a Worker can replay it");

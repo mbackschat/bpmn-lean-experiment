@@ -310,7 +310,7 @@ test("a delivery to a Run that takes no Update any more is refused for that, unl
 });
 
 // Each of them would otherwise be repeated for as long as the Run lasts, and the whole population would wait with it.
-test("whatever else the population sends such a Run is not repeated: a start is read from the chain, a refusal and a wake are left out", async () => {
+test("whatever else the population sends such a Run is not repeated: a start is read from the chain, a wake is left out", async () => {
   const text = "The limit on the total number of distinct updates in this workflow has been reached (2000).";
   // An Update-with-Start names the refusal in the message alone; over a client's connection the details are of the call that holds both.
   const spentAs = (details: string) => new ServiceError("Workflow Update failed", { cause: Object.assign(new Error(text), { code: 9, details, metadata: { get: () => [] } }) });
@@ -327,13 +327,12 @@ test("whatever else the population sends such a Run is not repeated: a start is 
         return deployment ? {} : Promise.reject(new WorkflowNotFoundError("workflow not found", workflowId, undefined));
       } }) },
     } as unknown as Client });
-    const { startPopulation, refuseRegistration, wakePopulationEmit } = createPopulationActivities();
+    const { startPopulation, wakePopulationEmit } = createPopulationActivities();
     assert.deepEqual(await chain(committed).run(startPopulation, requests.startPopulation), alone(committed), "it started before");
     assert.deepEqual(await chain(null).run(startPopulation, requests.startPopulation), alone({ kind: "identityInUse" }), "a caller started it");
     assert.deepEqual(await chain(committed, false).run(startPopulation, requests.startPopulation), alone(committed), "it started before its deployment was lost");
-    assert.equal(await chain(null).run(refuseRegistration, requests.refuseRegistration), undefined);
     assert.equal(await chain(null).run(wakePopulationEmit, requests.wakePopulationEmit), undefined);
-    assert.equal(sent, 5);
+    assert.equal(sent, 4);
   }
 });
 

@@ -37,7 +37,6 @@ import {
   keyedRegistration,
   populationIngressWorkflowId,
   processInstanceWorkflowId,
-  refusedUpdateId,
   registrationUpdateId,
   registryShardWorkflowId,
   settledRecordWorkflowId,
@@ -118,7 +117,7 @@ import {
   populationSignalQuery,
   populationStartOutcomeQuery,
   populationStartedUpdate,
-  registrationRefusedUpdate,
+  registrationRefusedSignal,
   registrationUnknown,
   registrationVerdictUpdate,
   recordedAnswerQuery,
@@ -957,8 +956,7 @@ export function createPopulationActivities(clock: () => number = () => performan
     },
     refuseRegistration: async (request) => {
       const { client } = Context.current();
-      await unlessGone(client, request.workflowId, () => unlessSpent("registrationRefused", () => client.workflow.getHandle(request.workflowId)
-        .executeUpdate(registrationRefusedUpdate, { args: [request.refusal], updateId: refusedUpdateId(request.refusal.revision) })));
+      await unlessGone(client, request.workflowId, () => client.workflow.getHandle(request.workflowId).signal(registrationRefusedSignal, request.refusal));
     },
     // While the ingress continues as new its validator rejects an emit, which fails this attempt as transport does, so
     // the retry reaches the next Run.

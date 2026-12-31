@@ -82,7 +82,6 @@ const table: Readonly<Record<keyof typeof runRoom, Partial<Readonly<Record<Use, 
   },
   delivery: { "1,900 Updates": "takeIfItFrees updates", "1,900 Updates and 16,000 Events": "takeIfItFrees updates", "32 MiB of history": "takeIfItFrees history", "21 MiB of weight": "takeIfItFrees history" },
   startQuestion: {},
-  refusedRegistration: {},
   wake: { "1,900 Updates": "refuseForGood updates", "1,900 Updates and 16,000 Events": "refuseForGood updates" },
   earlyTimer: { "32 MiB of history": "takeIfItFrees history", "21 MiB of weight": "takeIfItFrees history" },
   lateTimer: {

@@ -71,6 +71,25 @@ test("the ingress waits for a silent instance whose history does not tell what i
   assert.deepEqual(reached(await answer(publish("behind", "Z"))), ["committed", "L", undefined]);
 });
 
+test("the refusal of a registration holds up nobody beside an instance that no Worker can replay, which halts once one can", async () => {
+  const world = await hosted();
+  const { temporal, publish, answer, refuses, holds } = world;
+  const refusing = ({ actor }: { readonly actor: string }): boolean => actor.startsWith("refuseRegistration");
+  let begun = false;
+  holds((move) => refusing(move) && (begun = true));
+  refuses(({ workflowId, addresses }) => workflowId === R && addresses.length > 0 ? "host.population.registryShardFull" : null);
+  const first = publish("first", "N");
+  assert.ok(await temporal.settle(() => begun, { patient: false }));
+  temporal.breaks(R);
+  holds(() => false);
+  assert.deepEqual(reached(await answer(first)), ["committed", "R", [["delivered", "L"]]]);
+  assert.deepEqual(reached(await answer(publish("behind", "Z"))), ["committed", "L", undefined]);
+  refuses(() => null);
+  temporal.mends(R);
+  await temporal.settle();
+  assert.equal(temporal.run(R)?.status, "COMPLETED", "it heard of the refusal, halted and withdrew");
+});
+
 test("the Signal of a silent instance reaches nobody a second time once the ingress forgot it", async (context) => {
   const { ledger } = populationCapacity;
   context.after(() => { populationCapacity.ledger = ledger; });
