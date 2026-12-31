@@ -3,6 +3,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { decodeDeployedDefinitionVersion, maximumNamedStoppedInstances, ProcessStop } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+import { exactRows } from "@bpmn-lean/platform-recovery-runtime";
 
 import { ProcessInstanceStoredValueError } from "./contracts.js";
 import { maximumOpenInstances } from "./flow-node-metrics-aggregation-service.js";
@@ -10,6 +11,7 @@ import type { StepStatisticsCut } from "./flow-node-metrics-aggregation-service.
 import { noStepTotals } from "./flow-node-metrics-tally.js";
 import type { StepTotals } from "./flow-node-metrics-tally.js";
 import { sameJson } from "./incident-values.js";
+import { nobodyHeldBack } from "./process-instance-values.js";
 import { SqliteExecutionPublicationRepository } from "./sqlite-execution-publication-repository.js";
 import { readSqliteOccurrences, requireNonnegative } from "./sqlite-flow-node-occurrence-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
@@ -27,7 +29,7 @@ const uncountedPerCut = 100;
 export class SqliteStepStatisticsRepository {
   readonly #database: DatabaseSync;
 
-  constructor(databaseFile: string, busyTimeoutMs = 5_000) {
+  constructor(databaseFile: string, busyTimeoutMs = 5_000, private readonly heldBack = nobodyHeldBack) {
     this.#database = new DatabaseSync(databaseFile);
     this.#database.exec(`PRAGMA busy_timeout = ${String(busyTimeoutMs)}`);
     try {
@@ -91,7 +93,7 @@ export class SqliteStepStatisticsRepository {
 
   /** The stopped instances of all versions, as `readPostgresqlStoppedInstances` counts and names them. */
   async stoppedInstances(after: StoppedInstancesPosition | null = null): Promise<StoppedInstancesReading> {
-    const rows = this.#database.prepare(`
+    const rows = exactRows(this.#database.prepare(`
       SELECT stop.process_instance_id, stop.noticed_at_epoch_ms, process.public_identity_json,
         -- The extraction of a text that is no JSON would fail the whole list.
         CASE WHEN coalesce(json_valid(execution.current_json), 1) THEN coalesce(json_extract(execution.current_json, '$.stopped'), 'endedOutsideEngine') END AS stopped,
@@ -101,12 +103,12 @@ export class SqliteStepStatisticsRepository {
       JOIN process_instances AS process USING (process_instance_id)
       ${after === null ? "" : "WHERE (stop.noticed_at_epoch_ms, stop.process_instance_id) < (?, ?)"}
       ORDER BY stop.noticed_at_epoch_ms DESC, stop.process_instance_id DESC LIMIT ?
-    `).all(...(after === null ? [] : [after.noticedAtEpochMs, after.processInstanceId]), maximumNamedStoppedInstances + 1);
+    `), ...(after === null ? [] : [after.noticedAtEpochMs, after.processInstanceId]), maximumNamedStoppedInstances + 1);
     const count = requireNonnegative(this.#database.prepare("SELECT count(*) AS stopped FROM noticed_stops").get()?.stopped, "stopped");
     return stoppedInstancesPage(count, rows.map((row) => ({
       processInstanceId: String(row.process_instance_id), identityJson: row.public_identity_json, stopped: row.stopped, stopReason: row.stop_reason,
-      noticedAtEpochMs: requireNonnegative(row.noticed_at_epoch_ms, "noticed_at_epoch_ms"),
-    })));
+      noticedAtEpochMs: row.noticed_at_epoch_ms,
+    })), this.heldBack);
   }
 
   #totals(exact: readonly [string, number, string]): StepTotals {

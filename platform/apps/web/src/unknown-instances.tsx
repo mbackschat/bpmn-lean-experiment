@@ -35,7 +35,7 @@ export type ReleaseChoice = Readonly<{
   now: number;
   isTaken: (processInstanceId: string) => boolean;
   toggle: (processInstanceId: string) => void;
-  /** Those that can be released by now and are left out only because they could not when they were first shown. */
+  /** Those that can be released by now and are left out only because the first list did not have them or they could not be released then. */
   late: readonly string[];
   takeInLate: () => void;
 }>;
@@ -43,8 +43,9 @@ export type ReleaseChoice = Readonly<{
 type Choice = "takenIn" | "leftOut" | "late";
 
 /**
- * What is due when it is first shown is taken until somebody leaves it out. What was shown before its date is left out until somebody takes it
- * in, so that nothing that was shown joins a final release by itself. A page keeps this outside the section, which a reading that fails takes away.
+ * What is due in the first list with instances is taken until somebody leaves it out. What was shown before its date, and what a later reading
+ * brings, is left out until somebody takes it in, so that nothing joins a final release by itself after the operator has looked at the list. A
+ * page keeps this outside the section, which a reading that fails takes away.
  */
 export function useReleaseChoice(view: UnknownInstancesView): ReleaseChoice {
   const listed = view === null || view === "unknown" ? [] : view.instances;
@@ -55,8 +56,10 @@ export function useReleaseChoice(view: UnknownInstancesView): ReleaseChoice {
     .filter(({ instance, releasableFrom }) => Date.parse(releasableFrom) <= now === isDue && choiceOf(instance.processInstanceId) === choice)
     .map(({ instance }) => instance.processInstanceId);
   const choose = (chosen: readonly string[], choice: Choice): void => { setChoices((earlier) => new Map([...earlier, ...chosen.map((id) => [id, choice] as const)])); };
+  const added = listed.map(({ instance }) => instance.processInstanceId).filter((id) => !choices.has(id));
+  // Set while drawing and not in an effect, so that no drawing at the date, or with a new instance taken in, can come first.
+  if (added.length > 0) choose(added, choices.size === 0 ? "takenIn" : "late");
   const early = ids(false, "takenIn");
-  // Set while drawing and not in an effect, so that no drawing at the date can come first.
   if (early.length > 0) choose(early, "late");
   const late = ids(true, "late");
   return {
@@ -171,8 +174,8 @@ function Unknown({ view, releases, openInstance }: Readonly<{ view: PublicUnknow
             <>
               <p role="status">
                 {choice.late.length === 1
-                  ? "1 Process instance is left out: it could not be released yet when this page first showed it, and now it can."
-                  : `${instances(choice.late.length)} are left out: they could not be released yet when this page first showed them, and now they can.`}
+                  ? "1 Process instance is left out: when this page first showed the list, it was not in it or could not be released yet, and now it can."
+                  : `${instances(choice.late.length)} are left out: when this page first showed the list, they were not in it or could not be released yet, and now they can.`}
               </p>
               <div>
                 <Button variant={ButtonVariant.Secondary} onPress={choice.takeInLate}>

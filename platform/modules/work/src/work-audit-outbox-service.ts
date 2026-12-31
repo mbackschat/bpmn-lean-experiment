@@ -17,6 +17,7 @@ export class WorkAuditOutboxService {
     private readonly sink: WorkAuditSink,
   ) {}
 
+  /** Delivers every event. Throws an `isUnreadableAuditEvent` where one cannot be read: those before it are delivered then, and it waits with all behind it. */
   async reconcileAll(): Promise<void> {
     await this.#reconcile(undefined);
   }
@@ -27,11 +28,15 @@ export class WorkAuditOutboxService {
 
   async #reconcile(limit: number | undefined): Promise<number> {
     let delivered = 0;
-    for (const item of await this.repository.listUndeliveredAuditEvents(limit)) {
-      await this.sink.record(item);
-      await this.repository.acknowledgeAuditEvent(item.event.eventId);
-      delivered += 1;
+    for (;;) {
+      const items = await this.repository.listUndeliveredAuditEvents(limit);
+      for (const item of items) {
+        await this.sink.record(item);
+        await this.repository.acknowledgeAuditEvent(item.event.eventId);
+        delivered += 1;
+      }
+      // A list can end before an event that cannot be read, so only an empty one tells that all are delivered.
+      if (limit !== undefined || items.length === 0) return delivered;
     }
-    return delivered;
   }
 }

@@ -328,15 +328,15 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number, askedAtM
   const lostRecords = safeCount(first.lost_records, "lost records");
   const nowEpochMs = safeCount(first.now_epoch_ms, "statement clock");
 
-  const instances = new Map<number, SnapshotReadRow[]>();
+  const instances = new Map<string, SnapshotReadRow[]>();
   for (const row of rows) {
     if (row.population_ordinal === null) continue;
-    const ordinal = positive(row.population_ordinal, "population ordinal");
+    const ordinal = String(row.population_ordinal);
     const known = instances.get(ordinal);
     if (known === undefined) instances.set(ordinal, [row]);
     else known.push(row);
   }
-  const freshAt = [...instances.values()].flatMap(([row]) => row!.fresh_at_epoch_ms === null || row!.unread_cause !== null ? [] : [safeCount(row!.fresh_at_epoch_ms, "time of a reading")]);
+  const freshAt = [...instances.values()].flatMap(([row]) => row!.unread_cause === null ? readableTime(row!.fresh_at_epoch_ms) ?? [] : []);
   const lastReadingEpochMs = Math.min(nowEpochMs, safeCount(first.last_answer_at_epoch_ms, "last answer"));
   const observedAfterEpochMs = freshAt.reduce((oldest, epochMs) => Math.min(oldest, epochMs), lastReadingEpochMs);
 
@@ -397,6 +397,7 @@ function decodeInstance(
   observedAfterEpochMs: number,
 ): DecodedInstance {
   const [row] = rows;
+  positive(row.population_ordinal, "population ordinal");
   const registration = decodePostgresqlRegistration(row);
   const { instance: hostingInstance } = registration;
   if (row.unread_cause !== null) {
@@ -445,7 +446,16 @@ function storedKey(key: unknown): string {
 
 /** The first failed reading where recovery noted one, or else the reading whose stored result is damaged. */
 function damagedSince(row: SnapshotReadRow, nowEpochMs: number): number {
-  return Math.min(nowEpochMs, countOrZero(row.unread_since_epoch_ms ?? row.read_at_epoch_ms ?? nowEpochMs));
+  return Math.min(nowEpochMs, readableTime(row.unread_since_epoch_ms) ?? readableTime(row.read_at_epoch_ms) ?? nowEpochMs);
+}
+
+/** A stored time as far as it can be read; whoever needs it to be sound decodes it where a damaged one leaves out its instance alone. */
+function readableTime(value: unknown): number | null {
+  try {
+    return value === null ? null : safeCount(value, "stored time");
+  } catch {
+    return null;
+  }
 }
 
 /** The columns of one stored task and its claim. */

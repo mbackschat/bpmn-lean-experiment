@@ -1,4 +1,4 @@
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 
 import { ConfirmedProcessInstanceIntegrityError, ConfirmedProcessInstanceStoredValueError } from "./confirmed-process-instance-contracts.js";
 import type {
@@ -21,6 +21,8 @@ export interface ConfirmedProcessInstanceStore {
    * file that another program has locked, rejects.
    */
   replayConfirmed(publication: ConfirmedProcessInstanceOperatePublication): Promise<ConfirmedProcessInstanceDamage | null>;
+  /** What its record says, or `null` where it has none that can be read. A failure of the store itself rejects. */
+  recorded(processInstanceId: string): Promise<ConfirmedProcessInstancePublication | null>;
   /** Shows nobody the record of this instance as right from now on, though it may be readable. */
   refuse(processInstanceId: string, damage: unknown): void;
 }
@@ -37,8 +39,9 @@ export type ConfirmedProcessInstanceOperateBootstrapDependencies = Readonly<{
  * instances from the start. A record that contradicts the start is refused, unless
  * the records of all stores say the same: then the start is the damaged one, and the
  * instance stays usable. A record that could not be compared because of a mistake in the
- * program is reported as such and refused until a later start compares it. A failure of a
- * store itself ends the replay with its own cause.
+ * program is reported as such and refused until a later start compares it. Where the start
+ * itself cannot be read, the records are compared with each other, and all are refused if
+ * they differ. A failure of a store itself ends the replay with its own cause.
  * When a row also waits for a delivery, the recovery of the open rows reports it
  * once more, since the two passes share no state.
  */
@@ -60,7 +63,8 @@ export class ConfirmedProcessInstanceOperateBootstrap {
         publication = await this.#requireListed(processInstanceId);
       } catch (error: unknown) {
         if (!(error instanceof ConfirmedProcessInstanceIntegrityError || error instanceof ConfirmedProcessInstanceStoredValueError)) throw error;
-        reportFailure(error);
+        reportFailure(unreadableStart(processInstanceId, error));
+        await this.#compareWithoutStart(processInstanceId, reportFailure);
         continue;
       }
       const damaged: (ConfirmedProcessInstanceDamage & Readonly<{ store: ConfirmedProcessInstanceStore }>)[] = [];
@@ -82,6 +86,19 @@ export class ConfirmedProcessInstanceOperateBootstrap {
     }
   }
 
+  async #compareWithoutStart(processInstanceId: string, reportFailure: (error: unknown) => void): Promise<void> {
+    const readable: Readonly<{ store: ConfirmedProcessInstanceStore; held: ConfirmedProcessInstancePublication }>[] = [];
+    for (const store of this.#stores) {
+      const held = await store.recorded(processInstanceId);
+      if (held !== null) readable.push({ store, held });
+    }
+    const [first] = readable;
+    if (first === undefined || readable.every(({ held }) => samePublication(held, first.held))) return;
+    const cause = new UndecodableValueError("the records of an instance contradict each other, and its confirmed start cannot be read");
+    for (const { store } of readable) store.refuse(processInstanceId, cause);
+    reportFailure(new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId, cause }));
+  }
+
   async #requireListed(processInstanceId: string): Promise<ConfirmedProcessInstanceOperatePublication> {
     const record = await this.#repository.get(processInstanceId);
     if (record === null) throw new ConfirmedProcessInstanceIntegrityError(processInstanceId, "the listed row is not stored under its identity");
@@ -91,4 +108,13 @@ export class ConfirmedProcessInstanceOperateBootstrap {
       throw new ConfirmedProcessInstanceStoredValueError(error);
     }
   }
+}
+
+/** Tells damage in the row of a start from a mistake that the program makes at it. */
+function unreadableStart(processInstanceId: string, error: ConfirmedProcessInstanceIntegrityError | ConfirmedProcessInstanceStoredValueError): DiagnosedFailure {
+  const { cause } = error;
+  const isDamage = error instanceof ConfirmedProcessInstanceIntegrityError || cause instanceof UndecodableValueError || cause instanceof SyntaxError;
+  return isDamage
+    ? new DiagnosedFailure(FailureDiagnosis.InstanceStartDamaged, { processInstanceId, cause: error })
+    : new DiagnosedFailure(FailureDiagnosis.RecordNotUnderstood, { processInstanceId, cause });
 }

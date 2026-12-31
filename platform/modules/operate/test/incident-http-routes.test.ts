@@ -21,6 +21,9 @@ import type {
   PublicIncidentSnapshot,
 } from "@bpmn-lean/platform-contracts";
 import {
+  decodeIncidentActionApiResponse, decodeIncidentAuditApiResponse, decodeIncidentDetailApiResponse, decodeIncidentListApiResponse,
+} from "@bpmn-lean/platform-contracts";
+import {
   OperationsAuthorizationDecision,
 } from "@bpmn-lean/platform-identity-policy";
 import {
@@ -81,7 +84,7 @@ const incident = {
 const entryNotKnown = "Whether this incident or held step is still current is not known at the moment. Try again in a moment.";
 const entryNotFound = "This incident or held step was not found. It may be dealt with already, or its Process instance ended or was stopped. The platform could not ask every Process instance that may have it, so none of that is certain: try again later.";
 
-test("serves strict list, exact detail, and normalized audit filters after outbox reconciliation", async () => {
+test("serves strict list and exact detail without a delivery, and normalized audit filters after it", async () => {
   const calls = counters();
   const routes = createRoutes({ calls });
 
@@ -114,7 +117,7 @@ test("serves strict list, exact detail, and normalized audit filters after outbo
     incidentGeneration: 1,
     limit: 25,
   }]);
-  assert.equal(calls.outbox, 4);
+  assert.equal(calls.outbox, 1);
 });
 
 test("a search reaches the list as it was typed, and one that is none or too long is refused before anything is read", async () => {
@@ -264,7 +267,7 @@ test("denies every surface before a known foreign action or any protected access
   assert.equal(calls.auditRequests.length, 0);
 });
 
-test("suppresses list and audit access when pending audit reconciliation fails", async () => {
+test("a delivery that fails suppresses the audit and every action, and neither the list nor an incident", async () => {
   const calls = counters();
   const recorded = recordingInternalFailures();
   const routes = createRoutes({
@@ -273,8 +276,8 @@ test("suppresses list and audit access when pending audit reconciliation fails",
     reportInternalFailure: recorded.reporter,
   });
 
-  for (const path of ["/api/v1/incidents", "/api/v1/incident-audit"]) {
-    const response = await routes.handle(request(path));
+  for (const suppressed of [request("/api/v1/incident-audit"), actionRequest("action-1", retry)]) {
+    const response = await routes.handle(suppressed);
     assert.equal(response?.status, 500);
     await assertError(
       response,
@@ -282,10 +285,9 @@ test("suppresses list and audit access when pending audit reconciliation fails",
       "The incident request could not be completed.",
     );
   }
-  assert.equal(calls.outbox, 2);
-  assert.equal(calls.aggregations, 0);
-  assert.equal(calls.auditRequests.length, 0);
-  assert.equal(recorded.reports.length, 2);
+  assert.deepEqual([calls.outbox, calls.auditRequests.length, calls.mutations.length, recorded.reports.length], [2, 0, 0, 2]);
+  for (const path of ["/api/v1/incidents", "/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1"]) assert.equal((await routes.handle(request(path)))?.status, 200, path);
+  assert.deepEqual([calls.outbox, recorded.reports.length], [2, 2]);
 });
 
 test("reports the caught error, route, method and pathname without the query for each unexpected failure", async () => {
@@ -555,7 +557,7 @@ function createRoutes(options: Readonly<{
     ...options.unread === undefined ? {} : { unread: options.unread },
   };
   const freshness = options.freshness === undefined ? null : { ...options.freshness };
-  return new IncidentHttpRoutes({
+  return withReadableRefusals(new IncidentHttpRoutes({
     actors: {
       resolveActor: () => {
         if (options.actorFailure !== undefined) throw options.actorFailure;
@@ -605,7 +607,25 @@ function createRoutes(options: Readonly<{
       },
     },
     reportInternalFailure: options.reportInternalFailure ?? unexpectedInternalFailure,
-  });
+  }));
+}
+
+/** The routes, each refusal of which must be one that the page's decoder of that route takes: code and sentence. */
+function withReadableRefusals(routes: IncidentHttpRoutes): IncidentHttpRoutes {
+  const handle = routes.handle.bind(routes);
+  routes.handle = async (asked) => {
+    const response = await handle(asked);
+    if (response !== null && response.status >= 400) {
+      const { pathname } = new URL(asked.url);
+      const decode = pathname.startsWith("/api/v1/incident-actions/") ? decodeIncidentActionApiResponse
+        : pathname === "/api/v1/incident-audit" ? decodeIncidentAuditApiResponse
+        : pathname === "/api/v1/incidents" ? decodeIncidentListApiResponse : decodeIncidentDetailApiResponse;
+      const body: unknown = await response.clone().json();
+      assert.deepEqual(decode(body), body);
+    }
+    return response;
+  };
+  return routes;
 }
 
 function request(path: string, init?: RequestInit): Request {

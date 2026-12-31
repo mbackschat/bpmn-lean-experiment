@@ -6,6 +6,7 @@ import {
   decodeCaller, decodeCallerInForce, decodeFileProcess, decodeNewest, decodePending, decodeReached, decodeRegistered, noCallsSqlValue, processesOf, processesSqlValues, refusalSqlValue, registeredSqlValues, storedName,
 } from "./definition-processes.js";
 import type { RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
+import { exactRows } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
@@ -55,7 +56,6 @@ import type { NewTimerStart } from "./definition-timer-start-contracts.js";
 import { definitionTimerStartsTableSql } from "./definition-timer-start-sqlite-table.js";
 import { decodeEngineRegistration, storedNumbersOf, storedTexts, storedVersionNumber, unplacedFirst } from "./definition-values.js";
 import { insertSqliteTimerStart } from "./sqlite-definition-timer-start-repository.js";
-import { exactRows } from "./sqlite-exact-rows.js";
 import { immediately } from "./sqlite-immediate-transaction.js";
 import {
   DefinitionSchemaResetRequiredError,

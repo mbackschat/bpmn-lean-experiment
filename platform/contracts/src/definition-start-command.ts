@@ -13,6 +13,7 @@ import {
 import { requirePublicationVariableValue } from "./execution-publication-variable-value-decoder.js";
 import type { VariableBinding } from "./execution-publications.js";
 import { parseWireJson } from "./strict-json.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 /** How many characters a business key has at most, as in CIB Seven's column. */
 export const maximumBusinessKeyLength = 255;
@@ -38,7 +39,7 @@ export function decodeDefinitionVersionStartCommand(
   if (hasKey) requireBusinessKey(readOwn(value, "businessKey"));
   const initialVariables = readOwn(value, "initialVariables");
   if (!isDenseArray(initialVariables)) {
-    throw new TypeError(`${label}.initialVariables must be a dense array`);
+    throw new UndecodableValueError(`${label}.initialVariables must be a dense array`);
   }
   const names = initialVariables.map((binding, index) => {
     const bindingLabel = `${label}.initialVariables[${index}]`;
@@ -49,7 +50,7 @@ export function decodeDefinitionVersionStartCommand(
     return name;
   });
   if (names.some((name, index) => index > 0 && compareScalarStrings(names[index - 1]!, name) >= 0)) {
-    throw new TypeError(`${label}.initialVariables must use canonical strict ascending order`);
+    throw new UndecodableValueError(`${label}.initialVariables must use canonical strict ascending order`);
   }
   return value as DefinitionVersionStartCommand;
 }
@@ -80,10 +81,11 @@ export function decodeCanonicalDefinitionVersionStartCommand(
   try {
     const command = decodeDefinitionVersionStartCommand(parseWireJson(bytes));
     const canonical = serializeCanonicalJsonValue(command);
-    if (!sameCanonicalJsonBytes(bytes, canonical)) throw new TypeError("noncanonical bytes");
+    if (!sameCanonicalJsonBytes(bytes, canonical)) throw new UndecodableValueError("noncanonical bytes");
     return command;
   } catch (error: unknown) {
-    throw new TypeError("malformed canonical definition start command", { cause: error });
+    if (!(error instanceof UndecodableValueError || error instanceof InvalidBusinessKeyError || error instanceof SyntaxError)) throw error;
+    throw new UndecodableValueError("malformed canonical definition start command", { cause: error });
   }
 }
 

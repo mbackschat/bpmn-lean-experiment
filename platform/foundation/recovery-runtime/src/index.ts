@@ -15,6 +15,7 @@ export * from "./recovery-loop.js";
 export { longestFamilyPauseMs } from "./recovery-backoff.js";
 export * from "./recovery-queue.js";
 export * from "./removed-item.js";
+export * from "./sqlite-exact-rows.js";
 export * from "./start-recovery.js";
 export * from "./stored-text.js";
 export { isUnrecoverableKey, unrecoverableKeyReason } from "./unrecoverable-key.js";

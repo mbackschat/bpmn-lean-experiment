@@ -17,6 +17,8 @@ import {
   SqliteMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
 import { sendingOnce } from "@bpmn-lean/platform-engine-gateway/testing";
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
 import { SqliteIncidentActionRepository } from "@bpmn-lean/platform-operate";
 import {
   createPlatformServer,
@@ -155,26 +157,30 @@ async function withLocalData(
   }
 }
 
-// The audit outboxes are delivered in order, so an event that cannot be read stops the start instead of being passed over.
-for (const [file, table, wrapper, thrownIn] of [
-  ["work.sqlite", "work_audit_outbox", "WorkRepositoryStoredValueError", "sqlite-work-repository.js"],
-  ["process-instances.sqlite", "incident_action_audit_outbox", "OperateIncidentStoredValueError", "sqlite-incident-action-repository.js"],
-] as const) {
-  test(`a stored value of ${table} that fails the start stays out of the log, and the process exits with 1`, async () => {
-    await withLocalData((insert) => {
-      insert(file, table, { event_id: marker, action_id: marker, action_outcome: "committed", event_json: unreadable, delivered: 0 });
-    }, async (dataDirectory) => {
-      const { status, stdout, stderr } = await serverProcess({ ...environment, PLATFORM_DATA_DIRECTORY: dataDirectory });
-      assert.deepEqual([status, stdout], [1, ""]);
-      const { message, error } = toldFailure(stderr);
-      assert.equal(message, "The platform server could not start");
-      const { cause } = error;
-      assert.deepEqual([error.name, cause?.name, cause?.cause], [wrapper, "SyntaxError", undefined]);
-      assert.ok(!("message" in error) && !("message" in cause!), stderr);
-      assert.ok(error.stack!.some((site) => site.includes(thrownIn)), stderr);
+test("an audit event that cannot be read stays out of the log, which names its place once, and the server starts", () => sendingOnce(async () => {
+  const events = [
+    ["process-instances.sqlite", "incident_action_audit_outbox", "incidentAuditEvent", "OperateIncidentStoredValueError", "sqlite-incident-action-repository.js"],
+    ["work.sqlite", "work_audit_outbox", "workAuditEvent", "WorkRepositoryStoredValueError", "sqlite-work-repository.js"],
+  ] as const;
+  const lines: string[] = [];
+  await withLocalData((insert) => {
+    for (const [file, table] of events) insert(file, table, { event_id: marker, action_id: marker, action_outcome: "committed", event_json: unreadable, delivered: 0 });
+  }, async (dataDirectory) => {
+    const runtime = await createPlatformServer(readPlatformServerConfig({ ...environment, PLATFORM_DATA_DIRECTORY: dataDirectory, PLATFORM_TEMPORAL_CONNECT_TIMEOUT_MS: "100" }), {
+      reportInternalFailure: createStderrInternalFailureReporter((line) => lines.push(line)),
+      reportServiceFailure: createFailureReporter<string>("serviceFailure", { writeLine: (line) => { lines.push(line); } }),
     });
+    await runtime.close();
   });
-}
+  for (const line of lines) assert.equal(line.includes(marker), false, line);
+  const told = lines.map((line) => (JSON.parse(line) as Readonly<{ error: Told & Readonly<{ entry?: unknown }> }>).error).filter(({ entry }) => entry !== undefined);
+  assert.deepEqual(told.map(({ name, message, entry, cause }) => [name, message, entry, cause?.name]),
+    events.map(([, , kind, wrapper]) => ["DiagnosedFailure", FailureDiagnosis.AuditEventDamaged, { kind, ordinal: 1 }, wrapper]));
+  for (const [index, { stack, cause }] of told.entries()) {
+    assert.ok(cause!.cause !== undefined && !JSON.stringify(cause).includes('"message"'), "a cause tells its class and place alone");
+    assert.ok(stack!.some((site) => site.includes(events[index]![4])), JSON.stringify(stack));
+  }
+}));
 
 test("of a row the start passes over, the log tells the names and no other stored value", () => sendingOnce(async () => {
   const sha256 = "a".repeat(64);

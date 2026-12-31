@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 import { UndecodableValueError, decodeDeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import { exactRows, iterateExactRows } from "@bpmn-lean/platform-recovery-runtime";
 
 import { findCalledWithSqliteBusinessKey, readSqliteBusinessKeys, storeSqliteBusinessKeys } from "./business-keys.js";
 import type { BusinessKeyReading, HostedInstance, StoredBusinessKey } from "./business-keys.js";
@@ -36,8 +37,10 @@ import {
   decodeStoredProcessInstanceIdentity,
   encodeProcessInstanceIdentity,
   isStoredInstanceDamage,
+  requireNotHeldBack,
   storedValue,
 } from "./process-instance-values.js";
+import type { InstancesHeldBack } from "./process-instance-values.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 
 const defaultBusyTimeoutMs = 5_000;
@@ -51,7 +54,7 @@ type ExactStart = ConfirmedProcessOperationsPublication & Readonly<{ encoded: st
 export type ConfirmedStartFinding = Readonly<{ damage: unknown; held?: ConfirmedProcessOperationsPublication; mayBeSound?: boolean }>;
 
 /** Durable exact confirmed-Process registry and private observation classification. */
-export class SqliteProcessInstanceRepository implements ProcessInstanceRepository {
+export class SqliteProcessInstanceRepository implements ProcessInstanceRepository, InstancesHeldBack {
   readonly #database: DatabaseSync;
   /** Why the record of an instance is not the one of its confirmed start or was not compared with it, by the ID, as the start of this process found it. */
   readonly #refused = new Map<string, unknown>();
@@ -127,12 +130,22 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     return typeof recorded === "number" ? null : recorded;
   }
 
+  async recorded(processInstanceId: string): Promise<ConfirmedProcessOperationsPublication | null> {
+    const row = this.#registrationRow(processInstanceId);
+    const read = row === undefined ? undefined : this.#readRegistrationRow(row);
+    return read === undefined || isUnreadable(read) ? null : { instance: read.instance, locator: read.locator };
+  }
+
   /**
    * A record that contradicts its start, or that nobody could compare with it, could be read as right, so this object refuses it from now
    * on like one that cannot be read, for the reason `damage`.
    */
   refuse(processInstanceId: string, damage: unknown): void {
     this.#refused.set(processInstanceId, damage instanceof ProcessInstanceIdentityIntegrityError ? new ProcessInstanceStoredValueError(damage) : damage);
+  }
+
+  refusal(processInstanceId: string): Readonly<{ cause: unknown }> | undefined {
+    return this.#refused.has(processInstanceId) ? { cause: this.#refused.get(processInstanceId) } : undefined;
   }
 
   async takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean, lost: boolean): Promise<void> {
@@ -182,12 +195,12 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
   }
 
   #nonclosedRows(afterOrdinal?: number): Iterable<Record<string, SQLOutputValue>> {
-    return this.#database.prepare(`
+    return iterateExactRows(this.#database.prepare(`
       SELECT ordinal, process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation
       FROM process_instances
       WHERE observation != 'closed' ${afterOrdinal === undefined ? "" : "AND ordinal > ?"}
       ORDER BY ordinal
-    `).iterate(...(afterOrdinal === undefined ? [] : [afterOrdinal]));
+    `), ...(afterOrdinal === undefined ? [] : [afterOrdinal]));
   }
 
   /** The place of the registration made last, 0 before the first. */
@@ -197,12 +210,12 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
 
   /** The registrations that are not closed, and the closed ones behind `ordinal`, without those that cannot be read. */
   listOpenOrBegunAfter(ordinal: number): readonly OperateProcessRegistration[] {
-    return this.#database.prepare(`
+    return exactRows(this.#database.prepare(`
       SELECT ordinal, process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation
       FROM process_instances
       WHERE observation != 'closed' OR ordinal > ?
       ORDER BY ordinal
-    `).all(ordinal).flatMap((row) => {
+    `), ordinal).flatMap((row) => {
       const read = this.#readRegistrationRow(row);
       return isUnreadable(read) ? [] : [read];
     });
@@ -256,7 +269,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
       parameters.push(query.beforeOrdinal);
     }
     parameters.push(query.limit);
-    return this.#database.prepare(`
+    return exactRows(this.#database.prepare(`
       SELECT
         ordinal,
         process_instance_id,
@@ -274,7 +287,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
       ${where}
       ORDER BY ordinal DESC
       LIMIT ?
-    `).all(...parameters).flatMap((row) => {
+    `), ...parameters).flatMap((row) => {
       try {
         return [{ ...decodeIdentityRow(this.#unrefused(row)), takenUp: row.taken_up === 1, released: storedValue(() => readReleasedAt(row.released_at)) }];
       } catch (cause: unknown) {
@@ -302,8 +315,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
   }
 
   #unrefused(row: Record<string, SQLOutputValue>): Record<string, SQLOutputValue> {
-    const key = storedKey(row);
-    if (this.#refused.has(key)) throw this.#refused.get(key);
+    requireNotHeldBack(this, storedKey(row));
     return row;
   }
 
@@ -316,7 +328,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
   }
 
   #registrationRow(processInstanceId: string): Record<string, SQLOutputValue> | undefined {
-    return this.#database.prepare(`
+    return exactRows(this.#database.prepare(`
       SELECT
         ordinal,
         process_instance_id,
@@ -328,7 +340,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
         observation
       FROM process_instances
       WHERE process_instance_id = ?
-    `).get(processInstanceId);
+    `), processInstanceId)[0];
   }
 
   #transaction<T>(run: () => T): T {

@@ -87,7 +87,7 @@ test("an instance whose hour ends while the page is open joins no release before
   assert.deepEqual(shown(), ["Release 2 Process instances", "Leave out"]);
   again("unknown");
   again(list(early, late, entry("new")));
-  assert.deepEqual(shown(), ["Release 3 Process instances", "Leave out"], "what somebody took in stays so, and one that is due when it is first shown is chosen");
+  assert.deepEqual(shown(), ["Release 2 Process instances", "Leave out"], "what somebody took in stays so, and one that only this reading brought is not chosen");
   press("Leave out Process instance late");
   again(list(early, late));
   assert.deepEqual(shown(), [one, "Leave out"]);
@@ -119,11 +119,11 @@ test("those left out because their date passed are told by their number and take
   assert.doesNotMatch(text(), /left out/u, "somebody who left one out knows it");
   t.mock.timers.tick(1);
   await page.settle();
-  assert.match(text(), /3 Process instances are left out: they could not be released yet when this page first showed them, and now they can\.\s*Take in these 3 Process instances/u);
+  assert.match(text(), /3 Process instances are left out: when this page first showed the list, they were not in it or could not be released yet, and now they can\.\s*Take in these 3 Process instances/u);
   press("Take in Process instance b");
   press("Take in Process instance c");
   press("Leave out Process instance c");
-  assert.match(text(), /1 Process instance is left out: it could not be released yet when this page first showed it, and now it can\.\s*Take in this Process instance/u);
+  assert.match(text(), /1 Process instance is left out: when this page first showed the list, it was not in it or could not be released yet, and now it can\.\s*Take in this Process instance/u);
   press("Take in this Process instance");
   assert.match(text(), /Release 2 Process instances/u, "a and b, without the two that somebody left out and without the one whose date is to come");
   assert.doesNotMatch(text(), /left out/u);
@@ -134,6 +134,30 @@ test("those left out because their date passed are told by their number and take
   assert.match(text(), /1 Process instance is left out[\s\S]*Release 2 Process instances/u, "only the one whose date passed now");
   press("Take in this Process instance");
   assert.match(text(), /Release 3 Process instances/u, "what somebody left out stays so for good");
+  page.leave();
+});
+
+test("an instance that a later reading brings joins no release before somebody takes it in, after a refusal as after a release", async () => {
+  const list = (...ids: readonly string[]): PublicUnknownInstances => ({ ...none, withoutEnd: 300, unknown: 300, instances: ids.map((id) => entry(id)) });
+  let view: UnknownInstancesView = null;
+  const page = pageOf(() => useReleaseChoice(view));
+  const read = async (next: UnknownInstancesView) => {
+    view = next;
+    page.draw();
+    await page.settle();
+    pressed.clear();
+    return plain(renderToStaticMarkup(section(view, page.result)).replaceAll("<!-- -->", ""));
+  };
+  await read(null);
+  await read(none);
+  assert.match(await read(list("a", "b")), /Release 2 Process instances/u, "the first list with instances is offered whole");
+  const refused = await read(list("b", "moved up"));
+  assert.match(refused, /1 Process instance is left out[\s\S]*Release 1 Process instance/u);
+  assert.ok(pressed.has("Take in Process instance moved up") && pressed.has("Leave out Process instance b"));
+  await read("unknown");
+  assert.match(await read(list("c", "d")), /2 Process instances are left out[\s\S]*Take in these 2 Process instances/u, "the next ones after a release");
+  pressed.get("Take in these 2 Process instances")!();
+  assert.match(await read(list("c", "d")), /Release 2 Process instances/u);
   page.leave();
 });
 

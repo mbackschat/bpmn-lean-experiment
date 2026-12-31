@@ -124,3 +124,14 @@ export function requirePostgresqlString(
   }
   return value;
 }
+
+/** The instances that the start of the local server holds back, and why: nobody can say that their record is the one of their confirmed start, although it can be read. */
+export type InstancesHeldBack = Readonly<{ refusal(processInstanceId: string): Readonly<{ cause: unknown }> | undefined }>;
+
+/** Shared mode holds none back: its records are written with the start. */
+export const nobodyHeldBack: InstancesHeldBack = { refusal: () => undefined };
+
+export function requireNotHeldBack(heldBack: InstancesHeldBack, processInstanceId: string): void {
+  const refusal = heldBack.refusal(processInstanceId);
+  if (refusal !== undefined) throw refusal.cause;
+}

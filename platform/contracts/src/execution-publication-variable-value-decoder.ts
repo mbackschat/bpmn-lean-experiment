@@ -6,6 +6,7 @@ import {
 } from "./decoder-primitives.js";
 import { engineListMaximumMembers, engineTextMaximumBytes, engineValueMaximumBytes, utf8ByteLength } from "./engine-value-bounds.js";
 import { VariableValueKind } from "./execution-publications.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 /** Decodes the complete representation-neutral semantic publication value union. */
 export function requirePublicationVariableValue(
@@ -17,7 +18,7 @@ export function requirePublicationVariableValue(
     case VariableValueKind.Boolean:
       exact(value, label, ["kind", "value"]);
       if (typeof readOwn(value, "value") !== "boolean") {
-        throw new TypeError(`${label}.value must be Boolean`);
+        throw new UndecodableValueError(`${label}.value must be Boolean`);
       }
       return;
     case VariableValueKind.Integer:
@@ -36,7 +37,7 @@ export function requirePublicationVariableValue(
       exact(value, label, ["kind"]);
       return;
     default:
-      throw new TypeError(`${label}.kind is unknown`);
+      throw new UndecodableValueError(`${label}.kind is unknown`);
   }
 }
 
@@ -46,7 +47,7 @@ function requireInteger(value: unknown, label: string): void {
     !Number.isSafeInteger(value) ||
     Object.is(value, -0)
   ) {
-    throw new TypeError(`${label} must be a safe integer other than negative zero`);
+    throw new UndecodableValueError(`${label} must be a safe integer other than negative zero`);
   }
 }
 
@@ -56,22 +57,22 @@ function requireStringList(
   label: string,
 ): void {
   if (!isDenseArray(value) || value.length > engineListMaximumMembers) {
-    throw new TypeError(`${label}.value must be a dense list of at most ${engineListMaximumMembers} strings`);
+    throw new UndecodableValueError(`${label}.value must be a dense list of at most ${engineListMaximumMembers} strings`);
   }
   value.forEach((member, index) => {
     const decoded = requireWireString(member, `${label}.value[${index}]`);
     if (utf8ByteLength(decoded) > engineTextMaximumBytes) {
-      throw new TypeError(`${label}.value[${index}] exceeds ${engineTextMaximumBytes} UTF-8 bytes`);
+      throw new UndecodableValueError(`${label}.value[${index}] exceeds ${engineTextMaximumBytes} UTF-8 bytes`);
     }
   });
   if (serializeCanonicalJsonValue(taggedValue).byteLength > engineValueMaximumBytes) {
-    throw new TypeError(`${label} exceeds ${engineValueMaximumBytes} canonical UTF-8 bytes`);
+    throw new UndecodableValueError(`${label} exceeds ${engineValueMaximumBytes} canonical UTF-8 bytes`);
   }
 }
 
 function requireWireString(value: unknown, label: string): string {
   if (typeof value !== "string" || !value.isWellFormed()) {
-    throw new TypeError(`${label} must contain well-formed Unicode`);
+    throw new UndecodableValueError(`${label} must contain well-formed Unicode`);
   }
   return value;
 }

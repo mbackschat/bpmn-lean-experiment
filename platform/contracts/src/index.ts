@@ -31,6 +31,7 @@ export {
 } from "./deployed-definition-decoder.js";
 export * from "./definitions.js";
 export * from "./diagnosed-failure.js";
+export * from "./undelivered-audit-events.js";
 export * from "./undecodable-value-error.js";
 export * from "./held-steps.js";
 export * from "./incident-audit-decoders.js";

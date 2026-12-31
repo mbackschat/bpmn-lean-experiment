@@ -41,6 +41,7 @@ import type {
 import { readHistoryInstances } from "./history-instances.js";
 import type { HistoryInstancesReading } from "./history-instances.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
+import { nobodyHeldBack } from "./process-instance-values.js";
 import { SqliteExecutionPublicationRepository } from "./sqlite-execution-publication-repository.js";
 import { readSqliteOccurrences, requireNonnegative, requirePositive, requireText } from "./sqlite-flow-node-occurrence-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
@@ -60,6 +61,7 @@ export class SqliteFlowNodeOccurrenceRepository
     executions: Pick<ExecutionPublicationRepository, "get">,
     busyTimeoutMs: number = defaultBusyTimeoutMs,
     private readonly now: () => number = Date.now,
+    private readonly heldBack = nobodyHeldBack,
   ) {
     requirePositive(busyTimeoutMs, "busyTimeoutMs");
     this.#executions = executions;
@@ -103,7 +105,7 @@ export class SqliteFlowNodeOccurrenceRepository
       LIMIT ?
     `).all(maximumNamedHistories);
     return readHistoryInstances(Math.min(count, maximumCountedHistories),
-      rows.map((row) => ({ processInstanceId: String(row.process_instance_id), identityJson: row.public_identity_json })));
+      rows.map((row) => ({ processInstanceId: String(row.process_instance_id), identityJson: row.public_identity_json })), this.heldBack);
   }
 
   async applyPage(

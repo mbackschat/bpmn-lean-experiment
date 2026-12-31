@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
+import { FailureDiagnosis, isUnreadableAuditEvent } from "@bpmn-lean/platform-contracts";
 import { SqliteWorkRepository, WorkRepositoryIntegrityError, WorkRepositoryStoredValueError } from "@bpmn-lean/platform-work";
 import type { WorkCompletionBinding } from "@bpmn-lean/platform-work";
 
@@ -37,11 +38,18 @@ async function store(t: TestContext) {
   };
   act("claim", { taskId, claim: { actorId, generation: 2 } });
   act("release", { taskId, claimGeneration: 2, released: true });
-  database.prepare("INSERT INTO work_audit_outbox VALUES (1, 'event', 'plain', 'reserved', ?, 0)").run(JSON.stringify(completionAudit(completionBinding("plain"), "reserved")));
+  const event = completionAudit(completionBinding("plain"), "reserved");
+  database.prepare("INSERT INTO work_audit_outbox VALUES (1, ?, 'plain', 'reserved', ?, 0)").run(event.eventId, JSON.stringify(event));
   const places = [
     ...["plain", "structured"].flatMap((id) => ["binding_json", "result_json"].map((column) => ({ table: "work_completions", key: "action_id", id, column, read: async () => await repository.getCompletionAction(id) }))),
     ...["claim", "release"].map((id) => ({ table: "work_actions", key: "action_id", id, column: "result_json", read: async () => await repository.getClaimReleaseAction(id) })),
-    { table: "work_audit_outbox", key: "event_id", id: "event", column: "event_json", read: async () => await repository.listUndeliveredAuditEvents() },
+    { table: "work_audit_outbox", key: "event_id", id: event.eventId, column: "event_json", read: async () => {
+      await repository.listUndeliveredAuditEvents().catch((error: unknown) => {
+        assert.ok(isUnreadableAuditEvent(error));
+        assert.equal(error.diagnosis, error.cause instanceof RangeError ? FailureDiagnosis.RecordNotUnderstood : FailureDiagnosis.AuditEventDamaged);
+        throw error.cause;
+      });
+    } },
   ].map(({ table, key: name, id, column, read }) => ({
     name: `${id} ${column}`, read,
     text: () => String(database.prepare(`SELECT ${column} FROM ${table} WHERE ${name} = ?`).get(id)?.[column]),

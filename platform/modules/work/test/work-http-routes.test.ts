@@ -47,7 +47,7 @@ test("serves the strict task snapshot and refuses a GET body before service entr
   }));
   assert.equal(invalid?.status, 400);
   assert.equal(calls, 1);
-  assert.equal(reconciliations, 2);
+  assert.equal(reconciliations, 0, "what only reads waits for no delivery");
 });
 
 test("a search reaches the list as it was typed, and one that is none or too long is refused with a reason", async () => {
@@ -197,7 +197,7 @@ test("answers a type error of the work as an internal failure and only one of th
       overrides: { completeTask: fail },
       request: new Request("http://platform.test/api/v1/work-task-completions/complete-1", json("PUT", completion)),
     },
-    { overrides: {}, reconcileAll: fail, request: new Request("http://platform.test/api/v1/work-tasks") },
+    { overrides: { claimTask: async () => assert.fail("no action before the delivery") }, reconcileAll: fail, request: new Request(`${taskUrl()}/claim`, json("PUT", { actionId: "claim-1", expectedGeneration: 0 })) },
   ];
   for (const { overrides, reconcileAll, request } of cases) {
     const recorded = recordingInternalFailures();

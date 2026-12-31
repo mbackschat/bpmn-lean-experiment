@@ -23,9 +23,12 @@ import {
   definitionSchedulesPath,
   DiagnosedFailure,
   FailureDiagnosis,
+  historyLossesPath,
   incidentsPath,
   messageStartPublicationPath,
   processInstancesPath,
+  stoppedInstancesPath,
+  unknownInstancesPath,
   workAuditPath,
   workTaskClaimPath,
   workTaskCompletionPath,
@@ -673,9 +676,9 @@ test("stored starts and a pending version that cannot be read are reported once 
 
       runtime = await createPlatformServer(platformConfig(origin, port, dataDirectory), overrides);
       await runtime.listen();
-      assert.deepEqual(reports.map(({ route, error }) => [route, (error as Error).name]),
+      assert.deepEqual(reports.map(({ route, error }) => [route, error instanceof DiagnosedFailure ? error.diagnosis : (error as Error).name]),
         [
-          ["confirmedInstanceBootstrap", "ConfirmedProcessInstanceStoredValueError"],
+          ["confirmedInstanceBootstrap", FailureDiagnosis.InstanceStartDamaged],
           ["definitionRegistrationRecovery", "PendingVersionUnreadableError"],
           ["directStartRecovery", "ConfirmedProcessInstanceStoredValueError"],
         ]);
@@ -719,41 +722,56 @@ test("a damaged record of one instance keeps the local server from nothing but t
     });
     const { definition: { processId } } = await deployed.json() as Record<string, any>;
     const started: string[] = [];
-    for (const start of ["one", "two", "three", "four"]) {
+    for (const start of ["one", "two", "three", "four", "five"]) {
       const response = await fetch(`${origin}${definitionVersionStartPath(processId, 1, start)}`, {
         method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ initialVariables: [] }), signal: AbortSignal.timeout(2_000),
       });
       started.push((await response.json() as Record<string, any>).instance.processInstanceId);
     }
-    const [moved = "", cut = "", outvoted = "", sound = ""] = started.toSorted();
+    const [moved = "", cut = "", outvoted = "", sound = "", unjudged = ""] = started.toSorted();
     await runtime.close();
     const operate = new DatabaseSync(join(dataDirectory, "process-instances.sqlite"));
-    operate.prepare("UPDATE process_instances SET process_locator = 'another' WHERE process_instance_id = ?").run(moved);
+    for (const id of [moved, unjudged]) operate.prepare("UPDATE process_instances SET process_locator = 'another' WHERE process_instance_id = ?").run(id);
     operate.prepare("UPDATE process_instances SET public_identity_json = substr(public_identity_json, 1, 20) WHERE process_instance_id = ?").run(cut);
+    for (const id of [moved, sound]) {
+      operate.prepare("INSERT OR REPLACE INTO engine_readings VALUES (?, NULL, 1)").run(id);
+      operate.prepare("INSERT INTO noticed_stops VALUES (?, 1)").run(id);
+      operate.prepare("INSERT INTO execution_history_gaps VALUES (?, 0, 1, 1, 0)").run(id);
+      operate.prepare("INSERT OR IGNORE INTO execution_publications (process_instance_id, identity_json, status, head_revision) VALUES (?, '{}', 'healthy', 0)").run(id);
+    }
     operate.close();
     const work = new DatabaseSync(join(dataDirectory, "work.sqlite"));
     work.prepare("UPDATE work_processes SET public_instance_json = substr(public_instance_json, 1, 20) WHERE process_instance_id = ?").run(cut);
     work.close();
     const starts = new DatabaseSync(join(dataDirectory, "definitions.sqlite"));
     assert.equal(starts.prepare("UPDATE confirmed_process_instances SET work_locator = 'another' WHERE process_instance_id = ?").run(outvoted).changes, 1);
+    // Its two records differ, and the start that would tell which one is right cannot be read.
+    starts.prepare("UPDATE confirmed_process_instances SET direct_intent_json = '{}' WHERE process_instance_id = ?").run(unjudged);
     starts.close();
 
     runtime = await createPlatformServer(platformConfig(origin, port, dataDirectory), overrides);
     await runtime.listen();
     assert.deepEqual(
       reports.map(({ route, error }) => [route, (error as DiagnosedFailure).diagnosis, (error as DiagnosedFailure).processInstanceId]),
-      [...[moved, cut].map((processInstanceId) => ["confirmedInstanceBootstrap", FailureDiagnosis.InstanceRecordDamaged, processInstanceId]), ["confirmedInstanceBootstrap", FailureDiagnosis.InstanceStartDamaged, outvoted]],
+      [...[moved, cut].map((processInstanceId) => ["confirmedInstanceBootstrap", FailureDiagnosis.InstanceRecordDamaged, processInstanceId]), ["confirmedInstanceBootstrap", FailureDiagnosis.InstanceStartDamaged, outvoted],
+        ...[FailureDiagnosis.InstanceStartDamaged, FailureDiagnosis.InstanceRecordDamaged].map((diagnosis) => ["confirmedInstanceBootstrap", diagnosis, unjudged])],
     );
     const ask = async (path: string) => await fetch(`${origin}${path}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(5_000) });
     const tasks = decodeWorkTaskSnapshot(await (await ask(workTasksPath())).json());
     // Only Operate's record of the first one contradicts its start.
     assert.deepEqual(tasks.tasks.map(({ hostingInstance }) => hostingInstance.processInstanceId).toSorted(), [moved, outvoted, sound].toSorted());
-    assert.equal(tasks.unread?.unnamed, 1);
+    assert.equal(tasks.unread?.unnamed, 2);
     const incidents = decodePublicIncidentSnapshot(await (await ask(incidentsPath())).json());
-    assert.equal(incidents.unread?.unnamed, 2);
+    assert.equal(incidents.unread?.unnamed, 3);
     const page = decodeProcessInstanceSearchPage(await (await ask(processInstancesPath({}))).json());
-    assert.deepEqual([page.instances.map(({ processInstanceId }) => processInstanceId).toSorted(), page.unnamed], [[outvoted, sound].toSorted(), 2]);
-    for (const damaged of [moved, cut]) assert.equal((await ask(processInstancesPath({ processInstanceId: damaged }))).status, 500);
+    assert.deepEqual([page.instances.map(({ processInstanceId }) => processInstanceId).toSorted(), page.unnamed], [[outvoted, sound].toSorted(), 3]);
+    // The first one can be read in Operate's file, and only the start knows that it is not to be trusted.
+    const answer = async (path: string) => await (await ask(path)).json() as Record<string, any>;
+    const [stops, unknown, { withGap }] = [await answer(stoppedInstancesPath()), await answer(unknownInstancesPath()), await answer(historyLossesPath())];
+    assert.deepEqual([stops.count, stops.named.map((one: any) => one.instance.processInstanceId), stops.unnamed], [2, [sound], 1]);
+    assert.deepEqual([unknown.unknown, unknown.instances.map((one: any) => one.instance.processInstanceId), unknown.unreadable], [2, [sound], 1]);
+    assert.deepEqual([withGap.count, withGap.first.map((one: any) => one.processInstanceId), withGap.unnamed], [2, [sound], 1]);
+    for (const damaged of [moved, cut, unjudged]) assert.equal((await ask(processInstancesPath({ processInstanceId: damaged }))).status, 500);
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });

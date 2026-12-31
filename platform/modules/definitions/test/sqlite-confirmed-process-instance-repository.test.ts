@@ -5,12 +5,14 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
+import { serializeDefinitionVersionStartCommand, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 import {
   ConfirmedProcessInstanceIntegrityError,
   ConfirmedProcessInstanceState,
   ConfirmedProcessInstanceStoredValueError,
   SqliteConfirmedProcessInstanceRepository,
 } from "@bpmn-lean/platform-definitions";
+import { damagedJson } from "../../../contracts/test/support/damaged-json.ts";
 import { judgedIn } from "./support/judged-row.ts";
 
 const publication = {
@@ -172,4 +174,41 @@ test("refuses missing and noncanonical command bytes in post-migration direct ro
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("whatever is damaged of a stored start is told as damage, and a mistake in the program is not", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-damaged-start-"));
+  const databaseFile = join(root, "definitions.sqlite");
+  const repository = new SqliteConfirmedProcessInstanceRepository(databaseFile);
+  const database = new DatabaseSync(databaseFile);
+  t.after(async () => { database.close(); repository.close(); await rm(root, { recursive: true, force: true }); });
+  database.exec("PRAGMA ignore_check_constraints = ON");
+  const { instance: { processInstanceId } } = publication;
+  const command = serializeDefinitionVersionStartCommand({ businessKey: "4711", initialVariables: [{ name: "amount", value: { kind: "integer", value: 7 } }, { name: "note", value: { kind: "string", value: "Urgent" } }] });
+  await repository.reserveDirect({ ...publication, intent: { protocol: "bpmn-direct-start-v1", intentSha256: "8".repeat(64) }, startCommandBytes: command });
+  const sound = database.prepare("SELECT * FROM confirmed_process_instances").get()!;
+  const cause = async () => await repository.get(processInstanceId).then(() => null, (error: Error) => {
+    assert.ok(error instanceof ConfirmedProcessInstanceStoredValueError);
+    return error.cause;
+  });
+  let refused = 0;
+  for (const [column, damages] of Object.entries({
+    public_instance_json: damagedJson(String(sound.public_instance_json)), direct_intent_json: damagedJson(String(sound.direct_intent_json)),
+    direct_start_command: [null, ...damagedJson(new TextDecoder().decode(command)).map((text) => new TextEncoder().encode(text)), Uint8Array.of(0xff)],
+    work_locator: [""], state: ["", "lost"], operate_pending: [2], work_pending: [-1],
+  })) {
+    for (const damage of damages) {
+      database.prepare(`UPDATE confirmed_process_instances SET ${column} = ?`).run(damage);
+      const found = await cause();
+      if (found === null) continue;
+      assert.ok(found instanceof UndecodableValueError || found instanceof SyntaxError, `${column} ${String(damage)}: ${String(found)}`);
+      refused += 1;
+    }
+    database.prepare(`UPDATE confirmed_process_instances SET ${column} = ?`).run(sound[column]!);
+  }
+  assert.ok(refused > 50, String(refused));
+  assert.equal(await cause(), null);
+  const mistake = new RangeError("a mistake in a decoder");
+  t.mock.method(JSON, "parse", () => { throw mistake; });
+  assert.equal(await cause(), mistake);
 });

@@ -302,7 +302,7 @@ test("a start reports each open incident action that cannot be read once and dec
       const reported: unknown[] = [];
       await fixture.reconciliation.reconcileAll({ reportFailure: (error) => reported.push(error) });
 
-      assert.deepEqual(reported.map((error) => (error as Error).name), ["TypeError", "OperateIncidentStoredValueError"]);
+      assert.deepEqual(reported.map((error) => (error as Error).name), ["UndecodableValueError", "OperateIncidentStoredValueError"]);
       assert.equal(fixture.gatewayCalls.length, 1);
       assert.equal((await incidents.get("c-sound"))?.state, "committed");
       assert.deepEqual(damaged(), before);

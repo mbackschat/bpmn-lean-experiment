@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
 import { FakeActorResolver, OperationsAuthorizationPolicy, TaskAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
@@ -99,9 +100,9 @@ if (baseUrl === undefined) {
         await storeOpenTasks(runtime, id, [openTask(id, "Review", 1)]);
       }
       await runtime.query({ text: `${damage} WHERE process_instance_id = 'damaged'` });
-      const reported: unknown[] = [];
+      const reported: DiagnosedFailure[] = [];
       const { value } = await reader(reported).read();
-      assert.deepEqual([value.tasks.map(({ task }) => task.id.processInstanceId), value.unread.length + (value.unnamedSinceEpochMs?.length ?? 0), reported.length], [["good"], 1, 1], damage);
+      assert.deepEqual([value.tasks.map(({ task }) => task.id.processInstanceId), value.unread.length + (value.unnamedSinceEpochMs?.length ?? 0), reported.map(({ diagnosis }) => diagnosis)], [["good"], 1, [FailureDiagnosis.OpenTasksUnreadable]], damage);
     }
   });
 

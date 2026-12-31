@@ -1,0 +1,176 @@
+/** An event of the action history that cannot be read holds back the delivery, and the actions with it, but neither the start nor what only reads. */
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+
+import {
+  AuditDeliveryStandsStillMessage, DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, incidentActionPath, incidentAuditPath, incidentsPath, isUnreadableAuditEvent, processInstancesPath,
+  workAuditPath, workTaskClaimPath, workTaskCompletionPath, workTasksPath,
+} from "@bpmn-lean/platform-contracts";
+import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
+import { IncidentActionAuditOutboxService, SqliteIncidentActionRepository } from "@bpmn-lean/platform-operate";
+import { createPlatformServer } from "@bpmn-lean/platform-server";
+import { SqliteWorkRepository, WorkAuditOutboxService } from "@bpmn-lean/platform-work";
+
+import { mistake } from "../../../contracts/test/support/mistaken-decoder.ts";
+
+const recordedAt = "2026-12-31T10:00:00.000Z";
+const taskId = { processInstanceId: "task-1", elementId: "Review", activation: 1 };
+const incidentId = { effectId: { processInstanceId: "host-1", elementId: "Ship", activation: 1 }, generation: 1 };
+
+const stores = [
+  {
+    kind: DamagedEntryKind.WorkAuditEvent, table: "work_audit_outbox", outcome: "claimed",
+    event: (number: number) => ({
+      eventId: `event-${String(number)}`, actorId: "demo-user", recordedAt, hostingProcessInstanceId: "host-1", taskId, action: { kind: "claim", actionId: `action-${String(number)}`, outcome: "claimed" },
+    }),
+    open: (file: string, record: (ordinal: number) => void) => {
+      const repository = new SqliteWorkRepository(file);
+      return { repository, outbox: new WorkAuditOutboxService(repository, { record: async ({ ordinal }) => { record(ordinal); return ordinal; } }) };
+    },
+  },
+  {
+    kind: DamagedEntryKind.IncidentAuditEvent, table: "incident_action_audit_outbox", outcome: "reserved",
+    event: (number: number) => ({
+      eventId: `event-${String(number)}`, actorId: "demo-user", recordedAt, hostingProcessInstanceId: "host-1", incidentId, actionId: `action-${String(number)}`, actionKind: "retryIncident", outcome: "reserved",
+    }),
+    open: (file: string, record: (ordinal: number) => void) => {
+      const repository = new SqliteIncidentActionRepository(file);
+      return { repository, outbox: new IncidentActionAuditOutboxService(repository, { record: async ({ ordinal }) => { record(ordinal); return ordinal; } }) };
+    },
+  },
+] as const;
+type Store = typeof stores[number];
+
+function store(file: string, { table, event, outcome }: Store, ...encoded: readonly (string | null)[]): void {
+  const database = new DatabaseSync(file);
+  for (const [index, json] of encoded.entries()) {
+    database.prepare(`INSERT INTO ${table} (event_id, action_id, action_outcome, event_json, delivered) VALUES (?, ?, ?, ?, 0)`)
+      .run(`event-${String(index + 1)}`, `action-${String(index + 1)}`, outcome, json ?? JSON.stringify(event(index + 1)));
+  }
+  database.close();
+}
+
+function repair(file: string, { table, event }: Store, number: number): void {
+  const database = new DatabaseSync(file);
+  database.prepare(`UPDATE ${table} SET event_json = ? WHERE event_id = ?`).run(JSON.stringify(event(number)), `event-${String(number)}`);
+  database.close();
+}
+
+function undelivered(file: string, { table }: Store): readonly unknown[] {
+  const database = new DatabaseSync(file);
+  const rows = database.prepare(`SELECT ordinal FROM ${table} WHERE delivered = 0 ORDER BY ordinal`).all().map(({ ordinal }) => ordinal);
+  database.close();
+  return rows;
+}
+
+for (const one of stores) test(`${one.table} is delivered up to an event that cannot be read and goes on behind it only once it can`, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "bpmn-undelivered-"));
+  const file = join(directory, "store.sqlite");
+  const delivered: number[] = [];
+  const { repository, outbox } = one.open(file, (ordinal) => { delivered.push(ordinal); });
+  const standsStill = async (diagnosis: FailureDiagnosis, cause?: unknown) => {
+    await assert.rejects(outbox.reconcileAll(), (error: unknown) => {
+      assert.ok(isUnreadableAuditEvent(error));
+      assert.deepEqual([error.diagnosis, error.entry], [diagnosis, { kind: one.kind, ordinal: 2 }]);
+      return cause === undefined || error.cause === cause;
+    });
+    assert.deepEqual([delivered, undelivered(file, one)], [[1], [2, 3]]);
+  };
+  try {
+    store(file, one, null, "{", null);
+    await standsStill(FailureDiagnosis.AuditEventDamaged);
+    for (const damaged of [{}, { ...one.event(2), actorId: 5 }, { ...one.event(2), more: true }, one.event(3)]) {
+      const database = new DatabaseSync(file);
+      database.prepare(`UPDATE ${one.table} SET event_json = ? WHERE event_id = 'event-2'`).run(JSON.stringify(damaged));
+      database.close();
+      await standsStill(FailureDiagnosis.AuditEventDamaged);
+    }
+
+    repair(file, one, 2);
+    const { stringify } = JSON;
+    JSON.stringify = ((value: unknown, ...rest: []) => { if (Reflect.get(Object(value), "eventId") === "event-2") throw mistake; return stringify(value, ...rest); }) as typeof JSON.stringify;
+    try {
+      await standsStill(FailureDiagnosis.RecordNotUnderstood, mistake);
+    } finally {
+      JSON.stringify = stringify;
+    }
+    await outbox.reconcileAll();
+    assert.deepEqual([delivered, undelivered(file, one)], [[1, 2, 3], []]);
+  } finally {
+    await repository.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("the local server starts and shows its lists beside an audit event that cannot be read, and refuses the actions in words until it can", async () => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-undelivered-server-"));
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${String(port)}`;
+  const told: unknown[] = [];
+  const start = async () => {
+    const runtime = await createPlatformServer({
+      host: "127.0.0.1", port, publicOrigin: origin, dataDirectory, maxSourceBytes: 1024 * 1024, parserDeadlineMs: 1_000,
+      temporalAddress: "127.0.0.1:7233", temporalTls: null, temporalNamespace: "default", temporalTaskQueue: "bpmn-semantic", temporalConnectTimeoutMs: 5_000,
+      engineDeployment: { profiles: { "cibseven-2.2.0": [] }, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true } },
+      fakeActorId: "demo-user", fakeActorGroups: ["reviewers", "operators"], operationsGroupId: "operators", maxWorkProcesses: 100, maxWorkTasks: 1_000,
+    }, {
+      engineHostRuntime: createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" }),
+      reportInternalFailure: ({ error }) => { told.push(error); },
+      reportServiceFailure: (_family, error) => { told.push(error); },
+    });
+    await runtime.listen();
+    return runtime;
+  };
+  const ask = async (path: string, body?: unknown) => {
+    const response = await fetch(`${origin}${path}`, {
+      ...(body === undefined ? {} : { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), signal: AbortSignal.timeout(5_000),
+    });
+    const { error } = await response.json() as { error?: { code: string; message: string } };
+    return [response.status, error?.code, error?.message];
+  };
+  const files = [join(dataDirectory, "work.sqlite"), join(dataDirectory, "process-instances.sqlite")];
+  /** Each with the status it gets once the delivery goes on, since nobody has such a task or incident. */
+  const actions: readonly (readonly [string, unknown, number])[] = [
+    [workTaskClaimPath(taskId), { actionId: "claim-1", expectedGeneration: 0 }, 404],
+    [workTaskCompletionPath("complete-1"), { taskId, expectedClaimGeneration: 1, submittedValues: [] }, 404],
+    [incidentActionPath("retry-1"), { kind: "retryIncident", incidentId }, 409],
+  ];
+  let runtime = await start();
+  try {
+    await runtime.close();
+    for (const [index, one] of stores.entries()) store(files[index]!, one, "{");
+    runtime = await start();
+    const failures = told.splice(0).filter((error) => error instanceof DiagnosedFailure && error.entry !== undefined) as DiagnosedFailure[];
+    assert.deepEqual(failures.map(({ diagnosis, entry }) => [diagnosis, entry]).toSorted(),
+      [DamagedEntryKind.IncidentAuditEvent, DamagedEntryKind.WorkAuditEvent].map((kind) => [FailureDiagnosis.AuditEventDamaged, { kind, ordinal: 1 }]));
+
+    for (const path of [workTasksPath(), incidentsPath(), processInstancesPath({})]) assert.deepEqual(await ask(path), [200, undefined, undefined], path);
+    const refused = [503, "operatorNeeded", AuditDeliveryStandsStillMessage];
+    for (const [path, body] of actions) assert.deepEqual(await ask(path, body), refused, path);
+    for (const path of [workAuditPath(), incidentAuditPath()]) assert.deepEqual(await ask(path), refused, path);
+    assert.ok(told.length > 0 && told.every(isUnreadableAuditEvent), "no refusal is an internal failure of its own");
+    assert.deepEqual(stores.map((one, index) => undelivered(files[index]!, one)), [[1], [1]]);
+
+    for (const [index, one] of stores.entries()) repair(files[index]!, one, 1);
+    for (const [path, body, status] of actions) assert.equal((await ask(path, body))[0], status, path);
+    for (const path of [workAuditPath(), incidentAuditPath()]) assert.equal((await ask(path))[0], 200, path);
+    assert.deepEqual(stores.map((one, index) => undelivered(files[index]!, one)), [[], []]);
+  } finally {
+    await runtime.close();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+  const { port } = server.address() as AddressInfo;
+  await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
+  return port;
+}

@@ -22,18 +22,18 @@ const rows = [
 const repository = new PostgresqlProcessInstanceRepository({ query: async () => ({ rows }) } as never);
 
 test("a damaged row of the shared store is told to who can pass it over, and refuses the search of who cannot", async () => {
-  const passedOver: unknown[] = [];
-  const found = await repository.search({ limit: 10 }, ({ ordinal, processInstanceId, cause }) => { passedOver.push([ordinal, processInstanceId, cause instanceof Error]); });
+  const [passedOver, damage]: [unknown[], string] = [[], "ProcessInstanceStoredValueError"];
+  const found = await repository.search({ limit: 10 }, ({ ordinal, processInstanceId, cause }) => { passedOver.push([ordinal, processInstanceId, (cause as Error).name]); });
   assert.deepEqual(found.map(({ instance: { processInstanceId } }) => processInstanceId), ["sound", "last"]);
-  assert.deepEqual(passedOver, [[4, "cut", true], [3, "another", true], [2, "release", true]]);
+  assert.deepEqual(passedOver, [[4, "cut", damage], [3, "another", damage], [2, "release", damage]]);
   await assert.rejects(repository.search({ limit: 10 }));
 });
 
 test("a page of the shared store counts its damaged instances, and the look for exactly one of them fails", async () => {
   const reported: unknown[] = [];
-  const service = new ProcessInstanceSearchService(repository, ({ processInstanceId }) => { reported.push(processInstanceId); });
+  const service = new ProcessInstanceSearchService(repository, ({ diagnosis, processInstanceId }) => { reported.push([diagnosis, processInstanceId]); });
   const page = await service.searchProcessInstances({});
-  assert.deepEqual([page.instances.length, page.unnamed, reported], [2, 3, ["cut", "another", "release"]]);
+  assert.deepEqual([page.instances.length, page.unnamed, reported], [2, 3, ["cut", "another", "release"].map((id) => [FailureDiagnosis.InstanceRecordDamaged, id])]);
   await assert.rejects(service.searchProcessInstances({ processInstanceId: "cut" }));
 });
 
