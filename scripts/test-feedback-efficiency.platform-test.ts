@@ -48,7 +48,7 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   ]);
 
   assert.match(platformWorkflow, /test:pre-push:platform/u);
-  assert.match(postgresqlWorkflow, /test:pre-push:platform-postgresql[\s\S]*run test:restore:hosted:built\n/u);
+  assert.match(postgresqlWorkflow, /test:pre-push:platform-postgresql[\s\S]*run test:restore:hosted:built\n[\s\S]*run test:calls:hosted:built\n/u);
   assert.match(showcaseWorkflow, /test:pre-push:showcase/u);
   assert.match(uiWorkflow, /test:pre-push:ui/u);
   assert.match(verifyWorkflow, /node scripts\/ci-change-selection\.ts/u);
@@ -126,7 +126,9 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   assert.equal(matches(root["test:platform-postgresql"] ?? "", /\bbuild:/gu), 1);
   assert.doesNotMatch(root["test:platform-postgresql:built"] ?? "", /(?:^|\s)(?:pnpm\s+)?(?:run\s+)?build(?::|\s)/u);
   assert.equal(root["test:platform-postgresql:built"], "pnpm --filter @bpmn-lean/platform-postgresql-runtime exec node test/run-platform-postgresql-suites.ts");
-  assert.equal(root["test:restore:hosted:built"], "pnpm --filter @bpmn-lean/showcase-m4-incident-operations run test:restore:hosted:built");
+  for (const script of ["test:restore:hosted:built", "test:calls:hosted:built"]) {
+    assert.equal(root[script], `pnpm --filter @bpmn-lean/showcase-m4-incident-operations run ${script}`);
+  }
   assert.equal(matches(postgresqlRunner, /packageName: "@bpmn-lean\//gu), 10);
   assert.equal(matches(postgresqlRunner, /"test:postgresql:built"/gu), 1);
   assert.match(postgresqlRunner, /platformPostgresqlSuiteTimeoutMs = 60_000/u);
