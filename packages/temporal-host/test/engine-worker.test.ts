@@ -7,13 +7,23 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import { DefaultLogger, Worker, bundleWorkflowCode } from "@temporalio/worker";
+import { DefaultLogger, Runtime, Worker, bundleWorkflowCode } from "@temporalio/worker";
+import { EvictionReason } from "@temporalio/worker/lib/replay";
 import { VMWorkflowThreadProxy } from "@temporalio/worker/lib/workflow/threaded-vm";
 
 import type { JsonValue } from "../src/port.ts";
 import { programOf } from "./fixtures/programs.ts";
 
-const { EngineWorker, leaving } = await import(new URL("../dist/engine-worker.js", import.meta.url).href) as typeof import("../src/engine-worker.ts");
+const load = (name: string): Promise<unknown> => import(new URL(`../dist/${name}.js`, import.meta.url).href);
+const { EngineWorker, StepFaults, leaving } = await load("engine-worker") as typeof import("../src/engine-worker.ts");
+const { GivenBack } = await load("rebuild-gate") as typeof import("../src/rebuild-gate.ts");
+const { UnfitRelease } = await load("run-verdict") as typeof import("../src/run-verdict.ts");
+
+/** What the Workers of this process write of a step that cannot be carried out, each line whole. */
+const faults: Record<string, unknown>[] = [];
+Runtime.install({ logger: new DefaultLogger("WARN", ({ message, meta }) => {
+  if (message === "The engine cannot carry out a step of a Workflow") faults.push({ ...meta });
+}) });
 
 const inline = (body: string): Promise<JsonValue> => programOf(new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?><definitions
   xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><process id="P" isExecutable="true"><startEvent id="S"/>${body}<endEvent id="E"/>
@@ -24,13 +34,13 @@ const refused = await inline('<callActivity id="A" calledElement="Nowhere"/>');
 
 const written = (value: unknown) => ({ metadata: { encoding: Buffer.from("json/plain").toString("base64") }, data: Buffer.from(JSON.stringify(value)).toString("base64") });
 /** The history of a Run of `type` that took `args` and ended in its first Workflow Task. */
-const closedRun = (type: string, args: readonly unknown[]) => ({ events: [
+const closedRun = (type: string, args: readonly unknown[], last: object = { eventType: "EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED", workflowExecutionCompletedEventAttributes: { workflowTaskCompletedEventId: "4" } }) => ({ events: [
   { eventId: "1", eventType: "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED", workflowExecutionStartedEventAttributes: { workflowType: { name: type },
     taskQueue: { name: "q" }, input: { payloads: args.map(written) }, workflowTaskTimeout: "30s", originalExecutionRunId: "r", firstExecutionRunId: "r", attempt: 1 } },
   { eventId: "2", eventType: "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED", workflowTaskScheduledEventAttributes: { taskQueue: { name: "q" }, startToCloseTimeout: "30s", attempt: 1 } },
   { eventId: "3", eventType: "EVENT_TYPE_WORKFLOW_TASK_STARTED", workflowTaskStartedEventAttributes: { scheduledEventId: "2" } },
   { eventId: "4", eventType: "EVENT_TYPE_WORKFLOW_TASK_COMPLETED", workflowTaskCompletedEventAttributes: { scheduledEventId: "2", startedEventId: "3" } },
-  { eventId: "5", eventType: "EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED", workflowExecutionCompletedEventAttributes: { workflowTaskCompletedEventId: "4" } },
+  { eventId: "5", ...last },
 ].map((event) => ({ ...event, eventTime: "2026-12-28T12:00:00Z" })) });
 
 const workflowBundle = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL("fixtures/verdict-workflows.ts", import.meta.url)), logger: new DefaultLogger("ERROR") });
@@ -87,4 +97,44 @@ test("a Run is rebuilt once it answers what its history does not hold, and its t
 
 test("any other Workflow keeps what it was sent", async () => {
   await replayed("other", [{ program: refused }, 2], [2]);
+});
+
+test("the log names the Workflow and the kind of cause of every step that cannot be carried out, however the installed SDK learns of it, but none that only lost its turn", async (context) => {
+  const told = async (run: Promise<void>): Promise<readonly unknown[]> => {
+    faults.length = 0;
+    await assert.rejects(run);
+    return faults.map(({ message: _message, ...about }) => about).map(({ workflowId, cause }) => [workflowId, cause]);
+  };
+  const [otherRelease, failed] = [["W", "this release cannot continue it"], ["W", "the step failed"]];
+  assert.deepEqual(await told(replayed("other", [{ secret: "4711" }, 2], [3])), [failed], "a throw in the Workflow");
+  assert.doesNotMatch(JSON.stringify(faults), /4711|was given/u, "no value, and no message, which can hold one");
+  const timer = { eventType: "EVENT_TYPE_TIMER_STARTED", timerStartedEventAttributes: { timerId: "1", startToFireTimeout: "1s", workflowTaskCompletedEventId: "4" } };
+  assert.deepEqual(await told(EngineWorker.runReplayHistory({ workflowBundle }, closedRun("other", [{ expected: [] }], timer), "W")), [otherRelease], "a step that the history does not hold");
+
+  const sdk = Worker.prototype as unknown as { createWorkflow: () => Promise<unknown> };
+  for (const [error, lines] of [[new GivenBack("its time ran out"), []], [new UnfitRelease("no program for it"), [otherRelease]], [new Error("it cannot be built"), [failed]]] as const) {
+    const fails = context.mock.method(sdk, "createWorkflow", () => Promise.reject(error));
+    assert.deepEqual(await told(replayed("other", [{}, 2], [2])), lines, error.message);
+    fails.mock.restore();
+  }
+});
+
+test("a Workflow that a Worker gave back is named once it fails by itself, and then once in ten minutes for each cause", () => {
+  const [lines, minute] = [[] as unknown[][], 60_000];
+  let now = 0;
+  const steps = new StepFaults((about) => { lines.push([now / minute, about.workflowId, about.cause]); }, () => now);
+  const attempt = (workflowId: string, reason: EvictionReason, error?: Error): void => {
+    steps.builds(workflowId, `run of ${workflowId}`);
+    if (error !== undefined) steps.threw(`run of ${workflowId}`, error);
+    steps.dropped(`run of ${workflowId}`, reason);
+  };
+  attempt("A", EvictionReason.LANG_FAIL, new GivenBack("its time ran out"));
+  attempt("A", EvictionReason.CACHE_FULL);
+  assert.deepEqual(lines, []);
+  for (now = minute; now <= 12 * minute; now += minute / 2) attempt("A", EvictionReason.NONDETERMINISM);
+  now = 12 * minute;
+  attempt("A", EvictionReason.LANG_FAIL);
+  attempt("B", EvictionReason.LANG_FAIL);
+  steps.dropped("a Run that was never built", EvictionReason.LANG_FAIL);
+  assert.deepEqual(lines, [[1, "A", "this release cannot continue it"], [11, "A", "this release cannot continue it"], [12, "A", "the step failed"], [12, "B", "the step failed"]]);
 });

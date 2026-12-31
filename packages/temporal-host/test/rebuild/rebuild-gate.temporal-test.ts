@@ -24,13 +24,14 @@ import type { JsonValue } from "../../src/port.ts";
 import { completeTask, instanceId } from "../fixtures/capacity-journey.ts";
 import { createdPopulation } from "../fixtures/created-population.ts";
 import { hasUserTask, servedBy, until } from "../fixtures/live-instance.ts";
+import { bundleOfRelease } from "../fixtures/other-release.ts";
 import { deadlined, looping, manyDates } from "../fixtures/missed-dates.ts";
 import { flows, model, user } from "../fixtures/service-tasks.ts";
 
 const load = (name: string): Promise<unknown> => import(new URL(`../../dist/${name}.js`, import.meta.url).href);
 const { RunKind, workflowType } = await load("host-contract") as typeof import("../../src/host-contract.ts");
 const { EngineWorker } = await load("engine-worker") as typeof import("../../src/engine-worker.ts");
-const { awaitsRebuild } = await load("rebuild-gate") as typeof import("../../src/rebuild-gate.ts");
+const { awaitsRebuild, wasGivenBack } = await load("rebuild-gate") as typeof import("../../src/rebuild-gate.ts");
 
 /** The Task Queue of a Worker that is gone gives its Workflow Tasks back after ten seconds. */
 const leftAloneMs = 12_000;
@@ -62,15 +63,15 @@ after(async () => {
 
 interface Chain { readonly id: string; readonly runId: string }
 
-/** `count` instances of one User Task on a queue of their own, which no Worker has in memory any more. */
-async function cold(count: number): Promise<Readonly<{ queue: string; program: JsonValue; client: ProcessClient; chains: readonly Chain[] }>> {
+/** `count` instances of one User Task on a queue of their own, which no Worker has in memory any more; the last one's Workflow ID begins with `lastNamed`. */
+async function cold(count: number, lastNamed = "rebuilt"): Promise<Readonly<{ queue: string; program: JsonValue; client: ProcessClient; chains: readonly Chain[] }>> {
   const queue = `rebuild-gate-${randomUUID()}`;
   const client = new ProcessClient(environment.client, queue);
   const program = await model(user("U"), flows(["Start", "U"], ["U", "End"]));
   const chains: Chain[] = [];
   await servedBy(environment.nativeConnection, queue, [], async () => {
     for (let index = 0; index < count; index += 1) {
-      const id = `rebuilt-${randomUUID()}`;
+      const id = `${index === count - 1 ? lastNamed : "rebuilt"}-${randomUUID()}`;
       await started(client, id, program);
       chains.push({ id, runId: (await environment.client.workflow.getHandle(id).describe()).runId });
     }
@@ -129,13 +130,17 @@ async function started(client: ProcessClient, workflowId: string, program: JsonV
 
 const partsOf = (taskQueue: string) => workerParts({ taskQueue, effects: [], scriptTimeoutMs: 1_000 });
 /** Lets one engine Worker with nothing in memory serve `queue`, whose warnings `work` hears. */
-async function rebuiltBy(queue: string, work: (warned: readonly Readonly<{ message: string; workflowId: unknown }>[], worker: Worker) => Promise<void>): Promise<void> {
-  const worker = await EngineWorker.create({ connection: environment.nativeConnection, workflowBundle: await loadWorkflowBundle(), ...partsOf(queue).engine });
+async function rebuiltBy(queue: string, work: (warned: readonly Readonly<{ message: string; workflowId: unknown; cause: unknown }>[], worker: Worker) => Promise<void>, release = loadWorkflowBundle()): Promise<void> {
+  const worker = await EngineWorker.create({ connection: environment.nativeConnection, workflowBundle: await release, ...partsOf(queue).engine });
   assert.equal(worker.options.workflowThreadPoolSize, 1, "one thread for all Workflows is why one is rebuilt at a time");
-  const warned: { message: string; workflowId: unknown }[] = [];
+  const warned: { message: string; workflowId: unknown; cause: unknown }[] = [];
   const { logger } = worker as unknown as { readonly logger: Logger };
   const warn = logger.warn.bind(logger);
-  logger.warn = (message, about) => { warned.push({ message, workflowId: (about as Record<string, unknown> | undefined)?.["workflowId"] }); warn(message, about); };
+  logger.warn = (message, about) => {
+    const { workflowId, cause } = (about ?? {}) as Readonly<Record<string, unknown>>;
+    warned.push({ message, workflowId, cause });
+    warn(message, about);
+  };
   const over = worker.run();
   try {
     await work(warned, worker);
@@ -221,8 +226,9 @@ test("one is rebuilt at a time beside new instances, the gate opens over a turn 
   });
 });
 
-test("one that cannot be built lets the next one pass, a Worker told to stop does not rebuild its line, and another one does", { timeout: 170_000 }, async (context) => {
-  const { queue, chains } = await cold(4);
+test("one that cannot be built lets the next one pass, a Worker told to stop does not rebuild its line, another release names the one of the line that it cannot continue, and the first one does", { timeout: 170_000 }, async (context) => {
+  // The other release cannot continue an instance of such a name.
+  const { queue, chains } = await cold(4, "rebuilt-silent");
   const [broken, next, last, line] = chains as readonly [Chain, Chain, Chain, Chain];
   let tookMs = 0;
   await rebuiltBy(queue, async (_warned, worker) => {
@@ -251,6 +257,16 @@ test("one that cannot be built lets the next one pass, a Worker told to stop doe
   });
   context.diagnostic(`the Worker with a line ended after ${String(Math.round(tookMs))} ms`);
   assert.ok(!built.includes(line.runId), "nobody of the line was built any more");
+
+  // Its first attempt went to the line, so sdk-core says nothing of the next one, neither to the server nor in the log.
+  await rebuiltBy(queue, async (warned) => {
+    const named = await until("the line of the log", async () => warned.filter(({ message }) => message === "The engine cannot carry out a step of a Workflow"), (lines) => lines.length > 0, 45_000);
+    assert.deepEqual(named.map(({ workflowId, cause }) => [workflowId, cause]), [[line.id, "this release cannot continue it"]]);
+  }, bundleOfRelease("unreplayable-workflows"));
+  const { events } = await environment.client.workflow.getHandle(line.id).fetchHistory();
+  const reported = (events ?? []).flatMap(({ workflowTaskFailedEventAttributes: failed }) => failed == null ? [] : [failed.failure]);
+  context.diagnostic(`the history of the one from the line holds ${String(reported.length)} failed Tasks`);
+  assert.ok(reported.length > 0 && reported.every(wasGivenBack), "the server knows only that it was given back");
   await rebuiltBy(queue, async () => { for (const chain of [last, line]) await home(chain, 60_000); });
 });
 

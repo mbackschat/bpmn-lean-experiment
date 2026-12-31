@@ -303,16 +303,16 @@ The Incidents page tells of such an instance in one of three cases. **Terminate 
 1. **Look first, and wait only with a reason.** There are two: the engine Workers were just started, or their log says that others are being rebuilt (step 2). A healthy instance can then take an hour or longer to answer. If a release just changed, do not wait.
    - **In the first case** waiting costs little. The instance answers again once its own page shows its status. The line on the Incidents page changes only when the engine asks it the next time, as with the next such Message.
    - **In the second and the third** everything stands while you wait. The engine asks again by itself, about two minutes apart at most, and the line goes once the instance confirms.
-2. **Look for the cause.** The same page may name the instance under "Steps the engine fails to carry out", with the reason. If this is that its release could not continue what an earlier one began, waiting does not help: go on with step 3. With any other reason, or none, the log decides, since an instance that only waits until others are rebuilt can stand there too. Read the log of the engine Worker since its last start. An older line may come from a release that runs no more, and only instances that were asked have one.
+2. **Look for the cause.** The same page may name the instance under "Steps the engine fails to carry out", with the reason. If this is that its release could not continue what an earlier one began, waiting does not help: go on with step 3. With any other reason, or none, the log decides, since an instance that only waits until others are rebuilt can stand there too. Read the log of the engine Worker since its last start. An older line may come from a release that runs no more, and only instances that were asked have one. The engine Worker repeats its line of a failing step at most every ten minutes.
 
    | The line says | What it means | What to do |
    |---|---|---|
-   | `Nondeterminism error` | The present release cannot continue an instance. The line has only a Run ID: search Temporal for it, and the memo of the Workflow there names the Process instance. | Step 3 |
-   | `ran out while others were rebuilt` | The instance waits for its turn. | Wait. |
+   | `this release cannot continue it` | The present release cannot continue the instance. The line has the Workflow ID: search Temporal for it, and the memo of the Workflow there names the Process instance. Beside it can stand `Nondeterminism error` or that the release refuses or cannot read its program, each with a Run ID alone. | Step 3 |
+   | `ran out while others were rebuilt` | The instance waits for its turn. | Wait. If it lasts longer than an hour, or the release was changed since the instance began, go on with step 3. If the release never was changed, ask whoever maintains the engine. |
    | `An instance takes longer to be rebuilt from its history than its Workflow Task may last` | It can still answer [after some minutes](../../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#one-rebuild-at-a-time). The line has the Workflow ID. | Wait. Only if the log names the same instance again and again for hours, terminate it as in step 4. |
    | `an instance does not say which Signals it threw` | The engine reads them from its history instead. | Nothing for this line alone. If the page still says after an hour that the engine waits for this instance and no other, terminating does not help: do what [the guide](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#if-the-engine-waits-for-one-instance-without-an-end) says. |
-   | another error | | Terminate nothing. Ask whoever maintains the engine. |
-   | nothing of the instance | It probably waits for its turn. | Terminate nothing, and wait. If it lasts longer than an hour, ask whoever maintains the engine. |
+   | `the step failed`, or another error | The first one has the Workflow ID as well. The error itself stands beside it only if the first attempt at the step met it. | Terminate nothing. Ask whoever maintains the engine. |
+   | nothing of the instance | It probably waits for its turn. A Worker that died over it left no line either. | Terminate nothing, and wait. If it lasts longer than an hour, ask whoever maintains the engine. |
 
 3. **Was the release changed at any time since the instance began?** Then terminate none, however many there are, and go back to the release before. If the change also changed the database of the platform, its servers need [the copy from before](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#putting-back-product-2s-database).
    1. Stop all engine Workers of the present release.
@@ -320,7 +320,7 @@ The Incidents page tells of such an instance in one of three cases. **Terminate 
    3. Start the engine Workers of the release before. Never run both at once.
 
    An instance that the present release has begun may then fail in its turn.
-4. **Was it never changed, does the log have the error of step 2 for this instance, and did the instance confirm its start?** Then somebody who runs Temporal can terminate its Workflow there. Use Terminate and not Cancel, which such an instance does not answer. Others may stand behind it, since a refusal names only the first: if the next one names another instance, terminate no more and ask whoever maintains the engine.
+4. **Was it never changed, does the log say `this release cannot continue it` of this instance, and did the instance confirm its start?** Then somebody who runs Temporal can terminate its Workflow there. Use Terminate and not Cancel, which such an instance does not answer. Others may stand behind it, since a refusal names only the first: if the next one names another instance, terminate no more and ask whoever maintains the engine.
 
 ## The keys of called instances
 

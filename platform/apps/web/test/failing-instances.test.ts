@@ -34,7 +34,7 @@ test("a line tells the Process, the reason, since when and the instance, and the
 test("the two other reasons have their own words, and an unknown time is said", () => {
   const html = render({ instances: [line({ reason: "notFinished" }), line({ reason: "otherRelease", since: null })], unnamed: 0, more: true });
   // Temporal tells the end of the first attempt alone.
-  assert.match(html, /An engine Worker did not finish this step in time, at least five times in a row\. That is no proof of a fault: .* an hour or longer until others are rebuilt\. The log of the engine Worker names one with a fault of its own\./u);
+  assert.match(html, /An engine Worker did not finish this step in time, at least five times in a row\. That is no proof of a fault: .* an hour or longer until others are rebuilt\. The log of the engine Worker names one that fails by a cause of its own, but not one over which the Worker itself died\./u);
   assert.match(html, /at least five times in a row\. The first time, its release could not continue what an earlier one began\./u);
   assert.match(html, />Not known</u);
   assert.match(html, /There are more than these/u);

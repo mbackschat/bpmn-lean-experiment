@@ -83,9 +83,9 @@ test("whoever reads of a silent instance is led to its cause first, and to termi
   const steps = [...advice.matchAll(/<li>(.*?)<\/li>/gu)].map(([, step]) => step!.trim());
   assert.equal(steps.length, 4);
   assert.match(steps[0]!, /^Wait, unless the release was just changed\..*an hour or longer.*Once its page shows its status, it answers again\./u);
-  assert.match(steps[1]!, /“Steps the engine fails to carry out”.*then in the log of the engine Worker since its last start.*“Nondeterminism error”/u);
+  assert.match(steps[1]!, /“Steps the engine fails to carry out”.*then in the log of the engine Worker since its last start\. There, “this release cannot continue it” names the\s+Workflow of such an instance\./u);
   assert.match(steps[2]!, /^If the release was changed at any time since the instance began, terminate none: go back to the release before\.$/u);
-  assert.match(steps[3]!, /^Only if it never was, and the log has that error for this instance, .*can terminate it.*Its work is then lost, and others may stand behind it\.$/u);
+  assert.match(steps[3]!, /^Only if it never was, and the log has that line for this instance, .*can terminate it.*Its work is then lost, and others may stand behind it\.$/u);
   assert.match(advice, /With any other line, or none, terminate nothing\. The README of the server tells more under “An instance that does not answer”\./u);
   assert.ok(steps.join(" ").split(" ").length <= 120, "a person in trouble reads it");
   assert.doesNotMatch(html, /end (it|none|no|one)\b|ended in Temporal/u, "Temporal calls it Terminate, and such an instance takes no Cancel");

@@ -77,12 +77,12 @@ function WhatToDo() {
           status, it answers again.
         </li>
         <li>
-          Look for it under “{failingStepsHeading}”, then in the log of the engine Worker since its last start. “Nondeterminism error” there means that the
-          present release cannot continue an instance.
+          Look for it under “{failingStepsHeading}”, then in the log of the engine Worker since its last start. There, “this release cannot continue it” names the
+          Workflow of such an instance.
         </li>
         <li>{keepAfterChange}</li>
         <li>
-          Only if it never was, and the log has that error for this instance, somebody who runs Temporal can terminate it. Its work is then lost, and others may
+          Only if it never was, and the log has that line for this instance, somebody who runs Temporal can terminate it. Its work is then lost, and others may
           stand behind it.
         </li>
       </ol>
