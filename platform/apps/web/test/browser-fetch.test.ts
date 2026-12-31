@@ -154,7 +154,7 @@ function openedPage(t: TestContext, build: string | null): void {
 
 test("a page tells once that an answer comes from another web build, and an answer or a page that names none tells nothing", async (t) => {
   let build: string | null = "new";
-  t.mock.method(globalThis, "fetch", async () => new Response("{}", { headers: build === null ? {} : { "Bpmn-Web-Build": build } }));
+  t.mock.method(globalThis, "fetch", async () => new Response("{}", { headers: { "content-type": "application/json", ...(build === null ? {} : { "Bpmn-Web-Build": build }) } }));
   let told = 0;
   t.after(otherWebBuild.watch(() => { told += 1; }));
   const send = async (method: string) => { await (await browserFetch(origin, { method })).text(); };
