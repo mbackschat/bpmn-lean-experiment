@@ -488,6 +488,18 @@ export function registerSingleRecordRepairContract(
     assert.equal((await timers.get({ processId: "Nightly", version: 3 }))?.state, TimerStartWish.Active);
   });
 
+  for (const { column } of damages.filter(({ place }) => place === lost.place)) for (const choice of Object.values(TimerStartWish)) {
+    scenario(`a newer version deployed as ${choice} is so, whatever the timer before it was, whose ${column} is lost`, async (store, { deploy, timers }) => {
+      const other = choice === TimerStartWish.Held ? TimerStartWish.Active : TimerStartWish.Held;
+      assert.equal(await deploy(nightly("1")), "deployed");
+      assert.equal(await deploy(nightly("2"), other), "deployed");
+      await store.damage({ table: "definition_timer_starts", processId: "Nightly", version: 2, column, ...column === "version" ? { byte: 0x42 } : {} }, lost.place);
+      assert.equal(await deploy(nightly("3"), choice), "deployed");
+      const timer = await timers.get({ processId: "Nightly", version: 3 });
+      assert.deepEqual([timer?.state, timer?.setBy.by], [choice, TimerStartSetter.Deployment]);
+    });
+  }
+
   scenario("a version given up that the engine had taken does not come back with its own file, although the answer says so, and does with a changed one", async (store, platform) => {
     const { deploy, listed, state } = platform;
     await sent(store, platform, "definition_processes SET called_json = '[5]'", { hasTaken: true, isLast: true });
