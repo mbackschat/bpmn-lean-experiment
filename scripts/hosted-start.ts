@@ -323,12 +323,16 @@ function openFailures(slug: string, cures: ReadonlyMap<number, Cure>, contained:
   });
 }
 
-function runRules(): string[] {
+/** Runs the rule tests and names those that ran green in `ranNow`. */
+function runRules(ranNow: Set<string>): string[] {
   return ruleProcesses(RULE_TESTS, present).flatMap((files) => {
     const started = Date.now();
     const result = spawnSync(process.execPath, ["--test", "--test-concurrency=1", ...files], { cwd: projectRoot, encoding: "utf8", maxBuffer: 1 << 29 });
     say(`   exit ${String(result.status)}, ${String(Math.round((Date.now() - started) / 1000))} s: ${files.join(" ")}`);
-    if (result.status === 0) return [];
+    if (result.status === 0) {
+      for (const file of files) ranNow.add(file);
+      return [];
+    }
     say(`${result.stdout}${result.stderr}`);
     return [`red: ${files.join(" ")}`];
   });
@@ -355,7 +359,7 @@ function buildNeeds(): (file: string) => string | null {
   return (file) => GITHUB_ONLY.get(file) ?? compiledNeed(file, read, packages);
 }
 
-function localTests(name: string, slug: string, contained: ReadonlySet<string>): string[] {
+function localTests(name: string, slug: string, contained: ReadonlySet<string>, ranNow: ReadonlySet<string>): string[] {
   // What the remote's mainline and track branches hold was green when it got there.
   const integrated = git("for-each-ref", "--format=%(refname)", `refs/remotes/${name}/main`, `refs/remotes/${name}/tracks-*`).split("\n").filter(Boolean);
   if (integrated.length === 0) throw new Error(`no main or track branch of ${name} is known here; run \`git fetch ${name}\``);
@@ -375,7 +379,7 @@ function localTests(name: string, slug: string, contained: ReadonlySet<string>):
   const names = [...commits].flatMap((commit) => changed.map((file) => `${commit}:${file}`));
   const objects = names.length === 0 ? [] : execute("git", ["cat-file", "--batch-check=%(objectname)"], `${names.join("\n")}\n`).split("\n");
   const blobs = new Map(names.map((name, index) => [name, objects[index]?.endsWith(" missing") === false ? objects[index] : null]));
-  const unproven = unprovenTests({ changed, head: tip, contained, blobAt: (commit, file) => blobs.get(`${commit}:${file}`) ?? null, records, hosted, buildNeed: buildNeeds() });
+  const unproven = unprovenTests({ changed, head: tip, contained, blobAt: (commit, file) => blobs.get(`${commit}:${file}`) ?? null, records, hosted, ranNow, buildNeed: buildNeeds() });
   say(`   ${String(changed.length)} test files changed since ${base.slice(0, 9)}; only GitHub runs ${String(unproven.githubOnly.length)}:`);
   for (const [file, reason] of unproven.githubOnly) say(`     ${file}: ${reason}`);
   return unproven.missing.map((file) => `never green in this content, here (\`test\`) or on GitHub: ${file}`);
@@ -406,11 +410,12 @@ function check(cures: ReadonlyMap<number, Cure>): boolean {
   ]);
   step("what the push publishes", () => privateFindings(publishedCommits(gitText, remote().name), homedir()));
   step("known red runs", () => openFailures(remote().slug, cures, contained));
-  step("rules", runRules);
+  const ranNow = new Set<string>();
+  step("rules", () => runRules(ranNow));
   step("generators", staleGenerated);
   step("changed tests", () => {
     const { name, slug } = remote();
-    return localTests(name, slug, contained);
+    return localTests(name, slug, contained, ranNow);
   });
   step("HEAD unchanged", () => head() === tip ? [] : ["HEAD moved while the check ran"]);
   if (failed.length > 0) say(`NOT READY ${tip}: ${failed.join(", ")}`);

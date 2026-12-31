@@ -105,7 +105,7 @@ export function hostedWorkflow(file: string): string | null {
 }
 
 /** Changed test files without a green run in their present content, and those that only GitHub can run. */
-export function unprovenTests({ changed, head, contained, blobAt, records, hosted, buildNeed }: Readonly<{
+export function unprovenTests({ changed, head, contained, blobAt, records, hosted, ranNow, buildNeed }: Readonly<{
   changed: readonly string[];
   head: string;
   contained: ReadonlySet<string>;
@@ -113,6 +113,8 @@ export function unprovenTests({ changed, head, contained, blobAt, records, hoste
   records: readonly TestRecord[];
   /** Commits with a green run, by workflow file. */
   hosted: ReadonlyMap<string, readonly string[]>;
+  /** Files that the same check has just run green. */
+  ranNow: ReadonlySet<string>;
   buildNeed: (file: string) => string | null;
 }>): Readonly<{ missing: string[]; githubOnly: Array<readonly [string, string]> }> {
   const missing: string[] = [];
@@ -122,6 +124,7 @@ export function unprovenTests({ changed, head, contained, blobAt, records, hoste
     if (blob === null) continue;
     if (NEEDS_A_LANE.test(file)) onlyThere.push([file, "needs servers, a database or a browser"]);
     else if (
+      !ranNow.has(file) &&
       !records.some((record) => record.file === file && record.blob === blob) &&
       !(hosted.get(hostedWorkflow(file) ?? "") ?? []).some((commit) => contained.has(commit) && blobAt(commit, file) === blob)
     ) {

@@ -123,9 +123,9 @@ test("a workflow covers the files that start its jobs", () => {
 test("a changed test counts only when it ran green in this content, here or hosted, or only GitHub can run it", () => {
   const blobs: Record<string, string> = { "4:packages/a/test/a.test.ts": "new", "3:packages/a/test/a.test.ts": "new", "2:packages/a/test/a.test.ts": "old" };
   const blobAt = (commitId: string, file: string): string | null => blobs[`${commitId}:${file}`] ?? (commitId === "4" ? "head" : null);
-  const prove = (changed: readonly string[], records: readonly { blob: string; file: string }[] = [], hosted: Record<string, string[]> = {}) =>
+  const prove = (changed: readonly string[], records: readonly { blob: string; file: string }[] = [], hosted: Record<string, string[]> = {}, ranNow: string[] = []) =>
     unprovenTests({
-      changed, head: "4", contained, blobAt, records, hosted: new Map(Object.entries(hosted)),
+      changed, head: "4", contained, blobAt, records, hosted: new Map(Object.entries(hosted)), ranNow: new Set(ranNow),
       buildNeed: (name) => name === "packages/a/test/built.test.ts" ? "needs built files" : null,
     });
   const file = "packages/a/test/a.test.ts";
@@ -133,6 +133,8 @@ test("a changed test counts only when it ran green in this content, here or host
   // A record names a content, not a commit: the clone that ran the test may have rebased or thrown that commit away.
   assert.deepEqual(prove([file], [{ blob: "new", file }]).missing, []);
   assert.deepEqual(prove([file], [{ blob: "old", file }]).missing, [file]);
+  // A rule that the same check has just run is not asked for a second time.
+  assert.deepEqual(prove([file], [], {}, [file]).missing, []);
   assert.deepEqual(prove([file], [], { "verify.yml": ["3"] }).missing, []);
   assert.deepEqual(prove([file], [], { "verify.yml": ["2", "9"] }).missing, [file]);
   assert.deepEqual(prove([file], [], { "platform-quality.yml": ["3"] }).missing, [file], "that workflow does not run it");
@@ -196,6 +198,7 @@ test("a lane counts as started once GitHub lists a run of it for the commit", ()
   assert.equal(started("verify", [run(1, "2", "success")], "success"), false);
   assert.equal(started("verify-cib", [run(1, "2", "success")], "success"), true);
   assert.equal(started("verify-cib", [run(1, "2", "", { status: "queued" })]), true);
+  assert.ok(read(".github/workflows/verify.yml").includes("    name: replace CIB evidence ("), "the job that tells the two apart");
 });
 
 /** A GitHub that does what it is asked, with the given answers. */
