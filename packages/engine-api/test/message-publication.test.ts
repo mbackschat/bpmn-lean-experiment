@@ -494,13 +494,12 @@ test("a registration the population could not take at that moment is typed as no
 });
 
 // The population takes the publication once its queue drained, so the caller is told so and nothing is recorded.
-test("a publication the population could not take at that moment is refused with its code and takes effect when repeated", async () => {
+test("a publication the population could not take at that moment is typed as not taken and takes effect when repeated", async () => {
   const host = await waitingOrders();
   const code = "host.population.queueFull";
   const full = { ...host, population: { ...host.population, command: () => Promise.reject(new NotTakenError(code)) } };
   assert.deepEqual(await publishEngineMessage(request(host, { host: full, criteria: onOrder("A-1") })), {
-    status: EnginePopulationCommandStatus.Refused,
-    failure: { code, evidence: `The population refused this sending of the publication (${code}). No earlier one is known.` },
+    status: EnginePopulationCommandStatus.NotTaken, code,
   });
   const lost = new Error("connection lost");
   await assert.rejects(publishEngineMessage(request(host, { host: { ...full, population: { ...full.population, command: () => Promise.reject(lost) } } })),

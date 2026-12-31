@@ -34,6 +34,8 @@ export type DefinitionCorrelatedMessagePublishResult =
   | Readonly<{
       status: typeof DefinitionCorrelatedMessagePublishStatus.Resolved;
       publication: DefinitionCorrelatedMessagePublication;
+      /** What the engine threw where nobody knows what became of the publication. It is for the log alone. */
+      cause?: unknown;
     }>
   | Readonly<{
       status: typeof DefinitionCorrelatedMessagePublishStatus.DefinitionNotFound;

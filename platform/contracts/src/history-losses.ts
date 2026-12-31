@@ -1,10 +1,10 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import { readOwn, requireExactKeys, requireNonnegativeSafeInteger, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
-import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
+import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
 /** The highest number the platform counts to here; it stands for itself and for every higher one. */

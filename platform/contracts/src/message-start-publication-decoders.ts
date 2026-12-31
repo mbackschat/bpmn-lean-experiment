@@ -23,7 +23,8 @@ import type {
   MessageStartPublicationBase,
   PutMessageStartPublicationRequest,
 } from "./message-start-publications.js";
-import { decodePublicProcessInstanceIdentity, decodeStartRefusal } from "./process-instance-decoders.js";
+import { decodeStartRefusal } from "./process-instance-decoders.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 
 /** Decodes the closed exact-target Message Start publication request. */
 export function decodePutMessageStartPublicationRequest(

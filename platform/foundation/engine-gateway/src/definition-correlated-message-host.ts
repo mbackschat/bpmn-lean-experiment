@@ -13,19 +13,25 @@ import {
   EnginePopulationCommandStatus,
   EnginePopulationResolutionKind,
   engineHostRefusalCodes,
+  engineKeyUnreadableCodes,
+  engineNoLongerWaitingCodes,
   publishEngineMessage,
   registeredCorrelatedChannels,
   type EngineAcceptedDefinitionCompilation,
   type EngineProcessCorrelatedChannels,
   type EnginePopulationCommandAnswer,
+  type EnginePopulationResolution,
   type EngineResourceSelection,
   type EngineSourceOverlaySelection,
 } from "@bpmn-lean/engine-api";
-import { messageCatchKey } from "@bpmn-lean/platform-contracts";
-import type { PublicMessageCatch, PublicSourceOverlayIdentity } from "@bpmn-lean/platform-contracts";
+import { DefinitionCorrelatedMessageResolutionKind, DefinitionCorrelatedMessageSemanticOutcomeKind, messageCatchKey } from "@bpmn-lean/platform-contracts";
+import type {
+  DefinitionCorrelatedMessageOutcome, DefinitionCorrelatedMessageResolution, PublicMessageCatch, PublicSourceOverlayIdentity,
+} from "@bpmn-lean/platform-contracts";
 
 import { calledProcessOf } from "./entry-facts.js";
 import type { GatewayContext } from "./gateway-context.js";
+import { codeWord, engineRefusal } from "./refusal-reason.js";
 import { recompileStoredDefinition, type StoredDefinitionVersion } from "./stored-definition.js";
 
 type DefinitionSourceOverlaySelection = EngineSourceOverlaySelection;
@@ -89,96 +95,25 @@ export type DefinitionCorrelatedMessageCapabilityResult =
 
 export enum DefinitionCorrelatedMessagePublicationStatus {
   Resolved = "resolved",
+  Unknown = "unknown",
   CapabilityNotFound = "capabilityNotFound",
   IdentityConflict = "identityConflict",
   Unavailable = "unavailable",
   IntegrityFailure = "integrityFailure",
 }
 
-export enum DefinitionCorrelatedMessageResolutionKind {
-  Semantic = "semantic",
-  Capacity = "capacity",
-  InfrastructureIndeterminate = "infrastructureIndeterminate",
-}
-
-export enum DefinitionCorrelatedMessageSemanticOutcomeKind {
-  Committed = "committed",
-  RejectedNoMatch = "rejectedNoMatch",
-  RejectedAmbiguous = "rejectedAmbiguous",
-}
-
-export type DefinitionCorrelatedMessageResolution =
-  | Readonly<{
-      kind: DefinitionCorrelatedMessageResolutionKind.Semantic;
-      commandId: string;
-      ingressOrdinal: number;
-      outcome:
-        | { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoMatch }
-        | { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous }
-        | {
-            kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed;
-            target: Readonly<{ processInstanceId: string }>;
-          };
-    }>
-  | Readonly<{
-      kind: DefinitionCorrelatedMessageResolutionKind.Capacity;
-      commandId: string;
-      ingressOrdinal: null;
-      failure: Readonly<{
-        kind: "publicationQueue" | "publicationLedger";
-        measure: "count" | "canonicalBytes";
-        configuredBound: number;
-        observedValue: number;
-      }>;
-    }>
-  | Readonly<{
-      kind: DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate;
-      commandId: string;
-      ingressOrdinal: number | null;
-      phase:
-        | "ingressResolution"
-        | "candidateFanout"
-        | "targetDelivery"
-        | "resultRecovery";
-      target: null;
-      failure:
-        | Readonly<{ kind: "unconfirmed" }>
-        | Readonly<{
-            kind: "capacity";
-            boundary:
-              | "activityRequest"
-              | "activityResult"
-              | "queryResponse"
-              | "continuation";
-            configuredBound: number;
-            observedValue: number;
-          }>
-        | Readonly<{
-            kind: "runCapacity";
-            configuredBound: number;
-            observedValue: number;
-          }>;
-    }>
-  | Readonly<{
-      kind: DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate;
-      commandId: string;
-      ingressOrdinal: number | null;
-      phase: "targetDelivery";
-      target: Readonly<{ processInstanceId: string }>;
-      failure: Readonly<{ kind: "targetInconsistent" }>;
-    }>;
-
 export type DefinitionCorrelatedMessagePublicationResult =
   | Readonly<{
       status: DefinitionCorrelatedMessagePublicationStatus.Resolved;
       resolution: DefinitionCorrelatedMessageResolution;
     }>
+  /** What the engine threw, `cause`, does not tell what became of the publication; `resolution` says so. */
   | Readonly<{
-      status: DefinitionCorrelatedMessagePublicationStatus.CapabilityNotFound;
+      status: DefinitionCorrelatedMessagePublicationStatus.Unknown;
+      resolution: DefinitionCorrelatedMessageResolution;
+      cause: unknown;
     }>
-  | Readonly<{
-      status: DefinitionCorrelatedMessagePublicationStatus.IdentityConflict;
-    }>
+  | Readonly<{ status: DefinitionCorrelatedMessagePublicationStatus.CapabilityNotFound | DefinitionCorrelatedMessagePublicationStatus.IdentityConflict }>
   | (Readonly<{ status: DefinitionCorrelatedMessagePublicationStatus.Unavailable }> & DefinitionCorrelationUnavailable)
   | Readonly<{
       status: DefinitionCorrelatedMessagePublicationStatus.IntegrityFailure;
@@ -223,59 +158,52 @@ function correlatedMessages(processes: readonly EngineProcessCorrelatedChannels[
   return [...messages.values()];
 }
 
-function semantic(commandId: string, ingressOrdinal: number,
-  outcome: Extract<DefinitionCorrelatedMessageResolution, { kind: DefinitionCorrelatedMessageResolutionKind.Semantic }>["outcome"],
-): DefinitionCorrelatedMessagePublicationResult {
-  return {
-    status: DefinitionCorrelatedMessagePublicationStatus.Resolved,
-    resolution: { kind: DefinitionCorrelatedMessageResolutionKind.Semantic, commandId, ingressOrdinal, outcome },
-  };
+function resolved(resolution: DefinitionCorrelatedMessageResolution): DefinitionCorrelatedMessagePublicationResult {
+  return { status: DefinitionCorrelatedMessagePublicationStatus.Resolved, resolution };
 }
 
-function resolution(commandId: string, published: EnginePopulationCommandAnswer): DefinitionCorrelatedMessagePublicationResult {
+function publicationResult(commandId: string, published: EnginePopulationCommandAnswer): DefinitionCorrelatedMessagePublicationResult {
   switch (published.status) {
     case EnginePopulationCommandStatus.IdentityConflict:
       return { status: DefinitionCorrelatedMessagePublicationStatus.IdentityConflict };
     case EnginePopulationCommandStatus.Refused:
-      return { status: DefinitionCorrelatedMessagePublicationStatus.Unavailable, ...published.failure };
+      return published.failure.code === unserved.code ? { status: DefinitionCorrelatedMessagePublicationStatus.Unavailable, ...published.failure }
+        : resolved({ kind: DefinitionCorrelatedMessageResolutionKind.NotAccepted, commandId, code: codeWord(published.failure.code) });
+    case EnginePopulationCommandStatus.NotTaken:
+      return resolved({ kind: DefinitionCorrelatedMessageResolutionKind.NotTaken, commandId, code: codeWord(published.code) });
     case EnginePopulationCommandStatus.Resolved:
       break;
   }
-  const { ingressOrdinal, resolution: answered } = published.result;
-  switch (answered.kind) {
+  const { ingressOrdinal, resolution } = published.result;
+  const outcome = outcomeOf(resolution);
+  return outcome === null
+    ? { status: DefinitionCorrelatedMessagePublicationStatus.IntegrityFailure, evidence: "An executions-only publication answered with a fan-out." }
+    : resolved({ kind: DefinitionCorrelatedMessageResolutionKind.Semantic, commandId, ingressOrdinal, outcome });
+}
+
+/** The engine's settled answer; `null` for a fan-out, which no publication to one waiting instance has. */
+function outcomeOf(resolution: EnginePopulationResolution): DefinitionCorrelatedMessageOutcome | null {
+  switch (resolution.kind) {
     case EnginePopulationResolutionKind.Committed:
-      return semantic(commandId, ingressOrdinal, {
-        kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed,
-        target: { processInstanceId: answered.target.processInstanceId },
-      });
-    case EnginePopulationResolutionKind.Failed:
-      // The sole match refused the delivery when it rechecked it: no rematch, the target is reported.
-      return {
-        status: DefinitionCorrelatedMessagePublicationStatus.Resolved,
-        resolution: {
-          kind: DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate,
-          commandId,
-          ingressOrdinal,
-          phase: "targetDelivery",
-          target: { processInstanceId: answered.target.processInstanceId },
-          failure: { kind: "targetInconsistent" },
-        },
-      };
+      return { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed, target: { processInstanceId: resolution.target.processInstanceId } };
+    case EnginePopulationResolutionKind.Failed: {
+      // The engine asks the sole match once more when it delivers, and looks for no other.
+      const { outcome, code, target: { processInstanceId } } = resolution;
+      return engineNoLongerWaitingCodes.includes(code)
+        ? { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoLongerWaiting, target: { processInstanceId } }
+        : { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target: { processInstanceId }, refusal: engineRefusal(outcome, code) };
+    }
     case EnginePopulationResolutionKind.NoMatch:
-      return semantic(commandId, ingressOrdinal, { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoMatch });
+      return { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoMatch };
     case EnginePopulationResolutionKind.Ambiguous:
-      return semantic(commandId, ingressOrdinal, { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous });
+      return { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous };
     case EnginePopulationResolutionKind.Rejected:
     case EnginePopulationResolutionKind.Unsupported:
-      return {
-        status: DefinitionCorrelatedMessagePublicationStatus.IntegrityFailure,
-        evidence: `The population refused the publication (${answered.kind} ${answered.code}).`,
-      };
+      return engineKeyUnreadableCodes.includes(resolution.code)
+        ? { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable }
+        : { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target: null, refusal: engineRefusal(resolution.kind, resolution.code) };
     case EnginePopulationResolutionKind.FanOut:
-      return {
-        status: DefinitionCorrelatedMessagePublicationStatus.IntegrityFailure,
-        evidence: "An executions-only publication answered with a fan-out.",
-      };
+      return null;
   }
 }
 
@@ -329,7 +257,7 @@ export class BpmnDefinitionCorrelatedMessageGateway implements DefinitionCorrela
     const { ref, profile, sourceOverlay } = resolved.compilation.definition;
     // The payload is the correlation value, carried as the criterion of the catch's one key; a correlated catch writes
     // no payload (`message.correlation.output`).
-    const published = await publishEngineMessage({
+    const publication = publishEngineMessage({
       host: this.#context.host,
       commandId: request.commandId,
       message: { kind: "channel", channel: { ...request.message.channel } },
@@ -340,6 +268,15 @@ export class BpmnDefinitionCorrelatedMessageGateway implements DefinitionCorrela
       businessKey: null,
       mode: EngineMessagePublicationMode.ExecutionsOnly,
     });
-    return resolution(request.commandId, published);
+    let published: EnginePopulationCommandAnswer;
+    try {
+      published = await publication;
+    } catch (cause: unknown) {
+      return {
+        status: DefinitionCorrelatedMessagePublicationStatus.Unknown, cause,
+        resolution: { kind: DefinitionCorrelatedMessageResolutionKind.Indeterminate, commandId: request.commandId },
+      };
+    }
+    return publicationResult(request.commandId, published);
   }
 }

@@ -1,0 +1,43 @@
+import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
+import type { EngineRefusal, EngineRefusalReason } from "@bpmn-lean/platform-contracts";
+
+import { anyVariableNamed, tooMuchForScript } from "./script-end-texts.ts";
+
+const tell = "Tell whoever maintains the process model.";
+
+/**
+ * Why the engine refused a correlated Message and what can help. The value only chooses the instance and is written nowhere, so
+ * another value never helps where an instance was found.
+ */
+export function messageRefusalText({ outcome, reason }: EngineRefusal): string {
+  return reason === undefined ? outcomeText(outcome) : reasonText(reason);
+}
+
+function reasonText(reason: EngineRefusalReason): string {
+  switch (reason) {
+    case CompletionRefusalReason.ValueTooLarge:
+      return "The Message value is longer than the engine stores. Send a shorter one.";
+    case CompletionRefusalReason.ResultNotStorable:
+      return `A later step computes something from the instance's data that the engine cannot compute or store. ${tell}`;
+    case CompletionRefusalReason.TooMuchData:
+      return `After this Message the instance would hold or pass on more data at once than the engine can take. ${tell}`;
+    case CompletionRefusalReason.TooMuchForScript:
+      return `The Message ${tooMuchForScript}. ${tell.slice(0, -1)} that the script has to name fewer variables. ${anyVariableNamed}`;
+    case CompletionRefusalReason.TooManySteps:
+      return `After this Message the instance would run more steps at once than the engine can take, as in a loop that does not end. ${tell}`;
+    case CompletionRefusalReason.TooManyTimers:
+      return "After this Message the instance would wait for more Timers at once than the engine can keep. Send the Message again once other waiting steps of the instance are over; if that does not help, tell whoever maintains the process model.";
+  }
+}
+
+function outcomeText(outcome: EngineRefusal["outcome"]): string {
+  switch (outcome) {
+    case "rolledBack":
+    case "semanticFailure":
+      return `After this Message a later step fails. ${tell}`;
+    case "unsupported":
+      return `After this Message the Process reaches something that the engine cannot carry out. ${tell}`;
+    case "rejected":
+      return "The engine gives no further reason. Tell whoever runs the platform.";
+  }
+}

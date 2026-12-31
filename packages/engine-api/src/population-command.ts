@@ -35,21 +35,26 @@ export enum EnginePopulationCommandStatus {
   IdentityConflict = "identityConflict",
   /**
    * The deployment does not serve what the command needs or the selected definition version is not deployed, so nothing
-   * was submitted; or the population refused this sending before accepting it (a full queue, a capacity bound, content
-   * its value codec cannot read, a configuration conflict), so this sending took no effect. That is no verdict on the
-   * command: an earlier sending whose answer was lost may have settled or wait still, which the evidence says as far as
-   * the population knows, or be on its way, which nobody knows. The same request may be made again: it answers an earlier
-   * one's result, and takes effect only once none was taken and what refused it, as a full queue, ended. Where the
-   * population could not find out about an earlier one, the call throws instead (`EarlierUnreadError`), as for any
-   * outcome it does not know.
+   * was submitted; or the population refused this sending before accepting it (a capacity bound, content its value codec
+   * cannot read, a configuration conflict), so this sending took no effect. That is no verdict on the command: an earlier
+   * sending whose answer was lost may have settled or wait still, which the evidence says as far as the population knows, or
+   * be on its way, which nobody knows. The same request may be made again: it answers an earlier one's result, and takes
+   * effect only once none was taken and what refused it ended. Where the population could not find out about an earlier one,
+   * the call throws instead (`EarlierUnreadError`), as for any outcome it does not know.
    */
   Refused = "refused",
+  /**
+   * The population had no room for this sending at that moment, as with a full queue, and knows of no earlier one: it took no
+   * effect and nothing recorded it. Time alone ends that, so the same request may be made again unchanged.
+   */
+  NotTaken = "notTaken",
 }
 
 export type EnginePopulationCommandAnswer =
   | Readonly<{ status: EnginePopulationCommandStatus.Resolved; result: EnginePopulationCommandResult }>
   | Readonly<{ status: EnginePopulationCommandStatus.IdentityConflict }>
-  | Readonly<{ status: EnginePopulationCommandStatus.Refused; failure: EngineFailure }>;
+  | Readonly<{ status: EnginePopulationCommandStatus.Refused; failure: EngineFailure }>
+  | Readonly<{ status: EnginePopulationCommandStatus.NotTaken; code: string }>;
 
 /**
  * The deployments a command reaches: one stored definition version's, or the current version of a process key. Without
@@ -94,7 +99,8 @@ export async function submitPopulationCommand(
   if (tooLong !== null && (await host.population.result(command.commandId)).kind === "unknown") {
     return { status: EnginePopulationCommandStatus.Refused, failure: { ...tooLong, evidence: `${tooLong.evidence} ${earlierEvidence({})}` } };
   }
-  const answer = await takenOrRefused(host.population.command(kind, command));
+  const answer = await takenOrNot(host.population.command(kind, command));
+  if (answer instanceof NotTakenError) return { status: EnginePopulationCommandStatus.NotTaken, code: answer.code };
   if ("refused" in answer) {
     return {
       status: EnginePopulationCommandStatus.Refused,
@@ -117,11 +123,11 @@ function earlierEvidence({ earlier }: Pick<PopulationRefusal, "earlier">): strin
  * The population's answer, a refusal for the moment only among them: the caller learns the code and asks again itself,
  * since a command records no pending state a throw could leave it in.
  */
-async function takenOrRefused(answer: Promise<CommandAnswer | PopulationRefusal>): Promise<CommandAnswer | PopulationRefusal> {
+async function takenOrNot(answer: Promise<CommandAnswer | PopulationRefusal>): Promise<CommandAnswer | PopulationRefusal | NotTakenError> {
   try {
     return await answer;
   } catch (error) {
-    if (error instanceof NotTakenError) return { refused: error.code };
+    if (error instanceof NotTakenError) return error;
     throw error;
   }
 }

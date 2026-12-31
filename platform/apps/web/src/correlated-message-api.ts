@@ -41,6 +41,14 @@ export class CorrelatedMessageUnavailableError extends Error {
   }
 }
 
+/** No answer to a publication came back, so nobody knows whether the engine has it. */
+export class CorrelatedMessageUnansweredError extends Error {
+  constructor(cause: unknown) {
+    super("No answer came back, so nobody knows whether the Message was delivered. Send it again with the same command ID and Message value: the engine then tells what became of it and does not deliver it twice.", { cause });
+    this.name = "CorrelatedMessageUnansweredError";
+  }
+}
+
 export interface CorrelatedMessageApi {
   getCapabilities(
     definition: DeployedDefinitionVersion,
@@ -120,7 +128,7 @@ export class CorrelatedMessageApiClient implements CorrelatedMessageApi {
         "content-type": jsonMediaType,
       },
       body: JSON.stringify(expected.request),
-    });
+    }).catch((cause: unknown): never => { throw new CorrelatedMessageUnansweredError(cause); });
     if (response.status !== 200) {
       return await this.#throwApiError(response);
     }

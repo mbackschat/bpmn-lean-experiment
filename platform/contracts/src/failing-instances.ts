@@ -1,10 +1,10 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import { compareStrings, readOwn, requireExactKeys, requireNonnegativeSafeInteger, requireObject, requirePositiveSafeInteger, requireString } from "./decoder-primitives.js";
-import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
+import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
 /** How the first failed attempt of the engine at a step ended; what became of the later ones is not told. */

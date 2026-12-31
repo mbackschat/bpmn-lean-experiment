@@ -34,7 +34,7 @@ test("the step is shown in the diagram of the called file alone, and in words wh
   const found = open();
   assert.equal(told(found), '<p role="status">Looking for the file of the called process <code>Payment</code>, version 4…</p>');
   await found.settle();
-  assert.match(told(found), /The called process <code>Payment<\/code>, version 4, has a file of its own, whose diagram this is\.<\/p>The diagram of Payment, version 4 with Send$/u);
+  assert.match(told(found), /The called process <code>Payment<\/code>, version 4, has a file of its own, shown here\.<\/p>The diagram of Payment, version 4 with Send$/u);
   assert.deepEqual(asked, [[props.hosting, called]]);
 
   answer = async () => file("Billing", 2);

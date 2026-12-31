@@ -7,7 +7,7 @@ import {
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
 import { currentListSizes } from "./list-size.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
 /** Why a list lacks an open instance, or may lack a part of what it has. */

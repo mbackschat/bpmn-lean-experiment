@@ -10,7 +10,7 @@ import {
 import { decodePublicAgedReadings } from "./aged-readings.js";
 import { decodeListEntry } from "./later-action-mark.js";
 import { decodeEntryBusinessKeys } from "./listed-step-texts.js";
-import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
+import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import { decodePublicUnreadInstances } from "./unread-instances.js";
 import { decodePublicUnsupportedTasks } from "./unsupported-entries.js";
 import type {

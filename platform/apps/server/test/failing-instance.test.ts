@@ -42,6 +42,7 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     command: answered((...given: Parameters<typeof processes.command>) => processes.command(...given)),
     deliver: answered((...given: Parameters<typeof processes.deliver>) => processes.deliver(...given)),
     release: answered((...given: Parameters<typeof processes.release>) => processes.release(...given)),
+    startVerdict: answered((...given: Parameters<typeof processes.startVerdict>) => processes.startVerdict(...given)),
     observation: answered((id: string) => processes.observation(id)),
     taskObservation: answered((...given: Parameters<typeof processes.taskObservation>) => processes.taskObservation(...given)),
     hostView: answered((id: string) => processes.hostView(id)),
