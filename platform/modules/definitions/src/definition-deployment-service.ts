@@ -607,7 +607,7 @@ function catalogRejection(
 }
 
 /** Everything told about a model, by its deployment and later with its version. */
-function modelNotices({ notices, userTasks }: DefinitionNoticesReading): readonly DefinitionNotice[] {
+function modelNotices({ notices, userTasks }: Pick<DefinitionNoticesReading, "notices" | "userTasks">): readonly DefinitionNotice[] {
   return [...notices.map(cloneNotice), ...claimNotices(userTasks)];
 }
 
