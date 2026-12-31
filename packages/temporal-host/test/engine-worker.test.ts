@@ -19,11 +19,7 @@ const { EngineWorker, StepFaults, leaving } = await load("engine-worker") as typ
 const { GivenBack } = await load("rebuild-gate") as typeof import("../src/rebuild-gate.ts");
 const { UnfitRelease } = await load("run-verdict") as typeof import("../src/run-verdict.ts");
 
-/** What the Workers of this process write of a step that cannot be carried out, each line whole. */
-const faults: Record<string, unknown>[] = [];
-Runtime.install({ logger: new DefaultLogger("WARN", ({ message, meta }) => {
-  if (message === "The engine cannot carry out a step of a Workflow") faults.push({ ...meta });
-}) });
+Runtime.install({ logger: new DefaultLogger("WARN") });
 
 const inline = (body: string): Promise<JsonValue> => programOf(new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?><definitions
   xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><process id="P" isExecutable="true"><startEvent id="S"/>${body}<endEvent id="E"/>
@@ -100,16 +96,23 @@ test("any other Workflow keeps what it was sent", async () => {
 });
 
 test("the log names the Workflow and the kind of cause of every step that cannot be carried out, however the installed SDK learns of it, but none that only lost its turn", async (context) => {
+  // As the SDK's logger prints it: what stands beside the message goes over several lines, so whoever searches for one finds both only in the message.
+  const printed: string[] = [];
+  context.mock.method(process.stderr, "write", (text: string) => { printed.push(text); return true; });
+  const faults = () => printed.filter((text) => text.includes("The engine cannot"));
   const told = async (run: Promise<void>): Promise<readonly unknown[]> => {
-    faults.length = 0;
+    printed.length = 0;
     await assert.rejects(run);
-    return faults.map(({ message: _message, ...about }) => about).map(({ workflowId, cause }) => [workflowId, cause]);
+    return faults().map((text) => /^.* \[WARN\] (The engine cannot .*) \{$/mu.exec(text)?.[1] ?? text);
   };
-  const [otherRelease, failed] = [["W", "this release cannot continue it"], ["W", "the step failed"]];
+  const [otherRelease, failed] = ['The engine cannot carry out a step of the Workflow "W": this release cannot continue it', 'The engine cannot carry out a step of the Workflow "W": the step failed'];
   assert.deepEqual(await told(replayed("other", [{ secret: "4711" }, 2], [3])), [failed], "a throw in the Workflow");
-  assert.doesNotMatch(JSON.stringify(faults), /4711|was given/u, "no value, and no message, which can hold one");
+  assert.doesNotMatch(faults().join(), /4711|was given/u, "no value, and no message, which can hold one");
   const timer = { eventType: "EVENT_TYPE_TIMER_STARTED", timerStartedEventAttributes: { timerId: "1", startToFireTimeout: "1s", workflowTaskCompletedEventId: "4" } };
   assert.deepEqual(await told(EngineWorker.runReplayHistory({ workflowBundle }, closedRun("other", [{ expected: [] }], timer), "W")), [otherRelease], "a step that the history does not hold");
+
+  assert.deepEqual(await told(EngineWorker.runReplayHistory({ workflowBundle }, closedRun("other", [{ expected: [] }], timer), 'a "b"\n[WARN]\u001b\u0085\u2028c')),
+    [String.raw`The engine cannot carry out a step of the Workflow "a \"b\"\n[WARN]\u001b\u0085\u2028c": this release cannot continue it`], "one line, whatever a caller named it");
 
   const sdk = Worker.prototype as unknown as { createWorkflow: () => Promise<unknown> };
   for (const [error, lines] of [[new GivenBack("its time ran out"), []], [new UnfitRelease("no program for it"), [otherRelease]], [new Error("it cannot be built"), [failed]]] as const) {

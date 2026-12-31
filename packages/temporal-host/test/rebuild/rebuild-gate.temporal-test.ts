@@ -30,7 +30,7 @@ import { flows, model, user } from "../fixtures/service-tasks.ts";
 
 const load = (name: string): Promise<unknown> => import(new URL(`../../dist/${name}.js`, import.meta.url).href);
 const { RunKind, workflowType } = await load("host-contract") as typeof import("../../src/host-contract.ts");
-const { EngineWorker } = await load("engine-worker") as typeof import("../../src/engine-worker.ts");
+const { EngineWorker, faultLine } = await load("engine-worker") as typeof import("../../src/engine-worker.ts");
 const { awaitsRebuild, wasGivenBack } = await load("rebuild-gate") as typeof import("../../src/rebuild-gate.ts");
 
 /** The Task Queue of a Worker that is gone gives its Workflow Tasks back after ten seconds. */
@@ -130,17 +130,13 @@ async function started(client: ProcessClient, workflowId: string, program: JsonV
 
 const partsOf = (taskQueue: string) => workerParts({ taskQueue, effects: [], scriptTimeoutMs: 1_000 });
 /** Lets one engine Worker with nothing in memory serve `queue`, whose warnings `work` hears. */
-async function rebuiltBy(queue: string, work: (warned: readonly Readonly<{ message: string; workflowId: unknown; cause: unknown }>[], worker: Worker) => Promise<void>, release = loadWorkflowBundle()): Promise<void> {
+async function rebuiltBy(queue: string, work: (warned: readonly Readonly<{ message: string; workflowId: unknown }>[], worker: Worker) => Promise<void>, release = loadWorkflowBundle()): Promise<void> {
   const worker = await EngineWorker.create({ connection: environment.nativeConnection, workflowBundle: await release, ...partsOf(queue).engine });
   assert.equal(worker.options.workflowThreadPoolSize, 1, "one thread for all Workflows is why one is rebuilt at a time");
-  const warned: { message: string; workflowId: unknown; cause: unknown }[] = [];
+  const warned: { message: string; workflowId: unknown }[] = [];
   const { logger } = worker as unknown as { readonly logger: Logger };
   const warn = logger.warn.bind(logger);
-  logger.warn = (message, about) => {
-    const { workflowId, cause } = (about ?? {}) as Readonly<Record<string, unknown>>;
-    warned.push({ message, workflowId, cause });
-    warn(message, about);
-  };
+  logger.warn = (message, about) => { warned.push({ message, workflowId: (about as Record<string, unknown> | undefined)?.["workflowId"] }); warn(message, about); };
   const over = worker.run();
   try {
     await work(warned, worker);
@@ -260,8 +256,8 @@ test("one that cannot be built lets the next one pass, a Worker told to stop doe
 
   // Its first attempt went to the line, so sdk-core says nothing of the next one, neither to the server nor in the log.
   await rebuiltBy(queue, async (warned) => {
-    const named = await until("the line of the log", async () => warned.filter(({ message }) => message === "The engine cannot carry out a step of a Workflow"), (lines) => lines.length > 0, 45_000);
-    assert.deepEqual(named.map(({ workflowId, cause }) => [workflowId, cause]), [[line.id, "this release cannot continue it"]]);
+    const named = await until("a line of the log on a step", async () => warned.filter(({ message }) => message.includes("carry out a step")), (lines) => lines.length > 0, 45_000);
+    assert.deepEqual(named.map(({ message }) => message), [faultLine({ workflowId: line.id, cause: "this release cannot continue it" })]);
   }, bundleOfRelease("unreplayable-workflows"));
   const { events } = await environment.client.workflow.getHandle(line.id).fetchHistory();
   const reported = (events ?? []).flatMap(({ workflowTaskFailedEventAttributes: failed }) => failed == null ? [] : [failed.failure]);

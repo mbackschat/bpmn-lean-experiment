@@ -27,17 +27,28 @@ const readyMs = 20_000;
 /** How far apart two lines on one Workflow and cause stand at least: its Task is repeated twice a minute at first, and fails the same way. */
 const toldAgainMs = 600_000;
 
-/** What the log says of a step that cannot be carried out: the Workflow and the kind of its cause, never the error, whose message can hold a value of the instance. */
+/** What the log says of a step that cannot be carried out: the Workflow and the kind of cause, never the error, whose message can hold a value of the instance. */
 export interface StepFault {
   readonly workflowId: string;
   readonly runId: string;
   readonly cause: "this release cannot continue it" | "the step failed";
 }
 
+/** What ends a line or steers a terminal; `JSON.stringify` escapes only a part of it. */
+const unprintable = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
+
+/** The message itself holds the Workflow ID, since the SDK's logger spreads what stands beside it over further lines. A caller can have chosen the ID, so it is quoted. */
+export function faultLine({ workflowId, cause }: Pick<StepFault, "workflowId" | "cause">): string {
+  const quoted = JSON.stringify(workflowId).replace(unprintable, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return `The engine cannot carry out a step of the Workflow ${quoted}: ${cause}`;
+}
+
 /**
- * Which Workflows fail at their step by a cause of their own, for the log. sdk-core writes of a failed Workflow Task at its first
+ * Which Workflows fail at their step and were not merely given back, for the log. sdk-core writes of a failed Workflow Task at its first
  * attempt alone (1.27.0, `worker/workflow/mod.rs`, `handle_activation_failed`), so nothing would name an instance that lost that one in
  * the line of the rebuilds. At a first attempt both write: only the core's line has the error, and only this one the Workflow ID.
+ * The Worker itself can be at fault too, as where the check of programs does not run. A Run dropped as `FATAL` is not told: an
+ * answer too large for Temporal ends so, but so does each healthy Run while the server is away.
  */
 export class StepFaults {
   readonly #tell: (fault: StepFault) => void;
@@ -85,7 +96,7 @@ class JudgingWorker extends DiscardableWorker {
    * would say the same by its log at DEBUG, with the error.
    */
   #listening(): StepFaults {
-    const faults = new StepFaults((fault) => { this.logger.warn("The engine cannot carry out a step of a Workflow", { ...fault }); }, () => performance.now());
+    const faults = new StepFaults((fault) => { this.logger.warn(faultLine(fault), { workflowId: fault.workflowId, runId: fault.runId }); }, () => performance.now());
     this.evictionsEmitter.on("eviction", ({ runId, evictJob }: Readonly<{ runId: string; evictJob: Readonly<{ reason?: EvictionReason | null }> }>) => {
       // What fails as the Worker stops says nothing of the Workflow, and the next Worker repeats it.
       if (!this.#stopping.signal.aborted) faults.dropped(runId, evictJob.reason);
