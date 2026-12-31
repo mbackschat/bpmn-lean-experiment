@@ -141,7 +141,7 @@ test("where a new version is advised, the page says what to deploy for a step in
   assert.deepEqual([told({}), told({ receiver: begins }), told({ receiver: begins, reason: SignalFailureReason.VersionLost })], [true, true, false]);
   // The engine counts by the started Process's version and the step's ID, not by the called file.
   const html = render(FailedSignalsSection, saying({ failedSignals: [failed({ last: new Date().toISOString(), count: 2 })] }));
-  assert.ok(html.includes("If several of these files have a step with this ID, the line counts them together, so look at each of them."));
+  assert.ok(html.includes("If several of these files have a step with this ID, the line counts them together if they failed for the same reason, so look at each of them."));
 });
 
 test("a Signal after which its receiver would wait for a Message without the value it is found by says what is wrong with that value", () => {
