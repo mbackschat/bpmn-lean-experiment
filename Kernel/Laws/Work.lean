@@ -722,12 +722,18 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
     cases worker with
     | some report => exact workerFailed_keeps ops writes holds member effect ran
     | none =>
-      unfold Feature.Work.effectResult at ran
-      simp only [bind, Except.bind] at ran
-      repeat' split at ran
-      all_goals first
-        | exact technicalFailure_keeps ops holds member effect ran
-        | cases ran
+      -- The body tells the causes apart, so without the cause every other outcome's body stays among the cases.
+      cases cause with
+      | continuation code =>
+        unfold Feature.Work.effectResult at ran
+        simp only [bind, Except.bind] at ran
+        repeat' split at ran
+        all_goals first
+          | exact technicalFailure_keeps ops holds member effect ran
+          | cases ran
+      | reported =>
+        unfold Feature.Work.effectResult at ran
+        exact technicalFailure_keeps ops holds member effect ran
   | unsupported code =>
     unfold Feature.Work.effectResult at ran
     cases ran
