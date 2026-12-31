@@ -61,8 +61,10 @@ export const chainCapacity = {
   stimulusBytes: 64 * KiB,
   /** The encoded kernel state without the last input's journal and intents (`kernel-port.ts`, `encodeState`). */
   stateBytes: 256 * KiB,
-  /** One input's execution and occurrence batches together. */
+  /** One part of an input's publication, its execution and occurrence batch together. */
   publicationBatchBytes: 64 * KiB,
+  /** All parts of one input's publication together. */
+  inputPublicationBytes: 2 * MiB,
   /**
    * The units of one input's closure the host has the kernel run at most, for a program whose every unit publishes a
    * transition (`programWithinHost`). No batch holds nearly as many, so the input is refused by the row above in any case; run
@@ -203,7 +205,7 @@ export interface ChainMeasures {
 /** The first bound the candidate exceeds, in this order, or `null` when it fits every one. */
 export function chainRefusal(measures: ChainMeasures): CapacityBound | null {
   if (measures.stateBytes > chainCapacity.stateBytes) return CapacityBound.State;
-  if (measures.batchBytes > chainCapacity.publicationBatchBytes) return CapacityBound.PublicationBatch;
+  if (measures.batchBytes > chainCapacity.inputPublicationBytes) return CapacityBound.PublicationBatch;
   if (measures.activityRequestBytes.some((bytes) => bytes > chainCapacity.effectRequestBytes)) return CapacityBound.EffectRequest;
   if (measures.scriptRequestBytes.some((bytes) => bytes > chainCapacity.effectRequestBytes)) return CapacityBound.ScriptRequest;
   if (measures.unservableHandlers > 0) return CapacityBound.HandlerKey;

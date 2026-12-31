@@ -68,27 +68,49 @@ export function openLog(cursor: PublicationCursor): PublicationLog {
   return { base: cursor.revision, cursor, execution: [], occurrences: [], batchBytes: [], retainedBytes: 0 };
 }
 
-/** The bytes the last input's batches took, 0 when its journal was empty and it appended none. */
+/** The bytes the last input's batches took together, 0 when its journal was empty and it appended none. */
 export function lastBatchBytes(before: PublicationLog, after: PublicationLog): number {
-  return after.batchBytes.length > before.batchBytes.length ? after.batchBytes.at(-1) ?? 0 : 0;
+  return after.batchBytes.slice(before.batchBytes.length).reduce((sum, bytes) => sum + bytes, 0);
 }
+
+type Part = readonly [Batch<ExecutionTransition>, Batch<OccurrenceTransition>, bytes: number];
 
 /**
- * `canonicalBytes(batch)`, counted transition by transition and stopped once the count passes `limit`: a batch's bytes are
- * its bytes with no transition, each transition's own and the commas between them. An input whose journal far exceeds
- * the batch bound is refused, so serializing all of it only to compare it with the bound made the measure most of the
- * host's time on such an input (`automatic-loop-tail-at-closure-bound`, 2.6 MB, 2026-11-24).
+ * The input `commandId`'s pairs of batches: each ends between two micro-steps and holds as many as fit into the batch bound,
+ * at least one. Once they pass the bound of a whole input the rest is left out, since such an input is refused.
  */
-function batchBytesWithin<T>(batch: Batch<T>, limit: number): number {
-  let bytes = canonicalBytes({ ...batch, transitions: [] }) + Math.max(0, batch.transitions.length - 1);
-  for (const transition of batch.transitions) {
-    if (bytes > limit) return bytes;
-    bytes += canonicalBytes(transition);
+function parts(commandId: string, fromRevision: number, execution: readonly ExecutionTransition[], occurrences: readonly OccurrenceTransition[]): readonly Part[] {
+  const found: Part[] = [];
+  let [from, next, sum] = [fromRevision, 0, 0];
+  let [steps, facts, members]: [ExecutionTransition[], OccurrenceTransition[], number] = [[], [], 0];
+  const range = (through: number) => ({ commandId, fromRevision: from, throughRevision: through });
+  const frame = (through: number): number => 2 * canonicalBytes({ ...range(through), transitions: [] });
+  // The widest a part's frame can be, once for all steps.
+  const widest = frame(fromRevision + execution.length) + 2 * String(fromRevision + execution.length).length;
+  const commas = (stepCount: number, factCount: number): number => Math.max(0, stepCount - 1) + Math.max(0, factCount - 1);
+  const close = (through: number): void => {
+    const bytes = frame(through) + members + commas(steps.length, facts.length);
+    found.push([{ ...range(through), transitions: steps }, { ...range(through), transitions: facts }, bytes]);
+    sum += bytes;
+    [from, steps, facts, members] = [through, [], [], 0];
+  };
+  for (const step of execution) {
+    const fact = occurrences[next]?.revision === step.revision ? occurrences[next++] : undefined;
+    const bytes = canonicalBytes(step) + (fact === undefined ? 0 : canonicalBytes(fact));
+    const grown = widest + members + bytes + commas(steps.length + 1, facts.length + (fact === undefined ? 0 : 1));
+    if (steps.length > 0 && grown > chainCapacity.publicationBatchBytes) {
+      close(step.revision - 1);
+      if (sum > chainCapacity.inputPublicationBytes) return found;
+    }
+    steps.push(step);
+    if (fact !== undefined) facts.push(fact);
+    members += bytes;
   }
-  return bytes;
+  close(fromRevision + execution.length);
+  return found;
 }
 
-/** The log with the input `commandId`'s two batches appended; a batch past the batch bound is measured only past it. */
+/** The log with the input `commandId`'s batches appended, in parts; an input past its bound is measured only past it. */
 export function appendJournal(log: PublicationLog, commandId: string, journal: readonly TransitionView[]): PublicationLog {
   if (journal.length === 0) return log;
   const sourceTypes = new Map(log.cursor.sourceTypes);
@@ -118,18 +140,14 @@ export function appendJournal(log: PublicationLog, commandId: string, journal: r
     }
   });
   const throughRevision = fromRevision + journal.length;
-  const batch = <T>(transitions: readonly T[]): Batch<T> => ({ commandId, fromRevision, throughRevision, transitions });
-  const appended = [batch(execution), batch(occurrences)] as const;
-  const limit = chainCapacity.publicationBatchBytes;
-  const executionBytes = batchBytesWithin(appended[0], limit);
-  const bytes = executionBytes > limit ? executionBytes : executionBytes + batchBytesWithin(appended[1], limit - executionBytes);
+  const added = parts(commandId, fromRevision, execution, occurrences);
   return {
     base: log.base,
     cursor: { revision: throughRevision, sourceTypes: [...sourceTypes] },
-    execution: [...log.execution, appended[0]],
-    occurrences: [...log.occurrences, appended[1]],
-    batchBytes: [...log.batchBytes, bytes],
-    retainedBytes: log.retainedBytes + bytes,
+    execution: [...log.execution, ...added.map(([steps]) => steps)],
+    occurrences: [...log.occurrences, ...added.map(([, facts]) => facts)],
+    batchBytes: [...log.batchBytes, ...added.map(([, , bytes]) => bytes)],
+    retainedBytes: added.reduce((sum, [, , bytes]) => sum + bytes, log.retainedBytes),
   };
 }
 
