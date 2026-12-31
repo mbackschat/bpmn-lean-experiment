@@ -206,7 +206,7 @@ test("refuses an invalid structured catalog before artifact or metadata writes",
   for (const { projection, told } of [
     { projection: { kind: "invalid" as const, evidence: "catalogContract" as const }, told: /Human Task catalog/u },
     { projection: { kind: "invalid" as const, evidence: "renderingPlacement" as const },
-      told: /works only on a User Task directly in the process, not inside a Sub-Process, and as the only rendering of its task\./u },
+      told: /works only on a User Task directly in the process, not inside a Sub-Process, as the only rendering of its task, and written exactly in the form's own format\./u },
     { projection: { kind: "formInOtherProcess" as const, processId: "CalledReview", elementId: "Confirm" },
       told: /User Task Confirm of process CalledReview .*only in the deployed process, expense-exception-review,/u },
     { projection: { kind: "hiddenFieldWithoutItem" as const, elementId: "Review", field: "approvedAmount" },

@@ -401,8 +401,8 @@ export class DefinitionDeploymentService {
         return { kind: "accepted", catalog: null };
       case "invalid":
         return catalogRejection(projection.evidence === "renderingPlacement"
-          ? "A structured form does not stand where it can be used. It works only on a User Task directly in the process, " +
-            "not inside a Sub-Process, and as the only rendering of its task."
+          ? "A structured form cannot be used as it is written. It works only on a User Task directly in the process, " +
+            "not inside a Sub-Process, as the only rendering of its task, and written exactly in the form's own format."
           : `Human Task catalog is invalid: ${projection.evidence}`);
       case "formInOtherProcess":
         return catalogRejection(
