@@ -239,7 +239,7 @@ export function WorkInboxPanel({
     responsiveLabel: "Process instance",
     cell: ({ hostingInstance: { processInstanceId }, task, businessKeys }) => <span>
       <code>{processInstanceId}</code>
-      {task.id.processInstanceId === processInstanceId ? null : <> in called instance <code>{task.id.processInstanceId}</code></>}
+      {task.id.processInstanceId === processInstanceId ? null : <> in called instance <code>{task.id.processInstanceId}</code>{task.calledProcess === undefined ? null : <> of process <code>{task.calledProcess.processId}</code></>}</>}
       <BusinessKeyLines keys={businessKeys} />
     </span>,
   }, {

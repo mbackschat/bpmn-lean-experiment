@@ -17,10 +17,11 @@ const instance = (processInstanceId: string, processId = "Order") => ({
   },
 } as SystemWorkTask["registration"]["instance"]);
 
-type Made = Readonly<{ host?: string; own?: string; name?: string | null; elementId?: string; group?: string; claimedBy?: string; processId?: string }>;
-const task = ({ host = "host", own = host, name = null, elementId = "Step", group = "reviewers", claimedBy, processId }: Made): SystemWorkTask => ({
+type Made = Readonly<{ host?: string; own?: string; name?: string | null; elementId?: string; group?: string; claimedBy?: string; processId?: string; calledProcessId?: string }>;
+const task = ({ host = "host", own = host, name = null, elementId = "Step", group = "reviewers", claimedBy, processId, calledProcessId }: Made): SystemWorkTask => ({
   registration: { instance: instance(host, processId), locator: "private", observation: "active" },
-  task: { id: { processInstanceId: own, elementId, activation: 1 }, name, state: "active", metadata: { assignment: { candidates: [{ kind: "group", id: group }] } } },
+  task: { id: { processInstanceId: own, elementId, activation: 1 }, name, state: "active", metadata: { assignment: { candidates: [{ kind: "group", id: group }] } },
+    ...(calledProcessId === undefined ? {} : { calledProcess: { processId: calledProcessId, version: 1, sourceSha256: "b".repeat(64) } }) },
   claim: claimedBy === undefined ? { claimGeneration: 0, claim: null } : { claimGeneration: 1, claim: { actorId: claimedBy, generation: 1 } },
   structuredTask: null,
 } as SystemWorkTask);
@@ -63,6 +64,11 @@ test("a task is found by what its row shows, each word in any of it", async () =
   for (const find of ["check", "purch 0815", "0816", "reviewers"]) assert.deepEqual(await found(find), ["Check_1"], find);
   assert.deepEqual((await found("0815")).toSorted(), ["Check_1", "Review_1"]);
   assert.deepEqual(await found("0815 absent"), []);
+});
+
+test("a task of a called process is found by that process's ID, also where no instance has a business key", async () => {
+  const { found } = listOf([task({ elementId: "Check", host: "order", own: "called", calledProcessId: "Credit" }), task({ elementId: "Pack", host: "order" })]);
+  assert.deepEqual([await found("credit"), await found("credit order"), await found("order")], [["Check"], ["Check"], ["Check", "Pack"]]);
 });
 
 test("a task is found by its own process's business key and the original one's, also in the part that its row cuts away", async () => {

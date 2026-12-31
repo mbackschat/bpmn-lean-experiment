@@ -34,10 +34,10 @@ export class TaskBusinessKeys {
 
 /** A task as a search sees it. */
 export function searchedTask(
-  { id, name, metadata }: Pick<PublicWorkTask["task"], "id" | "metadata" | "name">, { processInstanceId, definition }: PublicWorkTask["hostingInstance"],
+  { id, name, metadata, calledProcess }: Pick<PublicWorkTask["task"], "calledProcess" | "id" | "metadata" | "name">, { processInstanceId, definition }: PublicWorkTask["hostingInstance"],
 ): SearchedEntry {
   return {
     hostingProcessInstanceId: processInstanceId, processInstanceId: id.processInstanceId,
-    texts: [name, id.elementId, definition.processId, processInstanceId, id.processInstanceId, metadata?.assignment.candidates[0].id],
+    texts: [name, id.elementId, definition.processId, calledProcess?.processId, processInstanceId, id.processInstanceId, metadata?.assignment.candidates[0].id],
   };
 }
