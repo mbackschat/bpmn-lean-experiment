@@ -50,7 +50,7 @@ test("offers explicit string input without creating a default row or model-speci
 
 test("says beside the business key who sees it, for a preset as well", () => {
   const html = renderToStaticMarkup(createElement(module.DefinitionStartPanel, { api: {}, attempts: new DefinitionStartAttempts(), definition }));
-  const id = /<p[^>]* id="([^"]+)">An order number or another reference\. Everybody who sees a task of this instance, or of a process it calls, sees the key\./u.exec(html)?.[1];
+  const id = /<p[^>]* id="([^"]+)">An order number or another reference\. Everybody who sees a task of this instance, or of a process it calls, sees the key, and the operations group can search by it\. Enter nothing confidential\./u.exec(html)?.[1];
   assert.ok(id !== undefined);
   assert.match(html, new RegExp(`<label>Business key \\(optional\\)<input[^>]*aria-describedby="${id}"`, "u"));
 });
