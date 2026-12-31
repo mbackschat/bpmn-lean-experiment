@@ -11,7 +11,7 @@ import { asElement, asElementArray } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { requireAssociationEnds } from "./association-ends.js";
 import { executionListeners } from "./binding.js";
-import { priorities } from "./build.js";
+import { priorities, retryCycleNotices } from "./build.js";
 import { indexCompensation } from "./compensation.js";
 import { flowCondition, processDeclarations } from "./data.js";
 import { drawnData } from "./drawn-data.js";
@@ -405,7 +405,7 @@ export async function readKernelProgram(source: KernelSource, options: KernelPro
       // No deployment carries an override: CIB sets one only through its job-definition API (CIB-LIM-0173).
       jobPriorityOverrides: [],
     };
-    return { kind: "read", program, notices: [...drawn.notices, ...valueListNotices(ctx, decisions.listed),
+    return { kind: "read", program, notices: [...drawn.notices, ...valueListNotices(ctx, decisions.listed), ...retryCycleNotices(ctx),
       ...outputCollectionNotices(ctx.nodes, elements, flows, decisions.resources, options)],
       refusedTimesToLive: decisions.refusedTimesToLive };
   } catch (error: unknown) {

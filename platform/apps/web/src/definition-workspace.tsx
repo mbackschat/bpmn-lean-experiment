@@ -411,6 +411,8 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
       return <>Step <code>{element}</code> is repeated and names the list <code>{detail}</code> for its results. That list is not filled, by CIB Seven or by this engine. Values that the repetitions store under one shared name replace each other, so only the last one stays. To keep them all, repeat a Sub-Process and put the step into it, not repeated itself. Give the step an input parameter for its result, such as <code>one</code>, and an output parameter that adds the result to a text that is there before the loop, such as <code>{"${all.concat(one)}"}</code>. All results together can have {engineTextMaximumBytes.toLocaleString("en-US")} plain letters. Nothing limits a single result, so a long one can leave no room for the others: use this for short answers.</>;
     case "reader.ignoredCollectionNamed":
       return <>Step <code>{element}</code> names the list <code>{detail}</code>, which the repeated step does not fill. If <code>{element}</code> reads the list and nothing else fills it, it finds none: it can then wait without end, fail, or go on without it.</>;
+    case "reader.retryCycleIgnored":
+      return <>Manual Task <code>{element}</code>: its retry cycle <code>{detail}</code> is ignored, by CIB Seven and by this engine. A job of this step that fails is run three times in all, without the pauses of the cycle, and is then shown as an incident. For a cycle that counts, draw the step as a task without a type instead: it does the same, and its cycle is read if it is asynchronous.</>;
     default:
       return <>Element <code>{element}</code>: the engine reported a notice this page cannot explain, <code>{code}</code> about <code>{detail}</code>.</>;
   }

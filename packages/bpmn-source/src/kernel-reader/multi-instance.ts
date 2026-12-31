@@ -95,7 +95,7 @@ export function readMultiInstance(ctx: ReadContext, activity: ElementRecord): Mu
       outputDataItem: itemOutputName,
       outputCollection: collectionOutput === undefined ? optionalItem(outputCollection) : associationTargetItem(collectionOutput),
       ...asyncContinuations(ctx, loop),
-      ...jobSettings(ctx, loop),
+      ...jobSettings(ctx, loop, activity),
       loopDataInputRef: optionalItem(inputCollection),
       inputDataItemName: inputDataItem === undefined ? null : text(inputDataItem, "name"),
       associations,
