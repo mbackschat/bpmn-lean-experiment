@@ -183,7 +183,7 @@ test("a called process of other profile options or of another namespace is refus
   const standard = testHost();
   await deployed(await version(standard, "Check", 1, model("Check", [user("T")], "", { living: false }), standardProfile));
   assert.match((await refusal(standard, "Order", model("Order", [call("o:Check").replace("Callo:Check", "Call")], "", { living: false }), standardProfile)).evidence,
-    /^The newest process `Check` \(version 1\) is in the namespace urn:test; `Order` calls the one in the namespace urn:other\. Give one of them another key\.$/u);
+    /^The newest process `Check` \(version 1\) is in the namespace urn:test; `Order` calls the one in the namespace urn:other\. To call this one, add `xmlns:called="urn:test"` /u);
 });
 
 test("a refusal inside a copy names the process and version, and a process called again is told by the way to it", async () => {

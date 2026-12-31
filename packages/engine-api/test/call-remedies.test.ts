@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { compileDefinitionForDeployment } from "@bpmn-lean/engine-api";
 
 import { version } from "./caller-models.ts";
-import { cibProfile, deployed, limits, testHost } from "./support.ts";
+import { cibProfile, deployed, limits, standardProfile, testHost } from "./support.ts";
 
 const profile = await cibProfile();
 
@@ -69,4 +69,14 @@ test("a Call of a process that only a Message starts is told to add a Start Even
   assert.match(evidence, /; `Check` has no Start Event without a trigger, and a Call begins there; add one to `Check` beside the others, deploy `Check` if it has a file of its own, then deploy this file again\.$/u);
   await deployed(await version(host, "Check", 2, file("Check", check, { starts: `${message}<startEvent id="Called"/>`, head }), profile));
   await deployed(await version(host, "Order", 1, order, profile));
+});
+
+test("a Call that finds the process in another namespace is told both ways that work", async () => {
+  const host = await hostWith(file("Check", check, { living: false }), standardProfile);
+  const [code, evidence] = await told(host, file("Order", call(), { namespace: "urn:other", living: false }), standardProfile);
+  assert.equal(code, "host.call.namespace");
+  assert.equal(evidence, "The newest process `Check` (version 1) is in the namespace urn:test; `Order` calls the one in the namespace urn:other. " +
+    "To call this one, add `xmlns:called=\"urn:test\"` to the `definitions` of the file and write `calledElement=\"called:Check\"`, or give both files the same `targetNamespace` and deploy `Check` first.");
+  await deployed(await version(host, "Order", 1, file("Order", call("", "", "called:Check"), { namespace: "urn:other", more: `xmlns:called="urn:test"`, living: false }), standardProfile));
+  await deployed(await version(host, "Order", 2, file("Order", call(), { living: false }), standardProfile));
 });

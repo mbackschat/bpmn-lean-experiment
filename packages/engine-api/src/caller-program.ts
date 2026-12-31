@@ -102,8 +102,10 @@ function unboundCall(caller: string, bound: UnboundCall, newest: number | undefi
       return fixedBinding(caller, bound.call);
     case UnboundCause.Namespace: {
       const which = bound.found === null ? "" : ` (version ${String(bound.found.version)})`;
-      return { code: EngineCallRefusalCode.Namespace, evidence: `The newest process ${called}${which} is in ${namespaceWords(bound.found?.namespace ?? null)}; ` +
-        `\`${caller}\` calls the one in ${namespaceWords(bound.call.namespace)}. Give one of them another key.` };
+      const namespace = bound.found?.namespace ?? null;
+      const byPrefix = namespace === null ? "" : `add \`xmlns:called="${namespace}"\` to the \`definitions\` of the file and write \`calledElement="called:${bound.call.key}"\`, or `;
+      return { code: EngineCallRefusalCode.Namespace, evidence: `The newest process ${called}${which} is in ${namespaceWords(namespace)}; ` +
+        `\`${caller}\` calls the one in ${namespaceWords(bound.call.namespace)}. To call this one, ${byPrefix}give both files the same \`targetNamespace\` and deploy ${called} first.` };
     }
     case UnboundCause.Options:
       return { code: EngineCallRefusalCode.Options, evidence: `${found} was deployed with other profile options than \`${caller}\` has now. Deploy ${called} again with the profile of \`${caller}\`, then \`${caller}\`.` };
