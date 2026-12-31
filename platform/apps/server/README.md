@@ -302,8 +302,8 @@ The Incidents page tells of such an instance in one of three cases. **Terminate 
 
 1. **Look first, and wait only with a reason.** There are two: the engine Workers were just started, or their log says that others are being rebuilt (step 2). A healthy instance can then take an hour or longer to answer. If a release just changed, do not wait.
    - **In the first case** waiting costs little. The instance answers again once its own page shows its status. The line on the Incidents page changes only when the engine asks it the next time, as with the next such Message.
-   - **In the second and the third** everything stands while you wait. The engine asks again by itself, a minute or two apart, and the line goes once the instance confirms.
-2. **Look for the cause.** The same page may name the instance under "Steps the engine fails to carry out", with the reason. Unless this is that an engine Worker did not finish in time, waiting does not help. If the page tells no reason, read the log of the engine Worker since its last start. An older line may come from a release that runs no more, and only instances that were asked have one.
+   - **In the second and the third** everything stands while you wait. The engine asks again by itself, about two minutes apart at most, and the line goes once the instance confirms.
+2. **Look for the cause.** The same page may name the instance under "Steps the engine fails to carry out", with the reason. If this is that its release could not continue what an earlier one began, waiting does not help: go on with step 3. With any other reason, or none, the log decides, since an instance that only waits until others are rebuilt can stand there too. Read the log of the engine Worker since its last start. An older line may come from a release that runs no more, and only instances that were asked have one.
 
    | The line says | What it means | What to do |
    |---|---|---|

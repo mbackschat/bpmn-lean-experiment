@@ -580,8 +580,12 @@ The same report asks the ingress whether it stands, by the Query `populationStan
 A start that the ingress makes for a Message, a Signal, a Timer or a Condition and that its instance never confirms holds up every other Message, Signal, Timer start and new deployment for as long as no Worker can carry it out. The heartbeat of the pending Activity `startPopulation` holds the Workflow ID of the instance. Whoever maintains the engine does the first of these that is possible:
 
 1. **Run a release that can carry the start out,** the one before or a repaired one, and never beside the present one. The ingress then hears the answer by itself, and nothing is lost.
-2. **Without one, terminate the instance only if its history holds no completed Workflow Task.** First stop all engine Workers, so that none completes one meanwhile, and then look in Temporal for an Event `WorkflowTaskCompleted`. If there is none, nothing of the instance happened. Terminating it loses this one start: its sender reads that the instance was not started, and everything behind it goes on once the Workers run. The next start of the same version stands again for as long as that release runs.
-3. **If the history holds one, do not terminate it.** The instance may have begun, and the ingress may then never learn whether it did ([`closed-chain.ts`](../packages/temporal-host/src/closed-chain.ts), `keptStart`). Only a release that can replay the instance helps.
+2. **Without one, terminate the instance only if nothing of it happened.** First stop all engine Workers, so that nothing happens meanwhile. All other instances then stand too, with their services, Timers and completions, until the Workers run again. Look at the instance's history in Temporal. Both of these have to hold:
+   - It has no Event `WorkflowTaskCompleted`.
+   - It is the history of the first and only Run. Its first Event, `WorkflowExecutionStarted`, shows that: `originalExecutionRunId` and `firstExecutionRunId` are both the ID of this Run itself. If one of them names another Run, the instance went on from that one or was reset.
+
+   Terminating it then loses this one start. The sender of a Message reads that the instance was not started. A Timer has no sender: its date is lost. Everything behind the start goes on once the Workers run. The next start of the same version stands again for as long as that release runs.
+3. **Otherwise do not terminate it.** The instance may have begun, and the ingress may then never learn whether it did ([`closed-chain.ts`](../packages/temporal-host/src/closed-chain.ts), `keptStart`). Only a release that can replay the instance helps.
 
 The [hosted test](../packages/temporal-host/test/silent/unconfirmed-delivery.temporal-test.ts) terminates such a start.
 
