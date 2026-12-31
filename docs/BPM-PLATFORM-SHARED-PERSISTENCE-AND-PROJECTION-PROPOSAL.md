@@ -261,6 +261,24 @@ Everything else that is due comes first. While it leaves the Workers no pause, e
 
 Instances with an Activity under way are read every 20 seconds besides. From 1,667 such instances on the pause grows with their number, to a minute with 5,000, so that together they take no more than about 83 questions a second. From about 2,500 on the pause is longer than the 30 seconds of the shipped setting, and the incident list says that a part of it is older than permitted.
 
+#### Limits with many open instances
+
+No number of open instances takes a list away. What grows with it is the time until something shows, and each list says when it is older than permitted.
+
+| What | Limit | What a person notices beyond it |
+|---|---|---|
+| Open instances | about 10,000 (guess); a look at 5,000 takes 2.4 seconds and is followed by a pause of four times as long | every step shows later, since the looks grow with the number |
+| Steps of many instances at once | what four readings at a time and the engine's Workers bring | the lists grow older and say so; a page not confirmed for longer than permitted is unavailable until its instance is read |
+| Instances with an Activity under way | about 2,500, from where each is read less often than every 30 seconds (derived) | the incident list says that a part of it is older than permitted; an incident shows after up to a minute |
+| The first reading of a long history | 100 batches at a time | the lists have the instance at once, its page only when all is read |
+| A step that Temporal's list lacks without a sign | [one turn through all instances](#the-turn-through-all-instances) | a new task or incident is missing for so long, and nothing says so |
+| Open instances of one definition version | 1,000 | the [step metrics](#stored-sums-of-the-step-metrics) of the version are unavailable |
+| An instance that failed while one of its steps was open | its history never counts as read to the end | it is asked for again for good, at least every 5 minutes, so many of them cost readings and leave fewer for the others |
+| Two recovery Workers with one Worker of the engine | [no gain](../platform/apps/recovery-worker/README.md) | the lists are no newer, and the engine has more to answer |
+| The list itself | Temporal's SQLite visibility store | another store is unproven: its delay may be longer, and then the lists grow old and say so |
+
+The maintained test `test:lists:hosted:built` measures the way of a step into the lists with 500 open instances and prints its times.
+
 ### Instances that could not be read
 
 One instance that cannot be read fails neither the Work nor the incident list. Each list delivers it as missing, with a cause and the time of the first failed reading, never as an instance without tasks or incidents.
