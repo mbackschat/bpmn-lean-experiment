@@ -245,8 +245,6 @@ const temporalDependencies: EvaluationWorkerDependencies = {
   createPopulation,
   startHealthServer,
   watch: () => {
-    endWhenHung((error) => {
-      process.stderr.write(`Evaluation BPMN Worker is no longer watched, so it does not end itself if it hangs: ${error instanceof Error ? error.message : String(error)}\n`);
-    });
+    endWhenHung({ name: "Evaluation BPMN Worker", repeated: "Temporal repeats what it had taken." });
   },
 };

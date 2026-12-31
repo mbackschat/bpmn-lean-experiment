@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { backupGuideCommands, blocksMissingFrom, everyPrintedBlock, guide, headingsRunWithCompose, printedBlocks } from "./backup-guide-commands.ts";
-import { hangCommands, hangCompose, proveMessageOutlastsHang, proveRestartPreservesWork, restartCommands, restoreCommand } from "./evaluation-distribution-restart.ts";
+import { HangingService, hangCommands, hangCompose, proveMessageOutlastsHang, proveRestartPreservesWork, restartCommands, restoreCommand } from "./evaluation-distribution-restart.ts";
 import type { RestartProofHost } from "./evaluation-distribution-restart.ts";
 
 type FetchInput = Parameters<typeof fetch>[0];
@@ -206,14 +206,18 @@ test("a Message sent while the Worker hangs is sent again until the engine took 
 });
 
 test("the file that makes a Worker hang does so in the Worker's program alone, once, and a shell can read the commands of the proof", async () => {
-  const [, option] = /NODE_OPTIONS: "([^"]+)"/u.exec(hangCompose)!;
+  const options = [...hangCompose.matchAll(/^ {2}(?<service>\S+):\n {4}environment:\n {6}NODE_OPTIONS: "(?<option>[^"]+)"$/gmu)].map(({ groups }) => groups!);
+  assert.deepEqual(options.map(({ service }) => service), Object.values(HangingService));
+  const [option, ...others] = new Set(options.map((each) => each["option"]));
+  assert.deepEqual(others, []);
   assert.doesNotMatch(option!, /[\s$]/u, "Node splits at blanks and Compose replaces what follows a dollar");
   const folder = await mkdtemp(path.join(os.tmpdir(), "hang-hook-"));
   try {
     const hangs = path.join(folder, "hang");
     const hook = option!.replaceAll(encodeURIComponent("/tmp/hang"), encodeURIComponent(hangs));
-    // The Worker's program under its name stands once the file is there, which it takes away first; any other goes on to its end.
-    for (const [name, stands] of [["other.js", false], ["evaluation-worker-main.js", true]] as const) {
+    await mkdir(path.join(folder, "platform-recovery-worker/dist"), { recursive: true });
+    // A Worker's program under its name stands once the file is there, which it takes away first; any other goes on to its end.
+    for (const [name, stands] of [["main.js", false], ["evaluation-worker-main.js", true], ["platform-recovery-worker/dist/main.js", true]] as const) {
       await writeFile(path.join(folder, name), "setTimeout(() => process.exit(0), 1_000);");
       await writeFile(hangs, "");
       const { status, signal } = spawnSync(process.execPath, [hook, path.join(folder, name)], { timeout: 5_000, killSignal: "SIGKILL" });
@@ -223,7 +227,7 @@ test("the file that makes a Worker hang does so in the Worker's program alone, o
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
-  for (const command of Object.values(hangCommands("/tmp/a folder/hang.compose.yaml"))) {
+  for (const command of Object.values(HangingService).flatMap((service) => Object.values(hangCommands("/tmp/a folder/hang.compose.yaml", service)))) {
     const { status, stderr } = spawnSync(command[0]!, ["-n", "-c", command.at(-1)!], { encoding: "utf8" });
     assert.deepEqual([status, stderr], [0, ""], command.at(-1));
   }

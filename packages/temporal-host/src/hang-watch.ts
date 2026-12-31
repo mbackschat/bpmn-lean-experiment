@@ -26,6 +26,14 @@ export type HangLimits = Readonly<{
  */
 export const hangLimits: HangLimits = { tickMs: 1_000, ticks: 60 };
 
+/** What the log says of the process that ends itself. */
+export type WatchedProgram = Readonly<{
+  /** Its name at the beginning of each line. */
+  name: string;
+  /** A sentence on what becomes of the work it had taken. */
+  repeated: string;
+}>;
+
 /** What the two threads share. */
 export type HangShared = Readonly<{
   /** Changes as long as the main thread runs. */
@@ -40,8 +48,11 @@ export type HangShared = Readonly<{
 
 const sharedNumber = (): Int32Array => new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
 
-/** Watches this process's main thread from now on, without keeping the process alive. `told` hears that the watch did not begin or ended, after which nothing ends a hung process. */
-export function endWhenHung(told: (error: unknown) => void, { tickMs, ticks }: HangLimits = hangLimits, entry = new URL("./hang-watch-thread.js", import.meta.url)): void {
+/**
+ * Watches this process's main thread from now on, without keeping the process alive. Only a program of its own calls this, never a
+ * library, which would end its caller. The log says if the watch did not begin or ended, after which nothing ends a hung process.
+ */
+export function endWhenHung(program: WatchedProgram, { tickMs, ticks }: HangLimits = hangLimits, entry = new URL("./hang-watch-thread.js", import.meta.url)): void {
   // The SDK runs the Workflows' code in the main thread then, without a limit, so that a debugger can hold it (1.27.0, `worker-options.ts`, `isSet`).
   if (/^(?:1|t|true)$/iu.test(process.env["TEMPORAL_DEBUG"] ?? "")) return;
   const shared: HangShared = {
@@ -49,6 +60,9 @@ export function endWhenHung(told: (error: unknown) => void, { tickMs, ticks }: H
     inspected: sharedNumber(),
     ranAtMs: new Float64Array(new SharedArrayBuffer(Float64Array.BYTES_PER_ELEMENT)),
     children: helperPids,
+  };
+  const told = (error: unknown): void => {
+    process.stderr.write(`${program.name} is no longer watched, so it does not end itself if it hangs: ${error instanceof Error ? error.message : String(error)}\n`);
   };
   const beat = (): void => {
     shared.ranAtMs[0] = Date.now();
@@ -59,7 +73,7 @@ export function endWhenHung(told: (error: unknown) => void, { tickMs, ticks }: H
   setInterval(beat, tickMs / 2).unref();
   // Without this process's own options and environment: an `--import` there would run in the thread as well.
   try {
-    const thread = new Worker(entry, { workerData: { shared, limits: { tickMs, ticks } }, execArgv: [], env: {} });
+    const thread = new Worker(entry, { workerData: { program, shared, limits: { tickMs, ticks } }, execArgv: [], env: {} });
     thread.on("error", told);
     thread.unref();
   } catch (error) {

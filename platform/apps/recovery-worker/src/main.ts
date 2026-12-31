@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 
+import { endWhenHung } from "@bpmn-lean/platform-engine-gateway";
+
 import { createRecoveryWorker } from "./composition.js";
 import { readRecoveryWorkerConfig } from "./config.js";
 import { reportRecoveryWorkerFailure } from "./runtime.js";
 
 async function main(): Promise<void> {
   const runtime = await createRecoveryWorker(readRecoveryWorkerConfig());
+  // At the shipped 30 s its leases have run out by the time it ends, so whoever comes next takes their items at once.
+  endWhenHung({ name: "Recovery Worker", repeated: "What it had taken is taken again." });
   let shutdown: Promise<void> | null = null;
   const stop = (): void => {
     shutdown ??= runtime.close();
