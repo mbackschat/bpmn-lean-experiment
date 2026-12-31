@@ -23,6 +23,7 @@ import {
   WorkSnapshotUnavailableError,
   WorkTaskNotKnownError,
 } from "./work-service.js";
+import { isSameTask } from "./work-task-projection.js";
 
 export type WorkDetailGatewayPort = Readonly<{
   readWorkDetail(request: Readonly<{
@@ -149,7 +150,7 @@ export class WorkTaskDetailService {
       case "unreadable":
         throw unreadableTasks(current.registration, result.cause);
       case "found":
-        if (!sameTask(result.detail.task, current.task)) {
+        if (!isSameTask(result.detail.task, current.task)) {
           throw new WorkTaskNotKnownError();
         }
         return { inputVariables: result.detail.inputVariables };
@@ -277,13 +278,6 @@ function hasExactKeys(
   const keys = Object.keys(value).sort();
   return keys.length === expected.length &&
     [...expected].sort().every((key, index) => keys[index] === key);
-}
-
-function sameTask(
-  left: PublicWorkTask["task"],
-  right: PublicWorkTask["task"],
-): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 function compareStrings(left: string, right: string): number {

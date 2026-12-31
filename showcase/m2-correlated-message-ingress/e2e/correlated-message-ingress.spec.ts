@@ -89,7 +89,7 @@ test("shows unique, zero, and ambiguous correlation without a Process locator", 
   const responseLoss: {
     publication: DefinitionCorrelatedMessagePublication | undefined;
   } = { publication: undefined };
-  await page.route("**/correlated-messages/**/publications/**", async (route) => {
+  await page.route("**/correlated-messages/publications/**", async (route) => {
     attempts.push({
       pathname: new URL(route.request().url()).pathname,
       body: route.request().postDataJSON(),
@@ -171,6 +171,13 @@ test("shows unique, zero, and ambiguous correlation without a Process locator", 
   expect(attempts[1]).toEqual(attempts[0]);
   for (const attempt of attempts) {
     expect(attempt.body).toEqual({
+      channel: {
+        kind: "operationMessage",
+        interfaceId: "Interface_ClearingHouse",
+        interfaceOperationId: "Operation_ConfirmSettlement",
+        messageId: "Message_SettlementConfirmed",
+      },
+      correlationKeyId: "CorrelationKey_SettlementReference",
       payload: {
         kind: "string",
         value: expect.stringMatching(/^settlement-/u),

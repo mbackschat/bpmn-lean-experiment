@@ -154,7 +154,7 @@ export class DefinitionDeploymentService {
       expectedSha256,
       sourceOverlay,
       resources,
-    });
+    }, asVersion === null);
 
     switch (compilation.status) {
       case DefinitionCompilationStatus.Accepted: {
@@ -254,7 +254,7 @@ export class DefinitionDeploymentService {
           source,
           diagnostics: [],
           notices: [...modelNotices(compilation), ...numberNotices(processId, definition.version, plan, unreadable),
-            ...runningOut === null ? [] : [runningOut], ...callNotices(registered), ...heldBackNotices(processId, called, pending)],
+            ...runningOut === null ? [] : [runningOut], ...callNotices(registered), ...heldBackNotices(processId, called, pending, registered)],
           timerStart: followedTimer,
           callersBehind: await this.#callersBehind(processId, registered),
           definition: cloneDefinitionMetadata(definition),
@@ -275,9 +275,10 @@ export class DefinitionDeploymentService {
   /**
    * Compiles a file with the processes it calls. The pending versions of those are asked for once more before it is bound without them or
    * waits for them: since the last question a deployment can have ended what kept them back. `pending` is what is left of them then, and
-   * `failures` tells by process why one was not taken.
+   * `failures` tells by process why one was not taken. Without `asksAgain` nothing is asked: a lost version that comes back under its number
+   * has its calls already, and after a restore a pending version may come into use only once the lost ones are back.
    */
-  async #compileWithCalled(request: Parameters<DefinitionCompiler["compileDefinition"]>[0]): Promise<Readonly<{
+  async #compileWithCalled(request: Parameters<DefinitionCompiler["compileDefinition"]>[0], asksAgain: boolean): Promise<Readonly<{
     compilation: DefinitionCompilationResult; pending: PendingVersions; failures: ReadonlyMap<string, unknown>;
   }>> {
     // The compiler gets bytes of its own each time.
@@ -289,11 +290,11 @@ export class DefinitionDeploymentService {
     const compilation = await compile();
     const called = compilation.status === DefinitionCompilationStatus.Accepted ? compilation.processes?.called ?? [] : [];
     const held = new PendingVersions(called.length === 0 ? [] : await this.#repository.pendingProcesses());
-    const asked = compilation.status === DefinitionCompilationStatus.Accepted ? held.behind(compilation.definition.processId, called) : [];
+    const asked = asksAgain && compilation.status === DefinitionCompilationStatus.Accepted ? held.behind(compilation.definition.processId, called) : [];
     if (asked.length === 0) return { compilation, pending: held, failures: new Map() };
     const failures = await this.#askAgain(asked, Date.now() + engineAskedMs);
     const pending = new PendingVersions(await this.#repository.pendingProcesses());
-    return { compilation: asked.some(({ processId, version }) => !pending.has(processId, version)) ? await compile() : compilation, pending, failures };
+    return { compilation: held.hasEnded(asked.map(({ processId }) => processId), pending) ? await compile() : compilation, pending, failures };
   }
 
   /** Asks the engine for each of `versions` in turn until `untilEpochMs`; one whose answer comes later is recorded all the same. The recovery tells the operator of the failures. */

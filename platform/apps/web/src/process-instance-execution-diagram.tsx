@@ -85,7 +85,7 @@ function OpenWaitList({ waits }: Readonly<{ waits: readonly StateOpenWait[] }>) 
   return waits.length === 0 ? <p>None.</p> : (
     <ul>{waits.map((wait) => (
       <li key={openWaitKey(wait)}>
-        <code>{wait.id.elementId}</code>, kind <code>{wait.detail.kind}</code>, occurrence <code>{displayOccurrence(wait.id)}</code>
+        <code>{wait.id.elementId}</code>{wait.definition === null ? null : <> in the called Process <code>{wait.definition.key}</code></>}, kind <code>{wait.detail.kind}</code>, occurrence <code>{displayOccurrence(wait.id)}</code>
       </li>
     ))}</ul>
   );

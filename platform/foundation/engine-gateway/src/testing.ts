@@ -6,21 +6,11 @@
  */
 import { createMemoryEngineHost, type MemoryEngineHost, type MemoryEngineHostOptions } from "@bpmn-lean/engine-api/testing";
 
-import { compileCaller } from "@bpmn-lean/engine-api/testing";
-
 import type { EngineHostRuntime } from "@bpmn-lean/engine-api";
 
 export { ChainState, EndedUnreadableError, EngineFailingReason, EnginePart, EngineSightingKind, EngineStandCause } from "@bpmn-lean/engine-api/testing";
-import { BpmnEngineGateway } from "./index.js";
 
 export { FactUse, formFieldFacts, incidentEffectFacts, incidentFacts, userTaskFacts } from "./entry-facts.js";
-
-/** The gateway for an engine that takes a file which calls processes of other files, which `compileDefinitionForDeployment` refuses. */
-export class CallerGateway extends BpmnEngineGateway {
-  protected override compileForDeployment(request: Parameters<typeof compileCaller>[0]): ReturnType<typeof compileCaller> {
-    return compileCaller(request);
-  }
-}
 
 /** An in-process engine host runtime; it opens no connection, so `ensureConnected` and `close` do nothing. */
 export function createMemoryEngineHostRuntime(options: MemoryEngineHostOptions = {}): EngineHostRuntime & Readonly<{ host: MemoryEngineHost }> {

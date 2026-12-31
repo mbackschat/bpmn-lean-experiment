@@ -324,8 +324,8 @@ test("a correlated Message is described from the definition and delivered to the
   const { bytes, definition } = await storedCorrelated(host);
   const gateway = new BpmnDefinitionCorrelatedMessageGateway(testContext(host));
   const described = await gateway.describe({ bytes, resources: [], definition });
-  const message = { catchEventId: "MessageCatch_CorrelatedSettlement", channel: settlementChannel,
-    correlationKeyId: "CorrelationKey_SettlementReference" };
+  const message = { catchEventIds: ["MessageCatch_CorrelatedSettlement"], channel: settlementChannel,
+    correlationKeyId: "CorrelationKey_SettlementReference" } as const;
   assert.deepEqual(described, { status: DefinitionCorrelatedMessageCapabilityStatus.Available, messages: [message] });
 
   const started = await new BpmnEngineGateway({ ...limits, host, profileRelations }).startDefinitionVersion({
@@ -372,7 +372,7 @@ test("a deployment that serves no Messages answers correlated Messages as unavai
   assert.equal(described.status === DefinitionCorrelatedMessageCapabilityStatus.Unavailable && described.code, "host.messages");
   const published = await gateway.publish({
     bytes, resources: [], definition, commandId: "message-1", payload: { kind: "string", value: "ref-1" },
-    message: { catchEventId: "MessageCatch_CorrelatedSettlement", channel: settlementChannel,
+    message: { catchEventIds: ["MessageCatch_CorrelatedSettlement"], channel: settlementChannel,
       correlationKeyId: "CorrelationKey_SettlementReference" },
   });
   assert.equal(published.status === DefinitionCorrelatedMessagePublicationStatus.Unavailable && published.code, "host.messages");

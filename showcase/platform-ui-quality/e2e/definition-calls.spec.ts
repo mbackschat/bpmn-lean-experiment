@@ -50,7 +50,7 @@ test("the processes in use that call a version are listed part by part", async (
 test("a version that the engine cannot take tells the reason and what ends it, contained at the declared viewport @responsive", async ({ page }) => {
   await installPublicApiFixtures(page);
   await page.route("**/versions/7/calls", (route) => route.fulfill({ json: { ...noDefinitionCalls(called, 7), state: "pending", numbers: [],
-    refusal: { code: "host.call.crossDeployment", evidence: `\`${caller}\` version 4 was deployed with other profile options than \`${called}\` has now.` },
+    refusal: { code: "host.call.options", evidence: `\`${caller}\` version 4 was deployed with other profile options than \`${called}\` has now.` },
     pendingCallers: { listed: [{ processId: caller, version: 5 }], more: 0 } } satisfies DefinitionCallsResponse }));
   await page.goto("/#/definitions");
   const calls = page.getByRole("region", { name: "Calls between processes", exact: true });

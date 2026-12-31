@@ -126,7 +126,7 @@ export function FlowNodeMetricsPanel({
         <div>
           <p className={styles.eyebrow}>Definition version insight</p>
           <h2 ref={heading} tabIndex={-1}>Process metrics</h2>
-          <p>How often each step ran and how long completed steps took.</p>
+          <p>How often each step ran and how long completed steps took. Instances that another Process called are not counted here.</p>
         </div>
         <span>Version {definition.version}</span>
       </header>

@@ -164,10 +164,10 @@ test("a caller whose Call nothing answers tells why, and whether another deploym
   await deployed(await check(host, 1));
   const lost = { ...host, population: { ...host.population, registered: async () => null } };
   const gone = await failure(await order(lost, 1));
-  assert.equal(gone.code, "host.call.crossDeployment");
+  assert.equal(gone.code, "host.call.deploymentLost");
   assert.match(gone.evidence, /no longer has `Check` version 1/u);
   const bound = await failure(await order(host, 1, { target: "t:Check", binding: "deployment" }), EngineDeploymentStatus.Unproducible);
-  assert.equal(bound.code, "host.call.crossDeployment");
+  assert.equal(bound.code, "host.call.binding");
   assert.equal(bound.evidence, "`Order` calls `Check` in its own deployment, but the file does not contain it. Put both into one file, or set the binding to `latest`.");
   // No deployment of another file ends that, so it is the document's own defect, whatever became of the called process.
   const fixed = "`Order` calls a fixed version of `Check`. The engine can only call the newest one of another file. Set the binding to `latest`.";

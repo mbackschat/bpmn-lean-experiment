@@ -327,7 +327,8 @@ function renamedInstance(id: string, names: ReadonlyMap<string, string>): string
 
 /**
  * `json` with every string at a field `selects` picks renamed through `names`, as an element or an instance; a Signal
- * reference (`signalRef: {id, namespace?}`) names its Signal by `id`.
+ * reference (`signalRef: {id, namespace?}`) names its Signal by `id`, and a correlation criterion on the process instance
+ * names one, perhaps a called one, by its expected value.
  */
 function mapStrings(json: Json, names: ReadonlyMap<string, string>, selects: (field: string) => boolean, field = ""): Json {
   if (typeof json === "string") {
@@ -336,6 +337,9 @@ function mapStrings(json: Json, names: ReadonlyMap<string, string>, selects: (fi
   }
   if (Array.isArray(json)) return json.map((item) => mapStrings(item, names, selects, field));
   if (json !== null && typeof json === "object") {
+    if (json.target?.kind === "processInstance" && typeof json.expected?.value === "string") {
+      return { ...json, expected: { ...json.expected, value: renamedInstance(json.expected.value, names) } };
+    }
     return Object.fromEntries(Object.entries(json).map(([key, value]) =>
       [key, mapStrings(value, names, key === "signalRef" ? (inner) => inner === "id" || selects(inner) : selects, key)]));
   }

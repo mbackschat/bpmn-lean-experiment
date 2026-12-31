@@ -29,7 +29,7 @@ import {
 } from "@bpmn-lean/temporal-host/host";
 
 import {
-  calledElsewhere, calledProcessMissingCode, callerProgram, callsOthers, declaredProcesses, engineBoundCalls, engineCrossDeploymentCallCode, identifierRefusal, toldOfCopies, type CallerProgram,
+  calledProcessMissingCode, callerProgram, callsOthers, declaredProcesses, engineBoundCalls, identifierRefusal, kibibytes, sharesOf, toldOfCopies, type CallerProgram,
   type EngineBoundCall, type EngineProcessVersion, type EngineUnboundCall, type UnboundCaller,
 } from "./caller-program.js";
 import {
@@ -59,6 +59,7 @@ import {
   compilationLimitCodes,
   compiledDefinition,
   engineAdmissionNoVerdictCode,
+  programCapabilities,
   readDefinition,
   rejected,
   storedCompilationFailure,
@@ -72,6 +73,7 @@ import {
   type EngineRejectedDefinitionCompilation,
   type ReadDefinition,
 } from "./definition.js";
+import type { EngineCorrelatedChannel } from "./definition-capabilities.js";
 import { engineDeploymentRequestId, reportUnanswered, type EngineHost } from "./host.js";
 
 /** A start or publication naming a definition version no registration holds (the kernel's selector refusal). */
@@ -277,13 +279,12 @@ async function passedBy({ host, compiled }: Registration, follows: number | null
 /** Why a document assembled with the processes it calls is no program to register, told by the names of those processes; `null` admits it. */
 async function callerRejection(host: EngineHost, read: ReadDefinition, { program, assembledFor: { deploymentId, versions } }: CallerProgram):
   Promise<EngineRejectedDefinitionCompilation | null> {
+  const registered = { deploymentId, versions, program: program as KernelJson };
   const oversized = programCapacityRefusal(program);
   if (oversized !== null) {
-    const called = new Intl.ListFormat("en").format(calledElsewhere(read.program).map((key) => `\`${key}\``));
-    return rejected(read.source, oversized.code, null, `${oversized.evidence} The processes it calls are part of it: ${called}.`);
+    return rejected(read.source, oversized.code, null, `${sharesOf(registered)}${decisionTablesShare(program)}`);
   }
   const assembled = withProgram(read, program);
-  const registered = { deploymentId, versions, program: program as KernelJson };
   const unnamed = identifierRefusal(registered, assembled.decoded);
   if (unnamed !== null) return rejected(read.source, unnamed.code, null, unnamed.evidence);
   const rejection = await admissionRejection(assembled, admissionWaitMs, (error) => { reportUnanswered(host, error); });
@@ -399,10 +400,12 @@ function decided(answer: DeploymentAnswer): Registered {
 export function programCapacityRefusal(program: JsonValue): EngineFailure | null {
   if (canonicalBytes(program) <= chainCapacity.programBytes) return null;
   const code = capacityCode(CapacityBound.Program);
+  return { code, evidence: `The program exceeds the host's ${String(chainCapacity.programBytes)}-byte bound (${code}).${decisionTablesShare(program)}` };
+}
+
+function decisionTablesShare(program: JsonValue): string {
   const files = member(program, "decisionResources");
-  const tables = Array.isArray(files) && files.length > 0
-    ? ` Its decision tables take ${String(Math.ceil(canonicalBytes(files as JsonValue) / 1_024))} KiB of ${String(Math.ceil(canonicalBytes(program) / 1_024))}.` : "";
-  return { code, evidence: `The program exceeds the host's ${String(chainCapacity.programBytes)}-byte bound (${code}).${tables}` };
+  return Array.isArray(files) && files.length > 0 ? ` Its decision tables take ${kibibytes(canonicalBytes(files as JsonValue))} KiB of ${kibibytes(canonicalBytes(program))}.` : "";
 }
 
 /** The code of a registration not taken because another deployment changed what the version calls at each try (`callerTries`). */
@@ -414,28 +417,14 @@ export type EngineDeployableCompilation =
   | EngineRejectedDefinitionCompilation;
 
 /**
- * Compiles a document for deployment to `host`'s population, as `compileBpmnDefinition` does, with two exceptions. A
- * program over the host's byte bound is refused before admission (`programCapacityRefusal`). A document that calls processes of
- * other deployments is refused, however they stand: as `host.call.crossDeployment` where it could be registered with them, else for
- * what keeps it from that, in the words of `compileCaller`.
+ * Compiles a document for deployment to `host`'s population as its registration will, which `compileBpmnDefinition` does not: a program
+ * over the host's byte bound is refused before admission (`programCapacityRefusal`), and one that calls processes of other deployments
+ * is compiled with the newest of each. Where one of its Calls is bound to nothing, the document's own refusals come first, and without
+ * any it is accepted as `unbound`: a called process that is on its way can still make it a version.
  */
 export async function compileDefinitionForDeployment(
   request: EngineDefinitionCompilationRequest & Readonly<{ host: EngineHost }>,
 ): Promise<EngineDeployableCompilation> {
-  const compiled = await compileCaller(request);
-  if (compiled.status === EngineDefinitionCompilationStatus.Rejected || compiled.calledElsewhere.length === 0) return compiled;
-  const { source, unbound } = compiled;
-  const [first] = unbound;
-  return first !== undefined ? rejected(source, first.code, null, first.evidence) : rejected(source, engineCrossDeploymentCallCode, null,
-    "A Call names a process only another registered deployment carries, and the host does not assemble cross-deployment callees.");
-}
-
-/**
- * Compiles a document as its registration will: one that calls processes of other deployments with the newest of each. Where one of its
- * Calls is bound to nothing, the document's own refusals come first, and without any it is accepted as `unbound`: a called process that
- * is on its way can still make it a version.
- */
-export async function compileCaller(request: EngineDefinitionCompilationRequest & Readonly<{ host: EngineHost }>): Promise<EngineDeployableCompilation> {
   const { host } = request;
   const read = await readDefinition(request);
   if (!("decoded" in read)) return read;
@@ -578,9 +567,24 @@ export async function runnableProgram(host: EngineHost, compiled: CompiledDefini
 export async function registeredProgram(host: EngineHost, deploymentId: number): Promise<RunnableProgram | null> {
   const registered = await host.population.registered(deploymentId);
   if (registered === null) return null;
-  const program = decodeProgram(registered.program);
+  return { program: registered.program, requirements: hostRequirements(decodedRegistered(registered.program)) };
+}
+
+function decodedRegistered(registered: JsonValue): Program {
+  const program = decodeProgram(registered);
   if (!program.ok) throw new TypeError(`a registered program decodes: ${program.refusal}`);
-  return { program: registered.program, requirements: hostRequirements(program.value) };
+  return program.value;
+}
+
+/**
+ * The channels on which instances of the registered version `definition` can wait for a correlated Message, those in the processes it
+ * calls from other files included; `null` where the version is not registered or Temporal no longer answers for its program.
+ */
+export async function registeredCorrelatedChannels(host: EngineHost, definition: EngineDefinitionIdentity):
+  Promise<readonly EngineCorrelatedChannel[] | null> {
+  const deployment = await engineDeployment(host, definition);
+  const registered = "code" in deployment ? null : await host.population.registered(deployment.deploymentId);
+  return registered === null ? null : programCapabilities(decodedRegistered(registered.program)).correlatedChannels;
 }
 
 /**

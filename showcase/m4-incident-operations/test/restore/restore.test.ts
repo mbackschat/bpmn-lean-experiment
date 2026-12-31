@@ -9,15 +9,14 @@ import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 
 import {
   decodeDefinitionDeployResult, decodeInstanceReleaseRefusal, decodeInstanceReleaseResult, decodeLostDefinitionVersionsResponse, decodeProcessInstanceSearchPage, decodeProcessInstanceStartResult,
-  decodePublicEnginePopulation, decodePublicUnknownInstances, decodeWorkClaimResult, decodeWorkCompletionResult, decodeWorkTaskSnapshot, definitionVersionStartPath, enginePopulationPath, instanceReleasePath, lostDefinitionVersionsPath, processInstancesPath, unknownInstancesPath, workTaskClaimPath, workTaskCompletionPath,
+  decodePublicEnginePopulation, decodePublicUnknownInstances, decodeWorkTaskSnapshot, definitionVersionStartPath, enginePopulationPath, instanceReleasePath, lostDefinitionVersionsPath, processInstancesPath, unknownInstancesPath,
   workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 
-import { backUpTemporal, migrate, startTemporal, withDatabase, withPlatform } from "./restore-support.ts";
+import { backUpTemporal, completeTask, copyDatabase, letTenMinutesPass, migrate, startTemporal, withDatabase, withPlatform } from "./restore-support.ts";
 import type { Answer, Platform, Temporal } from "./restore-support.ts";
 
 const base = process.env.BPMN_TEST_POSTGRES_URL;
@@ -51,7 +50,7 @@ before(async () => {
     await untilTasksOf(platform, [instance]);
     return instance;
   });
-  for (const copy of databases.slice(1)) await copyLiveDatabase(copy);
+  for (const copy of databases.slice(1)) await copyDatabase(base, databases[0]!, copy);
   backUpTemporal(temporalFile, temporalBackup);
   await copyFile(temporalBackup, temporalBesides);
   since = await withPlatform(live, temporal, async (platform) => {
@@ -114,21 +113,7 @@ test("both put back from their backups go on together from there: no older state
     const { look, known: seen } = await engine(platform);
     assert.deepEqual([look, seen?.olderSince], ["same", null]);
     const [open] = decodeWorkTaskSnapshot((await platform.ask("GET", workTasksPath())).body).tasks;
-    const json = (value: object) => ({ type: "application/json", content: JSON.stringify(value) });
-    const claimed = await platform.ask("PUT", workTaskClaimPath(open!.task.id), json({ actionId: "claim", expectedGeneration: open!.claimGeneration }));
-    assert.equal(claimed.status, 201, JSON.stringify(claimed.body));
-    const completion = json({
-      taskId: open!.task.id, expectedClaimGeneration: decodeWorkClaimResult(claimed.body).claim.generation,
-      submittedValues: [{ key: "approved", value: { kind: "boolean", value: true } }],
-    });
-    let completed = await platform.ask("PUT", workTaskCompletionPath("complete"), completion);
-    // An answer that is not final yet is asked for again under the same identity.
-    for (let left = 40; completed.status === 202 && left > 0; left -= 1) {
-      await delay(250);
-      completed = await platform.ask("PUT", workTaskCompletionPath("complete"), completion);
-    }
-    assert.equal(completed.status, 200, JSON.stringify(completed.body));
-    assert.equal(decodeWorkCompletionResult(completed.body).state, "committed");
+    await completeTask(platform, open!.task.id, "complete", [{ key: "approved", value: { kind: "boolean", value: true } }]);
     await untilTasksOf(platform, []);
     assert.deepEqual(decodePublicUnknownInstances((await platform.ask("GET", unknownInstancesPath())).body).instances, []);
   });
@@ -232,37 +217,6 @@ async function untilTasksOf(platform: Platform, instances: readonly string[], be
     return unread === undefined && unrecordedInstances === undefined &&
       JSON.stringify(tasks.map(({ hostingInstance }) => hostingInstance.processInstanceId).sort()) === JSON.stringify([...instances].sort());
   }, between);
-}
-
-/** Copies the live database, which nobody may be connected to; a connection can end a moment later than its process. */
-async function copyLiveDatabase(copy: string): Promise<void> {
-  await withDatabase(base!, async (sql) => {
-    for (let left = 20; ; left -= 1) {
-      try {
-        await sql(`CREATE DATABASE ${copy} TEMPLATE ${databases[0]!}`);
-        return;
-      } catch (error: unknown) {
-        if (left === 0) throw error;
-        await delay(250);
-      }
-    }
-  });
-}
-
-/**
- * Lets ten minutes pass for the search as soon as it rests: every time that it keeps moves back, how far it searched with the others,
- * since no round begins before that is ten minutes old. An instance that a caller began just before is taken up only in the second one.
- */
-async function letTenMinutesPass(database: string): Promise<void> {
-  await withDatabase(database, async (sql) => await sql(`
-    WITH passed AS (
-      UPDATE bpmn_platform.operate_instance_search
-      SET rests_until_epoch_ms = rests_until_epoch_ms - 600000, searched_to_epoch_ms = searched_to_epoch_ms - 600000, revision = revision + 1
-      WHERE rests_until_epoch_ms > floor(extract(epoch FROM clock_timestamp()) * 1000)
-      RETURNING 1
-    )
-    UPDATE bpmn_platform.operate_unrecorded_instances SET asks_at_epoch_ms = greatest(0, asks_at_epoch_ms - 600000) WHERE EXISTS (SELECT 1 FROM passed)
-  `));
 }
 
 /** Puts back by two hours since when the engine was found and the instances were missed; a release asks for one hour of each. */

@@ -34,7 +34,7 @@ import {
   type EngineSourceOverlaySelection,
   type JsonValue,
 } from "./common.js";
-import { calledElsewhere, calledProcessMissingCode, declaredProcesses, olderOwnVersion } from "./caller-program.js";
+import { callRemedy, calledElsewhere, calledProcessMissingCode, declaredProcesses, olderOwnVersion } from "./caller-program.js";
 import { engineDefinitionCapabilitiesFromJson, type EngineDefinitionCapabilities } from "./definition-capabilities.js";
 import { definitionUserTasks, type EngineDefinitionUserTask } from "./definition-user-tasks.js";
 import { decisionRefusals, firstPlaces, resourcesRefusal, taskRemedy, type RefusedPlaces } from "./definition-resources.js";
@@ -217,7 +217,7 @@ function admissionDiagnostic(program: Program, json: JsonValue, refusal: Admissi
   const named = refusal.related.length === 0 ? "" : `; elements ${JSON.stringify([refusal.element, ...refusal.related])}`;
   const property = refusal.property === null ? ""
     : `; property ${refusal.property.namespace === null ? "" : `{${refusal.property.namespace}}`}${refusal.property.localName}`;
-  const help = taskRemedy(program, refusal.code, refusal.element);
+  const help = taskRemedy(program, refusal.code, refusal.element) ?? callRemedy(json, refusal.code, refusal.element);
   return { code: refusal.code, element: refusal.element,
     evidence: `Kernel admission refused the definition: ${refusal.code}${named}${property}${help === null ? "" : `; ${help}`}.` };
 }
@@ -263,6 +263,10 @@ export async function admissionRejection(read: ReadDefinition, waitMs: number, r
     complete: complete && verdict.skipped.length === 0 };
 }
 
+export function programCapabilities(program: Program): EngineDefinitionCapabilities {
+  return engineDefinitionCapabilitiesFromJson(capabilitiesJson(definitionCapabilities(program)));
+}
+
 /** What a source compiles to, for a caller that knows it is admitted or lets its registration decide. */
 export function compiledDefinition({ source, profile, overlay, resources, program, decoded, notices }: ReadDefinition): CompiledDefinition {
   return {
@@ -278,7 +282,7 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
       resources: decoded.decisionResources.map(({ decisions }, index) => ({ ...resources[index]!, decisions: decisions.map(({ id }) => id) }))
         .sort((left, right) => ordinal(left.name, right.name)),
       hostRequirements: hostRequirements(decoded),
-      capabilities: engineDefinitionCapabilitiesFromJson(capabilitiesJson(definitionCapabilities(decoded))),
+      capabilities: programCapabilities(decoded),
       userTasks: definitionUserTasks(decoded),
       notices,
       declaredProcesses: declaredProcesses(decoded),

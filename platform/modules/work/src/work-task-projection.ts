@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import {
   decodeCatalogIdentity,
   decodeHumanTaskCatalogV1,
@@ -181,6 +183,11 @@ export function projectEngineOpenWorkTask(
       : value,
     hostingInstance,
   );
+}
+
+/** Whether both tell the same of a task. The engine and the decoder name its parts in orders of their own. */
+export function isSameTask(left: SystemWorkTask["task"], right: SystemWorkTask["task"]): boolean {
+  return isDeepStrictEqual(left, right);
 }
 
 /** Normalizes an untrusted Product 1 task into the exact public task contract. */

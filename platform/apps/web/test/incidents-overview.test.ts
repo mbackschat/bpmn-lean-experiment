@@ -134,7 +134,7 @@ test("the list tells why a Script stopped, and of one in a called process what i
   assert.match(notice({}), /It is in a called Process/u);
   const told = notice({ scriptFailure: "scriptMemory" });
   assert.ok(told.includes(why));
-  assert.match(told, /changing a variable now does not help\. To go on, cancel the Process instance under Operations, Process instances, correct the model, deploy it and start again\./u);
+  assert.match(told, /changing a variable now does not help\. To go on, cancel the Process instance under Operations, Process instances, correct the model and deploy it, then every process of another file that calls it, and start again\./u);
   assert.doesNotMatch(told, /called Process|Retry/u);
 });
 

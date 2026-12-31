@@ -4,7 +4,6 @@ import { test } from "node:test";
 
 import { DefinitionStepNameService } from "@bpmn-lean/platform-definitions";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import { CallerGateway } from "@bpmn-lean/platform-engine-gateway/testing";
 
 import { callingFile } from "./support/calling-files.ts";
 import type { CallingProcess } from "./support/calling-files.ts";
@@ -22,7 +21,7 @@ function file(names: Readonly<Record<string, string>>, ...processes: readonly Ca
 
 /** `Order` calls `Check` of another file, which calls `Inner` of its own file and `Score` of a third one. */
 async function platform() {
-  const { deployment, artifacts, definitions } = decisionPlatform(undefined, CallerGateway);
+  const { deployment, artifacts, definitions } = decisionPlatform();
   const deploy = async (bytes: Uint8Array) => {
     const result = await deployment.deploy({ bytes, decisionFiles: [], sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined, asVersion: null });
     assert.equal(result.status, "deployed", JSON.stringify(result.diagnostics));
