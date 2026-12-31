@@ -139,6 +139,7 @@
     "platform/foundation/recovery-runtime/test/open-registrations.test.ts",
     "platform/foundation/recovery-runtime/test/recovery-candidate-pager.test.ts",
     "platform/foundation/recovery-runtime/test/recovery-migration.test.ts",
+    "platform/foundation/recovery-runtime/test/support/changed-byte.ts",
     "platform/foundation/recovery-runtime/test/support/instance-readings-contract.ts",
     "platform/foundation/recovery-runtime/test/support/stored-reading.ts",
     "platform/modules/definitions/test/*.ts",

@@ -8,9 +8,11 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { everyPrintedBlock, guide, headingsOfDefinitionRepairs, headingsRunOnServers, headingsRunWithCompose, printedBlocks } from "./backup-guide-commands.ts";
+import { damagedRecordsQuery, everyPrintedBlock, guide, headingsOfDefinitionRepairs, headingsRunOnServers, headingsRunWithCompose, inLocalMode, printedBlocks } from "./backup-guide-commands.ts";
 
 const read = (file: string): Promise<string> => readFile(new URL(`../${file}`, import.meta.url), "utf8");
 const readme = new URL("../platform/apps/server/README.md", import.meta.url);
@@ -59,6 +61,40 @@ test("every local file that the guide names is one that the server opens", async
   const server = await read("platform/apps/server/src/composition.ts");
   assert.ok(named.size > 0);
   assert.deepEqual([...named].filter((file) => !server.includes(`"${file}"`)), []);
+});
+
+test("the two files with the query for damaged records ask the same, and each kind of installation has its own", async () => {
+  const [shared, local] = [await readFile(damagedRecordsQuery.shared, "utf8"), await readFile(damagedRecordsQuery.local, "utf8")];
+  assert.equal(local, inLocalMode(shared));
+  assert.notEqual(local, shared);
+  const root = fileURLToPath(new URL("../", import.meta.url));
+  const named = (await printedBlocks(guide, "Before every repair")).map((block) => /deploy\/repair\/\S+$/u.exec(block)?.[0]);
+  const [forShared, forLocal] = [damagedRecordsQuery.shared, damagedRecordsQuery.local].map((file) => path.relative(root, fileURLToPath(file)));
+  assert.deepEqual(named, [forShared, forShared, forLocal]);
+  // The published bundle has no checkout beside it, and runs with Compose alone.
+  assert.ok((await read(".github/workflows/evaluation-distribution.yml")).includes(`cp ${forShared!} "$bundle_root/deploy/repair/"\n`));
+});
+
+test("the local command goes on after a refused statement, stops at what is none, and makes no file", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "bpmn-lean-local-database-"));
+  try {
+    const file = path.join(folder, "some.sqlite");
+    const run = (name: string, input: string) => {
+      const { status, stdout, stderr } = spawnSync("node", [fileURLToPath(new URL("local-database.ts", import.meta.url)), name], { encoding: "utf8", input });
+      return [status, stdout, stderr];
+    };
+    const mistyped = path.join(folder, "other.sqlite");
+    assert.deepEqual(run(mistyped, "SELECT 1;"), [1, "", `error: there is no file ${mistyped}\n`]);
+    assert.deepEqual(await readdir(folder), []);
+    new DatabaseSync(file).close();
+    assert.deepEqual(run(file, "CREATE TABLE a (b TEXT UNIQUE);\nINSERT INTO a VALUES ('x;'), (NULL);\nINSERT INTO a VALUES ('x;');\n-- both\nSELECT b, X'ff' AS bytes FROM a ORDER BY b DESC;\n"), [
+      1, "CREATE\nINSERT 2\nerror: UNIQUE constraint failed: a.b\nINSERT INTO a VALUES ('x;');\n-[ RECORD 1 ]-\nb     | x;\nbytes | ff\n-[ RECORD 2 ]-\nb     | \nbytes | ff\n", "",
+    ]);
+    assert.deepEqual(run(file, "DELETE FROM a WHERE b = 'x;'; DELET FROM a; DELETE FROM a;"), [1, "DELETE 1\n", 'error: near "DELET": syntax error\n']);
+    assert.match(String(run(file, "SELECT count(*) AS n FROM a;")[1]), /^n \| 1$/mu);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 });
 
 test("no block of the guide deletes a database", async () => {

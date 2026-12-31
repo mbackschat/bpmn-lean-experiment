@@ -3,6 +3,7 @@
  * that damage: what it brings back, what it leaves alone and what is lost. Run against both stores, with the real gateway on the engine in process.
  */
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { DiagnosedFailure, TimerStartSetter, TimerStartState, TimerStartWish } from "@bpmn-lean/platform-contracts";
@@ -18,7 +19,7 @@ import {
 import type { DefinitionTimerHost } from "@bpmn-lean/platform-engine-gateway";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 
-import { guide, printedBlocks } from "../../../../../scripts/backup-guide-commands.ts";
+import { guide, inLocalMode, printedBlocks } from "../../../../../scripts/backup-guide-commands.ts";
 import { callingFile } from "./calling-files.ts";
 import { profile } from "./decision-file-platform.ts";
 import { hourMs, nightly } from "./timer-start-platform.ts";
@@ -37,6 +38,8 @@ export type RepairedStore = Readonly<{
   unreadableText: string;
   /** Changes the first byte of one part of a record to `byte`: by default of a text to one of no text, and of a small number so that it is `lostVersion`. The records beside it keep theirs. */
   damage(part: DamagedPart, place: DamagedPlace): Promise<void>;
+  /** The delivered file with the query for this store. */
+  query: URL;
   /** Runs one statement in the words of the guide, which are those of PostgreSQL, and returns its rows. */
   run(statement: string): Promise<readonly Readonly<Record<string, unknown>>[]>;
   /** What goes on by itself in this mode, once: the open versions and the timers that are due. */
@@ -54,32 +57,31 @@ async function statements(heading: string, names: Readonly<Record<string, string
 type Line = readonly [record: string, stored: string, version: number, process: string | null, number: number | null];
 
 /**
- * What the guide has done before every repair, done as it says there: each line with a process is written back, and the query is run again
- * until it shows no such line. Returns what it showed first and last, and what the statements before it said that failed.
+ * What the guide has done before every repair, done as it says there: each `repair` that the delivered query shows is run as it stands, and
+ * the query is run again until it shows none. Returns what it showed first and last, and what the statements before it said that failed.
  */
 async function begin(store: RepairedStore): Promise<Readonly<{ shown: readonly Line[]; left: readonly Line[]; failed: readonly string[] }>> {
-  const [anew, find, giveBack, ...others] = await statements("Before every repair");
-  assert.equal(others.length, 0);
+  const [anew, inLocalWords, ...others] = await statements("Before every repair");
+  assert.deepEqual([inLocalWords, others], [inLocalMode(anew!), []]);
   const failed: string[] = [];
   for (const statement of anew!.split("\n")) await store.run(statement).catch((error: unknown) => failed.push(`${statement.trim()} ${String(error)}`));
-  const look = async () => (await store.run(find!)).map(({ record, stored, version, process, number }): Line =>
-    [String(record), String(stored), Number(version), process === null ? null : String(process), number === null ? null : Number(number)]);
-  const shown = await look();
-  let left = shown;
-  for (let round = 1; left.some(([, , , process]) => process !== null); round += 1) {
+  const query = await readFile(store.query, "utf8");
+  const look = async () => {
+    const rows = await store.run(query);
+    const lines = rows.map(({ record, stored, version, process, number }): Line =>
+      [String(record), String(stored), Number(version), process === null ? null : String(process), number === null ? null : Number(number)]);
+    const repairs = rows.flatMap(({ repair }) => repair === null ? [] : [String(repair)]);
+    assert.equal(repairs.length, lines.filter(([, , , process]) => process !== null && /^[\w.-]+$/u.test(process)).length);
+    return { lines, repairs };
+  };
+  const first = await look();
+  let last = first;
+  for (let round = 1; last.repairs.length > 0; round += 1) {
     assert.ok(round < 4, "the query shows the same lines again");
-    for (const [record, stored, version, process, number] of left) {
-      if (process === null) continue;
-      const names = { "bpmn_platform.definition_versions": `bpmn_platform.${record}`, "'Score'": `'${process}'`, "version = 2\n": `version = ${String(number)}\n`, "'ff636f7265' AND version = 2": `'${stored}' AND version = ${String(version)}`, ";": " RETURNING version;" };
-      const changed = await store.run(Object.entries(names).reduce((statement, [own, other]) => {
-        assert.ok(statement.includes(own), own);
-        return statement.replace(own, other);
-      }, giveBack!));
-      assert.equal(changed.length, 1, "UPDATE 1");
-    }
-    left = await look();
+    for (const repair of last.repairs) assert.equal((await store.run(repair.replace(/;$/u, " RETURNING version;"))).length, 1, "UPDATE 1");
+    last = await look();
   }
-  return { shown, left, failed };
+  return { shown: first.lines, left: last.lines, failed };
 }
 
 function platform(store: RepairedStore) {
@@ -397,6 +399,17 @@ export function registerSingleRecordRepairContract(
     named();
     await rounds();
     assert.deepEqual([await timers.list(), await state("Check", 2), named()], [whole, "registered", []]);
+  });
+
+  scenario("a name that would end the text of the statement early is shown without one", async (store, { at, deploy }) => {
+    at.isAway = true;
+    assert.equal(await deploy(callingFile({ id: "Check" })), "saved");
+    // The platform takes no file with such a name, so only damage can bring one here.
+    await store.damage({ table: "definition_processes", ...lost, processId: "Check", version: 1, byte: 0x27 }, lost.place);
+    await store.run(`UPDATE bpmn_platform.definition_processes SET declared_json = '["''heck"]' WHERE encode(process_id, 'hex') = '${hex("'heck")}'`);
+    await store.damage({ table: "definition_versions", ...lost, processId: "Check", version: 1 }, lost.place);
+    const line: Line = ["definition_versions", `ff${hex("heck")}`, 1, "'heck", 1];
+    assert.deepEqual(await begin(store), { shown: [line], left: [line], failed: [] });
   });
 
   scenario("a name that fits two first versions is given to neither, of which one is whole", async (store, { at, deploy }) => {

@@ -1,15 +1,21 @@
 /** The backup guide's repairs of a single record in local mode, over the files as the server has them. */
-import { mkdtemp, rm } from "node:fs/promises";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   SqliteDefinitionRepository, SqliteDefinitionScheduleRepository, SqliteDefinitionTimerStartRepository,
 } from "@bpmn-lean/platform-definitions";
 
-import { inLocalMode } from "../../../../scripts/backup-guide-commands.ts";
+import { damagedRecordsQuery, guide, inLocalMode, printedBlocks } from "../../../../scripts/backup-guide-commands.ts";
 import { changeFirstByte } from "../../../foundation/recovery-runtime/test/support/changed-byte.ts";
+import { callingFile } from "./support/calling-files.ts";
+import { decisionPlatform } from "./support/decision-file-platform.ts";
 import { registerSingleRecordRepairContract } from "./support/single-record-repair-contract.ts";
 
 registerSingleRecordRepairContract("the local store", { places: ["index", "table", "index and table"], lostVersion: -1 }, async () => {
@@ -18,7 +24,7 @@ registerSingleRecordRepairContract("the local store", { places: ["index", "table
   const [definitions, timers, schedules] = [new SqliteDefinitionRepository(file), new SqliteDefinitionTimerStartRepository(file), new SqliteDefinitionScheduleRepository(file)];
   const content = new Map<string, Uint8Array>();
   return {
-    definitions, timers, schedules, unreadableText: "CAST(X'ff' AS TEXT)",
+    definitions, timers, schedules, query: damagedRecordsQuery.local, unreadableText: "CAST(X'ff' AS TEXT)",
     artifacts: {
       put: async ({ sha256, bytes }) => { content.set(sha256, Uint8Array.from(bytes)); return { status: "stored" }; },
       get: async (sha256) => content.get(sha256)?.slice() ?? null,
@@ -43,4 +49,41 @@ registerSingleRecordRepairContract("the local store", { places: ["index", "table
       await rm(root, { recursive: true, force: true });
     },
   };
+});
+
+test("a person finds and mends a damaged record of the local store with what the guide prints and the checkout holds", async () => {
+  const checkout = await mkdtemp(join(tmpdir(), "bpmn-lean-single-record-by-hand-"));
+  try {
+    const root = new URL("../../../../", import.meta.url);
+    for (const file of ["scripts/local-database.ts", "deploy/repair"]) await cp(fileURLToPath(new URL(file, root)), join(checkout, file), { recursive: true });
+    const file = join(checkout, ".data", "platform", "definitions.sqlite");
+    await mkdir(join(checkout, ".data", "platform"), { recursive: true });
+    const { deploy, definitions } = decisionPlatform(undefined, file);
+    for (const _ of [1, 2]) assert.equal((await deploy(callingFile({ id: "Score" }), [])).status, "deployed");
+    for (const store of [definitions, new SqliteDefinitionTimerStartRepository(file), new SqliteDefinitionScheduleRepository(file)]) store.close();
+    changeFirstByte(file, { table: "definition_versions", column: "process_id", where: "process_id = 'Score' AND version = 2" }, ["index", "table"]);
+
+    const heading = "Before every repair";
+    const command = "node scripts/local-database.ts .data/platform/definitions.sqlite";
+    const run = (block: string, input = ""): string => {
+      const { status, stdout, stderr } = spawnSync("bash", ["-c", block], { cwd: checkout, encoding: "utf8", input, env: { PATH: process.env["PATH"] } });
+      assert.deepEqual([status, stderr], [0, ""]);
+      return stdout;
+    };
+    const look = (await printedBlocks(guide, heading)).filter((block) => block.startsWith("node "));
+    assert.deepEqual(look.map((block) => block.startsWith(`${command} <`)), [true]);
+    assert.equal(run(command, (await printedBlocks(guide, heading, "sql"))[1]!), "REINDEX\n".repeat(5));
+    const repair = "UPDATE definition_versions SET process_id = 'Score', version = 2 WHERE lower(hex(process_id)) = 'ff636f7265' AND version = 2;";
+    assert.equal(run(look[0]!), `-[ RECORD 1 ]-
+record  | definition_versions
+stored  | ff636f7265
+version | 2
+process | Score
+number  | 2
+repair  | ${repair}
+`);
+    assert.deepEqual([run(command, repair), run(command, repair), run(look[0]!)], ["UPDATE 1\n", "UPDATE 0\n", "(0 rows)\n"]);
+  } finally {
+    await rm(checkout, { recursive: true, force: true });
+  }
 });

@@ -143,7 +143,7 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 
 1. **Was Product 2 updated shortly before?** Then the records are probably whole, above all when many are named at once. Repair nothing and put nothing back. Report the line, or go back to the former release. That one reads the database only as it was before the update, so it needs [the copy from then](#taking-a-backup), and what happened since is lost.
 2. **Otherwise check the disk, and [copy the database](#taking-a-backup) as it is now.** A failing disk mostly shows itself in the log of the PostgreSQL server too.
-3. **Repair the one record,** as the table says. Begin with [what comes before every repair](#before-every-repair), also where the table only says to deploy a file again: it can be all that is needed. The statements run in `psql -X --dbname="$DATABASE"`. Write the names from the log line in place of those here.
+3. **Repair the one record,** as the table says. Begin with [what comes before every repair](#before-every-repair), also where the table only says to deploy a file again: it can be all that is needed. The statements run in `psql -X --dbname="$DATABASE"`, with Compose in `docker compose exec postgresql psql -X --username=bpmn_admin --dbname=bpmn_platform`. Write the names from the log line in place of those here.
 4. **[Put back Product 2's database](#putting-back-product-2s-database)** only where many records are damaged. This is for the whole database and loses what the backup lacks.
 
 | The log line names | What does not go on meanwhile | What to do |
@@ -163,7 +163,7 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 | `incidentAuditEvent` or `workAuditEvent`, with a shared database | The recovery Worker cannot read an audit event. It delivers every event before it, and none after it. The action history cannot be shown. Tasks are claimed, released and completed as before. With `incidentAuditEvent` the pages also take what an operator does with incidents and held steps, and the cancellation of an instance, and answer that the outcome is not known yet. **But the platform sends none of it to the engine** when its request stands behind the event. It sends all of it once the event can be read, however late that is: a cancellation then ends its instance, also when somebody has repaired it meanwhile, and nobody can withdraw it. | Ask the operators to act on no incident or held step and to cancel no instance until this is over. Repair nothing in the database, for the reason in the row above. After an update, report the line, or go back to the former release. Otherwise [put back Product 2's database](#putting-back-product-2s-database) from a backup from before the damage, which also loses the actions recorded since, or report the line. |
 | `processInstanceId`, and the line speaks of the search | An instance found without a record is not taken up. The lists go on saying that instances are missing. | [Begin the search anew](#beginning-the-search-for-instances-anew). |
 
-In local mode, stop the server first and copy the data directory. The tables are in `definitions.sqlite`, without `bpmn_platform.` before their names, and that of the search is `instance_search` in `process-instances.sqlite`. Write `REINDEX` for `REINDEX TABLE`, `0` for `false`, and for whatever stands in place of `x` here: `x` for `convert_to(x, 'UTF8')`, `convert_from(x, 'UTF8')`, `encode(x, 'escape')` and `decode(x, 'escape')`, and `lower(hex(x))` for `encode(x, 'hex')`.
+In local mode, stop the server first and copy the data directory. The statements run in the root directory of the checkout with `node scripts/local-database.ts .data/platform/definitions.sqlite`: paste them, then press Enter and Ctrl-D. The tables have no `bpmn_platform.` before their names there, and that of the search is `instance_search` in `process-instances.sqlite`. Write `0` for `false`, and for whatever stands in place of `x` here: `x` for `convert_to(x, 'UTF8')`, `convert_from(x, 'UTF8')`, `encode(x, 'escape')` and `decode(x, 'escape')`, and `lower(hex(x))` for `encode(x, 'hex')`.
 
 If the log still names the record after its repair, when you started the server and the recovery Workers again, repair nothing more by hand and report the line.
 
@@ -182,66 +182,48 @@ REINDEX TABLE bpmn_platform.definition_timer_starts;
 REINDEX TABLE bpmn_platform.definition_schedules;
 ```
 
-3. **Look for records without their process or version.** This query only reads. It shows the table under `record`, what stands there now as `stored` and `version`, and what belongs there as `process` and `number`.
+In local mode:
 
 ```sql
-WITH versions AS (
-  SELECT own.process_id, own.version, encode(own.process_id, 'hex') AS stored, encode(own.process_id, 'escape') AS process, own.start_capabilities_json AS starts, own.source_sha256 AS file,
-    EXISTS (SELECT 1 FROM bpmn_platform.definition_versions AS one WHERE one.process_id = own.process_id AND one.version = own.version - 1) AS follows,
-    EXISTS (SELECT 1 FROM bpmn_platform.definition_processes AS one WHERE one.process_id = own.process_id AND one.version = own.version) AS declared,
-    EXISTS (SELECT 1 FROM bpmn_platform.definition_engine_registrations AS one WHERE one.process_id = own.process_id AND one.version = own.version) AS answered
-  FROM bpmn_platform.definition_versions AS own
-), named AS (
-  SELECT process_id, version, encode(process_id, 'hex') AS stored, encode(process_id, 'escape') AS process, encode(convert_to(declared_json, 'UTF8'), 'escape') AS names
-  FROM bpmn_platform.definition_processes
-), processes AS (
-  SELECT own.*, replace(own.names, '"' || own.process || '"', '') <> own.names AS fits,
-    EXISTS (SELECT 1 FROM bpmn_platform.definition_versions AS one WHERE one.process_id = own.process_id AND one.version = own.version - 1) AS follows,
-    EXISTS (SELECT 1 FROM bpmn_platform.definition_versions AS one WHERE one.process_id = own.process_id AND one.version = own.version) AS stands
-  FROM named AS own
-), used AS (
-  SELECT process_id, version FROM versions UNION SELECT process_id, version FROM named UNION SELECT process_id, version FROM bpmn_platform.definition_engine_registrations
-), found AS (
-  SELECT 'definition_versions' AS record, damaged.stored, damaged.version, kept.process, kept.version AS number
-  FROM versions AS damaged LEFT JOIN processes AS kept ON kept.fits AND NOT kept.stands
-    AND ((kept.version = damaged.version AND NOT damaged.follows)
-      OR (kept.process = damaged.process AND (kept.version = 1 OR kept.follows) AND damaged.version <> 1 AND NOT damaged.follows))
-  WHERE NOT damaged.declared AND NOT damaged.answered
-  UNION
-  SELECT 'definition_processes', damaged.stored, damaged.version, kept.process, kept.version
-  FROM processes AS damaged JOIN versions AS kept ON NOT kept.declared
-    AND ((kept.version = damaged.version AND NOT damaged.fits AND replace(damaged.names, '"' || kept.process || '"', '') <> damaged.names)
-      OR (kept.process = damaged.process AND damaged.fits AND (kept.version = 1 OR kept.follows) AND damaged.version <> 1 AND NOT damaged.follows))
-  WHERE NOT damaged.stands
-  UNION
-  SELECT 'definition_timer_starts', encode(damaged.process_id, 'hex'), damaged.version, CASE WHEN kept.declared OR kept.answered THEN kept.process END, kept.version
-  FROM bpmn_platform.definition_timer_starts AS damaged LEFT JOIN versions AS kept ON (kept.version = damaged.version OR kept.process_id = damaged.process_id)
-    AND kept.starts LIKE '%"timerStarts":[{%"' || damaged.start_event_id || '"%'
-    AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_timer_starts AS one WHERE one.process_id = kept.process_id AND one.version = kept.version)
-  WHERE NOT EXISTS (SELECT 1 FROM used WHERE used.process_id = damaged.process_id AND used.version = damaged.version)
-  UNION
-  SELECT 'definition_schedules', encode(damaged.process_id, 'hex'), damaged.version, CASE WHEN kept.declared OR kept.answered THEN kept.process END, kept.version
-  FROM bpmn_platform.definition_schedules AS damaged LEFT JOIN versions AS kept ON (kept.version = damaged.version OR kept.process_id = damaged.process_id)
-    AND kept.file = damaged.source_sha256
-  WHERE NOT EXISTS (SELECT 1 FROM used WHERE used.process_id = damaged.process_id AND used.version = damaged.version)
-), counted AS (
-  SELECT found.*, count(*) OVER (PARTITION BY record, stored, version) + count(*) OVER (PARTITION BY record, process, number) = 2 AS fits FROM found
-)
-SELECT DISTINCT record, stored, version, CASE WHEN fits THEN process END AS process, CASE WHEN fits AND process IS NOT NULL THEN number END AS number
-FROM counted ORDER BY record, stored, version;
+REINDEX definition_versions;
+REINDEX definition_processes;
+REINDEX definition_engine_registrations;
+REINDEX definition_timer_starts;
+REINDEX definition_schedules;
 ```
 
-4. **Write back each line that has a `process`:** `process` and `number` into the table that it names, with `stored` and `version` of the same line behind `WHERE`. PostgreSQL has to answer `UPDATE 1`. `UPDATE 0` means that something was mistyped.
+3. **Look for records without their process or version,** in the root directory of the checkout or of the bundle. The [query](../deploy/repair/find-damaged-records.sql) only reads. If `psql` runs on another computer, copy this one file there, under the same path. With the settings [from below](#what-to-set-first):
 
-```sql
-UPDATE bpmn_platform.definition_versions SET process_id = decode('Score', 'escape'), version = 2
-WHERE encode(process_id, 'hex') = 'ff636f7265' AND version = 2;
+```sh
+psql -X --expanded --dbname="${DATABASE:?}" --file=deploy/repair/find-damaged-records.sql
 ```
 
-5. **Run the query again,** and write back what it shows now, until no line has a `process`.
-6. **Write nothing for a line without a `process`, and report it.** Such a record can even be whole: that of a version that has waited since before an update can look the same. If the log names it and other versions wait for it, only [putting back Product 2's database](#putting-back-product-2s-database), in local mode [the whole data directory](#local-mode), from a copy from before the damage ends the wait. That loses what happened since.
+With Compose:
+
+```sh
+docker compose exec -T postgresql psql -X --expanded --username=bpmn_admin --dbname=bpmn_platform < deploy/repair/find-damaged-records.sql
+```
+
+In local mode:
+
+```sh
+node scripts/local-database.ts .data/platform/definitions.sqlite < deploy/repair/find-damaged-records.local.sql
+```
+
+| It shows | What that is |
+|---|---|
+| `record` | the table |
+| `stored`, `version` | what stands there now, the process as the hexadecimal digits of its bytes |
+| `process`, `number` | the process and the version that belong there, empty where that is not certain |
+| `repair` | the statement that writes these two back |
+
+4. **Run each `repair` as it stands,** after you have compared it with the lines above it. The answer has to be `UPDATE 1`. `UPDATE 0` means that it was written back already. Report anything else.
+5. **Run the query again,** and what it shows now under `repair`, until no `repair` is left.
+6. **Write nothing for a record without a `repair`, and report it.** Such a record can even be whole: that of a version that has waited since before an update can look the same. If the log names it and other versions wait for it, only [putting back Product 2's database](#putting-back-product-2s-database), in local mode [the whole data directory](#local-mode), from a copy from before the damage ends the wait. That loses what happened since.
 7. **Start the servers and the recovery Workers again.** What waited comes into use by itself, which can take five minutes.
 8. **Open the page of the record.** Go on with the repair in the table if the page still lacks it or the log names it again.
+
+If the servers went on after the damage, a version that waited can have come into use too early. Its page can then show that it calls an older version of another process than it should: deploy its file again. Or it stands in the list under a wrong number, such as 130 after 2: nothing here repairs that, so report it.
 
 If the query shows nothing, that does not prove that nothing is damaged. It cannot see a name or a number that became that of another record.
 

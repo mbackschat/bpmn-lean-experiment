@@ -8,6 +8,7 @@ import {
   PostgresqlDefinitionsRecoveryCandidateSource, PostgresqlEngineRegistrationRecoveryStep, PostgresqlTimerStartRecoveryStep,
 } from "@bpmn-lean/platform-definitions";
 
+import { damagedRecordsQuery } from "../../../../../scripts/backup-guide-commands.ts";
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 import { registerSingleRecordRepairContract } from "../support/single-record-repair-contract.ts";
 
@@ -31,7 +32,7 @@ if (baseUrl === undefined) {
     const artifacts = new PostgresqlExactArtifactStore(runtime);
     const candidates = new PostgresqlDefinitionsRecoveryCandidateSource(runtime);
     return {
-      artifacts, unreadableText: "decode('ff', 'hex')",
+      artifacts, query: damagedRecordsQuery.shared, unreadableText: "decode('ff', 'hex')",
       definitions: new PostgresqlDefinitionRepository(runtime),
       timers: new PostgresqlDefinitionTimerStartRepository(runtime),
       schedules: new PostgresqlDefinitionScheduleRepository(runtime),
