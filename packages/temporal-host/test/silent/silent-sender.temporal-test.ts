@@ -52,6 +52,9 @@ test("the Signal of an instance that no Worker can replay once it offered it rea
   const population = await createdPopulation(client, queue, queue, config);
   const chain = client.workflow.getHandle(thrower);
   const start = { kind: "start", commandId: "start", variables: [] };
+  // One limit for all waits together, before the test's own, so that a wait that ends says for what.
+  const over = Date.now() + 155_000;
+  const reached: typeof until = (label, read, done) => until(label, read, done, over - Date.now());
 
   await servedBy(connection, queue, [], () => servedBy(connection, throwersQueue, [], async () => {
     for (const [index, program] of [listening, throwing, await startedBy("message", "M")].entries()) {
@@ -62,14 +65,14 @@ test("the Signal of an instance that no Worker can replay once it offered it rea
       start: { ...start, instanceId: "listener" } })).outcome, "committed");
     assert.equal((await throwers.start({ workflowId: thrower, program: throwing, config, population: { population: queue, deploymentId: 2 },
       start: { ...start, instanceId } })).outcome, "committed");
-    await until("the listener in the registry", () => population.standing(), ({ waiting }) => waiting?.instances.held === 1);
+    await reached("the listener in the registry", () => population.standing(), ({ waiting }) => waiting?.instances.held === 1);
   }));
 
   // Nobody serves the ingress while the Signal is thrown, so it stands in the instance's offer alone.
   await servedBy(connection, throwersQueue, [], async () => {
-    const completed = throwers.command(thrower, completeTask("complete-Before", "Before", 1));
-    await until("the offer", async () => (await chain.describe()).raw.pendingActivities ?? [], (pending) => pending.some(({ activityType }) => activityType?.name === "offerEmit"));
-    assert.equal((await completed).outcome, "committed");
+    // Its answer waits for the ingress to take the offer, and who sent it may hear that its Worker went. The offer proves the commit.
+    throwers.command(thrower, completeTask("complete-Before", "Before", 1)).catch(() => undefined);
+    await reached("the offer", async () => (await chain.describe()).raw.pendingActivities ?? [], (pending) => pending.some(({ activityType }) => activityType?.name === "offerEmit"));
   });
 
   const { engine, waiting } = workerParts({ taskQueue: throwersQueue, effects: [], scriptTimeoutMs: 1_000 });
@@ -79,20 +82,24 @@ test("the Signal of an instance that no Worker can replay once it offered it rea
     await assert.rejects(throwers.hostView(thrower), "no Worker can replay it");
     await servedBy(connection, queue, [], async () => {
       const began = performance.now();
-      // Its caller may hear that the population stands; what became of the Message its record tells.
+      const after = (): string => `after ${String(Math.round(performance.now() - began))} ms`;
+      await reached("the listener went on", () => processes.hostView(listener), hasUserTask("Next"));
+      context.diagnostic(`the Signal arrived ${after()}`);
+      // Sent only now, since one sent before the offer came again could go first. Its caller may hear that the population stands; its record tells what became of it.
       population.command("publish", { commandId: "behind", address: { name: "M" }, criteria: [], variables: [], mode: "any" }).catch(() => undefined);
-      await until("the listener went on", () => processes.hostView(listener), hasUserTask("Next"), 90_000);
-      const told = await until("the Message behind it", () => population.result("behind"), ({ kind }) => kind === "settled", 90_000);
-      context.diagnostic(`the Signal arrived and the Message behind it was answered after ${String(Math.round(performance.now() - began))} ms`);
+      const told = await reached("the Message behind it", () => population.result("behind"), ({ kind }) => kind === "settled");
+      context.diagnostic(`the Message behind it was answered ${after()}`);
       assert.ok(told.kind === "settled" && "resolution" in told.answer, JSON.stringify(told));
       assert.equal((told.answer.resolution as { readonly kind?: string }).kind, "fanOut");
       // As the ingress does it, of a revision that the instance never handed over, so that it changes nothing there.
       const workersClient = new Client({ connection, namespace: client.options.namespace });
       await new MockActivityEnvironment(undefined, { client: workersClient }).run(createPopulationActivities().refuseRegistration,
         { workflowId: thrower, refusal: { revision: 1_000, code: "host.population.registryShardFull" } });
-      const { events } = await chain.fetchHistory();
-      assert.deepEqual(events?.flatMap(({ workflowExecutionSignaledEventAttributes: told }) => told?.signalName ?? []), ["emitSettled", "registrationRefused"],
-        "it is told once that its Signal is dealt with");
+      // The server writes a Signal only once no Workflow Task is under way, and each failing one of the thrower's is until its 30 s are over.
+      const signals = await reached("both Signals in the thrower's history", async () => (await chain.fetchHistory()).events?.flatMap(
+        ({ workflowExecutionSignaledEventAttributes: told }) => told?.signalName ?? []) ?? [], (names) => names.includes("registrationRefused"));
+      assert.deepEqual(signals, ["emitSettled", "registrationRefused"], "it is told once that its Signal is dealt with");
+      context.diagnostic(`the thrower's history held both Signals ${after()}`);
     });
   }));
   assert.equal((await chain.describe()).status.name, "RUNNING", "it goes on once a Worker can replay it");
