@@ -45,6 +45,15 @@ test("rejects escaped-equivalent duplicate keys in a Work response", async () =>
   await assert.rejects(client.listTasks(), WorkProtocolError);
 });
 
+test("a list comes with its age where the server tells it, and not with half of one", async () => {
+  const told = { "Bpmn-Projection-Observed-After-Epoch-Ms": "1000", "Bpmn-Projection-Now-Epoch-Ms": "6000", "Bpmn-Projection-Max-Age-Ms": "30000" };
+  const listed = async (headers: object) => await new WorkApiClient("https://platform.example", async () => Response.json({ tasks: [] }, { headers: { ...headers } })).listTasks();
+  const { age, ...list } = await listed(told);
+  assert.deepEqual([list, age?.oldestEpochMs, age?.freshForMs], [{ tasks: [] }, 1_000, 25_000]);
+  assert.deepEqual(await listed({}), { tasks: [] });
+  await assert.rejects(listed({ ...told, "Bpmn-Projection-Now-Epoch-Ms": "soon" }), WorkProtocolError);
+});
+
 test("reads the negative Integers of a structured form, and none beside them", async () => {
   const detail = structuredDetail({ minimum: -10, maximum: -1, defaultValue: -3 }, 50);
   assert.deepEqual(await clientReturning(detail).getTask(taskId), detail);

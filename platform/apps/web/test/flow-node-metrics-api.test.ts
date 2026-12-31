@@ -79,6 +79,13 @@ test("performs one exact bodyless GET and strictly decodes its exact definition"
   assert.equal(headers.get("content-type"), null);
 });
 
+test("the metrics come with their age where the server tells it", async () => {
+  const headers = { "Bpmn-Projection-Observed-After-Epoch-Ms": "1000", "Bpmn-Projection-Now-Epoch-Ms": "6000", "Bpmn-Projection-Max-Age-Ms": "30000" };
+  const client = new FlowNodeMetricsApiClient("https://platform.example", async () => Response.json(availableResult(), { headers }));
+  const { age, ...result } = await client.get(definition);
+  assert.deepEqual([result, age?.oldestEpochMs, age?.freshForMs], [availableResult(), 1_000, 25_000]);
+});
+
 test("rejects duplicate decoded keys and nested private fields before returning metrics", async () => {
   const duplicate = new FlowNodeMetricsApiClient("https://platform.test", async () =>
     new Response('{"kind":"unavailable","kind":"unavailable","reason":"flowNodeMetricsUnavailable"}', {

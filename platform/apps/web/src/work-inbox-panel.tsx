@@ -45,6 +45,7 @@ import styles from "./work-inbox.module.css";
 import { EntryMark } from "./entry-mark.tsx";
 import { FindEntries } from "./find-entries.tsx";
 import { taskSearchResult } from "./list-search.ts";
+import { useOldSince } from "./answer-age.ts";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
 import { AgedReadings, CheckedInstances, LostRecords, NewInstances, NotReadAgain, OldReading, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
@@ -104,6 +105,7 @@ export function WorkInboxPanel({
   });
   // The page's own first reading is not one of the clock, which so does not count its failure.
   const isTold = tasks.data !== undefined && (isFailing || (isOld && tasks.isError));
+  const oldSinceEpochMs = useOldSince(tasks.data?.age);
   const routeTask = navigation?.search.task;
   const listed = navigation === undefined ? localSelected
     : routeTask === undefined ? null
@@ -401,7 +403,7 @@ export function WorkInboxPanel({
       {result === null ? null : <WhyMissing reasons={result.reasons} />}
       <OldReading sinceMs={isReadingOld && !isTold ? tasks.dataUpdatedAt : null} />
       <NotReadAgain sinceMs={isTold ? tasks.dataUpdatedAt : null} />
-      <AgedReadings aged={tasks.data?.aged} />
+      <AgedReadings aged={tasks.data?.aged} oldSinceEpochMs={isTold || isReadingOld ? null : oldSinceEpochMs} />
       <OmittedEntries entries={[{ name: find === undefined ? "tasks" : "matching tasks", shown: tasks.data?.tasks.length, omitted: tasks.data?.omittedTasks }]}>
         Those you have claimed come first, then the highest priority, then the Process instances that the platform has known longest. {find === undefined
           ? "The others appear as those before them are done. The search above finds them too."
@@ -411,7 +413,7 @@ export function WorkInboxPanel({
       {tasks.data?.unrecordedInstances === undefined ? null : <UnrecordedInstances />}
       <LostRecords count={tasks.data?.lostRecords} entries="tasks may be missing here">Operators find on the Incidents page what can be done.</LostRecords>
       {find === undefined && tasks.data?.tasks.length === 0 && tasks.data.unsupportedTasks === undefined && tasks.data.unread === undefined && tasks.data.unrecordedInstances === undefined && tasks.data.lostRecords === undefined
-        ? <p>{tasks.data.aged === undefined ? "No current tasks." : "There were no open tasks then."}</p>
+        ? <p>{tasks.data.aged === undefined && oldSinceEpochMs === null ? "No current tasks." : "There were no open tasks then."}</p>
         : null}
       {tasks.data === undefined || tasks.data.tasks.length === 0 ? null : (
         <div className={styles.taskTable}>

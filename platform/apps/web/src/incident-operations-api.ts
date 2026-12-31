@@ -50,11 +50,13 @@ import type {
   PublicUnknownInstances,
 } from "@bpmn-lean/platform-contracts";
 
+import { withAge } from "./answer-age.ts";
+import type { Aging } from "./answer-age.ts";
 import { browserFetch } from "./browser-fetch.ts";
 
 export type IncidentOperationsApi = Readonly<{
   /** The list, or with `find` its matching incidents and held steps. */
-  listIncidents(find?: string): Promise<PublicIncidentSnapshot>;
+  listIncidents(find?: string): Promise<Aging<PublicIncidentSnapshot>>;
   /** The instances the engine itself fails to carry on, which it is asked for with every call. */
   listFailingInstances(): Promise<PublicFailingInstances>;
   /** How many histories lack steps and how many may come to. */
@@ -112,11 +114,15 @@ export class IncidentOperationsApiClient implements IncidentOperationsApi {
     this.#fetch = fetcher ?? browserFetch;
   }
 
-  async listIncidents(find?: string): Promise<PublicIncidentSnapshot> {
+  async listIncidents(find?: string): Promise<Aging<PublicIncidentSnapshot>> {
     const response = await this.#get(incidentsPath(find));
+    const cameAtMs = performance.now();
     const decoded = await decodeJson(
       response,
-      decodeIncidentListApiResponse,
+      (value) => {
+        const answer = decodeIncidentListApiResponse(value);
+        return "error" in answer ? answer : withAge(answer, response.headers, cameAtMs);
+      },
       "Incident collection response",
     );
     if (hasError(decoded)) {

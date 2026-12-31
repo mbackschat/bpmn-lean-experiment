@@ -19,6 +19,8 @@ import type {
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
+import { withAge } from "./answer-age.ts";
+import type { Aging } from "./answer-age.ts";
 import { browserFetch } from "./browser-fetch.ts";
 import { LatestRequest } from "./latest-request.ts";
 
@@ -37,7 +39,7 @@ export type ExecutionPublicationDownload = Readonly<{
 }>;
 
 /** In local mode nobody reads an instance in the background. Such a server does not say how fresh its reading is, and a shared one always does. */
-export type ShownExecution = ExecutionPublicationExport & Readonly<{ inLocalMode: boolean }>;
+export type ShownExecution = Aging<ExecutionPublicationExport & Readonly<{ inLocalMode: boolean }>>;
 
 export type ProcessExecutionApi = Readonly<{
   getComplete(instance: PublicProcessInstanceIdentity): Promise<ShownExecution>;
@@ -113,6 +115,7 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
         afterRevision,
         limit: publicationPageLimit,
       })), { headers: { accept: jsonMediaType } });
+      const cameAtMs = performance.now();
       this.#requireCurrent(this.#publicationRequests, generation);
       if (response.status !== 200) await this.#throwApiError(response);
       const value = await readStrictJson(response);
@@ -151,10 +154,10 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
           current: page.current,
         };
         try {
-          return {
+          return withAge({
             ...decodeExecutionPublicationExport(candidate, identity),
             inLocalMode: !response.headers.has(ProjectionFreshnessHttpHeader.ObservedAfterEpochMs),
-          };
+          }, response.headers, cameAtMs);
         } catch (cause: unknown) {
           throw new ProcessExecutionProtocolError(
             "complete execution publication violates the public contract",

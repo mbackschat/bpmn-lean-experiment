@@ -225,6 +225,18 @@ test("a list says how old it is and how much of it is shown, and an old empty on
   assert.doesNotMatch(silent, /No current incidents/u);
 });
 
+test("a list that has become old on the page says so in one line, and an empty one is not called empty now", () => {
+  const old = render({ oldSinceEpochMs: Date.UTC(2026, 11, 31, 9) });
+  assert.match(old, /The oldest reading behind this list is from <time dateTime="2026-12-31T09:00:00\.000Z">[^<]*<\/time>\. What the list shows may have changed since\./u);
+  assert.match(old, /There were no incidents then\./u);
+  assert.doesNotMatch(old, /No current incidents|Nothing has been read from the engine/u, "the page knows of no silence");
+  for (const told of [{ notReadSinceMs: 1 }, { oldSinceMs: 1 }]) {
+    assert.doesNotMatch(render({ oldSinceEpochMs: 1, ...told }), /The oldest reading behind/u, "another line says how old it is");
+  }
+  const aged = { processInstances: 3, ofProcessInstances: 512, oldestEpochMs: 1, nothingReadSinceEpochMs: null };
+  assert.doesNotMatch(render({ oldSinceEpochMs: 1, aged }), /The oldest reading behind/u, "the server's own line tells more");
+});
+
 test("a search tells its result above everything else and never calls the page empty", () => {
   const found = render({ find: "charge", result: { sentence: "Found: 2 incidents.", reasons: [] }, incidents: [incident], omitted: { incidents: 1 } });
   assert.match(found, /Find an incident or held step<input[^>]*value="charge".*role="status">Found: 2 incidents\..*1 of 2 matching incidents are shown\..*Add a word to see fewer\..*aria-label="Matching incidents"/su);

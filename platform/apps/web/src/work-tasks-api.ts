@@ -28,6 +28,8 @@ import type {
   WirePosition,
 } from "@bpmn-lean/platform-contracts";
 
+import { withAge } from "./answer-age.ts";
+import type { Aging } from "./answer-age.ts";
 import { browserFetch } from "./browser-fetch.ts";
 
 export class WorkApiError extends Error {
@@ -70,8 +72,8 @@ export class WorkApiClient {
     this.#fetch = fetcher ?? browserFetch;
   }
 
-  async listTasks(find?: string): Promise<WorkTaskSnapshot> {
-    return await this.#get(workTasksPath(find), decodeWorkTaskSnapshot, "Work task snapshot");
+  async listTasks(find?: string): Promise<Aging<WorkTaskSnapshot>> {
+    return await this.#get(workTasksPath(find), (value, headers, cameAtMs) => withAge(decodeWorkTaskSnapshot(value), headers, cameAtMs), "Work task snapshot");
   }
 
   async getTask(taskId: PublicWorkTaskId): Promise<PublicTaskDetail> {
@@ -132,14 +134,15 @@ export class WorkApiClient {
 
   async #get<Result>(
     path: string,
-    decoder: (value: unknown) => Result,
+    decoder: (value: unknown, headers: Headers, cameAtMs: number) => Result,
     label: string,
   ): Promise<Result> {
     const response = await this.#fetch(this.#url(path), {
       headers: { accept: "application/json" },
     });
+    const cameAtMs = performance.now();
     if (response.status !== 200) return this.#throwApiError(response);
-    return decodeJson(response, decoder, label);
+    return decodeJson(response, (value) => decoder(value, response.headers, cameAtMs), label);
   }
 
   #json(path: string, method: "PUT", body: unknown): Promise<Response> {

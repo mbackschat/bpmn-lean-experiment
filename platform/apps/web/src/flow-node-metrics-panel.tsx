@@ -10,6 +10,7 @@ import {
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
+import { useOldSince } from "./answer-age.ts";
 import { DefinitionDiagram } from "./definition-diagram.tsx";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import type { FlowNodeMetricsApi } from "./flow-node-metrics-api.ts";
@@ -22,7 +23,7 @@ import {
   stoppedInstanceTexts,
 } from "./flow-node-metrics-projection.ts";
 import { RefreshNote } from "./refresh-note.tsx";
-import { NotReadAgain, OldReading } from "./unread-instances.tsx";
+import { NotReadAgain, OldPart, OldReading } from "./unread-instances.tsx";
 import styles from "./flow-node-metrics-panel.module.css";
 
 export type FlowNodeMetricsPanelProps = Readonly<{
@@ -39,6 +40,7 @@ export function FlowNodeMetricsPanel({
   metricsApi,
 }: FlowNodeMetricsPanelProps) {
   const { shown, failure, isRefused, isRefreshing, oldSinceMs, notReadSinceMs, readNow } = useFlowNodeMetrics(metricsApi, definition, active);
+  const oldSinceEpochMs = useOldSince(shown?.age);
   const heading = useRef<HTMLHeadingElement>(null);
   const unavailableAlert = useRef<HTMLParagraphElement>(null);
   const [mode, setMode] = useState<FlowNodeMetricMode>(FlowNodeMetricMode.Frequency);
@@ -89,6 +91,12 @@ export function FlowNodeMetricsPanel({
       {isRefreshing ? <RefreshNote>Loading later metrics…</RefreshNote> : null}
       <OldReading sinceMs={oldSinceMs} what="This set of metrics" />
       <NotReadAgain sinceMs={notReadSinceMs} what="This set of metrics" />
+      <OldPart
+        sinceEpochMs={oldSinceMs === null && notReadSinceMs === null ? oldSinceEpochMs : null}
+        what="These metrics are"
+        // The button goes with the answer, and the focus is not to go with it.
+        onReadAgain={() => { heading.current?.focus(); readNow(); }}
+      >Process instances may have gone on since.</OldPart>
 
       {loadState === "loading" ? (
         <p className={styles.loading} role="status">Loading process metrics…</p>

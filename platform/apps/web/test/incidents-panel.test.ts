@@ -49,6 +49,25 @@ test("it looks again after five seconds while an entry is awaited or a reading i
   }
 });
 
+test("it looks again before its oldest reading is too old, and tells since when the list may have changed where no answer comes", async (t) => {
+  t.mock.method(performance, "now", () => Date.now());
+  const snapshot = (oldestEpochMs: number) => ({ incidents: [], age: { oldestEpochMs, freshForMs: 10_000, cameAtMs: Date.now() } });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: opened });
+  const page = await open(t, snapshot(1));
+  await page.pass(7_999);
+  assert.equal(page.state.lists, 1);
+  page.state.isAway = true;
+  await page.pass(1);
+  assert.deepEqual([page.state.lists, page.props().oldSinceEpochMs], [2, null]);
+  await page.pass(2_000);
+  assert.equal(page.props().oldSinceEpochMs, 1);
+  page.state.isAway = false;
+  page.state.snapshot = { incidents: [], age: { oldestEpochMs: 2, freshForMs: 10_000, cameAtMs: Date.now() + 6_000 } };
+  await page.pass(6_000);
+  assert.deepEqual([page.state.lists, page.props().oldSinceEpochMs], [3, null]);
+  page.leave();
+});
+
 test("nothing is read while the person is at another tab, and at once when the person comes back", async (t) => {
   const page = await open(t);
   page.browser.look(false);

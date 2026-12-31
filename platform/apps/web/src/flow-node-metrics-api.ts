@@ -12,6 +12,8 @@ import type {
   FlowNodeMetricsResult,
 } from "@bpmn-lean/platform-contracts";
 
+import { withAge } from "./answer-age.ts";
+import type { Aging } from "./answer-age.ts";
 import { browserFetch } from "./browser-fetch.ts";
 import { snapshotExactDefinition } from "./exact-definition.ts";
 
@@ -19,7 +21,7 @@ const jsonMediaType = "application/json";
 export const FlowNodeMetricsResponseByteLimit = 1_048_576;
 
 export type FlowNodeMetricsApi = Readonly<{
-  get(definition: DeployedDefinitionVersion): Promise<FlowNodeMetricsResult>;
+  get(definition: DeployedDefinitionVersion): Promise<Aging<FlowNodeMetricsResult>>;
 }>;
 
 export class FlowNodeMetricsApiError extends Error {
@@ -55,7 +57,7 @@ export class FlowNodeMetricsApiClient implements FlowNodeMetricsApi {
     this.#fetch = fetcher ?? browserFetch;
   }
 
-  async get(requestedDefinition: DeployedDefinitionVersion): Promise<FlowNodeMetricsResult> {
+  async get(requestedDefinition: DeployedDefinitionVersion): Promise<Aging<FlowNodeMetricsResult>> {
     const definition = snapshotExactDefinition(requestedDefinition);
     const response = await this.#fetch(new URL(flowNodeMetricsPath(
       definition.processId,
@@ -64,9 +66,10 @@ export class FlowNodeMetricsApiClient implements FlowNodeMetricsApi {
       method: "GET",
       headers: { accept: jsonMediaType },
     });
+    const cameAtMs = performance.now();
     if (response.status === 200) {
       try {
-        return decodeFlowNodeMetricsResult(await readStrictJson(response), definition);
+        return withAge(decodeFlowNodeMetricsResult(await readStrictJson(response), definition), response.headers, cameAtMs);
       } catch (cause: unknown) {
         if (cause instanceof FlowNodeMetricsProtocolError) throw cause;
         throw new FlowNodeMetricsProtocolError(

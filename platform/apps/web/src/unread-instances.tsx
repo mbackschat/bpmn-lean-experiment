@@ -1,6 +1,6 @@
 import { isFailedReading, UnreadCause } from "@bpmn-lean/platform-contracts";
 import type { AwaitedReading, PublicAgedReadings, PublicUnreadInstance, PublicUnreadInstances } from "@bpmn-lean/platform-contracts";
-import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
+import { Button, ButtonVariant, DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import type { ReactNode } from "react";
 
@@ -50,9 +50,18 @@ export function awaitsReadings(unread: PublicUnreadInstances | null | undefined)
 /**
  * The line that says how old a list is. It stands before the entries, because a person judges them by it. Only that the
  * engine is silent is announced: on a busy platform the other changes with every reading.
+ *
+ * `aged` is what the server tells of a list that was old when it gave it. One that has become so on the page since holds a reading of
+ * `oldSinceEpochMs`, and nobody has counted how many more are as old.
  */
-export function AgedReadings({ aged }: Readonly<{ aged: PublicAgedReadings | null | undefined }>) {
-  if (aged === null || aged === undefined) return null;
+export function AgedReadings({ aged, oldSinceEpochMs }: Readonly<{ aged: PublicAgedReadings | null | undefined; oldSinceEpochMs: number | null }>) {
+  if (aged === null || aged === undefined) {
+    return oldSinceEpochMs === null ? null : (
+      <div className={styles.notices} data-ui="aged-readings">
+        <p>The oldest reading behind this list is from <Since epochMs={oldSinceEpochMs} />. What the list shows may have changed since.</p>
+      </div>
+    );
+  }
   const { processInstances, ofProcessInstances, oldestEpochMs, nothingReadSinceEpochMs } = aged;
   return (
     <div className={styles.notices} data-ui="aged-readings">
@@ -118,6 +127,16 @@ export function NotReadAgain({ sinceMs, what = "This list", children }: Readonly
   return sinceMs === null ? null : (
     <div className={styles.notices} data-ui="not-read-again">
       <p role="status">{what} could not be read again since <Since epochMs={sinceMs} />. It is shown as it was then.{children}</p>
+    </div>
+  );
+}
+
+/** The line about a part of a page that is not read again by itself and has become old there, with the button to do so. */
+export function OldPart({ sinceEpochMs, what, children, onReadAgain }: Readonly<{ sinceEpochMs: number | null; what: string; children: ReactNode; onReadAgain: () => void }>) {
+  return sinceEpochMs === null ? null : (
+    <div className={styles.notices} data-ui="old-part">
+      <p>{what} as of <Since epochMs={sinceEpochMs} />. {children}</p>
+      <div><Button variant={ButtonVariant.Secondary} onPress={onReadAgain}>Read again</Button></div>
     </div>
   );
 }

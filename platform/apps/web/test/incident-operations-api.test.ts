@@ -151,6 +151,15 @@ test("sends a release under its ID and takes only the answer to that one", async
   }
 });
 
+test("a list comes with its age where the server tells it, and not with half of one", async () => {
+  const told = { "Bpmn-Projection-Observed-After-Epoch-Ms": "1000", "Bpmn-Projection-Now-Epoch-Ms": "6000", "Bpmn-Projection-Max-Age-Ms": "30000" };
+  const listed = async (headers: object) => await new IncidentOperationsApiClient("https://platform.example", async () => Response.json({ incidents: [] }, { headers: { ...headers } })).listIncidents();
+  const { age, ...list } = await listed(told);
+  assert.deepEqual([list, age?.oldestEpochMs, age?.freshForMs], [{ incidents: [] }, 1_000, 25_000]);
+  assert.deepEqual(await listed({}), { incidents: [] });
+  await assert.rejects(listed({ ...told, "Bpmn-Projection-Now-Epoch-Ms": "soon" }), IncidentOperationsProtocolError);
+});
+
 test("rejects private and nested identity drift", async () => {
   const client = clientReturning(200, {
     incidents: [{ ...incident, locator: { kind: "private" } }],

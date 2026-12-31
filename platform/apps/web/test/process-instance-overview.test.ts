@@ -18,7 +18,7 @@ const fired = {
   transitions: [{ revision: 7, role: { kind: "input", input: "timerFire" }, element: "BoundaryTimer_Review", sourceType: "boundaryEvent" }],
 } as const satisfies CommittedTransitionBatch;
 const gap = { afterRevision: 2, throughRevision: 6, noticedAtEpochMs: 1_000 };
-const { ExecutionOverview, ReleasedNote, TakenUpNote } = await loadOverview();
+const { ExecutionOverview, OldInstanceNote, ReleasedNote, TakenUpNote } = await loadOverview();
 
 const render = (gaps: readonly ExecutionHistoryGap[], batches: readonly CommittedTransitionBatch[]): string => renderToStaticMarkup(createElement(ExecutionOverview, {
   download: { hasFailed: false, isPending: false, start: () => undefined }, instance: { processInstanceId: "order-1", definition },
@@ -28,6 +28,16 @@ const render = (gaps: readonly ExecutionHistoryGap[], batches: readonly Committe
 test("the Overview names the revisions that are missing, and says nothing where none is", () => {
   assert.match(render([gap], [fired]), /<dt>History<\/dt><dd><code>Incomplete: revisions 3 to 6 missing \(see the History tab\)<\/code><\/dd>/u);
   assert.doesNotMatch(render([], [fired]), /Incomplete|<dt>History/u);
+});
+
+test("a page that was left open says as of when it shows a running instance, and nothing of one that is over or was just read", () => {
+  const note = (ageMs: number, status = "running") => renderToStaticMarkup(createElement(OldInstanceNote, {
+    publication: { age: { oldestEpochMs: Date.UTC(2026, 11, 31, 9), freshForMs: 30_000, cameAtMs: performance.now() - ageMs }, current: { revision: 7, state: { status } } },
+    released: false, onReadAgain: () => undefined,
+  })).replaceAll("<!-- -->", "");
+  assert.match(note(30_000), /This Process instance is shown as of <time dateTime="2026-12-31T09:00:00\.000Z">[^<]*<\/time>\. It may have gone on since\..*>Read again<\/button>/u);
+  assert.equal(note(10_000), "");
+  assert.equal(note(600_000, "completed"), "");
 });
 
 test("the list of Timer firings says that some may be missing where the history is incomplete, also when it shows none", () => {
@@ -71,7 +81,7 @@ test("a download of the history that failed is told at its button, beside all th
 });
 
 /** Builds the page without the tabs, whose diagram and links need a browser. */
-async function loadOverview(): Promise<Readonly<{ ExecutionOverview: ComponentType<Record<string, unknown>>; TakenUpNote: ComponentType; ReleasedNote: ComponentType<Record<string, unknown>> }>> {
+async function loadOverview(): Promise<Readonly<{ ExecutionOverview: ComponentType<Record<string, unknown>>; TakenUpNote: ComponentType; OldInstanceNote: ComponentType<Record<string, unknown>>; ReleasedNote: ComponentType<Record<string, unknown>> }>> {
   const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
   const tabs = /process-instance-execution-diagram|process-operator-history|process-description-link/u;
   const built = await build({

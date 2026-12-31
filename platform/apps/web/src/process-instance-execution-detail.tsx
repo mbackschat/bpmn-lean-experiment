@@ -17,6 +17,7 @@ import {
   WorkspaceTabs,
 } from "@bpmn-lean/platform-ui-kit";
 
+import { useOldSince } from "./answer-age.ts";
 import { CancelProcessDialog } from "./cancel-process-dialog.tsx";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { retainedIncidentActionLabel } from "./incident-action-operation.ts";
@@ -24,7 +25,7 @@ import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import { isKnownOver } from "./instance-cancellation.ts";
 import { MuePreviewAlphaProgress } from "./mue-preview-alpha-progress.tsx";
 import type { OperatorAuditApi } from "./operator-audit-api.ts";
-import type { ProcessExecutionApi } from "./process-execution-api.ts";
+import type { ProcessExecutionApi, ShownExecution } from "./process-execution-api.ts";
 import { ProcessExecutionDetailLoadKind } from "./process-execution-detail-load.ts";
 import type { ProcessExecutionDetailLoadState, ProcessExecutionDetailSelection } from "./process-execution-detail-load.ts";
 import { ProcessInstanceExecutionDiagram } from "./process-instance-execution-diagram.tsx";
@@ -37,6 +38,7 @@ import { findProcessShowcase } from "./process-showcase-catalog.ts";
 import { currentStatus, processStopLabels, releasedLabel, stopReasonText } from "./process-stop-label.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { InstanceSignalFailures } from "./signal-failure-note.tsx";
+import { OldPart } from "./unread-instances.tsx";
 import { owedFocus, queueFocus } from "./queued-focus.ts";
 import type { FocusOwed } from "./queued-focus.ts";
 import { useExecutionDownload } from "./use-execution-download.ts";
@@ -246,6 +248,9 @@ function ProcessInstanceExecutionDetail({
         </div>
       ) : null}
       <ExecutionAvailability state={state} focusOwed={focusOwed} />
+      {state.kind !== ProcessExecutionDetailLoadKind.Current ? null
+        // The button goes with the answer, and the focus is not to go with it.
+        : <OldInstanceNote publication={state.publication} released={released !== null} onReadAgain={() => { heading.current?.focus(); onReadAgain(); }} />}
       {state.kind === ProcessExecutionDetailLoadKind.Failed
         ? <UnknownStateNote cancellation={cancellation} current={current} released={released !== null} />
         : null}
@@ -257,6 +262,14 @@ function ProcessInstanceExecutionDetail({
       />
     </section>
   );
+}
+
+/** Says of an instance that was read longer ago than permitted since when it may have gone on. Of one that is over nothing changes any more. */
+export function OldInstanceNote({ publication: { age, current }, released, onReadAgain }: Readonly<{
+  publication: Pick<ShownExecution, "age" | "current">; released: boolean; onReadAgain: () => void;
+}>) {
+  const sinceEpochMs = useOldSince(isKnownOver(current, null, released) ? undefined : age);
+  return <OldPart sinceEpochMs={sinceEpochMs} what="This Process instance is shown" onReadAgain={onReadAgain}>It may have gone on since.</OldPart>;
 }
 
 export type InstanceRelease = ProcessInstanceSearchPage["released"][number];
