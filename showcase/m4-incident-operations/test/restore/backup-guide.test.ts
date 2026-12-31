@@ -128,7 +128,7 @@ test("the guide's commands take a used database to a server without the roles, a
   const repair = /^repair +\| (UPDATE .*;) *$/mu.exec(found)?.[1];
   assert.match(found, /^database +\| bpmn_platform *$/mu);
   assert.match(found, /^answer +\| UPDATE 1 *$/mu);
-  assert.ok(repair?.includes(`'${processId}'`), repair);
+  assert.ok(repair !== undefined && repair.includes(`'${processId}'`), repair);
   assert.match(await onFresh(repair), /^UPDATE 1$/mu);
   assert.match(await look(), /^record +\| *$/mu);
 

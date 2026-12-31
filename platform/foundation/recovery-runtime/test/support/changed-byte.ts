@@ -22,12 +22,13 @@ export function changeFirstByte(file: string, { table, column, where }: Readonly
   database.close();
   assert.deepEqual([...new Set(pages.map(({ place }) => place))], places, `${column} stands there`);
 
+  const wanted = found.rowid;
   const bytes = readFileSync(file);
   for (const { place, page, at } of pages) {
     const start = (page - 1) * size;
     assert.deepEqual([bytes[18], bytes[start]], [1, place === "table" ? 0x0d : 0x0a], "no log beside the file, and all entries on the one page");
     const [value, ...more] = Array.from({ length: bytes.readUInt16BE(start + 3) }, (_, cell) => valuesOf(bytes, start + bytes.readUInt16BE(start + 8 + 2 * cell), place))
-      .filter(({ rowid }) => rowid === found.rowid).map(({ values }) => values[at]!);
+      .filter(({ rowid }) => rowid === wanted).map(({ values }) => values[at]!);
     assert.ok(value !== undefined && more.length === 0 && value.length > 0, `${column} has a byte of its own in the ${place}`);
     bytes[value.from] = byte;
   }

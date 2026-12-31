@@ -21,11 +21,14 @@ export const otherWebBuild = {
   },
 };
 
+/** Typed by hand, since tests also use this module where the types of a browser are absent, and there is no page there. */
+type PageWithTag = Readonly<{ document?: Readonly<{ querySelector: (selector: string) => Readonly<{ getAttribute: (name: string) => string | null }> | null }> }>;
+
 function compareWebBuild(answer: Response): void {
   if (answeredByOtherBuild) return;
   const answered = answer.headers.get(webBuildHeaderName);
-  if (answered === null || typeof document === "undefined") return;
-  const own = document.querySelector(`meta[name="${webBuildMetaName}"]`)?.getAttribute("content");
+  if (answered === null) return;
+  const own = (globalThis as typeof globalThis & PageWithTag).document?.querySelector(`meta[name="${webBuildMetaName}"]`)?.getAttribute("content");
   if (!own || own === answered) return;
   answeredByOtherBuild = true;
   for (const changed of watchers) changed();

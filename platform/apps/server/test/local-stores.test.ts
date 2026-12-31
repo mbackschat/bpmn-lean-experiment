@@ -123,13 +123,15 @@ for (const [name, path] of [
       assert.ok(lines.length > 0);
       for (const line of lines) {
         assert.equal(line.includes(dataDirectory), false, line);
-        let error = (JSON.parse(line) as { error: { message?: string; file?: string; cause?: typeof error } }).error;
+        let { error } = JSON.parse(line) as { error: LoggedError };
         while (error.cause !== undefined) error = error.cause;
         assert.deepEqual([error.message, error.file], [FailureDiagnosis.LocalFileDamaged, name], line);
       }
     });
   });
 }
+
+type LoggedError = Readonly<{ message?: string; file?: string; cause?: LoggedError }>;
 
 async function freePort(): Promise<number> {
   const server = createServer().listen(0, "127.0.0.1");
