@@ -67,14 +67,14 @@ The rows cover the differences found so far by running the same models on both e
 
 ### A process that calls one in another file, step by step
 
-`Order` calls `SendMail`, and each has a file of its own. This is what you do and what the page **Definitions** says, from the first deployment to a correction in use.
+`Order` calls `SendMail`, and each has a file of its own. In `SendMail` a person first does the task "Check the mail", and then the service task "Send the mail" sends it. This is what you do and what the page **Definitions** says, from the first deployment to a correction in use.
 
 1. **You deploy `Order` first.** It is refused: "`Order` calls the process `SendMail`, which is not deployed. Deploy `SendMail` first, then `Order` again."
 2. **You deploy `SendMail`.** Its page says nothing of calls, since nobody calls it yet.
-3. **You deploy `Order` again.** Its page says under "What this version calls" that `Order` version 1 calls `SendMail` version 1, and that this stays the same when newer versions are deployed.
-4. **You open the page of `SendMail`.** Under "Processes that call it" stands `Order` version 1, which calls the newest version.
-5. **You start `Order`.** When it reaches the Call, the task "Send the mail" of `SendMail` is in Tasks, with the form that its own file gives it. The instance is one of `Order`: the list of Process instances shows it there, and not under `SendMail`.
-6. **The mail server is away, and the mail step of `SendMail` fails for good.** The Incidents page lists it with the instance of `Order` and names `SendMail` and its version. When the mail server is back, **Retry** repeats that step alone, and the order goes on. **Cancel Process** ends the whole order instead.
+3. **You deploy `Order` again.** Its page says under "What this version calls": "These versions stay the same for this version, also when newer ones are deployed.", and names `Order` version 1 and `SendMail` version 1.
+4. **You open the page of `SendMail`.** Under "Processes that call it" it says "This process calls the newest version:" and names `Order` version 1.
+5. **You start `Order`.** When it reaches the Call, the task "Check the mail" of `SendMail` is in Tasks, with the form that its own file gives it. Once somebody has completed it, the mail is sent and the order goes on. The instance is one of `Order`: the list of Process instances shows it there, and not under `SendMail`.
+6. **The mail server is away, and "Send the mail" fails until its attempts are used up.** The Incidents page lists it with the instance of `Order` and says "in called instance … of process `SendMail`, version 1". You open it when the mail server is back: "This step is in a called Process. Retry repeats this step alone. Cancelling ends the whole instance of `Order` with every instance it called." After **Retry** the mail is sent and the order goes on, and nobody has to check the mail again. If many orders failed, you open and repeat them one by one.
 7. **You correct `SendMail` and deploy it.** Its page now says "1 process still uses an older version of `SendMail`."
 8. **The page says what that means:** "`SendMail` version 2 is deployed. `Order` version 1 still calls `SendMail` version 1, even for instances started tomorrow. Deploy a new version of `Order` to use version 2."
 9. **Running instances keep what they have:** "Existing instances of `Order`, and starts that name version 1, keep version 1." No instance moves to another version.
