@@ -22,12 +22,13 @@ const render = (over: Partial<PublicUntakenSteps>, openInstance?: (id: string) =
 }));
 
 test("a line says in how many of its instances something was done since, so that their steps may be over", () => {
-  const single = "Something was done in this Process instance since this was read, so this may be over.";
-  assert.ok(render({ handlers: [line({ mayBeOverInstances: 1 })] }).includes(single));
+  const single = (steps: number) => render({ handlers: [line({ steps, mayBeOverInstances: 1 })] });
+  assert.ok(single(1).includes("This step may no longer be waiting for a Worker."));
+  assert.ok(single(3).includes("These steps may no longer be waiting for a Worker."));
   const [all, some] = [2, 1].map((mayBeOverInstances) => render({ handlers: [line({ steps: 4, instances: 2, mayBeOverInstances })] }));
-  assert.ok(all!.includes("Something was done in 2 of these Process instances since they were read, so their steps may be over."));
-  assert.ok(some!.includes("Something was done in 1 of these Process instances since it was read, so its steps may be over."));
-  assert.doesNotMatch(render({ handlers: [line()] }), /may be over/u);
+  assert.ok(all!.includes("The steps in 2 of these Process instances may no longer be waiting for a Worker."));
+  assert.ok(some!.includes("The steps in 1 of these Process instances may no longer be waiting for a Worker."));
+  assert.doesNotMatch(render({ handlers: [line()] }), /may no longer/u);
 });
 
 test("a line tells the handler, the reason, a minimum of steps, since when and where, and offers no operation", () => {

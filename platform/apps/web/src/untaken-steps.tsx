@@ -57,7 +57,7 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
   }, {
     id: "steps", header: "Steps", responsiveLabel: "Steps",
     cell: (line) => (
-      <>{`At least ${counted(line.steps, "step", "steps")} in at least ${counted(line.instances, "Process instance", "Process instances")}`}<LineMark instances={line.instances} mayBeOverInstances={line.mayBeOverInstances} /></>
+      <>{`At least ${counted(line.steps, "step", "steps")} in at least ${counted(line.instances, "Process instance", "Process instances")}`}<LineMark steps={line.steps} instances={line.instances} mayBeOverInstances={line.mayBeOverInstances} /></>
     ),
   }, {
     id: "since", header: "Longest since", responsiveLabel: "Longest since",

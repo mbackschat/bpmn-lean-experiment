@@ -581,7 +581,11 @@ test("instances whose reading is to come are told in a line behind the tasks, wi
   assert.ok(last.includes(checking), "whoever completed the last task learns that the next one may follow");
   assert.doesNotMatch(last, /No current tasks|incomplete/u);
   const marked = render({ tasks: [{ ...task, mayBeOver: true }, { ...task, task: { ...task.task, id: { ...task.task.id, activation: 2 } } }], unread: completed });
-  assert.equal(marked.split("Something was done in this Process instance since this was read, so this may be over.").length, 2, "the task beside the completed one says it of itself alone");
+  const line = "This task may no longer be open. The platform checks that when you select";
+  assert.equal(marked.split(line).length, 2, "the task beside the completed one says it of itself alone");
+  const [unclaimed, claimed] = [null, { actorId: "reviewer", generation: 1 }].map((claim) => render({ tasks: [{ ...task, claim, mayBeOver: true }], unread: completed }));
+  assert.ok(unclaimed!.includes(`${line} Claim.`) && />Claim<\/button>/u.test(unclaimed!), "it names the button that the row has");
+  assert.ok(claimed!.includes(`${line} Edit task.`) && />Edit task<\/button>/u.test(claimed!));
 });
 
 test("the inbox looks again five seconds after each answer while it is seen, and tells a list that cannot be read once, with its tasks in place", async (t) => {

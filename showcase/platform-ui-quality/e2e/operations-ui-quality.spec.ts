@@ -112,10 +112,9 @@ test("a new instance is told in a line that goes by itself once its incident is 
 test("what is left of an instance somebody acted on says that it may be over @responsive", async ({ page }) => {
   await openIncidents(page, { incidents: FixtureIncidentCollectionState.ActedOn });
   const owner = page.locator('[data-ui="incident-collection"]');
-  const mark = "Something was done in this Process instance since this was read, so this may be over.";
-  await expect(page.getByRole("table", { name: "Current incidents" }).getByText(mark)).toHaveCount(1);
-  await expect(page.getByRole("table", { name: "Held steps" }).getByText(mark)).toHaveCount(1);
-  await expect(page.locator('[data-ui="untaken-steps"]')).toContainText("Something was done in 1 of these Process instances since it was read, so its steps may be over.");
+  await expect(page.getByRole("table", { name: "Current incidents" }).getByText("This incident may no longer be open.")).toHaveCount(1);
+  await expect(page.getByRole("table", { name: "Held steps" }).getByText("This step may no longer be held.")).toHaveCount(1);
+  await expect(page.locator('[data-ui="untaken-steps"]')).toContainText("The steps in 1 of these Process instances may no longer be waiting for a Worker.");
   await assertNoOverflow(owner, "incident collection after an action");
 });
 
