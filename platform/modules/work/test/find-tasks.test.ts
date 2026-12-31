@@ -45,7 +45,9 @@ function listOf(tasks: readonly SystemWorkTask[], { keys = {}, callers = {}, dam
   const service = new PostgresqlWorkSnapshotService({
     shownTasks, reader: { read: async () => ({ value: { tasks, unsupportedTasks: [], unread: [], ...more }, freshness: null }) },
     lookup: { find: refuse }, registrations: { getProcessRegistration: refuse, getClaim: refuse },
-    callersOf: () => [], actors: new FakeActorResolver({ id: "ada", groups: [...groups] }),
+    callersOf: () => [],
+    withoutRecord: async () => assert.fail("every instance here has a record"),
+    actors: new FakeActorResolver({ id: "ada", groups: [...groups] }),
     authorization: new TaskAuthorizationPolicy(), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
   });
   const answer = async (find: string) => {

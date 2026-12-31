@@ -12,6 +12,7 @@ import {
   IncidentActionAuditOutboxService,
   IncidentMutationService,
   IncidentEntryNotFoundError,
+  IncidentEntryNotRecordedYetError,
   IncidentSnapshotUnavailableError,
   PostgresqlIncidentLookup,
   SqliteIncidentActionRepository,
@@ -90,6 +91,7 @@ test("prepares one exact shared incident action without fleet observation", asyn
       gateway,
       maxAgeMs: 1_000,
       callersOf: () => assert.fail("a stored incident tells its instance"),
+      withoutRecord: async () => assert.fail("a stored incident has an instance"),
     });
     const mutations = mutationService(aggregation, actions, gateway);
 
@@ -126,10 +128,13 @@ type Setup = Readonly<{
   /** The instances through which `called` was called. */
   callers?: readonly string[];
   engine?: unknown;
+  /** What the engine tells of an instance without a registration. */
+  withoutRecord?: "none" | "running" | "unknown";
 }>;
 
-function finding({ incident: entry, old = false, closed = false, registered = true, callers = [], engine }: Setup) {
+function finding({ incident: entry, old = false, closed = false, registered = true, callers = [], engine, withoutRecord }: Setup) {
   const asked: string[] = [];
+  const askedFor: string[] = [];
   const hosting = { ...registration(1, "host", "locator"), observation: closed ? "closed" : "active" } as const;
   const aggregation = new PostgresqlIncidentMutationAggregation({
     lookup: {
@@ -139,8 +144,9 @@ function finding({ incident: entry, old = false, closed = false, registered = tr
     gateway: { observeIncidents: async ({ hostingProcessInstanceId }) => { asked.push(hostingProcessInstanceId); return engine; } },
     maxAgeMs: 1_000,
     callersOf: (id) => id === "called" ? callers : [],
+    withoutRecord: async (id) => { askedFor.push(id); return withoutRecord ?? assert.fail("the instance has a record"); },
   });
-  return { aggregation, asked };
+  return { aggregation, asked, askedFor };
 }
 
 const observed = (...incidents: PublicIncident[]) => ({
@@ -193,9 +199,22 @@ test("an entry of a called instance that is not stored is asked of the one that 
   const release = { kind: "releaseHeldStep", heldStepId: { life: "life-1", number: 1, occurrence: retry.incidentId.effectId } } as const;
   for (const interaction of [retry, release]) {
     assert.equal(await finding({ callers, engine: observed() }).aggregation.publishedSubject(interaction), null);
-    for (const setup of [{}, { callers, registered: false }]) {
-      await assert.rejects(finding(setup).aggregation.publishedSubject(interaction), IncidentEntryNotFoundError, "nobody tells whom to ask");
-    }
+  }
+});
+
+test("whether an instance without a record has an entry is told by the engine, which knows a called one by its outermost caller", async () => {
+  const [retry] = incident("called").availableInteractions;
+  const release = { kind: "releaseHeldStep", heldStepId: { life: "life-1", number: 1, occurrence: retry.incidentId.effectId } } as const;
+  for (const [callers, named] of [[[], "called"], [["between", "host"], "host"]] as const) {
+    const each = (withoutRecord: NonNullable<Setup["withoutRecord"]>) => {
+      const { aggregation, asked, askedFor } = finding({ registered: false, callers, withoutRecord });
+      return { asked, askedFor, answers: [() => aggregation.publishedSubject(retry), () => aggregation.publishedSubject(release), () => aggregation.findIncident(retry.incidentId)] };
+    };
+    const none = each("none");
+    for (const answer of none.answers) assert.equal(await answer(), null, "mistyped, over or gone");
+    assert.deepEqual([none.asked, none.askedFor], [[], [named, named, named]]);
+    for (const answer of each("running").answers) await assert.rejects(answer(), IncidentEntryNotRecordedYetError);
+    for (const answer of each("unknown").answers) await assert.rejects(answer(), IncidentEntryNotFoundError);
   }
 });
 

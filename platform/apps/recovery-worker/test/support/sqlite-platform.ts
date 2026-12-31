@@ -38,7 +38,7 @@ const earlier = `
   CREATE TABLE bpmn_platform.operate_incident_action_audit_source_head (singleton PRIMARY KEY, head);
   CREATE TABLE bpmn_platform.operate_incident_snapshot_control (singleton PRIMARY KEY, population_head, settled_losses DEFAULT 0);
   CREATE TABLE bpmn_platform.operate_engine_population (older_since_epoch_ms);
-  CREATE TABLE bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at);
+  CREATE TABLE bpmn_platform.recovery_leases (family, item_key, state, next_attempt_at, lease_expires_at);
   INSERT INTO bpmn_platform.work_audit_source_head VALUES (true, 0);
   INSERT INTO bpmn_platform.operate_incident_action_audit_source_head VALUES (true, 0);
   INSERT INTO bpmn_platform.work_snapshot_control VALUES (true, 0, 0);

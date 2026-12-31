@@ -43,6 +43,7 @@ import type {
 import { readBoundedBody } from "./bounded-body.js";
 import {
   IncidentEntryNotFoundError,
+  IncidentEntryNotRecordedYetError,
   IncidentSnapshotUnavailableError,
 } from "./incident-contracts.js";
 import type {
@@ -141,7 +142,9 @@ export class IncidentHttpRoutes {
       if (error instanceof IncidentSnapshotUnavailableError) {
         if (error.cause !== undefined) this.#report(request, error);
         return snapshotUnavailable(route.kind === RouteKind.Detail || route.kind === RouteKind.Action
-          ? error instanceof IncidentEntryNotFoundError
+          ? error instanceof IncidentEntryNotRecordedYetError
+            ? "The Process instance of this incident or held step runs, but the platform has not taken it up yet. Try again in a few minutes."
+            : error instanceof IncidentEntryNotFoundError
             ? "This incident or held step was not found. It may be dealt with already, or its Process instance ended or was stopped. The platform could not ask every Process instance that may have it, so none of that is certain: try again later."
             : "Whether this incident or held step is still current is not known at the moment. Try again in a moment."
           : IncidentSnapshotUnavailableMessage);

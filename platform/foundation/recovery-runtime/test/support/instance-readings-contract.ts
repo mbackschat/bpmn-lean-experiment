@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { endedMark, foundInstance, recordLook, recordReading, recordUnanswered } from "@bpmn-lean/platform-recovery-runtime";
+import { endedMark, foundInstance, recordLook, recordReading, recordUnanswered, takeTurns } from "@bpmn-lean/platform-recovery-runtime";
 
 export type InstanceReadingsStore = Readonly<{
   session: Pick<PostgresqlSession, "query">;
@@ -10,16 +10,16 @@ export type InstanceReadingsStore = Readonly<{
   register: (processInstanceId: string) => Promise<void>;
   /** The instances to be read at `nowEpochMs`, in order. */
   due: (nowEpochMs: number) => Promise<readonly string[]>;
-  /** The engine committed an action for the instance, of which `ordinal` is the audit event. */
-  act: (source: "work" | "operate", processInstanceId: string, ordinal: number) => Promise<void>;
+  /** An action on the instance was committed, or nobody knows whether it was, of which `ordinal` is the audit event. */
+  act: (source: "work" | "operate", processInstanceId: string, ordinal: number, outcome?: "committed" | "indeterminate") => Promise<void>;
   /** Since when Temporal shows an older state, `null` while it does not. */
   putBack: (sinceEpochMs: number | null) => Promise<void>;
   /** The instance is over. */
   close: (processInstanceId: string) => Promise<void>;
-  /** Whom the safety net asks at `nowEpochMs`, `null` for nobody. */
+  /** Whom the turn through all instances asks at `nowEpochMs`, `null` for nobody. */
   unread: (nowEpochMs: number) => Promise<string | null>;
-  /** Its question waits for the next attempt. */
-  putOff: (processInstanceId: string) => Promise<void>;
+  /** Its question waits for so long until the next attempt, less than 0 for one whose wait is over. */
+  putOff: (processInstanceId: string, forMs: number) => Promise<void>;
 }>;
 
 type Reading = Readonly<{ lookAgainAt?: number; work?: number; operate?: number; incomplete?: boolean; /** What the reading found before it asked the engine. */ found?: Awaited<ReturnType<typeof foundInstance>> }>;
@@ -71,6 +71,7 @@ function driver({ session, register, due, unread }: InstanceReadingsStore) {
     },
     answered: async () => { await session.query({ text: "DELETE FROM bpmn_platform.engine_silence" }); },
     unreadAt: async (atSeconds: number) => await unread(atSeconds * second),
+    turnsAt: async (atSeconds: number, pauseMs = 250) => await takeTurns(session, { pauseMs, atMost: 4 }, `${String(atSeconds * second)}`),
     readings: async () => (await session.query({ text: "SELECT process_instance_id FROM bpmn_platform.instance_readings ORDER BY process_instance_id" })).rows
       .map(({ process_instance_id: id }) => Buffer.from(id as Uint8Array).toString()),
     /** Since when the list is known to lack a step, in seconds. */
@@ -96,9 +97,45 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     assert.deepEqual([await freshAt("a"), await freshAt("b"), await lateSince()], [40, 20, 20], "the first step that the list lacks counts");
     assert.equal(await unreadAt(51), "b", "nothing tells of the others, so they are asked in turn");
     await look(60, { a: "run:2", b: "run:1" });
-    assert.deepEqual([await freshAt("a"), await freshAt("b"), await lateSince()], [40, 60, null], "it goes on, and tells nothing of the same instance that was not read");
-    await look(70, { a: "run:3", b: "run:1" });
-    assert.deepEqual([await freshAt("a"), await freshAt("b")], [70, 70]);
+    assert.deepEqual([await freshAt("a"), await freshAt("b"), await lateSince()], [40, 40, 40], "it goes on and lacks the last step still");
+    await read("a", 65, "run:3");
+    await look(70, { a: "run:2", b: "run:1" });
+    assert.deepEqual([await freshAt("a"), await freshAt("b"), await lateSince()], [65, 40, 40], "which was told at 40 for the first time");
+    await look(80, { a: "run:3", b: "run:1" });
+    assert.deepEqual([await freshAt("a"), await freshAt("b"), await lateSince()], [80, 80, null]);
+  },
+
+  "only the list's own later step of an instance shows that it has caught up, and no step of another one": async (store) => {
+    const { register, look, read, freshAt, lateSince } = driver(store);
+    await register("a", "b");
+    for (const id of ["a", "b"]) await read(id, 0, "run:9");
+    await look(10, { a: "run:9", b: "run:9" });
+    await read("a", 20, "run:12");
+    await read("b", 25, "run:10");
+    await look(30, { a: "run:9", b: "run:11" });
+    assert.deepEqual([await lateSince(), await freshAt("b")], [20, 25]);
+    await read("b", 31, "run:11");
+    await look(40, { a: "run:9", b: "run:11" });
+    assert.deepEqual([await lateSince(), await freshAt("b")], [20, 31], "Temporal writes the two of them in no order");
+    await look(50, { a: "run:100", b: "run:11" });
+    assert.deepEqual([await lateSince(), await freshAt("a"), await freshAt("b")], [null, 20, 50], "a step later than the one that was missed");
+
+    await read("a", 60, "next:3");
+    await look(70, { a: "run:120", b: "run:11" });
+    assert.equal(await lateSince(), 60, "the Run before");
+    await look(80, { a: "third:1", b: "run:11" });
+    assert.equal(await lateSince(), null, "a Run after it");
+  },
+
+  "a list that is always one step behind an instance is as late as that step, however long this goes on": async (store) => {
+    const { register, look, read, lateSince } = driver(store);
+    await register("a");
+    await read("a", 0, "run:0");
+    for (let step = 1; step < 40; step += 1) {
+      await look(step * 10, { a: `run:${String(step - 1)}` });
+      await read("a", step * 10 + 5, `run:${String(step + 1)}`);
+      if (step > 2) assert.equal(await lateSince(), step * 10 - 5);
+    }
   },
 
   "an instance that ended and that the list goes on showing is a step that it lacks, until the list lacks the instance": async (store) => {
@@ -110,11 +147,13 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     await store.close("a");
     for (const at of [30, 40]) await look(at, { a: "run:1", b: "run:1" });
     assert.deepEqual([await freshAt("b"), await lateSince(), await readings()], [20, 20, ["a", "b"]]);
+    await look(45, { a: "run:2", b: "run:1" });
+    assert.equal(await lateSince(), 20, "a step from before its end");
     await look(50, { b: "run:1" });
     assert.deepEqual([await freshAt("b"), await lateSince(), await readings()], [50, null, ["b"]]);
   },
 
-  "a new instance that the list lacks is one of its missing steps, and one that the list lost for good only until it shows a later step of another": async (store) => {
+  "a new instance that the list lacks is one of its missing steps, and one that the list lost for good only for ten minutes": async (store) => {
     const { register, look, read, freshAt, lateSince } = driver(store);
     await register("a", "new");
     await read("a", 0, "run:1");
@@ -122,19 +161,18 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     await read("new", 20, "run:1");
     for (const at of [30, 40]) await look(at, { a: "run:1" });
     assert.deepEqual([await freshAt("a"), await lateSince()], [20, 20]);
-    await look(50, { a: "run:2" });
-    assert.deepEqual(await lateSince(), 20, "that step may be from before, so it tells nothing");
     await read("a", 60, "run:2");
-    await look(70, { a: "run:2" });
-    assert.equal(await lateSince(), 20);
-    await look(80, { a: "run:3" });
-    assert.deepEqual([await lateSince(), await freshAt("new")], [null, 20], "this one came after the reading at 60");
-    await read("a", 90, "run:3");
-    for (const at of [100, 200]) await look(at, { a: "run:3" });
-    assert.deepEqual([await lateSince(), await freshAt("a"), await freshAt("new")], [null, 200, 20], "the lost one ages alone");
-    await read("a", 210, "run:4");
-    await look(220, { a: "run:3" });
-    assert.equal(await lateSince(), 210, "and a later step is missed as before");
+    await read("new", 61, "run:1");
+    for (const at of [70, 619]) await look(at, { a: "run:2" });
+    assert.deepEqual([await lateSince(), await freshAt("a")], [20, 60], "a step of another one tells nothing of it");
+    await look(620, { a: "run:2" });
+    assert.deepEqual([await lateSince(), await freshAt("a"), await freshAt("new")], [null, 620, 61], "the lost one ages alone");
+    await read("new", 630, "run:5");
+    await look(640, { a: "run:2" });
+    assert.deepEqual([await lateSince(), await freshAt("new")], [null, 630], "also with its further steps");
+    await read("a", 650, "run:3");
+    await look(660, { a: "run:2" });
+    assert.equal(await lateSince(), 650, "a step of another one is missed as before");
   },
 
   "a reading from under a clock that was put back is replaced by the next answer, and until then has no age": async (store) => {
@@ -272,11 +310,21 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     await read("b", 20, "run:1", { work: 4, operate: 4 });
     assert.deepEqual(await dueAt(21), ["b"]);
     await read("b", 21, "run:1", { work: 4, operate: 5 });
+    await store.act("work", "a", 5, "indeterminate");
+    await store.act("operate", "b", 6, "indeterminate");
+    assert.deepEqual(await dueAt(21), ["a", "b"], "nobody knows whether these reached the engine, and a person waits to learn it");
+    await read("a", 20, "run:1", { work: 5, operate: 6 });
+    await read("b", 21, "run:1", { work: 5, operate: 6 });
+    assert.deepEqual(await dueAt(21), []);
 
     await store.putBack(21 * second);
     assert.deepEqual(await dueAt(22), ["a", "c", "d"]);
-    await read("a", 22, "run:1", { work: 4, operate: 5 });
+    await read("a", 22, "run:1", { work: 5, operate: 6 });
     await look(23, { a: "run:1", b: "run:1", c: "run:1", d: "run:1" });
+    await store.putBack(3_600 * second);
+    assert.deepEqual(await dueAt(24), ["c", "d"], "a time to come, from before the clock was put back, makes nothing due by itself");
+    await look(24, { a: "run:1", b: "run:1", c: "run:1", d: "run:1" });
+    assert.deepEqual(await dueAt(24), ["c", "d"]);
     await store.putBack(null);
     assert.deepEqual(await dueAt(25), ["c", "d"], "the engine has passed what was seen of it before, but these readings are of steps that may be gone");
     for (const id of ["c", "d"]) await read(id, 25, "run:1", { work: 4, operate: 5 });
@@ -285,13 +333,27 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     assert.deepEqual(await dueAt(26), ["d"]);
   },
 
-  "an answer of which a part could not be used keeps the instance due": async (store) => {
+  "an instance of whose answer a part could not be used is read again after pauses that grow, and at once when something new is told of it": async (store) => {
     const { register, dueAt, look, read } = driver(store);
     await register("a");
+    const pauses: number[] = [];
     await read("a", 0, "run:1", { incomplete: true });
-    await look(10, { a: "run:1" });
-    assert.deepEqual(await dueAt(12), ["a"]);
-    await read("a", 12, "run:1");
+    await look(0.5, { a: "run:1" });
+    for (let at = 1, last = 0; at <= 1_500; at += 1) {
+      if ((await dueAt(at)).length === 0) continue;
+      await read("a", at, "run:1", { incomplete: true });
+      pauses.push(at - last);
+      last = at;
+    }
+    assert.deepEqual(pauses, [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300, 300]);
+    assert.deepEqual(await dueAt(1_100), ["a"], "the clock was put back by more than a pause");
+    await store.act("work", "a", 1);
+    assert.deepEqual(await dueAt(1_412), ["a"], "somebody acted on it");
+    await read("a", 1_412, "run:1", { incomplete: true, work: 1 });
+    assert.deepEqual(await dueAt(1_413), []);
+    await look(1_414, { a: "run:2" });
+    assert.deepEqual(await dueAt(1_415), ["a"], "it made a step");
+    await read("a", 1_415, "run:2", { work: 1 });
   },
 
   "a question without an answer takes nothing from what was read, and an instance that was never read stays due": async (store) => {
@@ -343,33 +405,41 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     assert.equal(await deleted(), 1);
   },
 
-  "the safety net asks one instance a minute, each once an hour, and goes on without a pause where nothing else tells how things are": async (store) => {
+  "the turn through all instances asks the longest unread, each after half a minute at the earliest, and at once where nothing else tells how things are": async (store) => {
     const { register, look, read, unanswered, answered, unreadAt } = driver(store);
     await register("a", "b", "c");
-    await read("a", 0, "run:1");
-    await read("b", 10, "run:1");
+    await read("a", 10, "run:1");
+    await read("b", 0, "run:1");
     await read("c", 20, "run:1");
     const listed = { a: "run:1", b: "run:1", c: "run:1" };
-    await look(60, listed);
-    assert.deepEqual([await unreadAt(79), await unreadAt(80)], [null, "a"], "nobody was read for a minute");
-    await read("a", 80, "run:1");
-    assert.equal(await unreadAt(81), null);
-    assert.equal(await unreadAt(90), "b", "the look is late");
-    await look(100, listed);
-    assert.equal(await unreadAt(101), null);
+    await look(25, listed);
+    assert.deepEqual([await unreadAt(29), await unreadAt(30)], [null, "b"]);
+    await read("b", 30, "run:1");
+    assert.deepEqual([await unreadAt(39), await unreadAt(40)], [null, "a"]);
+    await store.putOff("a", 60_000);
+    assert.deepEqual([await unreadAt(49), await unreadAt(50)], [null, "c"], "one whose question waits is passed over");
+    await store.putOff("a", -1);
+    assert.equal(await unreadAt(50), "a", "and has its turn once that is over");
+    await store.close("a");
+    await look(45, listed);
 
-    await unanswered("c", 101);
-    assert.equal(await unreadAt(102), "b", "the engine is silent");
-    await store.putOff("b");
-    assert.equal(await unreadAt(103), "c", "one whose question waits is passed over");
+    await unanswered("c", 46);
+    assert.equal(await unreadAt(47), "c", "the engine is silent");
     await answered();
-    await store.close("c");
+    assert.equal(await unreadAt(47), null);
+    await read("c", 73, "run:1");
+    await read("b", 72, "run:1");
+    assert.deepEqual([await unreadAt(74), await unreadAt(75)], [null, "b"], "the look is late");
+  },
 
-    await look(3_670, listed);
-    await read("a", 3_670, "run:1");
-    assert.equal(await unreadAt(3_671), null);
-    await store.register("d");
-    await read("d", 70, "run:1");
-    assert.deepEqual([await unreadAt(3_669), await unreadAt(3_670)], [null, "d"], "an hour has passed");
+  "all recovery Workers together take as many turns as the pace allows, and no more at once after a rest": async (store) => {
+    const { look, turnsAt } = driver(store);
+    assert.equal(await turnsAt(9), 0, "before the first look nothing was read");
+    await look(10, {});
+    assert.deepEqual([await turnsAt(20), await turnsAt(20)], [4, 0]);
+    assert.deepEqual([await turnsAt(20.24), await turnsAt(20.6), await turnsAt(20.74), await turnsAt(20.75)], [0, 2, 0, 1], "what is left of a pause counts for the next");
+    assert.deepEqual([await turnsAt(100), await turnsAt(100.2)], [4, 0]);
+    assert.deepEqual([await turnsAt(101, 2_000), await turnsAt(102, 2_000)], [0, 1]);
+    assert.equal(await turnsAt(50), 4, "the clock was put back");
   },
 };

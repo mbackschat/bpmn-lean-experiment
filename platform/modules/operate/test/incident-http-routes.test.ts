@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   IncidentEntryNotFoundError,
+  IncidentEntryNotRecordedYetError,
   IncidentSnapshotUnavailableError,
   IncidentHttpRoutes,
 } from "@bpmn-lean/platform-operate";
@@ -324,10 +325,11 @@ test("one incident is served without the list, and one nobody can tell of now is
   const unread = { causes: [{ cause: "unanswered", processInstances: 1, sinceEpochMs: 1 }] } as const;
   const calls = counters();
   let known = true;
+  let failure: Error = new IncidentEntryNotFoundError();
   const routes = createRoutes({ calls, unread, findIncident: async (id) => {
     if (id.effectId.elementId === incident.incident.id.effectId.elementId) return { value: incident, freshness: { observedAfterEpochMs: 7, maxAgeMs: 5_000 } };
     if (known) return null;
-    throw new IncidentEntryNotFoundError();
+    throw failure;
   } });
   assert.deepEqual(await (await routes.handle(request("/api/v1/incidents")))?.json(), { incidents: [incident], unread });
   const path = "/api/v1/incidents/process-1/ServiceTask_Fail/1/generations/1";
@@ -336,9 +338,13 @@ test("one incident is served without the list, and one nobody can tell of now is
   const other = request(path.replace("ServiceTask_Fail", "OtherTask"));
   assert.equal((await routes.handle(other.clone()))?.status, 404);
   known = false;
-  const absent = await routes.handle(other);
+  const absent = await routes.handle(other.clone());
   assert.equal(absent?.status, 503);
   await assertError(absent, "incidentSnapshotUnavailable", entryNotFound);
+  failure = new IncidentEntryNotRecordedYetError();
+  const early = await routes.handle(other);
+  assert.equal(early?.status, 503);
+  await assertError(early, "incidentSnapshotUnavailable", "The Process instance of this incident or held step runs, but the platform has not taken it up yet. Try again in a few minutes.");
   assert.equal(calls.aggregations, 1, "only the list reads the list");
 });
 

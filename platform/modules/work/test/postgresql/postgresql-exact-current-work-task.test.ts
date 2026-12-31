@@ -74,6 +74,7 @@ if (baseUrl === undefined) {
       lookup: new PostgresqlWorkTaskLookup(counted.runtime),
       registrations: repository,
       callersOf: () => [],
+      withoutRecord: async () => assert.fail("every instance here has a record"),
       actors,
       authorization,
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),

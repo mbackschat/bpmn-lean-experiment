@@ -1,10 +1,11 @@
 import type { ProjectionRead, PublicEffectIncidentId, PublicIncident } from "@bpmn-lean/platform-contracts";
 
-import { IncidentEntryNotFoundError } from "./incident-contracts.js";
+import { IncidentEntryNotFoundError, IncidentEntryNotRecordedYetError } from "./incident-contracts.js";
 import type { IncidentOperationsGateway, OperateProcessRegistration } from "./incident-contracts.js";
 import type { IncidentMutationAggregation } from "./incident-mutation-service.js";
 import { incidentIn, namedInstanceId, observedOperations, subjectIn } from "./incident-subjects.js";
 import type { HostedSubject, PublishedInteraction } from "./incident-subjects.js";
+import type { InstanceWithoutRecordAnswer } from "./instance-without-record.js";
 import type { PostgresqlIncidentLookup } from "./postgresql-incident-lookup.js";
 import type { PostgresqlProcessInstanceRepository } from "./postgresql-process-instance-repository.js";
 
@@ -16,6 +17,8 @@ export type PostgresqlIncidentMutationAggregationOptions = Readonly<{
   maxAgeMs: number;
   /** The instances through which one was called, if it is a called one, its caller first. */
   callersOf(processInstanceId: string): readonly string[];
+  /** What the engine tells of an instance without a registration (`InstanceWithoutRecord`). */
+  withoutRecord(processInstanceId: string): Promise<InstanceWithoutRecordAnswer>;
 }>;
 
 /** Finds one incident or held step by its own key, for whoever opens it or acts on it, whatever state the whole list is in. */
@@ -29,6 +32,7 @@ export class PostgresqlIncidentMutationAggregation implements IncidentMutationAg
       return { registration: stored.registration, subject: stored.subject };
     }
     const registration = stored?.registration ?? await this.#registrationNamed(interaction);
+    if (registration === null) return null;
     const observed = await observedOperations(this.options.gateway, registration);
     const subject = observed === null ? null : subjectIn(observed, interaction);
     return subject === null ? null : { registration, subject };
@@ -42,6 +46,7 @@ export class PostgresqlIncidentMutationAggregation implements IncidentMutationAg
       return { value: stored.incident, freshness: { observedAfterEpochMs: stored.observedAtEpochMs, maxAgeMs: this.options.maxAgeMs } };
     }
     const registration = stored?.registration ?? await this.#registrationNamed(interaction);
+    if (registration === null) return null;
     const observed = await observedOperations(this.options.gateway, registration);
     const value = observed === null ? null : incidentIn(observed, registration.instance, incidentId);
     return value === null ? null : { value, freshness: null };
@@ -53,16 +58,21 @@ export class PostgresqlIncidentMutationAggregation implements IncidentMutationAg
   }
 
   /**
-   * The instance to ask for an entry that is not stored. Only the engine tells that an entry is gone: the list may lack one for as long as
-   * Temporal's list lacks its step. A called instance's identity names those that may host it.
+   * The instance to ask for an entry that is not stored, `null` where the engine has none of that identity. Only the engine tells that an
+   * entry is gone: the list may lack one for as long as Temporal's list lacks its step. A called instance's identity names those that may host it.
    */
-  async #registrationNamed(interaction: PublishedInteraction): Promise<OperateProcessRegistration> {
+  async #registrationNamed(interaction: PublishedInteraction): Promise<OperateProcessRegistration | null> {
     const named = namedInstanceId(interaction);
-    for (const processInstanceId of [named, ...this.options.callersOf(named)]) {
+    const mayHost = [named, ...this.options.callersOf(named)];
+    for (const processInstanceId of mayHost) {
       const registration = await this.options.repository.getRegistration(processInstanceId);
       if (registration !== null) return registration;
     }
-    // One that Product 2 has not taken up, or whose record is lost: nobody tells whom to ask.
-    throw new IncidentEntryNotFoundError();
+    // A called instance is part of the one that hosts it, which the engine knows by that one's identity alone.
+    switch (await this.options.withoutRecord(mayHost.at(-1)!)) {
+      case "none": return null;
+      case "running": throw new IncidentEntryNotRecordedYetError();
+      case "unknown": throw new IncidentEntryNotFoundError();
+    }
   }
 }

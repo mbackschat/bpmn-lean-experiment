@@ -105,6 +105,7 @@ export type RecoveryFamilyBinding = Readonly<{
   listCandidateKeys: RecoveryLoopOptions["listCandidateKeys"];
   listNeverRead?: NonNullable<RecoveryLoopOptions["listNeverRead"]>;
   listWished?: NonNullable<RecoveryLoopOptions["listWished"]>;
+  listAtRest?: NonNullable<RecoveryLoopOptions["listAtRest"]>;
   handle: (
     lease: RecoveryLease,
     context: RecoveryHandlerContext,
@@ -160,6 +161,7 @@ export function createRecoveryLoops(
       listCandidateKeys: binding.listCandidateKeys,
       ...(binding.listNeverRead === undefined ? {} : { listNeverRead: binding.listNeverRead }),
       ...(binding.listWished === undefined ? {} : { listWished: binding.listWished }),
+      ...(binding.listAtRest === undefined ? {} : { listAtRest: binding.listAtRest }),
       handle: (lease, context) => options.sendingBefore(context.deadlineEpochMs, () => binding.handle(lease, context)),
       confirmStore: options.confirmStore,
       reportFailure: (error) => { options.reportFailure(family, error); },

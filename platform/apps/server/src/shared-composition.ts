@@ -76,6 +76,7 @@ import {
   InstanceReleaseHttpRoutes,
   InstanceReleaseService,
   InstanceSearchService,
+  InstanceWithoutRecord,
   enginePopulationLines,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
@@ -373,6 +374,7 @@ function composeSharedPlatformServer(
     incidentActions,
     incidentAuditRepository,
   );
+  const withoutRecord = new InstanceWithoutRecord({ engine: engine.processOperations, population: enginePopulation, sharedForMs: listReadingSharedForMs });
   const releases = new PostgresqlInstanceReleaseRepository(database);
   const isReleased = async (processInstanceId: string) => await releases.audit(processInstanceId) !== null;
   const incidentAggregation = new PostgresqlIncidentMutationAggregation({
@@ -381,6 +383,7 @@ function composeSharedPlatformServer(
     gateway: engine.processOperations,
     maxAgeMs: projectionMaxAgeMs,
     callersOf: instanceCallersOf,
+    withoutRecord: async (processInstanceId) => await withoutRecord.ask(processInstanceId),
   });
   const incidentMutations = new IncidentMutationService({
     isReleased,
@@ -408,6 +411,7 @@ function composeSharedPlatformServer(
     lookup: new PostgresqlWorkTaskLookup(database),
     registrations: workRepository,
     callersOf: instanceCallersOf,
+    withoutRecord: async (processInstanceId) => await withoutRecord.ask(processInstanceId),
     actors,
     authorization: taskAuthorization,
     operationsAuthorization,

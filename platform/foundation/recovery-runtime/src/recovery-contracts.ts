@@ -180,6 +180,11 @@ export type RecoveryLoopOptions = Readonly<{
    * next turn after all others named.
    */
   listWished?: () => Promise<RecoveryCandidatePage>;
+  /**
+   * Which items to take while nothing else is due, the one to be taken first at the front, for work that has a pace of its own: it is asked
+   * anew before each such claim, one of what it names is taken, and the batch ends once it names nothing.
+   */
+  listAtRest?: () => Promise<RecoveryCandidatePage>;
   handle: (
     lease: RecoveryLease,
     context: RecoveryHandlerContext,

@@ -41,6 +41,18 @@ export function isActedOnSinceSql(reading: string): string {
 }
 
 /**
+ * Whether the instance may have changed by an action since: one of these, or one of which nobody knows whether the engine committed it. The
+ * lists tell nothing of that one, as it may never have reached the engine, but its instance is read, since a person waits for just that.
+ */
+export function mayHaveBeenChangedSinceSql(reading: string): string {
+  const since = (source: string, head: string) => `
+    SELECT 1 FROM bpmn_platform.possible_instance_changes AS later
+    WHERE later.source = '${source}' AND later.hosting_process_instance_id = ${reading}.process_instance_id AND later.ordinal > ${reading}.${head}
+  `;
+  return `EXISTS (${since("work", "work_action_head")} UNION ALL ${since("operate", "operate_action_head")})`;
+}
+
+/**
  * A SELECT of the actions committed for any instance after the numbers `heads`, parameters or values in SQL. It is for whoever holds a copy
  * of the readings for a few seconds, with the numbers that its statement saw: the stored numbers may be those of newer readings by now.
  */

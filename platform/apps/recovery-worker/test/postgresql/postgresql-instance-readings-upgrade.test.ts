@@ -32,7 +32,7 @@ if (baseUrl === undefined) {
       `,
       values: [families],
     });
-    // "a" had a completed task and a Retry, and each has an event from before the engine answered.
+    // "a" had a completed task and a Retry, and each has an event from before the engine answered. Of a second Retry nobody knows the outcome.
     await runtime.query({ text: `
       INSERT INTO bpmn_platform.work_completions (action_id, actor_id, hosting_process_instance_id, task_process_instance_id, element_id, activation, claim_generation,
         binding_json, state, result_json, submission_started_at)
@@ -41,11 +41,11 @@ if (baseUrl === undefined) {
       VALUES (1, 'w1', 'done', 'reserved', '{}', true), (2, 'w2', 'done', 'committed', '{}', true);
       INSERT INTO bpmn_platform.operate_incident_actions (action_id, actor_id, hosting_process_instance_id, incident_process_instance_id, incident_element_id,
         incident_activation, incident_generation, action_kind, binding_json, state, result_json)
-      VALUES ('retried', 'otto', 'a', 'a', 'Pay', 1, 1, 'retryIncident', '{}', 'committed', '{}');
+      VALUES ('retried', 'otto', 'a', 'a', 'Pay', 1, 1, 'retryIncident', '{}', 'committed', '{}'), ('lost', 'otto', 'a', 'a', 'Pay', 1, 2, 'retryIncident', '{}', 'indeterminate', '{}');
       INSERT INTO bpmn_platform.operate_incident_action_audit_outbox (ordinal, event_id, action_id, action_outcome, event_json, delivered)
-      VALUES (1, 'o1', 'retried', 'reserved', '{}', true), (2, 'o2', 'retried', 'committed', '{}', true);
+      VALUES (1, 'o1', 'retried', 'reserved', '{}', true), (2, 'o2', 'retried', 'committed', '{}', true), (3, 'o3', 'lost', 'indeterminate', '{}', false);
       UPDATE bpmn_platform.work_audit_source_head SET head = 2;
-      UPDATE bpmn_platform.operate_incident_action_audit_source_head SET head = 2;
+      UPDATE bpmn_platform.operate_incident_action_audit_source_head SET head = 3;
     ` });
 
     await database.migrate();
@@ -58,6 +58,9 @@ if (baseUrl === undefined) {
     await assert.rejects(runtime.query({ text: `
       INSERT INTO bpmn_platform.work_audit_outbox (ordinal, event_id, action_id, action_outcome, event_json, delivered) VALUES (3, 'w3', 'later', 'committed', '{}', false)
     ` }), "a committed action without its instance would never be found");
+    assert.deepEqual((await runtime.query({ text: `
+      SELECT source, ordinal::int AS ordinal, convert_from(hosting_process_instance_id, 'UTF8') AS instance FROM bpmn_platform.possible_instance_changes ORDER BY source, ordinal
+    ` })).rows, [{ source: "operate", ordinal: 2, instance: "a" }, { source: "operate", ordinal: 3, instance: "a" }, { source: "work", ordinal: 2, instance: "a" }]);
 
     const [incidents, work] = p.lists();
     await assert.rejects(incidents.read(), IncidentSnapshotUnavailableError);

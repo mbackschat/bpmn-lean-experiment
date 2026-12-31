@@ -13,6 +13,7 @@ const migrations = new URL("../migrations/", import.meta.url);
 const migration = (await readdir(migrations)).find((name) => name.startsWith("0052_"))!;
 const inSqlite = (text: string) => text
   .replaceAll("floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint", "now_ms()")
+  .replaceAll("statement_timestamp()", "now_ms()")
   .replaceAll("strpos(", "instr(")
   .replace(/unnest\([^)]*\)/u, "temp.given");
 const created = (await readFile(new URL(migration, migrations), "utf8")).match(/^CREATE (?:TABLE|VIEW) [\s\S]*?;$/gmu)!
@@ -32,10 +33,11 @@ function sqliteStore(): InstanceReadingsStore {
     CREATE TABLE bpmn_platform.operate_process_instances (process_instance_id BLOB, observation TEXT);
     CREATE TABLE bpmn_platform.work_processes (process_instance_id BLOB, observation TEXT);
     CREATE TABLE bpmn_platform.operate_engine_population (older_since_epoch_ms INTEGER);
-    CREATE TABLE bpmn_platform.committed_instance_actions (source TEXT, ordinal INTEGER, hosting_process_instance_id BLOB, action_kind TEXT, event_json TEXT);
+    CREATE TABLE bpmn_platform.work_audit_outbox (ordinal INTEGER, hosting_process_instance_id BLOB, action_outcome TEXT);
+    CREATE TABLE bpmn_platform.operate_incident_action_audit_outbox (ordinal INTEGER, hosting_process_instance_id BLOB, action_outcome TEXT);
     CREATE TABLE bpmn_platform.instance_action_heads (work_action_head INTEGER, operate_action_head INTEGER);
     INSERT INTO bpmn_platform.instance_action_heads VALUES (0, 0);
-    CREATE TABLE bpmn_platform.recovery_leases (family TEXT, item_key BLOB);
+    CREATE TABLE bpmn_platform.recovery_leases (family TEXT, item_key BLOB, next_attempt_at INTEGER, lease_expires_at INTEGER);
     ${created.reduce((all, statement) => all + statement, "")}
   `);
   const session = {
@@ -55,21 +57,26 @@ function sqliteStore(): InstanceReadingsStore {
     },
   } as unknown as PostgresqlSession;
   const register = database.prepare("INSERT INTO bpmn_platform.operate_process_instances VALUES (?, 'active')");
-  const act = database.prepare("INSERT INTO bpmn_platform.committed_instance_actions VALUES (?, ?, ?, 'completeTask', '{}')");
+  const act = (table: string) => database.prepare(`INSERT INTO bpmn_platform.${table} VALUES (?, ?, ?)`);
+  const acts = { work: act("work_audit_outbox"), operate: act("operate_incident_action_audit_outbox") };
   const close = database.prepare("UPDATE bpmn_platform.operate_process_instances SET observation = 'closed' WHERE process_instance_id = ?");
-  const putOff = database.prepare("INSERT INTO bpmn_platform.recovery_leases VALUES ('net', ?)");
+  const putOff = database.prepare("INSERT INTO bpmn_platform.recovery_leases VALUES ('net', ?, ?, NULL)");
+  const forget = database.prepare("DELETE FROM bpmn_platform.recovery_leases WHERE item_key = ?");
   return {
     session,
     close: async (id) => { close.run(Buffer.from(id)); },
-    putOff: async (id) => { putOff.run(Buffer.from(id)); },
+    putOff: async (id, forMs) => {
+      forget.run(Buffer.from(id));
+      putOff.run(Buffer.from(id), Date.now() + forMs);
+    },
     unread: async (nowEpochMs) => {
-      const row = database.prepare(longestUnreadSql("net", String(nowEpochMs))).get({ $1: 1 });
+      const row = database.prepare(inSqlite(longestUnreadSql("net", String(nowEpochMs)))).get({ $1: 1 });
       return row === undefined ? null : Buffer.from(row.candidate_key as Uint8Array).toString();
     },
     register: async (id) => { register.run(Buffer.from(id)); },
     due: async (nowEpochMs) => database.prepare(`${dueReadingsSql(String(nowEpochMs))} ORDER BY candidate_key`).all()
       .map(({ candidate_key: key }) => Buffer.from(key as Uint8Array).toString()),
-    act: async (source, id, ordinal) => { act.run(source, ordinal, Buffer.from(id)); },
+    act: async (source, id, ordinal, outcome = "committed") => { acts[source].run(ordinal, Buffer.from(id), outcome); },
     putBack: async (since) => {
       database.exec("DELETE FROM bpmn_platform.operate_engine_population");
       database.prepare("INSERT INTO bpmn_platform.operate_engine_population VALUES (?)").run(since);

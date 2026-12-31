@@ -24,14 +24,17 @@ if (baseUrl === undefined) {
   test("the lists during starts require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
   const { runtime, create, migrate, drop } = migratedDatabase(baseUrl, "lists-during-starts");
-  const { start, lists, turn, look, pass, due, prepare, store } = openLists(runtime);
+  const { engine, start, lists, turn, look, pass, due, prepare, store } = openLists(runtime);
 
   before(async () => {
     await create();
     await migrate();
   });
   after(drop);
-  beforeEach(async () => { await runtime.query({ text: emptyTables }); });
+  beforeEach(async () => {
+    engine.states.clear();
+    await runtime.query({ text: emptyTables });
+  });
 
   /** The instances with an entry, and how many the list lacks, each of which must be one that was not read yet. */
   const read = async (list: List) => {
@@ -147,6 +150,9 @@ if (baseUrl === undefined) {
       for (const each of lists()) await each.end("ends");
       assert.deepEqual(await names(shared), [["stays"], 0]);
       await turn();
+      await look();
+      assert.deepEqual(await names(shared), [["stays"], 0], "Temporal's list shows it still, so its reading stays");
+      engine.states.set("ends", "closed");
       await look();
       assert.deepEqual(await names(shared), [["later", "stays"], 0]);
     });

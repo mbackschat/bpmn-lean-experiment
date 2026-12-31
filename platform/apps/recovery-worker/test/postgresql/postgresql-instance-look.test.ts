@@ -20,11 +20,11 @@ if (baseUrl === undefined) {
   before(async () => {
     await create();
     await migrate();
-    // The view decides which actions count; what the readings have to do with them is told by rows of its form alone.
+    // The views decide which actions count; what the readings have to do with them is told by rows of their form alone.
     await runtime.query({
       text: `
-        CREATE TABLE bpmn_platform.given_actions (source text, ordinal bigint, hosting_process_instance_id bytea, action_kind text, event_json text);
-        CREATE OR REPLACE VIEW bpmn_platform.committed_instance_actions AS SELECT * FROM bpmn_platform.given_actions
+        CREATE TABLE bpmn_platform.given_actions (source text, ordinal bigint, hosting_process_instance_id bytea, outcome text);
+        CREATE OR REPLACE VIEW bpmn_platform.possible_instance_changes AS SELECT source, ordinal, hosting_process_instance_id FROM bpmn_platform.given_actions
       `,
     });
   });
@@ -52,14 +52,14 @@ if (baseUrl === undefined) {
       const { rows: [row] } = await runtime.query({ text: longestUnreadSql("net", `${String(now)}::bigint`), values: [1] });
       return row === undefined ? null : Buffer.from(row.candidate_key as Uint8Array).toString();
     },
-    putOff: async (id) => {
+    putOff: async (id, forMs) => {
       await runtime.query({
-        text: "INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, attempt_count, next_attempt_at) VALUES ('net', $1, 'ready', 1, clock_timestamp() + interval '1 hour')",
-        values: [Buffer.from(id)],
+        text: "INSERT INTO bpmn_platform.recovery_leases (family, item_key, state, attempt_count, next_attempt_at) VALUES ('net', $1, 'ready', 1, clock_timestamp() + $2 * interval '1 millisecond') ON CONFLICT (family, item_key) DO UPDATE SET next_attempt_at = excluded.next_attempt_at",
+        values: [Buffer.from(id), forMs],
       });
     },
-    act: async (source, id, ordinal) => {
-      await runtime.query({ text: "INSERT INTO bpmn_platform.given_actions VALUES ($1, $2, $3, 'completeTask', '{}')", values: [source, ordinal, Buffer.from(id)] });
+    act: async (source, id, ordinal, outcome = "committed") => {
+      await runtime.query({ text: "INSERT INTO bpmn_platform.given_actions VALUES ($1, $2, $3, $4)", values: [source, ordinal, Buffer.from(id), outcome] });
     },
     putBack: async (since) => {
       await runtime.query({ text: "DELETE FROM bpmn_platform.operate_engine_population" });
@@ -139,7 +139,7 @@ if (baseUrl === undefined) {
   test("the first answer after an outage makes the items due that it had put off, and one after a short silence leaves them", async () => {
     for (const [silentForMs, isDue] of [[60_000, true], [1_000, false]] as const) {
       await runtime.query({ text: "DELETE FROM bpmn_platform.recovery_leases" });
-      await store.putOff("a");
+      await store.putOff("a", 3_600_000);
       await runtime.query({ text: "INSERT INTO bpmn_platform.engine_silence (since_epoch_ms) SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1::bigint", values: [silentForMs] });
       await endSilence(runtime, "other");
       await runtime.query({ text: "INSERT INTO bpmn_platform.engine_silence (since_epoch_ms) SELECT floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint - $1::bigint", values: [silentForMs] });

@@ -5,7 +5,7 @@ import type { PostgresqlOpenIncidents } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import {
   answerWithinAttempt, columnKey, dueReadingsSql, endedMark, endSilence, foundInstance, longestUnreadSql, noRecoveryCandidates, RecoveryCandidatePager,
-  RecoveryHandlerOutcomeKind, recordUnanswered, storeReading, storeUnsettled, unsettledAttemptsAtFault, withActivitiesSql,
+  RecoveryHandlerOutcomeKind, recordUnanswered, storeReading, storeUnsettled, takeTurns, unsettledAttemptsAtFault, withActivitiesSql,
 } from "@bpmn-lean/platform-recovery-runtime";
 import type { InstancePart, RecoveryCandidatePage, RecoveryCause, RecoveryHandlerContext, RecoveryHandlerOutcome, RecoveryLease } from "@bpmn-lean/platform-recovery-runtime";
 import type { PostgresqlOpenTasks } from "@bpmn-lean/platform-work";
@@ -17,8 +17,16 @@ import type { PostgresqlOpenTasks } from "@bpmn-lean/platform-work";
  */
 const activityPauseMs = { shortest: 20_000, longest: 60_000, forEachInstance: 12, countedEvery: 5_000 };
 
-/** The loop asks for the instance of the safety net before every claim, and it is one an hour or a silent engine. */
-const safetyNetEveryMs = 2_000;
+/**
+ * How fast the turn through all instances goes while nothing else is due: 4 readings a second for the installation, so at 500 open
+ * instances about 2 minutes and at 5,000 about 21. It slows down where one reading takes long, so that the turn never fills more than a
+ * fifth of the time. While others are due without a pause it still has one reading every `overdueAfterMs` in each recovery Worker.
+ */
+const turnPace = { pauseMs: 250, pauseForEachReadingMs: 5, atOnce: 4, overdueAfterMs: 2_000 };
+/** How many instances the turn offers for one claim. The first may be under way elsewhere. */
+const offeredInTurn = 8;
+/** What the last reading counts for in the mean time that one takes. */
+const lastReadingShare = 0.2;
 
 export type InstanceReadingOptions = Readonly<{
   database: PostgresqlRuntime;
@@ -36,13 +44,16 @@ export type InstanceReadingOptions = Readonly<{
 /**
  * Reads the open instances of which something new is told, one question to the engine for all that is kept of an instance.
  *
- * Each part is stored for itself: one that could not be used costs neither the other part nor any other instance. The instance then stays
- * due, and its question waits longer each time. Only what the engine answers closes it, never that a list lacks it.
+ * Each part is stored for itself: one that could not be used costs neither the other part nor any other instance. The instance is then read
+ * again after a pause that grows, and at once when something new is told of it. Only what the engine answers closes it, never that a list lacks it.
  */
 export class InstanceReading {
   readonly #options: InstanceReadingOptions;
   readonly #pager = new RecoveryCandidatePager();
-  #safetyNetAgainAtMs = -Infinity;
+  #turnOverdueAtMs = -Infinity;
+  /** The readings of the turn that were taken from the installation's pace and are still to be made here. */
+  #turns = 0;
+  #readingTakesMs = 0;
   #activityPause = { ms: activityPauseMs.shortest, countAgainAtMs: -Infinity };
 
   constructor(options: InstanceReadingOptions) {
@@ -54,19 +65,42 @@ export class InstanceReading {
     return await this.#pager.page(database, { family, text: dueReadingsSql(), key: columnKey("candidate_key") }, candidateLimit);
   }
 
-  async listLongestUnread(): Promise<RecoveryCandidatePage> {
-    const { database, family, monotonicMs = () => performance.now() } = this.#options;
-    if (monotonicMs() < this.#safetyNetAgainAtMs) return noRecoveryCandidates;
-    this.#safetyNetAgainAtMs = monotonicMs() + safetyNetEveryMs;
-    return await this.#pager.inOrder(database, { text: longestUnreadSql(family), key: columnKey("candidate_key") }, 1);
+  /** The next instances of the turn where it did not go on for too long, as others are due all the time. */
+  async listOverdueTurn(): Promise<RecoveryCandidatePage> {
+    if (this.#nowMs() < this.#turnOverdueAtMs) return noRecoveryCandidates;
+    this.#turnOverdueAtMs = this.#nowMs() + turnPace.overdueAfterMs;
+    return await this.#longestUnread();
+  }
+
+  /** The next instances of the turn at its own pace, for a claim that finds nothing else to do. */
+  async listTurn(): Promise<RecoveryCandidatePage> {
+    const longestUnread = await this.#longestUnread();
+    if (longestUnread.length === 0) return longestUnread;
+    if (this.#turns === 0) {
+      const pauseMs = Math.ceil(Math.max(turnPace.pauseMs, this.#readingTakesMs * turnPace.pauseForEachReadingMs));
+      this.#turns = await takeTurns(this.#options.database, { pauseMs, atMost: turnPace.atOnce });
+    }
+    if (this.#turns === 0) return noRecoveryCandidates;
+    this.#turns -= 1;
+    this.#turnOverdueAtMs = this.#nowMs() + turnPace.overdueAfterMs;
+    return longestUnread;
+  }
+
+  async #longestUnread(): Promise<RecoveryCandidatePage> {
+    const { database, family } = this.#options;
+    return await this.#pager.inOrder(database, { text: longestUnreadSql(family), key: columnKey("candidate_key") }, offeredInTurn);
+  }
+
+  #nowMs(): number {
+    return (this.#options.monotonicMs ?? (() => performance.now()))();
   }
 
   async #pauseForActivities(): Promise<number> {
-    const { database, monotonicMs = () => performance.now() } = this.#options;
-    if (monotonicMs() >= this.#activityPause.countAgainAtMs) {
+    const { database } = this.#options;
+    if (this.#nowMs() >= this.#activityPause.countAgainAtMs) {
       const { rows: [row] } = await database.query({ text: withActivitiesSql });
       const { shortest, longest, forEachInstance, countedEvery } = activityPauseMs;
-      this.#activityPause = { ms: Math.min(longest, Math.max(shortest, Number(row?.instances) * forEachInstance)), countAgainAtMs: monotonicMs() + countedEvery };
+      this.#activityPause = { ms: Math.min(longest, Math.max(shortest, Number(row?.instances) * forEachInstance)), countAgainAtMs: this.#nowMs() + countedEvery };
     }
     return this.#activityPause.ms;
   }
@@ -110,12 +144,15 @@ export class InstanceReading {
       kind: RecoveryHandlerOutcomeKind.Undecided, cause, apply: async (session) => { await recordUnanswered(session, processInstanceId, before); },
     });
     let answer;
+    const askedAtMs = this.#nowMs();
     try {
       answer = await answerWithinAttempt(async () => await engine.read({
         locator: open.locator, ...publicationIdentityForPublicProcessInstance(open.instance), afterRevision: 0, limit: 1,
       }), attempt);
     } catch (error: unknown) {
       return unanswered({ error });
+    } finally {
+      this.#readingTakesMs += (this.#nowMs() - askedAtMs - this.#readingTakesMs) * lastReadingShare;
     }
     const { work: answeredTasks } = answer;
     if (answeredTasks.status === "unavailable" || answer.incidents.status === "unavailable") return unanswered(null);
@@ -125,7 +162,8 @@ export class InstanceReading {
     const lookAgainAtEpochMs = answer.activities ? before.nowEpochMs + await this.#pauseForActivities() : null;
     const byWorker = answeredTasks.status === "open" || answeredTasks.status === "unreadable";
     return {
-      kind: isWhole ? RecoveryHandlerOutcomeKind.Complete : RecoveryHandlerOutcomeKind.Undecided,
+      // One that is not whole keeps its pause with its reading. A lease would hold up what is told of the instance meanwhile.
+      kind: RecoveryHandlerOutcomeKind.Complete,
       cause: damage ?? parts.find(({ cause }) => cause !== null)?.cause ?? null,
       apply: async (session) => {
         await storeReading(session, {

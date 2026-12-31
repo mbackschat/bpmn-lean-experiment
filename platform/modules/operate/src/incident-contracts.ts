@@ -252,6 +252,14 @@ export class IncidentEntryNotFoundError extends IncidentSnapshotUnavailableError
   }
 }
 
+/** The engine has the Process instance of the entry, and Product 2 has not taken it up yet. */
+export class IncidentEntryNotRecordedYetError extends IncidentSnapshotUnavailableError {
+  constructor() {
+    super();
+    this.name = "IncidentEntryNotRecordedYetError";
+  }
+}
+
 export class OperateIncidentIntegrityError extends Error {
   constructor(message: string) {
     super(message);

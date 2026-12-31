@@ -8,7 +8,7 @@ import type { PostgresqlWorkSnapshotReader } from "./postgresql-work-snapshot-re
 import type { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
 import type { EntrySearch } from "./instance-business-keys.js";
 import type { WorkTaskCandidate } from "./work-service.js";
-import { WorkTaskNotFoundError } from "./work-service.js";
+import { WorkTaskNotFoundError, WorkTaskNotRecordedYetError } from "./work-service.js";
 import { findWorkTasks } from "./work-task-projection.js";
 import type { WorkTaskPolicies } from "./work-task-projection.js";
 
@@ -20,6 +20,8 @@ export type PostgresqlWorkSnapshotServiceOptions = WorkTaskPolicies & Readonly<{
   registrations: Pick<PostgresqlWorkRepository, "getProcessRegistration" | "getClaim">;
   /** The instances through which one was called, if it is a called one, its caller first. */
   callersOf(processInstanceId: string): readonly string[];
+  /** What the engine tells of an instance without a registration (`InstanceWithoutRecord` of the Operate module). */
+  withoutRecord(processInstanceId: string): Promise<"none" | "running" | "unknown">;
 }>;
 
 /** Applies existing actor visibility and claimability to one complete shared image. */
@@ -49,13 +51,18 @@ export class PostgresqlWorkSnapshotService {
     const stored = await lookup.find(taskId);
     if (stored !== null) return stored.registration.observation === "closed" ? null : stored;
     const { processInstanceId } = taskId;
-    for (const hostingProcessInstanceId of [processInstanceId, ...this.#options.callersOf(processInstanceId)]) {
+    const mayHost = [processInstanceId, ...this.#options.callersOf(processInstanceId)];
+    for (const hostingProcessInstanceId of mayHost) {
       const registration = await registrations.getProcessRegistration(hostingProcessInstanceId);
       if (registration === null) continue;
       if (registration.observation === "closed") return null;
       return { registration, task: null, claim: await registrations.getClaim({ hostingProcessInstanceId, taskId }) };
     }
-    // One that Product 2 has not taken up, or whose record is lost: nobody tells whom to ask.
-    throw new WorkTaskNotFoundError();
+    // A called instance is part of the one that hosts it, which the engine knows by that one's identity alone.
+    switch (await this.#options.withoutRecord(mayHost.at(-1)!)) {
+      case "none": return null;
+      case "running": throw new WorkTaskNotRecordedYetError();
+      case "unknown": throw new WorkTaskNotFoundError();
+    }
   }
 }

@@ -568,7 +568,8 @@ function createDomainRecoveryBindings(
     {
       family: RecoveryWorkerFamily.InstancesReading,
       listCandidateKeys: async () => await instanceReading.listDue(),
-      listWished: async () => await instanceReading.listLongestUnread(),
+      listWished: async () => await instanceReading.listOverdueTurn(),
+      listAtRest: async () => await instanceReading.listTurn(),
       handle: async (lease, context) => await instanceReading.handle(lease, context),
     },
   ];

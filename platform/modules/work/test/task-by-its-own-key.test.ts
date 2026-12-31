@@ -11,6 +11,7 @@ import {
   WorkSnapshotUnavailableError,
   WorkTaskDetailService,
   WorkTaskNotFoundError,
+  WorkTaskNotRecordedYetError,
   WorkTaskNotKnownError,
 } from "@bpmn-lean/platform-work";
 import type { ExactCurrentWorkTaskGateway, SystemWorkTask } from "@bpmn-lean/platform-work";
@@ -40,10 +41,13 @@ type Setup = Readonly<{
   callers?: readonly string[];
   /** What the engine has; a status instead of a task is its answer to every question. */
   engine?: Task | "notFound" | "closed" | "unknown" | "unavailable";
+  /** What the engine tells of an instance without a registration. */
+  withoutRecord?: "none" | "running" | "unknown";
 }>;
 
 /** There is no list at all: whoever reads it here fails. */
-function tasks({ stored, registered, callers = [], engine = "notFound" }: Setup) {
+function tasks({ stored, registered, callers = [], engine = "notFound", withoutRecord }: Setup) {
+  const askedFor: string[] = [];
   const asked: { hosting: string; names: readonly string[] }[] = [];
   const gateway: ExactCurrentWorkTaskGateway = {
     readWorkDetail: async ({ hostingProcessInstanceId, inputVariableNames }) => {
@@ -70,9 +74,10 @@ function tasks({ stored, registered, callers = [], engine = "notFound" }: Setup)
         getClaim: async () => ({ claimGeneration: 3, claim: null }),
       },
       callersOf: (id) => id === "called" ? callers : [],
+      withoutRecord: async (id) => { askedFor.push(id); return withoutRecord ?? assert.fail("the instance has a record"); },
     }),
   });
-  return { exact, details: new WorkTaskDetailService({ work: exact, gateway: gateway as ConstructorParameters<typeof WorkTaskDetailService>[0]["gateway"] }), asked };
+  return { exact, details: new WorkTaskDetailService({ work: exact, gateway: gateway as ConstructorParameters<typeof WorkTaskDetailService>[0]["gateway"] }), asked, askedFor };
 }
 
 test("a stored task is opened and acted on while there is no list", async () => {
@@ -125,10 +130,22 @@ test("a task of a called instance that is not stored is asked of the one that ho
   await assert.rejects(tasks({ registered, callers, engine: "unavailable" }).exact.findVisibleTask(task.id), WorkTaskNotKnownError);
   assert.equal(await tasks({ registered: registration("host", "closed"), callers }).exact.findVisibleTask(task.id), null);
 
-  for (const setup of [{}, { callers }]) {
-    const unregistered = tasks(setup);
-    await assert.rejects(unregistered.exact.findVisibleTask(task.id), WorkTaskNotFoundError, "nobody tells whom to ask");
-    assert.deepEqual(unregistered.asked, []);
+});
+
+test("whether an instance without a record has a task is told by the engine, which knows a called one by its outermost caller", async () => {
+  const task = taskOf("called");
+  for (const [callers, named] of [[[], "called"], [["between", "host"], "host"]] as const) {
+    const find = async (withoutRecord: NonNullable<Setup["withoutRecord"]>) => {
+      const { exact, asked, askedFor } = tasks({ callers, withoutRecord });
+      try {
+        return await exact.findVisibleTask(task.id);
+      } finally {
+        assert.deepEqual([asked, askedFor], [[], [named]]);
+      }
+    };
+    assert.equal(await find("none"), null, "mistyped, over or gone");
+    await assert.rejects(find("running"), WorkTaskNotRecordedYetError);
+    await assert.rejects(find("unknown"), WorkTaskNotFoundError);
   }
 });
 

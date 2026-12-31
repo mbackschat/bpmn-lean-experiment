@@ -14,6 +14,7 @@ import {
   WorkHttpRoutes,
   WorkSnapshotUnavailableError,
   WorkTaskNotFoundError,
+  WorkTaskNotRecordedYetError,
   WorkTaskNotKnownError,
 } from "@bpmn-lean/platform-work";
 import {
@@ -218,7 +219,10 @@ test("a task nobody can tell of now is no 404 to whoever opens it or acts on it,
   const caused = new WorkTaskNotKnownError(new TypeError("damaged"));
   const unread = "This task cannot be read at the moment. Try again in a moment. A claim on it stays as it is.";
   const notFound = "This task was not found. It may be done already, or its Process instance ended or was stopped. The platform could not ask every Process instance that may have it, so none of that is certain: try again later, or ask an operator. A claim on it stays as it is.";
-  for (const [failure, message, reports] of [[new WorkTaskNotKnownError(), unread, []], [caused, unread, [caused]], [new WorkTaskNotFoundError(), notFound, []]] as const) {
+  const notRecorded = "The Process instance of this task runs, but the platform has not taken it up yet. Try again in a few minutes. If that does not help, ask an operator.";
+  for (const [failure, message, reports] of [
+    [new WorkTaskNotKnownError(), unread, []], [caused, unread, [caused]], [new WorkTaskNotFoundError(), notFound, []], [new WorkTaskNotRecordedYetError(), notRecorded, []],
+  ] as const) {
     const recorded = recordingInternalFailures();
     const fail = async () => { throw failure; };
     const routes = createRoutes({ getTaskDetail: fail, claimTask: fail }, undefined, recorded.reporter);

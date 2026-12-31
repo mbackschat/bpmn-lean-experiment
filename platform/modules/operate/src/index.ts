@@ -108,6 +108,7 @@ export type {
 } from "./contracts.js";
 export {
   IncidentEntryNotFoundError,
+  IncidentEntryNotRecordedYetError,
   IncidentSnapshotUnavailableError,
   OperateIncidentIntegrityError,
   OperateIncidentStoredValueError,
@@ -183,6 +184,7 @@ export {
   type UnrecordedInstance,
 } from "./instance-search.js";
 export { takingUp } from "./taking-up.js";
+export { InstanceWithoutRecord, type InstanceWithoutRecordAnswer } from "./instance-without-record.js";
 export { InstanceSearchHttpRoutes } from "./instance-search-http-routes.js";
 export { PostgresqlInstanceSearchRepository } from "./postgresql-instance-search-repository.js";
 export { SqliteInstanceSearchRepository } from "./sqlite-instance-search-repository.js";

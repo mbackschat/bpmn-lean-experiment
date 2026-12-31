@@ -35,6 +35,7 @@ export {
   WorkSnapshotUnavailableError,
   WorkTaskNeedsNotKnownError,
   WorkTaskNotFoundError,
+  WorkTaskNotRecordedYetError,
   WorkTaskNotKnownError,
 } from "./work-service.js";
 export type {

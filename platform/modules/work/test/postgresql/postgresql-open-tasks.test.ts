@@ -55,6 +55,7 @@ if (baseUrl === undefined) {
 
     const listedBy = async (groups: readonly string[]) => (await new PostgresqlWorkSnapshotService({
       shownTasks: 500, reader: reader(), lookup: new PostgresqlWorkTaskLookup(runtime), registrations: repository, callersOf: () => [],
+      withoutRecord: async () => assert.fail("every instance here has a record"),
       actors: new FakeActorResolver({ id: "demo-user", groups }), authorization: new TaskAuthorizationPolicy(), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     }).listTasks()).value;
     const reviewer = await listedBy(["reviewers"]);
@@ -109,9 +110,9 @@ if (baseUrl === undefined) {
     const names = async () => (await reader().read()).value.tasks.map(({ task }) => task.id.elementId);
     const answer = (elementId: string) => ({ status: "open", openUserTasks: [openTask("a", elementId, 1)], unsupportedTasks: [] }) as const;
     const early = await beginTaskReading(runtime, "a", answer("Early"));
-    await storeOpenTasks(runtime, "a", [openTask("a", "First", 1)]);
+    await repository.recordObservation("a", "active");
     await early();
-    assert.deepEqual(await names(), ["First"], "the registration was not known as active when it was asked for");
+    assert.deepEqual(await names(), [], "the registration was not known as active when it was asked for");
     const slow = await beginTaskReading(runtime, "a", answer("Slow"));
     await runtime.query({ text: "SELECT pg_sleep(0.005)" });
     await storeOpenTasks(runtime, "a", [openTask("a", "Second", 1)]);

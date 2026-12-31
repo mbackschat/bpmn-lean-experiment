@@ -3,7 +3,7 @@ import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { severalMarks } from "./instance-look.js";
 import type { InstanceLookRepository, WholeLook } from "./instance-look.js";
-import { actionHeadsSql, isActedOnSinceSql } from "./later-actions.js";
+import { actionHeadsSql, mayHaveBeenChangedSinceSql } from "./later-actions.js";
 import type { ActionHeads } from "./later-actions.js";
 import type { RecoveryCause } from "./recovery-contracts.js";
 
@@ -23,10 +23,14 @@ const firstPauseMs = 5_000;
 const longestPauseMs = 300_000;
 const pausesUntilLongest = 7;
 
-/** An instance that nothing is told of is read again after this long all the same, one after the other. */
-const uncheckedForAtMostMs = 3_600_000;
-/** Some instance is asked at least this often, or nobody would notice that no Worker of the engine runs while nothing happens. */
-const engineUnaskedForAtMostMs = 60_000;
+/** The first pause before an instance is read again of whose answer a part could not be used; it doubles up to `longestPauseMs`. */
+const firstIncompletePauseMs = 1_000;
+const incompletePausesUntilLongest = 10;
+
+/** In its turn no instance is read again sooner, or a few instances would be asked without a pause. */
+const turnForEachMs = 30_000;
+/** For so long a step that the list lacks counts against all instances. One that the list has lost for good must not age the others for ever. */
+const missedForAtMostMs = 600_000;
 /** A look that began this long ago is late, as Temporal refuses its pages or something else keeps it, and so is a list that lacks a step for so long. */
 const lookLateAfterMs = 30_000;
 /** A silence that was this long was an outage and not one instance that never answers, whose question another one refutes sooner. */
@@ -36,6 +40,24 @@ const nowSql = "(SELECT floor(extract(epoch FROM statement_timestamp()) * 1000):
 
 /** A stored time after this one is from before the clock was put back. Less than a second a clock may be corrected at any time. */
 const latestTimeSql = (now: string): string => `${now} + 1000`;
+
+/** Whether the list, which shows the mark `shown` of an instance, still lacks the step that its stored reading `reading` told. */
+const lacksSql = (shown: string, reading: string): string => {
+  const [run, length] = [(mark: string) => `substr(${mark}, 1, strpos(${mark}, ':'))`, (mark: string) => `CAST(substr(${mark}, strpos(${mark}, ':') + 1) AS bigint)`];
+  return `CASE
+    WHEN ${shown} = ${reading}.read_mark THEN false
+    WHEN ${shown} = COALESCE(${reading}.answered_mark, '${Listed.Missing}') THEN ${shown} NOT IN ('${Listed.WithoutMark}', '${severalMarks}')
+    WHEN strpos(${shown}, ':') = 0 THEN false
+    WHEN ${reading}.read_mark = '${endedMark}' THEN true
+    WHEN strpos(${shown}, ${run(`${reading}.read_mark`)}) = 1 THEN ${length(shown)} < ${length(`${reading}.read_mark`)}
+    ELSE strpos(${reading}.answered_mark, ':') > 0 AND strpos(${shown}, ${run(`${reading}.answered_mark`)}) = 1
+  END`;
+};
+
+/** Since when it lacks a step, `NULL` where it lacks none. A list that moved on may show the earlier ones, so only the last one counts then. */
+const lackingSinceSql = (shown: string, reading: string): string => `CASE WHEN ${lacksSql(shown, reading)}
+  THEN CASE WHEN ${shown} = COALESCE(${reading}.answered_mark, '${Listed.Missing}') THEN ${reading}.unshown_since_epoch_ms ELSE ${reading}.told_since_epoch_ms END
+END`;
 
 /** Finds a row while a look at the list is due. One that began at a time to come counts as none, or a clock put back would stop the looks. */
 export const instanceLookDueSql = `
@@ -65,9 +87,11 @@ export class PostgresqlInstanceLookRepository implements InstanceLookRepository 
  * instances that ended and that the list shows no more, with all that was stored of them. They stay until then, so that whoever holds a
  * copy of the readings can ask which of them have ended.
  *
- * Temporal writes the list behind the instances and promises no limit, so an unchanged list alone proves nothing. It is late for as long
- * as it shows an instance as it did before a reading that told another mark: then no instance counts as unchanged since that reading.
- * That ends when the list shows a later step of any other instance, since one that it has lost for good must not age all the others.
+ * Temporal writes the list behind the instances and promises no limit, so an unchanged list alone proves nothing. While it lacks a step
+ * that a reading told, no instance counts as unchanged since that reading. Only that step or a later one of the same instance ends this,
+ * since Temporal writes the steps of different instances in no order: by the hash of the identity into shards, each with a queue of its
+ * own, 512 tasks side by side, and a failed one again after a pause of up to 3 minutes (Server 1.31.0, `common/util.go` and
+ * `service/history/queues/executable.go`, read on 2026-12-31). An instance that the list has lost for good ages alone after 10 minutes.
  *
  * What was read shows only what the engine had at the look before, so from then on it is behind. A page that was asked for before
  * the instance was read may show less than the reading, so only the mark that was read is news in it, and the next look tells the rest.
@@ -91,25 +115,16 @@ export async function recordLook(session: Pick<PostgresqlSession, "query">, afte
         SELECT stored.*, COALESCE(listed.mark, '${Listed.Missing}') AS mark, COALESCE(listed.listed_at_epoch_ms, CAST($4 AS bigint)) AS listed_at_epoch_ms
         FROM ${readingsTable} AS stored LEFT JOIN listed ON listed.process_instance_id = stored.process_instance_id
         WHERE stored.read_at_epoch_ms <= CAST($5 AS bigint)
-      ), shown (through_epoch_ms) AS (
-        SELECT max(times.epoch_ms) FROM (
-          SELECT CASE
-            WHEN mark = read_mark THEN changed_after_epoch_ms
-            WHEN listed_mark = read_mark AND strpos(mark, ':') > 0 THEN read_at_epoch_ms
-          END AS epoch_ms FROM known
-          UNION ALL SELECT shown_through_epoch_ms FROM ${lookTable} WHERE shown_through_epoch_ms <= CAST($4 AS bigint)
-        ) AS times
+      ), missed AS (
+        SELECT ${lackingSinceSql("known.mark", "known")} AS since_epoch_ms, listed_at_epoch_ms FROM known
       )
       UPDATE ${lookTable}
-      SET shown_through_epoch_ms = (SELECT through_epoch_ms FROM shown),
-          unshown_since_epoch_ms = (
-            SELECT min(known.unshown_since_epoch_ms) FROM known
-            WHERE known.mark <> known.read_mark AND known.mark = COALESCE(known.answered_mark, '${Listed.Missing}')
-              AND known.mark NOT IN ('${Listed.WithoutMark}', '${severalMarks}') AND known.unshown_since_epoch_ms < known.listed_at_epoch_ms
-              AND (known.unshown_since_epoch_ms <= (SELECT through_epoch_ms FROM shown)) IS NOT TRUE
+      SET unshown_since_epoch_ms = (
+            SELECT min(since_epoch_ms) FROM missed
+            WHERE since_epoch_ms < listed_at_epoch_ms AND since_epoch_ms > CAST($4 AS bigint) - ${String(missedForAtMostMs)}
           ),
           put_back_at_epoch_ms = COALESCE(
-            (SELECT max(older_since_epoch_ms) FROM bpmn_platform.operate_engine_population),
+            (SELECT max(older_since_epoch_ms) FROM bpmn_platform.operate_engine_population WHERE older_since_epoch_ms <= CAST($4 AS bigint)),
             CASE WHEN put_back_at_epoch_ms <= CAST($4 AS bigint) THEN put_back_at_epoch_ms END
           )
     `,
@@ -132,9 +147,7 @@ export async function recordLook(session: Pick<PostgresqlSession, "query">, afte
             WHEN stored.read_at_epoch_ms < CAST($6 AS bigint) AND CAST($6 AS bigint) < CAST($4 AS bigint) THEN CAST($6 AS bigint)
             ELSE stored.read_at_epoch_ms
           END,
-          unshown_since_epoch_ms = CASE
-            WHEN stored.listed_mark IS NULL AND told.mark = '${Listed.Missing}' AND told.mark IS DISTINCT FROM stored.read_mark THEN stored.unshown_since_epoch_ms
-          END
+          unshown_since_epoch_ms = ${lackingSinceSql("told.mark", "stored")}
       FROM told
       WHERE stored.process_instance_id = told.process_instance_id
         AND stored.listed_mark IS DISTINCT FROM told.mark
@@ -196,7 +209,7 @@ export type InstanceReadingRecord = Readonly<{
   listedMark: string | null;
   /** When the instance has to be read again without a step of it. */
   lookAgainAtEpochMs: number | null;
-  /** Whether a part of the answer could not be used. The instance then stays due, and the pauses of its lease grow. */
+  /** Whether a part of the answer could not be used. The instance is then read again after pauses that grow, and at once when something new is told. */
   incomplete: boolean;
   actionHeads: ActionHeads;
 }>;
@@ -205,13 +218,15 @@ export type InstanceReadingRecord = Readonly<{
 const readingsInVain = `CASE WHEN stored.listed_mark = excluded.read_mark THEN 0
   WHEN stored.answered_mark IS NOT DISTINCT FROM excluded.answered_mark THEN stored.readings_in_vain + 1 ELSE 1 END`;
 
+const firstTold = "CASE WHEN CAST($3 AS text) IS NOT NULL THEN CAST($2 AS bigint) END";
+
 /**
  * Stores that an instance was read, in the transaction that stores what was read of it and that ends the lease under which it was asked.
  * So the readings come in the order of the leases, and a clock that was put back keeps no newer one away.
  *
- * The engine's list is written behind the engine, mostly within milliseconds. After 4,500 starts in 68 seconds it was complete only 91
- * seconds later (on SQLite visibility, 2026-12-31; whether the engine or the list took them was not measured). Until then it shows a mark
- * that is not the one that was read. So an
+ * The engine's list is written behind the engine: a single step at most 871 ms later as far as it was measured, on SQLite visibility on
+ * 2026-12-31. Of 4,500 starts within 68 seconds it had the last ones 91 seconds later, but nothing told apart whether the list was late,
+ * the engine's Worker or the questions of that trial. Until the list shows the step it has a mark that is not the one that was read. So an
  * instance that was read for what the list shows is not read for it a second time at once, but after pauses that grow; anything else in
  * the list has it read at the next poll.
  */
@@ -220,23 +235,30 @@ export async function recordReading(session: Pick<PostgresqlSession, "query">, r
     text: `
       INSERT INTO ${readingsTable} AS stored (
         process_instance_id, read_at_epoch_ms, read_mark, answered_mark, behind_since_epoch_ms, readings_in_vain, read_again_at_epoch_ms,
-        look_again_at_epoch_ms, work_action_head, operate_action_head, incomplete, unshown_since_epoch_ms, schema_epoch
+        look_again_at_epoch_ms, work_action_head, operate_action_head, incomplete_readings, complete_again_at_epoch_ms,
+        told_since_epoch_ms, unshown_since_epoch_ms, schema_epoch
       ) VALUES (
         $1, CAST($2 AS bigint), $3, $4, CAST($2 AS bigint), 1, CAST($2 AS bigint) + ${String(firstPauseMs)},
-        $5, $6, $7, $8, CASE WHEN CAST($3 AS text) IS NOT NULL THEN CAST($2 AS bigint) END, ${String(platformSchemaEpoch)}
+        $5, $6, $7, CAST($8 AS integer), CASE WHEN CAST($8 AS integer) > 0 THEN CAST($2 AS bigint) + ${String(firstIncompletePauseMs)} END,
+        ${firstTold}, ${firstTold}, ${String(platformSchemaEpoch)}
       )
       ON CONFLICT (process_instance_id) DO UPDATE
-      SET changed_after_epoch_ms = CASE
-            WHEN stored.read_at_epoch_ms > excluded.read_at_epoch_ms THEN NULL
-            WHEN stored.read_mark = excluded.read_mark THEN stored.changed_after_epoch_ms
-            ELSE stored.read_at_epoch_ms
+      SET told_since_epoch_ms = CASE
+            WHEN stored.read_mark = excluded.read_mark AND stored.told_since_epoch_ms < excluded.told_since_epoch_ms THEN stored.told_since_epoch_ms
+            ELSE excluded.told_since_epoch_ms
           END,
           unshown_since_epoch_ms = CASE
             WHEN stored.listed_mark = excluded.read_mark THEN NULL
             WHEN stored.unshown_since_epoch_ms < excluded.unshown_since_epoch_ms THEN stored.unshown_since_epoch_ms
             ELSE excluded.unshown_since_epoch_ms
           END,
-          read_at_epoch_ms = excluded.read_at_epoch_ms, unanswered_since_epoch_ms = NULL, unsettled_attempts = 0, incomplete = excluded.incomplete,
+          read_at_epoch_ms = excluded.read_at_epoch_ms, unanswered_since_epoch_ms = NULL, unsettled_attempts = 0,
+          incomplete_readings = CASE WHEN excluded.incomplete_readings > 0 THEN stored.incomplete_readings + 1 ELSE 0 END,
+          complete_again_at_epoch_ms = CASE
+            WHEN excluded.incomplete_readings = 0 THEN NULL
+            WHEN stored.incomplete_readings + 1 >= ${String(incompletePausesUntilLongest)} THEN excluded.read_at_epoch_ms + ${String(longestPauseMs)}
+            ELSE excluded.read_at_epoch_ms + (${String(firstIncompletePauseMs)} << stored.incomplete_readings)
+          END,
           read_mark = excluded.read_mark, answered_mark = excluded.answered_mark,
           behind_since_epoch_ms = CASE WHEN stored.listed_mark = excluded.read_mark THEN NULL ELSE excluded.read_at_epoch_ms END,
           readings_in_vain = ${readingsInVain},
@@ -250,7 +272,7 @@ export async function recordReading(session: Pick<PostgresqlSession, "query">, r
     `,
     values: [
       Buffer.from(reading.processInstanceId, "utf8"), reading.readAtEpochMs, reading.mark, reading.listedMark, reading.lookAgainAtEpochMs,
-      reading.actionHeads.work, reading.actionHeads.operate, reading.incomplete,
+      reading.actionHeads.work, reading.actionHeads.operate, reading.incomplete ? 1 : 0,
     ],
   });
 }
@@ -302,16 +324,20 @@ export async function endSilence(session: Pick<PostgresqlSession, "query">, fami
 }
 
 /**
- * The open instances to be read now, as `candidate_key`: one that was never read, or not whole, one of which the list shows another mark
- * than was read and answered, or the same for longer than its pause, one whose time to look again has come, one that an action was
- * committed for since, one that was read before Temporal was put back or before the clock was, and one that another release read.
+ * The open instances to be read now, as `candidate_key`: one that was never read, or not whole and whose pause is over, one of which the
+ * list shows another mark than was read and answered, or the same for longer than its pause, one whose time to look again has come, one
+ * that an action was committed for since or may have been, one that was read before Temporal was put back or before the clock was, and one
+ * that another release read.
  */
 export function dueReadingsSql(now: string = nowSql): string {
   return `
     SELECT open.process_instance_id AS candidate_key
     FROM ${openInstances} AS open
     LEFT JOIN ${readingsTable} AS reading ON reading.process_instance_id = open.process_instance_id
-    WHERE reading.read_at_epoch_ms IS NULL OR reading.incomplete
+    WHERE reading.read_at_epoch_ms IS NULL
+      OR (reading.incomplete_readings > 0 AND (
+        reading.complete_again_at_epoch_ms IS NULL OR reading.complete_again_at_epoch_ms <= ${now} OR reading.complete_again_at_epoch_ms > ${now} + ${String(longestPauseMs)}
+      ))
       OR ((reading.listed_mark = reading.read_mark) IS NOT TRUE AND (
         reading.listed_mark IS DISTINCT FROM reading.answered_mark
         OR reading.read_again_at_epoch_ms <= ${now} OR reading.read_again_at_epoch_ms > ${now} + ${String(longestPauseMs)}
@@ -320,36 +346,57 @@ export function dueReadingsSql(now: string = nowSql): string {
       OR reading.look_again_at_epoch_ms <= ${now}
       OR reading.schema_epoch <> ${String(platformSchemaEpoch)}
       OR reading.read_at_epoch_ms > ${latestTimeSql(now)}
-      OR reading.read_at_epoch_ms < (SELECT older_since_epoch_ms FROM bpmn_platform.operate_engine_population)
-      OR reading.read_at_epoch_ms < (SELECT put_back_at_epoch_ms FROM ${lookTable})
-      OR ${isActedOnSinceSql("reading")}
+      OR reading.read_at_epoch_ms < (SELECT older_since_epoch_ms FROM bpmn_platform.operate_engine_population WHERE older_since_epoch_ms <= ${latestTimeSql(now)})
+      OR reading.read_at_epoch_ms < (SELECT put_back_at_epoch_ms FROM ${lookTable} WHERE put_back_at_epoch_ms <= ${latestTimeSql(now)})
+      OR ${mayHaveBeenChangedSinceSql("reading")}
   `;
 }
 
 /**
- * The safety net, as `candidate_key`: the open instance that was read longest ago, although nothing is told of it, where its turn has come.
- * That is once an hour for each, but a recovery Worker asks for no more than 1,800 an hour (`InstanceReading`), so with 5,000 open instances
- * and one Worker a turn takes about 2.8 hours. It is also at once while nothing else shows how things are: while the engine is silent, while
- * the look at its list or the list itself is late, and where nobody was read for a minute. An instance whose question waits for its next
- * attempt is passed over, so that a silent engine is asked about another one. The limit is `$1`.
+ * The turn through all instances, as `candidate_key`: the open instances that were read longest ago, although nothing is told of them, as
+ * Temporal's list may lack a step without a sign of it. `InstanceReading` keeps the pace. An instance has its turn 30 seconds after its
+ * reading at the earliest, and at once while nothing else shows how things are: while the engine is silent, and while the look at its list
+ * or the list itself is late. One whose question waits for its next attempt is passed over, so that a silent engine is asked about
+ * another one. The limit is `$1`.
  */
 export function longestUnreadSql(family: string, now: string = nowSql): string {
   return `
     SELECT reading.process_instance_id AS candidate_key
     FROM ${readingsTable} AS reading
     WHERE EXISTS (SELECT 1 FROM ${openInstances} AS open WHERE open.process_instance_id = reading.process_instance_id)
-      AND NOT EXISTS (SELECT 1 FROM bpmn_platform.recovery_leases AS lease WHERE lease.family = '${family}' AND lease.item_key = reading.process_instance_id)
+      AND NOT EXISTS (
+        SELECT 1 FROM bpmn_platform.recovery_leases AS lease
+        WHERE lease.family = '${family}' AND lease.item_key = reading.process_instance_id
+          AND (lease.next_attempt_at <= statement_timestamp() OR lease.lease_expires_at <= statement_timestamp()) IS NOT TRUE
+      )
       AND (
-        reading.read_at_epoch_ms <= ${now} - ${String(uncheckedForAtMostMs)}
+        reading.read_at_epoch_ms <= ${now} - ${String(turnForEachMs)}
         OR EXISTS (SELECT 1 FROM ${silenceTable})
         OR NOT EXISTS (
           SELECT 1 FROM ${lookTable}
           WHERE began_at_epoch_ms > ${now} - ${String(lookLateAfterMs)} AND COALESCE(unshown_since_epoch_ms, began_at_epoch_ms) > ${now} - ${String(lookLateAfterMs)}
         )
-        OR NOT EXISTS (SELECT 1 FROM ${readingsTable} AS recent WHERE recent.read_at_epoch_ms > ${now} - ${String(engineUnaskedForAtMostMs)})
       )
     ORDER BY reading.read_at_epoch_ms LIMIT $1
   `;
+}
+
+/**
+ * Takes the readings that the turn through all instances has open by now, one for each `pauseMs` since it last went on and `atMost` at
+ * once, for this Worker alone.
+ */
+export async function takeTurns(session: Pick<PostgresqlSession, "query">, { pauseMs, atMost }: Readonly<{ pauseMs: number; atMost: number }>, now: string = nowSql): Promise<number> {
+  const { rows: [row] } = await session.query({ text: `SELECT ${now} AS now_epoch_ms, turn_at_epoch_ms FROM ${lookTable}` });
+  if (row === undefined) return 0;
+  const [nowEpochMs, before] = [time(row.now_epoch_ms), timeOrNull(row.turn_at_epoch_ms)];
+  // One of a time to come is from before the clock was put back.
+  const open = before === null || before > nowEpochMs ? atMost : Math.min(atMost, Math.floor((nowEpochMs - before) / pauseMs));
+  if (open === 0) return 0;
+  const { rowCount } = await session.query({
+    text: `UPDATE ${lookTable} SET turn_at_epoch_ms = CAST($1 AS bigint) WHERE turn_at_epoch_ms IS NOT DISTINCT FROM CAST($2 AS bigint)`,
+    values: [open === atMost || before === null ? nowEpochMs : before + open * pauseMs, before],
+  });
+  return rowCount === 1 ? open : 0;
 }
 
 /**
@@ -421,7 +468,7 @@ export async function storeUnsettled(
       VALUES ($1, CAST($2 AS integer), $3, $4, ${String(platformSchemaEpoch)})
       ON CONFLICT (process_instance_id) DO UPDATE
       SET unsettled_attempts = CASE WHEN stored.unsettled_attempts + 1 < excluded.unsettled_attempts THEN excluded.unsettled_attempts ELSE stored.unsettled_attempts + 1 END,
-          incomplete = true
+          incomplete_readings = CASE WHEN stored.incomplete_readings = 0 THEN 1 ELSE stored.incomplete_readings END, complete_again_at_epoch_ms = NULL
       RETURNING unsettled_attempts
     `,
     values: [Buffer.from(processInstanceId, "utf8"), atLeast, actionHeads.work, actionHeads.operate],

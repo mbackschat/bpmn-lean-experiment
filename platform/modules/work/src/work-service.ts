@@ -78,6 +78,14 @@ export class WorkTaskNotFoundError extends WorkTaskNotKnownError {
   }
 }
 
+/** The engine has the task's Process instance, and Product 2 has not taken it up yet, so that nobody can say more of the task until then. */
+export class WorkTaskNotRecordedYetError extends WorkTaskNotKnownError {
+  constructor() {
+    super();
+    this.name = "WorkTaskNotRecordedYetError";
+  }
+}
+
 export type SystemWorkTask = Readonly<{
   registration: WorkProcessRegistration;
   task: PublicWorkTask["task"];

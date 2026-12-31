@@ -195,7 +195,7 @@ if (baseUrl === undefined) {
         ["unsent-before", 3, "rejected"],
       ],
     );
-    assert.deepEqual(await actions.listReconciliableActionIds((error) => { throw error; }), [release.actionId]);
+    assert.deepEqual(await actions.listReconciliableActionIds((error) => { throw error; }), [], "what was only reserved never reached the engine");
 
     const cancellation = cancellationBinding("cancellation-after");
     await actions.reserve(cancellation, incidentAudit(cancellation, "reserved"));

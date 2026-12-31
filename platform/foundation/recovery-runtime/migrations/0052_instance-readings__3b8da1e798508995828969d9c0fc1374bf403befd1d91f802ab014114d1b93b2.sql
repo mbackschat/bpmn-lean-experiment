@@ -4,12 +4,13 @@ CREATE TABLE bpmn_platform.instance_look (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   began_at_epoch_ms bigint NOT NULL CHECK (began_at_epoch_ms BETWEEN 0 AND 9007199254740991),
   rests_until_epoch_ms bigint NOT NULL CHECK (rests_until_epoch_ms BETWEEN began_at_epoch_ms AND 9007199254740991),
-  -- What the list is known to show: every step until this time, as it shows a later one. NULL while nothing shows how far it goes.
-  shown_through_epoch_ms bigint CHECK (shown_through_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- Since when the list lacks a step that the engine told of, NULL while nothing shows that it does. No instance counts as unchanged since.
+  -- Only the same instance can show that the list has caught up: Temporal writes the list in no order, not even within one of its shards.
   unshown_since_epoch_ms bigint CHECK (unshown_since_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- When Temporal was last found put back to an older state. What was read before may be of steps that are gone.
   put_back_at_epoch_ms bigint CHECK (put_back_at_epoch_ms BETWEEN 0 AND 9007199254740991),
+  -- Until when the turn through all instances has gone, which all recovery Workers share. NULL before the first.
+  turn_at_epoch_ms bigint CHECK (turn_at_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- How many readings of ended instances the looks have deleted. Whoever holds a copy of the readings sees by it that some are gone.
   deleted_readings bigint NOT NULL DEFAULT 0 CHECK (deleted_readings BETWEEN 0 AND 9007199254740991)
 );
@@ -21,21 +22,23 @@ CREATE TABLE bpmn_platform.engine_silence (
   since_epoch_ms bigint NOT NULL CHECK (since_epoch_ms BETWEEN 0 AND 9007199254740991)
 );
 
--- The last whole reading of each open instance, and what the engine's list showed of it since. A mark is only ever compared for equality.
+-- The last whole reading of each open instance, and what the engine's list showed of it since. Another mark than the one
+-- that was read has the instance read again, never a later one: of two marks nothing tells which is the newer once Temporal was put back.
 CREATE TABLE bpmn_platform.instance_readings (
   process_instance_id bytea PRIMARY KEY CHECK (octet_length(process_instance_id) > 0),
   -- When the reading began, in the time of this database. NULL while no question about the instance was ever answered.
   read_at_epoch_ms bigint CHECK (read_at_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- Since when its questions stay without an answer, NULL once one had one.
   unanswered_since_epoch_ms bigint CHECK (unanswered_since_epoch_ms BETWEEN 0 AND 9007199254740991),
-  -- Whether a part of the answer could not be used, so that the instance is asked again although nothing in it changes.
-  incomplete boolean NOT NULL DEFAULT false,
+  -- How many answers in a row had a part that could not be used, and when the instance is asked again although nothing in it changes.
+  incomplete_readings integer NOT NULL DEFAULT 0 CHECK (incomplete_readings >= 0),
+  complete_again_at_epoch_ms bigint CHECK (complete_again_at_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- How many attempts in a row settled nothing, as their Worker ended in them or the database refused what they wrote.
   unsettled_attempts integer NOT NULL DEFAULT 0 CHECK (unsettled_attempts >= 0),
   -- The mark the engine told with the reading, NULL where it told none, and 'missing' of an instance that runs no more.
   read_mark text CHECK (length(read_mark) > 0),
-  -- When it was read with another mark last: the step of read_mark came later. NULL where that is not known.
-  changed_after_epoch_ms bigint CHECK (changed_after_epoch_ms BETWEEN 0 AND 9007199254740991),
+  -- When a reading first told read_mark, NULL where it told none.
+  told_since_epoch_ms bigint CHECK (told_since_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- When a reading first told a mark that the list lacks, NULL while it lacks none.
   unshown_since_epoch_ms bigint CHECK (unshown_since_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- What the last look that told something new found: the mark in the list, 'none' where the list showed the instance without one,
@@ -56,6 +59,7 @@ CREATE TABLE bpmn_platform.instance_readings (
   -- The schema of the release that stored the reading. Another one may read more or store it in another form, so it reads the instance anew.
   schema_epoch integer NOT NULL CHECK (schema_epoch > 0),
   CHECK ((readings_in_vain = 0) = (read_again_at_epoch_ms IS NULL)),
+  CHECK (incomplete_readings > 0 OR complete_again_at_epoch_ms IS NULL),
   CHECK (read_at_epoch_ms IS NOT NULL OR unanswered_since_epoch_ms IS NOT NULL OR unsettled_attempts > 0)
 );
 
@@ -147,33 +151,41 @@ CREATE VIEW bpmn_platform.open_instances_without_part (process_instance_id) AS
   WHERE process.observation IN ('active', 'indeterminate') AND part.process_instance_id IS NULL;
 
 -- Whose action an audit event tells of. Every open instance is asked for the actions committed since it was read, and one that was not read
--- for long must not have all the later actions of all instances read for it. An index finds those of one instance behind one number. A committed action
--- without an instance would never be found, so none can be stored; NOT VALID, since an event without its action was never found before either.
+-- for long must not have all the later actions of all instances read for it. An index finds those of one instance behind one number. One that may have
+-- changed its instance and does not name it would never be found, so none can be stored; NOT VALID, since an event without its action was never found before either.
 ALTER TABLE bpmn_platform.work_audit_outbox
   ADD COLUMN hosting_process_instance_id bytea CHECK (octet_length(hosting_process_instance_id) > 0),
-  ADD CONSTRAINT work_audit_outbox_hosting_check CHECK (action_outcome <> 'committed' OR hosting_process_instance_id IS NOT NULL) NOT VALID;
+  ADD CONSTRAINT work_audit_outbox_hosting_check CHECK (action_outcome NOT IN ('committed', 'indeterminate') OR hosting_process_instance_id IS NOT NULL) NOT VALID;
 
 UPDATE bpmn_platform.work_audit_outbox AS event
 SET hosting_process_instance_id = completion.hosting_process_instance_id
 FROM bpmn_platform.work_completions AS completion
-WHERE completion.action_id = event.action_id AND event.action_outcome = 'committed';
+WHERE completion.action_id = event.action_id AND event.action_outcome IN ('committed', 'indeterminate');
 
-CREATE INDEX work_audit_outbox_committed_idx
+CREATE INDEX work_audit_outbox_instance_idx
   ON bpmn_platform.work_audit_outbox (hosting_process_instance_id, ordinal)
-  WHERE action_outcome = 'committed';
+  WHERE action_outcome IN ('committed', 'indeterminate');
 
 ALTER TABLE bpmn_platform.operate_incident_action_audit_outbox
   ADD COLUMN hosting_process_instance_id bytea CHECK (octet_length(hosting_process_instance_id) > 0),
-  ADD CONSTRAINT operate_incident_action_audit_outbox_hosting_check CHECK (action_outcome <> 'committed' OR hosting_process_instance_id IS NOT NULL) NOT VALID;
+  ADD CONSTRAINT operate_incident_action_audit_outbox_hosting_check CHECK (action_outcome NOT IN ('committed', 'indeterminate', 'outcomeUnknown') OR hosting_process_instance_id IS NOT NULL) NOT VALID;
 
 UPDATE bpmn_platform.operate_incident_action_audit_outbox AS event
 SET hosting_process_instance_id = action.hosting_process_instance_id
 FROM bpmn_platform.operate_incident_actions AS action
-WHERE action.action_id = event.action_id AND event.action_outcome = 'committed';
+WHERE action.action_id = event.action_id AND event.action_outcome IN ('committed', 'indeterminate', 'outcomeUnknown');
 
-CREATE INDEX operate_incident_action_audit_outbox_committed_idx
+CREATE INDEX operate_incident_action_audit_outbox_instance_idx
   ON bpmn_platform.operate_incident_action_audit_outbox (hosting_process_instance_id, ordinal)
-  WHERE action_outcome = 'committed';
+  WHERE action_outcome IN ('committed', 'indeterminate', 'outcomeUnknown');
+
+-- The actions after which an instance has to be read again: those that the engine committed, and those of which nobody knows whether it did.
+CREATE VIEW bpmn_platform.possible_instance_changes (source, ordinal, hosting_process_instance_id) AS
+  SELECT 'work', ordinal, hosting_process_instance_id FROM bpmn_platform.work_audit_outbox
+  WHERE action_outcome IN ('committed', 'indeterminate')
+  UNION ALL
+  SELECT 'operate', ordinal, hosting_process_instance_id FROM bpmn_platform.operate_incident_action_audit_outbox
+  WHERE action_outcome IN ('committed', 'indeterminate', 'outcomeUnknown');
 
 CREATE OR REPLACE VIEW bpmn_platform.committed_instance_actions (source, ordinal, hosting_process_instance_id, action_kind, event_json) AS
   SELECT 'work'::text, event.ordinal, event.hosting_process_instance_id, 'completeTask'::text, event.event_json

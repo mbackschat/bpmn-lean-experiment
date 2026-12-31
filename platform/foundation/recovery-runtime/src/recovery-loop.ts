@@ -81,8 +81,8 @@ export class RecoveryLoop {
   #claimsOfUnasked = claimsPerWished - 1;
   /** The items still asked for after a reading, as text, the one read last at the end. */
   #askedAgain: readonly string[] = [];
-  /** How often in a row the look for the items asked for failed, and until when there is no other. */
-  #failedLooks = { inARow: 0, againAtEpochMs: 0 };
+  /** How often in a row a look for the items of these lists failed, and until when there is no other. */
+  readonly #failedLooks = { listWished: { inARow: 0, againAtEpochMs: 0 }, listAtRest: { inARow: 0, againAtEpochMs: 0 } };
   /** What stops `runUntilAborted`, once that was called. */
   #stop: AbortSignal | null = null;
 
@@ -187,7 +187,29 @@ export class RecoveryLoop {
       ?? (askedTurn ? await asked() : null)
       ?? this.#count(await queue.claimOther(), { asked: false })
       ?? (unreadTurn ? null : await unread())
-      ?? (askedTurn ? null : await asked());
+      ?? (askedTurn ? null : await asked())
+      ?? await this.#claimAtRest();
+  }
+
+  async #claimAtRest(): Promise<ClaimedCandidate | null> {
+    const keys = await this.#looked("listAtRest");
+    return keys.length === 0 ? null : await (await RecoveryQueue.openAsked(this.#store, this.#options, keys)).claim(true);
+  }
+
+  /** What `kind` names. A look that fails is reported, and the next one follows after a pause, which grows while the looks fail. */
+  async #looked(kind: "listWished" | "listAtRest"): Promise<readonly Uint8Array[]> {
+    const { [kind]: list } = this.#options;
+    if (list === undefined || Date.now() < this.#failedLooks[kind].againAtEpochMs) return [];
+    try {
+      const keys = await list();
+      this.#failedLooks[kind] = { inARow: 0, againAtEpochMs: 0 };
+      return keys;
+    } catch (error: unknown) {
+      this.#options.reportFailure(error);
+      const inARow = this.#failedLooks[kind].inARow + 1;
+      this.#failedLooks[kind] = { inARow, againAtEpochMs: Date.now() + recoveryBackoffMs(this.#options.retryDelayMs, inARow) };
+      return [];
+    }
   }
 
   #count(claimed: ClaimedCandidate | null, { asked }: Readonly<{ asked: boolean }>): ClaimedCandidate | null {
@@ -198,26 +220,14 @@ export class RecoveryLoop {
   }
 
   /**
-   * Leases an item that is asked for now, as whoever asks waits for the answer and a batch may take seconds. A look that fails is
-   * reported and keeps no other item from its claim: the next one follows after a pause, which grows while the looks fail. The
-   * claim itself tells whether the store is at fault.
+   * Leases an item that is asked for now, as whoever asks waits for the answer and a batch may take seconds. A look that fails keeps no
+   * other item from its claim, which itself tells whether the store is at fault.
    *
    * A reading that was not enough leaves no trace in the lease, so the loop itself remembers whose turn it was. Otherwise the item
    * asked for first would take every turn for as long as it is asked for.
    */
   async #claimAsked(mayCome: (key: string) => boolean): Promise<ClaimedCandidate | null> {
-    const { listWished, retryDelayMs } = this.#options;
-    if (listWished === undefined || Date.now() < this.#failedLooks.againAtEpochMs) return null;
-    let keys: readonly Uint8Array[];
-    try {
-      keys = await listWished();
-      this.#failedLooks = { inARow: 0, againAtEpochMs: 0 };
-    } catch (error: unknown) {
-      this.#options.reportFailure(error);
-      const inARow = this.#failedLooks.inARow + 1;
-      this.#failedLooks = { inARow, againAtEpochMs: Date.now() + recoveryBackoffMs(retryDelayMs, inARow) };
-      return null;
-    }
+    const keys = await this.#looked("listWished");
     const asked = new Set(keys.map(keyText));
     this.#askedAgain = this.#askedAgain.filter((key) => asked.has(key));
     const turn = (key: Uint8Array) => this.#askedAgain.indexOf(keyText(key));

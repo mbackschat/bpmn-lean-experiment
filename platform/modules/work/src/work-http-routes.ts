@@ -46,6 +46,7 @@ import {
   WorkSnapshotUnavailableError,
   WorkTaskNeedsNotKnownError,
   WorkTaskNotFoundError,
+  WorkTaskNotRecordedYetError,
   WorkTaskNotKnownError,
 } from "./work-service.js";
 import { WorkAuditForbiddenError } from "./work-audit-service.js";
@@ -412,6 +413,9 @@ function snapshotUnavailable(message: string): Response {
 function unavailableMessage(error: WorkSnapshotUnavailableError): string {
   if (error instanceof WorkTaskNotFoundError) {
     return "This task was not found. It may be done already, or its Process instance ended or was stopped. The platform could not ask every Process instance that may have it, so none of that is certain: try again later, or ask an operator. A claim on it stays as it is.";
+  }
+  if (error instanceof WorkTaskNotRecordedYetError) {
+    return "The Process instance of this task runs, but the platform has not taken it up yet. Try again in a few minutes. If that does not help, ask an operator.";
   }
   if (error instanceof WorkTaskNeedsNotKnownError) {
     return "What this task asks for cannot be read at the moment. Open it again in a moment; if that does not help, tell whoever runs the platform.";

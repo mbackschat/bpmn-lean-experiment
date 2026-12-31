@@ -1049,6 +1049,48 @@ test("where nothing else is due a batch ends once each item asked for was read, 
   }
 });
 
+test("the items for a loop at rest are read after all that is due, one for each time that they are named, and end the batch", async () => {
+  const read: number[] = [];
+  const due = [1, 2];
+  const named = [[8, 9], [9], []];
+  let failed = false;
+  const store = new QueueStore();
+  const loop = new RecoveryLoop(store, loopOptions({
+    batchSize: 10,
+    listCandidateKeys: async () => due.map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage,
+    listAtRest: async () => {
+      if (failed) throw new Error("no answer");
+      return (named.shift() ?? []).map((id) => Uint8Array.of(id)) as unknown as RecoveryCandidatePage;
+    },
+    handle: async ({ itemKey: [id] }) => {
+      read.push(id!);
+      if (due.includes(id!)) due.splice(due.indexOf(id!), 1);
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  }));
+  assert.equal((await loop.runOnce()).claimed, 4);
+  assert.deepEqual(read, [1, 2, 8, 9]);
+  assert.equal((await loop.runOnce()).claimed, 0);
+  failed = true;
+  due.push(3);
+  assert.equal((await loop.runOnce()).claimed, 1, "a look that fails costs no other item");
+});
+
+test("an item for a loop at rest whose attempt failed is taken again once its pause is over", async () => {
+  let attempts = 0;
+  const loop = new RecoveryLoop(new QueueStore(), loopOptions({
+    batchSize: 1,
+    listCandidateKeys: async () => [] as unknown as RecoveryCandidatePage,
+    listAtRest: async () => [Uint8Array.of(8)] as unknown as RecoveryCandidatePage,
+    handle: async () => {
+      attempts += 1;
+      return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
+    },
+  }));
+  for (let batch = 0; batch < 2; batch += 1) await loop.runOnce();
+  assert.equal(attempts, 2);
+});
+
 test("an item asked for is read out of its turn where nothing else is due", async () => {
   const asked = [8, 9];
   const read = await readWithWishes(2, () => asked, {
