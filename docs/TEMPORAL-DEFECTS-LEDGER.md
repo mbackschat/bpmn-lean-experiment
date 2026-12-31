@@ -20,6 +20,7 @@ This document owns defect IDs, project disposition, impact, next actions and clo
 | [TD-008: A timed-out legacy Query stops the Worker](#td-008-a-timed-out-legacy-query-stops-the-worker) | Recorded only; no SDK work. The project's cause, a kernel step near the 5000 ms isolate timeout, is bounded by the host since 2026-12-28, with two kinds of a step left | SDK: Core rejects the completion the TypeScript SDK sends; the timeout that triggers it is the project's |
 | [TD-009: The run of a failed Worker never settles](#td-009-the-run-of-a-failed-worker-never-settles) | Recorded only; no SDK work. The host ends a Worker group on the state `FAILED` instead of waiting for `run` (`packages/temporal-host/src/worker-group.ts`) | SDK defect, reproduced without BPMN and without a Temporal server |
 | [TD-010: A client connection that closes while a repeat waits ends the process](#td-010-a-client-connection-that-closes-while-a-repeat-waits-ends-the-process) | Recorded only; no SDK work | SDK defect, reproduced without BPMN and without a Temporal server |
+| [TD-011: A Workflow Task lost while the server's database stands still](#td-011-a-workflow-task-lost-while-the-servers-database-stands-still) | Recorded only; no work on the server. A start or a Message start that gets no answer in time is told as undecided, and the page asks again | Temporal Server behaviour, seen once; the mechanism is read from its source in part and not reproduced |
 
 Retain each ID when its disposition changes or it closes. Record a correction's exact revision and qualification evidence before marking it closed. A passing rerun or accepted release exception does not establish a causal repair. A validated private correction remains open until required product qualification and adoption are complete. These entries are investigation boundaries, not a count of proven independent upstream bugs.
 
@@ -184,6 +185,15 @@ The owner directed prevention of runtime-investigation drift on 2026-10-04. The 
 - **Project disposition:** No SDK repair. The replay of a closed Run, which outlives the reader who asked for it, is sent once and so has no repeat waiting. A question about an instance has none once Temporal counts as away ([reading from a Temporal that is away](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#reading-from-a-temporal-that-is-away)), but for one that waits already when the server is found silent. Starts, inputs and population commands may have one for about 19 seconds, unless their caller sets an earlier end.
 - **Next action:** None.
 - **Closure:** An adopted SDK release closes a connection with a repeat waiting and leaves the process alive, shown by the same reproduction.
+
+## TD-011: A Workflow Task lost while the server's database stands still
+
+- **Impact:** An instance whose Workflow Task is lost so does nothing until that Task's own time has run out, 30 seconds (`instanceTaskTimeout`). A new instance answers its start only then, after the 30 seconds a platform request waits at most. Nothing is lost or done twice.
+- **Probable cause:** Server 1.31.2 hands a Task to a waiting Worker and gives its own record of the Task's beginning one second. If the database stands still longer, that call is given up although the record may still be written. The repeat, which carries another request ID, then finds the Task begun and drops it as `Duplicated workflow task`, so no Worker has it.
+- **Evidence:** One of 495 starts in the hosted PostgreSQL lane of 2026-12-31 (run 52999475071, attempt 1): the development server's database stood still for 2.3 seconds, and the first Task of that instance was not completed in the 29 seconds that followed. Its Event History was not kept, so a lost answer of the Worker would look the same. The test prints the Events when it happens again.
+- **Project disposition:** No work on the server and no shorter time for a Task, which the rebuild of long Runs needs. The start and the Message start answer 503 `startUndecided` with `Retry-After`, and the start page repeats the same start, which never begins a second instance.
+- **Next action:** Read the Events of the next occurrence.
+- **Closure:** An Event History that shows another cause, or a server release that gives such a Task out again at once.
 
 ## Unattributed qualification observations
 
