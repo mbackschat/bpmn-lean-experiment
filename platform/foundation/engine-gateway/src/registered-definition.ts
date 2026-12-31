@@ -8,7 +8,7 @@ export function registeredDefinition(
 ): RegisteredDefinition {
   return {
     numbers: versions.map(([processId, version]) => ({ processId, version })),
-    calls: calls?.map(({ caller, element, called }) => ({ caller: numbered(caller), element, called: numbered(called) })) ?? null,
+    calls: calls?.map(({ caller, element, called, within }) => ({ caller: numbered(caller), element, called: numbered(called), within })) ?? null,
   };
 }
 

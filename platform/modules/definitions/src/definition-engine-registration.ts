@@ -2,7 +2,7 @@ import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { DefinitionRegistrationStatus, definitionRegistrationOtherVersionCode, unknownProfileCode } from "@bpmn-lean/platform-engine-gateway";
 import type { DefinitionCompiler, DefinitionVersionRegistrar, RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 
-import { DefinitionCallsUnfitError, DefinitionRegistrationNotTakenError, DefinitionRegistrationUndecidedError } from "./contracts.js";
+import { DefinitionCallsUnfitError, DefinitionRegistrationNotTakenError, DefinitionRegistrationUndecidedError, versionReplacedCode } from "./contracts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { DefinitionEngineRegistration, DefinitionMetadata, DefinitionRepository, PendingDefinitionReference } from "./contracts.js";
 
@@ -76,6 +76,9 @@ export async function registerRetainedDefinitionVersion(
       throw new DefinitionCallsUnfitError(definition, { kind: "refused", ...result.failure });
     case DefinitionRegistrationStatus.Undecided:
       throw new DefinitionRegistrationUndecidedError(definition, result.failure.code, undecidedDiagnosis(result.failure.code));
+    // The engine has a later version than any that this store knows of, as after the store was put back to an older state.
+    case DefinitionRegistrationStatus.Passed:
+      return refused(versionReplacedCode);
     case DefinitionRegistrationStatus.NotTaken:
       throw new DefinitionRegistrationNotTakenError(definition, result.code);
   }

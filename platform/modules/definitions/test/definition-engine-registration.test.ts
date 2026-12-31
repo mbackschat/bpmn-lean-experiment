@@ -172,7 +172,7 @@ async function deploy(service: DefinitionDeploymentService, processId: string, l
 }
 
 async function listedVersions(service: DefinitionDeploymentService, processId: string): Promise<number[]> {
-  return (await service.listDefinitionVersions(processId)).map(({ version }) => version);
+  return (await service.listDefinitionVersions(processId)).versions.map(({ version }) => version);
 }
 
 test("a deploy first registers its process's earlier pending versions, in version order", async () => {

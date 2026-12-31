@@ -5,6 +5,7 @@ import { Button } from "@bpmn-lean/platform-ui-kit";
 import { DefinitionDeployStatus, PublicApiErrorCode, decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionDeployResult,
+  DefinitionVersionListResponse,
   DeployedDefinitionVersion,
   PublicProcessInstanceIdentity,
   TimerStartWish,
@@ -47,7 +48,8 @@ export function DeferredDefinitionWorkspace({
   );
   const scheduleApi = useMemo(() => new DefinitionScheduleApiClient(origin), [origin]);
   const [definitions, setDefinitions] = useState<ReadonlyArray<DeployedDefinitionVersion>>([]);
-  const [versions, setVersions] = useState<ReadonlyArray<DeployedDefinitionVersion>>([]);
+  const [{ versions, pending }, setListed] = useState<Pick<DefinitionVersionListResponse, "versions" | "pending">>({ versions: [] });
+  const showVersions = useCallback((listed: ReadonlyArray<DeployedDefinitionVersion>, waiting: ReadonlyArray<number> = []) => { setListed({ versions: listed, pending: waiting }); }, []);
   const [selected, setSelected] = useState<DeployedDefinitionVersion | null>(null);
   const [deployment, setDeployment] = useState<DefinitionDeployResult | null>(null);
   const [timerChoice, setTimerChoice] = useState<TimerStartWish | null>(null);
@@ -84,7 +86,7 @@ export function DeferredDefinitionWorkspace({
       if (process !== definition.processId || version !== definition.version) {
         requests.current.invalidate();
         selectDefinition(null);
-        setVersions([]);
+        showVersions([]);
       }
       navigationRef.current.navigate({ process: definition.processId, version: definition.version });
       return;
@@ -93,18 +95,18 @@ export function DeferredDefinitionWorkspace({
     setError(null);
     setLoading(true);
     selectDefinition(definition);
-    setVersions([definition]);
+    showVersions([definition]);
     try {
       const response = await api.listVersions(definition.processId);
       if (!requests.current.isCurrent(generation)) return;
-      setVersions(response.versions);
+      showVersions(response.versions, response.pending);
       selectDefinition(response.versions.at(-1) ?? definition);
     } catch (cause: unknown) {
       if (requests.current.isCurrent(generation)) setError(errorMessage(cause));
     } finally {
       if (requests.current.isCurrent(generation)) setLoading(false);
     }
-  }, [api, selectDefinition]);
+  }, [api, selectDefinition, showVersions]);
 
   const refresh = useCallback(async (preferred?: DeployedDefinitionVersion) => {
     const generation = requests.current.begin();
@@ -120,12 +122,12 @@ export function DeferredDefinitionWorkspace({
       const next = exact ?? (requested === undefined ? response.definitions[0] : response.definitions.find((entry) => entry.processId === requested));
       if (requested !== undefined && next === undefined) throw new Error("Definition unavailable. This process is not in the published definition list.");
       if (next === undefined) {
-        setVersions([]);
+        showVersions([]);
         selectDefinition(null);
       } else {
         const response = await api.listVersions(next.processId);
         if (!requests.current.isCurrent(generation)) return false;
-        setVersions(response.versions);
+        showVersions(response.versions, response.pending);
         const version = preferred?.version ?? route?.search.version;
         const resolved = version === undefined ? exact ?? response.versions.at(-1) ?? next : response.versions.find((entry) => entry.version === version);
         if (resolved === undefined) throw new Error("Definition version unavailable. Choose a retained version.");
@@ -136,12 +138,12 @@ export function DeferredDefinitionWorkspace({
       }
       return true;
     } catch (cause: unknown) {
-      if (requests.current.isCurrent(generation)) { selectDefinition(null); setVersions([]); setError(errorMessage(cause)); }
+      if (requests.current.isCurrent(generation)) { selectDefinition(null); showVersions([]); setError(errorMessage(cause)); }
       return false;
     } finally {
       if (requests.current.isCurrent(generation)) setLoading(false);
     }
-  }, [api, selectDefinition]);
+  }, [api, selectDefinition, showVersions]);
 
   useEffect(() => {
     void refresh();
@@ -232,6 +234,7 @@ export function DeferredDefinitionWorkspace({
         (routeVersion !== undefined && selected.version !== routeVersion)
       ) ? null : selected}
       versions={versions}
+      pendingVersions={pending ?? []}
     />
     </div>
     </Activity>

@@ -49,6 +49,8 @@ export type DefinitionWorkspaceProps = Readonly<{
   scheduleApi: DefinitionScheduleApiClient;
   selected: DeployedDefinitionVersion | null;
   versions: ReadonlyArray<DeployedDefinitionVersion>;
+  /** The numbers among `versions` that the engine had not taken when they were read. */
+  pendingVersions: ReadonlyArray<number>;
 }>;
 
 export function DefinitionWorkspace({
@@ -68,6 +70,7 @@ export function DefinitionWorkspace({
   scheduleApi,
   selected,
   versions,
+  pendingVersions,
 }: DefinitionWorkspaceProps) {
   const [deployOpen, setDeployOpen] = useState(false);
   const [deploying, setDeploying] = useState(false);
@@ -118,7 +121,7 @@ export function DefinitionWorkspace({
           >
             {versions.map((version) => (
               <option key={version.version} value={version.version}>
-                Version {version.version}
+                Version {version.version}{pendingVersions.includes(version.version) ? " (not in use yet)" : null}
               </option>
             ))}
           </select>
@@ -387,6 +390,8 @@ function platformSentence({ code, element, detail }: DeploymentNotice, allRead: 
       return `The engine has deployments whose process and version nobody can read. Its own numbers for them: ${detail}. If one was a version that this platform lost, the version deployed now can have got its number.`;
     case "platform.calls":
       return `${element} calls ${detail}. That stays so: it calls a later version only once it is deployed again itself.`;
+    case "platform.calledHeldBack":
+      return detail;
     case "platform.engineDeploymentsRunningOut":
       return `The engine has taken ${detail} deployments that it can ever take. After the last one it refuses every new version, while the versions it has can still be started. Every deployment counts, also one of an unchanged file: deploy only what changed, and tell the operator of this installation.`;
     default:

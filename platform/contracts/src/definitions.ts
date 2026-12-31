@@ -124,6 +124,8 @@ export type DefinitionListResponse = Readonly<{
 export type DefinitionVersionListResponse = Readonly<{
   processId: string;
   versions: ReadonlyArray<DeployedDefinitionVersion>;
+  /** The numbers of those that the engine has not taken yet, which can be neither started nor called; absent without any. */
+  pending?: ReadonlyArray<number>;
 }>;
 
 export const PublicApiErrorCode = {
@@ -211,6 +213,8 @@ export type PublicApiErrorCatalogCode =
 export type PublicApiError<Code extends string = PublicApiErrorCode> = DeepReadonly<{
   code: Code;
   message: string;
+  /** With `versionPending` alone: the version that was saved, which a client asks for instead of sending the file again. */
+  definition?: { processId: string; version: number };
 }>;
 
 export type PublicApiErrorResponse<Code extends string = PublicApiErrorCode> =

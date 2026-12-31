@@ -37,6 +37,7 @@ import {
   recordingInternalFailures,
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
+import { noCalls } from "./support/no-calls.ts";
 
 const encoder = new TextEncoder();
 const compilerFailure = new Error("private compiler detail");
@@ -601,8 +602,7 @@ function createFixture(
     ) ?? null,
     engineRegistration: async () => { throw new Error("the search is outside this fixture"); },
     hasRegisteredVersion: async () => definitions.length > 0,
-    pendingProcesses: async () => [],
-    registeredProcesses: async () => null, newestProcesses: async () => [], olderCallers: async () => ({ callers: [], total: 0 }), storedSources: async () => new Map(),
+    ...noCalls,
     listPendingEngineRegistrations: async (processId) => definitions.filter((definition) =>
       (processId === undefined || definition.processId === processId) &&
       !answered.has(`${definition.processId}/${definition.version}`)),

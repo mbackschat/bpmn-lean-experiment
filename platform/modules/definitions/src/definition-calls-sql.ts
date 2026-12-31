@@ -1,62 +1,67 @@
-/** The questions of `DefinitionCallRepository` for both databases, which differ in how they read JSON and where the tables stand. */
-type JsonReading = Readonly<{
+/** The questions of `DefinitionCallRepository` for both databases, which differ in how a list of names is given and where the tables stand. */
+type Dialect = Readonly<{
   schema: string;
-  /** The elements of the JSON array in `column` as rows named `alias`. */
-  elements: (column: string, alias: string) => string;
-  /** The text at `path` of an element. */
-  text: (alias: string, ...path: readonly string[]) => string;
-  integer: (alias: string, ...path: readonly string[]) => string;
+  /** The names given as the parameter `place`. */
+  names: (place: string) => string;
 }>;
 
-export const sqliteJson: JsonReading = {
-  schema: "",
-  elements: (column, alias) => `json_each(${column}) AS ${alias}`,
-  text: (alias, ...path) => `json_extract(${alias}.value, '$${path.map((name) => `.${name}`).reduce((all, one) => all + one)}')`,
-  integer: (alias, ...path) => sqliteJson.text(alias, ...path),
-};
+export const sqliteCalls: Dialect = { schema: "", names: (place) => `SELECT value FROM json_each(${place})` };
+export const postgresqlCalls: Dialect = { schema: "bpmn_platform.", names: (place) => `SELECT unnest(${place}::text[])` };
 
-export const postgresqlJson: JsonReading = {
-  schema: "bpmn_platform.",
-  elements: (column, alias) => `jsonb_array_elements(${column}::jsonb) AS ${alias}(value)`,
-  text: (alias, ...path) => `(${alias}.value #>> ARRAY[${path.map((name) => `'${name}'`).toString()}])`,
-  integer: (alias, ...path) => `${postgresqlJson.text(alias, ...path)}::bigint`,
-};
+const registeredColumns = "processes.process_id, processes.version, processes.engine_versions_json, processes.calls_json";
 
-const columns = "processes.process_id, processes.version, processes.engine_versions_json, processes.calls_json";
+/** The versions that `isAsked` accepts, among those that the engine has. */
+export const registeredProcessesSql = ({ schema }: Dialect, isAsked: string): string => `
+  SELECT ${registeredColumns} FROM ${schema}definition_processes AS processes
+  WHERE processes.engine_versions_json IS NOT NULL AND ${isAsked}
+`;
 
-const registered = ({ schema }: JsonReading): string => `
-  ${schema}definition_processes AS processes INNER JOIN ${schema}definition_engine_registrations AS registration
-    ON registration.process_id = processes.process_id AND registration.version = processes.version AND registration.state = 'registered'
-      AND processes.engine_versions_json IS NOT NULL
+export const newestProcessesSql = ({ schema, names }: Dialect, asked: string): string => `
+  SELECT newest.name, newest.number, newest.process_id, newest.version, processes.declared_json, processes.direct_json
+  FROM ${schema}definition_newest_processes AS newest
+  INNER JOIN ${schema}definition_processes AS processes ON processes.process_id = newest.process_id AND processes.version = newest.version
+  WHERE newest.name IN (${names(asked)})
+`;
+
+export const reachedByNewestSql = ({ schema, names }: Dialect, asked: string): string => `
+  SELECT DISTINCT reached.called, reached.called_number FROM ${schema}definition_newest_processes AS newest
+  INNER JOIN ${schema}definition_reached_processes AS reached
+    ON reached.process_id = newest.process_id AND reached.version = newest.version AND reached.caller = newest.name
+  WHERE newest.name IN (${names(asked)})
+`;
+
+/** The part of `callersInForceSql` after a place in its order, or all of it where `behind` is null. */
+export const afterCaller = (behind: string, caller: string): string => `(${behind} IS NULL OR behind < ${behind} OR (behind = ${behind} AND caller > ${caller}))`;
+
+/** One row at least, for the counts; a row without a caller is none. The callers with something newer to call come first, then by name. */
+export const callersInForceSql = ({ schema, names }: Dialect, { called, isAfter, limit }: Readonly<{ called: string; isAfter: string; limit: string }>): string => `
+  WITH in_force AS MATERIALIZED (
+    SELECT reached.caller, reached.caller_number, reached.process_id, reached.version,
+      MAX(CASE WHEN reached.called_number < asked.number THEN 1 ELSE 0 END) AS behind
+    FROM ${schema}definition_newest_processes AS asked
+    INNER JOIN ${schema}definition_reached_processes AS reached ON reached.called = asked.name
+    INNER JOIN ${schema}definition_newest_processes AS newest
+      ON newest.name = reached.caller AND newest.process_id = reached.process_id AND newest.version = reached.version
+    WHERE asked.name IN (${names(called)})
+    GROUP BY reached.caller, reached.caller_number, reached.process_id, reached.version
+  ), counted AS (
+    SELECT COUNT(*) AS total, COALESCE(SUM(behind), 0) AS total_behind FROM in_force
+  ), page AS (
+    SELECT * FROM in_force WHERE ${isAfter} ORDER BY behind DESC, caller ASC LIMIT ${limit}
+  )
+  SELECT counted.total, counted.total_behind, page.caller, page.caller_number, page.process_id, page.version, page.behind
+  FROM counted LEFT JOIN page ON 1 = 1 ORDER BY page.behind DESC, page.caller ASC
+`;
+
+export const olderCallersSql = ({ schema, names }: Dialect, { called, limit }: Readonly<{ called: string; limit: string }>): string => `
+  SELECT caller, caller_number, process_id, version, COUNT(*) OVER () AS total FROM (
+    SELECT DISTINCT reached.caller, reached.caller_number, reached.process_id, reached.version FROM ${schema}definition_reached_processes AS reached
+    WHERE reached.called IN (${names(called)}) AND NOT EXISTS (
+      SELECT 1 FROM ${schema}definition_newest_processes AS newest
+      WHERE newest.name = reached.caller AND newest.process_id = reached.process_id AND newest.version = reached.version
+    )
+  ) AS older ORDER BY caller ASC, caller_number DESC, version DESC LIMIT ${limit}
 `;
 
 /** Of two versions with one number, as after Temporal was put back to an older state, the later one counts. */
-const newest = (json: JsonReading): string => `
-  newest AS (
-    SELECT DISTINCT process_id, version FROM (
-      SELECT processes.process_id, processes.version, ROW_NUMBER() OVER (
-        PARTITION BY ${json.text("number", "processId")} ORDER BY ${json.integer("number", "version")} DESC, processes.version DESC
-      ) AS place
-      FROM ${registered(json)}, ${json.elements("processes.engine_versions_json", "number")}
-    ) AS numbered WHERE place = 1
-  )
-`;
-
-export const newestProcessesSql = (json: JsonReading): string => `
-  WITH ${newest(json)}
-  SELECT ${columns} FROM ${json.schema}definition_processes AS processes
-  INNER JOIN newest ON newest.process_id = processes.process_id AND newest.version = processes.version
-  ORDER BY processes.process_id ASC, processes.version ASC
-`;
-
-/** `isAsked` tells whether the name given to it is one of those asked for. */
-export const olderCallersSql = (json: JsonReading, isAsked: (name: string) => string, limit: string): string => `
-  WITH ${newest(json)}
-  SELECT ${columns}, COUNT(*) OVER () AS total FROM ${registered(json)}
-  WHERE NOT EXISTS (SELECT 1 FROM newest WHERE newest.process_id = processes.process_id AND newest.version = processes.version)
-    AND EXISTS (SELECT 1 FROM ${json.elements("processes.calls_json", "call")} WHERE ${isAsked(json.text("call", "called", "processId"))})
-  ORDER BY processes.process_id ASC, processes.version DESC LIMIT ${limit}
-`;
-
-export const registeredProcessesSql = (json: JsonReading, [processId, version]: readonly [string, string]): string =>
-  `SELECT ${columns} FROM ${registered(json)} WHERE processes.process_id = ${processId} AND processes.version = ${version}`;
+export const isNewer = `(excluded.number, excluded.version) >= (held.number, held.version)`;

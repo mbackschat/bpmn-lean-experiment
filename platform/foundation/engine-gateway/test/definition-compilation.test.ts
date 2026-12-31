@@ -76,7 +76,7 @@ test("an accepted compilation carries the engine's notices, in order and unchang
     { code: "reader.dataArrowIgnored", element: "Task_Review", detail: "DataObjectReference_1" },
     { code: "reader.futureNotice", element: "Task_Review", detail: "Flow_1" },
   ];
-  const result = platformCompilationResult({ ...compiled, notices, unbound: null });
+  const result = platformCompilationResult({ ...compiled, notices, unbound: [] });
   assert.equal(result.status, DefinitionCompilationStatus.Accepted);
   if (result.status !== DefinitionCompilationStatus.Accepted) return;
   assert.deepEqual(result.notices, notices);

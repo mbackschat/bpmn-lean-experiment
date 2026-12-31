@@ -24,8 +24,11 @@ export type PublicUpload = Readonly<{ processId: string; version: number }>;
 /** At most `listed` of a list, and how many more there are. */
 export type PublicPart<Entry> = Readonly<{ listed: readonly Entry[]; more: number }>;
 
-/** A process that a version calls, itself or through others: the way to it, from the first called process on. `available` is its newest number where that is later. */
-export type PublicCalledVersion = Readonly<{ path: readonly PublicProcessVersion[]; available: number | null }>;
+/**
+ * A process of another file that a version calls, itself or through others: the way to it, from the first called process on, and the
+ * process of the version's own file that makes the call. `available` is its newest number where that is later.
+ */
+export type PublicCalledVersion = Readonly<{ caller: PublicProcessVersion; path: readonly PublicProcessVersion[]; available: number | null }>;
 
 /** What deploying a version's file again as it is would change: the versions of `processId` that it reaches now, and the ones it would reach. */
 export type PublicCallChange = Readonly<{ processId: string; from: readonly number[]; to: readonly number[] }>;
@@ -33,11 +36,27 @@ export type PublicCallChange = Readonly<{ processId: string; from: readonly numb
 /** One file to deploy again, by the process that is meant and the process that the file is listed under. */
 export type PublicDeploymentStep = Readonly<{ processId: string; file: string }>;
 
-/** What deploying again would change and in which order; both are empty where the version already calls the newest of all. */
-export type PublicCallUpdate = Readonly<{ changes: PublicPart<PublicCallChange>; steps: PublicPart<PublicDeploymentStep> }>;
+/**
+ * Why no deployment brings everything up to date: the file listed under `calledFrom` calls `processId`, which comes with the file listed
+ * under `file`, and that one calls the first, itself or through others. Each deployment of either leaves the other behind until
+ * `processId` has a file of its own.
+ */
+export type PublicFileCycle = Readonly<{ processId: string; file: string; calledFrom: string }>;
 
-/** The version of a process that new starts use, which calls a process of the file asked about. */
-export type PublicCallerInForce = PublicCallUpdate & Readonly<{ caller: PublicProcessVersion; path: readonly PublicProcessVersion[]; available: number | null }>;
+/** The files to deploy in this order until a version reaches the newest of everything, each once; none where it does, or where a `cycle` prevents it. */
+export type PublicDeploymentSteps = PublicPart<PublicDeploymentStep> & Readonly<{ cycle: PublicFileCycle | null }>;
+
+/** What deploying again would change and in which order; both are empty where the version already calls the newest of all. */
+export type PublicCallUpdate = Readonly<{ changes: PublicPart<PublicCallChange>; steps: PublicDeploymentSteps }>;
+
+/** The version of a process that new starts use, which calls a process of the file asked about; `steps` where it calls an older one of it. */
+export type PublicCallerInForce = Readonly<{ caller: PublicProcessVersion; path: readonly PublicProcessVersion[]; available: number | null; steps: PublicDeploymentSteps }>;
+
+/** Those behind come first, then by name; `total` and `behind` count all, listed or not. `nextCursor` asks `definitionCallersPath` for the next ones. */
+export type PublicCallersInForce = Readonly<{ listed: readonly PublicCallerInForce[]; total: number; behind: number; nextCursor: string | null }>;
+
+/** Why the engine did not take a version. `evidence` is told of a pending one, with what to do; a refusal for good has its code alone. */
+export type PublicVersionRefusal = Readonly<{ code: string; evidence: string | null }>;
 
 /** An earlier version that a start can still name, with the versions that it calls of the file asked about. */
 export type PublicOlderCaller = Readonly<{ caller: PublicProcessVersion; called: readonly PublicProcessVersion[] }>;
@@ -57,27 +76,57 @@ export type DefinitionCallsResponse = Readonly<{
   state: DefinitionEngineState;
   /** For a pending version, the called process of which an earlier sent file waits itself, and that file; `null` where none does. */
   waitsFor: Readonly<{ processId: string; file: string; version: number | null }> | null;
+  /** Why the engine refused the version for good, or a pending one when it was last asked, for what that one calls. A deployment can end the latter. */
+  refusal: PublicVersionRefusal | null;
+  /** For a pending version, the pending versions of other files that wait for it. */
+  pendingCallers: PublicPart<PublicUpload>;
   /** The engine's numbers of the processes of the file; empty where they were not kept, as for a version from before they were. */
   numbers: readonly Readonly<{ processId: string; version: number; newest: number }>[];
   /** What the version calls; `null` where the engine lost it. */
   calls: PublicPart<PublicCalledVersion> & PublicCallUpdate | null;
-  callersInForce: PublicPart<PublicCallerInForce>;
+  callersInForce: PublicCallersInForce;
   olderCallers: PublicPart<PublicOlderCaller>;
 }>;
+
+/** A further part of `callersInForce` of a version's calls. */
+export type DefinitionCallersResponse = Pick<DefinitionCallsResponse, "processId" | "version" | "callersInForce">;
 
 /** Public endpoint of what one exact version calls and who calls it. */
 export function definitionCallsPath(processId: string, version: number): string {
   return `${definitionVersionPath(processId, version)}/calls`;
 }
 
+/** Public endpoint of all callers in force of the processes of one version's file, from `cursor` on. */
+export function definitionCallersPath(processId: string, version: number, cursor: string | null = null): string {
+  return `${definitionCallsPath(processId, version)}/callers-in-force${cursor === null ? "" : `?cursor=${encodeURIComponent(cursor)}`}`;
+}
+
+const opaqueCursor = /^v1\.[A-Za-z0-9_-]+$/u;
+
+export function decodeDefinitionCallersCursor(value: unknown): string {
+  if (typeof value !== "string" || !opaqueCursor.test(value)) throw new TypeError("the cursor must be one that an answer gave");
+  return value;
+}
+
+export function decodeDefinitionCallersResponse(value: unknown): DefinitionCallersResponse {
+  requireObject(value, "callers");
+  requireExactKeys(value, "callers", ["callersInForce", "processId", "version"]);
+  return { ...decodeNumber(value, "callers"), callersInForce: decodeCallersInForce(readOwn(value, "callersInForce")) };
+}
+
 export function decodeDefinitionCallsResponse(value: unknown): DefinitionCallsResponse {
   requireObject(value, "calls");
-  requireExactKeys(value, "calls", ["callersInForce", "calls", "numbers", "olderCallers", "processId", "state", "version", "waitsFor"]);
+  requireExactKeys(value, "calls", ["callersInForce", "calls", "numbers", "olderCallers", "pendingCallers", "processId", "refusal", "state", "version", "waitsFor"]);
   const calls = readOwn(value, "calls");
   return {
     ...decodeNumber(value, "calls"),
     state: decodeState(readOwn(value, "state")),
     waitsFor: decodeWait(readOwn(value, "waitsFor")),
+    refusal: decodeRefusal(readOwn(value, "refusal")),
+    pendingCallers: decodePart(readOwn(value, "pendingCallers"), "pendingCallers", (entry, label) => {
+      requireExactKeys(entry, label, ["processId", "version"]);
+      return decodeNumber(entry, label);
+    }),
     numbers: requireArray(readOwn(value, "numbers"), "numbers").map((entry, index) => {
       const label = `numbers[${String(index)}]`;
       requireObject(entry, label);
@@ -85,7 +134,7 @@ export function decodeDefinitionCallsResponse(value: unknown): DefinitionCallsRe
       return { ...decodeNumber(entry, label), newest: requirePositiveSafeInteger(readOwn(entry, "newest"), `${label}.newest`) };
     }),
     calls: calls === null ? null : decodeCalls(calls),
-    callersInForce: decodePart(readOwn(value, "callersInForce"), "callersInForce", decodeCaller),
+    callersInForce: decodeCallersInForce(readOwn(value, "callersInForce")),
     olderCallers: decodePart(readOwn(value, "olderCallers"), "olderCallers", (entry, label) => {
       requireExactKeys(entry, label, ["called", "caller"]);
       return { caller: decodeProcessVersion(readOwn(entry, "caller"), `${label}.caller`), called: decodeVersions(readOwn(entry, "called"), `${label}.called`) };
@@ -111,54 +160,86 @@ function decodeWait(value: unknown): DefinitionCallsResponse["waitsFor"] {
   };
 }
 
+function decodeRefusal(value: unknown): PublicVersionRefusal | null {
+  if (value === null) return null;
+  requireObject(value, "refusal");
+  requireExactKeys(value, "refusal", ["code", "evidence"]);
+  const evidence = readOwn(value, "evidence");
+  return { code: requireNonemptyString(readOwn(value, "code"), "refusal.code"), evidence: evidence === null ? null : requireNonemptyString(evidence, "refusal.evidence") };
+}
+
+function decodeCallersInForce(value: unknown): PublicCallersInForce {
+  const label = "callersInForce";
+  requireObject(value, label);
+  requireExactKeys(value, label, ["behind", "listed", "nextCursor", "total"]);
+  const nextCursor = readOwn(value, "nextCursor");
+  return {
+    listed: decodeEntries(readOwn(value, "listed"), label, decodeCaller),
+    total: requireNonnegativeSafeInteger(readOwn(value, "total"), `${label}.total`),
+    behind: requireNonnegativeSafeInteger(readOwn(value, "behind"), `${label}.behind`),
+    nextCursor: nextCursor === null ? null : decodeDefinitionCallersCursor(nextCursor),
+  };
+}
+
 function decodeCalls(value: unknown): NonNullable<DefinitionCallsResponse["calls"]> {
   requireObject(value, "calls.calls");
   requireExactKeys(value, "calls.calls", ["changes", "listed", "more", "steps"]);
   const { listed, more } = decodePart({ listed: readOwn(value, "listed"), more: readOwn(value, "more") }, "calls.calls", (entry, label) => {
-    requireExactKeys(entry, label, ["available", "path"]);
+    requireExactKeys(entry, label, ["available", "caller", "path"]);
     return decodeWay(entry, label);
   });
-  return { listed, more, ...decodeUpdate(value, "calls.calls") };
+  return { listed, more, changes: decodeChanges(readOwn(value, "changes"), "calls.calls.changes"), steps: decodeSteps(readOwn(value, "steps"), "calls.calls.steps") };
 }
 
 function decodeCaller(entry: object, label: string): PublicCallerInForce {
-  requireExactKeys(entry, label, ["available", "caller", "changes", "path", "steps"]);
-  return { caller: decodeProcessVersion(readOwn(entry, "caller"), `${label}.caller`), ...decodeWay(entry, label), ...decodeUpdate(entry, label) };
+  requireExactKeys(entry, label, ["available", "caller", "path", "steps"]);
+  return { ...decodeWay(entry, label), steps: decodeSteps(readOwn(entry, "steps"), `${label}.steps`) };
 }
 
 function decodeWay(entry: object, label: string): PublicCalledVersion {
   const available = readOwn(entry, "available");
   const path = decodeVersions(readOwn(entry, "path"), `${label}.path`);
   if (path.length === 0) throw new TypeError(`${label}.path must not be empty`);
-  return { path, available: available === null ? null : requirePositiveSafeInteger(available, `${label}.available`) };
+  return { caller: decodeProcessVersion(readOwn(entry, "caller"), `${label}.caller`), path, available: available === null ? null : requirePositiveSafeInteger(available, `${label}.available`) };
 }
 
-function decodeUpdate(entry: object, label: string): PublicCallUpdate {
-  return {
-    changes: decodePart(readOwn(entry, "changes"), `${label}.changes`, (change, where) => {
-      requireExactKeys(change, where, ["from", "processId", "to"]);
-      const numbers = (name: string): readonly number[] =>
-        requireArray(readOwn(change, name), `${where}.${name}`).map((number) => requirePositiveSafeInteger(number, `${where}.${name}`));
-      return { processId: requireNonemptyString(readOwn(change, "processId"), `${where}.processId`), from: numbers("from"), to: numbers("to") };
-    }),
-    steps: decodePart(readOwn(entry, "steps"), `${label}.steps`, (step, where) => {
-      requireExactKeys(step, where, ["file", "processId"]);
-      return { processId: requireNonemptyString(readOwn(step, "processId"), `${where}.processId`), file: requireNonemptyString(readOwn(step, "file"), `${where}.file`) };
-    }),
-  };
+function decodeChanges(value: unknown, label: string): PublicPart<PublicCallChange> {
+  return decodePart(value, label, (change, where) => {
+    requireExactKeys(change, where, ["from", "processId", "to"]);
+    const numbers = (name: string): readonly number[] =>
+      requireArray(readOwn(change, name), `${where}.${name}`).map((number) => requirePositiveSafeInteger(number, `${where}.${name}`));
+    return { processId: requireNonemptyString(readOwn(change, "processId"), `${where}.processId`), from: numbers("from"), to: numbers("to") };
+  });
+}
+
+function decodeSteps(value: unknown, label: string): PublicDeploymentSteps {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["cycle", "listed", "more"]);
+  const cycle = readOwn(value, "cycle");
+  const name = (entry: object, member: string, where: string): string => requireNonemptyString(readOwn(entry, member), `${where}.${member}`);
+  const { listed, more } = decodePart({ listed: readOwn(value, "listed"), more: readOwn(value, "more") }, label, (step, where) => {
+    requireExactKeys(step, where, ["file", "processId"]);
+    return { processId: name(step, "processId", where), file: name(step, "file", where) };
+  });
+  if (cycle === null) return { listed, more, cycle };
+  const where = `${label}.cycle`;
+  requireObject(cycle, where);
+  requireExactKeys(cycle, where, ["calledFrom", "file", "processId"]);
+  return { listed, more, cycle: { processId: name(cycle, "processId", where), file: name(cycle, "file", where), calledFrom: name(cycle, "calledFrom", where) } };
 }
 
 function decodePart<Entry>(value: unknown, label: string, decode: (entry: object, label: string) => Entry): PublicPart<Entry> {
   requireObject(value, label);
   requireExactKeys(value, label, ["listed", "more"]);
-  return {
-    listed: requireArray(readOwn(value, "listed"), `${label}.listed`).map((entry, index) => {
-      const where = `${label}.listed[${String(index)}]`;
-      requireObject(entry, where);
-      return decode(entry, where);
-    }),
-    more: requireNonnegativeSafeInteger(readOwn(value, "more"), `${label}.more`),
-  };
+  return { listed: decodeEntries(readOwn(value, "listed"), label, decode), more: requireNonnegativeSafeInteger(readOwn(value, "more"), `${label}.more`) };
+}
+
+function decodeEntries<Entry>(value: unknown, label: string, decode: (entry: object, label: string) => Entry): readonly Entry[] {
+  return requireArray(value, `${label}.listed`).map((entry, index) => {
+    const where = `${label}.listed[${String(index)}]`;
+    requireObject(entry, where);
+    return decode(entry, where);
+  });
 }
 
 const decodeVersions = (value: unknown, label: string): readonly PublicProcessVersion[] =>

@@ -43,6 +43,7 @@ import type {
   DefinitionReference,
   DefinitionVersionStartResult,
 } from "./contracts.js";
+import { DefinitionCallersCursorError } from "./definition-calls.js";
 import type { DefinitionDeploymentService } from "./definition-deployment-service.js";
 import { pendingVersionWords } from "./pending-version-words.js";
 import { readDefinitionDeploymentBody } from "./http-deployment-request.js";
@@ -74,7 +75,7 @@ const sourceRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/source
 const presentationRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/presentation$/u;
 const decisionFilesRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/decision-files(?:\/([^/]*))?$/u;
 const noticesRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/notices$/u;
-const callsRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/calls$/u;
+const callsRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/calls(\/callers-in-force)?$/u;
 const startRoute = /^\/api\/v1\/definitions\/([^/]*)\/versions\/([^/]*)\/starts\/([^/]*)$/u;
 
 const DefinitionRouteKind = {
@@ -87,6 +88,7 @@ const DefinitionRouteKind = {
   DecisionFile: "decisionFile",
   Notices: "notices",
   Calls: "calls",
+  CallersInForce: "callersInForce",
   Start: "start",
 } as const;
 
@@ -112,7 +114,7 @@ type DefinitionRoute =
       rawVersion: string;
     }>
   | Readonly<{
-      kind: typeof DefinitionRouteKind.Notices | typeof DefinitionRouteKind.Calls;
+      kind: typeof DefinitionRouteKind.Notices | typeof DefinitionRouteKind.Calls | typeof DefinitionRouteKind.CallersInForce;
       rawProcessId: string;
       rawVersion: string;
     }>
@@ -195,7 +197,7 @@ export class DefinitionHttpRoutes {
       }
       // Nor is this one's for the operator: its sender alone can end it, or time does.
       if (error instanceof DefinitionVersionPendingError && error.cause instanceof DefinitionCallsUnfitError) {
-        return errorResponse(409, PublicApiErrorCode.VersionPending, pendingVersionWords(error));
+        return pendingVersion(error);
       }
       reportInternalFailure(
         this.#reportInternalFailure,
@@ -223,7 +225,7 @@ export class DefinitionHttpRoutes {
         return errorResponse(409, PublicApiErrorCode.Conflict, replacedVersion(error.definition));
       }
       if (error instanceof DefinitionVersionPendingError) {
-        return errorResponse(409, PublicApiErrorCode.VersionPending, pendingVersionWords(error));
+        return pendingVersion(error);
       }
       if (error instanceof DefinitionNotRestorableError) {
         return errorResponse(409, PublicApiErrorCode.VersionNotRestorable, notRestorable(error.definition));
@@ -299,6 +301,11 @@ export class DefinitionHttpRoutes {
           return methodNotAllowed("GET");
         }
         return await this.#getCalls(route.rawProcessId, route.rawVersion, request, url);
+      case DefinitionRouteKind.CallersInForce:
+        if (request.method !== "GET") {
+          return methodNotAllowed("GET");
+        }
+        return await this.#getCallersInForce(route.rawProcessId, route.rawVersion, url);
       case DefinitionRouteKind.Start:
         if (request.method !== "PUT") {
           return methodNotAllowed("PUT");
@@ -364,10 +371,11 @@ export class DefinitionHttpRoutes {
   ): Promise<Response> {
     requireNoQuery(request, url);
     const processId = decodeProcessId(rawProcessId);
+    const { versions, pending } = await this.#deploymentService.listDefinitionVersions(processId);
     const result = {
       processId,
-      versions: (await this.#deploymentService.listDefinitionVersions(processId))
-        .map(toPublicDefinition),
+      versions: versions.map(toPublicDefinition),
+      ...pending.length === 0 ? {} : { pending },
     } as const satisfies DefinitionVersionListResponse;
     return jsonResponse(200, result);
   }
@@ -442,6 +450,19 @@ export class DefinitionHttpRoutes {
     requireNoQuery(request, url);
     const calls = await this.#deploymentService.getCalls({ processId: decodeProcessId(rawProcessId), version: parsePositiveVersion(rawVersion) });
     return calls === null ? errorResponse(404, PublicApiErrorCode.NotFound, "The definition version was not found.") : jsonResponse(200, calls);
+  }
+
+  async #getCallersInForce(rawProcessId: string, rawVersion: string, url: URL): Promise<Response> {
+    const reference = { processId: decodeProcessId(rawProcessId), version: parsePositiveVersion(rawVersion) };
+    const [[name, cursor] = ["cursor", null], ...others] = [...url.searchParams];
+    if (name !== "cursor" || others.length > 0) return unknownCursor();
+    try {
+      const callers = await this.#deploymentService.getCallers(reference, cursor);
+      return callers === null ? errorResponse(404, PublicApiErrorCode.NotFound, "The definition version was not found.") : jsonResponse(200, callers);
+    } catch (error: unknown) {
+      if (!(error instanceof DefinitionCallersCursorError)) throw error;
+      return unknownCursor();
+    }
   }
 
   async #getDecisionFile(
@@ -568,7 +589,7 @@ function matchRoute(pathname: string): DefinitionRoute | null {
   }
   const callsMatch = callsRoute.exec(pathname);
   if (callsMatch !== null) {
-    return { kind: DefinitionRouteKind.Calls, rawProcessId: callsMatch[1] ?? "", rawVersion: callsMatch[2] ?? "" };
+    return { kind: callsMatch[3] === undefined ? DefinitionRouteKind.Calls : DefinitionRouteKind.CallersInForce, rawProcessId: callsMatch[1] ?? "", rawVersion: callsMatch[2] ?? "" };
   }
   const versionsMatch = versionsRoute.exec(pathname);
   if (versionsMatch !== null) {
@@ -578,6 +599,13 @@ function matchRoute(pathname: string): DefinitionRoute | null {
     };
   }
   return null;
+}
+
+const unknownCursor = (): Response =>
+  errorResponse(400, PublicApiErrorCode.InvalidRequest, "This route takes no query, or the one cursor of an earlier answer.");
+
+function pendingVersion(error: DefinitionVersionPendingError): Response {
+  return errorResponse(409, PublicApiErrorCode.VersionPending, pendingVersionWords(error), {}, error.definition);
 }
 
 function takenMessageName({ processId }: DefinitionReference): string {

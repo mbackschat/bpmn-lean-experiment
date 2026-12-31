@@ -119,6 +119,17 @@ test("a program that is too large only with the called process is refused for it
   assert.match(refused.evidence, /The processes it calls are part of it: `Check`\.$/u);
 });
 
+test("an identifier that is too long only as a part of the caller is refused with its process and what to do", async () => {
+  const host = testHost();
+  const long = "L".repeat(254);
+  await deployed(await version(host, "Check", 1, model("Check", [user(long)]), profile));
+  assert.deepEqual(await refusal(host, "Order", model("Order", [call("Check")])), { code: "host.capacity.elementIdentifier",
+    evidence: `The identifier ${long} in the file of \`Check\` version 1 has 254 characters. In a file that others call it can have at most 250. ` +
+      "Shorten it, deploy `Check` again, then `Order`." });
+  await deployed(await version(host, "Check", 2, model("Check", [user("Short")]), profile));
+  await deployed(await version(host, "Order", 1, model("Order", [call("Check")]), profile));
+});
+
 test("a Message renamed in the called process is refused with both names, and with the process to deploy again, which cures it", async () => {
   const host = testHost();
   await deployed(await version(host, "Check", 1, model("Check", [catching], message("paid")), profile));

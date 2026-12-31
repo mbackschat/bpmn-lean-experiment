@@ -75,6 +75,21 @@ test("a deployed caller sent again is the version it was, with the called proces
   assert.deepEqual([await carried(host, 2), await carried(host, 4)], [[["Check", 1, 1]], [["Check", 2, 3]]]);
 });
 
+test("a version that a later one of its process passed registers no more, also where the later one came between its readings", async () => {
+  const host = testHost();
+  await deployed(await check(host, 1));
+  await deployed(await order(host, 2));
+  const passed = { status: EngineDeploymentStatus.Passed, by: 2 };
+  assert.deepEqual(await registerEngineDeployment(await order(host, 1)), passed);
+  assert.deepEqual(await host.population.deploymentIds(), [1, 2]);
+  assert.equal(deploymentId(await registerEngineDeployment(await order(host, 3))), 3);
+  const other = testHost();
+  await deployed(await check(other, 1));
+  const busy = overtaking(other, 1, async () => deployed(await order(other, 2)));
+  assert.deepEqual(await registerEngineDeployment(await order(busy, 1)), passed);
+  assert.deepEqual(await other.population.deploymentIds(), [1, 2]);
+});
+
 test("a caller of a caller carries what that one was deployed with, and a refused deployment does not mislead the numbers", async () => {
   const host = testHost();
   await deployed(await check(host, 1));
@@ -99,7 +114,7 @@ test("a registered caller tells which versions it calls, by the engine's numbers
   const checkVersion = { key: "Check", version: 1, deployedAs: { definitionKey: "Check", version: 5, sha256: first.expectedSha256 } };
   const orderRequest = await order(host, 1);
   const orderVersion = { key: "Order", version: 1, deployedAs: { definitionKey: "Order", version: 1, sha256: orderRequest.expectedSha256 } };
-  const orderCalls = [{ caller: orderVersion, element: "C", called: checkVersion }];
+  const orderCalls = [{ caller: orderVersion, element: "C", called: checkVersion, within: false }];
   assert.deepEqual(await calls(orderRequest), orderCalls);
   await deployed(await check(host, 6));
   assert.deepEqual(await calls(orderRequest), orderCalls, "asked again after a newer version, it tells what it registered with");

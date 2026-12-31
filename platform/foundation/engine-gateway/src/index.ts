@@ -101,8 +101,11 @@ export type EngineNumberedProcess = Readonly<{
   deployedAs: Readonly<{ processId: string; version: number; sourceSha256: string }> | null;
 }>;
 
-/** A Call of a registered version, or of a process it carries, that reaches a process of another deployment, for as long as the version exists. */
-export type DefinitionCall = Readonly<{ caller: EngineNumberedProcess; element: string; called: EngineNumberedProcess }>;
+/**
+ * A Call of a registered version, or of a process it carries, with the version that it reaches for as long as the version exists. One
+ * `within` a deployment reaches a process of the caller's own file, so nobody deploys that by itself, but it can lead on to another file.
+ */
+export type DefinitionCall = Readonly<{ caller: EngineNumberedProcess; element: string; called: EngineNumberedProcess; within: boolean }>;
 
 /** What the engine tells of a version it registered: its own number of each process of the file, and the calls, `null` where it lost them. */
 export type RegisteredDefinition = Readonly<{
@@ -112,12 +115,12 @@ export type RegisteredDefinition = Readonly<{
 
 /**
  * The processes of an accepted source, its own first, and the ones it calls and does not contain. `unbound` says why the engine would
- * take it with none of those as they are now, `null` where it would.
+ * not take it as those are now, once for each that does not fit, with the processes of which a newer version can change that.
  */
 export type DefinitionProcesses = Readonly<{
   declared: readonly string[];
   called: readonly string[];
-  unbound: Readonly<{ code: string; evidence: string }> | null;
+  unbound: readonly Readonly<{ code: string; evidence: string; curedBy: readonly string[] }>[];
 }>;
 
 /** The refusal of a definition whose profile the deployment's catalog does not hold. */
@@ -255,7 +258,8 @@ export type DefinitionVersionRegistrationResult =
         EngineDeploymentStatus.CalledUnfit | EngineDeploymentStatus.IntegrityFailure;
       failure: Readonly<{ code: string; evidence: string }>;
     }>
-  | Readonly<{ status: EngineDeploymentStatus.NotTaken; code: string }>;
+  | Readonly<{ status: EngineDeploymentStatus.NotTaken; code: string }>
+  | Readonly<{ status: EngineDeploymentStatus.Passed; by: number }>;
 
 /**
  * Registers a deployed definition version with the engine, which every start of the version and every publication to

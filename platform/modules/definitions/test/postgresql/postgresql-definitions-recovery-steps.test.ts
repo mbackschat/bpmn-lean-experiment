@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { PostgresqlExactArtifactStore } from "@bpmn-lean/platform-artifact-store";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { DefinitionRegistrationStatus } from "@bpmn-lean/platform-engine-gateway";
 import {
   DefinitionsRecoveryFamily,
@@ -542,7 +543,7 @@ if (baseUrl === undefined) {
       processId: first.processId,
     });
     const calls: number[] = [];
-    let secondAnswer: "unavailable" | "undecided" | "refused" = "unavailable";
+    let secondAnswer: "unavailable" | "undecided" | "unfit" | "refused" = "unavailable";
     const recovery = new PostgresqlEngineRegistrationRecoveryStep({
       runtime,
       artifacts,
@@ -554,6 +555,7 @@ if (baseUrl === undefined) {
             return { status: DefinitionRegistrationStatus.Registered, registered: { numbers: [{ processId: first.processId, version: 1 }], calls: [] } };
           }
           if (secondAnswer === "unavailable") throw new Error("engine transport unavailable");
+          if (secondAnswer === "unfit") return { status: DefinitionRegistrationStatus.CalledUnfit, failure: { code: "host.call.crossDeployment", evidence: "Deploy `Check` again." } };
           return secondAnswer === "undecided"
             ? { status: DefinitionRegistrationStatus.Undecided, failure: { code: "host.population.configurationConflict", evidence: "refused" } }
             : { status: DefinitionRegistrationStatus.Refused, failure: { code: "definition-host-unsupported", evidence: "refused" } };
@@ -576,9 +578,20 @@ if (baseUrl === undefined) {
       assert.deepEqual(await pending(), [2]);
     }
 
+    // Kept back by what it calls: the pause before the next question grows, and the operator is told the reason once.
+    secondAnswer = "unfit";
+    for (const isNews of [true, false]) {
+      const kept = settled(await recovery.prepare(key));
+      if (kept.kind !== PostgresqlDefinitionsRecoveryStepKind.Undecided) assert.fail(kept.kind);
+      assert.equal(kept.cause?.error instanceof DiagnosedFailure ? kept.cause.error.diagnosis : null, isNews ? FailureDiagnosis.EngineCallsUnfit : null);
+      await runtime.transaction(kept.apply);
+      assert.deepEqual((await definitions.pendingProcesses()).map(({ version, refusal }) => [version, refusal]),
+        [[2, { code: "host.call.crossDeployment", evidence: "Deploy `Check` again." }]]);
+    }
+
     secondAnswer = "refused";
     const step = await recovery.prepare(key);
-    assert.deepEqual(calls, [1, 2, 2, 2, 2]);
+    assert.deepEqual(calls, [1, 2, 2, 2, 2, 2, 2]);
     assert.deepEqual(await pending(), [2]);
     await apply(runtime, step);
     assert.deepEqual(await pending(), []);
@@ -590,7 +603,7 @@ if (baseUrl === undefined) {
     ]);
 
     await apply(runtime, await recovery.prepare(key));
-    assert.deepEqual(calls, [1, 2, 2, 2, 2]);
+    assert.deepEqual(calls, [1, 2, 2, 2, 2, 2, 2]);
   });
 
   const listedMessageStarts = async () =>

@@ -76,7 +76,7 @@ test("a document admitted on its own compiles for deployment as it compiles alon
   const host = await withCallee();
   const alone = await compileBpmnDefinition({ bytes: callee, sourceId: "callee-again", profile: standardProfile, limits });
   assert.deepEqual(
-    await compileDefinitionForDeployment({ host, bytes: callee, sourceId: "callee-again", profile: standardProfile, limits }), { ...alone, unbound: null });
+    await compileDefinitionForDeployment({ host, bytes: callee, sourceId: "callee-again", profile: standardProfile, limits }), { ...alone, unbound: [] });
 });
 
 test("a Call binding another registered deployment's root by its version tag is the host's cross-deployment refusal", async () => {
@@ -125,16 +125,16 @@ test("a program over the host's byte bound is refused by its size, whatever admi
 
 test("a caller compiles as unbound where nothing but the called process is wrong, and with its own refusals first where there are any", async () => {
   const compiled = async (host: TestHost, bytes: Uint8Array) => await compileCaller({ host, bytes, sourceId: "caller", profile: standardProfile, limits });
-  const missing = { code: "work.call.calledProcessMissing", evidence: "`Caller` calls the process `Callee`, which is not deployed. Deploy `Callee` first, then `Caller` again." };
+  const missing = { code: "work.call.calledProcessMissing", evidence: "`Caller` calls the process `Callee`, which is not deployed. Deploy `Callee` first, then `Caller` again.", curedBy: ["Callee"] };
   const alone = await compiled(testHost(), caller("Callee"));
   assert.ok(alone.status === EngineDefinitionCompilationStatus.Accepted);
-  assert.deepEqual([alone.calledElsewhere, alone.unbound], [["Callee"], missing]);
+  assert.deepEqual([alone.calledElsewhere, alone.unbound], [["Callee"], [missing]]);
   const fixed = new TextEncoder().encode(new TextDecoder().decode(caller("Callee")).replace(`calledElement="Callee"`, `calledElement="Callee" camunda:calledElementBinding="deployment"`));
   const own = await compileCaller({ host: testHost(), bytes: fixed, sourceId: "caller", profile: await cibProfile(), limits });
   assert.equal(own.status, EngineDefinitionCompilationStatus.Rejected, "no called process on its way makes it a version");
   const bound = await compiled(await withCallee(), caller("Callee"));
   assert.ok(bound.status === EngineDefinitionCompilationStatus.Accepted);
-  assert.deepEqual([bound.calledElsewhere, bound.unbound], [["Callee"], null]);
+  assert.deepEqual([bound.calledElsewhere, bound.unbound], [["Callee"], []]);
   const unsound = new TextEncoder().encode(new TextDecoder().decode(caller("Callee")).replace("<bpmn:endEvent id=\"End\"/>",
     "<bpmn:endEvent id=\"End\"/><bpmn:callActivity id=\"Loop\" calledElement=\"Caller\"/>"));
   const refused = await compiled(testHost(), unsound);

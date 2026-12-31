@@ -49,8 +49,9 @@ type Interruption = Readonly<{ version: PendingDefinitionReference; unanswered: 
  * a version waits for its own predecessors alone. All identities are read first, because a version that does not tell its
  * process could precede any other. It answers after the caller's wait at the latest and goes on by itself then. Of a
  * version at most one failure is reported; one report stands for every version still unanswered when the wait ends.
- * A version kept back by the processes it calls is asked for again like one the engine had no room for: one of them may be registering
- * beside it. It is not told to the operator: whoever sent it was, and only a deployment ends it.
+ *
+ * A version that waits for another pending one is asked for once more after the others had their turn, for as long as that takes versions.
+ * One that the engine refused for what it calls is asked for once: a deployment ends that, and no repetition does.
  */
 export async function recoverPendingRegistrations(
   { definitions, register, wait, memory: { reported, asking } = { reported: new Set(), asking: new Set() } }: RegistrationRecoveryOwners,
@@ -63,7 +64,10 @@ export async function recoverPendingRegistrations(
   };
   const report = (version: PendingDefinitionReference, failure: unknown): void => { reportOnce(versionKey(version), failure); };
 
-  /** One attempt at the pending versions of `processId`; `null` when no further one would help. */
+  /** The processes of which a version waits for another pending one. */
+  const waiting = new Set<string>();
+
+  /** One attempt at the pending versions of `processId`; `null` when no repetition would help. */
   const registerInOrder = async (processId: string): Promise<Interruption | null> => {
     let version: PendingDefinitionReference | null = null;
     try {
@@ -71,8 +75,8 @@ export async function recoverPendingRegistrations(
         version = next;
         open.set(processId, next);
       });
-      const [first] = kept.keys();
-      return first === undefined ? null : { version: { processId, version: first }, unanswered: null };
+      if ([...kept.values()].some(({ unfit }) => unfit.kind === "pending")) waiting.add(processId);
+      return null;
     } catch (error: unknown) {
       // Without a version the store failed, and not the engine.
       if (version === null) throw error;
@@ -86,8 +90,11 @@ export async function recoverPendingRegistrations(
   };
 
   let processIds: readonly string[];
+  let left: number;
   try {
-    processIds = [...new Set((await definitions.listPendingEngineRegistrations()).map(({ processId }) => processId))].filter((processId) => !asking.has(processId));
+    const pending = await definitions.listPendingEngineRegistrations();
+    left = pending.length;
+    processIds = [...new Set(pending.map(({ processId }) => processId))].filter((processId) => !asking.has(processId));
   } catch (error: unknown) {
     reportOnce(String(error), error);
     return;
@@ -95,8 +102,7 @@ export async function recoverPendingRegistrations(
   /** The processes not done yet, each with the version it asked for last. */
   const open = new Map<string, PendingDefinitionReference | null>(processIds.map((processId) => [processId, null]));
   const inTurn = turns(processesAskingAtOnce);
-  for (const processId of processIds) asking.add(processId);
-  await recoverAtStart(processIds, async (processId) => {
+  const recoverProcess = async (processId: string): Promise<void> => {
     try {
       let interruption = await inTurn(() => registerInOrder(processId));
       for (const delayMs of registrationRetryDelaysMs) {
@@ -108,7 +114,21 @@ export async function recoverPendingRegistrations(
       report(interruption.version, new DiagnosedFailure(FailureDiagnosis.EngineRegistrationUnanswered, interruption.unanswered));
     } finally {
       open.delete(processId);
-      asking.delete(processId);
+    }
+  };
+  for (const processId of processIds) asking.add(processId);
+  await recoverAtStart([processIds], async (all) => {
+    try {
+      for (let turn = all; turn.length > 0;) {
+        waiting.clear();
+        await Promise.all(turn.map(async (processId) => { await recoverProcess(processId).catch(reportFailure); }));
+        if (waiting.size === 0) return;
+        const before = left;
+        left = (await definitions.listPendingEngineRegistrations()).length;
+        turn = left < before ? [...waiting] : [];
+      }
+    } finally {
+      for (const processId of all) asking.delete(processId);
     }
   }, { reportFailure, ...options });
 

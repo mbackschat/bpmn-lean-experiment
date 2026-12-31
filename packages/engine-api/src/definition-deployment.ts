@@ -28,7 +28,8 @@ import {
 } from "@bpmn-lean/temporal-host/host";
 
 import {
-  calledElsewhere, calledProcessMissingCode, callerProgram, callsOthers, engineBoundCalls, engineCrossDeploymentCallCode, toldOfCopies, type CallerProgram, type EngineBoundCall, type EngineProcessVersion,
+  calledElsewhere, calledProcessMissingCode, callerProgram, callsOthers, engineBoundCalls, engineCrossDeploymentCallCode, identifierRefusal, toldOfCopies, type CallerProgram,
+  type EngineBoundCall, type EngineProcessVersion, type EngineUnboundCall, type UnboundCaller,
 } from "./caller-program.js";
 import {
   member,
@@ -112,6 +113,8 @@ export enum EngineDeploymentStatus {
    * and others were registered between each of its tries (`calledOvertakenCode`); the same registration may be made again.
    */
   NotTaken = "notTaken",
+  /** The population holds a later version of the same process, so this one, which was kept back when that one was deployed, registers no more. */
+  Passed = "passed",
   /** The bytes of the source, of its overlay or of a DMN file are not those the version was stored or registered with. */
   IntegrityFailure = "integrityFailure",
 }
@@ -155,7 +158,8 @@ export type EngineDeploymentResult =
         EngineDeploymentStatus.CalledUnfit | EngineDeploymentStatus.IntegrityFailure;
       failure: EngineFailure;
     }>
-  | Readonly<{ status: EngineDeploymentStatus.NotTaken; code: string }>;
+  | Readonly<{ status: EngineDeploymentStatus.NotTaken; code: string }>
+  | Readonly<{ status: EngineDeploymentStatus.Passed; by: number }>;
 
 /**
  * Recompiles the stored version, checks it is what the platform stored, and registers it with the population. A version
@@ -227,9 +231,13 @@ async function registerCaller(own: Registration, read: ReadDefinition): Promise<
   if (record !== null) return record.digest === programSha256(compiled) ? decided(record.answer) : await decidedWith(host, record.answer, files);
   for (let tries = 1; ; tries += 1) {
     const caller = await callerProgram(host, read.program, read.decoded);
-    if ("code" in caller) {
-      const { code, evidence, ownDefect } = caller;
-      return { status: ownDefect === true ? EngineDeploymentStatus.Unproducible : EngineDeploymentStatus.CalledUnfit, failure: { code, evidence } };
+    // Read from the same moment as the versions this one would take, which the population compares in its turn: no later version slips in between.
+    const by = await laterVersion(own, caller.follows);
+    if (by !== null) return { status: EngineDeploymentStatus.Passed, by };
+    if ("unbound" in caller) {
+      const defects = ownDefects(caller);
+      return defects.length > 0 ? { status: EngineDeploymentStatus.Unproducible, failure: together(defects) }
+        : { status: EngineDeploymentStatus.CalledUnfit, failure: together(caller.unbound) };
     }
     const { program, assembledFor } = caller;
     const rejection = await callerRejection(host, read, caller);
@@ -242,6 +250,19 @@ async function registerCaller(own: Registration, read: ReadDefinition): Promise<
   }
 }
 
+/** The Calls that no deployment of another file can bind. */
+const ownDefects = ({ unbound }: UnboundCaller): readonly EngineUnboundCall[] => unbound.filter(({ curedBy }) => curedBy.length === 0);
+
+/** Several failures as one, under the code of the first. */
+const together = (failures: readonly EngineFailure[]): EngineFailure => failures.reduce(({ code, evidence }, next) => ({ code, evidence: `${evidence} ${next.evidence}` }));
+
+/** The version of the same process that the deployment `follows` was made as, where it is a later one than `own`; `null` for any other. */
+async function laterVersion({ host, compiled }: Registration, follows: number | null): Promise<number | null> {
+  const newest = follows === null ? null : (await engineDeployedVersion(host, follows, Infinity))?.registered?.definition.ref;
+  const { definitionKey, version } = compiled.compilation.definition.ref;
+  return newest?.definitionKey === definitionKey && newest.version! > version! ? newest.version! : null;
+}
+
 /** Why a document assembled with the processes it calls is no program to register, told by the names of those processes; `null` admits it. */
 async function callerRejection(host: EngineHost, read: ReadDefinition, { program, assembledFor: { deploymentId, versions } }: CallerProgram):
   Promise<EngineRejectedDefinitionCompilation | null> {
@@ -250,9 +271,13 @@ async function callerRejection(host: EngineHost, read: ReadDefinition, { program
     const called = new Intl.ListFormat("en").format(calledElsewhere(read.program).map((key) => `\`${key}\``));
     return rejected(read.source, oversized.code, null, `${oversized.evidence} The processes it calls are part of it: ${called}.`);
   }
-  const rejection = await admissionRejection(withProgram(read, program), admissionWaitMs, (error) => { reportUnanswered(host, error); });
+  const assembled = withProgram(read, program);
+  const registered = { deploymentId, versions, program: program as KernelJson };
+  const unnamed = identifierRefusal(registered, assembled.decoded);
+  if (unnamed !== null) return rejected(read.source, unnamed.code, null, unnamed.evidence);
+  const rejection = await admissionRejection(assembled, admissionWaitMs, (error) => { reportUnanswered(host, error); });
   return rejection === null ? null
-    : { ...rejection, diagnostics: toldOfCopies({ deploymentId, versions, program: program as KernelJson }, rejection.diagnostics) };
+    : { ...rejection, diagnostics: toldOfCopies(registered, rejection.diagnostics) };
 }
 
 /** Sends the registration of a version with `program`, its own or the one assembled for `assembledFor`. */
@@ -372,9 +397,9 @@ export function programCapacityRefusal(program: JsonValue): EngineFailure | null
 /** The code of a registration not taken because another deployment changed what the version calls at each try (`callerTries`). */
 export const engineCalledOvertakenCode: string = calledOvertakenCode;
 
-/** What a document that can be deployed compiles to. `unbound` says why it registers with none of the processes it calls as the population holds them now. */
+/** What a document that can be deployed compiles to. `unbound` says why it cannot register now: one entry for each process that stands for none of its Calls. */
 export type EngineDeployableCompilation =
-  | EngineAcceptedDefinitionCompilation & Readonly<{ unbound: EngineFailure | null }>
+  | EngineAcceptedDefinitionCompilation & Readonly<{ unbound: readonly EngineUnboundCall[] }>
   | EngineRejectedDefinitionCompilation;
 
 /**
@@ -389,7 +414,8 @@ export async function compileDefinitionForDeployment(
   const compiled = await compileCaller(request);
   if (compiled.status === EngineDefinitionCompilationStatus.Rejected || compiled.calledElsewhere.length === 0) return compiled;
   const { source, unbound } = compiled;
-  return unbound !== null ? rejected(source, unbound.code, null, unbound.evidence) : rejected(source, engineCrossDeploymentCallCode, null,
+  const [first] = unbound;
+  return first !== undefined ? rejected(source, first.code, null, first.evidence) : rejected(source, engineCrossDeploymentCallCode, null,
     "A Call names a process only another registered deployment carries, and the host does not assemble cross-deployment callees.");
 }
 
@@ -404,19 +430,21 @@ export async function compileCaller(request: EngineDefinitionCompilationRequest 
   if (!("decoded" in read)) return read;
   const oversized = programCapacityRefusal(read.program);
   if (oversized !== null) return rejected(read.source, oversized.code, null, oversized.evidence);
-  const accepted = (unbound: EngineFailure | null): EngineDeployableCompilation => ({ ...compiledDefinition(read).compilation, unbound });
+  const accepted = (unbound: readonly EngineUnboundCall[]): EngineDeployableCompilation => ({ ...compiledDefinition(read).compilation, unbound });
   const own = async (): Promise<EngineRejectedDefinitionCompilation | null> =>
     await admissionRejection(read, admissionWaitMs, (error) => { reportUnanswered(host, error); });
-  if (!callsOthers(read.program)) return await own() ?? accepted(null);
+  if (!callsOthers(read.program)) return await own() ?? accepted([]);
   const caller = await callerProgram(host, read.program, read.decoded);
-  if (!("code" in caller)) return await callerRejection(host, read, caller) ?? accepted(null);
+  if (!("unbound" in caller)) return await callerRejection(host, read, caller) ?? accepted([]);
   const rejection = await own();
   const [first, ...rest] = (rejection?.diagnostics ?? []).filter(({ code, element }) =>
     code !== calledProcessMissingCode || !openCalls(read.program as KernelJson).some((open) => open.element === element));
-  const { code, evidence, ownDefect } = caller;
-  if (first === undefined && ownDefect === true) return rejected(read.source, code, null, evidence);
-  return rejection === null || first === undefined ? accepted({ code, evidence })
-    : { ...rejection, diagnostics: [first, ...rest, { code, element: null, evidence }] };
+  if (first === undefined && ownDefects(caller).length > 0) {
+    const { code, evidence } = together(ownDefects(caller));
+    return rejected(read.source, code, null, evidence);
+  }
+  return rejection === null || first === undefined ? accepted(caller.unbound)
+    : { ...rejection, diagnostics: [first, ...rest, ...caller.unbound.map(({ code, evidence }) => ({ code, element: null, evidence }))] };
 }
 
 /** How long an operation waits for an admission whose answer it can do without: classifying a refusal, and whatever is asked of a stored version. */

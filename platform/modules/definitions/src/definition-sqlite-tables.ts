@@ -75,8 +75,10 @@ export const definitionDecisionFilesTableSql = `
   `;
 
 /**
- * What a stored version declares and calls, and once it is registered the engine's own numbers of its processes and the versions its
- * calls reach. `calls_json` stays empty where the engine lost them.
+ * What a stored version declares and calls, why the engine last refused it for its calls (`refusal_json`), and once it is registered
+ * the engine's own numbers of its processes and the versions its calls reach. `calls_json` and `direct_json` stay empty where the engine
+ * lost the calls. The two other tables follow from registered versions and answer who calls a process without reading every version:
+ * which version of each process is the newest, and which versions in other files each process of a version reaches.
  */
 export const definitionProcessesTableSql = `
     CREATE TABLE IF NOT EXISTS definition_processes (
@@ -85,10 +87,30 @@ export const definitionProcessesTableSql = `
       declared_json TEXT NOT NULL CHECK (json_type(declared_json) = 'array'),
       called_json TEXT NOT NULL CHECK (json_type(called_json) = 'array'),
       engine_versions_json TEXT CHECK (engine_versions_json IS NULL OR json_type(engine_versions_json) = 'array'),
-      calls_json TEXT CHECK (calls_json IS NULL OR json_type(calls_json) = 'array'),
+      calls_json TEXT CHECK (calls_json IS NULL OR json_type(calls_json) = 'object'),
+      direct_json TEXT CHECK (direct_json IS NULL OR json_type(direct_json) = 'array'),
+      refusal_json TEXT,
       PRIMARY KEY (process_id, version),
       FOREIGN KEY (process_id, version) REFERENCES definition_versions (process_id, version)
-    ) STRICT
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS definition_newest_processes (
+      name TEXT NOT NULL PRIMARY KEY,
+      number INTEGER NOT NULL CHECK (number > 0),
+      process_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      FOREIGN KEY (process_id, version) REFERENCES definition_processes (process_id, version)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS definition_reached_processes (
+      process_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      caller TEXT NOT NULL,
+      caller_number INTEGER NOT NULL CHECK (caller_number > 0),
+      called TEXT NOT NULL,
+      called_number INTEGER NOT NULL CHECK (called_number > 0),
+      PRIMARY KEY (process_id, version, caller, called, called_number),
+      FOREIGN KEY (process_id, version) REFERENCES definition_processes (process_id, version)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS definition_reached_by_called ON definition_reached_processes (called, caller, caller_number, called_number)
   `;
 
 export const definitionSchedulesTableSql = `

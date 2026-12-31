@@ -23,6 +23,7 @@ export type {
   DefinitionDeploymentResult,
   DefinitionDiagnostic,
   DefinitionNotice,
+  CallerPlace,
   DefinitionCallRepository,
   DefinitionNumberRepository,
   DefinitionEngineRegistration,

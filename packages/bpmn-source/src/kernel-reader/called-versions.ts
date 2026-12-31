@@ -27,6 +27,8 @@ export type RegisteredProgram = Readonly<{ deploymentId: number; versions: reado
 export enum UnboundCause {
   /** No deployment declares the key. */
   Missing = "missing",
+  /** The newest deployment that declares the key can no longer be read. An older one is not taken in its place. */
+  Lost = "lost",
   /** The Call asks for a version, a tag or its own deployment, and only the newest version is ever chosen. */
   Binding = "binding",
   /** The newest process of the key is in another namespace than the Call names. An older one that fits is not taken in its place. */
@@ -54,13 +56,15 @@ export type MessageHolder = Readonly<{
 }>;
 
 /**
- * The program, or the first Call in document order that is bound to nothing, with the deployment that was `found` for it, or with
- * both Messages of one id: the one the program `held` before and the one it `met` behind this Call.
+ * A Call that is bound to nothing, with the deployment that was `found` for it, or with both Messages of one id: the one the program
+ * `held` before and the one it `met` behind this Call.
  */
-export type BoundProgram =
-  | Readonly<{ program: KernelJson }>
-  | Readonly<{ unbound: Exclude<UnboundCause, UnboundCause.Message>; call: OpenCall; found: FoundDeployment | null }>
-  | Readonly<{ unbound: UnboundCause.Message; call: OpenCall; messageId: string; held: MessageHolder; met: MessageHolder }>;
+export type UnboundCall =
+  | Readonly<{ cause: Exclude<UnboundCause, UnboundCause.Message>; call: OpenCall; found: FoundDeployment | null }>
+  | Readonly<{ cause: UnboundCause.Message; call: OpenCall; messageId: string; held: MessageHolder; met: MessageHolder }>;
+
+/** The program, or every process that a Call is not bound to, in the order of the first Call to each. */
+export type BoundProgram = Readonly<{ program: KernelJson }> | Readonly<{ unbound: readonly [UnboundCall, ...UnboundCall[]] }>;
 
 /** The registered deployment a Call found, with the version and the namespace of the process it names. */
 export type FoundDeployment = Readonly<{ deploymentId: number; version: number; namespace: string | null }>;
@@ -121,13 +125,25 @@ export function callAt(program: KernelJson, element: string): OpenCall | null {
 /** A process as a program holds it: the version that the deployment `deploymentId` gave it. */
 export type ProcessVersion = Readonly<{ key: string; version: number; deploymentId: number }>;
 
-/** A Call that the engine bound to a process of another deployment. `element` is the identifier its author wrote. */
-export type BoundCall = Readonly<{ caller: ProcessVersion; element: string; called: ProcessVersion }>;
+/**
+ * A Call with the version it is bound to for good. `element` is the identifier its author wrote. `within` marks one between two
+ * processes of one deployment, which no other deployment changes but which can lead to a Call that one does.
+ */
+export type BoundCall = Readonly<{ caller: ProcessVersion; element: string; called: ProcessVersion; within: boolean }>;
+
+/** Whether a Call with `binding`, whose fixed version or tag is `fixed`, may be bound to `process`, a process it names (`CallBinding.selects`). */
+function admits(binding: CallBindingKind, fixed: string | null, caller: ProcessVersion, process: ProcessVersion, versionTag: KernelJson): boolean {
+  switch (binding) {
+    case CallBindingKind.Latest: return process.deploymentId <= caller.deploymentId;
+    case CallBindingKind.Deployment: return process.deploymentId === caller.deploymentId;
+    case CallBindingKind.Version: return process.deploymentId <= caller.deploymentId && fixed !== null && Number(fixed) === process.version;
+    case CallBindingKind.VersionTag: return process.deploymentId <= caller.deploymentId && fixed !== null && fixed === versionTag;
+  }
+}
 
 /**
- * The Calls of a registered program that reach a process of another deployment, those of the copies included: each process's in
- * document order, the deployment's own processes first. The version is the one `CallBinding.selects` takes, the newest that is not
- * of a later deployment than the calling process; every other binding stays within one deployment (`programWithCalled`).
+ * The Calls of a registered program, those of the copies included: each process's in document order, the deployment's own processes
+ * first. Where several versions may stand for a Call it is the newest, as `CallBinding.selects` takes it.
  */
 export function boundCalls(registered: RegisteredProgram): readonly BoundCall[] {
   const { deploymentId, versions } = registered;
@@ -145,11 +161,11 @@ export function boundCalls(registered: RegisteredProgram): readonly BoundCall[] 
   return callers.flatMap(({ source, as: caller }) => copyOf(program, source, (id) => id).elements.flatMap((element): BoundCall[] => {
     const call = callPayload(element);
     const name = call === null ? null : calledName(call, byKey);
-    if (call === null || name === null || bindingOf(call) !== CallBindingKind.Latest) return [];
-    const called = held.filter(({ definition, as }) => names(name, definition, byKey) && as.deploymentId <= caller.deploymentId)
+    if (call === null || name === null) return [];
+    const called = held.filter(({ definition, as }) => names(name, definition, byKey) && admits(bindingOf(call), fixedBy(call), caller, as, definition["versionTag"] ?? null))
       .reduce<ProcessVersion | null>((newest, { as }) => newest === null || as.deploymentId > newest.deploymentId ? as : newest, null);
-    if (called === null || called.deploymentId === caller.deploymentId) return [];
-    return [{ caller, element: string(fields(headerFields(element)["origin"], "origin")["sourceId"], "source id"), called }];
+    if (called === null) return [];
+    return [{ caller, element: string(fields(headerFields(element)["origin"], "origin")["sourceId"], "source id"), called, within: called.deploymentId === caller.deploymentId }];
   }));
 }
 
@@ -255,34 +271,53 @@ function reached(registered: RegisteredProgram, key: string): readonly Carried[]
 }
 
 /**
- * The program of the deployment that takes number `as.deploymentId` and gives its processes `as.versions`, or the Call that keeps
+ * The program of the deployment that takes number `as.deploymentId` and gives its processes `as.versions`, or the Calls that keep
  * it from one. `called` holds the newest registered deployment of each key its open Calls name (`openCalls`), as far as there
- * is one; a deployment that declares several of them stands there once. A program without an open Call is answered as it is,
+ * is one; a deployment that declares several of them stands there once. `lost` are the keys whose newest deployment cannot be read. A program without an open Call is answered as it is,
  * unstamped. The stamps are those `Kernel.Population.deploy` gives, so the program is right only for a deployment that takes
  * that very number.
  */
 export function programWithCalled(own: KernelJson, as: Readonly<Pick<RegisteredProgram, "deploymentId" | "versions">>,
-  called: readonly RegisteredProgram[]): BoundProgram {
+  called: readonly RegisteredProgram[], lost: readonly string[] = []): BoundProgram {
   const program = fields(own, "program");
   const options = optionsText(program);
   const byKey = resolvesByKey(program);
   const carried = new Map<string, Carried>();
   const open = openCalls(own);
   if (open.length === 0) return { program: own };
+  // By the process named: another Call to it is bound to nothing for the same reason.
+  const unbound = new Map<string, UnboundCall>();
   const messages = new MessageIds(program);
   messages.taken(jsonList(program["elements"], "elements"), rootDefinition(program)["namespace"], { process: null, through: [] });
   for (const call of open) {
+    const named = JSON.stringify([call.key, call.namespace, call.binding]);
+    if (unbound.has(named)) continue;
     const foundIn = ({ deploymentId, versions, program: declaring }: RegisteredProgram): FoundDeployment => ({ deploymentId, version: versionIn(versions, call.key),
       namespace: (fields(fields(declaring, "program")["identity"], "identity")["namespace"] ?? null) as string | null });
-    const unbound = (cause: Exclude<UnboundCause, UnboundCause.Message>, found: RegisteredProgram | null): BoundProgram =>
-      ({ unbound: cause, call, found: found === null ? null : foundIn(found) });
-    if (call.binding !== CallBindingKind.Latest) return unbound(UnboundCause.Binding, null);
+    const none = (cause: Exclude<UnboundCause, UnboundCause.Message>, found: RegisteredProgram | null): void => {
+      unbound.set(named, { cause, call, found: found === null ? null : foundIn(found) });
+    };
+    if (call.binding !== CallBindingKind.Latest) {
+      none(UnboundCause.Binding, null);
+      continue;
+    }
+    if (lost.includes(call.key)) {
+      none(UnboundCause.Lost, null);
+      continue;
+    }
     const source = called.filter(({ versions }) => versions.some(([key]) => key === call.key))
       .reduce<RegisteredProgram | null>((newest, each) => newest === null || each.deploymentId > newest.deploymentId ? each : newest, null);
-    if (source === null) return unbound(UnboundCause.Missing, null);
+    if (source === null) {
+      none(UnboundCause.Missing, null);
+      continue;
+    }
     const target = fields(source.program, "program");
-    if (!byKey && fields(target["identity"], "identity")["namespace"] !== call.namespace) return unbound(UnboundCause.Namespace, source);
-    if (optionsText(target) !== options) return unbound(UnboundCause.Options, source);
+    const cause = !byKey && fields(target["identity"], "identity")["namespace"] !== call.namespace ? UnboundCause.Namespace
+      : optionsText(target) !== options ? UnboundCause.Options : null;
+    if (cause !== null) {
+      none(cause, source);
+      continue;
+    }
     for (const each of reached(source, call.key)) {
       const id = JSON.stringify([each.key, each.deploymentId]);
       if (carried.has(id)) continue;
@@ -290,9 +325,14 @@ export function programWithCalled(own: KernelJson, as: Readonly<Pick<RegisteredP
       const { namespace, version } = definitionOf(fields(each.copy.process, "called process"));
       const clash = messages.taken(each.copy.elements, namespace,
         { process: { key: each.key, version: version as number, deploymentId: each.deploymentId }, through: throughOf(each) });
-      if (clash !== null) return { unbound: UnboundCause.Message, call, ...clash };
+      if (clash !== null) {
+        unbound.set(named, { cause: UnboundCause.Message, call, ...clash });
+        break;
+      }
     }
   }
+  const [first, ...rest] = unbound.values();
+  if (first !== undefined) return { unbound: [first, ...rest] };
   const copies = [...carried.values()].sort((left, right) => compareIds(left.key, right.key) || left.deploymentId - right.deploymentId)
     .map(({ copy }) => copy);
   const { deploymentId, versions } = as;

@@ -1,6 +1,8 @@
 import type { DefinitionCall, EngineNumberedProcess, RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 
 import type { DefinitionNotice } from "./contracts.js";
+import { heldBackWords } from "./pending-version-words.js";
+import type { PendingVersions } from "./pending-versions.js";
 
 /** How many called versions one notice names; the page of the version lists them. */
 const namedCalls = 10;
@@ -8,8 +10,16 @@ const namedCalls = 10;
 /** What the sender of a file is told of the versions that its calls reach for good; the page words each `code`. */
 export function callNotices(registered: RegisteredDefinition | null): readonly DefinitionNotice[] {
   const own = new Set(registered?.numbers.map(({ processId }) => processId));
-  const byCaller = Map.groupBy((registered?.calls ?? []).filter(({ caller }) => own.has(caller.processId)), ({ caller }) => `${caller.processId} version ${String(caller.version)}`);
+  const byCaller = Map.groupBy((registered?.calls ?? []).filter(({ caller, within }) => !within && own.has(caller.processId)), ({ caller }) => `${caller.processId} version ${String(caller.version)}`);
   return [...byCaller].map(([caller, calls]) => ({ code: "platform.calls", element: caller, detail: calledVersions(calls) }));
+}
+
+/** What the sender of a caller is told of a newer version of a called process that this one does not call, since the engine refused it for its own calls. */
+export function heldBackNotices(processId: string, called: readonly string[], pending: PendingVersions): readonly DefinitionNotice[] {
+  return called.flatMap((each) => {
+    const by = pending.heldBack(processId, each);
+    return by === null ? [] : [{ code: "platform.calledHeldBack", element: each, detail: heldBackWords(each, by) }];
+  });
 }
 
 function calledVersions(calls: readonly DefinitionCall[]): string {

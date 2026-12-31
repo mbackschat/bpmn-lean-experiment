@@ -92,8 +92,8 @@ const tasks = [
 export function noDefinitionCalls(processId: string, version: number): DefinitionCallsResponse {
   const none = { listed: [], more: 0 };
   return {
-    processId, version, state: "registered", waitsFor: null, numbers: [{ processId, version, newest: version }],
-    calls: { ...none, changes: none, steps: none }, callersInForce: none, olderCallers: none,
+    processId, version, state: "registered", waitsFor: null, refusal: null, pendingCallers: none, numbers: [{ processId, version, newest: version }],
+    calls: { ...none, changes: none, steps: { ...none, cycle: null } }, callersInForce: { listed: [], total: 0, behind: 0, nextCursor: null }, olderCallers: none,
   };
 }
 

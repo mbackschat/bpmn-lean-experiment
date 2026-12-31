@@ -1,11 +1,14 @@
 /** The order in which the engine is asked for pending versions: by process and version, and a called process before its caller. */
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DefinitionVersionRegistrar } from "@bpmn-lean/platform-engine-gateway";
 
 import { DefinitionCallsUnfitError, PendingVersionUnreadableError, versionReplacedCode } from "./contracts.js";
 import type {
-  DefinitionEngineRegistrationRepository, DefinitionMetadata, DefinitionNumberRepository, DefinitionRepository, PendingDefinitionReference, PendingProcesses, StoredProcesses, UnfitCall,
+  CallRefusal, DefinitionEngineRegistrationRepository, DefinitionMetadata, DefinitionNumberRepository, DefinitionReference, DefinitionRepository, PendingDefinitionReference,
 } from "./contracts.js";
 import { readPendingVersion, type EngineAnswer } from "./definition-engine-registration.js";
+import { PendingVersions } from "./pending-versions.js";
+import { heldBackWords } from "./pending-version-words.js";
 
 /** How long the engine has to tell whether it has a version that a later one passed. */
 const recordAskedMs = 5_000;
@@ -17,6 +20,8 @@ export type RegistrationOrderOwners = Readonly<{
   /** Asks the engine for one version (`registerRetainedDefinitionVersion`). */
   ask: (definition: DefinitionMetadata) => Promise<EngineAnswer>;
   record: (definition: DefinitionMetadata, answer: EngineAnswer) => Promise<void>;
+  /** Told where the reason that keeps a version back is another one than when it was last asked for; `null` while it waits for another version. */
+  keepBack: (definition: DefinitionMetadata, refusal: CallRefusal | null) => Promise<void>;
 }>;
 
 /**
@@ -29,7 +34,7 @@ export type RegistrationOrderOwners = Readonly<{
  * then. `beforeEach` is told each version before its turn.
  */
 export async function registerInVersionOrder(
-  { definitions, engine, ask, record }: RegistrationOrderOwners, processId: string, through?: number, beforeEach: (version: PendingDefinitionReference) => void = () => undefined,
+  { definitions, engine, ask, record, keepBack }: RegistrationOrderOwners, processId: string, through?: number, beforeEach: (version: PendingDefinitionReference) => void = () => undefined,
 ): Promise<ReadonlyMap<number, DefinitionCallsUnfitError>> {
   const kept = new Map<number, Readonly<{ definition: DefinitionMetadata; error: DefinitionCallsUnfitError }>>();
   const pending = (await definitions.listPendingEngineRegistrations(processId)).filter(({ version }) => version === null || through === undefined || version <= through);
@@ -42,9 +47,11 @@ export async function registerInVersionOrder(
     beforeEach(first);
     await readable(first);
   }
-  const waiting = await definitions.pendingProcesses();
+  const pendingOnes = await definitions.pendingProcesses();
+  const waiting = new PendingVersions(pendingOnes);
   const { all, refused } = await definitions.storedNumbers(processId);
-  const open = new Set(waiting.filter((other) => other.processId === processId).map(({ version }) => version));
+  const own = pendingOnes.filter((other) => other.processId === processId);
+  const open = new Set(own.map(({ version }) => version));
   let newest = Math.max(0, ...[...all].filter((version) => !refused.has(version) && !open.has(version)));
   for (const reference of pending) {
     beforeEach(reference);
@@ -55,7 +62,7 @@ export async function registerInVersionOrder(
       continue;
     }
     try {
-      const unfit = pendingCall(waiting, processId, version);
+      const unfit = waiting.waitsFor(processId, version);
       if (unfit !== null) throw new DefinitionCallsUnfitError(definition, unfit);
       const answer = await ask(definition);
       await record(definition, answer);
@@ -70,7 +77,29 @@ export async function registerInVersionOrder(
     kept.delete(version);
     await record(definition, await answerOfPassed(engine, ask, definition));
   }
-  return new Map([...kept].map(([version, { error }]) => [version, error]));
+  const left = new Map<number, DefinitionCallsUnfitError>();
+  for (const [version, { definition, error }] of kept) {
+    const refusal = error.unfit.kind === "pending" ? null : withHeldBack(error.unfit, own.find((one) => one.version === version)?.called ?? [], processId, waiting);
+    const last = waiting.refusal(processId, version);
+    if (last?.code !== refusal?.code || last?.evidence !== refusal?.evidence) await keepBack(definition, refusal);
+    left.set(version, refusal === null ? error : new DefinitionCallsUnfitError(definition, { kind: "refused", ...refusal }));
+  }
+  return left;
+}
+
+export type HeldBackFailure = DiagnosedFailure & Readonly<{ cause: DefinitionCallsUnfitError }>;
+
+/** What the operator is told once for each reason that keeps a version back: nobody else learns of it unless somebody opens its page. */
+export const heldBackFailure = (definition: DefinitionReference, refusal: CallRefusal): HeldBackFailure =>
+  new DiagnosedFailure(FailureDiagnosis.EngineCallsUnfit, { cause: new DefinitionCallsUnfitError(definition, { kind: "refused", ...refusal }) }) as HeldBackFailure;
+
+/** `refusal` with each called process of which a version is held back itself: the engine, which never had that one, cannot name it. */
+function withHeldBack({ code, evidence }: CallRefusal, called: readonly string[], processId: string, waiting: PendingVersions): CallRefusal {
+  const words = called.flatMap((each) => {
+    const by = waiting.heldBack(processId, each);
+    return by === null ? [] : [heldBackWords(each, by)];
+  });
+  return { code, evidence: words.reduce((all, one) => `${all} ${one}`, evidence) };
 }
 
 /** What to record for a version that a later registered one passed: the engine's own answer where it has one, as after a lost one. */
@@ -80,34 +109,4 @@ async function answerOfPassed(
   const { processId, version, semanticProfile, sourceOverlay, source } = definition;
   const recorded = await engine.recordedVersion({ processId, version, semanticProfile, sourceOverlay, sourceSha256: source.sha256 }, Date.now() + recordAskedMs);
   return recorded === null ? { registration: { state: "refused", code: versionReplacedCode }, registered: null } : await ask(definition);
-}
-
-/** The pending version that a pending one waits for, `null` where it calls none. Two that call each other wait for neither. */
-export function pendingCall(waiting: readonly PendingProcesses[], processId: string, version: number): Extract<UnfitCall, { kind: "pending" }> | null {
-  const own = waiting.find((one) => one.processId === processId && one.version === version);
-  if (own === undefined) return null;
-  for (const called of own.called) {
-    const by = declaring(waiting, processId, called).find((one) => !leadsBack(waiting, one, own.declared));
-    if (by !== undefined) return { kind: "pending", called, by: { processId: by.processId, version: by.version } };
-  }
-  return null;
-}
-
-/** The pending version that declares `called`, of a process other than `processId`: what a caller of it waits for. */
-export function pendingDeclaring(waiting: readonly PendingProcesses[], processId: string, called: string): PendingDefinitionReference | null {
-  const by = declaring(waiting, processId, called)[0];
-  return by === undefined ? null : { processId: by.processId, version: by.version };
-}
-
-const declaring = (waiting: readonly PendingProcesses[], processId: string, called: string): readonly PendingProcesses[] =>
-  waiting.filter((one) => one.processId !== processId && one.declared.includes(called));
-
-/** Whether `from` calls one of `declared`, itself or through other pending versions. */
-function leadsBack(waiting: readonly PendingProcesses[], from: PendingProcesses, declared: readonly string[]): boolean {
-  const seen = new Set<StoredProcesses>([from]);
-  for (const one of seen) {
-    if (one.called.some((called) => declared.includes(called))) return true;
-    for (const next of waiting) if (next.declared.some((name) => one.called.includes(name))) seen.add(next);
-  }
-  return false;
 }

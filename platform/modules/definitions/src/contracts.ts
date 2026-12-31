@@ -1,3 +1,4 @@
+import type { NumberedProcess } from "./called-ways.js";
 import type {
   ArtifactPutRequest,
   ArtifactPutResult,
@@ -258,8 +259,14 @@ export type DefinitionEngineRegistration =
 /** A pending version by its identity; `version` is `null` where the stored number is none a version can have. */
 export type PendingDefinitionReference = Readonly<{ processId: string; version: number | null }>;
 
-/** What a pending version declares and calls; one stored before the store kept it declares its own process alone and calls none. */
-export type PendingProcesses = PendingDefinitionReference & StoredProcesses;
+/** Why the engine did not take a version with the processes it calls as they were, in the engine's words. */
+export type CallRefusal = Readonly<{ code: string; evidence: string }>;
+
+/**
+ * What a pending version declares and calls, and its `refusal` by the engine when it was last asked; `null` before, and while the version
+ * waits for another one. One stored before the store kept it declares its own process alone and calls none.
+ */
+export type PendingProcesses = PendingDefinitionReference & StoredProcesses & Readonly<{ refusal: CallRefusal | null }>;
 
 /**
  * The engine registration of stored versions. A version with no recorded answer is pending: allocated, but not yet
@@ -276,6 +283,8 @@ export interface DefinitionEngineRegistrationRepository {
   listPendingEngineRegistrations(processId?: string): Promise<ReadonlyArray<PendingDefinitionReference>>;
   /** The pending versions of every process with what they declare and call, for the order in which the engine is asked. */
   pendingProcesses(): Promise<ReadonlyArray<PendingProcesses>>;
+  /** Keeps why the engine did not take a pending version for its calls, or that there is no such reason any more. */
+  recordCallRefusal(reference: DefinitionReference, refusal: CallRefusal | null): Promise<void>;
   /** The engine's recorded answer for one version, read without any other; `null` for one pending or not stored. */
   engineRegistration(reference: DefinitionReference): Promise<DefinitionEngineRegistration | null>;
   /** Whether the engine has registered any stored version, so that the store belongs to that engine. */
@@ -287,13 +296,34 @@ export interface DefinitionEngineRegistrationRepository {
 /** A registered version with the engine's numbers of the processes of its file and the versions that its calls reach; `null` where the engine lost those. */
 export type RegisteredProcesses = Readonly<{ reference: DefinitionReference }> & RegisteredDefinition;
 
-/** What registered versions call. A version from before the store kept it is in no answer. */
+/** A registered file by its processes and by what those call directly in other files; `null` where the engine lost the calls. */
+export type RegisteredFile = Readonly<{ reference: DefinitionReference; declared: readonly string[]; direct: readonly NumberedProcess[] | null }>;
+
+/** The version of a process with the engine's highest number, which calls and starts of the process use, and the file it came with. */
+export type NewestProcess = NumberedProcess & Readonly<{ file: RegisteredFile }>;
+
+/** A process by the engine's number that calls another, itself or through others, with the version of the file it came with. */
+export type StoredCaller = NumberedProcess & Readonly<{ file: DefinitionReference }>;
+
+/** A caller of the kind that calls and starts use. One is behind where it calls an older version than the newest of a process asked for. */
+export type CallerInForce = StoredCaller & Readonly<{ isBehind: boolean }>;
+
+/** A place in the order of the callers in force: those behind first, then by name. */
+export type CallerPlace = Readonly<{ processId: string; isBehind: boolean }>;
+
+/** What registered versions call. A version from before the store kept it is in no answer. Only calls out of a file count as calls of a process. */
 export interface DefinitionCallRepository {
   registeredProcesses(reference: DefinitionReference): Promise<RegisteredProcesses | null>;
-  /** Every version that has the engine's highest number of a process of its file: the one that calls and starts of that process use. */
-  newestProcesses(): Promise<ReadonlyArray<RegisteredProcesses>>;
-  /** The first `limit` of all other versions that call one of `called`, by process and with later versions first, and how many there are. */
-  olderCallers(called: readonly string[], limit: number): Promise<Readonly<{ callers: ReadonlyArray<RegisteredProcesses>; total: number }>>;
+  /** Those of several versions, in any order. */
+  registeredProcessesOf(references: readonly DefinitionReference[]): Promise<ReadonlyArray<RegisteredProcesses>>;
+  /** The newest version of each of `processIds` that has one, in any order. */
+  newestProcesses(processIds: readonly string[]): Promise<ReadonlyArray<NewestProcess>>;
+  /** Every version in another file that the newest versions of `processIds` reach, each once. */
+  reachedByNewest(processIds: readonly string[]): Promise<ReadonlyArray<NumberedProcess>>;
+  /** The first `limit` callers in force of one of `called` after `after`, and how many there are in all and behind. */
+  callersInForce(called: readonly string[], after: CallerPlace | null, limit: number): Promise<Readonly<{ callers: ReadonlyArray<CallerInForce>; total: number; behind: number }>>;
+  /** The first `limit` of all other callers of one of `called`, by process and with later versions first, and how many there are. */
+  olderCallers(called: readonly string[], limit: number): Promise<Readonly<{ callers: ReadonlyArray<StoredCaller>; total: number }>>;
   /** The digests of the files of those of `references` that are stored, by `versionKey`. */
   storedSources(references: readonly DefinitionReference[]): Promise<ReadonlyMap<string, string>>;
 }
@@ -458,7 +488,7 @@ export type UnfitCall =
   /** An earlier sent file of a called process is not taken itself yet; `version` is `null` where its number is unreadable. */
   | Readonly<{ kind: "pending"; called: string; by: PendingDefinitionReference }>
   /** The engine's own words for the ones it has now. */
-  | Readonly<{ kind: "refused"; code: string; evidence: string }>;
+  | (Readonly<{ kind: "refused" }> & CallRefusal);
 
 /**
  * Raised when a version cannot be registered with the processes of other files that it calls as they are now. It decides nothing

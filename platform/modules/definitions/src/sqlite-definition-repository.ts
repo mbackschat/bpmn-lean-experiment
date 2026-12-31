@@ -1,8 +1,10 @@
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
 import { definitionDecisionFilesTableSql, definitionEngineDeploymentsTableSql, definitionEngineRegistrationsTableSql, definitionProcessesTableSql, definitionVersionsTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
-import { newestProcessesSql, olderCallersSql, registeredProcessesSql, sqliteJson } from "./definition-calls-sql.js";
-import { decodeCalls, decodeNumbers, decodeProcesses, processesOf, processesSqlValues, registeredSqlValues, storedName } from "./definition-processes.js";
+import { afterCaller, callersInForceSql, isNewer, newestProcessesSql, olderCallersSql, sqliteCalls, reachedByNewestSql, registeredProcessesSql } from "./definition-calls-sql.js";
+import {
+  decodeCaller, decodeCallerInForce, decodeNewest, decodeProcesses, decodeReached, decodeRefusal, decodeRegistered, processesOf, processesSqlValues, refusalSqlValue, registeredSqlValues, storedName,
+} from "./definition-processes.js";
 import type { RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 import { withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
@@ -15,7 +17,11 @@ import {
 import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
 
 import { versionKey } from "./contracts.js";
+import type { NumberedProcess } from "./called-ways.js";
 import type {
+  CallRefusal,
+  CallerInForce,
+  CallerPlace,
   DecisionElsewhere,
   DefinitionCallRepository,
   DefinitionDeploymentNumberRepository,
@@ -27,9 +33,11 @@ import type {
   DefinitionRepository,
   HumanTaskCatalogRepository,
   NewDefinitionMetadata,
+  NewestProcess,
   PendingDefinitionReference,
   PendingProcesses,
   RegisteredProcesses,
+  StoredCaller,
   StoredDecisionFile,
   StoredNumbers,
   StoredProcesses,
@@ -283,7 +291,7 @@ export class SqliteDefinitionRepository implements
 
   async pendingProcesses(): Promise<ReadonlyArray<PendingProcesses>> {
     const pending = this.#database.prepare(`
-      SELECT CAST(definition.process_id AS BLOB) AS process_id, definition.version, processes.declared_json, processes.called_json
+      SELECT CAST(definition.process_id AS BLOB) AS process_id, definition.version, processes.declared_json, processes.called_json, processes.refusal_json
       FROM definition_versions AS definition LEFT JOIN definition_processes AS processes USING (process_id, version)
       WHERE NOT EXISTS (
         SELECT 1 FROM definition_engine_registrations AS registration
@@ -294,8 +302,12 @@ export class SqliteDefinitionRepository implements
     pending.setReadBigInts(true);
     return pending.all().map((row) => {
       const reference = decodePendingReference(row);
-      return { ...reference, ...decodeProcesses(reference.processId, row.declared_json, row.called_json) };
+      return { ...reference, ...decodeProcesses(reference.processId, row.declared_json, row.called_json), refusal: decodeRefusal(row.refusal_json) };
     });
+  }
+
+  async recordCallRefusal({ processId, version }: DefinitionReference, refusal: CallRefusal | null): Promise<void> {
+    this.#database.prepare("UPDATE definition_processes SET refusal_json = ? WHERE process_id = ? AND version = ?").run(refusalSqlValue(refusal), processId, version);
   }
 
   async engineRegistration({ processId, version }: DefinitionReference): Promise<DefinitionEngineRegistration | null> {
@@ -314,7 +326,8 @@ export class SqliteDefinitionRepository implements
     registered: RegisteredDefinition | null = null,
   ): Promise<void> {
     requirePositiveSafeInteger(reference.version, "version");
-    const told = registered === null ? null : [...processesSqlValues({ declared: registered.numbers.map(({ processId }) => processId), called: [] }), ...registeredSqlValues(registered)] as const;
+    const declared = processesSqlValues({ declared: registered?.numbers.map((number) => number.processId) ?? [], called: [] });
+    const told = registered === null ? null : registeredSqlValues(registered);
     immediately(this.#database, () => {
       this.#database.prepare(`
         INSERT INTO definition_engine_registrations (process_id, version, state, refusal_code)
@@ -326,28 +339,59 @@ export class SqliteDefinitionRepository implements
         registration.state,
         registration.state === "refused" ? registration.code : null,
       );
-      if (told === null) return;
+      if (told === null || this.#database.prepare("SELECT 1 FROM definition_engine_registrations WHERE process_id = ? AND version = ? AND state = 'registered'")
+        .get(reference.processId, reference.version) === undefined) return;
       // A version stored before the table was has no row yet.
       this.#database.prepare(`
-        INSERT INTO definition_processes (process_id, version, declared_json, called_json, engine_versions_json, calls_json) VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT (process_id, version) DO UPDATE SET engine_versions_json = excluded.engine_versions_json, calls_json = excluded.calls_json
-      `).run(reference.processId, reference.version, ...told);
+        INSERT INTO definition_processes (process_id, version, declared_json, called_json, engine_versions_json, calls_json, direct_json) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (process_id, version) DO UPDATE
+        SET engine_versions_json = excluded.engine_versions_json, calls_json = excluded.calls_json, direct_json = excluded.direct_json, refusal_json = NULL
+      `).run(reference.processId, reference.version, ...declared, told.numbers, told.calls, told.direct);
+      const newest = this.#database.prepare(`
+        INSERT INTO definition_newest_processes AS held (name, number, process_id, version) VALUES (?, ?, ?, ?)
+        ON CONFLICT (name) DO UPDATE SET number = excluded.number, process_id = excluded.process_id, version = excluded.version WHERE ${isNewer}
+      `);
+      for (const number of told.newest) newest.run(...number, reference.processId, reference.version);
+      const reached = this.#database.prepare(`
+        INSERT INTO definition_reached_processes (process_id, version, caller, caller_number, called, called_number) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+      `);
+      for (const way of told.reached) reached.run(reference.processId, reference.version, ...way);
     });
   }
 
   async registeredProcesses({ processId, version }: DefinitionReference): Promise<RegisteredProcesses | null> {
-    const row = this.#database.prepare(registeredProcessesSql(sqliteJson, ["?", "?"])).get(processId, version);
-    return row === undefined ? null : decodeRegisteredProcesses(row);
+    const row = this.#database.prepare(registeredProcessesSql(sqliteCalls, "processes.process_id = ? AND processes.version = ?")).get(processId, version);
+    return row === undefined ? null : decodeRegistered(row, requireStringField(row, "process_id"));
   }
 
-  async newestProcesses(): Promise<ReadonlyArray<RegisteredProcesses>> {
-    return this.#database.prepare(newestProcessesSql(sqliteJson)).all().map(decodeRegisteredProcesses);
+  async registeredProcessesOf(references: readonly DefinitionReference[]): Promise<ReadonlyArray<RegisteredProcesses>> {
+    const stored = this.#database.prepare(registeredProcessesSql(sqliteCalls, "processes.process_id = ? AND processes.version = ?"));
+    return references.flatMap(({ processId, version }) => {
+      const row = stored.get(processId, version);
+      return row === undefined ? [] : [decodeRegistered(row, processId)];
+    });
   }
 
-  async olderCallers(called: readonly string[], limit: number): Promise<Readonly<{ callers: ReadonlyArray<RegisteredProcesses>; total: number }>> {
-    const rows = this.#database.prepare(olderCallersSql(sqliteJson, (name) => `${name} IN (SELECT value FROM json_each(?))`, "?"))
-      .all(JSON.stringify(called.map(storedName)), limit);
-    return { callers: rows.map(decodeRegisteredProcesses), total: Number(rows[0]?.total ?? 0) };
+  async newestProcesses(processIds: readonly string[]): Promise<ReadonlyArray<NewestProcess>> {
+    return this.#database.prepare(newestProcessesSql(sqliteCalls, "?")).all(namesParameter(processIds)).map((row) => decodeNewest(row, requireStringField(row, "process_id")));
+  }
+
+  async reachedByNewest(processIds: readonly string[]): Promise<ReadonlyArray<NumberedProcess>> {
+    return this.#database.prepare(reachedByNewestSql(sqliteCalls, "?")).all(namesParameter(processIds)).map(decodeReached);
+  }
+
+  async callersInForce(called: readonly string[], after: CallerPlace | null, limit: number): Promise<Readonly<{ callers: ReadonlyArray<CallerInForce>; total: number; behind: number }>> {
+    const rows = this.#database.prepare(callersInForceSql(sqliteCalls, { called: "?1", isAfter: afterCaller("?2", "?3"), limit: "?4" }))
+      .all(namesParameter(called), after === null ? null : Number(after.isBehind), after === null ? null : storedName(after.processId), limit);
+    return {
+      callers: rows.filter(({ caller }) => caller !== null).map((row) => decodeCallerInForce(row, requireStringField(row, "process_id"))),
+      total: Number(rows[0]!.total), behind: Number(rows[0]!.total_behind),
+    };
+  }
+
+  async olderCallers(called: readonly string[], limit: number): Promise<Readonly<{ callers: ReadonlyArray<StoredCaller>; total: number }>> {
+    const rows = this.#database.prepare(olderCallersSql(sqliteCalls, { called: "?1", limit: "?2" })).all(namesParameter(called), limit);
+    return { callers: rows.map((row) => decodeCaller(row, requireStringField(row, "process_id"))), total: Number(rows[0]?.total ?? 0) };
   }
 
   async storedSources(references: readonly DefinitionReference[]): Promise<ReadonlyMap<string, string>> {
@@ -518,13 +562,7 @@ function encodeBoundCatalog(
   );
 }
 
-function decodeRegisteredProcesses(row: Record<string, SQLOutputValue>): RegisteredProcesses {
-  return {
-    reference: { processId: requireStringField(row, "process_id"), version: requirePositiveSafeIntegerField(row, "version") },
-    numbers: decodeNumbers(row.engine_versions_json),
-    calls: row.calls_json === null ? null : decodeCalls(row.calls_json),
-  };
-}
+const namesParameter = (names: readonly string[]): string => JSON.stringify(names.map(storedName));
 
 function decodePendingReference(row: Record<string, SQLOutputValue>): PendingDefinitionReference {
   const processId = requireStringField(withExactTexts(row, "process_id"), "process_id");

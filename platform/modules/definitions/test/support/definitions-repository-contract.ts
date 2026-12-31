@@ -17,6 +17,7 @@ import {
   MessageStartPublicationState,
 } from "@bpmn-lean/platform-definitions";
 import type {
+  CallerPlace,
   ConfirmedProcessInstanceRepository,
   DefinitionCallRepository,
   DefinitionDeploymentNumberRepository,
@@ -103,28 +104,52 @@ export function registerDefinitionsRepositoryContract(
       // What a version declares and calls stands with it as long as it is pending, and what the engine tells is taken with its answer.
       const linked = await definitions.allocateNext(metadata("Linked"), null, [], 0, undefined, { declared: ["Linked", "Second\u0000%"], called: ["Check"] });
       const waiting = (await definitions.pendingProcesses()).filter((one) => one.processId === "Linked" || one.processId === processId);
-      assert.deepEqual(waiting.find((one) => one.processId === "Linked"), { processId: "Linked", version: 1, declared: ["Linked", "Second\u0000%"], called: ["Check"] });
-      assert.deepEqual(waiting.find((one) => one.processId === processId), { processId, version: 3, declared: [processId], called: [] }, "one that names nothing else declares its own process");
+      assert.deepEqual(waiting.find((one) => one.processId === "Linked"), { processId: "Linked", version: 1, declared: ["Linked", "Second\u0000%"], called: ["Check"], refusal: null });
+      assert.deepEqual(waiting.find((one) => one.processId === processId), { processId, version: 3, declared: [processId], called: [], refusal: null }, "one that names nothing else declares its own process");
       const deployedAs = { processId: "Check", version: 5, sourceSha256: "c".repeat(64) };
       const registered = { numbers: [{ processId: "Linked", version: 1 }, { processId: "Second\u0000%", version: 7 }],
-        calls: [{ caller: { processId: "Linked", version: 1, deployedAs: null }, element: "Call", called: { processId: "Check", version: 4, deployedAs } }] };
+        calls: [{ caller: { processId: "Linked", version: 1, deployedAs: null }, element: "Call", called: { processId: "Check", version: 4, deployedAs }, within: false },
+          { caller: { processId: "Second\u0000%", version: 7, deployedAs: null }, element: "Inner", called: { processId: "Linked", version: 1, deployedAs: null }, within: true }] };
+      const refusal = { code: "host.call.crossDeployment", evidence: "Deploy `Check\u0000` again 😀." };
+      const refusalNow = async () => (await definitions.pendingProcesses()).find((one) => one.processId === "Linked")?.refusal;
+      await definitions.recordCallRefusal(linked, refusal);
+      assert.deepEqual(await refusalNow(), refusal);
+      await definitions.recordCallRefusal(linked, null);
+      assert.equal(await refusalNow(), null);
+      await definitions.recordCallRefusal(linked, refusal);
       await definitions.recordEngineRegistration(linked, { state: "registered" }, registered);
       await definitions.recordEngineRegistration(linked, { state: "registered" }, registered);
       assert.equal((await definitions.pendingProcesses()).some((one) => one.processId === "Linked"), false);
       const kept = { reference: { processId: "Linked", version: 1 }, ...registered };
       assert.deepEqual(await definitions.registeredProcesses(linked), kept);
       assert.equal(await definitions.registeredProcesses({ processId, version: 3 }), null, "a pending one calls nothing yet");
-      assert.deepEqual(await definitions.newestProcesses(), [kept]);
+      assert.deepEqual(await definitions.registeredProcessesOf([linked, { processId: "Linked", version: 9 }]), [kept]);
+      const linkedFile = { reference: { processId: "Linked", version: 1 }, declared: ["Linked", "Second\u0000%"], direct: [{ processId: "Check", version: 4 }] };
+      const named = ["Second\u0000%", "Linked", "Check"];
+      const newest = async () => (await definitions.newestProcesses(named)).toSorted((left, right) => left.processId < right.processId ? -1 : 1);
+      assert.deepEqual(await newest(), [{ processId: "Linked", version: 1, file: linkedFile }, { processId: "Second\u0000%", version: 7, file: linkedFile }]);
+      const reached = async (name: string) => (await definitions.reachedByNewest([name])).map(({ processId: called, version }) => `${called} ${String(version)}`).toSorted();
+      assert.deepEqual([await reached("Linked"), await reached("Second\u0000%")], [["Check 4"], ["Check 4"]], "also through a neighbour in the file");
+      // `Check` came with another number than the one called.
+      const check = await definitions.allocateNext(metadata("Check"), null, []);
+      await definitions.recordEngineRegistration(check, { state: "registered" }, { numbers: [{ processId: "Check", version: 5 }], calls: [] });
+      const inForce = async (after: CallerPlace | null, limit: number) => await definitions.callersInForce(["Check"], after, limit);
+      const caller = (name: string, version: number, isBehind: boolean) => ({ processId: name, version, file: { processId: "Linked", version: 1 }, isBehind });
+      assert.deepEqual(await inForce(null, 5), { callers: [caller("Linked", 1, true), caller("Second\u0000%", 7, true)], total: 2, behind: 2 });
+      assert.deepEqual(await inForce({ isBehind: true, processId: "Linked" }, 5), { callers: [caller("Second\u0000%", 7, true)], total: 2, behind: 2 });
+      assert.deepEqual(await inForce(null, 0), { callers: [], total: 2, behind: 2 }, "the counts alone");
       // The second version of the file has the engine's next number of one process, while the other is newest in the first one still.
       const second = await definitions.allocateNext(metadata("Linked"), null, []);
       const next = { numbers: [{ processId: "Linked", version: 2 }], calls: null };
       await definitions.recordEngineRegistration(second, { state: "registered" }, next);
-      const keptNext = { reference: { processId: "Linked", version: 2 }, ...next };
-      assert.deepEqual(await definitions.newestProcesses(), [kept, keptNext]);
-      assert.deepEqual(await definitions.olderCallers(["Check"], 5), { callers: [], total: 0 }, "it is newest for one of its processes");
+      assert.deepEqual((await newest()).map(({ version, file }) => [version, file.reference.version, file.direct]), [[5, 1, []], [2, 2, null], [7, 1, linkedFile.direct]]);
+      const older = (name: string, version: number) => ({ processId: name, version, file: { processId: "Linked", version: 1 } });
+      assert.deepEqual(await definitions.olderCallers(["Check"], 5), { callers: [older("Linked", 1)], total: 1 });
+      assert.deepEqual((await inForce(null, 5)).callers, [caller("Second\u0000%", 7, true)], "the other process of the file is still in force");
       const third = await definitions.allocateNext(metadata("Linked"), null, []);
       await definitions.recordEngineRegistration(third, { state: "registered" }, { numbers: [{ processId: "Linked", version: 3 }, { processId: "Second\u0000%", version: 8 }], calls: [] });
-      assert.deepEqual(await definitions.olderCallers(["Other", "Check"], 5), { callers: [kept], total: 1 });
+      assert.deepEqual(await definitions.olderCallers(["Other", "Check"], 5), { callers: [older("Linked", 1), older("Second\u0000%", 7)], total: 2 });
+      assert.deepEqual(await definitions.olderCallers(["Check"], 1), { callers: [older("Linked", 1)], total: 2 });
       assert.deepEqual(await definitions.olderCallers(["Other"], 5), { callers: [], total: 0 });
       assert.deepEqual([...await definitions.storedSources([linked, { processId: "Linked", version: 9 }])], [[JSON.stringify(["Linked", 1]), linked.source.sha256]]);
     });

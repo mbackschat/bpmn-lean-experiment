@@ -5,8 +5,12 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
+import type { NumberedProcess } from "./called-ways.js";
 import { versionKey } from "./contracts.js";
 import type {
+  CallRefusal,
+  CallerInForce,
+  CallerPlace,
   DecisionElsewhere,
   DefinitionCallRepository,
   DefinitionDeploymentNumberRepository,
@@ -18,17 +22,21 @@ import type {
   DefinitionRepository,
   HumanTaskCatalogRepository,
   NewDefinitionMetadata,
+  NewestProcess,
   PendingDefinitionReference,
   PendingProcesses,
   RegisteredProcesses,
+  StoredCaller,
   StoredDecisionFile,
   StoredNumbers,
   StoredProcesses,
   UnregisteredVersion,
 } from "./contracts.js";
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
-import { newestProcessesSql, olderCallersSql, postgresqlJson, registeredProcessesSql } from "./definition-calls-sql.js";
-import { decodeCalls, decodeNumbers, decodeProcesses, processesOf, processesSqlValues, registeredSqlValues, storedName } from "./definition-processes.js";
+import { afterCaller, callersInForceSql, isNewer, newestProcessesSql, olderCallersSql, postgresqlCalls, reachedByNewestSql, registeredProcessesSql } from "./definition-calls-sql.js";
+import {
+  decodeCaller, decodeCallerInForce, decodeNewest, decodeProcesses, decodeReached, decodeRefusal, decodeRegistered, processesOf, processesSqlValues, refusalSqlValue, registeredSqlValues, storedName,
+} from "./definition-processes.js";
 import type { NewTimerStart } from "./definition-timer-start-contracts.js";
 import { decodeEngineRegistration, storedNumbersOf, storedVersionNumber, unplacedFirst } from "./definition-values.js";
 import { insertPostgresqlTimerStart } from "./postgresql-definition-timer-start-repository.js";
@@ -237,7 +245,7 @@ export class PostgresqlDefinitionRepository implements
   async pendingProcesses(): Promise<ReadonlyArray<PendingProcesses>> {
     const { rows } = await this.#runtime.query({
       text: `
-        SELECT definition.process_id, definition.version, processes.declared_json, processes.called_json
+        SELECT definition.process_id, definition.version, processes.declared_json, processes.called_json, processes.refusal_json
         FROM bpmn_platform.definition_versions AS definition LEFT JOIN bpmn_platform.definition_processes AS processes USING (process_id, version)
         WHERE NOT EXISTS (
           SELECT 1 FROM bpmn_platform.definition_engine_registrations AS registration
@@ -248,8 +256,12 @@ export class PostgresqlDefinitionRepository implements
     });
     return rows.map((row) => {
       const processId = requireNonemptyByteText(row, "process_id");
-      return { processId, version: storedVersionNumber(row.version), ...decodeProcesses(processId, row.declared_json, row.called_json) };
+      return { processId, version: storedVersionNumber(row.version), ...decodeProcesses(processId, row.declared_json, row.called_json), refusal: decodeRefusal(row.refusal_json) };
     });
+  }
+
+  async recordCallRefusal(reference: DefinitionReference, refusal: CallRefusal | null): Promise<void> {
+    await recordPostgresqlCallRefusal(this.#runtime, reference, refusal);
   }
 
   async engineRegistration({ processId, version }: DefinitionReference): Promise<DefinitionEngineRegistration | null> {
@@ -275,20 +287,43 @@ export class PostgresqlDefinitionRepository implements
 
   async registeredProcesses({ processId, version }: DefinitionReference): Promise<RegisteredProcesses | null> {
     const { rows: [row] } = await this.#runtime.query({
-      text: registeredProcessesSql(postgresqlJson, ["$1", "$2"]), values: [encodePostgresqlText(processId), version],
+      text: registeredProcessesSql(postgresqlCalls, "processes.process_id = $1 AND processes.version = $2"), values: [encodePostgresqlText(processId), version],
     });
-    return row === undefined ? null : decodeRegisteredProcesses(row);
+    return row === undefined ? null : decodeRegistered(row, processId);
   }
 
-  async newestProcesses(): Promise<ReadonlyArray<RegisteredProcesses>> {
-    return (await this.#runtime.query({ text: newestProcessesSql(postgresqlJson) })).rows.map(decodeRegisteredProcesses);
-  }
-
-  async olderCallers(called: readonly string[], limit: number): Promise<Readonly<{ callers: ReadonlyArray<RegisteredProcesses>; total: number }>> {
+  async registeredProcessesOf(references: readonly DefinitionReference[]): Promise<ReadonlyArray<RegisteredProcesses>> {
+    if (references.length === 0) return [];
     const { rows } = await this.#runtime.query({
-      text: olderCallersSql(postgresqlJson, (name) => `${name} = ANY($1::text[])`, "$2"), values: [called.map(storedName), limit],
+      text: registeredProcessesSql(postgresqlCalls, "(processes.process_id, processes.version) IN (SELECT * FROM unnest($1::bytea[], $2::bigint[]))"),
+      values: [references.map(({ processId }) => encodePostgresqlText(processId)), references.map(({ version }) => version)],
     });
-    return { callers: rows.map(decodeRegisteredProcesses), total: Number(rows[0]?.total ?? 0) };
+    return rows.map((row) => decodeRegistered(row, requireNonemptyByteText(row, "process_id")));
+  }
+
+  async newestProcesses(processIds: readonly string[]): Promise<ReadonlyArray<NewestProcess>> {
+    const { rows } = await this.#runtime.query({ text: newestProcessesSql(postgresqlCalls, "$1"), values: [processIds.map(storedName)] });
+    return rows.map((row) => decodeNewest(row, requireNonemptyByteText(row, "process_id")));
+  }
+
+  async reachedByNewest(processIds: readonly string[]): Promise<ReadonlyArray<NumberedProcess>> {
+    return (await this.#runtime.query({ text: reachedByNewestSql(postgresqlCalls, "$1"), values: [processIds.map(storedName)] })).rows.map(decodeReached);
+  }
+
+  async callersInForce(called: readonly string[], after: CallerPlace | null, limit: number): Promise<Readonly<{ callers: ReadonlyArray<CallerInForce>; total: number; behind: number }>> {
+    const { rows } = await this.#runtime.query({
+      text: callersInForceSql(postgresqlCalls, { called: "$1", isAfter: afterCaller("$2::integer", "$3::text"), limit: "$4" }),
+      values: [called.map(storedName), after === null ? null : Number(after.isBehind), after === null ? null : storedName(after.processId), limit],
+    });
+    return {
+      callers: rows.filter(({ caller }) => caller !== null).map((row) => decodeCallerInForce(row, requireNonemptyByteText(row, "process_id"))),
+      total: Number(rows[0]!.total), behind: Number(rows[0]!.total_behind),
+    };
+  }
+
+  async olderCallers(called: readonly string[], limit: number): Promise<Readonly<{ callers: ReadonlyArray<StoredCaller>; total: number }>> {
+    const { rows } = await this.#runtime.query({ text: olderCallersSql(postgresqlCalls, { called: "$1", limit: "$2" }), values: [called.map(storedName), limit] });
+    return { callers: rows.map((row) => decodeCaller(row, requireNonemptyByteText(row, "process_id"))), total: Number(rows[0]?.total ?? 0) };
   }
 
   async storedSources(references: readonly DefinitionReference[]): Promise<ReadonlyMap<string, string>> {
@@ -382,14 +417,6 @@ export class PostgresqlDefinitionRepository implements
   }
 }
 
-function decodeRegisteredProcesses(row: Readonly<Record<string, unknown>>): RegisteredProcesses {
-  return {
-    reference: { processId: requireNonemptyByteText(row, "process_id"), version: requirePositiveSafeInteger(row, "version") },
-    numbers: decodeNumbers(row.engine_versions_json),
-    calls: row.calls_json === null ? null : decodeCalls(row.calls_json),
-  };
-}
-
 /** The number after the highest one given and after `above`; the head stays locked until the version is stored. */
 async function allocateVersion(
   session: PostgresqlSession,
@@ -429,6 +456,14 @@ async function freeVersion(session: PostgresqlSession, processId: string, versio
   return rows.length === 0 ? version : null;
 }
 
+/** Keeps why the engine did not take a pending version for its calls, or that there is no such reason any more, as one statement. */
+export async function recordPostgresqlCallRefusal(session: PostgresqlSession, { processId, version }: DefinitionReference, refusal: CallRefusal | null): Promise<void> {
+  await session.query({
+    text: "UPDATE bpmn_platform.definition_processes SET refusal_json = $3 WHERE process_id = $1 AND version = $2",
+    values: [encodePostgresqlText(processId), version, refusalSqlValue(refusal)],
+  });
+}
+
 /** Records a version's engine registration answer in `session`, with what it told, as one statement; an answer once recorded is kept. */
 export async function recordPostgresqlEngineRegistration(
   session: PostgresqlSession,
@@ -446,14 +481,33 @@ export async function recordPostgresqlEngineRegistration(
     await session.query({ text: record, values });
     return;
   }
-  // A version stored before the table was has no row in it yet.
+  const { numbers, calls, direct, newest, reached } = registeredSqlValues(registered);
+  // A version stored before the table was has no row in it yet. The names go in one order, so that two registrations wait and never lock each other.
   await session.query({
     text: `
-      WITH recorded AS (${record})
-      INSERT INTO bpmn_platform.definition_processes (process_id, version, declared_json, called_json, engine_versions_json, calls_json)
-      VALUES ($1, $2, $5, $6, $7, $8)
-      ON CONFLICT (process_id, version) DO UPDATE SET engine_versions_json = EXCLUDED.engine_versions_json, calls_json = EXCLUDED.calls_json
+      WITH recorded AS (${record}), kept AS (
+        SELECT 1 WHERE NOT EXISTS (
+          SELECT 1 FROM bpmn_platform.definition_engine_registrations WHERE process_id = $1 AND version = $2 AND state = 'refused'
+        )
+      ), processes AS (
+        INSERT INTO bpmn_platform.definition_processes (process_id, version, declared_json, called_json, engine_versions_json, calls_json, direct_json)
+        SELECT $1, $2, $5::text, $6::text, $7::text, $8::text, $9::text FROM kept
+        ON CONFLICT (process_id, version) DO UPDATE
+        SET engine_versions_json = excluded.engine_versions_json, calls_json = excluded.calls_json, direct_json = excluded.direct_json, refusal_json = NULL
+      ), newest AS (
+        INSERT INTO bpmn_platform.definition_newest_processes AS held (name, number, process_id, version)
+        SELECT told.name, told.number, $1, $2 FROM kept, unnest($10::text[], $11::bigint[]) AS told (name, number) ORDER BY told.name COLLATE "C"
+        ON CONFLICT (name) DO UPDATE SET number = excluded.number, process_id = excluded.process_id, version = excluded.version WHERE ${isNewer}
+      )
+      INSERT INTO bpmn_platform.definition_reached_processes (process_id, version, caller, caller_number, called, called_number)
+      SELECT $1, $2, way.caller, way.caller_number, way.called, way.called_number
+      FROM kept, unnest($12::text[], $13::bigint[], $14::text[], $15::bigint[]) AS way (caller, caller_number, called, called_number)
+      ON CONFLICT DO NOTHING
     `,
-    values: [...values, ...processesSqlValues({ declared: registered.numbers.map(({ processId }) => processId), called: [] }), ...registeredSqlValues(registered)],
+    values: [
+      ...values, ...processesSqlValues({ declared: registered.numbers.map(({ processId }) => processId), called: [] }), numbers, calls, direct,
+      newest.map(([name]) => name), newest.map(([, number]) => number),
+      reached.map(([caller]) => caller), reached.map(([, number]) => number), reached.map(([, , called]) => called), reached.map(([, , , number]) => number),
+    ],
   });
 }

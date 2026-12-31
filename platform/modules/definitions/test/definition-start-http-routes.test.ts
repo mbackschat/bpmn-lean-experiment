@@ -45,6 +45,7 @@ import {
   unexpectedInternalFailure,
 } from "@bpmn-lean/platform-contracts/testing";
 import { testDeployment } from "./support/direct-start-host.ts";
+import { noCalls } from "./support/no-calls.ts";
 
 const bytes = new TextEncoder().encode("<exact-process/>");
 const storedDefinition = {
@@ -414,8 +415,7 @@ function createFixture(
     decisionFiles: async () => [], decisionsElsewhere: async () => [], listVersions: async () => [],
     engineRegistration: async () => { throw new Error("the search is outside this fixture"); },
     hasRegisteredVersion: async () => true,
-    pendingProcesses: async () => [],
-    registeredProcesses: async () => null, newestProcesses: async () => [], olderCallers: async () => ({ callers: [], total: 0 }), storedSources: async () => new Map(),
+    ...noCalls,
     listPendingEngineRegistrations: async () => {
       throw new Error("deployment is outside this fixture");
     },

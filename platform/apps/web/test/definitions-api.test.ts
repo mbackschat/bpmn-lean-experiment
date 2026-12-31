@@ -194,11 +194,13 @@ test("reads a version's notices only as that version's, and those nobody can tel
 test("reads what a version calls and who calls it only as that version's", async () => {
   const { definition } = deployedResult(encoder.encode("<definitions/>"));
   const version = (number: number) => ({ processId: "Check", version: number, upload: null });
-  const update = { changes: { listed: [{ processId: "Check", from: [1], to: [] }], more: 0 }, steps: { listed: [{ processId: "Order", file: "Order" }], more: 3 } };
+  const steps = { listed: [{ processId: "Order", file: "Order" }], more: 3, cycle: { processId: "Check", file: "Order", calledFrom: "Check" } };
+  const callersInForce = { listed: [{ caller: version(4), path: [version(1)], available: null, steps }], total: 51, behind: 2, nextCursor: "v1.next" };
   const answer = {
-    processId: definition.processId, version: definition.version as number, state: "registered", waitsFor: null, numbers: [{ processId: "Order", version: 1, newest: 2 }],
-    calls: { listed: [{ path: [version(1)], available: 2 }], more: 1, ...update },
-    callersInForce: { listed: [{ caller: version(4), path: [version(1)], available: null, ...update }], more: 0 },
+    processId: definition.processId, version: definition.version as number, state: "registered", waitsFor: null, refusal: { code: "x", evidence: null }, pendingCallers: { listed: [{ processId: "Shop", version: 2 }], more: 1 },
+    numbers: [{ processId: "Order", version: 1, newest: 2 }],
+    calls: { listed: [{ caller: version(9), path: [version(1)], available: 2 }], more: 1, changes: { listed: [{ processId: "Check", from: [1], to: [] }], more: 0 }, steps },
+    callersInForce,
     olderCallers: { listed: [{ caller: version(3), called: [version(1)] }], more: 0 },
   };
   let sent: unknown = answer;
@@ -208,13 +210,19 @@ test("reads what a version calls and who calls it only as that version's", async
   assert.match(requested[0]!, /\/versions\/\d+\/calls$/u);
   for (const wrong of [
     { ...answer, version: answer.version + 1 }, { ...answer, state: "other" }, { ...answer, deployment: 7 },
-    { ...answer, calls: { ...answer.calls, more: -1 } }, { ...answer, calls: { ...answer.calls, listed: [{ path: [], available: null }] } },
+    { ...answer, calls: { ...answer.calls, more: -1 } }, { ...answer, calls: { ...answer.calls, listed: [{ caller: version(9), path: [], available: null }] } },
+    { ...answer, callersInForce: { ...callersInForce, nextCursor: "next" } }, { ...answer, refusal: { code: "x" } },
   ]) {
     sent = wrong;
     await assert.rejects(client.getCalls(definition), DefinitionProtocolError);
   }
   sent = { ...answer, calls: null, waitsFor: { processId: "Check", file: "Check", version: null } };
   assert.deepEqual(await client.getCalls(definition), sent);
+  sent = { processId: definition.processId, version: definition.version, callersInForce };
+  assert.deepEqual(await client.getCallers(definition, "v1.a_-"), sent);
+  assert.match(requested.at(-1)!, /\/versions\/\d+\/calls\/callers-in-force\?cursor=v1\.a_-$/u);
+  sent = { ...sent as object, version: definition.version + 1 };
+  await assert.rejects(client.getCallers(definition, "v1.a"), DefinitionProtocolError);
 });
 
 for (const [name, id] of [["bare LF", "literal\nID"], ["bare CR", "literal\rID"], ["paired CRLF", "literal\r\nID"]] as const) {

@@ -5,10 +5,10 @@
  * what it was assembled for, which the population compares when the registration's turn comes (`AssembledFor`).
  */
 import {
-  CallBindingKind, UnboundCause, boundCalls, callAt, openCalls, programWithCalled, type BoundProgram, type KernelJson, type MessageHolder, type OpenCall, type ProcessVersion, type RegisteredProgram,
+  CallBindingKind, UnboundCause, boundCalls, callAt, carriedId, openCalls, programWithCalled, type KernelJson, type MessageHolder, type OpenCall, type ProcessVersion, type RegisteredProgram, type UnboundCall,
 } from "@bpmn-lean/bpmn-source";
-import type { Program } from "@bpmn-lean/kernel";
-import type { AssembledFor } from "@bpmn-lean/temporal-host/host";
+import { elementEnvelope, elementHeader, type Program } from "@bpmn-lean/kernel";
+import { CapacityBound, capacityCode, chainCapacity, populationCapacity, type AssembledFor } from "@bpmn-lean/temporal-host/host";
 
 import type { EngineFailure, JsonValue } from "./common.js";
 import type { EngineHost } from "./host.js";
@@ -32,37 +32,44 @@ export const declaredProcesses = ({ identity, processes }: Program): readonly st
   [...new Set([identity.processId, ...processes.map(({ definition }) => definition.key)])];
 export const callsOthers = (program: JsonValue): boolean => calledElsewhere(program).length > 0;
 
-/** Why a document has no program with the processes it calls; `ownDefect` where no other deployment can end that. */
-export type UnboundCaller = EngineFailure & Readonly<{ ownDefect?: true }>;
+/** Why a Call is bound to nothing. Only a newer version of one of the processes `curedBy` can end that, and none can where there are none. */
+export type EngineUnboundCall = EngineFailure & Readonly<{ curedBy: readonly string[] }>;
+
+/** Why a document has no program with the processes it calls, told once for each of them. */
+export type UnboundCaller = Readonly<{ unbound: readonly [EngineUnboundCall, ...EngineUnboundCall[]] }>;
 export type CallerProgram = Readonly<{ program: JsonValue; assembledFor: AssembledFor }>;
 
-/** The program that `own`, decoded as `decoded`, registers with now, or why one of its Calls is bound to nothing. */
-export async function callerProgram(host: EngineHost, own: JsonValue, decoded: Program): Promise<CallerProgram | UnboundCaller> {
-  const calls = openCalls(own as KernelJson);
-  const fixed = calls.find(({ binding }) => binding !== CallBindingKind.Latest);
-  if (fixed !== undefined) return { ...fixedBinding(decoded.identity.processId, fixed), ownDefect: true };
+/**
+ * The program that `own`, decoded as `decoded`, registers with now, or why Calls are bound to nothing. `follows` is the deployment that
+ * holds the newest version of its process at the same moment, `null` without any.
+ */
+export async function callerProgram(host: EngineHost, own: JsonValue, decoded: Program): Promise<(CallerProgram | UnboundCaller) & Readonly<{ follows: number | null }>> {
   const ownKeys = declaredProcesses(decoded);
   const calledKeys = calledElsewhere(own);
   const { ordinals, newest } = await host.population.newestVersions([...new Set([...ownKeys, ...calledKeys])]);
   const newestOf = (key: string) => newest.find(([held]) => held === key);
+  const follows = newestOf(decoded.identity.processId)?.[2] ?? null;
   const versions = ownKeys.map((key) => [key, (newestOf(key)?.[1] ?? 0) + 1] as const);
   const found = calledKeys.map(newestOf).filter((each) => each !== undefined);
   const registered = await Promise.all([...new Set(found.map(([, , deploymentId]) => deploymentId))].map(async (deploymentId): Promise<RegisteredProgram | null> => {
     const [deployment, given] = await Promise.all([host.population.registered(deploymentId), host.population.registeredVersions(deploymentId)]);
     return deployment === null || given === null ? null : { deploymentId, versions: given, program: deployment.program as KernelJson };
   }));
-  // An older version that is still there would be taken silently in place of the newest one.
-  const lost = found.find(([, , deploymentId]) => !registered.some((each) => each?.deploymentId === deploymentId));
-  if (lost !== undefined) {
-    return { code: engineCrossDeploymentCallCode,
-      evidence: `The engine no longer has \`${lost[0]}\` version ${String(lost[1])}. Deploy \`${lost[0]}\` again, then \`${decoded.identity.processId}\`.` };
-  }
+  const lost = found.filter(([, , deploymentId]) => !registered.some((each) => each?.deploymentId === deploymentId));
   const assembledFor = { deploymentId: ordinals + 1, versions, called: found.map(([key, , deploymentId]) => [key, deploymentId] as const) };
-  const bound = programWithCalled(own as KernelJson, assembledFor, registered.filter((each) => each !== null));
-  return "program" in bound ? { program: bound.program as JsonValue, assembledFor } : unboundCall(decoded.identity.processId, bound);
+  const bound = programWithCalled(own as KernelJson, assembledFor, registered.filter((each) => each !== null), lost.map(([key]) => key));
+  if ("program" in bound) return { program: bound.program as JsonValue, assembledFor, follows };
+  const [first, ...rest] = bound.unbound;
+  const told = (unbound: UnboundCall): EngineUnboundCall => ({ ...unboundCall(decoded.identity.processId, unbound, newestOf(unbound.call.key)?.[1]), curedBy: curedBy(unbound) });
+  return { unbound: [told(first), ...rest.map(told)], follows };
 }
 
-type Unbound = Extract<BoundProgram, { readonly unbound: UnboundCause }>;
+/** The processes of which a newer version can bind the Call. */
+function curedBy(unbound: UnboundCall): readonly string[] {
+  if (unbound.cause === UnboundCause.Binding) return [];
+  if (unbound.cause !== UnboundCause.Message) return [unbound.call.key];
+  return [...new Set([unbound.held, unbound.met].flatMap(({ process, through }) => [...process === null ? [] : [process.key], ...through]))];
+}
 
 /** The refusal of a Call that names no newest version: only the document can end it, whatever is deployed. */
 function fixedBinding(caller: string, { key, binding }: OpenCall): EngineFailure {
@@ -71,14 +78,16 @@ function fixedBinding(caller: string, { key, binding }: OpenCall): EngineFailure
     : `\`${caller}\` calls a fixed version of \`${key}\`. The engine can only call the newest one of another file. Set the binding to \`latest\`.` };
 }
 
-function unboundCall(caller: string, bound: Unbound): EngineFailure {
+function unboundCall(caller: string, bound: UnboundCall, newest: number | undefined): EngineFailure {
   const failure = (evidence: string): EngineFailure => ({ code: engineCrossDeploymentCallCode, evidence });
-  if (bound.unbound === UnboundCause.Message) return failure(messageClash(caller, bound));
+  if (bound.cause === UnboundCause.Message) return failure(messageClash(caller, bound));
   const called = `\`${bound.call.key}\``;
   const found = bound.found === null ? called : `${called} version ${String(bound.found.version)}`;
-  switch (bound.unbound) {
+  switch (bound.cause) {
     case UnboundCause.Missing:
       return { code: calledProcessMissingCode, evidence: `\`${caller}\` calls the process ${called}, which is not deployed. Deploy ${called} first, then \`${caller}\` again.` };
+    case UnboundCause.Lost:
+      return failure(`The engine no longer has ${called} version ${String(newest)}. Deploy ${called} again, then \`${caller}\`.`);
     case UnboundCause.Binding:
       return fixedBinding(caller, bound.call);
     case UnboundCause.Namespace: {
@@ -114,10 +123,10 @@ export type EngineProcessVersion = Readonly<{
   deployedAs: Readonly<{ definitionKey: string; version: number; sha256: string }> | null;
 }>;
 
-/** A Call of a registered version, or of a process it carries, that reaches a process of another deployment. */
-export type EngineBoundCall = Readonly<{ caller: EngineProcessVersion; element: string; called: EngineProcessVersion }>;
+/** A Call of a registered version, or of a process it carries. `within` marks one that stays within one deployment (`BoundCall`). */
+export type EngineBoundCall = Readonly<{ caller: EngineProcessVersion; element: string; called: EngineProcessVersion; within: boolean }>;
 
-/** Which versions of other deployments' processes a registered program calls (`boundCalls`). `deployedAs` tells the identity behind a deployment's number. */
+/** Which versions a registered program calls (`boundCalls`). `deployedAs` tells the identity behind a deployment's number. */
 export async function engineBoundCalls(
   registered: RegisteredProgram, deployedAs: (deploymentId: number) => Promise<EngineProcessVersion["deployedAs"]>,
 ): Promise<readonly EngineBoundCall[]> {
@@ -125,7 +134,28 @@ export async function engineBoundCalls(
   const deployments = [...new Set(calls.flatMap(({ caller, called }) => [caller.deploymentId, called.deploymentId]))];
   const identities = new Map(await Promise.all(deployments.map(async (deploymentId) => [deploymentId, await deployedAs(deploymentId)] as const)));
   const told = ({ key, version, deploymentId }: ProcessVersion): EngineProcessVersion => ({ key, version, deployedAs: identities.get(deploymentId) ?? null });
-  return calls.map(({ caller, element, called }) => ({ caller: told(caller), element, called: told(called) }));
+  return calls.map(({ caller, element, called, within }) => ({ caller: told(caller), element, called: told(called), within }));
+}
+
+/** The longest identifier an element of a process may have that another file calls, whatever number its deployment takes: its copy's ends in that number. */
+const calledIdentifierLength = chainCapacity.elementIdentifierBytes - carriedId("", populationCapacity.deployments).length;
+
+/**
+ * The refusal of a program one of whose identifiers no population takes (`PopulationPort.publishedWithinBound`), with the process it
+ * stands in. An identifier is ASCII, so its bytes are its characters.
+ */
+export function identifierRefusal({ deploymentId, versions, program }: RegisteredProgram, { elements, flows }: Program): EngineFailure | null {
+  const code = capacityCode(CapacityBound.ElementIdentifier);
+  const long = [...elements.flatMap((element) => [elementHeader(element).id, ...(elementEnvelope(element)?.boundaries ?? []).map(({ id }) => id)]), ...flows.map(({ id }) => id)]
+    .find((id) => id.length > chainCapacity.elementIdentifierBytes);
+  if (long === undefined) return null;
+  const root = (program as { readonly identity: { readonly processId: string } }).identity.processId;
+  const [, author, from] = /^(.*)@(\d+)$/u.exec(long) ?? [];
+  const process = boundCalls({ deploymentId, versions, program }).find(({ called, within }) => !within && called.deploymentId === Number(from))?.called;
+  return { code, evidence: author === undefined || process === undefined
+    ? `The identifier ${long} has ${String(long.length)} characters. The engine takes at most ${String(chainCapacity.elementIdentifierBytes)}.`
+    : `The identifier ${author} in the file of \`${process.key}\` version ${String(process.version)} has ${String(author.length)} characters. In a file that others call it can have at most ` +
+      `${String(calledIdentifierLength)}. Shorten it, deploy \`${process.key}\` again, then \`${root}\`.` };
 }
 
 /**
@@ -139,7 +169,7 @@ export function toldOfCopies<Told extends Readonly<{ code: string; element: stri
   const calls = boundCalls({ deploymentId, versions, program });
   const root = (program as { readonly identity: { readonly processId: string } }).identity.processId;
   const names = ({ key, version }: ProcessVersion): string => `\`${key}\` version ${String(version)}`;
-  const copies = new Map(calls.map(({ called }) => [called.deploymentId, called]));
+  const copies = new Map(calls.filter(({ within }) => !within).map(({ called }) => [called.deploymentId, called]));
   const wayTo = ({ key, deploymentId: to }: ProcessVersion): readonly ProcessVersion[] => {
     const by = calls.find(({ called }) => called.key === key && called.deploymentId === to)?.caller;
     const self = calls.find(({ called }) => called.key === key && called.deploymentId === to)?.called;
@@ -166,7 +196,7 @@ export function toldOfCopies<Told extends Readonly<{ code: string; element: stri
  * was renamed and that a process deployed in between still has the older version: no file is wrong then, and deploying the ones in
  * between again brings the newer version. Anything else needs an id of its own in one file.
  */
-function messageClash(caller: string, { messageId, held, met }: Extract<Unbound, { readonly unbound: UnboundCause.Message }>): string {
+function messageClash(caller: string, { messageId, held, met }: Extract<UnboundCall, { readonly cause: UnboundCause.Message }>): string {
   const told = ({ name, process }: MessageHolder): string => `${name === null ? "one" : `"${name}"`} in ${
     process === null ? `\`${caller}\`` : `\`${process.key}\` version ${String(process.version)}`}`;
   const namespaces = held.name !== null && held.name === met.name ? ", which are in different namespaces" : "";
