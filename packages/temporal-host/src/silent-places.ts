@@ -20,10 +20,10 @@ type Unanswered = Readonly<{ workflowIds: readonly string[]; seenMs: number }>;
 
 const inSnapshot = (left: unknown): Unanswered | null => isSnapshotPlace(left) ? unansweredIn(left) : null;
 
-/** The silence of a command's look (`ScanPlace`), or the one that its present attempt has not come to confirm yet. */
+/** The silence of a command's look (`ScanPlace`), or the one that its present attempt has not come to confirm yet, from the second attempt in a row on: the first may have waited for a Worker. */
 function inScan(left: Readonly<Record<string, unknown>>): Unanswered | null {
   const silence = left["silence"] ?? left["before"];
-  return isRecord(silence) && typeof silence["workflowId"] === "string" && isCount(silence["seenMs"]) ? { workflowIds: [silence["workflowId"]], seenMs: silence["seenMs"] } : null;
+  return isRecord(silence) && isCount(silence["sinceMs"]) && typeof silence["workflowId"] === "string" && isCount(silence["seenMs"]) ? { workflowIds: [silence["workflowId"]], seenMs: silence["seenMs"] } : null;
 }
 
 /** The Activities that ask instances whether they wait for something, by what their places tell. */

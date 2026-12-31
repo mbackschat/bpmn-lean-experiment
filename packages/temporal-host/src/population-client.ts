@@ -72,7 +72,6 @@ import {
   type TakenCommand,
 } from "./population-contract.js";
 import { PopulationStandCause, type PopulationStand, type PopulationStanding } from "./failing-step.js";
-import { isAbsent } from "./not-found.js";
 import type { JsonValue } from "./port.js";
 import { noNotices } from "./signal-notices.js";
 import { requireIngress } from "./population-creation.js";
@@ -617,7 +616,9 @@ export class PopulationClient implements PopulationHost {
       const codes = standing.map((code): PopulationStand =>
         ({ cause: code === shardLostCode ? PopulationStandCause.ShardLost : PopulationStandCause.ActionFailed, sinceMs: null }));
       // A step may wait for what a code tells or for something else, which nobody could tell apart here.
-      const silent = stepSinceMs === null || Date.now() - stepSinceMs < silenceToldAfterMs() ? [] : await this.silentInstance(stepSinceMs);
+      const silent = stepSinceMs === null || Date.now() - stepSinceMs < silenceToldAfterMs() ? []
+        // Whatever keeps the server from showing it, what the ingress told already matters more than the name.
+        : await this.silentInstance(stepSinceMs).catch(() => []);
       const stands = [...codes, ...silent, ...waits(PopulationStandCause.StepWaits, stepSinceMs), ...waits(PopulationStandCause.DeploymentWaits, deploymentSinceMs)];
       return { stands, waiting, notices };
     } catch (error) {
@@ -626,7 +627,10 @@ export class PopulationClient implements PopulationHost {
     }
   }
 
-  /** The instance that the ingress's step, under way since `sinceMs`, waits for, as the server shows its pending Activity; nothing where that names none. */
+  /**
+   * The instance that the ingress's step, under way since `sinceMs`, waits for, as the server shows its pending Activity; nothing
+   * where that names none.
+   */
   private async silentInstance(sinceMs: number): Promise<readonly PopulationStand[]> {
     const { workflowService, options: { namespace } } = this.client;
     const { pendingActivities } = await workflowService.describeWorkflowExecution({ namespace, execution: { workflowId: populationIngressWorkflowId(this.population) } });
@@ -642,14 +646,10 @@ export class PopulationClient implements PopulationHost {
     return [];
   }
 
-  /** The memo of the chain `workflowId`, `null` where it has none or the server holds no such chain any more. */
+  /** The memo of the chain `workflowId`, `null` where it has none or the server does not show it, so that the chain goes without the name of its instance. */
   private async memoOf(workflowId: string): Promise<Readonly<Record<string, JsonValue>> | null> {
-    try {
-      return ((await this.client.workflow.getHandle(workflowId).describe()).memo ?? null) as Readonly<Record<string, JsonValue>> | null;
-    } catch (error) {
-      if (await isAbsent(this.client, workflowId, error)) return null;
-      throw error;
-    }
+    const { memo } = await this.client.workflow.getHandle(workflowId).describe().catch(() => ({ memo: undefined }));
+    return (memo ?? null) as Readonly<Record<string, JsonValue>> | null;
   }
 
   sighting(): Promise<PopulationSighting> {

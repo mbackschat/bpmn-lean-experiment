@@ -58,6 +58,8 @@ interface Slow {
   readonly pauseMs?: number;
   /** When the server's clock is set back, and by how much: an attempt is told its time by that clock. */
   readonly setBack?: { readonly afterMs: number; readonly byMs: number };
+  /** Told what the server holds of the heartbeats, each time that changed. */
+  readonly shows?: (held: unknown, atMs: number) => void;
   /** The rest of the request. */
   readonly silent?: import("../src/population-silent.ts").Silent;
 }
@@ -69,7 +71,7 @@ const deadline = (code = cancelled): Error => new ServiceError("Failed to query 
 const encoded = (details: unknown): unknown => details === undefined ? undefined : JSON.parse(JSON.stringify(details));
 
 /** The answer of the Activity `name` to `request` once an attempt has it, and what the attempts did. */
-async function answered(name: Name, request: unknown, { client, takes, lost = {}, left, most = 40, endsEverywhere = false, backwards = false, hangs = () => false, cold, fails = () => null, pauseMs = 0, setBack, silent = { silent: [] } }: Slow) {
+async function answered(name: Name, request: unknown, { client, takes, lost = {}, left, most = 40, endsEverywhere = false, backwards = false, hangs = () => false, cold, fails = () => null, pauseMs = 0, setBack, shows = () => undefined, silent = { silent: [] } }: Slow) {
   let now = 0;
   const asked: string[] = [];
   const ends: string[] = [];
@@ -127,7 +129,9 @@ async function answered(name: Name, request: unknown, { client, takes, lost = {}
       // Encoded only once the attempt ended: the SDK encodes a heartbeat after the one before it, while the Activity goes on.
       last = details;
       widest = Math.max(widest, canonicalBytes(details));
-      if (now <= limit && now - sent >= heartbeatMs) [sent, held] = [now, last];
+      if (now > limit || now - sent < heartbeatMs) return;
+      [sent, held] = [now, last];
+      shows(encoded(held), startedAtMs + now);
     });
     let looks = 0;
     const clock = endsEverywhere ? () => looks++ === 0 ? 0 : attemptMs : () => now;
@@ -146,6 +150,7 @@ async function answered(name: Name, request: unknown, { client, takes, lost = {}
     ends.push(error instanceof ApplicationFailure ? error.type ?? "" : String((error as Error).message));
     // A failure carries the last details whatever was sent of them (Core of SDK 1.27.0, `fail_activity_task`).
     held = last;
+    shows(held, startedAtMs + now);
     now += error instanceof ApplicationFailure && error.type === "PageContinues" ? 100 : pauseMs;
   }
   return assert.fail(`no answer in ${String(most)} attempts: ${[...new Set(ends)].join(", ")}`);
@@ -424,30 +429,64 @@ test("the Worker's log names each instance a thrown Signal passed over, at most 
     assert.ok(lines.length <= 11);
     if (silentOnes !== 1) continue;
     // The SDK adds what tells the Activity.
-    const { silentWorkflow, processInstanceId, signal: thrown } = lines[0]!;
-    assert.deepEqual([silentWorkflow, processInstanceId, thrown], [chainId(inOrder[0]!), identity(inOrder[0]!), "S"]);
+    const { silentWorkflow, processInstanceId } = lines[0]!;
+    assert.deepEqual([silentWorkflow, processInstanceId], [chainId(inOrder[0]!), identity(inOrder[0]!)]);
   }
 });
 
-test("the heartbeats of a look tell who did not answer, also while its next attempt still asks, and not once nobody asked for an hour", async () => {
-  for (const [name, request] of [["askReceivers", requests[0]![1]], ["readSnapshot", everybody], ["findFirstReceiver", requests[2]![1]]] as const) {
+test("an instance of which the server takes no further Query, since it holds one for a Task under way, is not named by that, and gets the Signal once it answers", async () => {
+  const slow = chainId(inOrder[0]!);
+  const named = new Set<string>();
+  let refusals = 0;
+  const { answer } = await answered("readSnapshot", everybody, { client: world(), takes: quick, pauseMs: 60_000, most: 300,
+    fails: (workflowId) => workflowId === slow && (refusals += 1) <= 2 ? failure(8, "consistent query buffer is full") : null,
+    shows: (held, atMs) => { const { workflowId } = silentIn("readSnapshot", held, atMs) ?? {}; if (workflowId !== undefined && refusals < 2) named.add(workflowId); } });
+  assert.ok(refusals > 2, "it was asked again");
+  assert.deepEqual([[...named], snapshotOf(answer)], [[], { found: inOrder, passedOver: undefined }]);
+});
+
+test("no line of the Worker's log holds the name of the Signal, which an expression can make of an instance's data", async () => {
+  const address = { name: "Order-Anna Smith" };
+  const broken = new Set(inOrder.slice(0, 12).map(chainId));
+  const { logged } = await answered("readSnapshot", { ...everybody, action: { ...(requests[1]![1] as { readonly action: object }).action, address } }, { client: world(), takes: quick, hangs: (workflowId) => broken.has(workflowId), pauseMs: 60_000, most: 300 });
+  assert.equal(linesOf(logged).length, 11);
+  assert.doesNotMatch(JSON.stringify(logged), /Anna/u);
+});
+
+for (const seconds of [2, 4]) {
+  test(`while a Worker with an empty memory replays 200 healthy instances for ${String(seconds)} s each, none is named as silent, and none is passed over`, async () => {
+    for (const [name, request] of [["readSnapshot", everybody], ["askReceivers", requests[0]![1]]] as const) {
+      const named = new Set<string>();
+      const { answer, took } = await answered(name, request, { client: world(), takes: quick, cold: { ms: seconds * 1_000, broken: new Set(), code: cancelled }, pauseMs: 1_000, most: 2_000,
+        shows: (held, atMs) => { const { workflowId } = silentIn(name, held, atMs) ?? {}; if (workflowId !== undefined) named.add(workflowId); } });
+      assert.ok(took > 2 * 60_000, "longer than until an operator hears of a silent one");
+      assert.deepEqual([[...named], (answer as { readonly answer: { readonly passedOver?: unknown } }).answer.passedOver], [[], undefined], name);
+    }
+  });
+}
+
+test("the heartbeats of a look tell who failed by itself, or ran out of time again, also while the next attempt still asks, and not once nobody asked for an hour", async () => {
+  // By how many attempts an instance has to have failed to be named: only a second silence counts for a command, and for a Signal's look a call that merely ran out.
+  for (const [name, request, fails, failures] of [["askReceivers", requests[0]![1], failure(3, noReplay), 2], ["askReceivers", requests[0]![1], deadline(), 2],
+    ["readSnapshot", everybody, failure(3, noReplay), 1], ["readSnapshot", everybody, deadline(), 2],
+    ["findFirstReceiver", requests[2]![1], failure(3, noReplay), 1], ["findFirstReceiver", requests[2]![1], deadline(), 2]] as const) {
     let held: unknown;
-    /** What the server shows as the attempt asks the first instance, at once and an hour later. */
+    /** What the server shows as each attempt asks the first instance, at once and an hour later. */
     const shown: (readonly [string | undefined, string | undefined])[] = [];
-    for (const attempt of [1, 2]) {
+    for (const attempt of [1, 2, 3]) {
       const attemptAtMs = startedAtMs + attempt * 1_000;
       const environment = new MockActivityEnvironment({ attempt, currentAttemptScheduledTimestampMs: attemptAtMs, startToCloseTimeoutMs: attemptMs, ...(held === undefined ? {} : { heartbeatDetails: held }) }, {
         client: queryClient(async (workflowId, query, args) => {
           if (query !== "signalReceivers") return world().workflow.getHandle(workflowId).query({ name: query } as never, ...args as []);
           if (shown.length < attempt) shown.push([silentIn(name, held, attemptAtMs)?.workflowId, silentIn(name, held, attemptAtMs + 3_600_000)?.workflowId]);
-          throw deadline();
+          throw fails;
         }),
       });
       environment.on("heartbeat", (details: unknown) => { held = encoded(details); });
       await assert.rejects(environment.run(createPopulationActivities(() => 0)[name] as (given: unknown) => Promise<unknown>, { ...request as object, openShards, silent: [] }));
     }
-    const [[before], [silent, later]] = shown as [typeof shown[number], typeof shown[number]];
-    assert.deepEqual([before, Array.from({ length: chains }, (_, index) => chainId(index)).includes(silent ?? ""), later], [undefined, true, undefined], name);
+    assert.deepEqual(shown.map(([silent, later]) => [Array.from({ length: chains }, (_, index) => chainId(index)).includes(silent ?? ""), later]),
+      [0, 1, 2].map((before) => [before >= failures, undefined]), `${name} after ${fails.message}`);
   }
 });
 
