@@ -400,7 +400,10 @@ export class DefinitionDeploymentService {
         // structured Human Work by carrying the project rendering, not by naming the profile.
         return { kind: "accepted", catalog: null };
       case "invalid":
-        return catalogRejection(`Human Task catalog is invalid: ${projection.evidence}`);
+        return catalogRejection(projection.evidence === "renderingPlacement"
+          ? "A structured form cannot be used as it is written. It works only on a User Task directly in the process, " +
+            "not inside a Sub-Process, as the only rendering of its task, and written exactly in the form's own format."
+          : `Human Task catalog is invalid: ${projection.evidence}`);
       case "formInOtherProcess":
         return catalogRejection(
           `User Task ${projection.elementId} of process ${projection.processId} has a structured form. ` +
