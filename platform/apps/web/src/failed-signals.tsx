@@ -53,7 +53,8 @@ export function FailedSignalsSection({ view, openInstance }: Readonly<{ view: Fa
       ) : null}
       {kinds.has("waits") || failedToBegin ? (
         <p>
-          The version named here is that of the Process that was started. The step can stand in the file of a Process that it calls. Then correct that one,
+          The version named here is that of the Process that was started. The step can stand in the file of a Process that it calls. If several of these files
+          have a step with this ID, the line counts them together, so look at each of them. Then correct the file with the fault,
           deploy that file first, and then the files of the processes that call it, which keep the version they call until they are deployed again. The page
           of the corrected version lists them.
         </p>
