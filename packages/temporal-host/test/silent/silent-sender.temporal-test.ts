@@ -20,7 +20,7 @@ import { Client } from "@temporalio/client";
 import { MockActivityEnvironment, type TestWorkflowEnvironment } from "@temporalio/testing";
 import { DefaultLogger, Runtime, Worker, type LogEntry } from "@temporalio/worker";
 
-import { ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
+import { ProcessClient, Scheduling, inputUpdateId } from "@bpmn-lean/temporal-host/client";
 import { PopulationStandCause } from "@bpmn-lean/temporal-host/host";
 import { createCachedLocalEnvironment, temporalCliVersion } from "@bpmn-lean/temporal-host/testing";
 import { loadWorkflowBundle, workerParts } from "@bpmn-lean/temporal-host/worker";
@@ -59,6 +59,15 @@ before(async () => {
 }, { timeout: 60_000 });
 after(async () => { await environment.teardown(); }, { timeout: 60_000 });
 
+/** Completes `task`, whose answer may come long after its commit or, without the Worker that owes it, not at all. */
+async function completing(processes: ProcessClient, workflowId: string, task: string): Promise<void> {
+  const stimulus = completeTask(`complete-${task}`, task, 1);
+  const answer = await processes.command(workflowId, stimulus, inputUpdateId("command", stimulus));
+  assert.equal(answer.outcome, "committed", JSON.stringify(answer));
+}
+/** What `seen` shows of what `sending` does. A sending that fails first ends the test with its reason, in place of a wait for what cannot come. */
+const effectOf = <T>(sending: Promise<unknown>, seen: Promise<T>): Promise<T> => Promise.race([seen, sending.then(() => seen)]);
+
 test("the Signal of an instance that no Worker can replay once it offered it reaches its receiver, and the population goes on", { timeout: 170_000 }, async (context) => {
   const id = randomUUID();
   // The release that breaks the thrower knows it by `silent` in its name, and serves it alone.
@@ -87,8 +96,8 @@ test("the Signal of an instance that no Worker can replay once it offered it rea
   // Nobody serves the ingress while the Signal is thrown, so it stands in the instance's offer alone.
   await servedBy(connection, throwersQueue, [], async () => {
     // Its answer waits for the ingress to take the offer, and who sent it may hear that its Worker went. The offer proves the commit.
-    throwers.command(thrower, completeTask("complete-Before", "Before", 1)).catch(() => undefined);
-    await reached("the offer", async () => (await chain.describe()).raw.pendingActivities ?? [], (pending) => pending.some(({ activityType }) => activityType?.name === "offerEmit"));
+    await effectOf(completing(throwers, thrower, "Before"),
+      reached("the offer", async () => (await chain.describe()).raw.pendingActivities ?? [], (pending) => pending.some(({ activityType }) => activityType?.name === "offerEmit")));
   });
 
   const { engine, waiting } = workerParts({ taskQueue: throwersQueue, effects: [], scriptTimeoutMs: 1_000 });
@@ -222,11 +231,10 @@ test("the guide's deletion ends the wait for a Signal that neither a Query nor t
     await serving.runUntil(answering.runUntil(letGo(async () => {
       const owed = await present.runUntil(async () => {
         for (const [done, next] of [["Before", "Middle"], ["Middle", "Next"]] as const) {
-          throwers.command(thrower, completeTask(`complete-${done}`, done, 1)).catch(() => undefined);
-          await reached(`the commit of ${done}`, () => throwers.hostView(thrower), hasUserTask(next));
+          await effectOf(completing(throwers, thrower, done), reached(`the commit of ${done}`, () => throwers.hostView(thrower), hasUserTask(next)));
         }
-        population.command("publish", { commandId: "names-it", address: { name: "M" }, criteria: [], variables: [], mode: "any" }).catch(() => undefined);
-        return Promise.race([asked.promise, new Promise<never>((_resolve, reject) => { setTimeout(() => { reject(new Error("the ingress never asked for the second hand-off")); }, 60_000).unref(); })]);
+        const naming = population.command("publish", { commandId: "names-it", address: { name: "M" }, criteria: [], variables: [], mode: "any" });
+        return Promise.race([effectOf(naming, asked.promise), new Promise<never>((_resolve, reject) => { setTimeout(() => { reject(new Error("the ingress never asked for the second hand-off")); }, 60_000).unref(); })]);
       });
       assert.equal(await offers(), 1, "the history holds the offer of the first Signal alone");
       await reached("the receiver of the first Signal went on", () => processes.hostView(hearsS), hasUserTask("Next"));
