@@ -235,6 +235,11 @@ test("a retry cycle at a Manual Task is told with what holds instead and where a
     /<li>Manual Task <code>Prepare<\/code>: its retry cycle <code>R1\/PT1M<\/code> is ignored, by CIB Seven and by this engine\. [^<]*three times[^<]*<\/li>/u);
 });
 
+test("a retry cycle at a step that is not asynchronous is told with what holds instead and what makes it count", () => {
+  assert.match(deployedWorkspace([{ code: "reader.retryCycleNotAsynchronous", element: "Pay", detail: "R5/PT10M" }]),
+    /<li>Step <code>Pay<\/code>: the retry cycle <code>R5\/PT10M<\/code> is ignored, by CIB Seven and by this engine[^<]*three times[^<]*<code>camunda:asyncBefore=&quot;true&quot;<\/code>[^<]*<\/li>/u);
+});
+
 test("a list that no repetition fills is told with what is stored instead, how to keep all, and the step that names it", () => {
   const html = deployedWorkspace([
     { code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }, { code: "reader.ignoredCollectionNamed", element: "Report", detail: "Results" },
