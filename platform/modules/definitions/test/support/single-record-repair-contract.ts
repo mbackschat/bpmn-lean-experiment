@@ -51,11 +51,11 @@ function platform(store: RepairedStore) {
   const profileRelations = () => profile.bpmn.relationships;
   const engine = new BpmnEngineGateway({ ...limits, host, profileRelations });
   /** Whether the engine answers about versions, and those it was asked to register. */
-  const at = { isAway: false, losesAnswers: false, isAwayForTimers: false, isAwayForPlannedStarts: false, asked: [] as string[] };
+  const at = { isAway: false, losesAnswers: false, isAwayForTimers: false, takesNoOrders: false, awayFrom: Infinity, isAwayForPlannedStarts: false, asked: [] as string[] };
   const register = engine.registerDefinitionVersion.bind(engine);
   engine.registerDefinitionVersion = async (request) => {
     at.asked.push(`${request.expectedProcessId}/${String(request.version)}`);
-    if (at.isAway) throw new Error("engine unavailable");
+    if (at.isAway || request.version >= at.awayFrom) throw new Error("engine unavailable");
     const answer = await register(request);
     if (at.losesAnswers) throw new Error("the answer was lost");
     return answer;
@@ -65,7 +65,7 @@ function platform(store: RepairedStore) {
   const now = () => clock.nowMs;
   const [timerGateway, scheduleHost] = [new BpmnTimerStartGateway(host), new BpmnDefinitionScheduleGateway({ limits: { maxBytes: limits.maxSourceBytes, parserDeadlineMs: limits.parserDeadlineMs }, host, profileRelations })];
   const timerHost: DefinitionTimerHost = {
-    order: async (...order) => at.isAwayForTimers ? await Promise.reject(new Error("engine unavailable")) : await timerGateway.order(...order),
+    order: async (...order) => at.isAwayForTimers || at.takesNoOrders ? await Promise.reject(new Error("engine unavailable")) : await timerGateway.order(...order),
     read: async (...read) => at.isAwayForTimers ? await Promise.reject(new Error("engine unavailable")) : await timerGateway.read(...read),
   };
   const place = scheduleHost.createOrCompare.bind(scheduleHost);
@@ -152,18 +152,34 @@ export function registerSingleRecordRepairContract(name: string, open: () => Pro
       await rounds();
       assert.deepEqual([at.asked, await state("Check", 2), await state("Check", 3), await state("Order", 1)], [["Check/2", "Check/3", "Order/1"], "registered", "registered", "registered"]);
       assert.deepEqual([await listed("Check"), named()], [[[1, 2, 3], 0], []]);
-      const [written, asSent] = await store.run("SELECT declared_json FROM bpmn_platform.definition_processes WHERE process_id = convert_to('Check', 'UTF8') AND version > 1 ORDER BY version");
-      assert.deepEqual(JSON.parse(String(written!.declared_json)), JSON.parse(String(asSent!.declared_json)));
+      const [written, asSent] = await store.run("SELECT declared_json, called_json FROM bpmn_platform.definition_processes WHERE process_id = convert_to('Check', 'UTF8') AND version > 1 ORDER BY version");
+      for (const column of ["declared_json", "called_json"]) assert.deepEqual(JSON.parse(String(written![column])), JSON.parse(String(asSent![column])));
       const [repaired, beside] = await Promise.all([2, 3].map(async (version) => await deployment.getCalls({ processId: "Check", version })));
       assert.deepEqual([repaired?.areProcessesKnown, repaired?.numbers.map(({ processId }) => processId)], [true, beside?.numbers.map(({ processId }) => processId)]);
       assert.deepEqual(repaired?.calls?.listed.map(({ caller, path }) => [caller.processId, path.map(({ processId }) => processId)]), [["Check", ["Score"]]], "the engine told what it calls");
     });
   }
 
+  scenario("a waiting version written anew still waits for the waiting one that it calls, and calls that one", async (store, { at, deploy, deployment, rounds, named }) => {
+    const [score, check] = [callingFile({ id: "Score" }), callingFile({ id: "Check", calls: ["Score"] })];
+    for (const file of [score, check]) assert.equal(await deploy(file), "deployed");
+    at.isAway = true;
+    for (const file of [check, score]) assert.equal(await deploy(file), "saved");
+    await store.run("UPDATE bpmn_platform.definition_processes SET called_json = '[5]' WHERE process_id = convert_to('Check', 'UTF8') AND version = 2");
+    await store.run((await statements(waiting))[0]!);
+    at.isAway = false;
+    at.asked.length = 0;
+    named();
+    await rounds();
+    assert.deepEqual([at.asked, named()], [["Score/2", "Check/2"], []]);
+    const calls = await deployment.getCalls({ processId: "Check", version: 2 });
+    assert.deepEqual(calls?.calls?.listed.map(({ path }) => path.map(({ upload }) => upload)), [[{ processId: "Score", version: 2 }]]);
+  });
+
   for (const hasTaken of [false, true]) for (const isLast of [false, true]) {
     scenario(`a version whose own row cannot be read is given up, ${isLast ? "the last one" : "with a later one behind it"}, and the engine ${hasTaken ? "took it without an answer" : "never had it"}`, async (store, platform) => {
       const { at, deploy, deployment, rounds, named, listed, state } = platform;
-      const [anew, giveUp, ...others] = await statements(waiting);
+      const [anew, giveUp, ...others] = await statements(waiting, { '["Score"]': "[]" });
       assert.equal(others.length, 0);
       await sent(store, platform, "definition_versions SET start_capabilities_json = '{\"timerStarts\": []}'", { hasTaken, isLast });
       await store.run(anew!);
@@ -240,6 +256,47 @@ export function registerSingleRecordRepairContract(name: string, open: () => Pro
       assert.deepEqual(engines.kind === "known" ? [engines.timer.state === TimerStartState.Active, engines.timer.lastStart] : engines, [false, null], "nothing starts of the version before");
       await change(3, then === Active ? Held : Active);
       assert.equal(await startsIn(2), then === Active ? 0 : 2);
+    });
+  }
+
+  const { Inherited, Deployment } = TimerStartSetter;
+  for (const { what, unnamed = false, versions, comeIn, release = null, chosen = null, then } of [
+    { what: "two versions that waited", versions: 4, comeIn: [3, 4], then: Held },
+    { what: "three versions that waited, one after the other", versions: 5, comeIn: [3, 4, 5], then: Held },
+    { what: "three versions that waited, the last two together", versions: 5, comeIn: [3, 5], then: Held },
+    { what: "two versions that waited behind one that nobody can name", unnamed: true, versions: 4, comeIn: [3, 4], then: Held },
+    { what: "a version whose predecessor was released in between", versions: 4, comeIn: [3, 4], release: "taken", then: Active },
+    { what: "a version whose predecessor's release did not reach the engine", versions: 4, comeIn: [3, 4], release: "lost", then: Active },
+    { what: "a version that was deployed as active", versions: 4, comeIn: [3, 4], chosen: Active, then: Active },
+  ] as const) {
+    scenario(`a hold that only the engine knows, and the timer of ${what}: ${then}`, async (store, { at, clock, host, deploy, rounds, timers, timerHost }) => {
+      const nightlyAt = (version: number) => ({ processId: "Nightly", version });
+      for (const name of ["one", "two"]) assert.equal(await deploy(nightly(name)), "deployed");
+      const second = (await store.definitions.engineName(nightlyAt(2)))!;
+      assert.equal((await timerHost.order(second, "S", { state: Held, revision: 1 })).kind, "known", "as after the database was put back to a state from before the hold");
+      at.isAway = true;
+      for (let version = 3; version <= versions; version += 1) assert.equal(await deploy(nightly(String(version)), version === versions ? chosen : null), "saved");
+      at.isAway = false;
+      if (unnamed) await store.run(`UPDATE bpmn_platform.definition_versions SET semantic_profile = ${store.unreadableText} WHERE process_id = convert_to('Nightly', 'UTF8') AND version = 2`);
+      for (const version of comeIn) {
+        at.awayFrom = version + 1;
+        at.takesNoOrders = version !== versions && release === null;
+        await rounds();
+        assert.equal((await timers.get(nightlyAt(version)))?.pending, at.takesNoOrders);
+        if (version === 3) assert.equal((await timers.get(nightlyAt(3)))?.state, Held);
+        if (version !== 3 || release === null) continue;
+        at.takesNoOrders = release === "lost";
+        assert.equal((await timers.change({ reference: nightlyAt(3), state: Active, revision: (await timers.get(nightlyAt(3)))!.revision, actorId: "olga" })).kind, "changed");
+      }
+      const newest = await timers.get(nightlyAt(versions));
+      assert.deepEqual([newest?.state, newest?.pending], [then, false]);
+      if (then === Active) assert.equal(newest?.setBy.by, chosen === null ? Inherited : Deployment);
+      for (let hour = 0; hour < 2; hour += 1) {
+        clock.nowMs += hourMs;
+        await host.timers.run();
+      }
+      await timers.settle("Nightly");
+      assert.equal((await timers.get(nightlyAt(versions)))?.lastStart !== null, then === Active);
     });
   }
 

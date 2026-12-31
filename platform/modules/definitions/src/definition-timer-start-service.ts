@@ -208,7 +208,8 @@ export class DefinitionTimerStartService {
    * A timer whose `active` was taken over is not begun before the engine told the timer it was taken over from, which an operator may
    * hold although these records do not know it (`isHeldIn`). Where that one was replaced and no stored version did it, the platform lost
    * the version that did, whose state nobody knows. Nobody knows it either where the engine has none for a version `withoutRecord`, or cannot
-   * be asked because the version's own record cannot be read. `null` when somebody wrote the row meanwhile.
+   * be asked because the version's own record cannot be read. One that is wanted held passes that on whatever the engine tells of it, which the
+   * hold may never have reached. `null` when somebody wrote the row meanwhile.
    */
   async #asBefore(timer: StoredTimerStart, { replaced, timers }: ProcessTimerStarts, withoutRecord: readonly number[]): Promise<StoredTimerStart | null> {
     const { host, now } = this.options;
@@ -223,7 +224,8 @@ export class DefinitionTimerStartService {
         return wish === TimerStartWish.Active ? timer : await this.#held(timer, wish === null ? heldAfterLoss : heldByEngine);
       }
       if (before === undefined) return timer;
-      if (hasEnded(before)) return before.wanted === TimerStartWish.Held ? await this.#held(timer, heldByEngine) : timer;
+      if (before.wanted === TimerStartWish.Held) return await this.#held(timer, before.setBy === TimerStartSetter.Recovered ? heldAfterLoss : heldByEngine);
+      if (hasEnded(before)) return timer;
       const definition = await this.#engineName(before.reference, () => undefined);
       if (definition === null) return await this.#held(timer, heldAfterLoss);
       const answer = await host.read(definition, before.startEventId);

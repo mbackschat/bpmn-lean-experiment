@@ -158,10 +158,10 @@ If the log still names the record after you started the server and the recovery 
 
 ### Bringing a waiting version on
 
-First write anew what its file says. In `declared_json` stand the IDs of all processes of the file in its order, also where it has only one, as `["Check", "Check_2"]` for two. The rest is known again as soon as the engine is asked, so nothing is lost:
+First write anew what the version's BPMN file says. Open that file in a text editor. In `declared_json` stand the IDs of all its processes in the order of the file, also where it has only one, as `["Check", "Check_2"]` for two. In `called_json` stand the IDs of the processes that it calls in other files: what `calledElement` of each `callActivity` names, without the processes of the file itself, and `[]` where there is none. Leave none out. If another version of a called process waits as well, this one waits for it only by that name, and would else call the older one for good. The rest is known again as soon as the engine is asked:
 
 ```sql
-UPDATE bpmn_platform.definition_processes SET declared_json = '["Check"]', called_json = '[]'
+UPDATE bpmn_platform.definition_processes SET declared_json = '["Check"]', called_json = '["Score"]'
 WHERE process_id = convert_to('Check', 'UTF8') AND version = 2;
 ```
 
