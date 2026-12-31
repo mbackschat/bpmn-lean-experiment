@@ -53,6 +53,7 @@ const retained = {
     stimulusBytes: [64 * KiB, laterOnly],
     publicationBatchBytes: [64 * KiB, cuts],
     inputPublicationBytes: [160 * KiB, nextStep],
+    cancellationPublicationBytes: [1 * MiB, "an instance whose end takes more cannot be cancelled until some of its steps are done"],
     closureUnits: [10_000, nextStep],
     queryBytes: [192 * KiB, laterOnly],
     effectResultBytes: [64 * KiB, nextStep],

@@ -29,6 +29,7 @@ export interface ChainFrame<P, S, I> {
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
 const running = "running";
+const cancelled = "cancelled";
 
 /** The bytes every admission counts for a halt beside the `null` it replaces: it comes unjudged and may still have to be carried. */
 export const haltReserveBytes = 4_096;
@@ -207,7 +208,8 @@ export function successorCarry<P, S, I>(frame: ChainFrame<P, S, I>, stateBytes: 
  */
 export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: PublicationLog, held: HeldCarry, origin: Origin,
   commandId: string, state: S, view: HostView): Judged<S> {
-  const next = appendJournal(log, commandId, view.journal);
+  const cancels = view.status === cancelled;
+  const next = appendJournal(log, commandId, view.journal, cancels);
   // What a caller's or the host's own input throws goes to the chain's population, if it has one. Whoever delivers or starts is told in any case.
   const intents = origin.kind === InputOrigin.Chain && frame.population === null ? [] : frame.populationPort.intentsOf(frame.program, state);
   const answer: CommittedReach = { kind: "committed", instanceId: frame.populationPort.instanceIdOf(state), intents };
@@ -227,6 +229,7 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
     stateBytes,
     batchBytes: published.all,
     largestPairBytes: published.largestPair,
+    cancels,
     activityRequestBytes,
     scriptRequestBytes,
     unservableHandlers: (plan?.startEffects ?? []).filter((request) => handlerKeyRefusal(request) !== null).length,

@@ -92,10 +92,17 @@ export const chainCapacity = {
   stimulusBytes: 64 * KiB,
   /** The encoded kernel state without the last input's journal and intents (`kernel-port.ts`, `encodeState`). */
   stateBytes: 256 * KiB,
-  /** One pair of an input's publication, its execution and its occurrence batch together (`publication.ts`, `pairsOf`). A single micro-step over it is refused. */
+  /** One pair of an input's publication, its execution and its occurrence batch together (`publication.ts`, `pairsOf`). A single micro-step over it is refused, but for a cancellation's. */
   publicationBatchBytes: 64 * KiB,
   /** All pairs of one input together: a longer input is refused. */
   inputPublicationBytes: 160 * KiB,
+  /**
+   * What a cancellation may publish instead, however its pairs are cut: it is the way out of an instance, and ends it in one
+   * micro-step that names every open step with the instance's identifier. Of an instance as large as its state may be, with an
+   * identifier of 1,024 characters, that is 0.5 MB (measured 2027-01-01). Such a pair fills a Query's answer of its own, and
+   * Temporal takes 2 MB there.
+   */
+  cancellationPublicationBytes: 1 * MiB,
   /**
    * The units of one input's closure the host has the kernel run at most, for a program whose every unit publishes a
    * transition (`programWithinHost`). No input publishes nearly as many, so it is refused by the row above in any case; run
@@ -103,6 +110,7 @@ export const chainCapacity = {
    * repeats such a Task until one is in time. Whoever raises that row judges this value again (`closure-units.test.ts`).
    */
   closureUnits: 10_000,
+  /** An answer to a Query, but for a page with a cancellation's pair (`cancellationPublicationBytes`). */
   queryBytes: 192 * KiB,
   effectRequestBytes: 64 * KiB,
   /** An effect's protocol and operation together, as they stand in the name of its handler's Task Queue (`handler-queue.ts`). */
@@ -228,6 +236,8 @@ export interface ChainMeasures {
   readonly batchBytes: number;
   /** The largest of them. */
   readonly largestPairBytes: number;
+  /** Whether the candidate cancels its instance. */
+  readonly cancels: boolean;
   /** The requests of all the candidate's open effects but Scripts, those that wait for a slot included, under durable scheduling; empty otherwise. */
   readonly activityRequestBytes: readonly number[];
   /** Those of its Scripts, likewise. */
@@ -242,14 +252,15 @@ export interface ChainMeasures {
 }
 
 /** Whether an input is refused for what it publishes: its pairs together are over their bound, or one is, which then holds a single micro-step. */
-export function publishesTooMuch(batchBytes: number, largestPairBytes: number): boolean {
+export function publishesTooMuch({ batchBytes, largestPairBytes, cancels }: Pick<ChainMeasures, "batchBytes" | "largestPairBytes" | "cancels">): boolean {
+  if (cancels) return batchBytes > chainCapacity.cancellationPublicationBytes;
   return batchBytes > chainCapacity.inputPublicationBytes || largestPairBytes > chainCapacity.publicationBatchBytes;
 }
 
 /** The first bound the candidate exceeds, in this order, or `null` when it fits every one. */
 export function chainRefusal(measures: ChainMeasures): CapacityBound | null {
   if (measures.stateBytes > chainCapacity.stateBytes) return CapacityBound.State;
-  if (publishesTooMuch(measures.batchBytes, measures.largestPairBytes)) return CapacityBound.PublicationBatch;
+  if (publishesTooMuch(measures)) return CapacityBound.PublicationBatch;
   if (measures.activityRequestBytes.some((bytes) => bytes > chainCapacity.effectRequestBytes)) return CapacityBound.EffectRequest;
   if (measures.scriptRequestBytes.some((bytes) => bytes > chainCapacity.effectRequestBytes)) return CapacityBound.ScriptRequest;
   if (measures.unservableHandlers > 0) return CapacityBound.HandlerKey;
