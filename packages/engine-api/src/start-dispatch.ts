@@ -27,6 +27,7 @@ import {
   type JsonValue,
 } from "./common.js";
 import type { CompiledDefinition } from "./definition.js";
+import { engineProcessLocatorWorkflowId, type EngineProcessLocator } from "./process-locator.js";
 import { engineHostRefusal, engineHostRefusalCodes, engineRequestLoopCode, compilationLimitCodes } from "./definition.js";
 import { engineDefinitionNotDeployedCode, engineDeploymentScope, programCapacityRefusal, programChanged, programSha256, scopeIssuedBy, type EngineDeploymentScope, type RunnableProgram } from "./definition-deployment.js";
 import { engineDeploymentRequestId, engineHostConfig, engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
@@ -376,6 +377,12 @@ export async function populationInstanceStart(host: EngineHost, processInstanceI
   return described !== null && populationStarted(described.memo)?.processInstanceId === processInstanceId
     ? retainedStartVerdict(host, described)
     : EngineStartDescriptionStatus.Missing;
+}
+
+/** What the instance at `locator` runs: the version its starter named, or the deployment by which the population started it; `null` where neither is kept. */
+export async function instanceDeployment(host: EngineHost, locator: EngineProcessLocator): Promise<EngineDefinitionIdentity | number | null> {
+  const memo = (await host.processes.describe(engineProcessLocatorWorkflowId(locator)))?.memo ?? null;
+  return retainedMemo(memo)?.definition ?? populationStarted(memo)?.deploymentId ?? null;
 }
 
 /** The instance the chain with `memo` hosts, whoever started it; `null` for a chain neither the engine nor its population started. */

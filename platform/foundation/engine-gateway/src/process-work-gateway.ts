@@ -17,11 +17,12 @@ import {
   type EngineOccurrenceId,
   type EngineUserTaskWait,
 } from "@bpmn-lean/engine-api";
-import type { CompletionRefusalReason, PublicWorkTask, UnsupportedTask, VariableBinding as PlatformVariableBinding } from "@bpmn-lean/platform-contracts";
+import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
+import type { PublicWorkTask, UnsupportedTask, VariableBinding as PlatformVariableBinding } from "@bpmn-lean/platform-contracts";
 
 import { calledProcessOf, unsupportedEntry, unsupportedTaskReason } from "./entry-facts.js";
 import { engineBindings, occurrenceId } from "./gateway-context.js";
-import { processCommandResult, type ProcessCommandOutcome, type ProcessCommandResult } from "./process-command-result.js";
+import { commandOutcome, type ProcessCommandOutcome, type ProcessCommandResult } from "./process-command-result.js";
 import { codeWord, refusalReason } from "./refusal-reason.js";
 
 export const ProcessWorkObservationStatus = EngineOpenWorkStatus;
@@ -79,10 +80,13 @@ export type ProcessWorkCompletionRequest = ProcessWorkObservationRequest & Reado
   }>;
 }>;
 
-/** The engine's verdict on a completion, its refusal code told as the contract's reason, or `null` where none fits it. */
+/**
+ * The engine's verdict on a completion, its refusal code told as the contract's reason, or `null` where none fits it. `names` has the
+ * values that `EntriesExpected` is about, where the engine could tell them.
+ */
 export type ProcessWorkCompletionResult =
   | Exclude<ProcessCommandResult, { kind: "semantic" }>
-  | (Omit<Extract<ProcessCommandResult, { kind: "semantic" }>, "code"> & Readonly<{ reason: CompletionRefusalReason | null }>);
+  | (Omit<Extract<ProcessCommandResult, { kind: "semantic" }>, "code"> & Readonly<{ reason: CompletionRefusalReason | null; names?: readonly string[] }>);
 
 /** What an operator looks for when a person reports a refused completion. It holds no submitted value. */
 export type RefusedCompletion = Readonly<{
@@ -173,7 +177,7 @@ export class BpmnProcessWorkGateway {
 
   /** From `sendBeforeEpochMs` on nothing is sent any more; `Infinity` for a caller that never gives up (`submitCommand`). */
   async completeWork(request: ProcessWorkCompletionRequest, sendBeforeEpochMs: number): Promise<ProcessWorkCompletionResult> {
-    const result = processCommandResult(await completeWork({
+    const answer = await completeWork({
       host: this.#host,
       locator: parseEngineProcessLocator(request.locator),
       hostingProcessInstanceId: request.hostingProcessInstanceId,
@@ -183,12 +187,13 @@ export class BpmnProcessWorkGateway {
         values: request.stimulus.submittedValues.map(({ name, value }) =>
           value.kind === "kept" ? { name, value } : engineBindings([{ name, value }])[0]!),
       },
-    }, sendBeforeEpochMs));
-    if (result.kind !== "semantic") return result;
-    const { kind, commandId, outcome, code } = result;
-    const reason = refusalReason(code);
+    }, sendBeforeEpochMs);
+    if (answer.kind !== "semantic") return answer;
+    const { kind, commandId, code, missing } = answer;
+    const outcome = commandOutcome(answer.outcome);
+    const reason = missing !== undefined ? CompletionRefusalReason.EntriesExpected : refusalReason(code);
     if (outcome !== "committed") this.#tell(request, outcome, code, reason);
-    return { kind, commandId, outcome, reason };
+    return { kind, commandId, outcome, reason, ...(missing === undefined ? {} : { names: missing }) };
   }
 
   #tell({ hostingProcessInstanceId, stimulus: { commandId: actionId, taskId } }: ProcessWorkCompletionRequest,

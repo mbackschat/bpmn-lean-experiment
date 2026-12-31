@@ -10,7 +10,7 @@ const unchanged = "Nothing was changed, and the task stays open.";
 const tell = "tell whoever maintains the process model.";
 
 /** Why the engine refused a completion that carried no entries, so that no other entry of the person can help. */
-export function refusalWithoutEntries({ outcome, reason }: SemanticRefusal): string {
+export function refusalWithoutEntries({ outcome, reason, names }: SemanticRefusal): string {
   if (reason === undefined) return outcomeMessage(outcome);
   switch (reason) {
     case CompletionRefusalReason.TaskNotOpen:
@@ -30,15 +30,15 @@ export function refusalWithoutEntries({ outcome, reason }: SemanticRefusal): str
     case CompletionRefusalReason.KeyNotText:
       return `After this task the Process instance would ${waitWithoutKey(reason)} ${unchanged} Please ${tell.slice(0, -1)} ${keyBeforeWait}.`;
     case CompletionRefusalReason.EntriesExpected:
-      return entriesExpectedMessage;
+      return entriesExpectedMessage(names);
     case CompletionRefusalReason.ValueTooLarge:
       return outcomeMessage(outcome);
   }
 }
 
 /** The engine's code names no element, so the text claims none; in a called Process the model may even have a form that this page does not show. */
-export const entriesExpectedMessage =
-  `The engine expects a value at this point that this page has no field for. ${unchanged} Completing it here again gives the same. An operator can cancel the Process instance under Operations, Process instances. Release the task, so that it does not wait under your name, and tell whoever maintains the process model.`;
+export const entriesExpectedMessage = (names: readonly string[] = []): string =>
+  `The engine expects a value ${names.length === 0 ? "" : `for ${new Intl.ListFormat("en").format(names)} `}at this point that this page has no field for. ${unchanged} Completing it here again gives the same. An operator can cancel the Process instance under Operations, Process instances. Release the task, so that it does not wait under your name, and tell whoever maintains the process model.`;
 
 /** The server found that the task needs or takes over something else than the page showed; the page then reads the task again. */
 const compareAgain = "what it asks for or takes over has changed since this page showed it. Compare what the page shows now, then complete it again.";

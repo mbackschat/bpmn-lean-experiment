@@ -292,7 +292,7 @@ export function completionResult(
         state: "rejected",
         actionId: binding.actionId,
         taskId: binding.task.taskId,
-        engineResult: { kind: "semantic", outcome: outcome.outcome, ...(outcome.reason === undefined ? {} : { reason: outcome.reason }) },
+        engineResult: { kind: "semantic", outcome: outcome.outcome, ...(outcome.reason === undefined ? {} : { reason: outcome.reason }), ...(outcome.names === undefined ? {} : { names: [...outcome.names] }) },
       };
     case "processClosed":
     case "notTaken":

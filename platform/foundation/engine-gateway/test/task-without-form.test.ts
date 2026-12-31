@@ -52,21 +52,25 @@ async function started(profile: string, body: string, initialVariables: readonly
     const observed = await work.observeOpenWork(at);
     return observed.status === "open" ? observed.openUserTasks.map(({ id }) => id) : [];
   };
-  const complete = async (taskId: Awaited<ReturnType<typeof open>>[number], entered: Readonly<Record<string, string>> = {}) => {
-    const answer = await work.completeWork({ ...at, stimulus: { kind: "completeUserTaskInstance", commandId: `c${String(commands += 1)}`, taskId, submittedValues: Object.entries(entered).map(([name, value]) => ({ name, value: { kind: "string", value } })) } }, Infinity);
-    return answer.kind === "semantic" ? answer.reason ?? answer.outcome : answer.kind;
+  const answer = async (taskId: Awaited<ReturnType<typeof open>>[number], entered: Readonly<Record<string, string>> = {}) => {
+    const told = await work.completeWork({ ...at, stimulus: { kind: "completeUserTaskInstance", commandId: `c${String(commands += 1)}`, taskId, submittedValues: Object.entries(entered).map(([name, value]) => ({ name, value: { kind: "string", value } })) } }, Infinity);
+    return told.kind === "semantic" ? told : { ...told, outcome: told.kind, reason: null, names: undefined };
+  };
+  const complete = async (...asked: Parameters<typeof answer>) => {
+    const { reason, outcome } = await answer(...asked);
+    return reason ?? outcome;
   };
   const values = async (taskId: Awaited<ReturnType<typeof open>>[number], ...inputVariableNames: string[]) => {
     const read = await work.readWorkDetail({ ...at, taskId, inputVariableNames });
     return read.status === "found" ? read.detail.inputVariables.map(({ name, value }) => [name, "value" in value ? value.value : value.kind]) : read.status;
   };
-  return { tasks: compiled.userTasks, open, complete, refused, values };
+  return { tasks: compiled.userTasks, open, answer, complete, refused, values };
 }
 
 for (const profile of [cib, standard]) {
   test(`${profile}: a task without entries is completed once`, async () => {
     const { tasks, open, complete } = await started(profile, process("P", straight("")));
-    assert.deepEqual(tasks, [{ elementId: "T", claimHindrance: null, expectedEntries: null, lostEntries: [] }]);
+    assert.deepEqual(tasks, [{ elementId: "T", claimHindrance: null, expectedEntries: null, lostEntries: [], counterFields: [], undeclaredReads: [] }]);
     const [only, ...others] = await open();
     assert.ok(only !== undefined && others.length === 0);
     assert.equal(await complete(only), "committed");
@@ -88,7 +92,7 @@ for (const profile of [cib, standard]) {
     const { tasks, open, complete, refused } = await started(profile, process("P", straight(output, result)));
     assert.deepEqual(tasks, [{
       elementId: "T", claimHindrance: null,
-      expectedEntries: { names: ["Out"], standIns: profile === cib ? [{ from: "Out", to: "Result", isCovered: false }] : null, computed: [] }, lostEntries: [],
+      expectedEntries: { names: ["Out"], standIns: profile === cib ? [{ from: "Out", to: "Result", isCovered: false }] : null, computed: [] }, lostEntries: [], counterFields: [], undeclaredReads: [],
     }]);
     const before = await open();
     assert.equal(await complete(before[0]!), CompletionRefusalReason.EntriesExpected);
@@ -128,7 +132,7 @@ for (const profile of [cib, "cibseven-2.2.0-scope-chain"]) {
   test(`${profile}: the item of a repeated task's results is expected of nobody, since the engine does not read it`, async () => {
     for (const isSequential of [true, false]) {
       const { tasks, open, complete } = await started(profile, process("P", collecting(isSequential)));
-      assert.deepEqual(tasks, [{ elementId: "T", claimHindrance: null, expectedEntries: null, lostEntries: [] }]);
+      assert.deepEqual(tasks, [{ elementId: "T", claimHindrance: null, expectedEntries: null, lostEntries: [], counterFields: [], undeclaredReads: [] }]);
       assert.equal(await complete((await open())[0]!), "committed");
     }
   });
@@ -236,12 +240,12 @@ test("an entry that something else of its task writes over is told by the defini
   const byParameter = { kind: "output", target: "Far", from: null };
   for (const { inside, told, left } of [
     { inside: twoOutputs(far + near), told: [], left: ["anna", "bert"] },
-    { inside: twoOutputs(far + near + copied("B", "Far")), told: [{ name: "A", by: [byB] }], left: ["bert", "bert"] },
+    { inside: twoOutputs(far + near + copied("B", "Far")), told: [{ name: "A", by: [byB], readBy: [] }], left: ["bert", "bert"] },
     { inside: twoOutputs(copied("B", "Far") + near + far), told: [], left: ["anna", "bert"] },
-    { inside: twoOutputs(far + copied("A", "Near") + near + copied("B", "Far")), told: [{ name: "A", by: [byB, { kind: "output", target: "Near", from: "B" }] }], left: ["bert", "bert"] },
-    { inside: twoOutputs(far + near, writes("Far", "fixed")), told: [{ name: "A", by: [byParameter] }], left: ["fixed", "bert"] },
+    { inside: twoOutputs(far + copied("A", "Near") + near + copied("B", "Far")), told: [{ name: "A", by: [byB, { kind: "output", target: "Near", from: "B" }], readBy: [] }], left: ["bert", "bert"] },
+    { inside: twoOutputs(far + near, writes("Far", "fixed")), told: [{ name: "A", by: [byParameter], readBy: [] }], left: ["fixed", "bert"] },
     { inside: twoOutputs(far + near, writes("Far", "${A}")), told: [], left: ["anna", "bert"] },
-    { inside: twoOutputs(far + near, writes("Far", "${B}")), told: [{ name: "A", by: [byParameter] }], left: ["bert", "bert"] },
+    { inside: twoOutputs(far + near, writes("Far", "${B}")), told: [{ name: "A", by: [byParameter], readBy: [] }], left: ["bert", "bert"] },
   ]) {
     const { tasks, open, complete, values } = await started(standard, followed(inside));
     assert.deepEqual(tasks[0]?.lostEntries, told, inside);
@@ -255,9 +259,9 @@ test("under CIB an entry stays as the variable of its name, unless that place is
   const input = (name: string) => `<camunda:inputParameter name="${name}">before</camunda:inputParameter>`;
   for (const { written, lost, left } of [
     { written: "", lost: [], left: [["A", "anna"], ["B", "bert"], ["Far", "bert"]] },
-    { written: writes("A", "fixed"), lost: [{ name: "A", by: [{ kind: "output", target: "A", from: null }] }], left: [["A", "fixed"], ["B", "bert"], ["Far", "bert"]] },
+    { written: writes("A", "fixed"), lost: [{ name: "A", by: [{ kind: "output", target: "A", from: null }], readBy: [] }], left: [["A", "fixed"], ["B", "bert"], ["Far", "bert"]] },
     { written: writes("A", "Dear ${A}"), lost: [], left: [["A", "Dear anna"], ["B", "bert"], ["Far", "bert"]] },
-    { written: input("A"), lost: [{ name: "A", by: [{ kind: "taskInput" }] }], left: [["B", "bert"], ["Far", "bert"]] },
+    { written: input("A"), lost: [{ name: "A", by: [{ kind: "input", scope: null, name: "A" }], readBy: [] }], left: [["B", "bert"], ["Far", "bert"]] },
     { written: input("A") + writes("Kept", "${A}"), lost: [], left: [["B", "bert"], ["Far", "bert"], ["Kept", "anna"]] },
   ]) {
     const { tasks, open, complete, values } = await started(cib, followed(twoOutputs(both, written)));
@@ -273,7 +277,7 @@ test("under CIB an entry that a Sub-Process has an input parameter for ends with
     ${task("T", '<bpmn:extensionElements><camunda:formData><camunda:formField id="A" type="string"/></camunda:formData></bpmn:extensionElements>')}<bpmn:endEvent id="Out"/>${flow("In", "T")}${flow("T", "Out")}</bpmn:subProcess>
     ${task("U")}<bpmn:endEvent id="End"/>${flow("Start", "Sub")}${flow("Sub", "U")}${flow("U", "End")}`);
   for (const { written, lost, left } of [
-    { written: "", lost: [{ name: "A", by: [{ kind: "scopeInput", elementId: "Sub" }] }], left: [] },
+    { written: "", lost: [{ name: "A", by: [{ kind: "input", scope: "Sub", name: "A" }], readBy: [] }], left: [] },
     { written: writes("Kept", "${A}"), lost: [], left: [["Kept", "anna"]] },
   ]) {
     const { tasks, open, complete, values } = await started(cib, inside(written));
@@ -281,4 +285,160 @@ test("under CIB an entry that a Sub-Process has an input parameter for ends with
     assert.equal(await complete((await open())[0]!, { A: "anna" }), "committed");
     assert.deepEqual(await values((await open())[0]!, "A", "Kept"), left, written);
   }
+});
+
+const extended = (inside: string) => inside === "" ? "" : `<bpmn:extensionElements>${inside}</bpmn:extensionElements>`;
+const mapped = (...parameters: readonly string[]) => parameters.length === 0 ? "" : `<camunda:inputOutput>${parameters.join("")}</camunda:inputOutput>`;
+const takes = (name: string) => `<camunda:inputParameter name="${name}">before</camunda:inputParameter>`;
+const field = (name: string) => `<camunda:formData><camunda:formField id="${name}" type="string"/></camunda:formData>`;
+const expression = (element: string, text: string) => `<bpmn:${element} xsi:type="bpmn:tFormalExpression">${text}</bpmn:${element}>`;
+const loop = (isSequential: boolean, inside: string, attributes = "") => `<bpmn:multiInstanceLoopCharacteristics isSequential="${String(isSequential)}" ${attributes}>${inside}</bpmn:multiInstanceLoopCharacteristics>`;
+const overItems = 'camunda:collection="items" camunda:elementVariable="A"';
+const items = [{ name: "items", value: { kind: "stringList", value: ["x", "y"] } }] as const;
+const within = (id: string, inside: string, content: string) => `<bpmn:subProcess id="${id}">${content}<bpmn:startEvent id="${id}In"/>${inside}<bpmn:endEvent id="${id}Out"/></bpmn:subProcess>`;
+/** `first`, the element that holds `T`, and `U` behind it. */
+const before = (id: string, first: string, more = "") => process("P", `<bpmn:startEvent id="Start"/>${first}${task("U")}<bpmn:endEvent id="End"/>${flow("Start", id)}${flow(id, "U")}${flow("U", "End")}${more}`);
+/** `first`, from which the instance goes to `U` where `A` has the entry and else to `V`. */
+const choosing = (id: string, first: string) => process("P", `<bpmn:startEvent id="Start"/>${first}${task("U")}${task("V")}<bpmn:endEvent id="End"/>${flow("Start", id)}
+  <bpmn:sequenceFlow id="${id}_U" sourceRef="${id}" targetRef="U">${expression("conditionExpression", "${A == 'anna'}")}</bpmn:sequenceFlow>${flow(id, "V")}${flow("U", "End")}${flow("V", "End")}`);
+
+test("under CIB a Sub-Process passes an entry on through every one around it, and the outermost where it ends is told with the name it has there", async () => {
+  const nested = (outer: string, inner: string) => before("Outer", within("Outer",
+    within("Inner", task("T", extended(field("A"))) + flow("InnerIn", "T") + flow("T", "InnerOut"), extended(inner)) + flow("OuterIn", "Inner") + flow("Inner", "OuterOut"), extended(outer)));
+  const ends = (name: string) => [{ name: "A", by: [{ kind: "input", scope: "Outer", name }], readBy: [] }];
+  for (const { outer, inner, lost, left } of [
+    { outer: mapped(takes("A")), inner: mapped(takes("A"), writes("A", "${A}")), lost: ends("A"), left: [] },
+    { outer: mapped(takes("Kept")), inner: mapped(takes("A"), writes("Kept", "${A}")), lost: ends("Kept"), left: [] },
+    { outer: mapped(takes("A"), writes("Kept", "Dear ${A}")), inner: mapped(takes("A"), writes("A", "${A}")), lost: [], left: [["Kept", "Dear anna"]] },
+    { outer: mapped(takes("A")), inner: mapped(takes("A"), writes("A", "${A}"), writes("Kept", "${A}")), lost: [], left: [["Kept", "anna"]] },
+  ]) {
+    const { tasks, open, complete, values } = await started(cib, nested(outer, inner));
+    assert.deepEqual(tasks[0]?.lostEntries, lost, outer + inner);
+    assert.equal(await complete((await open())[0]!, { A: "anna" }), "committed");
+    assert.deepEqual(await values((await open())[0]!, "A", "Kept"), left, outer + inner);
+  }
+});
+
+test("under CIB an entry ends with the Sub-Process that has inputs both of its name and of the item to which the task copies it", async () => {
+  const body = (inputs: string) => before("Sub", within("Sub", task("T", twoOutputs(copied("A", "Far") + copied("B", "Near"))) + flow("SubIn", "T") + flow("T", "SubOut"), extended(inputs)))
+    .replace('<bpmn:startEvent id="Start"/>', '<bpmn:property id="Far"/><bpmn:property id="Near"/><bpmn:startEvent id="Start"/>');
+  for (const { inputs, lost, left } of [
+    { inputs: mapped(takes("A"), takes("Far")), lost: [{ name: "A", by: [{ kind: "input", scope: "Sub", name: "Far" }], readBy: [] }], left: [["B", "bert"], ["Near", "bert"]] },
+    { inputs: mapped(takes("A")), lost: [], left: [["B", "bert"], ["Far", "anna"], ["Near", "bert"]] },
+  ]) {
+    const { tasks, open, complete, values } = await started(cib, body(inputs));
+    assert.deepEqual(tasks[0]?.lostEntries, lost, inputs);
+    assert.equal(await complete((await open())[0]!, { A: "anna", B: "bert" }), "committed");
+    assert.deepEqual(await values((await open())[0]!, "A", "B", "Far", "Near"), left, inputs);
+  }
+});
+
+test("under CIB an entry named like the element of a loop ends with its round, where the loop's completion condition can still read it", async () => {
+  const until = expression("completionCondition", "${A == 'anna'}");
+  for (const isSequential of [true, false]) for (const isRead of [true, false]) for (const scope of [null, "Sub"]) {
+    const looped = loop(isSequential, isRead ? until : "", overItems);
+    const body = scope === null ? before("T", task("T", extended(field("A")) + looped))
+      : before("Sub", within("Sub", task("T", extended(field("A"))) + flow("SubIn", "T") + flow("T", "SubOut"), looped));
+    const { tasks, open, complete, values } = await started(cib, body, items);
+    assert.deepEqual(tasks[0]?.lostEntries, [{ name: "A", by: [{ kind: "loopElement", scope, name: "A" }], readBy: isRead ? ["loopCondition"] : [] }]);
+    for (let round = 0; round < (isRead ? 1 : 2); round += 1) assert.equal(await complete((await open())[0]!, { A: "anna" }), "committed");
+    const [next] = await open();
+    assert.equal(next?.elementId, "U", "the condition has read the entry, or every round is over");
+    assert.deepEqual(await values(next!, "A"), []);
+  }
+});
+
+test("under CIB the conditions on the flows leaving the task or its Sub-Process still read an entry that ends with it", async () => {
+  const [flowDefault, conditional] = [(id: string, text: string) => text.replace(`id="${id}"`, `id="${id}" default="${id}_V"`), ["flowCondition"]];
+  for (const { body, by } of [
+    { body: choosing("T", flowDefault("T", task("T", extended(field("A") + mapped(takes("A")))))), by: { kind: "input", scope: null, name: "A" } },
+    { body: choosing("T", flowDefault("T", task("T", extended(field("A") + mapped(writes("A", "fixed")))))), by: { kind: "output", target: "A", from: null } },
+    { body: choosing("Sub", flowDefault("Sub", within("Sub", task("T", extended(field("A"))) + flow("SubIn", "T") + flow("T", "SubOut"), extended(mapped(takes("A")))))), by: { kind: "input", scope: "Sub", name: "A" } },
+  ]) {
+    const { tasks, open, complete } = await started(cib, body);
+    assert.deepEqual(tasks[0]?.lostEntries, [{ name: "A", by: [by], readBy: conditional }], body);
+    assert.equal(await complete((await open())[0]!, { A: "anna" }), "committed");
+    assert.deepEqual((await open()).map(({ elementId }) => elementId), ["U"], body);
+  }
+});
+
+test("under CIB a Conditional Event around the task still sees an entry that an output parameter writes over", async () => {
+  const seeing = `<bpmn:subProcess id="Seeing" triggeredByEvent="true"><bpmn:startEvent id="Seen" isInterrupting="false"><bpmn:conditionalEventDefinition>${expression("condition", "${A == 'anna'}")}</bpmn:conditionalEventDefinition></bpmn:startEvent>
+    ${task("W")}<bpmn:endEvent id="Done"/>${flow("Seen", "W")}${flow("W", "Done")}</bpmn:subProcess>`;
+  const { tasks, open, complete } = await started(cib, before("T", task("T", extended(field("A") + mapped(writes("A", "fixed")))), seeing), [{ name: "A", value: { kind: "string", value: "0" } }]);
+  assert.deepEqual(tasks.find(({ elementId }) => elementId === "T")?.lostEntries, [{ name: "A", by: [{ kind: "output", target: "A", from: null }], readBy: ["conditionalEvent"] }]);
+  assert.equal(await complete((await open())[0]!, { A: "anna" }), "committed");
+  assert.deepEqual((await open()).map(({ elementId }) => elementId).sort(), ["U", "W"]);
+});
+
+test("nothing is told of an entry that stays in an item which a Sub-Process declares, as the model says there", async () => {
+  const declaring = before("Sub", within("Sub", task("T", twoOutputs(copied("A", "Far") + copied("B", "Far")).replace(copied("B", "Far"), copied("B", "Near"))) + flow("SubIn", "T") + flow("T", "SubOut"),
+    '<bpmn:property id="Far"/><bpmn:property id="Near"/>'));
+  const { tasks, open, complete } = await started(standard, declaring);
+  assert.deepEqual(tasks[0]?.lostEntries, []);
+  assert.equal(await complete((await open())[0]!, { A: "anna", B: "bert" }), "committed");
+});
+
+for (const profile of [cib, "cibseven-2.2.0-scope-chain"]) {
+  test(`${profile}: a form field named like a counter of a loop around it is told, since the engine takes no entry for it`, async () => {
+    const three = expression("loopCardinality", "3");
+    for (const name of ["loopCounter", "nrOfInstances", "nrOfActiveInstances", "nrOfCompletedInstances"]) for (const isSequential of [true, false]) {
+      const own = before("T", task("T", extended(field(name)) + loop(isSequential, three)));
+      const around = before("Sub", within("Sub", task("T", extended(field(name))) + flow("SubIn", "T") + flow("T", "SubOut"), loop(isSequential, three)));
+      for (const [body, holder] of [[own, "T"], [around, "Sub"]] as const) {
+        const { tasks, open, complete } = await started(profile, body);
+        assert.deepEqual(tasks[0]?.counterFields, [{ name, loop: holder }]);
+        assert.deepEqual(tasks[0]?.lostEntries, []);
+        const [first] = await open();
+        assert.equal(await complete(first!, { [name]: "x" }), "unsupported");
+        assert.deepEqual((await open())[0], first, "and the task stays open");
+        assert.equal(await complete(first!), "committed", "a program that leaves the name out completes it");
+      }
+    }
+  });
+}
+
+test("a form field named like a loop counter is taken outside a loop, and inside one where an input parameter of the task has the name", async () => {
+  const shielded = before("Sub", within("Sub", task("T", extended(field("loopCounter") + mapped(takes("loopCounter")))) + flow("SubIn", "T") + flow("T", "SubOut"), loop(true, expression("loopCardinality", "2"))));
+  for (const body of [before("T", task("T", extended(field("loopCounter")))), shielded]) {
+    const { tasks, open, complete } = await started(cib, body);
+    assert.deepEqual(tasks[0]?.counterFields, []);
+    assert.equal(await complete((await open())[0]!, { loopCounter: "x" }), "committed");
+  }
+});
+
+test("under the standard a parameter that reads no Data Output needs a value of that name from whoever completes the task", async () => {
+  const { tasks, open, complete, refused } = await started(standard, followed(twoOutputs(copied("A", "Far") + copied("B", "Far"), writes("Near", "${Other}"))));
+  assert.deepEqual(tasks[0]?.undeclaredReads, [{ name: "Other", target: "Near" }]);
+  assert.deepEqual(tasks[0]?.expectedEntries?.names, ["A", "B", "Other"]);
+  const [first] = await open();
+  assert.equal(await complete(first!, { A: "anna", B: "bert" }), CompletionRefusalReason.EntriesExpected);
+  assert.deepEqual(refused.map(({ code }) => code), ["unknown-variable"]);
+  assert.equal(await complete(first!, { A: "anna", B: "bert", Other: "chris" }), "committed");
+});
+
+test("the refusal of a completion names the values that the task's outputs read and that nothing gives, whichever output reads them first", async () => {
+  const calling = (inside: string) => before("Call", '<bpmn:callActivity id="Call" calledElement="Called"/>') +
+    process("Called", straight(inside, '<bpmn:property id="Far"/>').replaceAll("Start", "Begin").replaceAll("End", "Finish"));
+  const both = copied("A", "Far") + copied("B", "Far");
+  const known = [{ name: "B", value: { kind: "string", value: "held" } }] as const;
+  for (const { body, variables, given, missing } of [
+    { body: followed(twoOutputs(both)), variables: [], given: {}, missing: ["A", "B"] },
+    { body: followed(twoOutputs(both)), variables: known, given: {}, missing: ["A"] },
+    { body: followed(twoOutputs(both, writes("Near", "Dear ${A}"))), variables: [], given: { B: "bert" }, missing: ["A"] },
+    { body: followed(twoOutputs(both, writes("Near", "${Other}"))), variables: [], given: { A: "anna", B: "bert" }, missing: ["Other"] },
+    { body: calling(twoOutputs(both, writes("Far", "${A}"))), variables: known, given: {}, missing: ["A", "B"] },
+  ]) {
+    const { open, answer } = await started(cib, body, variables);
+    const [first] = await open();
+    const { reason, names } = await answer(first!, given);
+    assert.deepEqual([reason, [...names ?? []].sort()], [CompletionRefusalReason.EntriesExpected, missing], body);
+  }
+});
+
+test("a later step that lacks a value is told without a name, since no entry of the task is missing", async () => {
+  const later = before("T", task("T", twoOutputs(copied("A", "Far") + copied("B", "Far")))).replace('<bpmn:userTask id="U" camunda:candidateGroups="reviewers">', '<bpmn:userTask id="U" camunda:assignee="${nobody}">');
+  const { open, answer } = await started(cib, later.replace('<bpmn:startEvent id="Start"/>', '<bpmn:property id="Far"/><bpmn:startEvent id="Start"/>'));
+  const { reason, names } = await answer((await open())[0]!, { A: "anna", B: "bert" });
+  assert.deepEqual([reason, names], [null, undefined]);
 });

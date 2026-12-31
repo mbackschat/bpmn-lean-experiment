@@ -164,11 +164,12 @@ function sourceNames(entry: Mapping): readonly string[] {
 
 /**
  * What the text of a mapping's source tells people: `plain`, the name whose value it passes on unchanged, `null` where it computes or is
- * fixed, and the `names` in it, of which `any` says that they are not all. `sourceReads` counts a JUEL text as reading every name; an
- * admitted one reads only the names in it, because the objects that find a variable by another way, such as `execution`, are refused
- * (`juelName`). Lean has no counterpart, since nothing is admitted or run by it.
+ * fixed, and the `names` in it, of which `any` says that they are not all. Without a value for each of the `needed` no evaluation succeeds,
+ * while another name can stand in a branch not taken. `sourceReads` counts a JUEL text as reading every name; an admitted one reads only
+ * the names in it, because the objects that find a variable by another way, such as `execution`, are refused (`juelName`). Lean has no
+ * counterpart, since nothing is admitted or run by it.
  */
-export type NamesInSource = Readonly<{ plain: string | null; names: readonly string[]; any: boolean }>;
+export type NamesInSource = Readonly<{ plain: string | null; names: readonly string[]; any: boolean; needed: readonly string[] }>;
 
 export function namesInSource(source: MappingSource): NamesInSource {
   switch (source.tag) {
@@ -185,29 +186,33 @@ export function namesInSource(source: MappingSource): NamesInSource {
           case ParameterNodeTag.Map:
             return node.entries.map((entry) => namesInExpression(entry.keyValue));
           case ParameterNodeTag.Script:
-            return [{ plain: null, names: [], any: true }];
+            return [{ plain: null, names: [], any: true, needed: [] }];
         }
         return assertNever(node);
       });
-      return { plain: null, names: parts.flatMap(({ names }) => names), any: parts.some(({ any }) => any) };
+      return { plain: null, names: parts.flatMap(({ names }) => names), any: parts.some(({ any }) => any), needed: parts.flatMap(({ needed }) => needed) };
     }
   }
   return assertNever(source);
 }
 
-function namesInExpression(expression: Expression): NamesInSource {
+export function namesInExpression(expression: Expression): NamesInSource {
   switch (expression.tag) {
     case ExpressionTag.Variable:
-      return { plain: expression.name, names: [expression.name], any: false };
-    case ExpressionTag.Juel:
-      return { plain: null, names: expression.nodes.flatMap((node) => juelNode(outsideInstances, node).name ?? []), any: false };
+      return { plain: expression.name, names: [expression.name], any: false, needed: [expression.name] };
+    case ExpressionTag.Juel: {
+      const stated = expression.nodes.map((node) => juelNode(outsideInstances, node));
+      const visited = alwaysVisited(stated);
+      const named = (among: readonly NodeReading[]): readonly string[] => among.flatMap(({ name }) => name ?? []);
+      return { plain: null, names: named(stated), any: false, needed: named(stated.filter((_node, position) => visited.has(position))) };
+    }
     case ExpressionTag.Literal:
     case ExpressionTag.SimpleBoolean:
     case ExpressionTag.Foreign:
     case ExpressionTag.Unread:
     case ExpressionTag.Script: {
       const { names, all } = expressionReads(expression);
-      return { plain: null, names, any: all };
+      return { plain: null, names, any: all, needed: names };
     }
   }
   return assertNever(expression);

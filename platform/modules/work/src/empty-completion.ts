@@ -31,7 +31,7 @@ export type EmptyCompletionOptions = Readonly<{
 /**
  * What completing `task` without entries means beyond its end, `undefined` where nothing. A task of a called process is judged
  * by the file that brought it. Nobody can tell of one whose process stands in the caller's own file, since nothing here names it; the
- * engine then refuses by itself where a value is missing (`CompletionRefusalReason.EntriesExpected`). Throws a `WorkTaskNeedsNotKnownError` while the engine or the store of
+ * engine then refuses by itself where a value is missing (`CompletionRefusalReason.EntriesExpected`) and names it. Throws a `WorkTaskNeedsNotKnownError` while the engine or the store of
  * the definitions does not answer.
  */
 export function emptyCompletion({ userTask, gateway, catalogs }: EmptyCompletionOptions): (task: ActorVisibleSystemWorkTask) => Promise<PublicEmptyCompletion | undefined> {

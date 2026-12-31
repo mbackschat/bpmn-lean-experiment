@@ -16,15 +16,15 @@ export function rejectedCompletionMessage({ actionId, engineResult }: RejectedCo
     case "notTaken":
       return "The Process instance is busy and did not take the completion. Nothing was changed; you can complete the task again.";
     case "semantic": {
-      const { outcome, reason } = engineResult;
-      const message = withoutEntries ? refusalWithoutEntries(engineResult) : reason === undefined ? outcomeMessage(outcome) : reasonMessage(reason);
+      const { outcome, reason, names } = engineResult;
+      const message = withoutEntries ? refusalWithoutEntries(engineResult) : reason === undefined ? outcomeMessage(outcome) : reasonMessage(reason, names);
       // The platform's log names the refusal by this action, with the engine's own code.
       return /tell whoever/iu.test(message) ? `${message} Name action ${actionId} to them.` : message;
     }
   }
 }
 
-function reasonMessage(reason: CompletionRefusalReason): string {
+function reasonMessage(reason: CompletionRefusalReason, names: readonly string[] | undefined): string {
   switch (reason) {
     case CompletionRefusalReason.TaskNotOpen:
       return "This task is no longer open: it was completed already, or the Process went on without it. Nothing you entered was taken. Copy what you want to keep, then go back to the tasks to see what is open now.";
@@ -45,7 +45,7 @@ function reasonMessage(reason: CompletionRefusalReason): string {
     case CompletionRefusalReason.KeyNotText:
       return `After this task the Process instance would ${waitWithoutKey(reason)} Nothing was changed, and the task stays open. If the task asks for the value, enter it; if it does not or that does not help, tell whoever maintains the process model ${keyBeforeWait}.`;
     case CompletionRefusalReason.EntriesExpected:
-      return entriesExpectedMessage;
+      return entriesExpectedMessage(names);
   }
 }
 

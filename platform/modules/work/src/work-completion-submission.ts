@@ -71,6 +71,8 @@ type EngineCompletionResult =
       outcome: "committed" | "rolledBack" | "rejected" | "semanticFailure" | "unsupported";
       /** Why it was refused, `null` where no reason of the contract fits. */
       reason?: CompletionRefusalReason | null;
+      /** The values that were missing, where the reason is that. */
+      names?: readonly string[];
     }>
   | Readonly<{
       kind: "processClosed";
@@ -306,7 +308,7 @@ function classifyEngineResult(
         case "rejected":
         case "semanticFailure":
         case "unsupported":
-          return { kind: "semanticRejected", outcome: result.outcome, ...(result.reason === undefined || result.reason === null ? {} : { reason: result.reason }) };
+          return { kind: "semanticRejected", outcome: result.outcome, ...(result.reason === undefined || result.reason === null ? {} : { reason: result.reason }), ...(result.names === undefined ? {} : { names: result.names }) };
       }
     case "processClosed":
       return result.receipt.processInstanceId === binding.task.hostingProcessInstanceId

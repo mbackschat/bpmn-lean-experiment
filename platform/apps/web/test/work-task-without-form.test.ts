@@ -91,8 +91,8 @@ test("a value that the model expects and copies nowhere is named, and nothing is
 
 test("a value that the model computes from an entry is told as computed, and never that the entry goes nowhere", () => {
   const html = (...computed: string[]) => render({ ...claimed, emptyCompletion: { kind: "takesOver", values: [], computed, copiedNowhere: [], version: "v1" } });
-  assert.match(html("Far"), /<p>The process model computes what Far holds once the task is completed, and that replaces what it holds now\.<\/p>/u);
-  assert.match(html("Far", "Near"), /computes what Far and Near hold once the task is completed, and that replaces what they hold now\./u);
+  assert.match(html("Far"), /<p>The process model computes what Far holds once the task is completed, and that replaces whatever it holds now\.<\/p>/u);
+  assert.match(html("Far", "Near"), /computes what Far and Near hold once the task is completed, and that replaces whatever they hold now\./u);
   assert.doesNotMatch(html("Far"), /nowhere|takes over|gets the value/u);
 });
 
@@ -183,6 +183,7 @@ test("a refusal never asks a person who entered nothing for other entries, and n
     assert.equal(/tell whoever/iu.test(message), message.includes("Name action 7f3a to them"));
   }
   assert.match(semantic("rejected", "entriesExpected"), /^The engine expects a value at this point that this page has no field for\. Nothing was changed, and the task stays open\..* can cancel the Process instance .*\. Release the task, .* and tell whoever maintains the process model\. Name action/u);
+  assert.match(messageOf({ kind: "semantic", outcome: "rolledBack", reason: "entriesExpected", names: ["Out", "Other"] }), /^The engine expects a value for Out and Other at this point that this page has no field for\. /u);
   assert.match(semantic("rejected", "taskNotOpen"), /^This task is no longer open/u);
   assert.match(semantic("rolledBack"), /because an output of the task itself or a later step failed/u);
   assert.match(messageOf({ kind: "processClosed" }), /Your completion was not taken\. Ask an operator if the work is still needed\.$/u);
