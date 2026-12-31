@@ -207,8 +207,8 @@ Migration 0051 adds three empty tables: what a version declares and calls, with 
 
 The engine ignores `camunda:failedJobRetryTimeCycle` at a Manual Task and at its loop, [as CIB does](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-lim-0219--cib-reads-no-retry-cycle-at-a-manual-task). No migration belongs to it.
 
-- A version deployed earlier whose file states such a cycle can no longer be started: the start is refused with `host.deployment.programChanged`. Deploy the same file again and start the new version. The page of the version says so too, as of every version that the engine keeps otherwise than it now reads its file.
-- Its running instances go on with the cycle, as do its Timer starts and Message starts and the callers deployed before.
+- A version deployed earlier whose file states such a cycle can no longer be started: the start is refused with `host.deployment.programChanged`. Deploy the same file again and start the new version. The page of the version says so too, as of every version that the engine keeps otherwise than it now reads its file, unless the engine does not answer the page within a second.
+- Its running instances go on with the cycle, as do its Timer starts and the callers deployed before. A Message start sent through Product 2 is refused like any other start, and an accepted one that is repeated keeps its answer.
 - `GET /api/v1/definitions/{processId}/versions/{version}/notices` has the new optional field `isRegisteredOtherwise`, always `true`, for such a version.
 
 ### Scripts in instances with much text
