@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
+import type { PublicStoppedInstances } from "@bpmn-lean/platform-contracts";
 import type { ReactElement } from "react";
 
 import { pageOf, visibleBrowser } from "./hook-page.ts";
@@ -113,7 +114,10 @@ test("an incident that goes because its instance stopped is followed by the stop
   page.state.snapshot = { incidents: [] };
   await page.pass(30_000);
   assert.deepEqual([page.props().incidents, page.props().stopped], [[], page.state.stopped]);
-  const stopped = { count: 1, named: [{ instance: { processInstanceId: "order-1" } }], nextCursor: null, everyInstance: true };
+  const stopped: PublicStoppedInstances = { count: 1, nextCursor: null, everyInstance: true, named: [{
+    instance: { processInstanceId: "order-1", definition: { processId: "Order", version: 1, sourceSha256: "a".repeat(64) } },
+    stopped: "stoppedByEngine", stopReason: "waitingInstancesFull", noticedAt: "2026-12-28T12:00:20.000Z",
+  }] };
   page.state.stopped = stopped;
   await page.pass(30_000);
   assert.deepEqual(page.props().stopped, stopped, "nobody had to open the page again");
@@ -138,7 +142,8 @@ async function open(t: TestContext, snapshot: object = { incidents: [] }, isAway
   t.mock.timers.reset();
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: opened });
   const browser = visibleBrowser(t);
-  const state = { snapshot, isAway, lists: 0, parts: 0, unknown: 0, part: { instances: [] }, stopped: { count: 0, named: [], nextCursor: null, everyInstance: true }, stoppedReadings: 0 };
+  const stopped: PublicStoppedInstances = { count: 0, named: [], nextCursor: null, everyInstance: true };
+  const state = { snapshot, isAway, lists: 0, parts: 0, unknown: 0, part: { instances: [] }, stopped, stoppedReadings: 0 };
   let pending: Promise<void> | null = null;
   const answered = async <Answer>(answer: () => Answer): Promise<Answer> => {
     await pending;
