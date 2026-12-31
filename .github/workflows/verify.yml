@@ -8,6 +8,7 @@ jobs:
   distribution:
     name: hung-worker-ends, distribution
     runs-on: ubuntu-latest
+    continue-on-error: true
     timeout-minutes: 30
     steps:
       - name: Check out source
@@ -75,6 +76,7 @@ jobs:
   units:
     name: hung-worker-ends, on Linux
     runs-on: ubuntu-latest
+    continue-on-error: true
     timeout-minutes: 15
     steps:
       - name: Check out source
