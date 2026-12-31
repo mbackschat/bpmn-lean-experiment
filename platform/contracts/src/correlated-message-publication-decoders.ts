@@ -172,21 +172,26 @@ function decodeOutcome(value: unknown): DefinitionCorrelatedMessageOutcome {
   switch (kind) {
     case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoMatch:
     case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous:
-    case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable:
       requireExactKeys(value, `${kind} outcome`, ["kind"]);
       return { kind };
+    case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable:
+      requireExactKeys(value, `${kind} outcome`, ["kind", "target"]);
+      return { kind, target: decodeTargetOrNone(readOwn(value, "target"), `${kind} target`) };
     case DefinitionCorrelatedMessageSemanticOutcomeKind.Committed:
     case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoLongerWaiting:
       requireExactKeys(value, `${kind} outcome`, ["kind", "target"]);
       return { kind, target: decodeTarget(readOwn(value, "target"), `${kind} target`) };
     case DefinitionCorrelatedMessageSemanticOutcomeKind.Refused: {
       requireExactKeys(value, `${kind} outcome`, ["kind", "refusal", "target"]);
-      const target = readOwn(value, "target");
-      return { kind, target: target === null ? null : decodeTarget(target, `${kind} target`), refusal: decodeEngineRefusal(readOwn(value, "refusal"), "refusal") };
+      return { kind, target: decodeTargetOrNone(readOwn(value, "target"), `${kind} target`), refusal: decodeEngineRefusal(readOwn(value, "refusal"), "refusal") };
     }
     default:
       throw new TypeError("semantic outcome.kind is not public");
   }
+}
+
+function decodeTargetOrNone(value: unknown, label: string): Readonly<{ processInstanceId: string }> | null {
+  return value === null ? null : decodeTarget(value, label);
 }
 
 function decodeTarget(value: unknown, label: string): Readonly<{ processInstanceId: string }> {

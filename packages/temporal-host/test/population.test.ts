@@ -294,7 +294,7 @@ test("a publication two chains refuse answers the least refusal code, not the fi
     { workflowId: "W2", scan: { kind: "refused", refusal: { kind: "unsupported", code: "correlation-key-empty" } } },
   ] });
   assert.deepEqual(takeAnswer(answered, ticket)?.[1],
-    { commandId: "p", ordinal: 1, atMs: 0, resolution: { kind: "unsupported", code: "correlation-key-empty" }, chain: null });
+    { commandId: "p", ordinal: 1, atMs: 0, resolution: { kind: "unsupported", code: "correlation-key-empty" }, chain: "W2" }, "with the chain that has it");
 });
 
 test("a caller whose chain configuration differs from the ingress's is refused, never run under the other", () => {

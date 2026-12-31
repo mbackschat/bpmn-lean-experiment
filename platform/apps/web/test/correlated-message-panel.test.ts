@@ -188,8 +188,13 @@ test("a Message that the engine refused says that nothing changed, why, and that
 
 test("an instance that went on, a key without a value and a busy engine each say what is left to do", () => {
   assert.match(outcome({ kind: RejectedNoLongerWaiting, target }), /No Process changed\. Process instance <code>semantic-instance-42<\/code> went on or ended before the Message reached it.*“New command”/u);
-  const unreadable = outcome({ kind: RejectedKeyUnreadable });
+  const unreadable = outcome({ kind: RejectedKeyUnreadable, target: null });
   assert.match(unreadable, /An instance of this version waits for this Message and has no text to compare the value with/u);
+  assert.match(unreadable, /Which instance it is could not be found out\./u);
+  const named = outcome({ kind: RejectedKeyUnreadable, target });
+  assert.match(named, /Process instance <code>semantic-instance-42<\/code> waits for this Message and has no text to compare the value with/u);
+  assert.match(named, /no instance of this version gets it.*“New command”/u);
+  assert.doesNotMatch(named, /could not be found out/u);
   assert.match(unreadable, /no instance of this version gets it.*“New command”/u);
   const { NotTaken, NotAccepted, Indeterminate } = DefinitionCorrelatedMessageResolutionKind;
   const commandId = "command/42";
@@ -222,6 +227,15 @@ test("sending again takes the result of the sending before away, also where no a
   assert.match(told(), /No answer came back\./u);
   assert.doesNotMatch(told(), /Delivered to one matching Process/u);
   page.leave();
+});
+
+test("the instance that waits without a key is opened from the answer", () => {
+  const opened: unknown[] = [];
+  const publication = semantic({ kind: RejectedKeyUnreadable, target });
+  const element = (CorrelatedMessagePublicationResult as (own: object) => ReactElement<{ children: unknown }>)({ publication, onOpenInstance: (...given: unknown[]) => opened.push(given) });
+  const button = (element.props.children as readonly unknown[]).find((child) => typeof child === "object" && child !== null && "props" in child && "onPress" in (child as ReactElement<object>).props) as ReactElement<{ onPress: () => void }>;
+  button.props.onPress();
+  assert.deepEqual(opened, [[{ processInstanceId: "semantic-instance-42", definition: base.definition }, false]]);
 });
 
 test("shows correlation unavailability as a status distinct from a failed request", () => {

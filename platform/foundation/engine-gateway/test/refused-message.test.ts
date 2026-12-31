@@ -77,9 +77,12 @@ test("a Message that leads to more steps at once than the engine publishes is re
   assert.deepEqual(await publish("first"), refused("first", 1, { outcome: "unsupported", code: "host.capacity.publicationBatch", reason: "tooManySteps" }));
 });
 
-test("a waiting instance whose key has no value to compare keeps the Message from everybody and is told as that", async () => {
-  const { publish } = await waiting(async () => await scenarioBytes("message-key-correlation/tasked-key.bpmn"), false);
-  assert.deepEqual(await publish("first"), { kind: "semantic", commandId: "first", ingressOrdinal: 1, outcome: { kind: "rejectedKeyUnreadable" } });
+test("a waiting instance whose key has no value to compare keeps the Message from everybody and is named", async () => {
+  const { publish, answering } = await waiting(async () => await scenarioBytes("message-key-correlation/tasked-key.bpmn"), false);
+  const told = (ingressOrdinal: number, target: object | null) => ({ kind: "semantic", commandId: "first", ingressOrdinal, outcome: { kind: "rejectedKeyUnreadable", target } });
+  assert.deepEqual(await publish("first"), told(1, { processInstanceId: "I" }));
+  assert.deepEqual(await publish("first"), told(2, { processInstanceId: "I" }), "the engine keeps which one it was");
+  for (const chain of [null, "of nobody"]) assert.deepEqual(await publish("first", answering({ kind: "unsupported", code: "correlation-key-empty" }, chain)), told(4, null));
 });
 
 test("an instance that went on, ended or changed its key before the Message reached it is told as no longer waiting", async () => {

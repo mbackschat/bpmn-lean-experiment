@@ -13,6 +13,7 @@ import {
   EnginePopulationCommandStatus,
   EnginePopulationResolutionKind,
   engineHostRefusalCodes,
+  engineInstanceIdAt,
   engineKeyUnreadableCodes,
   engineNoLongerWaitingCodes,
   publishEngineMessage,
@@ -34,6 +35,9 @@ import { needsOperator } from "./diagnosed-population.js";
 import type { GatewayContext } from "./gateway-context.js";
 import { codeWord, engineRefusal } from "./refusal-reason.js";
 import { recompileStoredDefinition, type StoredDefinitionVersion } from "./stored-definition.js";
+
+/** How long the answer to a Message waits for the name of the instance that kept it from all. */
+const keylessAskedMs = 2_000;
 
 type DefinitionSourceOverlaySelection = EngineSourceOverlaySelection;
 
@@ -163,7 +167,7 @@ function resolved(resolution: DefinitionCorrelatedMessageResolution): Definition
   return { status: DefinitionCorrelatedMessagePublicationStatus.Resolved, resolution };
 }
 
-function publicationResult(commandId: string, published: EnginePopulationCommandAnswer): DefinitionCorrelatedMessagePublicationResult {
+function publicationResult(commandId: string, published: EnginePopulationCommandAnswer, keyless: string | null): DefinitionCorrelatedMessagePublicationResult {
   switch (published.status) {
     case EnginePopulationCommandStatus.IdentityConflict:
       return { status: DefinitionCorrelatedMessagePublicationStatus.IdentityConflict };
@@ -179,14 +183,14 @@ function publicationResult(commandId: string, published: EnginePopulationCommand
       break;
   }
   const { ingressOrdinal, resolution } = published.result;
-  const outcome = outcomeOf(resolution);
+  const outcome = outcomeOf(resolution, keyless);
   return outcome === null
     ? { status: DefinitionCorrelatedMessagePublicationStatus.IntegrityFailure, evidence: "An executions-only publication answered with a fan-out." }
     : resolved({ kind: DefinitionCorrelatedMessageResolutionKind.Semantic, commandId, ingressOrdinal, outcome });
 }
 
-/** The engine's settled answer; `null` for a fan-out, which no publication to one waiting instance has. */
-function outcomeOf(resolution: EnginePopulationResolution): DefinitionCorrelatedMessageOutcome | null {
+/** The engine's settled answer, with the instance `keyless` that waits without a readable key; `null` for a fan-out, which no publication to one waiting instance has. */
+function outcomeOf(resolution: EnginePopulationResolution, keyless: string | null): DefinitionCorrelatedMessageOutcome | null {
   switch (resolution.kind) {
     case EnginePopulationResolutionKind.Committed:
       return { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed, target: { processInstanceId: resolution.target.processInstanceId } };
@@ -204,7 +208,7 @@ function outcomeOf(resolution: EnginePopulationResolution): DefinitionCorrelated
     case EnginePopulationResolutionKind.Rejected:
     case EnginePopulationResolutionKind.Unsupported:
       return engineKeyUnreadableCodes.includes(resolution.code)
-        ? { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable }
+        ? { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable, target: keyless === null ? null : { processInstanceId: keyless } }
         : { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target: null, refusal: engineRefusal(resolution.kind, resolution.code) };
     case EnginePopulationResolutionKind.FanOut:
       return null;
@@ -281,6 +285,14 @@ export class BpmnDefinitionCorrelatedMessageGateway implements DefinitionCorrela
         resolution: { kind: DefinitionCorrelatedMessageResolutionKind.Indeterminate, commandId: request.commandId },
       };
     }
-    return publicationResult(request.commandId, published);
+    return publicationResult(request.commandId, published, await this.#keyless(published));
+  }
+
+  /** The instance whose wait has no readable key and so kept the Message from all; the answer stands without it where nobody tells. */
+  async #keyless(published: EnginePopulationCommandAnswer): Promise<string | null> {
+    if (published.status !== EnginePopulationCommandStatus.Resolved) return null;
+    const { resolution } = published.result;
+    return "code" in resolution && engineKeyUnreadableCodes.includes(resolution.code) && resolution.locator !== undefined
+      ? await engineInstanceIdAt(this.#context.host, resolution.locator, keylessAskedMs) : null;
   }
 }

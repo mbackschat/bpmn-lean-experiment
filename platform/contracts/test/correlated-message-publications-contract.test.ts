@@ -211,7 +211,8 @@ test("decodes each way in which a Message was not delivered, without host identi
   const refusal = { outcome: "unsupported", code: "host.capacity.pendingTimers", reason: CompletionRefusalReason.TooManyTimers } as const;
   const target = { processInstanceId: "process-instance-42" };
   const publications = [
-    semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable }),
+    semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable, target }),
+    semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable, target: null }),
     semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoLongerWaiting, target }),
     semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target, refusal }),
     semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target: null, refusal: { outcome: "rejected", code: "some-code" } }),
@@ -230,8 +231,9 @@ test("only a delivered Message has a status of success, and a status that asks f
   const semantic = (outcome: DefinitionCorrelatedMessageOutcome) =>
     correlatedMessagePublicationAnswer({ kind: Semantic, commandId: "command", ingressOrdinal: 1, outcome });
   assert.deepEqual(semantic({ kind: Committed, target }), { status: 200 });
-  for (const kind of [RejectedNoMatch, RejectedAmbiguous, RejectedKeyUnreadable] as const) assert.deepEqual(semantic({ kind }), { status: 409 }, kind);
+  for (const kind of [RejectedNoMatch, RejectedAmbiguous] as const) assert.deepEqual(semantic({ kind }), { status: 409 }, kind);
   assert.deepEqual(semantic({ kind: RejectedNoLongerWaiting, target }), { status: 409 });
+  assert.deepEqual(semantic({ kind: RejectedKeyUnreadable, target: null }), { status: 409 });
   assert.deepEqual(semantic({ kind: Refused, target, refusal: { outcome: "rejected", code: null } }), { status: 422 });
   assert.deepEqual(correlatedMessagePublicationAnswer({ kind: NotTaken, commandId: "command", code: "full" }), { status: 503, retryAfterSeconds: 5 });
   assert.deepEqual(correlatedMessagePublicationAnswer({ kind: NotAccepted, commandId: "command", code: "conflict" }), { status: 503 });

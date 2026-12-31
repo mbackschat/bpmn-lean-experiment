@@ -135,6 +135,8 @@ A start that the engine tells nothing of, after it may have been sent, is answer
 | `indeterminate` | `503` with `Retry-After` | Send the same request again. The Message may have been delivered, and it is not delivered twice |
 | `notAccepted` | `503` | Tell whoever runs the platform; this sending changed nothing and waiting alone does not help |
 
+`rejectedKeyUnreadable` means that an instance of the version waits for this Message with a correlation key that has no text, and that no instance gets it meanwhile. Its `target` names that instance, or one of them where there are several, and the page opens it. It is `null` where the engine does not tell the instance within two seconds, which changes nothing else in the answer.
+
 The engine keeps its `semantic` answer for the `commandId`, so a repeat gets the same status and the same body. A request without an answer within the server's time limit is `503/engineUnanswered` with `Retry-After` and an error body, and the same request again is as safe as after `indeterminate`. An error body also comes with `409/conflict` for a `commandId` used with other details, and with `503/correlationUnavailable` for an installation that delivers no Messages. A program tells the two bodies apart by `resolution` and `error`.
 
 The status carries the outcome because CIB Seven's does: it answers a Message that reached no instance with `400` (`MessageRestServiceImpl.java:75-76` of the [pinned source](SOURCES.md)), so a program that comes from there reads the status alone and would take a `200` for a delivery. It is `409` here and not `400`, since the request itself is right.

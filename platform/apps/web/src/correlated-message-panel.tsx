@@ -13,6 +13,7 @@ import type {
   DeployedDefinitionVersion,
   PublicCorrelatedMessageCapability,
   PublicMessageCatch,
+  PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
@@ -34,12 +35,16 @@ type CorrelatedMessageFailure = Readonly<{
 export type CorrelatedMessagePanelProps = Readonly<{
   api: CorrelatedMessageApi;
   definition: DeployedDefinitionVersion;
+  onOpenInstance?: OpenInstance;
 }>;
+
+type OpenInstance = (instance: PublicProcessInstanceIdentity, found: boolean) => void;
 
 /** Definition trigger for target-free Message correlation and exact retry identity. */
 export function CorrelatedMessagePanel({
   api,
   definition,
+  onOpenInstance,
 }: CorrelatedMessagePanelProps) {
   const [capabilities, setCapabilities] =
     useState<DefinitionCorrelatedMessageCapabilities | null>(null);
@@ -216,7 +221,7 @@ export function CorrelatedMessagePanel({
 
       {failure === null ? null : <CorrelatedMessageFailureNotice failure={failure} />}
       {publication === null ? null : (
-        <CorrelatedMessagePublicationResult publication={publication} />
+        <CorrelatedMessagePublicationResult publication={publication} {...(onOpenInstance === undefined ? {} : { onOpenInstance })} />
       )}
     </section>
   );
@@ -263,7 +268,8 @@ export function CorrelatedMessageCapability({
 /** Pure renderer for the closed user-visible resolution union. */
 export function CorrelatedMessagePublicationResult({
   publication,
-}: Readonly<{ publication: DefinitionCorrelatedMessagePublication }>) {
+  onOpenInstance,
+}: Readonly<{ publication: DefinitionCorrelatedMessagePublication; onOpenInstance?: OpenInstance }>) {
   const { resolution } = publication;
   switch (resolution.kind) {
     case DefinitionCorrelatedMessageResolutionKind.Semantic:
@@ -288,14 +294,18 @@ export function CorrelatedMessagePublicationResult({
               </p>
             </ResultFrame>
           );
-        case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable:
+        case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable: {
+          const { target } = resolution.outcome;
           return (
             <ResultFrame publication={publication} tone="rejected" title="A waiting instance has no key">
               <p>
-                No Process changed. An instance of this version waits for this Message and has no text to compare the value with, and while it waits so, no instance of this version gets it. The engine does not say which instance it is. Once that instance has a text there, went on or was cancelled, send the Message again with “New command”. Tell whoever maintains the process model.
+                No Process changed. {target === null ? "An instance of this version" : <>Process instance <code>{target.processInstanceId}</code></>} waits for this Message and has no text to compare the value with, and while it waits so, no instance of this version gets it.{target === null ? " Which instance it is could not be found out." : ""} Once that instance has a text there, went on or was cancelled, send the Message again with “New command”. Tell whoever maintains the process model.
               </p>
+              {target === null || onOpenInstance === undefined ? null
+                : <Button variant={ButtonVariant.Secondary} onPress={() => { onOpenInstance({ ...target, definition: publication.definition }, false); }}>View instance in Operations</Button>}
             </ResultFrame>
           );
+        }
         case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoLongerWaiting:
           return (
             <ResultFrame publication={publication} tone="rejected" title="No longer waiting">
