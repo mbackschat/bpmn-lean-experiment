@@ -25,7 +25,7 @@ const attempt = { get deadlineEpochMs() { return Date.now() + 10_000; } };
 
 /**
  * Each list as its Workers and its reader have it. The engine answers with one incident and one task for every instance but the
- * ones named `silent…`, with a held step for those named `held…`, and for those named `parallel…` with the three tasks of a review, or
+ * ones named `silent…` and those named `past…`, which have ended there, with a held step for those named `held…`, and for those named `parallel…` with the three tasks of a review, or
  * with none once it is in `reviewed`.
  */
 function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanceRepository, work: PostgresqlWorkRepository, reviewed: ReadonlySet<string>, sharing: Readonly<{ sharedForMs?: number }>) {
@@ -33,7 +33,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
   const incidentStep = new PostgresqlIncidentSnapshotRecoveryStep({
     runtime, maxIncidentsPerProcess: 10,
     gateway: {
-      observeIncidents: async ({ hostingProcessInstanceId: id }) => id.startsWith("silent") ? { status: "unavailable" } : {
+      observeIncidents: async ({ hostingProcessInstanceId: id }) => id.startsWith("silent") ? { status: "unavailable" } : id.startsWith("past") ? { status: "closed" } : {
         status: "observed", incidents: [failedEffect(id)], heldSteps: id.startsWith("held") ? [heldStep(id)] : [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [],
       },
     },
@@ -42,7 +42,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
   const workStep = new PostgresqlWorkSnapshotRecoveryStep({
     runtime, maxTasks: 10, ends: { hasKnownEnd: async () => false }, catalogs: { readHumanTaskCatalog: async () => null },
     gateway: {
-      observeOpenWork: async ({ hostingProcessInstanceId: id }) => id.startsWith("silent") ? { status: "unavailable" } : {
+      observeOpenWork: async ({ hostingProcessInstanceId: id }) => id.startsWith("silent") ? { status: "unavailable" } : id.startsWith("past") ? { status: "closed" } : {
         status: "open", unsupportedTasks: [],
         openUserTasks: (!id.startsWith("parallel") ? [1] : reviewed.has(id) ? [] : [1, 2, 3]).map((activation) => ({
           id: { processInstanceId: id, elementId: "Review", activation }, name: "Review", state: "active", metadata: { assignment: { candidates: [{ kind: "group", id: "reviewers" }] } },

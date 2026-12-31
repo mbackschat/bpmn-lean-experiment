@@ -118,12 +118,18 @@ The instance itself runs on, with its tasks and incidents, since the engine does
 
 A failing disk, or rows deleted by hand, can also take the record of an instance itself. Each instance has two such records, one for the open tasks and one for the operations. Where records for the tasks are gone, the Work page says that the platform lost its record of so many instances. The Incidents page says it of both, each with its own number. The server's log has a line about it. The lists go on with all other instances. The instances themselves run on in the engine.
 
-Meanwhile a task or an incident of a lost instance can be missing in these lists, and an entry that somebody looks for and that is not there is told as probably done, never as certainly done. The history of a lost instance is not available. The step metrics of every version say that they may be wrong by as many instances as lost their record for the operations.
+Meanwhile a task or an incident of a lost instance can be missing in these lists, and an entry that somebody looks for and that is not there is never told as certainly done: the answer names the lost record as a possible cause. The history of a lost instance is not available. The step metrics of every version say that they may be wrong by as many instances as lost their record for the operations.
 
 1. **Check the disk and copy the database as it is now** before anything else.
-2. **Have the instances recorded again.** Product 2 keeps the confirmed start of each instance in a table of its own and makes both records from it. The first statement below asks for that again wherever one of the two is gone, and names the instances. The recovery Workers then record and read them like new ones, and their tasks and incidents are in the lists again. An instance that has ended is recorded too, and its history is read as far as Temporal still keeps it.
-3. **Decide about the rest.** Where the start is gone as well, only [a backup from before the loss](#putting-back-product-2s-database) brings an instance back. It is for the whole database and loses what the backup lacks.
-4. **Say that the loss is dealt with.** Product 2 only knows how many records were lost and not whose, so it cannot see that they were made again. Run the second statement below when the instances of step 2 are in the lists again and you have decided about the rest. Both pages then stop telling of these records, and the server says of an entry that is not in its lists that it is gone, as before the loss. Records that are lost later are told again. If you run it too early, nobody is told of what is still missing.
+2. **Have the instances recorded again.** Product 2 keeps the confirmed start of each instance in a table of its own and makes both records from it. The first statement below asks for that again wherever one of the two is gone, and names the instances. The recovery Workers then record and read them like new ones, and their open tasks and incidents are in the lists again. An instance that has ended is recorded too, and its history is read as far as Temporal still keeps it. Repeat the statement after some minutes. When it returns nothing, every instance with a confirmed start is recorded again. An instance that it names each time cannot be recorded, and the log of the recovery Worker [says why](../platform/apps/recovery-worker/README.md#items-given-up-for-good).
+   - Do not wait for all of them to show in the lists: one without an open task or incident is in no list, and one that has ended leaves them as soon as its end is read.
+   - Of an instance that ended and whose history is lost here, and that Temporal has deleted too, nobody can tell the end any more. Both lists stay incomplete until an operator [releases it](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them) on the Incidents page.
+3. **Decide about the rest.** Where nothing is left of the start either, the statement does not name the instance. If it began within about the last two days, the [search for instances without a record](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-without-a-record) finds it by itself within a day and takes it up as after a restore. An older one is brought back only by [a backup from before the loss](#putting-back-product-2s-database), which is for the whole database and loses what the backup lacks.
+4. **Say that the loss is dealt with.** Product 2 only knows how many records were lost and not whose, so it cannot see that they were made again. Run the second statement below when the first one returns nothing and you have decided about the rest.
+   - **It returns one row:** the loss is dealt with. The two numbers are how many records are settled in all, for the operations and for the tasks, those of earlier losses included. Both pages then stop telling of these records, and the server says of an entry that is not in its lists that it is gone, as before the loss. Records that are lost later are told again.
+   - **It returns no row:** nothing was changed, and both pages go on telling of the loss, because an instance with a confirmed start still lacks a record. Go back to step 2. An instance that just started lacks its records for a moment too, so where many start, run it again, if need be at a quiet time.
+   - What it cannot check is an instance without a start, so step 3 comes first: nobody is told any more of one that is still missing then.
+   - If you put lost rows back into these tables by hand afterwards, run it again. Otherwise as many later losses are not told.
 
 The step metrics can count an instance twice that had ended before the loss and is recorded again. A version whose numbers still hold instances without a record goes on saying so after step 4. The other versions stop.
 
@@ -137,16 +143,34 @@ WHERE started.state = 'confirmed' AND (
 RETURNING convert_from(started.process_instance_id, 'UTF8');
 ```
 
-This is the statement of step 4. It locks both counters first, so that no instance is registered between the count and the change:
+This is the second statement, for step 4. It locks both counters first, so that no instance is registered between the count and the change, and it looks for missing records and counts in one step, so that a record lost at that moment is not settled with the others:
 
 ```sql
 BEGIN;
 SELECT 1 FROM bpmn_platform.operate_incident_snapshot_control FOR UPDATE;
 SELECT 1 FROM bpmn_platform.work_snapshot_control FOR UPDATE;
-UPDATE bpmn_platform.operate_incident_snapshot_control
-SET settled_losses = population_head - (SELECT count(*) FROM bpmn_platform.operate_process_instances);
-UPDATE bpmn_platform.work_snapshot_control
-SET settled_losses = population_head - (SELECT count(*) FROM bpmn_platform.work_processes);
+WITH kept AS (
+  SELECT
+    (SELECT count(*) FROM bpmn_platform.operate_process_instances) AS for_operations,
+    (SELECT count(*) FROM bpmn_platform.work_processes) AS for_tasks
+  WHERE NOT EXISTS (
+    SELECT 1 FROM bpmn_platform.confirmed_process_instances AS started
+    WHERE started.state = 'confirmed' AND (
+      NOT EXISTS (SELECT 1 FROM bpmn_platform.operate_process_instances AS known WHERE known.process_instance_id = started.process_instance_id)
+      OR NOT EXISTS (SELECT 1 FROM bpmn_platform.work_processes AS known WHERE known.process_instance_id = started.process_instance_id)
+    )
+  )
+), operations AS (
+  UPDATE bpmn_platform.operate_incident_snapshot_control AS control
+  SET settled_losses = control.population_head - kept.for_operations FROM kept
+  RETURNING control.settled_losses
+), tasks AS (
+  UPDATE bpmn_platform.work_snapshot_control AS control
+  SET settled_losses = control.population_head - kept.for_tasks FROM kept
+  RETURNING control.settled_losses
+)
+SELECT operations.settled_losses AS settled_for_operations, tasks.settled_losses AS settled_for_tasks
+FROM operations, tasks;
 COMMIT;
 ```
 
