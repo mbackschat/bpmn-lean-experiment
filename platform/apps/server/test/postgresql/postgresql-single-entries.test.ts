@@ -38,8 +38,7 @@ if (baseUrl === undefined) {
   const work = new PostgresqlWorkRepository(runtime);
 
   before(async () => {
-    await database.create();
-    await database.migrate();
+    await database.createMigrated();
     await new PostgresqlExactArtifactStore(runtime).put({ sha256: definition.source.sha256, bytes: file });
     assert.equal((await new PostgresqlDefinitionRepository(runtime).allocateNext(definition, null, [])).version, definition.version);
   });

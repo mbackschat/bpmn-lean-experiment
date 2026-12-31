@@ -18,12 +18,11 @@ const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 if (baseUrl === undefined) {
   test("finished entries require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  const { runtime, create, migrate, drop } = migratedDatabase(baseUrl, "finished-entries");
+  const { runtime, createMigrated, drop } = migratedDatabase(baseUrl, "finished-entries");
   const { start, lists, engine, due, prepare, store, turn, look, round } = openLists(runtime);
 
   before(async () => {
-    await create();
-    await migrate();
+    await createMigrated();
   });
   after(drop);
   beforeEach(async () => {

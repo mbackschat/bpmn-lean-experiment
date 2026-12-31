@@ -68,7 +68,7 @@ export async function observeOccurrence(
 }
 
 /** Stores a reading of the instance as of now with how far its history came, as the reading does that brings a page. */
-async function noteReading(runtime: PostgresqlRuntime, processInstanceId: string): Promise<void> {
+export async function noteReading(runtime: PostgresqlRuntime, processInstanceId: string): Promise<void> {
   const before = await foundInstance(runtime, processInstanceId);
   await (await beginReading(runtime, processInstanceId, async () => []))();
   const stored = await readHistoryState(runtime, processInstanceId);

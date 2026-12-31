@@ -2,24 +2,22 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 
-import { PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
-import { dueReadingsSql, endSilence, instanceLookDueSql, longestUnreadSql, PostgresqlInstanceLookRepository, recordLook, recordPage, recordReading } from "@bpmn-lean/platform-recovery-runtime";
 import type { PostgresqlQuery } from "@bpmn-lean/platform-postgresql-runtime";
+import { dueReadingsSql, endSilence, instanceLookDueSql, longestUnreadSql, PostgresqlInstanceLookRepository, recordLook, recordPage, recordReading } from "@bpmn-lean/platform-recovery-runtime";
 
-import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
-import { instanceReadingsContract } from "../../../../foundation/recovery-runtime/test/support/instance-readings-contract.ts";
-import type { InstanceReadingsStore } from "../../../../foundation/recovery-runtime/test/support/instance-readings-contract.ts";
-import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
+import { untilOneWaits } from "../../../postgresql-runtime/test/support/lock-waits.ts";
+import { migratedDatabase } from "../../../postgresql-runtime/test/support/migrated-database.ts";
+import { instanceReadingsContract } from "../support/instance-readings-contract.ts";
+import type { InstanceReadingsStore } from "../support/instance-readings-contract.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
 if (baseUrl === undefined) {
   test("the looks at the engine's list require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  const { runtime, create, migrate, drop } = migratedDatabase(baseUrl, "instance-look");
+  const { runtime, createMigrated, drop } = migratedDatabase(baseUrl, "instance-look");
   before(async () => {
-    await create();
-    await migrate();
+    await createMigrated();
     // The views decide which actions count; what the readings have to do with them is told by rows of their form alone.
     await runtime.query({
       text: `
@@ -41,13 +39,25 @@ if (baseUrl === undefined) {
 
   const due = async (now?: number) => (await runtime.query({ text: `${dueReadingsSql(now === undefined ? undefined : `${String(now)}::bigint`)} ORDER BY candidate_key` })).rows
     .map(({ candidate_key: key }) => Buffer.from(key as Uint8Array).toString());
-  const instances = new PostgresqlProcessInstanceRepository(runtime);
-  const register = async (id: string) => { await instances.recordConfirmed(processPublication(id)); };
+  /** Makes open registrations of the instances. Whose they are and what else they tell plays no part here. */
+  const register = async (...ids: readonly string[]) => {
+    await runtime.query({
+      text: `
+        INSERT INTO bpmn_platform.operate_process_instances (
+          process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, population_ordinal
+        ) SELECT id, 'process'::bytea, 1, repeat('a', 64), '{}', id, 'active', (SELECT count(*) FROM bpmn_platform.operate_process_instances) + number
+        FROM unnest($1::bytea[]) WITH ORDINALITY AS given (id, number)
+      `,
+      values: [ids.map((id) => Buffer.from(id))],
+    });
+  };
   const store: InstanceReadingsStore = {
     session: runtime,
     register,
     due,
-    close: async (id) => { await instances.recordObservation(id, "closed"); },
+    close: async (id) => {
+      await runtime.query({ text: "UPDATE bpmn_platform.operate_process_instances SET observation = 'closed' WHERE process_instance_id = $1", values: [Buffer.from(id)] });
+    },
     unread: async (now) => {
       const { rows: [row] } = await runtime.query({ text: longestUnreadSql("net", `${String(now)}::bigint`), values: [1] });
       return row === undefined ? null : Buffer.from(row.candidate_key as Uint8Array).toString();
@@ -92,16 +102,7 @@ if (baseUrl === undefined) {
 
   test("a look at five thousand instances takes three statements and writes the rows of those alone that moved", async () => {
     const ids = Array.from({ length: 5_000 }, (_, index) => `instance-${String(index)}`);
-    await register(ids[0]!);
-    await runtime.query({
-      text: `
-        INSERT INTO bpmn_platform.operate_process_instances (
-          process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, population_ordinal
-        ) SELECT given.id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, population_ordinal + given.number
-        FROM bpmn_platform.operate_process_instances CROSS JOIN unnest($1::bytea[]) WITH ORDINALITY AS given (id, number)
-      `,
-      values: [ids.slice(1).map((id) => Buffer.from(id))],
-    });
+    await register(...ids);
     await runtime.query({
       text: `
         INSERT INTO bpmn_platform.instance_readings (process_instance_id, read_at_epoch_ms, read_mark, listed_mark, readings_in_vain, work_action_head, operate_action_head, schema_epoch)
@@ -131,8 +132,8 @@ if (baseUrl === undefined) {
 
   test("pages and looks of several recovery Workers at once wait for each other and never for ever", async () => {
     const ids = Array.from({ length: 200 }, (_, index) => `instance-${String(index)}`);
+    await register(...ids);
     for (const id of ids) {
-      await register(id);
       await recordReading(runtime, { processInstanceId: id, readAtEpochMs: 1_000, mark: "run:1", listedMark: null, lookAgainAtEpochMs: null, incomplete: false, actionHeads: { work: 0, operate: 0 } });
     }
     const listedAt = (at: number) => (at % 2 === 0 ? ids : ids.toReversed()).map((processInstanceId) => ({ processInstanceId, mark: `run:${String(at)}`, listedAtEpochMs: at }));
@@ -156,7 +157,7 @@ if (baseUrl === undefined) {
     const reading = runtime.transaction(async (session) => {
       await recordReading(session, { ...read, readAtEpochMs: 2_000, mark: "run:2" });
       stored.resolve();
-      await new Promise((resolve) => { setTimeout(resolve, 200); });
+      await untilOneWaits(runtime);
     });
     await stored.promise;
     await recordLook(runtime, null, { beganAtEpochMs: 5_000, endedAtEpochMs: 6_000, restsUntilEpochMs: 11_000, listed: [{ processInstanceId: "a", mark: "run:2", listedAtEpochMs: 5_000 }] });

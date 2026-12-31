@@ -19,11 +19,12 @@ import { completedPage, firstPage, pageOf, registration } from "../../../../modu
 import { occurrenceFirstPage, occurrenceSecondPage } from "../../../../modules/operate/test/flow-node-occurrence-fixture.ts";
 import {
   assertListsAreWhole,
-  observeExecution,
-  observeOccurrence,
+  noteReading,
+  prepareExecution,
   prepareOccurrence,
 } from "../../../../modules/operate/test/postgresql/postgresql-projection-fixture.ts";
 import type { PreparedApply } from "../../../../modules/operate/test/postgresql/postgresql-projection-fixture.ts";
+import { untilOneWaits } from "../../../../foundation/postgresql-runtime/test/support/lock-waits.ts";
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
 
 const { handleStepStatistics } = await import(new URL("../../dist/family-loops.js", import.meta.url).href) as
@@ -35,15 +36,14 @@ const { definition } = registration.instance;
 if (baseUrl === undefined) {
   test("the stored step statistics require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  const { runtime, create, migrate, drop } = migratedDatabase(baseUrl, "step-statistics");
+  const { runtime, createMigrated, drop } = migratedDatabase(baseUrl, "step-statistics");
   const instances = new PostgresqlProcessInstanceRepository(runtime);
   const reader = new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 600_000 });
   const candidates = async () => await new PostgresqlOperateRecoveryCandidateSource(runtime)
     .listCandidateKeys(OperatePostgresqlRecoveryFamily.StepStatistics, 1_000);
 
   before(async () => {
-    await create();
-    await migrate();
+    await createMigrated();
   });
   after(drop);
   beforeEach(async () => {
@@ -68,9 +68,11 @@ if (baseUrl === undefined) {
     const started = await start(processInstanceId, processId);
     const ofProcess = <Page extends object>(page: Page): Page => JSON.parse(JSON.stringify(page)
       .replaceAll('"definitionKey":"Process_1"', `"definitionKey":${JSON.stringify(processId ?? definition.processId)}`)) as Page;
-    await observeExecution(runtime, started, ofProcess(pageOf(firstPage(), processInstanceId)));
-    await observeOccurrence(runtime, started, ofProcess(pageOf(occurrenceFirstPage(), processInstanceId)));
-    await observeExecution(runtime, started, ofProcess(pageOf(completedPage(), processInstanceId)));
+    await runtime.transaction(await prepareExecution(runtime, started, ofProcess(pageOf(firstPage(), processInstanceId))));
+    await runtime.transaction(await prepareOccurrence(runtime, started, ofProcess(pageOf(occurrenceFirstPage(), processInstanceId))));
+    await runtime.transaction(await prepareExecution(runtime, started, ofProcess(pageOf(completedPage(), processInstanceId))));
+    // One reading brings all pages that there are.
+    await noteReading(runtime, processInstanceId);
     return await prepareOccurrence(runtime, started, ofProcess(pageOf(occurrenceSecondPage(), processInstanceId)));
   };
   /** Does `work` for each number below `count`, eight at a time. */
@@ -115,7 +117,7 @@ if (baseUrl === undefined) {
       const holding = runtime.transaction(async (session) => {
         await first(session);
         running = runtime.transaction(second).then(() => { secondDone = true; });
-        await session.query({ text: "SELECT pg_sleep(0.3)" });
+        await untilOneWaits(runtime);
         assert.equal(secondDone, false, "the totals of the version are held");
         if (outcome === "rolled back") throw new Error(outcome);
       });
@@ -132,7 +134,11 @@ if (baseUrl === undefined) {
     const loop = new RecoveryLoop(new PostgresqlRecoveryLeaseStore(runtime), {
       family: "test.finishing", workerId: Uint8Array.of(1), batchSize: 1, leaseDurationMs: 30_000, itemDeadlineMs: 29_999,
       retryDelayMs: 0, concurrency: 1, pollingDelayMs: 1, createLeaseToken: randomUUID, listCandidateKeys: async () => await new RecoveryCandidatePager().singleton(runtime, Uint8Array.of(1), "SELECT 1"),
-      handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Complete, apply: second, cause: null }),
+      handle: async () => ({ kind: RecoveryHandlerOutcomeKind.Complete, apply: async (session) => {
+        // What happens at the end of the wait is of interest here and not how long it takes.
+        await session.query({ text: "SET LOCAL lock_timeout = '200ms'" });
+        await second(session);
+      }, cause: null }),
       reportFailure: (error) => { failures.push(error); },
     });
     const none = { claimed: 1, completed: 0, retried: 0, permanentlyFailed: 0, leaseLost: 0, errors: 0 };
@@ -167,7 +173,7 @@ if (baseUrl === undefined) {
         await first(session);
         running = runtime.transaction(second).finally(() => { secondDone = true; });
         running.catch(() => undefined);
-        await session.query({ text: "SELECT pg_sleep(0.3)" });
+        await untilOneWaits(runtime);
         assert.equal(secondDone, false, order);
       });
       if (order === "the page first") await running;

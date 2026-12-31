@@ -23,10 +23,9 @@ const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 if (baseUrl === undefined) {
   test("the keys of the stored steps require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  const { runtime, create, migrate, drop } = migratedDatabase(baseUrl, "step-keys");
+  const { runtime, createMigrated, drop } = migratedDatabase(baseUrl, "step-keys");
   before(async () => {
-    await create();
-    await migrate();
+    await createMigrated();
   });
   after(drop);
   beforeEach(async () => {

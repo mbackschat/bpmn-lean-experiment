@@ -19,8 +19,7 @@ if (baseUrl === undefined) {
   const database = migratedDatabase(baseUrl, "open-lists");
   const { runtime } = database;
   before(async () => {
-    await database.create();
-    await database.migrate();
+    await database.createMigrated();
   });
   after(async () => { await database.drop(); });
   beforeEach(async () => { await runtime.query({ text: emptyTables }); });

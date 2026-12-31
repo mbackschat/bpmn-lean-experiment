@@ -20,10 +20,9 @@ const [running, few, many] = [20, 3_000, 12_000];
 if (baseUrl === undefined) {
   test("what recovery's lists read requires the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
-  const { runtime, create, migrate, drop } = migratedDatabase(baseUrl, "lists-of-finished");
+  const { runtime, createMigrated, drop } = migratedDatabase(baseUrl, "lists-of-finished");
   before(async () => {
-    await create();
-    await migrate();
+    await createMigrated();
   });
   after(drop);
 

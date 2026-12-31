@@ -210,15 +210,26 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     assert.deepEqual([await dueAt(19), await behindSince("a")], [[], null], "the list shows what was read");
 
     await read("a", 20, "run:5");
-    const pauses: number[] = [];
-    for (let at = 21, last = 20; at <= 1_000; at += 1) {
-      if (at % 6 === 0) await look(at, { a: "run:1" });
-      if ((await dueAt(at)).length === 0) continue;
-      await read("a", at, "run:5");
-      pauses.push(at - last);
-      last = at;
+    let next = 24;
+    /** Looks every six seconds until `end`. After each look and in the second before `end` nothing is due. */
+    const looksUntil = async (end: number) => {
+      for (; next < end; next += 6) {
+        await look(next, { a: "run:1" });
+        assert.deepEqual(await dueAt(next), [], String(next));
+      }
+      assert.deepEqual(await dueAt(end - 1), [], String(end - 1));
+      if (next > end) return;
+      await look(end, { a: "run:1" });
+      next += 6;
+    };
+    let last = 20;
+    for (const pause of [5, 10, 20, 40, 80, 160, 300, 300]) {
+      last += pause;
+      await looksUntil(last);
+      assert.deepEqual(await dueAt(last), ["a"], String(last));
+      await read("a", last, "run:5");
     }
-    assert.deepEqual(pauses, [5, 10, 20, 40, 80, 160, 300, 300]);
+    await looksUntil(1_000);
     assert.equal(await behindSince("a"), 935, "it is as fresh as its last reading");
     await look(1_002, { a: "run:5" });
     assert.deepEqual([await dueAt(9_000), await behindSince("a")], [[], null], "the list caught up");
@@ -462,16 +473,17 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
   "an instance of whose answer a part could not be used is read again after pauses that grow, and at once when something new is told of it": async (store) => {
     const { register, dueAt, look, read } = driver(store);
     await register("a");
-    const pauses: number[] = [];
     await read("a", 0, "run:1", { incomplete: true });
     await look(0.5, { a: "run:1" });
-    for (let at = 1, last = 0; at <= 1_500; at += 1) {
-      if ((await dueAt(at)).length === 0) continue;
-      await read("a", at, "run:1", { incomplete: true });
-      pauses.push(at - last);
-      last = at;
+    let last = 0;
+    for (const pause of [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300, 300]) {
+      if (pause > 1) assert.deepEqual(await dueAt(last + 1), [], String(last + 1));
+      last += pause;
+      if (pause > 1) assert.deepEqual(await dueAt(last - 1), [], String(last - 1));
+      assert.deepEqual(await dueAt(last), ["a"], String(last));
+      await read("a", last, "run:1", { incomplete: true });
     }
-    assert.deepEqual(pauses, [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300, 300]);
+    assert.deepEqual(await dueAt(1_500), []);
     assert.deepEqual(await dueAt(1_100), ["a"], "the clock was put back by more than a pause");
     await store.act("work", "a", 1);
     assert.deepEqual(await dueAt(1_412), ["a"], "somebody acted on it");

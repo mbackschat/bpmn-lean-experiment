@@ -39,8 +39,7 @@ if (baseUrl === undefined) {
   const p = openLists(runtime);
 
   before(async () => {
-    await database.create();
-    await database.migrate();
+    await database.createMigrated();
     await p.start("open-0");
     await p.turn();
     await seedInPortions({ first: 1, last: open - 1 }, copyFirst);
