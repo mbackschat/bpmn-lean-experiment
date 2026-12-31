@@ -69,6 +69,21 @@ test("a promise that a Script rejects and nobody handles is no error of the proc
   assert.deepEqual(errors, []);
 });
 
+// Above one request's bound the host hands a Script the values it names alone (SCRIPT-SEMANTICS-SPEC item 4), so a result
+// recorded over every value would be compared with CIB's although no host gives it.
+test("a Script beside more text than one request takes is recorded over what the host hands to it", async () => {
+  const texts = Array.from({ length: 9 }, (_, index) => ({ name: `t${String(index + 1)}`, value: { kind: "string", value: "x".repeat(8_000) } }));
+  const outcome = async (source: string, variables: readonly unknown[]) => {
+    const json = await program(`<bpmn:startEvent id="S"/>${script("A", source, "r")}<bpmn:endEvent id="E"/>${flow("f1", "S", "A")}${flow("f2", "A", "E")}`);
+    return (withScriptResults(json, { stimuli: [{ ...start, variables }] } as never, options) as { stimuli: { outcome: unknown }[] }).stimuli.at(-1)?.outcome;
+  };
+  const length = { kind: "success", outputs: [{ name: "r", value: { kind: "integer", value: 8_000 } }] };
+  const detour = "var o = Object.prototype; o.__defineGetter__('g', o.valueOf); g['t' + '1'].length";
+  assert.deepEqual(await outcome("t1.length", texts), length);
+  assert.deepEqual(await outcome(detour, texts.slice(0, 3)), length);
+  assert.deepEqual(await outcome(detour, texts), { kind: "unsupported", code: "script-variable-unnamed" });
+});
+
 test("a run that opens no Script keeps its inputs", async () => {
   const json = await program(`<bpmn:startEvent id="S"/><bpmn:userTask id="W"/><bpmn:endEvent id="E"/>${flow("f1", "S", "W")}${flow("f2", "W", "E")}`);
   const scenario = { stimuli: [start, { kind: "command", commandId: "done", occurrence: at("W"), action: { kind: "completeUserTask", values: [] } }] };

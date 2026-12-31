@@ -211,6 +211,13 @@ The engine ignores `camunda:failedJobRetryTimeCycle` at a Manual Task and at its
 - Its running instances go on with the cycle, as do its Timer starts and Message starts and the callers deployed before.
 - `GET /api/v1/definitions/{processId}/versions/{version}/notices` has the new optional field `isRegisteredOtherwise`, always `true`, for such a version.
 
+### Scripts in instances with much text
+
+A Script whose variables are together longer than 64 KiB [is given those whose names are written out in it](../../../docs/CIB-SEVEN-MIGRATION-GUIDE.md), where the step that leads to it was refused before. No migration belongs to it.
+
+- **Before the update,** look on the Incidents page for steps that are held because going on would have passed a limit of the engine. Where a Script follows such a step, use **Cancel Process** for its instance. The new engine would go on where the earlier one stopped, which contradicts the history of the instance. It therefore cannot continue that instance, which then stands under "Steps the engine fails to carry out" with an earlier release as the reason. Allowing one more attempt before the update does not help, since the refusal stays in the history until the instance begins its next Run. Instances whose task was refused to the person who completed it are not affected: that left nothing in their history.
+- A held step can have the new reason `scriptVariableUnnamed`, which a strict reader of the former answers refuses, so replace all servers and recovery Workers together.
+
 ## Tests
 
 The ordinary package loop is database-free:

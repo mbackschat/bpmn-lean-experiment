@@ -67,6 +67,14 @@ One model asks what a rejected promise means that no part of the script handles.
 |---|---|
 | [unhandled-rejection](unhandled-rejection.scenario.json) | [script-unhandled-rejection.bpmn](script-unhandled-rejection.bpmn): `Promise.reject(…)` and a call of an async function that reads a missing name. The kernel's host answers `after the rejection` and `after the call`. CIB answers the same (Verify run 52898491977), since GraalJS does not track such rejections unless its option `js.unhandled-rejections` says so, and CIB does not set it. |
 
+One model puts a Script Task beside nine texts of 4,000 letters each, which is as much as CIB's text column takes (`TEXT_ varchar(4000)`, `activiti.h2.create.engine.sql:237`). Each letter takes two bytes, so that the nine texts are 72,000 bytes, more than the 65,536 that this host hands to one Script. Each text is one letter repeated, another in each text. No single input may take all nine: the start brings `text1` to `text5`, and the completion of *Enter the remaining texts* brings `text6` to `text9`. The start variable `probe` selects the Script.
+
+| Schedule | Case it separates |
+|---|---|
+| [long-texts-one-named](long-texts-one-named.scenario.json) | [script-long-texts.bpmn](script-long-texts.bpmn): a Script that names one of the nine, which came with the completion, and answers with its last letter and its length. Predicted CIB answer: `è 4000`. |
+| [long-texts-one-named-in-job](long-texts-one-named-in-job.scenario.json) | The same of a text that came with the start, in the run of a job. The job is the `asyncAfter` of the manual task before the Script, since the runner reads no `asyncBefore` of a Script Task. Predicted CIB answer: `à 4000`. |
+| [long-texts-all-named](long-texts-all-named.scenario.json) | A Script that names all nine and answers with their last letters and the sum of their lengths. The kernel has no bound on this and runs it. The host refuses the completion that leads to it (`host.capacity.effectRequest`), but only where it evaluates Scripts itself and not in this comparison, where the result is an input. Predicted CIB answer: `àáâãäåæçè 36000`. |
+
 Notes for the target runners:
 
 - The CIB runner evaluates JavaScript through GraalJS `21.3.12` and JUEL natively, and reports each completed Script Task as an execution of the command that reached it; no schedule supplies a Script's result, which the differential records once with the host evaluator and folds into that command.

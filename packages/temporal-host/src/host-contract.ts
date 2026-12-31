@@ -102,6 +102,8 @@ export enum HoldReason {
   ScriptTime = "scriptTime",
   /** The Script read a variable whose value no Script can be handed. */
   ScriptValue = "scriptValue",
+  /** The Script read a variable by a name it does not write out, and so was not handed its value (`script-variables.ts`). */
+  ScriptVariableUnnamed = "scriptVariableUnnamed",
   /** What did the step failed for good, or the kernel refused to go on from a firing. */
   StepFailed = "stepFailed",
   Unknown = "unknown",

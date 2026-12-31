@@ -43,6 +43,7 @@ export const HeldStepReason = {
   ScriptThrew: ScriptFailure.Threw,
   ScriptTime: ScriptFailure.Time,
   ScriptValue: "scriptValue",
+  ScriptVariableUnnamed: "scriptVariableUnnamed",
   StepFailed: "stepFailed",
   Unknown: "unknown",
 } as const;
