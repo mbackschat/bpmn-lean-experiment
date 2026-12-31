@@ -40,6 +40,7 @@ export function TimerStartsPanel({ api, openInstance }: TimerStartsPanelProps) {
   const requests = useRef(new LatestRequest());
   const pendingChange = useRef<TimerChange | null>(null);
   const told = useRef<HTMLParagraphElement>(null);
+  const owesFocus = useRef(false);
 
   const act = useCallback(async (work: () => Promise<Outcome | null>): Promise<void> => {
     const generation = requests.current.begin();
@@ -63,10 +64,17 @@ export function TimerStartsPanel({ api, openInstance }: TimerStartsPanelProps) {
       next = { tone: "error", message: `${next === null ? "" : `${next.message} `}The timers could not be read: ${failureSentence(cause)}` };
     }
     setUnread(null);
+    owesFocus.current = next !== null;
     setNotice(next);
     setBusy(false);
-    if (next !== null) requestAnimationFrame(() => { told.current?.focus(); });
   }, [api]);
+
+  // Only once the notice stands on the page: a frame asked for beside the change can come before it.
+  useEffect(() => {
+    if (notice === null || !owesFocus.current) return;
+    owesFocus.current = false;
+    told.current?.focus();
+  }, [notice]);
 
   useEffect(() => {
     void act(async () => null);
