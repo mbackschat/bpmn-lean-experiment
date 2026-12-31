@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import type { IncidentActionResult, PublicHeldStep, PublicIncidentSnapshot } from "@bpmn-lean/platform-contracts";
+import type { IncidentActionResult, PublicHeldStep, PublicIncidentSnapshot, PublicListedHeldStep } from "@bpmn-lean/platform-contracts";
 import { createElement } from "react";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -164,9 +164,9 @@ async function collected(course: AsyncIterable<HeldStepReleaseNotice>): Promise<
   return all;
 }
 
-type Section = Readonly<{ entries: readonly PublicHeldStep[]; releases: HeldStepReleases }>;
+type Section = Readonly<{ entries: readonly PublicListedHeldStep[]; releases: HeldStepReleases }>;
 
-function render(entries: readonly PublicHeldStep[], releases: Partial<HeldStepReleases> = {}): string {
+function render(entries: readonly PublicListedHeldStep[], releases: Partial<HeldStepReleases> = {}): string {
   const nothing = () => undefined;
   return renderToStaticMarkup(createElement(HeldSteps, {
     entries, releases: { notice: null, busy: false, allowed: () => false, release: nothing, resubmit: nothing, ...releases },
