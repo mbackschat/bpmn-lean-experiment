@@ -73,8 +73,8 @@ export function OpenRequestNotice({ requests, kind, definition, afterwards, onFo
         </div>
       ))}
       <p>{requests.isKept()
-        ? "Only this tab remembers it, also over a reload. Once the tab is closed, and in another tab or browser, sending it again does it a second time."
-        : "The browser did not let the page store it, so this page remembers it only until it is reloaded or closed. After that, and in another tab or browser, sending it again does it a second time."}</p>
+        ? "Only this tab remembers it, also over a reload. Once the tab is closed, and in another tab or browser, sending it again may do it a second time."
+        : "The browser did not let the page store it, so this page remembers it only until it is reloaded or closed. After that, and in another tab or browser, sending it again may do it a second time."}</p>
       {forgetting.isSpentOn(kind) ? (
         <div>
           <p id={waits}>So that a double click forgets one only, the other “Forget it” buttons now wait: to forget a further one, select “Forget another” first.</p>
