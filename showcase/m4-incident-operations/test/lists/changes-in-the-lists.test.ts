@@ -149,7 +149,8 @@ async function startAndFind(platform: Platform, name: string, count: number, pau
     while (next < count) {
       try {
         const { status, body } = await platform.ask("PUT", definitionVersionStartPath("Looked", 1, `${name}-${String(next++)}`), { type: "application/json", content: '{"initialVariables":[]}' });
-        assert.equal(status, 201, JSON.stringify(body));
+        // The ID of the start is of this test alone, so one that was there before the answer is its own, too, which took long.
+        assert.ok(status === 201 || status === 200, JSON.stringify(body));
         const result = decodeProcessInstanceStartResult(body);
         if (result.status !== "started") throw new Error(JSON.stringify(result));
         startedMs.set(result.instance.processInstanceId, performance.now());
