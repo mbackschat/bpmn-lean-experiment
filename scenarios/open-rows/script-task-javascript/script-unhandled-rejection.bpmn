@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_UnhandledRejection" targetNamespace="urn:bpmn-lean:scenarios:script-task-javascript:script-unhandled-rejection">
+  <process id="Process_UnhandledRejection" name="Script Tasks with a rejection that nobody handles" isExecutable="true">
+    <startEvent id="OrderReceived" name="Order received" />
+    <scriptTask id="Rejected" name="Reject a promise" scriptFormat="javascript" camunda:resultVariable="rejected">
+      <script>Promise.reject(new Error('nobody handles this')); 'after the rejection'</script>
+    </scriptTask>
+    <scriptTask id="Asynchronous" name="Read a missing name later" scriptFormat="javascript" camunda:resultVariable="asynchronous">
+      <script>(async function () { return missingName; })(); 'after the call'</script>
+    </scriptTask>
+    <userTask id="Inspect" name="Inspect results" />
+    <endEvent id="OrderClosed" name="Order closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="OrderReceived" targetRef="Rejected" />
+    <sequenceFlow id="Flow_Rejected" sourceRef="Rejected" targetRef="Asynchronous" />
+    <sequenceFlow id="Flow_Asynchronous" sourceRef="Asynchronous" targetRef="Inspect" />
+    <sequenceFlow id="Flow_Inspected" sourceRef="Inspect" targetRef="OrderClosed" />
+  </process>
+</definitions>

@@ -10,11 +10,14 @@
  * `script-result:<element>:<activation>:<failures>:<retries>`, so a result opening another Script, or a failed run
  * leaving the Script for its next run, is answered in turn. Inputs after the run ends are kept as written.
  */
+import { MessageChannel, Worker, receiveMessageOnPort } from "node:worker_threads";
+
 import { admittingPort } from "./admitting-port.js";
-import { hostWork, WorkKind } from "./host-machine.js";
+import { hostWork, WorkKind, type ScriptRequest } from "./host-machine.js";
 import { kernelPort } from "./kernel-port.js";
 import { EffectResultKind, type EffectResult, type JsonValue } from "./port.js";
-import { evaluateScript, type ScriptOptions } from "./script-handler.js";
+import type { ScriptOptions } from "./script-handler.js";
+import type { RecordedOrder } from "./script-results-thread.js";
 
 type Stimulus = { readonly [key: string]: JsonValue };
 
@@ -29,6 +32,26 @@ function outcomeJson(result: EffectResult): JsonValue {
     case EffectResultKind.Unsupported:
       return { kind: "unsupported", code: result.code };
   }
+}
+
+/** Longer than the thread takes to begin and to answer beside the Script's own limit. */
+const threadMs = 30_000;
+
+let thread: Worker | undefined;
+
+/** The Script's result, for which this thread stands still: the callers' own runs are synchronous. */
+function evaluated(request: ScriptRequest, options: ScriptOptions): EffectResult {
+  thread ??= new Worker(new URL("./script-results-thread.js", import.meta.url));
+  thread.unref();
+  const { port1, port2 } = new MessageChannel();
+  const sent = new Int32Array(new SharedArrayBuffer(4));
+  thread.postMessage({ request, options, answer: port2, sent } satisfies RecordedOrder, [port2]);
+  Atomics.wait(sent, 0, 0, options.timeoutMs + threadMs);
+  const reply = receiveMessageOnPort(port1)?.message as { readonly result: EffectResult } | { readonly fault: unknown } | undefined;
+  port1.close();
+  if (reply === undefined) throw new Error("the thread of the recorded Scripts gave no answer");
+  if ("fault" in reply) throw reply.fault;
+  return reply.result;
 }
 
 /** The scenario with each Script's result inserted; one whose run opens no Script effect keeps its inputs. */
@@ -62,7 +85,7 @@ export function withScriptResults(programJson: JsonValue, scenarioJson: JsonValu
       const key = JSON.stringify([wait.id.processInstanceId, commandId]);
       if (answered.has(key)) continue;
       answered.add(key);
-      const result = evaluateScript({ key: commandId, occurrence: wait.id, script, context: effect.arguments }, options);
+      const result = evaluated({ key: commandId, occurrence: wait.id, script, context: effect.arguments }, options);
       results.push({
         kind: "effectResult", commandId,
         occurrence: { processInstanceId: wait.id.processInstanceId, elementId: wait.id.elementId, activation: wait.id.activation },

@@ -55,6 +55,18 @@ test("a Script's failed run is answered again for each run its job has left, unt
     ["start", "script-result:A:1:0:null", "script-result:A:1:0:2", "script-result:A:1:0:1"]);
 });
 
+test("a promise that a Script rejects and nobody handles is no error of the process that records the results", async (context) => {
+  const json = await program(`<bpmn:startEvent id="S"/>${script("A", "Promise.reject(1); 2", "r")}<bpmn:endEvent id="E"/>${flow("f1", "S", "A")}${flow("f2", "A", "E")}`);
+  const errors: unknown[] = [];
+  const found = (error: unknown): void => { errors.push(error); };
+  process.on("unhandledRejection", found);
+  context.after(() => { process.off("unhandledRejection", found); });
+  const { stimuli } = withScriptResults(json, { stimuli: [start] } as never, options) as { stimuli: { outcome: unknown }[] };
+  assert.deepEqual(stimuli.at(-1)?.outcome, { kind: "success", outputs: [{ name: "r", value: { kind: "integer", value: 2 } }] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(errors, []);
+});
+
 test("a run that opens no Script keeps its inputs", async () => {
   const json = await program(`<bpmn:startEvent id="S"/><bpmn:userTask id="W"/><bpmn:endEvent id="E"/>${flow("f1", "S", "W")}${flow("f2", "W", "E")}`);
   const scenario = { stimuli: [start, { kind: "command", commandId: "done", occurrence: at("W"), action: { kind: "completeUserTask", values: [] } }] };

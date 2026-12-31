@@ -61,6 +61,12 @@ Two models start with `price = "6"` and a variable that has the name of somethin
 | [name-undefined](name-undefined.scenario.json) | [script-name-undefined.bpmn](script-name-undefined.bpmn): a variable named `undefined`, which the global object of JavaScript refuses to redefine. The kernel's host runs the first script and answers `unsupported` for the second. Not predicted for CIB: `string held` if the script reads the variable, `undefined undefined` if it reads JavaScript's own. |
 | [name-object](name-object.scenario.json) | [script-name-object.bpmn](script-name-object.bpmn): a variable named `Object`, which a script may redefine. The kernel's host answers `string held`. Not predicted for CIB, whose bindings may ask the engine's own names first: a `function` if they do. |
 
+One model asks what a rejected promise means that no part of the script handles. It starts without a variable, and each script goes on after the rejection to a text of its own.
+
+| Schedule | Case it separates |
+|---|---|
+| [unhandled-rejection](unhandled-rejection.scenario.json) | [script-unhandled-rejection.bpmn](script-unhandled-rejection.bpmn): `Promise.reject(…)` and a call of an async function that reads a missing name. The kernel's host answers `after the rejection` and `after the call`. Predicted CIB answer: the same, since GraalJS does not track such rejections unless its option `js.unhandled-rejections` says so, and CIB does not set it. |
+
 Notes for the target runners:
 
 - The CIB runner evaluates JavaScript through GraalJS `21.3.12` and JUEL natively, and reports each completed Script Task as an execution of the command that reached it; no schedule supplies a Script's result, which the differential records once with the host evaluator and folds into that command.
