@@ -165,7 +165,7 @@ export function hostedDispatch(host: Host, tip: string, starts: readonly Start[]
       const answered = (error instanceof Error ? error.message : String(error)).split("\n")[0] ?? "";
       host.say(made.length > 0
         ? `${lane}: the dispatch answered an error, but run ${made.join(", ")} exists and counts as started (${answered})`
-        : `${lane}: NOT started, no run exists and the dispatch answered: ${answered}`);
+        : `${lane}: NOT started as far as GitHub lists (a run can take some seconds to appear); the dispatch answered: ${answered}`);
       all &&= made.length > 0;
     }
   }
