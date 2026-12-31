@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { backupGuideCommands, everyPrintedBlock, guide, printedBlocks } from "./backup-guide-commands.ts";
+import { backupGuideCommands, blocksMissingFrom, everyPrintedBlock, guide, headingsRunWithCompose, printedBlocks } from "./backup-guide-commands.ts";
 import { proveRestartPreservesWork, restartCommands, restoreCommand } from "./evaluation-distribution-restart.ts";
 import type { RestartProofHost } from "./evaluation-distribution-restart.ts";
 
@@ -191,6 +191,8 @@ test("a shell can read every command that the backup guide prints, and the walk 
     const { status, stderr } = spawnSync(shell!, ["-n", "-c", script], { encoding: "utf8" });
     assert.deepEqual([status, stderr], [0, ""], script);
   }
+  // The walk joins the last commands by && to read what they print.
+  assert.deepEqual(await blocksMissingFrom([args.at(-1)!, args.at(-1)!.replaceAll(" && ", "\n")], guide, headingsRunWithCompose), []);
   await assert.rejects(printedBlocks(guide, "Local mode", "sql"), /prints no command/u);
   await assert.rejects(backupGuideCommands("No such heading"), /has no heading/u);
 });
@@ -235,6 +237,13 @@ test("a block of the guide pasted into a shell that goes on after an error stops
     const temporal = await paste(keepTemporal!, "nothing");
     assert.equal(temporal.asked, "", "the engine's state stays where it is while its backup is not there");
     assert.doesNotMatch(temporal.output, /is kept/u);
+
+    const checkout = path.join(folder, "checkout");
+    await mkdir(checkout);
+    const [shell, ...args] = await restoreCommand();
+    const walk = spawnSync(shell!, args, { cwd: checkout, encoding: "utf8", env: { PATH: `${bin}${path.delimiter}${process.env["PATH"] ?? ""}`, LOG: log, REFUSED: "pg_dump" } });
+    assert.notEqual(walk.status, 0);
+    assert.match(walk.stderr, /^The walk stopped in: the backup$/mu);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }

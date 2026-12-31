@@ -1,4 +1,8 @@
-/** Every block of commands that the backup guide and the quick start print is run by a test, or stands here with the reason why not. */
+/**
+ * Every block of commands that the backup guide and the quick start print has a test that runs it, or stands here with the reason why
+ * not. That the blocks really ran is held elsewhere for the two long lists: the hosted guide test notes what succeeded, and the walk
+ * for Compose is compared with the guide. For "If records of instances are lost" and the quick start only the heading is looked for here.
+ */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -6,28 +10,18 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { everyPrintedBlock, guide, printedBlocks } from "./backup-guide-commands.ts";
+import { everyPrintedBlock, guide, headingsRunOnServers, headingsRunWithCompose, printedBlocks } from "./backup-guide-commands.ts";
 
 const read = (file: string): Promise<string> => readFile(new URL(`../${file}`, import.meta.url), "utf8");
 const readme = new URL("../platform/apps/server/README.md", import.meta.url);
 
 type Runner = Readonly<{ file: string; headings: readonly string[] }>;
 
-/** What each test runs, by the headings that its own text names. */
+/** What each test runs, by headings. */
 const guideRunners: readonly Runner[] = [
-  { file: "showcase/m4-incident-operations/test/restore/backup-guide.test.ts", headings: [
-    "What the copy tells of the timers", "A start that was cancelled since the backup", "Taking a backup", "Seeing that nobody is connected",
-    "Keeping the database that is there", "The two roles", "Putting the backup back", "Seeing that it is back", "Seeing which versions waited for the engine",
-    "Getting the file of a lost version", "The names of the files in the old database", "Temporal in PostgreSQL", "Copying PostgreSQL's files", "Beginning again",
-    "Removing what was kept",
-  ] },
+  { file: "showcase/m4-incident-operations/test/restore/backup-guide.test.ts", headings: headingsRunOnServers },
   { file: "platform/apps/recovery-worker/test/postgresql/postgresql-lists-during-starts.test.ts", headings: ["If records of instances are lost"] },
-  { file: "scripts/evaluation-distribution-restart.ts", headings: [
-    "Taking a backup of both", "What to set first with Compose", "On a new computer, or where the volumes are gone", "Putting back Temporal with Compose",
-    "Putting back Product 2's database with Compose", "Seeing that nobody is connected with Compose", "Beginning again with Compose",
-    "Seeing that it is back with Compose", "Getting the file of a lost version with Compose", "Starting only the servers with Compose", "Starting with Compose",
-    "Copying PostgreSQL's files with Compose", "Removing what was kept with Compose",
-  ] },
+  { file: "scripts/evaluation-distribution-restart.ts", headings: headingsRunWithCompose },
   { file: "scripts/backup-guide-commands.platform-test.ts", headings: ["Local mode"] },
 ];
 const quickStartRunners: readonly Runner[] = [
@@ -70,20 +64,21 @@ test("the copy of the local mode comes back whole, beside what was there", async
     await mkdir(path.join(checkout, ".data", "platform"), { recursive: true });
     const data = path.join(checkout, ".data", "platform", "definitions.sqlite");
     await Promise.all([writeFile(data, "copied"), writeFile(path.join(checkout, ".data", "temporal.db"), "engine")]);
-    const [copy, putBack] = await printedBlocks(guide, "Local mode");
+    const [copy, keep, putBack] = await printedBlocks(guide, "Local mode");
     const run = (block: string, COPY = ""): ReturnType<typeof spawnSync> => spawnSync("bash", ["-c", block], { cwd: checkout, encoding: "utf8", env: { PATH: process.env["PATH"], COPY } });
 
     assert.equal(run(copy!).status, 0);
     const [taken] = (await readdir(folder)).filter((name) => name.startsWith("bpmn-local-"));
     await writeFile(data, "later");
-    const absent = run(putBack!, "../bpmn-local-of-another-day");
-    assert.doesNotMatch(String(absent.stdout), /is put back/u);
+    const absent = run(keep!, "../bpmn-local-of-another-day");
+    assert.doesNotMatch(String(absent.stdout), /is kept/u);
     assert.equal(await readFile(data, "utf8"), "later", "without a copy nothing is moved");
 
+    assert.match(String(run(keep!, `../${taken!}`).stdout), /^What was there is kept\.$/mu);
     assert.match(String(run(putBack!, `../${taken!}`).stdout), /^The copy is put back\.$/mu);
     assert.equal(await readFile(data, "utf8"), "copied");
     const [kept] = (await readdir(folder)).filter((name) => name.startsWith("bpmn-local-before_"));
-    assert.equal(await readFile(path.join(folder, kept!, "platform", "definitions.sqlite"), "utf8"), "later");
+    assert.equal(await readFile(path.join(folder, kept!, ".data", "platform", "definitions.sqlite"), "utf8"), "later");
   } finally {
     await rm(folder, { recursive: true, force: true });
   }

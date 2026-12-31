@@ -2,6 +2,22 @@ import { readFile } from "node:fs/promises";
 
 export const guide = new URL("../docs/BACKUP-AND-RESTORE-GUIDE.md", import.meta.url);
 
+/** The headings whose commands the hosted guide test runs on servers of its own. */
+export const headingsRunOnServers: readonly string[] = [
+  "What the copy tells of the timers", "A start that was cancelled since the backup", "Taking a backup", "Seeing that nobody is connected",
+  "Keeping the database that is there", "The two roles", "Putting the backup back", "Seeing that it is back", "Seeing which versions waited for the engine",
+  "Getting the file of a lost version", "The names of the files in the old database", "Temporal in PostgreSQL", "Copying PostgreSQL's files", "Beginning again",
+  "Removing what was kept",
+];
+
+/** The headings whose commands the walk of the evaluation distribution runs with Compose. */
+export const headingsRunWithCompose: readonly string[] = [
+  "Taking a backup of both", "What to set first with Compose", "On a new computer, or where the volumes are gone", "Putting back Temporal with Compose",
+  "Putting back Product 2's database with Compose", "Seeing that nobody is connected with Compose", "Beginning again with Compose",
+  "Seeing that it is back with Compose", "Getting the file of a lost version with Compose", "Starting only the servers with Compose", "Starting with Compose",
+  "Copying PostgreSQL's files with Compose", "Removing what was kept with Compose",
+];
+
 export type PrintedBlock = Readonly<{ heading: string; language: string; text: string }>;
 
 /** Every block of code that `file` prints, with the heading it stands under, each exactly as a reader copies it. */
@@ -31,6 +47,14 @@ export async function printedBlocks(file: URL, heading: string, language = "sh")
   const blocks = (await everyPrintedBlock(file)).filter((block) => block.heading === heading && block.language === language);
   if (blocks.length === 0) throw new Error(`${file.pathname} prints no command under "${heading}"`);
   return blocks.map(({ text }) => text);
+}
+
+/** The blocks that `file` prints under `headings` and that stand in none of `scripts`; a block that only sets values is a reader's own. */
+export async function blocksMissingFrom(scripts: Iterable<string>, file: URL, headings: readonly string[]): Promise<readonly string[]> {
+  const ran = [...scripts];
+  return (await everyPrintedBlock(file))
+    .filter(({ heading, text }) => headings.includes(heading) && !text.split("\n").every((line) => line.startsWith("export ")))
+    .filter(({ text }) => !ran.some((script) => script.includes(text))).map(({ heading, text }) => `${heading}:\n${text}`);
 }
 
 /** All shell commands that the backup and restore guide prints under `heading`. */
