@@ -271,7 +271,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `job.retryCycleRepeated` | R-P1: a second `failedJobRetryTimeCycle` of one element fails CIB's parse (`Element.java:109-111`) |
 | `link.catch`, `link.duplicateCatch`, `link.throwWithOutgoing` | R-P1: `link.catch` `BpmnParse.java:4310,1576`; `link.duplicateCatch` `BpmnParse.java:1576`, CIB-AGR-0018; `link.throwWithOutgoing` `BpmnParse.java:1620,4341` |
 | `listener.execution.blankHandler`, `listener.execution.compensated`, `listener.execution.eventSubProcess.error`, `listener.execution.externalTask`, `listener.execution.flowScopeInterrupted`, `listener.execution.interruptedOutputs`, `listener.execution.process` | R-18, R-19 |
-| `listener.execution.handlerTooLong` | R-P4: `Bounds.textBytes` (`Kernel/IL/Types/Options.lean:585`), refused at `Kernel/Admission/Listeners.lean:47` |
+| `listener.execution.handlerTooLong` | R-P4: `Bounds.keyBytes` (`Kernel/IL/Types/Options.lean:599`), refused at `Kernel/Admission/Listeners.lean:42` |
 | `listener.execution.profile` | R-17, R-18, R-19, R-65 |
 | `listener.execution.script` | R-67 |
 | `listener.task.profile` | R-18 |
@@ -310,7 +310,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `start.formField`, `start.formKey`, `start.formRef`, `work.user.formField`, `work.user.formKey`, `work.user.formRef` | R-54 |
 | `start.initiator.blank`, `start.initiator.called`, `start.initiator.conflicting` | R-61 |
 | `throw.cancel.outsideTransaction`, `throw.error.withoutCode`, `throw.escalation.withoutCode` | R-P1: `throw.cancel.outsideTransaction` `BpmnParse.java:3160-3162`; `throw.error.withoutCode` `BpmnParse.java:3143-3152`, CIB-LIM-0121; `throw.escalation.withoutCode` `BpmnParse.java:1663-1666,3205-3208`, CIB-INT-0097 |
-| `throw.error.textOutsideDomain`, `throw.escalation.codeOutsideDomain` | R-P4: `Bounds.textBytes` (`Kernel/IL/Types/Options.lean:595`), refused at `Kernel/Admission/Propagation.lean:163-168` (CIB-LIM-0198) |
+| `throw.error.textOutsideDomain`, `throw.escalation.codeOutsideDomain` | R-P4: `Bounds.keyBytes` for a code and `Bounds.textBytes` for a message (`Kernel/IL/Types/Options.lean:596`, `:599`), refused at `Kernel/Admission/Propagation.lean:145` (CIB-LIM-0198) |
 | `throw.compensation.activityLevel`, `throw.compensation.notActivity` | R-29 |
 | `throw.compensation.asynchronous`, `throw.condition`, `throw.intermediate.cancel`, `throw.intermediate.error`, `throw.intermediate.terminate`, `throw.link`, `throw.timer` | R-O4: CIB warns and compensates synchronously for `waitForCompletion="false"` (CIB-LIM-0041) and runs a throw with an unlisted definition as a None throw (`BpmnParse.java:1670-1673`, `:3211-3213`, CIB-LIM-0063, CIB-LIM-0065) |
 | `throw.message.asynchronous` | R-N3, R-23 |
@@ -335,7 +335,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `work.rule.outputName`, `work.rule.resultVariable` | R-47 |
 | `work.script.source`, `work.service.blankImplementation`, `work.service.resultVariable` | R-P1: `work.script.source` `ScriptUtil.java:68`, `BpmnParse.java:2214-2218`; `work.service.blankImplementation` `BpmnParse.java:2286-2304`; `work.service.resultVariable` `BpmnParse.java:2288-2289,2294-2295` |
 | `work.service.externalOutflows` | R-70 |
-| `work.service.implementationTooLong` | R-P4: `Bounds.textBytes` (`Kernel/IL/Types/Options.lean:543`), refused at `Kernel/Admission/Work.lean:471` |
+| `work.service.implementationTooLong` | R-P4: `Bounds.keyBytes` (`Kernel/IL/Types/Options.lean:599`), refused at `Kernel/Admission/Work.lean:621` |
 | `work.user.assignee`, `work.user.candidateGroupExpression`, `work.user.candidateUsers`, `work.user.description`, `work.user.dueDate`, `work.user.emptyCandidate`, `work.user.followUpDate`, `work.user.name`, `work.user.priority` | R-63 |
 | `work.user.property` | R-51 |
 | `work.user.timeoutListener` | R-N4, R-18 |

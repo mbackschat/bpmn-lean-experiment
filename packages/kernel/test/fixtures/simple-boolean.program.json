@@ -23,6 +23,7 @@
       "valueNodes": 256,
       "canonicalBytes": 16384,
       "textBytes": 1024,
+      "keyBytes": 1024,
       "instanceIdentityBytes": 1024,
       "scriptAnswers": 64,
       "listenerAnswers": 64,

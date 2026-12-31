@@ -483,7 +483,7 @@ def keyTexts : ParameterNode → List String
 
 /-- A structured value whose static shape leaves the value domain under `bounds` (DATA-SEMANTICS-SPEC "Values"):
 containers nested deeper than `containerLevels`, a List with more than `containerMembers` items, a Map with more than
-`containerMembers` distinct key texts, or a key text over `textBytes` (`mapping.structuredParameter.bounds`). What a leaf
+`containerMembers` distinct key texts, or a key text over `keyBytes` (`mapping.structuredParameter.bounds`). What a leaf
 evaluates to is the run's data, so the built value is checked again (`Kernel.Feature.Data.construct`). -/
 def structuredBounds (bounds : Bounds) (entry : Mapping) : Option String :=
   match entry.source with
@@ -492,7 +492,7 @@ def structuredBounds (bounds : Bounds) (entry : Mapping) : Option String :=
     let depths := nodes.foldl (fun depths node => depths.push (containerDepth depths node)) #[]
     if depths.back?.getD 0 ≤ bounds.containerLevels &&
         nodes.all (fun node => members node ≤ bounds.containerMembers &&
-          (keyTexts node).all (·.utf8ByteSize ≤ bounds.textBytes)) then none
+          (keyTexts node).all (·.utf8ByteSize ≤ bounds.keyBytes)) then none
     else some "mapping.structuredParameter.bounds"
 
 /-- A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and

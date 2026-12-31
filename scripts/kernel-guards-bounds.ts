@@ -17,12 +17,12 @@ import path from "node:path";
 import { emptyInputFinding, TokenKind, type KernelTree } from "./kernel-guard-scan.ts";
 
 export type BoundName =
-  "containerLevels" | "containerMembers" | "valueNodes" | "canonicalBytes" | "textBytes" | "instanceIdentityBytes" | "scriptAnswers" |
-  "listenerAnswers" | "scriptOperations" | "closureSteps" | "closureWork";
+  "containerLevels" | "containerMembers" | "valueNodes" | "canonicalBytes" | "textBytes" | "keyBytes" | "instanceIdentityBytes" |
+  "scriptAnswers" | "listenerAnswers" | "scriptOperations" | "closureSteps" | "closureWork";
 
 const boundNames: readonly BoundName[] = [
-  "containerLevels", "containerMembers", "valueNodes", "canonicalBytes", "textBytes", "instanceIdentityBytes", "scriptAnswers",
-  "listenerAnswers", "scriptOperations", "closureSteps", "closureWork",
+  "containerLevels", "containerMembers", "valueNodes", "canonicalBytes", "textBytes", "keyBytes", "instanceIdentityBytes",
+  "scriptAnswers", "listenerAnswers", "scriptOperations", "closureSteps", "closureWork",
 ];
 const leanOwner = "Kernel/IL/Types/Options.lean";
 const typeScriptPair = "packages/kernel/src/il/types/options.ts";
@@ -42,7 +42,7 @@ export const boundCopies: readonly Copy[] = [
   schemaLimit(`"portableStringValue":[\\s\\S]*?"maxLength": (\\d+)`, "textBytes"),
   schemaLimit(`"listValue":[\\s\\S]*?"maxItems": (\\d+)`, "containerMembers"),
   schemaLimit(`"mapValue":[\\s\\S]*?"maxItems": (\\d+)`, "containerMembers"),
-  schemaLimit(`"mapValue":[\\s\\S]*?"name":[\\s\\S]*?"maxLength": (\\d+)`, "textBytes"),
+  schemaLimit(`"mapValue":[\\s\\S]*?"name":[\\s\\S]*?"maxLength": (\\d+)`, "keyBytes"),
   schemaLimit(`"variableValue":[\\s\\S]*?"maxItems": (\\d+)`, "containerMembers"),
   schemaLimit(`"variableValue":[\\s\\S]*?"maxItems": \\d+,[\\s\\S]*?"maxLength": (\\d+)`, "textBytes"),
   constant("platform/contracts/src/engine-value-bounds.ts", "containerMembers", "engineListMaximumMembers"),

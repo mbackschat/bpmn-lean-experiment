@@ -694,8 +694,13 @@ export interface Bounds {
   readonly valueNodes: number;
   /** UTF-8 bytes of a value's canonical JSON at most. */
   readonly canonicalBytes: number;
-  /** UTF-8 bytes of a String or a Map key at most. */
+  /** UTF-8 bytes of a String at most: a value's text, alone or as a member. */
   readonly textBytes: number;
+  /**
+   * UTF-8 bytes of a name, a key or an identifier at most: a Map key, a handler's text, a thrown code, an opaque value's
+   * digest and an issuing user's identifiers. Its own figure, so a longer text lengthens none of them.
+   */
+  readonly keyBytes: number;
   /**
    * UTF-8 bytes of a process instance's identifier at most (OD14): the host reserves room for an instance's identity
    * across instances, so a shared bound, unlike the others, may be lowered only when no registered identity is longer
@@ -737,8 +742,8 @@ export interface Bounds {
 
 /** Lean's `Bounds` defaults, the one place TypeScript writes their figures. */
 export const defaultBounds: Bounds = {
-  containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
-  scriptAnswers: 64, listenerAnswers: 64, scriptOperations: 64, closureSteps: 100000, closureWork: 10000000,
+  containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, keyBytes: 1024,
+  instanceIdentityBytes: 1024, scriptAnswers: 64, listenerAnswers: 64, scriptOperations: 64, closureSteps: 100000, closureWork: 10000000,
 };
 
 /**

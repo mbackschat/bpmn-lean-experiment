@@ -703,8 +703,8 @@ const profileOptions = struct<ProfileOptions>("ProfileOptions", {
   submission: members("SubmissionRule", SubmissionRule),
   scopeChainSubmissionBytes: option(nat),
   bounds: struct<Bounds>("Bounds", {
-    containerLevels: nat, containerMembers: nat, valueNodes: nat, canonicalBytes: nat, textBytes: nat, instanceIdentityBytes: nat,
-    scriptAnswers: nat, listenerAnswers: nat, scriptOperations: nat, closureSteps: nat, closureWork: nat,
+    containerLevels: nat, containerMembers: nat, valueNodes: nat, canonicalBytes: nat, textBytes: nat, keyBytes: nat,
+    instanceIdentityBytes: nat, scriptAnswers: nat, listenerAnswers: nat, scriptOperations: nat, closureSteps: nat, closureWork: nat,
   }),
   undeclaredWrite: members("UndeclaredWrite", UndeclaredWrite),
   errorPathOutputs: members("ErrorPathOutputs", ErrorPathOutputs),

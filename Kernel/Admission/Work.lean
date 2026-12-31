@@ -613,12 +613,12 @@ def script (options : ProfileOptions) (work : ScriptWork) : Option String :=
 
 /-- A declared implementation's text, which OD1 makes the opaque handler key: one Java's `trim` leaves empty names no
 handler (CIB ignores a blank `class` or `expression` and refuses the task, and fails a blank delegate expression when it
-runs, `BpmnParse.java:2286-2304`); one over `Bounds.textBytes` would not fit the host's identifiers; an external task
+runs, `BpmnParse.java:2286-2304`); one over `Bounds.keyBytes` would not fit the host's identifiers; an external task
 whose topic is not the literal its text keys, an expression CIB evaluates per execution (`BpmnParse.java:2468-2478`,
 `:4870-4876`), a routing the host does not model, a forward-compatible restriction. -/
 def declaredImplementation (bounds : Bounds) (declared : DeclaredImplementation) : Option String :=
   if declared.text.toList.all (· ≤ ' ') then some "work.service.blankImplementation"
-  else if declared.text.utf8ByteSize > bounds.textBytes then some "work.service.implementationTooLong"
+  else if declared.text.utf8ByteSize > bounds.keyBytes then some "work.service.implementationTooLong"
   else if declared.family == .externalTask && (declared.topic.bind (·.literal?)) != some declared.text then
     some "work.service.topicExpression"
   else none

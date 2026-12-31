@@ -367,7 +367,7 @@ test("an unsupported answer ends the input unsupported with the answer's code", 
 
 test("a run that needs more answers than Bounds.listenerAnswers ends unsupported as listener-answer-bound", () => {
   const bounds = {
-    containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
+    containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, keyBytes: 1024, instanceIdentityBytes: 1024,
     scriptAnswers: 64, listenerAnswers: 1, scriptOperations: 64, closureSteps: 100000, closureWork: 10000000,
   };
   const keyed = program([handler("end"), handler("end", "${other}")], {}, { bounds });
@@ -682,7 +682,7 @@ test("a listener's write through another activity's execution ends unsupported",
 
 test("an answer with more operations than Bounds.scriptOperations ends unsupported before any applies", () => {
   const bounds = {
-    containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, instanceIdentityBytes: 1024,
+    containerLevels: 4, containerMembers: 32, valueNodes: 256, canonicalBytes: 16384, textBytes: 1024, keyBytes: 1024, instanceIdentityBytes: 1024,
     scriptAnswers: 64, listenerAnswers: 64, scriptOperations: 1, closureSteps: 100000, closureWork: 10000000,
   };
   const keyed = program([handler("end")], {}, { bounds });

@@ -770,7 +770,7 @@ const rows: readonly Row[] = [
   },
   ...([
     ["work.service.blankImplementation", "a Service Task whose class Java's trim leaves empty", declaring("javaClass", " \t")],
-    ["work.service.implementationTooLong", "a Service Task whose delegate expression exceeds the text bound",
+    ["work.service.implementationTooLong", "a Service Task whose delegate expression exceeds the key bound",
       declaring("delegateExpression", `\${${"h".repeat(1022)}}`)],
     ["work.service.topicExpression", "an external Service Task whose topic is an expression",
       declaring("externalTask", " ${topic}", { topic: { expression: { body: { variable: { name: "topic" } } } } })],

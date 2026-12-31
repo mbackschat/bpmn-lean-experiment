@@ -876,13 +876,13 @@ function script(options: ProfileOptions, work: ScriptWork): string | null {
 /**
  * A declared implementation's text, which OD1 makes the opaque handler key: one Java's `trim` leaves empty names no
  * handler (CIB ignores a blank `class` or `expression` and refuses the task, and fails a blank delegate expression when
- * it runs, `BpmnParse.java:2286-2304`); one over `Bounds.textBytes` would not fit the host's identifiers; an external
+ * it runs, `BpmnParse.java:2286-2304`); one over `Bounds.keyBytes` would not fit the host's identifiers; an external
  * task whose topic is not the literal its text keys, an expression CIB evaluates per execution
  * (`BpmnParse.java:2468-2478`, `:4870-4876`), a routing the host does not model, a forward-compatible restriction.
  */
 function declaredImplementation(bounds: Bounds, declared: DeclaredImplementation): string | null {
   if (/^[\u0000-\u0020]*$/u.test(declared.text)) return "work.service.blankImplementation";
-  if (utf8ByteSize(declared.text) > bounds.textBytes) return "work.service.implementationTooLong";
+  if (utf8ByteSize(declared.text) > bounds.keyBytes) return "work.service.implementationTooLong";
   if (declared.family === ImplementationFamily.ExternalTask &&
     (declared.topic === null ? null : valueSourceLiteral(declared.topic)) !== declared.text) return "work.service.topicExpression";
   return null;

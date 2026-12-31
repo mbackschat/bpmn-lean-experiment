@@ -140,9 +140,11 @@ def emptyCode (options : ProfileOptions) (code : Option String) : Option String 
 /-- The refusal of a thrown Error's code or literal message, or an Escalation's code, that as a String leaves the value
 domain under `bounds` (`throw.error.textOutsideDomain`, `throw.escalation.codeOutsideDomain`): a catcher's code and
 message variables write it (CIB-EXT-0028), and a value outside the domain is never written (`Kernel.Feature.Data.write`),
-so the static text is refused here rather than where a catch writes it (CIB-LIM-0198). -/
+so the static text is refused here rather than where a catch writes it (CIB-LIM-0198). A code is a name as well, so it
+stays within `keyBytes` where a text may be longer. -/
 def thrownText (bounds : Bounds) (code : String) (message : Option String) (refusal : String) : Option String :=
-  if (code :: message.toList).all (inValueDomain bounds <| .string ·) then none else some refusal
+  if code.utf8ByteSize ≤ bounds.keyBytes && (code :: message.toList).all (inValueDomain bounds <| .string ·) then none
+  else some refusal
 
 /-- `cancelSite` says where the throw sits: a Cancel End is used only within a Transaction Sub-Process (BPMN 2.0.2
 §10.3.5, §10.5.5 Cancel Event; `BpmnParse#parseEndEvents` refuses it elsewhere), whose Cancel boundary directs the flow

@@ -78,7 +78,7 @@ test("the domain counts an opaque value's wire bytes, never its content's size",
   assert.deepEqual(startWith(userTask(), withBytes(opaque("xml", "é"), 16385)), outside);
 });
 
-test("an opaque value's digest is held to the String bound", () => {
+test("an opaque value's digest is held to the key bound", () => {
   assert.ok(startWith(userTask(), opaque("bytes", "d".repeat(1024))).ok);
   assert.deepEqual(startWith(userTask(), opaque("bytes", "d".repeat(1025))), outside);
 });

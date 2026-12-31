@@ -42,13 +42,13 @@ export function runsScript(listener: ExecutionListener): boolean {
 /**
  * Lean's `handlerRefusal`: the refusal of a handler listener's attribute, read as a Service Task's declared
  * implementation is (`declaredImplementation` in `admission/work.ts`): a blank text, which names no handler; one over
- * `Bounds.textBytes`, which would not fit the host's identifiers; the `externalTask` family, which no listener declares;
+ * `Bounds.keyBytes`, which would not fit the host's identifiers; the `externalTask` family, which no listener declares;
  * `camunda:field` injections, which the host contract does not carry (as `work.field`); and a delegate token a declared
  * name shadows (`delegateRoot`, CIB-LIM-0017).
  */
 export function handlerRefusal(bounds: Bounds, delegateRoot: (token: string | null) => string | null, handler: ListenerHandler): string | null {
   if (/^[\u0000-\u0020]*$/u.test(handler.text)) return "listener.execution.blankHandler";
-  if (utf8ByteSize(handler.text) > bounds.textBytes) return "listener.execution.handlerTooLong";
+  if (utf8ByteSize(handler.text) > bounds.keyBytes) return "listener.execution.handlerTooLong";
   if (handler.family === ImplementationFamily.ExternalTask) return "listener.execution.externalTask";
   if (handler.fields.length > 0) return "listener.execution.field";
   return delegateRoot(handler.delegateRoot);

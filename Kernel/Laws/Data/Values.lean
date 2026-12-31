@@ -34,8 +34,8 @@ def CanonicalDecimal (coefficient : Int) (scale : Nat) : Prop :=
 /-- `value` is a portable value under `bounds` whose node lies `depth` containers below the root: an Integer
 within ±(2^53 − 1), a canonical Decimal, a Date of the years 1 to 9999, a String of at most `bounds.textBytes` UTF-8
 bytes, a null or Boolean, or a List or Map at most `bounds.containerLevels` containers deep with at most
-`bounds.containerMembers` members, each a portable value; Map keys are at most `bounds.textBytes` UTF-8 bytes and
-strictly increasing in Unicode-scalar order; an opaque value whose digest is at most `bounds.textBytes` UTF-8 bytes. A
+`bounds.containerMembers` members, each a portable value; Map keys are at most `bounds.keyBytes` UTF-8 bytes and
+strictly increasing in Unicode-scalar order; an opaque value whose digest is at most `bounds.keyBytes` UTF-8 bytes. A
 String List is no portable value at any depth. -/
 inductive Portable (bounds : Bounds) : Nat → Value → Prop where -- guard-exception(3): the portable domain over `Value`'s kinds, a law about values, not a copy of `JVal`.
   | null (depth : Nat) : Portable bounds depth (.null .untyped)
@@ -53,9 +53,9 @@ inductive Portable (bounds : Bounds) : Nat → Value → Prop where -- guard-exc
       (∀ item ∈ items, Portable bounds (depth + 1) item) → Portable bounds depth (.list items)
   | map (depth : Nat) (entries : List (String × Value)) : depth < bounds.containerLevels →
       entries.length ≤ bounds.containerMembers → entries.Pairwise (fun left right => left.1 < right.1) →
-      (∀ entry ∈ entries, entry.1.utf8ByteSize ≤ bounds.textBytes) →
+      (∀ entry ∈ entries, entry.1.utf8ByteSize ≤ bounds.keyBytes) →
       (∀ entry ∈ entries, Portable bounds (depth + 1) entry.2) → Portable bounds depth (.map entries)
-  | opaque (depth : Nat) (value : OpaqueValue) : value.digest.utf8ByteSize ≤ bounds.textBytes →
+  | opaque (depth : Nat) (value : OpaqueValue) : value.digest.utf8ByteSize ≤ bounds.keyBytes →
       Portable bounds depth (.opaque value)
 
 mutual
