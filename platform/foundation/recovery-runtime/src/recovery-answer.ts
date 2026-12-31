@@ -6,9 +6,9 @@ const answerShare = 0.75;
 /**
  * Asks an engine inside one recovery attempt and rejects when it stays silent for too long.
  *
- * An engine without a Worker never answers. An attempt that ran out with it would leave no record and be retried at the
- * family's shortest delay; as a lost answer the item is `Undecided` and backs off, and a later attempt gets the first
- * answer, since the engine keeps it for the repeated request.
+ * An engine without a Worker never answers. An attempt that ran out with it would leave no record; as a lost answer the item
+ * is `Undecided` with what is to be written of it, and a later attempt gets the first answer, since the engine keeps it for
+ * the repeated request.
  *
  * The rejection stops nothing that `ask` has under way, and the next attempt may settle the item meanwhile. So `ask` is
  * told when the wait ends, and from then on sends no request that changes anything; an attempt that is over already asks

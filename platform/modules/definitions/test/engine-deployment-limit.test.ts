@@ -54,5 +54,5 @@ test("after the last one a deployment is refused with its own code, the limit an
   assert.deepEqual([status, error.code], [409, "engineDeploymentsFull"]);
   assert.match(error.message, /all 4,096 deployments[\s\S]*cannot be started and is not listed[\s\S]*can still be started/u);
   assert.deepEqual(platform.told.map((failure) => diagnoses([(failure as Error).cause])), [[FailureDiagnosis.EngineDeploymentsFull]]);
-  assert.deepEqual(await platform.deployment.listLatestDefinitions(), []);
+  assert.deepEqual(await platform.deployment.listLatestDefinitions(), { definitions: [], unnamed: 0 });
 });

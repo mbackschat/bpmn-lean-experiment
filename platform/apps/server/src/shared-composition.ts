@@ -13,7 +13,7 @@ import {
   BpmnAutoLayoutPresentationAdapter,
   projectHumanTaskCatalog,
 } from "@bpmn-lean/platform-bpmn-definition-projection";
-import { currentListSizes, incidentsPath, processInstancesPath, workTasksPath } from "@bpmn-lean/platform-contracts";
+import { currentListSizes, incidentsPath, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   announcingRegistrations,
@@ -258,7 +258,7 @@ function composeSharedPlatformServer(
   const confirmed = new PostgresqlConfirmedProcessInstanceRepository(database);
   const processRepository = new PostgresqlProcessInstanceRepository(database);
   const processInstances = new ProcessInstanceSearchService(
-    processRepository, (error) => reportInternalFailure({ route: "processInstanceList", method: "GET", path: processInstancesPath({}), error }),
+    processRepository, (error) => reportServiceFailure(ServiceFailureFamily.InstanceList, error),
   );
   const incidentActions = new PostgresqlIncidentActionRepository(database);
   const workRepository = new PostgresqlWorkRepository(database);
@@ -366,6 +366,7 @@ function composeSharedPlatformServer(
     recordedInstances: async (ids) => await confirmed.recordedInstances(ids),
     version: async (processId, version) => await storedVersionRegistration(definitions, processId, version),
     deployments: new EngineDeploymentVersions({ repository: definitions, engine: engine.processOperations }),
+    reportDamaged: (failure) => reportServiceFailure(ServiceFailureFamily.Engine, failure),
     takeUp: async () => { throw new TypeError("a server takes up no instance"); },
   });
 
@@ -498,6 +499,7 @@ function composeSharedPlatformServer(
     readingWishes,
     stepNames: new DefinitionStepNameService({ repository: definitions, artifacts, reportFailure: reportIncidentTexts }),
     reportIncidentTexts,
+    reportServiceFailure,
     reportInternalFailure,
   });
   const server = createPlatformHttpServerFromValidatedOrigin({
@@ -545,6 +547,7 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   workDetails: WorkTaskDetailService;
   workMutations: WorkMutationService;
   readingWishes: PostgresqlReadingWishes;
+  reportServiceFailure: ServiceFailureReporter;
   reportInternalFailure: InternalFailureReporter;
 }>;
 
@@ -651,6 +654,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     authorization: operationsAuthorization,
     read: async (after) => await readPostgresqlStoppedInstances(database, after),
     everyInstance: true,
+    reportDamaged: (failure) => dependencies.reportServiceFailure(ServiceFailureFamily.InstanceList, failure),
     reportInternalFailure,
   });
   const failingInstanceRoutes = new FailingInstancesHttpRoutes({

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import type { DamagedEntry } from "@bpmn-lean/platform-contracts";
 import { createFailureReporter } from "@bpmn-lean/platform-failure-log";
 
 const minute = 60_000;
@@ -10,7 +12,7 @@ type Line = Readonly<{
   family: string;
   repeated?: number;
   others?: number;
-  error: Readonly<{ name: string; code?: unknown; stack?: readonly string[] }>;
+  error: Readonly<{ name: string; code?: unknown; stack?: readonly string[]; entry?: unknown; processInstanceId?: string; cause?: Line["error"] }>;
 }>;
 
 function reporter() {
@@ -35,6 +37,45 @@ test("a line names family, class and place of a failure, and never its message",
   assert.deepEqual([line?.event, line?.family, line?.error.name], ["recoveryFailure", "a", "TypeError"]);
   assert.match(line?.error.stack?.[0] ?? "", /failure-reporter\.test\.ts:\d+:\d+$/u);
   assert.ok(!JSON.stringify(line).includes("customer"));
+});
+
+const damaged = (entry: DamagedEntry): DiagnosedFailure => new DiagnosedFailure(FailureDiagnosis.DefinitionEntryDamaged, { entry, cause: new TypeError("the customer's name") });
+const damagedInstance = (processInstanceId: string): DiagnosedFailure => new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId });
+
+test("each entry that cannot be read has one line that names it by its identity and tells nothing else of it", () => {
+  const { clock, report, told } = reporter();
+  const starts = Array.from({ length: 20 }, (_, index) => ({ kind: DamagedEntryKind.PlannedStart, processId: "Order", version: 3, scheduleId: `s${String(index)}` }));
+  for (let round = 0; round < 3; round += 1) {
+    for (const entry of starts) report("a", damaged({ ...entry, dueAt: "the customer's date" } as DamagedEntry));
+    for (const id of ["i-1", "i-2"]) report("b", damagedInstance(id));
+    clock.now += 5 * minute;
+  }
+  const lines = told();
+  assert.deepEqual(lines.map(({ error }) => error.entry ?? error.processInstanceId), [...starts, "i-1", "i-2"]);
+  assert.ok(!JSON.stringify(lines).includes("customer"));
+
+  // It is the same entry for each family that meets it, and where it is the cause of another failure.
+  report("b", damaged(starts[0]!));
+  report("b", new Error("a version could not be registered", { cause: damaged(starts[1]!) }));
+  assert.deepEqual(told(), []);
+  report("b", new Error("a version could not be registered", { cause: damaged({ kind: DamagedEntryKind.DefinitionVersion, processId: "Order", version: 4 }) }));
+  assert.deepEqual(told().map(({ error }) => error.cause?.entry), [{ kind: "definitionVersion", processId: "Order", version: 4 }]);
+});
+
+test("a part of an identity of another form is left out, and an unknown kind names nothing", () => {
+  const { report, told } = reporter();
+  report("a", damaged({ kind: DamagedEntryKind.TimerStart, processId: 5, version: "the customer" } as unknown as DamagedEntry));
+  report("a", damaged({ kind: "the customer", processId: "Order" } as unknown as DamagedEntry));
+  assert.deepEqual(told().map(({ error }) => error.entry), [{ kind: "timerStart" }, undefined]);
+});
+
+test("after a thousand entries that are told one by one the others share a line in five minutes", () => {
+  const { clock, report, told } = reporter();
+  for (let index = 0; index < 1_200; index += 1) report("a", damagedInstance(String(index)));
+  assert.equal(told().length, 1_001);
+  clock.now = 5 * minute;
+  report("a", damagedInstance("one more"));
+  assert.deepEqual(told().map(({ repeated }) => repeated), [199]);
 });
 
 test("the same failure is told again after five minutes, with the number that was not told", () => {

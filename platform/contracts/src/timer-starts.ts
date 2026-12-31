@@ -4,6 +4,7 @@ import { readOwn, requireArray, requireExactKeys, requireNonemptyString, require
 import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { decodeRefusalReason } from "./engine-refusals.js";
 import type { EngineRefusalReason } from "./engine-refusals.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 import { requireBoolean } from "./work-task-snapshot-decoders.js";
 
 /** What an operator, a deployment or the installation can want of the timer of a version. */
@@ -205,7 +206,7 @@ export function decodeTimerStartSchedule(value: unknown, label: string): TimerSt
       requireExactKeys(value, label, ["expression", "kind"]);
       return { kind: "cron", expression: requireNonemptyString(readOwn(value, "expression"), `${label}.expression`) };
     default:
-      throw new TypeError(`${label}.kind is not public`);
+      throw new UndecodableValueError(`${label}.kind is not public`);
   }
 }
 
@@ -238,17 +239,17 @@ function decodeNotMade(value: unknown, label: string): TimerStartNotMade {
 export function decodeTimerStartReason(value: object, label: string): Pick<TimerStartNotMade, "reason" | "refusal"> {
   const reason = requireOneOf(reasons, readOwn(value, "reason"), `${label}.reason`);
   const refusal = readOwn(value, "refusal");
-  if ((refusal !== null) !== (reason === TimerStartNotMadeReason.Refused)) throw new TypeError(`${label}.refusal contradicts its reason`);
+  if ((refusal !== null) !== (reason === TimerStartNotMadeReason.Refused)) throw new UndecodableValueError(`${label}.refusal contradicts its reason`);
   return { reason, refusal: refusal === null ? null : requireNonemptyString(refusal, `${label}.refusal`) };
 }
 
 function decodePublicNotMade(value: unknown, label: string): PublicTimerStartNotMade {
   requireObject(value, label);
   const { done, refusalReason: _, ...counted } = value as Readonly<Record<string, unknown>>;
-  if (done === undefined) throw new TypeError(`${label}.done is missing`);
+  if (done === undefined) throw new UndecodableValueError(`${label}.done is missing`);
   const entry = decodeNotMade(counted, label);
   const explained = decodeRefusalReason(value, label);
-  if (explained.refusalReason !== undefined && entry.refusal === null) throw new TypeError(`${label}.refusalReason contradicts its reason`);
+  if (explained.refusalReason !== undefined && entry.refusal === null) throw new UndecodableValueError(`${label}.refusalReason contradicts its reason`);
   return { ...entry, ...explained, done: done === null ? null : decodeDone(done, `${label}.done`) };
 }
 
@@ -278,9 +279,9 @@ function decodeSetBy(value: unknown, label: string): PublicTimerStart["setBy"] {
   requireExactKeys(value, label, ["actorId", "at", "by", "fromVersion"]);
   const by = requireOneOf(setters, readOwn(value, "by"), `${label}.by`);
   const actorId = readOwn(value, "actorId");
-  if (actorId !== null && by !== TimerStartSetter.Operator) throw new TypeError(`${label}.actorId contradicts who decided`);
+  if (actorId !== null && by !== TimerStartSetter.Operator) throw new UndecodableValueError(`${label}.actorId contradicts who decided`);
   const fromVersion = readOwn(value, "fromVersion");
-  if (by !== TimerStartSetter.Engine && (fromVersion !== null) !== (by === TimerStartSetter.Inherited)) throw new TypeError(`${label}.fromVersion contradicts who decided`);
+  if (by !== TimerStartSetter.Engine && (fromVersion !== null) !== (by === TimerStartSetter.Inherited)) throw new UndecodableValueError(`${label}.fromVersion contradicts who decided`);
   return {
     by, actorId: actorId === null ? null : requireNonemptyString(actorId, `${label}.actorId`),
     fromVersion: fromVersion === null ? null : requirePositiveSafeInteger(fromVersion, `${label}.fromVersion`),
@@ -290,6 +291,6 @@ function decodeSetBy(value: unknown, label: string): PublicTimerStart["setBy"] {
 
 function requireOneOf<Value extends string>(values: readonly Value[], value: unknown, label: string): Value {
   const found = values.find((one) => one === value);
-  if (found === undefined) throw new TypeError(`${label} is not public`);
+  if (found === undefined) throw new UndecodableValueError(`${label} is not public`);
   return found;
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
 import { OperationsAuthorizationDecision } from "@bpmn-lean/platform-identity-policy";
 import { StoppedInstancesHttpRoutes, type StoppedInstancesPosition, type StoppedInstancesReading } from "@bpmn-lean/platform-operate";
@@ -12,17 +13,18 @@ const reading: StoppedInstancesReading = { count: 2, named: [{ instance: registr
 
 function platform(read: (after: StoppedInstancesPosition | null) => Promise<StoppedInstancesReading>, permitted = true, everyInstance = true) {
   const internal = recordingInternalFailures();
+  const damagedOnes: DiagnosedFailure[] = [];
   const routes = new StoppedInstancesHttpRoutes({
     actors: { resolveActor: () => ({ id: "someone", groups: [] }) },
     authorization: { decide: () => permitted ? OperationsAuthorizationDecision.Permitted : OperationsAuthorizationDecision.Forbidden },
-    read, everyInstance, reportInternalFailure: internal.reporter,
+    read, everyInstance, reportInternalFailure: internal.reporter, reportDamaged: (failure) => { damagedOnes.push(failure); },
   });
   const ask = async (init?: RequestInit, url = address) => {
     const response = await routes.handle(new Request(url, init));
     assert.ok(response !== null);
     return { status: response.status, body: await response.json() as unknown };
   };
-  return { routes, ask, reports: internal.reports };
+  return { routes, ask, reports: internal.reports, damagedOnes };
 }
 
 test("the operations group reads how many instances stopped, which ones were found, and whether the platform follows each one", async () => {
@@ -60,4 +62,11 @@ test("a cursor asks for the ones before a position, and one that no answer gave 
     assert.equal((await ask(undefined, cursor(wrong))).status, 400, JSON.stringify(wrong));
   }
   assert.equal(asked.length, 2);
+});
+
+test("damaged ones are counted without their names, and each is named to whoever runs the platform", async () => {
+  const damaged = ["a", "b"].map((processInstanceId) => new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId }));
+  const { ask, reports, damagedOnes } = platform(async () => ({ ...reading, count: 4, damaged }));
+  assert.deepEqual(await ask(), { status: 200, body: { ...reading, count: 4, unnamed: 2, everyInstance: true } });
+  assert.deepEqual([damagedOnes, reports], [damaged, []]);
 });

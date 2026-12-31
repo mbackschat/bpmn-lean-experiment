@@ -9,6 +9,7 @@ import {
 } from "./decoder-primitives.js";
 import type { DeployedDefinitionVersion } from "./definitions.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 const lowercaseSha256 = /^[0-9a-f]{64}$/u;
 
@@ -103,6 +104,6 @@ export function samePublicationDefinition(
 
 function requireDigest(value: unknown, label: string): void {
   if (typeof value !== "string" || !lowercaseSha256.test(value)) {
-    throw new TypeError(`${label} must be a lowercase SHA-256 digest`);
+    throw new UndecodableValueError(`${label} must be a lowercase SHA-256 digest`);
   }
 }

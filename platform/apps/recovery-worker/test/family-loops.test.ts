@@ -144,29 +144,29 @@ test("a step of the search that failed tells its cause, and waits longer each ti
   assert.equal((await step(null, false)).kind, RecoveryHandlerOutcomeKind.Complete);
 });
 
-test("a look at the engine's list goes on at the next poll, and a page that failed is asked for again without a growing wait", async () => {
+test("a look at the engine's list goes on at the next poll, and one whose page failed waits as an item that is undecided", async () => {
   const error = new Error("System Persistence Max QPS Reached.");
   const context = handlerContext(async () => LeaseMutationResult.Applied);
   const step = async (cause: { error: unknown } | null) => await handleInstanceLook({ step: async (deadlineEpochMs) => {
     assert.equal(deadlineEpochMs, context.deadlineEpochMs);
     return cause;
   } }, context);
-  assert.deepEqual(await step({ error }), { kind: RecoveryHandlerOutcomeKind.Retry, cause: { error } });
+  assert.deepEqual(await step({ error }), { kind: RecoveryHandlerOutcomeKind.Undecided, cause: { error } });
   assert.equal((await step(null)).kind, RecoveryHandlerOutcomeKind.Complete);
 });
 
-test("incident action uses bounded reconcileAction and maps reserved Audit to Retry", async () => {
+test("an incident action asks the engine for that one action and for no other", async () => {
   let actionCalls = 0;
   let allCalls = 0;
   const result = await handleIncidentActionRecovery({
     reconcileAction: async (actionId: string) => {
       actionCalls += 1;
       assert.equal(actionId, "action\u0000id");
-      return { kind: "retry", reason: "reservedAuditPending", cause: null };
+      return { kind: "undecided", apply: async () => undefined, cause: null };
     },
     reconcileAll: async () => { allCalls += 1; },
   }, encoder.encode("action\u0000id"), handlerContext(async () => assert.fail("nothing was sent")));
-  assert.equal(result.kind, RecoveryHandlerOutcomeKind.Retry);
+  assert.equal(result.kind, RecoveryHandlerOutcomeKind.Undecided);
   assert.equal(actionCalls, 1);
   assert.equal(allCalls, 0);
 });
@@ -228,11 +228,9 @@ test("every outcome of a family's step reaches the loop as the same outcome with
   for (const [family, outcome, expected] of [
     ["Definitions", await definitions(complete), "complete"],
     ["Definitions", await definitions(undecided), "undecided"],
-    ["Definitions", await definitions({ kind: "retry", reason: "hostUnavailable", cause }), "retry"],
     ["Definitions", await definitions({ kind: "fail", code: "storedCorruption", evidence: "storedRow", cause }), "fail"],
     ["incident", await incident(complete), "complete"],
     ["incident", await incident(undecided), "undecided"],
-    ["incident", await incident({ kind: "retry", reason: "reservedAuditPending", cause }), "retry"],
   ] as const) {
     assert.equal(outcome.kind, expected, family);
     assert.equal(outcome.cause, cause, `${family} ${expected}`);
@@ -349,6 +347,34 @@ test("the backlog of a family, and its items asked for, reach the claims of its 
   }
   assert.deepEqual(claims, [[steps, [key], true], [steps, [known, key], false], [readings, [older], true], [readings, [known, key], false]],
     "the first claim is for the one asked for, or for the backlog without what is due");
+});
+
+test("an item that fails again and again waits five minutes at most, and less where the whole family waits for it", async () => {
+  const options = loopOptions();
+  const pauses = new Map<string, number>();
+  for (const family of recoveryWorkerFamilies) {
+    const [loop] = createRecoveryLoops({
+      ...options,
+      store: {
+        ...options.store,
+        enqueueCandidates: async ({ candidateKeys }) => candidateKeys.map((itemKey) => ({ itemKey, dueInMs: 0, attempts: 39 })),
+        claimFirst: async ({ itemKeys: [itemKey], ...input }) => ({ ...input, itemKey: itemKey!, leaseExpiresAtEpochMs: 1, attempt: 40 }),
+        retry: async (_lease, { retryDelayMs }) => { pauses.set(family, retryDelayMs); return LeaseMutationResult.Applied; },
+      },
+      bindings: recoveryWorkerFamilies.map((each) => ({
+        ...binding(each), listCandidateKeys: async () => [encoder.encode("one")] as never, handle: async () => { throw new Error("no answer"); },
+      })),
+    }).filter((each) => each.family === family);
+    const controller = new AbortController();
+    await loop!.runUntilAborted(controller.signal, async () => { controller.abort(); });
+  }
+  const shorter = [...pauses].filter(([, pauseMs]) => pauseMs !== 300_000);
+  assert.equal(pauses.size, recoveryWorkerFamilies.length);
+  assert.deepEqual(new Map(shorter), new Map<string, number>([
+    [RecoveryWorkerFamily.OperateIncidentAudit, 5_000], [RecoveryWorkerFamily.WorkAudit, 5_000],
+    [RecoveryWorkerFamily.OperateEnginePopulation, 5_000], [RecoveryWorkerFamily.OperateInstanceSearch, 5_000],
+    [RecoveryWorkerFamily.InstancesLook, 5_000],
+  ]));
 });
 
 test("four instances are read at once and all that are due as one batch, and every other family keeps the settings", async () => {

@@ -1,6 +1,6 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
-import { readOwn, requireExactKeys, requireNonnegativeSafeInteger, requireObject } from "./decoder-primitives.js";
+import { readOwn, requireExactKeys, requireListKeys, requireNonnegativeSafeInteger, requireObject } from "./decoder-primitives.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
@@ -29,6 +29,8 @@ export type PublicStoppedInstances = DeepReadonly<{
   count: number;
   /** The one that was noticed last first. */
   named: PublicStoppedInstance[];
+  /** How many of this answer cannot be named because their record is damaged; absent without any. */
+  unnamed?: number;
   /** Names the ones noticed before these, `null` where there are none. */
   nextCursor: string | null;
   /** Whether the platform follows each instance by itself. Local mode learns of a stop when somebody opens the instance or its metrics. */
@@ -68,16 +70,16 @@ function requireCursor(value: unknown, label: string): string {
 export function decodePublicStoppedInstances(value: unknown): PublicStoppedInstances {
   const label = "stopped instances";
   requireObject(value, label);
-  requireExactKeys(value, label, ["count", "everyInstance", "named", "nextCursor"]);
+  const unnamed = requireListKeys(value, label, ["count", "everyInstance", "named", "nextCursor"]);
   const count = requireNonnegativeSafeInteger(readOwn(value, "count"), `${label}.count`);
   const items = readOwn(value, "named");
-  if (!Array.isArray(items) || items.length > Math.min(count, maximumNamedStoppedInstances)) throw new TypeError(`${label}.named names more than it counts or may name`);
+  if (!Array.isArray(items) || items.length + (unnamed.unnamed ?? 0) > Math.min(count, maximumNamedStoppedInstances)) throw new TypeError(`${label}.named names more than it counts or may name`);
   const everyInstance = readOwn(value, "everyInstance");
   if (typeof everyInstance !== "boolean") throw new TypeError(`${label}.everyInstance must be a boolean`);
   const named = items.map((item: unknown, index) => decodeStoppedInstance(item, `${label}.named[${index}]`));
   if (named.some(({ noticedAt }, index) => index > 0 && named[index - 1]!.noticedAt < noticedAt)) throw new TypeError(`${label}.named must begin with the one noticed last`);
   const next = readOwn(value, "nextCursor");
-  return { count, named, nextCursor: next === null ? null : requireCursor(next, `${label}.nextCursor`), everyInstance };
+  return { count, named, ...unnamed, nextCursor: next === null ? null : requireCursor(next, `${label}.nextCursor`), everyInstance };
 }
 
 export function decodeStoppedInstancesApiResponse(

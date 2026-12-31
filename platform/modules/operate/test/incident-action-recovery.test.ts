@@ -58,11 +58,12 @@ test("advances reserved and outcome states only through separate apply callbacks
     await incidents.reserve(binding, incidentAudit(binding, "reserved"));
     const fixture = recoveryFixture(processes, incidents);
 
-    assert.deepEqual(await fixture.reconciliation.reconcileAction(binding.actionId, attempt), {
-      kind: "retry",
-      reason: "reservedAuditPending",
-      cause: null,
-    });
+    const waiting = await fixture.reconciliation.reconcileAction(binding.actionId, attempt);
+    if (waiting.kind !== "undecided") assert.fail(waiting.kind);
+    assert.equal(waiting.cause, null);
+    const before = await incidents.get(binding.actionId);
+    await waiting.apply(unusedSession);
+    assert.deepEqual(await incidents.get(binding.actionId), before);
     assert.equal(fixture.gatewayCalls.length, 0);
     assert.equal(fixture.delivered.length, 0);
 
@@ -114,11 +115,12 @@ test("defers an indeterminate action when its reserved audit is pending again", 
     }
     const fixture = recoveryFixture(processes, incidents);
 
-    assert.deepEqual(await fixture.reconciliation.reconcileAction(binding.actionId, attempt), {
-      kind: "retry",
-      reason: "reservedAuditPending",
-      cause: null,
-    });
+    const waiting = await fixture.reconciliation.reconcileAction(binding.actionId, attempt);
+    if (waiting.kind !== "undecided") assert.fail(waiting.kind);
+    assert.equal(waiting.cause, null);
+    const before = await incidents.get(binding.actionId);
+    await waiting.apply(unusedSession);
+    assert.deepEqual(await incidents.get(binding.actionId), before);
     assert.equal(fixture.gatewayCalls.length, 0);
     assert.deepEqual(fixture.delivered, []);
   });

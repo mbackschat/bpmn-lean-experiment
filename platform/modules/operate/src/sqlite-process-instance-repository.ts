@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
-import { decodeDeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+import { UndecodableValueError, decodeDeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
 import { findCalledWithSqliteBusinessKey, readSqliteBusinessKeys, storeSqliteBusinessKeys } from "./business-keys.js";
@@ -266,9 +266,9 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
       LIMIT ?
     `).all(...parameters).flatMap((row) => {
       try {
-        return [{ ...decodeIdentityRow(this.#uncontradicted(row)), takenUp: row.taken_up === 1, released: readReleasedAt(row.released_at) }];
+        return [{ ...decodeIdentityRow(this.#uncontradicted(row)), takenUp: row.taken_up === 1, released: storedValue(() => readReleasedAt(row.released_at)) }];
       } catch (cause: unknown) {
-        if (passOver === undefined) throw cause;
+        if (passOver === undefined || !(cause instanceof ProcessInstanceStoredValueError)) throw cause;
         passOver({ ordinal: requirePositiveSafeInteger(row.ordinal, "ordinal"), processInstanceId: storedKey(row), cause });
         return [];
       }
@@ -301,6 +301,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     try {
       return decodeRegistrationRow(this.#uncontradicted(row));
     } catch (cause: unknown) {
+      if (!(cause instanceof ProcessInstanceStoredValueError)) throw cause;
       return { processInstanceId: storedKey(row), cause };
     }
   }
@@ -352,22 +353,23 @@ function isUnreadable(read: OperateProcessRegistration | UnreadableRegistration)
 export function decodeRegistrationRow(
   row: Record<string, SQLOutputValue>,
 ): OperateProcessRegistration {
+  const { ordinal, instance } = decodeIdentityRow(row);
+  return storedValue(() => ({
+    ordinal, instance, locator: requireNonemptyString(row.process_locator, "process_locator"), observation: requireObservation(row.observation),
+  }));
+}
+
+/** What `decode` makes of a stored value. Only a value that cannot be read is told as one: a mistake in a decoder stays the failure it is. */
+function storedValue<Value>(decode: () => Value): Value {
   try {
-    const stored = decodeIdentityRow(row);
-    return {
-      ordinal: stored.ordinal,
-      instance: stored.instance,
-      locator: requireNonemptyString(row.process_locator, "process_locator"),
-      observation: requireObservation(row.observation),
-    };
+    return decode();
   } catch (error: unknown) {
-    if (error instanceof ProcessInstanceStoredValueError) throw error;
-    throw new ProcessInstanceStoredValueError(error);
+    throw error instanceof UndecodableValueError ? new ProcessInstanceStoredValueError(error) : error;
   }
 }
 
 function decodeIdentityRow(row: Record<string, SQLOutputValue>): StoredProcessInstance {
-  try {
+  return storedValue(() => {
     const ordinal = requirePositiveSafeInteger(row.ordinal, "ordinal");
     const processInstanceId = requireNonemptyString(row.process_instance_id, "process_instance_id");
     const processId = requireNonemptyString(row.process_id, "process_id");
@@ -381,12 +383,10 @@ function decodeIdentityRow(row: Record<string, SQLOutputValue>): StoredProcessIn
       instance.definition.version !== definitionVersion ||
       instance.definition.source.sha256 !== sourceSha256
     ) {
-      throw new TypeError("stored Process-instance filter columns disagree");
+      throw new UndecodableValueError("stored Process-instance filter columns disagree");
     }
     return { ordinal, instance };
-  } catch (error: unknown) {
-    throw new ProcessInstanceStoredValueError(error);
-  }
+  });
 }
 
 function addFilter(

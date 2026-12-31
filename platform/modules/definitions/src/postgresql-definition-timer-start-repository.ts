@@ -1,6 +1,7 @@
 import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
 
+import { failTheList, readableEntries, type PassOver } from "./damaged-entries.js";
 import type { NewDefinitionMetadata } from "./contracts.js";
 import { timerReadIntervals } from "./definition-timer-start-contracts.js";
 import type {
@@ -64,8 +65,8 @@ export async function insertPostgresqlTimerStart(
 export class PostgresqlDefinitionTimerStartRepository implements DefinitionTimerStartRepository {
   constructor(private readonly runtime: PostgresqlRuntime) {}
 
-  async ofProcess(processId: string): Promise<ProcessTimerStarts> {
-    return await readProcess(this.runtime, processId);
+  async ofProcess(processId: string, passOver?: PassOver): Promise<ProcessTimerStarts> {
+    return await readProcess(this.runtime, processId, passOver);
   }
 
   async change(change: TimerStartChange): Promise<TimerStartChangeOutcome> {
@@ -75,7 +76,7 @@ export class PostgresqlDefinitionTimerStartRepository implements DefinitionTimer
         text: "SELECT 1 FROM bpmn_platform.definition_version_heads WHERE process_id = $1 FOR UPDATE",
         values: [encodePostgresqlText(change.reference.processId)],
       });
-      const { outcome, writes } = changedTimers(await readProcess(session, change.reference.processId, "FOR UPDATE OF timer"), change);
+      const { outcome, writes } = changedTimers(await readProcess(session, change.reference.processId, failTheList, "FOR UPDATE OF timer"), change);
       for (const { read, next } of writes) await replaceTimer(session, read, next);
       return outcome;
     });
@@ -97,7 +98,7 @@ export class PostgresqlDefinitionTimerStartRepository implements DefinitionTimer
     });
   }
 
-  async list(limit: number): Promise<readonly StoredTimerStart[]> {
+  async list(limit: number, passOver: PassOver = failTheList): Promise<readonly StoredTimerStart[]> {
     const { rows } = await this.runtime.query({
       text: `
         SELECT timer.*, ${timerStartNotesSql} FROM bpmn_platform.definition_timer_starts AS timer
@@ -108,7 +109,7 @@ export class PostgresqlDefinitionTimerStartRepository implements DefinitionTimer
       `,
       values: [limit],
     });
-    return rows.map(decodeRow);
+    return readableEntries(DamagedEntryKind.TimerStart, rows, decodeRow, passOver);
   }
 }
 
@@ -130,7 +131,7 @@ export function dueTimerProcessesSql(nowSql: string): string {
   `;
 }
 
-async function readProcess(session: PostgresqlSession, processId: string, lock = ""): Promise<ProcessTimerStarts> {
+async function readProcess(session: PostgresqlSession, processId: string, passOver: PassOver = failTheList, lock = ""): Promise<ProcessTimerStarts> {
   const values = [encodePostgresqlText(processId)];
   const { rows: [versions] } = await session.query({
     text: `
@@ -151,7 +152,8 @@ async function readProcess(session: PostgresqlSession, processId: string, lock =
     values,
   });
   return {
-    running: versionOrNull(versions?.running), replaced: versionOrNull(versions?.replaced), newest: versionOrNull(versions?.newest), timers: rows.map(decodeRow),
+    running: versionOrNull(versions?.running), replaced: versionOrNull(versions?.replaced), newest: versionOrNull(versions?.newest),
+    timers: readableEntries(DamagedEntryKind.TimerStart, rows, decodeRow, passOver),
   };
 }
 

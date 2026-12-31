@@ -121,6 +121,8 @@ export type DefinitionDeployResult =
 /** Current deployed version for every known process identifier. */
 export type DefinitionListResponse = Readonly<{
   definitions: ReadonlyArray<DeployedDefinitionVersion>;
+  /** How many processes are missing because the record of their current version is damaged; absent without any. */
+  unnamed?: number;
 }>;
 
 /** Every deployed version for one process identifier, in server-defined stable order. */
@@ -129,6 +131,8 @@ export type DefinitionVersionListResponse = Readonly<{
   versions: ReadonlyArray<DeployedDefinitionVersion>;
   /** The numbers of those that the engine has not taken yet, which can be neither started nor called; absent without any. */
   pending?: ReadonlyArray<number>;
+  /** How many versions are missing because their record is damaged; absent without any. */
+  unnamed?: number;
 }>;
 
 export const PublicApiErrorCode = {
@@ -157,6 +161,7 @@ export const PublicApiErrorCode = {
   StartUndecided: "startUndecided",
   OperatorNeeded: "operatorNeeded",
   ScheduleIdTaken: "scheduleIdTaken",
+  ScheduleNotInForce: "scheduleNotInForce",
   NoDiagram: "noDiagram",
 } as const;
 

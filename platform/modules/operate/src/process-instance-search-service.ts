@@ -29,9 +29,7 @@ export type BusinessKeysShown = Readonly<{ reportUnread(failure: DiagnosedFailur
 
 /** Records and searches the exact confirmed-start registry without adding state. */
 export class ProcessInstanceSearchService {
-  readonly #damaged = new Set<string>();
-
-  /** `reportDamaged` is told once of each instance that the list only counts, since its own record is damaged. */
+  /** `reportDamaged` is told at every reading of each instance that the list only counts, since its own record is damaged. */
   constructor(private readonly repository: ProcessInstanceRepository, private readonly reportDamaged: (failure: DiagnosedFailure) => void) {}
 
   /** Structural publisher port consumed by definitions without a module import. */
@@ -86,8 +84,6 @@ export class ProcessInstanceSearchService {
   }
 
   #report({ processInstanceId, cause }: UnreadableProcessInstance): void {
-    if (this.#damaged.has(processInstanceId)) return;
-    this.#damaged.add(processInstanceId);
     this.reportDamaged(new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId, cause }));
   }
 

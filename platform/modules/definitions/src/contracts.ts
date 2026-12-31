@@ -1,4 +1,5 @@
 import type { NumberedProcess } from "./called-ways.js";
+import type { PassOver } from "./damaged-entries.js";
 import type {
   ArtifactPutRequest,
   ArtifactPutResult,
@@ -251,8 +252,9 @@ export interface DefinitionRepository {
     /** Absent for a version of one process that calls none of another file. */
     processes?: StoredProcesses,
   ): Promise<DefinitionMetadata>;
-  listLatest(): Promise<ReadonlyArray<DefinitionMetadata>>;
-  listVersions(processId: string): Promise<ReadonlyArray<DefinitionMetadata>>;
+  /** Both lists tell which version cannot be read to `passOver` and go on, and fail without it. */
+  listLatest(passOver?: PassOver): Promise<ReadonlyArray<DefinitionMetadata>>;
+  listVersions(processId: string, passOver?: PassOver): Promise<ReadonlyArray<DefinitionMetadata>>;
   get(reference: DefinitionReference): Promise<DefinitionMetadata | null>;
   /** The DMN files of a version in the order of their names; none for a version without any, or one not stored. */
   decisionFiles(reference: DefinitionReference): Promise<ReadonlyArray<StoredDecisionFile>>;
@@ -278,9 +280,10 @@ export type CallRefusal = Readonly<{ code: string; evidence: string }>;
 
 /**
  * What a pending version declares and calls, and its `refusal` by the engine when it was last asked; `null` before, and while the version
- * waits for another one. One stored before the store kept it declares its own process alone and calls none.
+ * waits for another one. One stored before the store kept it declares its own process alone and calls none. `unreadable` tells why a record
+ * cannot be read: what it calls is unknown then, and perhaps which processes it declares besides its own.
  */
-export type PendingProcesses = PendingDefinitionReference & StoredProcesses & Readonly<{ refusal: CallRefusal | null }>;
+export type PendingProcesses = PendingDefinitionReference & StoredProcesses & Readonly<{ refusal: CallRefusal | null; unreadable?: DiagnosedFailure }>;
 
 /**
  * The engine registration of stored versions. A version with no recorded answer is pending: allocated, but not yet
@@ -295,7 +298,7 @@ export interface DefinitionEngineRegistrationRepository {
    * read: that version may be of any process, and the engine takes no version of a process back behind a later one.
    */
   listPendingEngineRegistrations(processId?: string): Promise<ReadonlyArray<PendingDefinitionReference>>;
-  /** The pending versions of every process with what they declare and call, for the order in which the engine is asked. */
+  /** The pending versions of every process with what they declare and call, for the order in which the engine is asked, one whose record cannot be read as well. */
   pendingProcesses(): Promise<ReadonlyArray<PendingProcesses>>;
   /**
    * The newest version of one of the processes `declared` of a pending version, where it came with another file saved after it (`saved_order`);
@@ -325,7 +328,10 @@ export type RegisteredProcesses = Readonly<{ reference: DefinitionReference; isW
 export type RegisteredFile = Readonly<{ reference: DefinitionReference; declared: readonly string[]; direct: readonly NumberedProcess[] | null }>;
 
 /** The version of a process with the engine's highest number, which calls and starts of the process use, and the file it came with. */
-export type NewestProcess = NumberedProcess & Readonly<{ file: RegisteredFile }>;
+export type NewestProcess = NumberedProcess & Readonly<{
+  /** `null` where the record of what it calls is damaged. */
+  file: RegisteredFile | null;
+}>;
 
 /** A process by the engine's number that calls another, itself or through others, with the version of the file it came with. */
 export type StoredCaller = NumberedProcess & Readonly<{ file: DefinitionReference }>;
@@ -342,16 +348,16 @@ export type CallerPlace = Readonly<{ processId: string; isBehind: boolean }>;
  */
 export interface DefinitionCallRepository {
   registeredProcesses(reference: DefinitionReference): Promise<RegisteredProcesses | null>;
-  /** Those of several versions, in any order. */
-  registeredProcessesOf(references: readonly DefinitionReference[]): Promise<ReadonlyArray<RegisteredProcesses>>;
-  /** The newest version of each of `processIds` that has one, in any order. */
-  newestProcesses(processIds: readonly string[]): Promise<ReadonlyArray<NewestProcess>>;
+  /** Those of several versions, in any order. It tells which one cannot be read to `passOver` and goes on, and fails without it. */
+  registeredProcessesOf(references: readonly DefinitionReference[], passOver?: PassOver): Promise<ReadonlyArray<RegisteredProcesses>>;
+  /** The newest version of each of `processIds` that has one, in any order. One whose file cannot be read is told to `passOver` and is in the answer without it. */
+  newestProcesses(processIds: readonly string[], passOver?: PassOver): Promise<ReadonlyArray<NewestProcess>>;
   /** Every version in another file that the newest version of each of `processIds` reaches, each once for it. */
   reachedByNewest(processIds: readonly string[]): Promise<ReadonlyArray<Readonly<{ by: string; reached: NumberedProcess }>>>;
   /** The first `limit` callers in force of one of `called` after `after`, and how many there are in all and behind. */
   callersInForce(called: readonly string[], after: CallerPlace | null, limit: number): Promise<Readonly<{ callers: ReadonlyArray<CallerInForce>; total: number; behind: number }>>;
   /** The first `limit` of all other callers of one of `called`, by process and with later versions first, and how many there are. */
-  olderCallers(called: readonly string[], limit: number): Promise<Readonly<{ callers: ReadonlyArray<StoredCaller>; total: number }>>;
+  olderCallers(called: readonly string[], limit: number, passOver?: PassOver): Promise<Readonly<{ callers: ReadonlyArray<StoredCaller>; total: number }>>;
   /** The digests of the files of those of `references` that are stored, by `versionKey`. */
   storedSources(references: readonly DefinitionReference[]): Promise<ReadonlyMap<string, string>>;
   /** The latest stored version of a process with exactly this file, whatever the engine made of it, one with a Human Task catalog before any other. */
@@ -536,8 +542,9 @@ export class DefinitionRegistrationUndecidedError extends DiagnosedFailure {
 
 /** Raised for a pending version whose stored row cannot be read or names nothing a registration can, past which no later one of its process may register. */
 export class PendingVersionUnreadableError extends Error {
-  constructor(cause: unknown) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause });
+  /** `damaged` names the version. */
+  constructor(damaged: DiagnosedFailure) {
+    super(damaged.cause instanceof Error ? damaged.cause.message : damaged.message, { cause: damaged });
     this.name = "PendingVersionUnreadableError";
   }
 }

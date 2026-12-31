@@ -27,7 +27,6 @@ import {
 import {
   PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryStepKind,
-  PostgresqlDefinitionsRecoveryRetryReason,
   PostgresqlDefinitionsRecoveryFailureCode,
   PostgresqlDefinitionsRecoveryFailureEvidence,
   DefinitionScheduleHostPhase,
@@ -138,7 +137,7 @@ if (baseUrl === undefined) {
     const lost = dispatch;
     assert.equal((await repository.get(processInstanceId))?.state, "reserved");
     const responseLost = await continueIntermediate(runtime, dispatch);
-    assert.equal(responseLost.kind, PostgresqlDefinitionsRecoveryStepKind.Retry);
+    assert.equal(responseLost.kind, PostgresqlDefinitionsRecoveryStepKind.Undecided);
     assert.equal(startCalls, 1);
     assert.equal((await repository.get(processInstanceId))?.state, "starting");
 
@@ -318,7 +317,9 @@ if (baseUrl === undefined) {
     await apply(runtime, await recovery.prepare(scheduleKey(record)));
     assert.equal((await schedules.get(record.reference))?.state, "scheduled");
     const unanswered = await schedules.get(record.reference);
-    await apply(runtime, await recovery.prepare(scheduleKey(record)));
+    const firing = settled(await recovery.prepare(scheduleKey(record)));
+    if (firing.kind !== PostgresqlDefinitionsRecoveryStepKind.Undecided) assert.fail(firing.kind);
+    await runtime.transaction(firing.apply);
     assert.deepEqual(await schedules.get(record.reference), unanswered);
 
     inspected = { phase: DefinitionScheduleHostPhase.Refused, code: "timer-start-superseded" };
@@ -514,7 +515,7 @@ if (baseUrl === undefined) {
         });
       }
     }
-    test(`Schedule ${operation} returns hostUnavailable retry for an ordinary host exception`, async () => {
+    test(`Schedule ${operation} is undecided after an ordinary host exception and changes nothing`, async () => {
       const value = await retainedSchedule(operation);
       const unavailable = new Error(`${operation} host transport unavailable`);
       value.host[operation] = async (request) => {
@@ -523,11 +524,11 @@ if (baseUrl === undefined) {
         throw unavailable;
       };
       const recovery = new PostgresqlDefinitionScheduleRecoveryStep({ runtime, artifacts, host: value.host });
-      assert.deepEqual(await recovery.prepare(scheduleKey(value.record)), {
-        kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
-        reason: PostgresqlDefinitionsRecoveryRetryReason.HostUnavailable,
-        cause: { error: unavailable },
-      });
+      // An engine can be away for hours, so the loop asks after ever longer pauses and no more each second.
+      const step = settled(await recovery.prepare(scheduleKey(value.record)));
+      if (step.kind !== PostgresqlDefinitionsRecoveryStepKind.Undecided) assert.fail(step.kind);
+      assert.deepEqual(step.cause, { error: unavailable });
+      await runtime.transaction(step.apply);
       assert.deepEqual(value.calls, [operation]);
       assert.deepEqual(await value.schedules.get(value.record.reference), value.before);
     });
@@ -569,12 +570,11 @@ if (baseUrl === undefined) {
     assert.deepEqual([calls, await pending()], [[1, 2], [2]]);
     for (const undecided of ["unavailable", "undecided"] as const) {
       secondAnswer = undecided;
-      const { cause, ...step } = settled(await recovery.prepare(key));
-      assert.notEqual(cause, null, `${undecided}: an answer that leaves the version pending says why, too`);
-      assert.deepEqual(step, {
-        kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
-        reason: PostgresqlDefinitionsRecoveryRetryReason.HostUnavailable,
-      });
+      const step = settled(await recovery.prepare(key));
+      assert.notEqual(step.cause, null, `${undecided}: an answer that leaves the version pending says why, too`);
+      // Both can last for hours, so the version is asked for after ever longer pauses.
+      if (step.kind !== PostgresqlDefinitionsRecoveryStepKind.Undecided) assert.fail(step.kind);
+      await runtime.transaction(step.apply);
       assert.deepEqual(await pending(), [2]);
     }
 
@@ -664,7 +664,7 @@ if (baseUrl === undefined) {
     });
 
     const unread = await recovery.prepare(messageKey(record.publicationId));
-    assert.equal(unread.kind, PostgresqlDefinitionsRecoveryStepKind.Retry);
+    assert.equal(unread.kind, PostgresqlDefinitionsRecoveryStepKind.Undecided);
     assert.equal((await publications.get(record.publicationId))?.state, "reserved");
     registryReadable = true;
     const dispatch = await recovery.prepare(messageKey(record.publicationId));
@@ -751,7 +751,7 @@ if (baseUrl === undefined) {
       messageKey(lostRecord.publicationId),
     );
     const unavailable = await continueIntermediate(runtime, lostDispatch);
-    assert.equal(unavailable.kind, PostgresqlDefinitionsRecoveryStepKind.Retry);
+    assert.equal(unavailable.kind, PostgresqlDefinitionsRecoveryStepKind.Undecided);
     assert.equal(lostStarts, 1);
     assert.equal(lostDescribes, 0);
     assert.equal((await publications.get(lostRecord.publicationId))?.state, "starting");

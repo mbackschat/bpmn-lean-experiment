@@ -17,7 +17,7 @@ import type {
 } from "@bpmn-lean/platform-bpmn-definition-projection";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { DefinitionCallersResponse, DefinitionCallsResponse, HumanTaskCatalogV1, PublicCalledProcess } from "@bpmn-lean/platform-contracts";
-import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
+import type { RoundOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
 import {
@@ -57,6 +57,7 @@ import { UnproducibleVersion, registerRetainedDefinitionVersion, type EngineAnsw
 import { heldBackFailure, registerInVersionOrder, type HeldBackFailure, type RegistrationOrderOwners } from "./definition-registration-order.js";
 import { readCalledDefinition, readDefinitionCallers, readDefinitionCalls } from "./definition-calls.js";
 import { callNotices, heldBackNotices } from "./call-notices.js";
+import { countingDamaged } from "./damaged-entries.js";
 import { heldBackWords } from "./pending-version-words.js";
 import { PendingVersions } from "./pending-versions.js";
 import { contentOf, deploymentsRunningOut, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
@@ -329,7 +330,7 @@ export class DefinitionDeploymentService {
    * ends the caller's wait but not the reconciliation, which records an answer that comes later. It may be repeated: of each version one
    * failure is reported in all, and none is asked for while an earlier question is still out.
    */
-  async reconcileAll(options: StartRecoveryOptions): Promise<void> {
+  async reconcileAll(options: RoundOptions): Promise<void> {
     await recoverPendingRegistrations({
       definitions: this.#repository,
       register: async (processId, beforeEach) => await registerInVersionOrder(this.#order(UnproducibleVersion.LeavePending, options.reportFailure), processId, undefined, beforeEach),
@@ -344,15 +345,18 @@ export class DefinitionDeploymentService {
     return { versions: await lostVersions(versions, this.#repository), unreadable };
   }
 
-  async listLatestDefinitions(): Promise<ReadonlyArray<DefinitionMetadata>> {
-    return (await this.#repository.listLatest()).map(cloneDefinitionMetadata);
+  /** The current version of each process, and of how many processes it cannot be read. */
+  async listLatestDefinitions(): Promise<Readonly<{ definitions: ReadonlyArray<DefinitionMetadata>; unnamed: number }>> {
+    const { readable, unnamed } = await countingDamaged(this.#reportFailure, async (passOver) => await this.#repository.listLatest(passOver));
+    return { definitions: readable.map(cloneDefinitionMetadata), unnamed };
   }
 
-  /** Every version but those that the engine refused, and the numbers of those it has not taken yet. */
-  async listDefinitionVersions(processId: string): Promise<Readonly<{ versions: ReadonlyArray<DefinitionMetadata>; pending: readonly number[] }>> {
-    const versions = (await this.#repository.listVersions(processId)).map(cloneDefinitionMetadata);
+  /** Every version but those that the engine refused, the numbers of those it has not taken yet, and how many cannot be read. */
+  async listDefinitionVersions(processId: string): Promise<Readonly<{ versions: ReadonlyArray<DefinitionMetadata>; pending: readonly number[]; unnamed: number }>> {
+    const { readable, unnamed } = await countingDamaged(this.#reportFailure, async (passOver) => await this.#repository.listVersions(processId, passOver));
+    const versions = readable.map(cloneDefinitionMetadata);
     const pending = new Set((await this.#repository.listPendingEngineRegistrations(processId)).map(({ version }) => version));
-    return { versions, pending: versions.flatMap(({ version }) => pending.has(version) ? [version] : []) };
+    return { versions, pending: versions.flatMap(({ version }) => pending.has(version) ? [version] : []), unnamed };
   }
 
   async getDefinitionMetadata(
@@ -381,7 +385,7 @@ export class DefinitionDeploymentService {
 
   /** What a stored version calls in other files and who calls it; `null` for a version not stored. */
   async getCalls(reference: DefinitionReference): Promise<DefinitionCallsResponse | null> {
-    return await readDefinitionCalls(this.#repository, reference, async (earlier) => await this.#readDeclared(earlier));
+    return await readDefinitionCalls(this.#repository, reference, async (earlier) => await this.#readDeclared(earlier), this.#reportFailure);
   }
 
   /** The version whose file brought `called` into the program of `hosting`, `null` where the store does not have it; `undefined` for a `hosting` not stored. */
@@ -393,7 +397,7 @@ export class DefinitionDeploymentService {
 
   /** The callers in force of the processes of a stored version's file after `cursor`; `null` for a version not stored. */
   async getCallers(reference: DefinitionReference, cursor: string | null): Promise<DefinitionCallersResponse | null> {
-    return await readDefinitionCallers(this.#repository, reference, cursor, async (earlier) => await this.#readDeclared(earlier));
+    return await readDefinitionCallers(this.#repository, reference, cursor, async (earlier) => await this.#readDeclared(earlier), this.#reportFailure);
   }
 
   /** The DMN files of a stored version with the other holders of their decisions; `null` for a version not stored. */

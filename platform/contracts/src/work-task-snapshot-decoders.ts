@@ -11,6 +11,7 @@ import { decodePublicAgedReadings } from "./aged-readings.js";
 import { decodeListEntry } from "./later-action-mark.js";
 import { decodeEntryBusinessKeys } from "./listed-step-texts.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 import { decodePublicUnreadInstances } from "./unread-instances.js";
 import { decodePublicUnsupportedTasks } from "./unsupported-entries.js";
 import type {
@@ -294,7 +295,7 @@ export function requireWireString(
 }
 
 export function requireBoolean(value: unknown, label: string): boolean {
-  if (typeof value !== "boolean") throw new TypeError(`${label} must be a Boolean`);
+  if (typeof value !== "boolean") throw new UndecodableValueError(`${label} must be a Boolean`);
   return value;
 }
 

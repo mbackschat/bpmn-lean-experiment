@@ -4,9 +4,10 @@ import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contract
 import { guardedFailureReport, recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { FailureReport, StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
+import { countingDamaged } from "./damaged-entries.js";
 import { readRetainedDefinitionArtifacts, readRetainedDefinitionSource } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import { KeptBackStart, StartKeptBackError } from "./contracts.js";
+import { DefinitionArtifactIntegrityError, KeptBackStart, StartKeptBackError } from "./contracts.js";
 import type {
   DefinitionMetadata,
   DefinitionReference,
@@ -26,7 +27,7 @@ import {
   cloneScheduleReference,
   isTerminalSchedule,
   projectDefinitionSchedule,
-  projectTakenDefinitionSchedule,
+  projectDefinitionScheduleNotInForce,
   projectUnknownDefinitionSchedule,
   requireCanonicalDueAt,
   requireDefinitionReference,
@@ -36,13 +37,17 @@ import {
 } from "./definition-schedule-values.js";
 import {
   DefinitionScheduleConflictError,
-  DefinitionScheduleIdTakenError,
   DefinitionScheduleHostPhase,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleNotFoundError,
+  DefinitionScheduleNotInForceError,
   DefinitionScheduleState,
   DefinitionScheduleValidationError,
+  definitionScheduleIdTaken,
+  definitionScheduleUnconfirmed,
+  definitionScheduleUnserved,
 } from "./definition-schedule-contracts.js";
+import { ConfirmedProcessInstanceIntegrityError } from "./confirmed-process-instance-contracts.js";
 import { toPublicDefinition } from "./definition-public-values.js";
 import { unlessKeptBack } from "./engine-population-words.js";
 import type {
@@ -161,40 +166,39 @@ export class DefinitionScheduleService {
     return record === null ? null : await this.#read(record);
   }
 
-  /** What a reading tells of the row, `null` once another request took it away. A taken identifier is an answer here, so that it hides no other row. */
+  /** What a reading tells of the row, `null` once another request took it away. That the engine does not have it as stored is an answer here, so that it hides no other row. */
   async #read(record: DefinitionScheduleRecord): Promise<DefinitionSchedule | null> {
     try {
       return await unlessRemoved(this.#told(record));
     } catch (error: unknown) {
-      if (!(error instanceof DefinitionScheduleIdTakenError)) throw error;
-      return projectTakenDefinitionSchedule(error.record);
+      if (!(error instanceof DefinitionScheduleNotInForceError)) throw error;
+      return projectDefinitionScheduleNotInForce(error);
     }
   }
 
   /** Reconciles the row and tells it as it is then, also when nobody can tell its outcome any more. */
   async #told(record: DefinitionScheduleRecord, knownBytes?: Uint8Array): Promise<DefinitionSchedule> {
     try {
-      return projectDefinitionSchedule(await this.#reconcile(record, knownBytes));
+      return projectDefinitionSchedule(await this.#settled(record, knownBytes));
     } catch (error: unknown) {
-      if (!(error instanceof OutcomeUnknownError || error instanceof DefinitionScheduleIdTakenError)) throw error;
+      if (!(error instanceof OutcomeUnknownError || error instanceof DefinitionScheduleNotInForceError)) throw error;
       this.#reportFailure(error);
-      if (error instanceof DefinitionScheduleIdTakenError) throw error;
+      if (error instanceof DefinitionScheduleNotInForceError) throw error;
       return projectUnknownDefinitionSchedule(error.record);
     }
   }
 
-  async list(
-    reference: DefinitionReference,
-  ): Promise<ReadonlyArray<DefinitionSchedule>> {
+  /** The planned starts of a version, and of how many the record cannot be read. */
+  async list(reference: DefinitionReference): Promise<Readonly<{ schedules: ReadonlyArray<DefinitionSchedule>; unnamed: number }>> {
     const selected = cloneDefinitionReference(reference);
     requireDefinitionReference(selected);
-    const schedules = await this.#dependencies.schedules.listForDefinition(selected);
-    const result: DefinitionSchedule[] = [];
-    for (const record of schedules) {
+    const { readable, unnamed } = await countingDamaged(this.#reportFailure, async (passOver) => await this.#dependencies.schedules.listForDefinition(selected, passOver));
+    const schedules: DefinitionSchedule[] = [];
+    for (const record of readable) {
       const schedule = await this.#read(record);
-      if (schedule !== null) result.push(schedule);
+      if (schedule !== null) schedules.push(schedule);
     }
-    return result;
+    return { schedules, unnamed };
   }
 
   /**
@@ -218,11 +222,11 @@ export class DefinitionScheduleService {
   async #settleCancellation(requested: DefinitionScheduleRecord): Promise<DefinitionSchedule | null> {
     let record: DefinitionScheduleRecord | null;
     try {
-      record = await unlessRemoved(this.#reconcile(requested));
+      record = await unlessRemoved(this.#settled(requested));
     } catch (error: unknown) {
-      if (!(error instanceof OutcomeUnknownError || error instanceof DefinitionScheduleIdTakenError)) throw error;
+      if (!(error instanceof OutcomeUnknownError || error instanceof DefinitionScheduleNotInForceError)) throw error;
       this.#reportFailure(error);
-      if (error instanceof DefinitionScheduleIdTakenError) throw error;
+      if (error instanceof DefinitionScheduleNotInForceError) throw error;
       if (await this.#takeAway(error.record)) return projectUnknownDefinitionSchedule(error.record);
       const current = await this.#dependencies.schedules.get(requested.reference);
       return current?.dueAt === requested.dueAt ? await this.#settleCancellation(current) : null;
@@ -282,7 +286,22 @@ export class DefinitionScheduleService {
         )
       )
     ) {
-      await unlessRemoved(this.#reconcile(current));
+      await unlessRemoved(this.#settled(current));
+    }
+  }
+
+  /**
+   * Reconciles the row. What does not fit together concerns this row alone, whose caller may have others to tell. One that has its outcome
+   * keeps it, whatever keeps the engine from being cleaned up after it.
+   */
+  async #settled(record: DefinitionScheduleRecord, knownBytes?: Uint8Array): Promise<DefinitionScheduleRecord> {
+    try {
+      return await this.#reconcile(record, knownBytes);
+    } catch (error: unknown) {
+      if (!(error instanceof DefinitionScheduleIntegrityError || error instanceof DefinitionArtifactIntegrityError || error instanceof ConfirmedProcessInstanceIntegrityError)) throw error;
+      if (!isTerminalSchedule(record.state)) throw new DefinitionScheduleNotInForceError(record, definitionScheduleUnconfirmed, { cause: error });
+      this.#reportFailure(error);
+      return record;
     }
   }
 
@@ -552,8 +571,9 @@ export class DefinitionScheduleService {
           ? new OutcomeUnknownError(record, FailureDiagnosis.PlannedStartFailed)
           : new OutcomeUnknownError(record, FailureDiagnosis.PlannedStartForgotten);
       case DefinitionScheduleHostPhase.IdTaken:
-        throw new DefinitionScheduleIdTakenError(record);
+        throw new DefinitionScheduleNotInForceError(record, definitionScheduleIdTaken);
       case DefinitionScheduleHostPhase.Unserved:
+        throw new DefinitionScheduleNotInForceError(record, definitionScheduleUnserved);
       case DefinitionScheduleHostPhase.IntegrityFailure:
         throw new DefinitionScheduleIntegrityError(result.evidence);
       case DefinitionScheduleHostPhase.Pending:

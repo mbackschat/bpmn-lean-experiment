@@ -1,5 +1,5 @@
 import { recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
-import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
+import type { RoundOptions } from "@bpmn-lean/platform-recovery-runtime";
 
 /**
  * The stored starts of one kind that this server could not send, by their IDs. A shared platform's recovery Workers read its rows and try
@@ -17,16 +17,18 @@ export class UnsentStarts {
 
   /**
    * Tries each once more, which `send` does only while the start is `reserved`, so a start that failed for whatever reason stays for the
-   * next time. That it still cannot be sent was told when that was first so; any other failure is reported once.
+   * next time it is due. That it still cannot be sent was told when that was first so; any other failure is reported once.
    */
-  async sendAll(send: (id: string) => Promise<void>, options: StartRecoveryOptions): Promise<void> {
-    const ids = [...this.#ids];
-    this.#ids.clear();
+  async sendAll(send: (id: string) => Promise<void>, { pauses, ...options }: RoundOptions): Promise<void> {
+    const ids = [...this.#ids].filter((id) => pauses?.isDue(id) ?? true);
+    for (const id of ids) this.#ids.delete(id);
     await recoverAtStart(ids, async (id) => {
       try {
         await send(id);
         this.#reported.delete(id);
+        pauses?.settled(id);
       } catch (error: unknown) {
+        pauses?.failed(id);
         if (this.#ids.has(id)) return;
         this.#ids.add(id);
         if (this.#reported.get(id) === String(error)) return;

@@ -38,7 +38,8 @@ async function readPages(api: Pick<IncidentOperationsApi, "listStoppedInstances"
   let read = await api.listStoppedInstances();
   for (let page = 1; page < count && read.nextCursor !== null; page += 1) {
     const next = await api.listStoppedInstances(read.nextCursor);
-    read = { ...next, named: [...read.named, ...next.named] };
+    const unnamed = (read.unnamed ?? 0) + (next.unnamed ?? 0);
+    read = { ...next, named: [...read.named, ...next.named], ...(unnamed === 0 ? {} : { unnamed }) };
   }
   return read;
 }

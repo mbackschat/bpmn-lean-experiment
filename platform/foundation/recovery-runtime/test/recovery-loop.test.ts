@@ -150,7 +150,7 @@ test("bounds independent work concurrency", async () => {
               apply: async () => undefined,
             };
           case 2:
-            return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
+            return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
           case 3:
             return {
               kind: RecoveryHandlerOutcomeKind.Fail,
@@ -237,7 +237,7 @@ test("an item is taken once in a batch, though it is due again at once", async (
     retryDelayMs: 0, listCandidateKeys: async () => keys as never,
     handle: async ({ itemKey }) => {
       handled.push(itemKey[0]!);
-      return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
     },
   }));
   assert.equal((await loop.runOnce()).retried, 2);
@@ -380,16 +380,35 @@ test("the wait of an undecided item never falls below the family's own delay", a
   }
 });
 
-test("an item that merely could not be worked on waits the family's own delay", async () => {
-  const store = new FakeLeaseStore([{ ...lease(1), attempt: 9 }, { ...lease(2), attempt: 9 }]);
-  const loop = new RecoveryLoop(store, loopOptions({
-    handle: async ({ itemKey }) => {
-      if (itemKey[0] === 1) return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
-      throw new Error("infrastructure");
-    },
-  }));
-  assert.equal((await loop.runOnce()).retried, 2);
-  assert.deepEqual(store.retryDelaysMs, [50, 50]);
+test("an item whose attempts throw or run out of time waits longer after each, and one lost to another transaction does not", async () => {
+  const failing: ReadonlyArray<readonly [string, RecoveryLoopOptions["handle"], number]> = [
+    ["thrown", async () => { throw new Error("infrastructure"); }, 4_000],
+    ["out of time", async () => await new Promise<never>(() => undefined), 4_000],
+    ["lost race", async () => { throw new RecoveryRaceLostError("another writer came first"); }, 1_000],
+    ["lock wait", async () => { throw Object.assign(new Error("lock timeout"), { code: "55P03" }); }, 1_000],
+  ];
+  for (const [name, handle, expected] of failing) {
+    const store = new FakeLeaseStore([{ ...lease(1), attempt: 3 }]);
+    assert.equal((await new RecoveryLoop(store, loopOptions({ retryDelayMs: 1_000, itemDeadlineMs: 10, handle })).runOnce()).retried, 1);
+    assert.deepEqual(store.retryDelaysMs, [expected], name);
+  }
+});
+
+test("a family can keep the pauses of its items short, whatever kept them from being settled", async () => {
+  const undecided = { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null } as const;
+  const failing: ReadonlyArray<readonly [string, RecoveryLoopOptions["handle"]]> = [
+    ["undecided", async () => undecided],
+    ["thrown", async () => { throw new Error("infrastructure"); }],
+    ["not written", async () => ({ ...undecided, apply: async () => { throw new Error("refused"); } })],
+  ];
+  for (const [name, handle] of failing) {
+    for (const [longestItemPauseMs, expected] of [[5_000, 5_000], [undefined, 300_000]] as const) {
+      const store = new FakeLeaseStore([{ ...lease(1), attempt: 40 }]);
+      await new RecoveryLoop(store, loopOptions({ retryDelayMs: 1_000, handle, ...(longestItemPauseMs === undefined ? {} : { longestItemPauseMs }) })).runOnce();
+      assert.equal(store.retryDelaysMs.at(-1), expected, name);
+    }
+  }
+  assert.throws(() => new RecoveryLoop(new FakeLeaseStore([]), loopOptions({ longestItemPauseMs: -1 })), /longestItemPauseMs/u);
 });
 
 test("an answer is awaited for a share of the attempt, which leaves time to write down its absence", async (context) => {
@@ -554,24 +573,23 @@ test("a caught error is reported once, whatever becomes of its item, and a caugh
   const thrown = new TypeError("stored text");
   const answered = new Error("host unreachable");
   const reported: unknown[] = [];
-  const store = new FakeLeaseStore([lease(1), lease(2), lease(3), lease(4), lease(5), lease(6)]);
+  const store = new FakeLeaseStore([lease(1), lease(2), lease(3), lease(4), lease(5)]);
   const loop = new RecoveryLoop(store, loopOptions({
     reportFailure: (error) => { reported.push(error); },
     handle: async ({ itemKey }) => {
       const cause = { error: answered };
       switch (itemKey[0]) {
         case 1: throw thrown;
-        case 2: return { kind: RecoveryHandlerOutcomeKind.Retry, cause };
-        case 3: return { kind: RecoveryHandlerOutcomeKind.Undecided, cause };
-        case 4: return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause };
-        case 5: return { kind: RecoveryHandlerOutcomeKind.Fail, failureCode: "poisoned", failureEvidence: Uint8Array.of(1), cause };
-        default: return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
+        case 2: return { kind: RecoveryHandlerOutcomeKind.Undecided, cause };
+        case 3: return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause };
+        case 4: return { kind: RecoveryHandlerOutcomeKind.Fail, failureCode: "poisoned", failureEvidence: Uint8Array.of(1), cause };
+        default: return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
       }
     },
   }));
-  assert.deepEqual(await loop.runOnce(), { claimed: 6, completed: 1, retried: 4, permanentlyFailed: 1, leaseLost: 0, errors: 0 });
+  assert.deepEqual(await loop.runOnce(), { claimed: 5, completed: 1, retried: 3, permanentlyFailed: 1, leaseLost: 0, errors: 0 });
   const givenUp = reported.pop();
-  assert.deepEqual(reported.map((error) => error === thrown ? "thrown" : error === answered ? "answered" : error), ["thrown", "answered", "answered", "answered"]);
+  assert.deepEqual(reported.map((error) => error === thrown ? "thrown" : error === answered ? "answered" : error), ["thrown", "answered", "answered"]);
   assert.ok(givenUp instanceof RecoveryItemGivenUpError && givenUp.cause === answered, "the item that failed for good names itself, with the error as its cause");
 });
 
@@ -687,7 +705,7 @@ test("a write that fails belongs to its item, and the first failure of the store
 test("an item whose write failed is given back while the store is one to work with, and a store that is not ends the loop's Worker", async () => {
   const refused = (code: string) => Object.assign(new Error(`refused with ${code}`), { code });
   const another = new Error("another schema");
-  const attempt = async (kind: "complete" | "retry" | "undecided" | "fail", errors: readonly Error[], confirmStore = async () => undefined) => {
+  const attempt = async (kind: "complete" | "undecided" | "fail", errors: readonly Error[], confirmStore = async () => undefined) => {
     const reported: unknown[] = [];
     const store = new FakeLeaseStore([{ ...lease(1), attempt: 3 }]);
     store.outcomeErrors.push(...errors);
@@ -699,7 +717,6 @@ test("an item whose write failed is given back while the store is one to work wi
       handle: async () => {
         switch (kind) {
           case "complete": return { kind: RecoveryHandlerOutcomeKind.Complete, cause: null, apply };
-          case "retry": return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
           case "undecided": return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null, apply };
           case "fail": return { kind: RecoveryHandlerOutcomeKind.Fail, cause: null, failureCode: "poisoned", failureEvidence: Uint8Array.of(1) };
         }
@@ -711,7 +728,7 @@ test("an item whose write failed is given back while the store is one to work wi
   const cut = new Error("Connection terminated unexpectedly");
   const raceLost = new RecoveryRaceLostError("another writer came first");
   for (const error of [raceLost, refused("55P03"), refused("40P01"), refused("25P03"), refused("57014"), refused("23505"), cut]) {
-    for (const kind of ["complete", "retry", "undecided", "fail"] as const) {
+    for (const kind of ["complete", "undecided", "fail"] as const) {
       const { counts, reported } = await attempt(kind, [error]);
       assert.deepEqual([counts, reported], [[0, 0, 1, 0, 2], [error]], `${kind}: ${error.message}`);
     }

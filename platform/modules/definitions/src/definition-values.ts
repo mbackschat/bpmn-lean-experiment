@@ -1,5 +1,7 @@
+import { UndecodableValueError } from "@bpmn-lean/platform-contracts";
 import type { PublicSourceOverlayIdentity } from "@bpmn-lean/platform-contracts";
 import type { HeldDefinition } from "@bpmn-lean/platform-engine-gateway";
+import { withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 
 import { HeldStartAddress } from "./contracts.js";
 import type {
@@ -19,6 +21,15 @@ import {
 } from "./definition-capabilities.js";
 
 /** The version number a row stores, as SQLite's bigint or PostgreSQL's decimal text, or `null` where no version can have it. */
+/** `withExactTexts`, whose refusal says here that a stored value cannot be read. */
+export function storedTexts<Row extends Readonly<Record<string, unknown>>>(row: Row, ...columns: readonly (keyof Row & string)[]): Row {
+  try {
+    return withExactTexts(row, ...columns);
+  } catch (error: unknown) {
+    throw new UndecodableValueError(`stored ${String(columns)} is no exact text`, { cause: error });
+  }
+}
+
 export function storedVersionNumber(stored: unknown): number | null {
   const version = Number(stored);
   return Number.isSafeInteger(version) && version > 0 ? version : null;
@@ -110,7 +121,7 @@ export function decodeEngineRegistration(row: Readonly<Record<string, unknown>> 
   const own = decodeRefusal(row.refusal_json);
   if (state === "registered" && code === null) return { state };
   if (state === "refused" && typeof code === "string" && code.length > 0) return { state, code, ...own?.code === code ? { evidence: own.evidence } : {} };
-  throw new TypeError("a stored engine registration is invalid");
+  throw new UndecodableValueError("a stored engine registration is invalid");
 }
 
 /** Whether the start that holds an address runs another definition under the number of `definition`. */

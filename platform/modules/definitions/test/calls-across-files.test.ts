@@ -16,7 +16,7 @@ import { decisionPlatform, profile, standardReading } from "./support/decision-f
 
 /** A platform whose engine fails the next registrations of a process in the ways given, and what its senders and its operator are told. */
 function platform(engineHost?: Parameters<typeof decisionPlatform>[0], databaseFile?: string) {
-  const { deployment, engine, definitions, starts, host } = decisionPlatform(engineHost, databaseFile);
+  const { deployment, engine, definitions, starts, host, told } = decisionPlatform(engineHost, databaseFile);
   const failing = new Map<string, (() => never)[]>();
   const asked: string[] = [];
   const register = engine.registerDefinitionVersion.bind(engine);
@@ -54,7 +54,7 @@ function platform(engineHost?: Parameters<typeof decisionPlatform>[0], databaseF
       method: "POST", headers: { "content-type": "application/xml" }, body: Uint8Array.from(bytes) }));
     return decodeDefinitionDeployResult(await response!.json());
   };
-  return { deployment, engine, definitions, routes, calls, callers, answer, deploy, state, failing, asked, reported, down, host };
+  return { deployment, engine, definitions, routes, calls, callers, answer, deploy, state, failing, asked, reported, told, down, host };
 }
 /** The recorded end of a version that something later replaced. */
 const replaced = (evidence: string) => ({ state: "refused", code: versionReplacedCode, evidence });
@@ -652,6 +652,50 @@ test("the callers of a second process are told on every version from before the 
   unreadable.engine.readDefinitionNotices = async () => null;
   assert.equal((await unreadable.deploy(file({ id: "Order", calls: ["Score"] })))[0], 201);
   assert.deepEqual([(await unreadable.calls("Credit", 1)).areProcessesKnown, (await unreadable.calls("Order", 1)).areProcessesKnown], [false, true]);
+});
+
+/** A platform over a file, and a change of its rows as a fault of the disk makes one. */
+async function onDisk(context: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-calls-damaged-"));
+  context.after(async () => { await rm(root, { recursive: true, force: true }); });
+  const made = platform(undefined, join(root, "definitions.sqlite"));
+  const damage = (sql: string): void => {
+    const store = new DatabaseSync(join(root, "definitions.sqlite"));
+    store.exec(sql);
+    store.close();
+  };
+  const named = () => made.told.flatMap((error) => error instanceof DiagnosedFailure && error.entry !== undefined ? [error.entry] : []);
+  return { ...made, damage, named };
+}
+
+test("a caller whose stored calls cannot be read is counted and named to the operator, on the page, in its next part and after a later version", async (context) => {
+  const { answer, calls, callers, damage, named, told } = await onDisk(context);
+  for (const processes of [[{ id: "Check" }], [{ id: "Order", calls: ["Check"] }], [{ id: "Shop", calls: ["Check"] }]] as const) assert.equal((await answer(file(...processes))).status, "deployed");
+  const order = { kind: "callsOfVersion", processId: "Order", version: 1 };
+  // An entry that points nowhere, and calls that lack the one for which the index names the caller.
+  for (const stored of ['{"files":[],"processes":[],"calls":[[7,"C",8,0]]}', '{"files":[],"processes":[],"calls":[]}']) {
+    damage(`UPDATE definition_processes SET calls_json = '${stored}' WHERE process_id = 'Order'`);
+    for (const part of [(await calls("Check", 1)).callersInForce, await callers("Check", 1, null)]) {
+      assert.deepEqual([part.total, part.unnamed, part.listed.map(({ caller }) => caller.processId)], [2, 1, ["Shop"]], stored);
+    }
+    assert.deepEqual([...new Set(named().map((entry) => JSON.stringify(entry)))], [JSON.stringify(order)]);
+    told.length = 0;
+  }
+  assert.equal((await answer(file({ id: "Check" }))).callersBehind, 2, "whoever deploys is told of every caller");
+  assert.equal((await answer(file({ id: "Order", calls: ["Check"] }))).status, "deployed");
+  const { callersInForce, olderCallers } = await calls("Check", 1);
+  assert.deepEqual([callersInForce.unnamed, callersInForce.listed.map(({ caller }) => caller.processId).toSorted(), olderCallers], [undefined, ["Order", "Shop"], { listed: [], more: 0, unnamed: 1 }]);
+});
+
+test("what to deploy is told as unknown where the calls of a version on the way cannot be read, and never as nothing", async (context) => {
+  const { answer, calls, damage } = await onDisk(context);
+  for (const processes of [[{ id: "Score" }], [{ id: "Check", calls: ["Score"] }], [{ id: "Order", calls: ["Check"] }], [{ id: "Score" }]] as const) assert.equal((await answer(file(...processes))).status, "deployed");
+  const stepsNow = async () => [(await calls("Order", 1)).calls!.steps, ...(await calls("Score", 2)).callersInForce.listed.map(({ steps }) => steps)];
+  const known = (await stepsNow()).map(({ listed, isUnknown }) => [listed.map(({ processId }) => processId), isUnknown]);
+  assert.deepEqual(known, [[["Check", "Order"], undefined], [["Check"], undefined], [["Check", "Order"], undefined]]);
+  damage(`UPDATE definition_processes SET direct_json = '["Score","none"]' WHERE process_id = 'Check'`);
+  const unknown = { listed: [], more: 0, cycle: null, isUnknown: true };
+  assert.deepEqual(await stepsNow(), [unknown, unknown, unknown]);
 });
 
 test("a process identifier that makes too long ones is refused with the reason, and nothing is stored", async () => {

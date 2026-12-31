@@ -1,4 +1,5 @@
 import {
+  UndecodableValueError,
   decodeCalledProcess,
   decodeHeldSteps,
   decodePublicHeldStepId,
@@ -358,7 +359,7 @@ export function outcomeEffect(action: StoredIncidentAction, result: IncidentActi
 
 export function requireObservation(value: unknown): OperateProcessObservation {
   if (value === "active" || value === "closed" || value === "indeterminate") return value;
-  throw new TypeError("Process observation is invalid");
+  throw new UndecodableValueError("Process observation is invalid");
 }
 
 export function compareCanonicalStrings(left: string, right: string): number {

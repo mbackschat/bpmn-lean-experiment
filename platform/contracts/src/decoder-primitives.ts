@@ -1,10 +1,12 @@
+import { UndecodableValueError } from "./undecodable-value-error.js";
+
 export function requireObject(value: unknown, label: string): asserts value is object {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new TypeError(`${label} must be an object`);
+    throw new UndecodableValueError(`${label} must be an object`);
   }
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) {
-    throw new TypeError(`${label} must be a plain object`);
+    throw new UndecodableValueError(`${label} must be a plain object`);
   }
 }
 
@@ -20,20 +22,30 @@ export function requireExactKeys(
     actual.some((key) => typeof key !== "string") ||
     actual.toSorted().some((key, index) => key !== expected[index])
   ) {
-    throw new TypeError(`${label} must contain exactly its public fields`);
+    throw new UndecodableValueError(`${label} must contain exactly its public fields`);
   }
+}
+
+/** The count of entries that a list lacks as their record is damaged; it is there exactly when there are any. */
+export type UnnamedEntries = Readonly<{ unnamed?: number }>;
+
+/** Requires exactly `expectedKeys` and, where the list lacks entries, their count `unnamed`, which it returns. */
+export function requireListKeys(value: object, label: string, expectedKeys: ReadonlyArray<string>): UnnamedEntries {
+  const lacksEntries = hasOwn(value, "unnamed");
+  requireExactKeys(value, label, lacksEntries ? [...expectedKeys, "unnamed"] : expectedKeys);
+  return lacksEntries ? { unnamed: requirePositiveSafeInteger(readOwn(value, "unnamed"), `${label}.unnamed`) } : {};
 }
 
 export function readOwn<Key extends string>(value: object, key: Key): unknown {
   if (!hasOwn(value, key)) {
-    throw new TypeError(`missing required field ${key}`);
+    throw new UndecodableValueError(`missing required field ${key}`);
   }
   return value[key];
 }
 
 export function requireString(value: unknown, label: string): string {
   if (typeof value !== "string") {
-    throw new TypeError(`${label} must be a string`);
+    throw new UndecodableValueError(`${label} must be a string`);
   }
   return value;
 }
@@ -41,10 +53,10 @@ export function requireString(value: unknown, label: string): string {
 export function requireNonemptyString(value: unknown, label: string): string {
   const decoded = requireString(value, label);
   if (decoded.length === 0) {
-    throw new TypeError(`${label} must not be empty`);
+    throw new UndecodableValueError(`${label} must not be empty`);
   }
   if (!decoded.isWellFormed()) {
-    throw new TypeError(`${label} must contain well-formed Unicode`);
+    throw new UndecodableValueError(`${label} must contain well-formed Unicode`);
   }
   return decoded;
 }
@@ -57,13 +69,13 @@ export function requireNullableNonemptyString(
 }
 
 export function requireArray(value: unknown, label: string): readonly unknown[] {
-  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  if (!Array.isArray(value)) throw new UndecodableValueError(`${label} must be an array`);
   return value;
 }
 
 export function requirePositiveSafeInteger(value: unknown, label: string): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
-    throw new TypeError(`${label} must be a positive safe integer`);
+    throw new UndecodableValueError(`${label} must be a positive safe integer`);
   }
   return value;
 }
@@ -73,7 +85,7 @@ export function requireNonnegativeSafeInteger(
   label: string,
 ): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw new TypeError(`${label} must be a nonnegative safe integer`);
+    throw new UndecodableValueError(`${label} must be a nonnegative safe integer`);
   }
   return value;
 }

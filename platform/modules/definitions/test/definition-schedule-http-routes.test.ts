@@ -11,9 +11,12 @@ import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   DefinitionScheduleConflictError,
   DefinitionScheduleHttpRoutes,
-  DefinitionScheduleIdTakenError,
   DefinitionScheduleIntegrityError,
+  DefinitionScheduleNotInForceError,
   DefinitionScheduleValidationError,
+  definitionScheduleIdTaken,
+  definitionScheduleUnconfirmed,
+  definitionScheduleUnserved,
 } from "@bpmn-lean/platform-definitions";
 import type {
   DefinitionMetadata,
@@ -103,6 +106,11 @@ test("lists, reads, and cancels schedules without exposing private host identity
   const deleted = await responseJson(deleteResponse);
   assert.deepEqual(deleted, cancelled);
   assert.equal(JSON.stringify(deleted).includes("workflowId"), false);
+});
+
+test("a schedule whose record is damaged is counted beside the others", async () => {
+  const response = await createFixture({ damaged: 2 }).routes.handle(new Request(collectionUrl()));
+  assert.deepEqual([response?.status, await responseJson(response)], [200, { definition, schedules: [scheduled], unnamed: 2 }]);
 });
 
 test("lists the engine's occurrences with an optional from and a bounded limit", async () => {
@@ -267,7 +275,7 @@ test("maps missing, conflict, validation, and integrity outcomes exactly", async
 
 test("an ID of the engine that another installation holds has a code of its own, what is so and who can end it, and fills no log", async () => {
   const words = async (state: DefinitionScheduleState, cancellationOrigin: "creatingHost" | "scheduled" | null = null): Promise<string> => {
-    const error = new DefinitionScheduleIdTakenError({ ...takenRecord, state, cancellationOrigin });
+    const error = new DefinitionScheduleNotInForceError({ ...takenRecord, state, cancellationOrigin }, definitionScheduleIdTaken);
     const recorded = recordingInternalFailures();
     const response = await createFixture({ putError: error, reportInternalFailure: recorded.reporter }).routes.handle(validPutRequest());
     assert.equal(response?.status, 409);
@@ -285,6 +293,24 @@ test("an ID of the engine that another installation holds has a code of its own,
     assert.match(sent, /list of process instances/u);
     assert.doesNotMatch(sent, /starts nothing/u, "it may have fired");
   }
+});
+
+test("a schedule that the engine does not have as stored has a code of its own, says what is stored and whom to tell, and fills no log", async () => {
+  const words = async (status: DefinitionScheduleNotInForceError["status"], state: DefinitionScheduleState): Promise<string> => {
+    const error = new DefinitionScheduleNotInForceError({ ...takenRecord, state, cancellationOrigin: null }, status, { cause: new Error("private evidence") });
+    const recorded = recordingInternalFailures();
+    const response = await createFixture({ putError: error, reportInternalFailure: recorded.reporter }).routes.handle(validPutRequest());
+    assert.equal(response?.status, 409);
+    assert.deepEqual(recorded.reports, []);
+    const { error: { code, message } } = decodePublicApiErrorResponse(await response.json(), DefinitionScheduleApiErrorCodes);
+    assert.equal(code, PublicApiErrorCode.ScheduleNotInForce);
+    assert.match(message, /Tell whoever runs the platform, whose log says more\./u);
+    assert.doesNotMatch(message, /Temporal|Namespace|Task Queue|Run ID|private/iu);
+    return message;
+  };
+  assert.match(await words(definitionScheduleUnserved, "creatingHost"), /^The planned start "evening" is stored here, but the engine has not taken the start, because it lacks something that this version of the process needs\. So it starts nothing\. .*Do not count on its date/u);
+  assert.match(await words(definitionScheduleUnconfirmed, "scheduled"), /^The planned start "evening" is stored here, but not confirmed: .*nobody can say whether it starts an instance at its date\..*look in the list of process instances/u);
+  assert.match(await words(definitionScheduleUnconfirmed, "cancelling"), /^The cancellation of the planned start "evening" is stored, but not confirmed: .*whether it starts an instance/u);
 });
 
 test("reports the caught error, route, method and pathname without the query of a failed occurrence preview", async () => {
@@ -363,6 +389,7 @@ test("rejects malformed/query/body route input and leaves unknown paths unclaime
 });
 
 type FixtureOptions = Readonly<{
+  damaged?: number;
   reportInternalFailure?: InternalFailureReporter;
   definition?: DefinitionMetadata | null;
   putResult?: PutDefinitionScheduleResult;
@@ -391,7 +418,7 @@ function createFixture(options: FixtureOptions = {}): Readonly<{
     },
     get: async (_reference: DefinitionScheduleReference) =>
       structuredClone(options.getResult === undefined ? scheduled : options.getResult),
-    list: async (_reference: DefinitionReference) => [structuredClone(scheduled)],
+    list: async (_reference: DefinitionReference) => ({ schedules: [structuredClone(scheduled)], unnamed: options.damaged ?? 0 }),
     occurrences: async (_reference: DefinitionReference, from: string | null, limit: number) => {
       occurrenceQueries.push({ from, limit });
       if (options.occurrencesError !== undefined) throw options.occurrencesError;

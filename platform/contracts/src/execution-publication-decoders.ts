@@ -7,6 +7,7 @@ import {
   requirePositiveSafeInteger,
   requireString,
 } from "./decoder-primitives.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 import {
   ExecutionInputKind,
   ExecutionPublicationResultKind,
@@ -290,9 +291,9 @@ function requireRole(value: unknown, label: string): void {
 
 /** How an instance stopped without a BPMN end; only one that the engine stopped has a reason. */
 export function decodeProcessStop(stopped: unknown, stopReason: unknown, label: string): Readonly<{ stopped: ProcessStop; stopReason?: ProcessStopReason }> {
-  if (!isProcessStop(stopped)) throw new TypeError(`${label}.stopped is no reason of a running state`);
+  if (!isProcessStop(stopped)) throw new UndecodableValueError(`${label}.stopped is no reason of a running state`);
   if (stopReason === undefined) return { stopped };
-  if (stopped !== ProcessStop.StoppedByEngine || !isProcessStopReason(stopReason)) throw new TypeError(`${label}.stopReason is no reason of the engine's`);
+  if (stopped !== ProcessStop.StoppedByEngine || !isProcessStopReason(stopReason)) throw new UndecodableValueError(`${label}.stopReason is no reason of the engine's`);
   return { stopped, stopReason };
 }
 

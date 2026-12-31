@@ -149,6 +149,13 @@ const review: DeployedDefinitionVersion = {
   startCapabilities: { messageStarts: [], timerStarts: [] },
 };
 
+test("processes and versions that are missing because the platform cannot read their record are counted on the page", () => {
+  const html = workspaceAfter(null, { unnamedDefinitions: 1, unnamedVersions: 2 }).replaceAll("<!-- -->", "");
+  assert.match(html, /1 process is missing here, because the platform cannot read its record\. Tell whoever runs the platform: the log of the platform server names what is missing\./u);
+  assert.match(html, /2 versions of this process are missing here, because the platform cannot read their records\. Tell whoever runs the platform/u);
+  assert.doesNotMatch(workspaceAfter(null).replaceAll("<!-- -->", ""), /missing here/u);
+});
+
 /** The workspace with no definition selected, as it first shows the answer to a deployment. */
 function deployedWorkspace(notices: readonly DeploymentNotice[]): string {
   return workspaceAfter({
@@ -434,7 +441,7 @@ const all = <Entry,>(...listed: readonly Entry[]) => ({ listed, more: 0 });
 const step = (processId: string, file = processId) => ({ processId, file });
 const steps = (...listed: readonly ReturnType<typeof step>[]) => ({ listed, more: 0, cycle: null });
 const inForce = (...listed: DefinitionCallsResponse["callersInForce"]["listed"]) => ({ listed, total: listed.length, behind: listed.filter(({ available }) => available !== null).length, nextCursor: null });
-const noneFurther: FurtherCallers = { listed: [], nextCursor: null, isPending: false, hasFailed: false, load: async () => undefined };
+const noneFurther: FurtherCallers = { listed: [], unnamed: 0, nextCursor: null, isPending: false, hasFailed: false, load: async () => undefined };
 
 /** What a person reads, without the markup. */
 function callsText(answer: Partial<DefinitionCallsResponse>, further = noneFurther): string {
@@ -507,22 +514,44 @@ test("the processes in use that call it are counted whole and listed part by par
   const api = { getCallers: async ({ processId, version }: DeployedDefinitionVersion, cursor: string) => {
     asked.push(cursor);
     if (isAway) throw new Error("away");
-    return { processId, version, callersInForce: { ...first, listed: cursor === "v1.first" ? [caller(3, 3)] : [caller(4)], nextCursor: cursor === "v1.first" ? "v1.next" : null } };
+    return { processId, version, callersInForce: { ...first, ...cursor === "v1.first" ? { unnamed: 2 } : { unnamed: 1 }, listed: cursor === "v1.first" ? [caller(3, 3)] : [caller(4)], nextCursor: cursor === "v1.first" ? "v1.next" : null } };
   } };
   let shown = first;
   const page = pageOf(() => useFurtherCallers(api, review, shown));
-  const load = async () => { const loading = page.result.load(); await page.settle(); await loading; await page.settle(); return [page.result.listed.map((one) => one.caller.processId), page.result.nextCursor, page.result.hasFailed]; };
+  const load = async () => { const loading = page.result.load(); await page.settle(); await loading; await page.settle(); return [page.result.listed.map((one) => one.caller.processId), page.result.unnamed, page.result.nextCursor, page.result.hasFailed]; };
   await page.settle();
-  assert.deepEqual(await load(), [[], "v1.first", true]);
+  assert.deepEqual(await load(), [[], 0, "v1.first", true]);
   isAway = false;
-  assert.deepEqual(await load(), [["Caller_3"], "v1.next", false]);
-  assert.deepEqual(await load(), [["Caller_3", "Caller_4"], null, false]);
+  assert.deepEqual(await load(), [["Caller_3"], 2, "v1.next", false]);
+  assert.deepEqual(await load(), [["Caller_3", "Caller_4"], 3, null, false]);
   assert.deepEqual(asked, ["v1.first", "v1.first", "v1.next"]);
   shown = { ...first, nextCursor: "v1.other" };
   page.draw();
   await page.settle();
-  assert.deepEqual([page.result.listed, page.result.nextCursor], [[], "v1.other"], "after a change of the order the list starts again");
+  assert.deepEqual([page.result.listed, page.result.unnamed, page.result.nextCursor], [[], 0, "v1.other"], "after a change of the order the list starts again");
   page.leave();
+});
+
+test("callers that cannot be named are counted, so that nobody takes the list for all of them or the process for one that nobody calls", () => {
+  const text = callsText({ callersInForce: { ...inForce(), total: 3, unnamed: 1 }, olderCallers: { ...all(), unnamed: 1 } }, { ...noneFurther, unnamed: 2 });
+  assert.match(text, /3 processes that call this one are missing here, because the platform cannot read their records\. So this list of callers is not complete\. Tell whoever runs the platform/u);
+  assert.match(text, /1 older version that calls this one is missing here, because the platform cannot read its record\. Instances of such a version that still run use this one\./u);
+  assert.match(text, /Instances that wait inside a calling process are not reached from here/u);
+});
+
+test("where a version on the way cannot be read, nobody is told what to deploy", () => {
+  const unknown = { ...steps(), isUnknown: true } as const;
+  const text = callsText({ processId: "Order", version: 1, numbers: [{ processId: "Order", version: 1, newest: 1 }], calls: {
+    ...all({ caller: process("Order", 1), path: [process("Check", 1), process("Score", 1)], available: 2 }), changes: all(), steps: unknown },
+    callersInForce: inForce({ caller: process("Shop", 1), path: [process("Order", 1)], available: 2, changes: all(), steps: unknown }) });
+  assert.equal(text.match(/What to deploy to use version 2 cannot be told, because the platform cannot read its record of a version on the way\./gu)?.length, 2);
+  assert.doesNotMatch(text, /would change|Deploy /u);
+});
+
+test("a waiting version whose record cannot be read says what that holds up", () => {
+  const text = callsText({ state: "pending", numbers: [], areProcessesKnown: false });
+  assert.match(text, /The platform cannot read its record of this version\. Until it can, neither this version of Check nor a later one comes into use, and who calls another process of its file is not known\./u);
+  assert.doesNotMatch(text, /from before an update/u);
 });
 
 test("a chain is told as its present way, with what is available and the files to deploy in their order", () => {

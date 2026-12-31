@@ -4,6 +4,7 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import styles from "./failing-instances.module.css";
 import { processStopLabels, stopReasonText } from "./process-stop-label.ts";
+import { UnnamedEntries } from "./unnamed-entries.tsx";
 import type { OlderStoppedInstances, StoppedInstancesView } from "./use-stopped-instances.ts";
 
 const heading = "Stopped Process instances";
@@ -28,7 +29,7 @@ export function StoppedInstancesSection({ view, isAged = false, older = "idle", 
     );
   }
   if (view === null || (view.count === 0 && view.everyInstance)) return null;
-  const { count, named, nextCursor, everyInstance } = view;
+  const { count, named, unnamed, nextCursor, everyInstance } = view;
   const learns = everyInstance ? null : <p>In local mode, the platform learns that an instance stopped only when somebody opens its page or the metrics of its Process.</p>;
   const aged = isAged ? <p role="status">The platform could not read this list again. It is as it was at the last reading that went through.</p> : null;
   if (count === 0) {
@@ -53,6 +54,7 @@ export function StoppedInstancesSection({ view, isAged = false, older = "idle", 
         If this page also warns above that the engine takes no further waiting instance, or soon will not, first make room as it says there, or the new one may be stopped as well.
       </p>
       {aged}
+      <UnnamedEntries count={unnamed} one="stopped instance" many="stopped instances" />
       <DataTable
         aria-label={heading}
         columns={columnsFor(openInstance)}

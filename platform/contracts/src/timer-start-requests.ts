@@ -1,7 +1,7 @@
 /** The requests with which the operations group reads, holds and releases timers and is done with what they did not start. */
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
-import { readOwn, requireArray, requireExactKeys, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
+import { readOwn, requireArray, requireExactKeys, requireListKeys, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { definitionVersionsPath } from "./definition-routes.js";
 import { matchDefinitionVersionSubpath } from "./definition-schedule-routes.js";
@@ -13,7 +13,8 @@ import { requireBoolean } from "./work-task-snapshot-decoders.js";
 /** How many timers the list names at most, those that nobody confirmed first, and then those with something that did not happen. */
 export const maximumListedTimerStarts = 100;
 
-export type TimerStartListResponse = DeepReadonly<{ timerStarts: PublicTimerStart[]; more: boolean }>;
+/** `unnamed` counts the timers that are missing because their record is damaged; it is absent without any. */
+export type TimerStartListResponse = DeepReadonly<{ timerStarts: PublicTimerStart[]; more: boolean; unnamed?: number }>;
 
 /** `revision` is the one the wish was made on. */
 export type PutTimerStartRequest = Readonly<{ state: TimerStartWish; revision: number }>;
@@ -110,12 +111,13 @@ export function decodeTimerStartChangeResponse(value: unknown): TimerStartChange
 export function decodeTimerStartListResponse(value: unknown): TimerStartListResponse {
   const label = "timer starts";
   requireObject(value, label);
-  requireExactKeys(value, label, ["more", "timerStarts"]);
+  const unnamed = requireListKeys(value, label, ["more", "timerStarts"]);
   const timerStarts = requireArray(readOwn(value, "timerStarts"), `${label}.timerStarts`);
   if (timerStarts.length > maximumListedTimerStarts) throw new TypeError(`${label}.timerStarts has too many entries`);
   return {
     timerStarts: timerStarts.map((timer, index) => decodePublicTimerStart(timer, `${label}.timerStarts[${index}]`)),
     more: requireBoolean(readOwn(value, "more"), `${label}.more`),
+    ...unnamed,
   };
 }
 

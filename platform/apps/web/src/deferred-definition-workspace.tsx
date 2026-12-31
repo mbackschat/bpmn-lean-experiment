@@ -106,6 +106,8 @@ export function DeferredDefinitionWorkspace({
       selected={listed.selected}
       versions={listed.versions}
       pendingVersions={listed.pendingVersions}
+      unnamedDefinitions={listed.unnamedDefinitions}
+      unnamedVersions={listed.unnamedVersions}
     />
     </div>
     </Activity>

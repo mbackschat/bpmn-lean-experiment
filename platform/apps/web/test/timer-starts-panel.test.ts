@@ -84,6 +84,12 @@ test("the page says when there is no timer, when there are more, and nothing of 
   assert.doesNotMatch(markup(null), /No deployed process/u);
 });
 
+test("timers that are missing because the platform cannot read their record are counted, and the page never says then that there are none", () => {
+  const html = markup({ timerStarts: [], more: false, unnamed: 1 }).replaceAll("<!-- -->", "");
+  assert.match(html, /role="alert">1 timer is missing here, because the platform cannot read its record\..*may go on starting instances/u);
+  assert.doesNotMatch(html, /No deployed process/u);
+});
+
 test("a refusal of the platform is told as it stands, and after any other failure nobody is told that nothing was changed", async () => {
   const api = (status: number, body: unknown) => new TimerStartsApiClient("http://test", async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
   const failure = async (status: number, body: unknown) => await api(status, body).change(timer, { state: "held", revision: 7 }).then(() => assert.fail("the change was answered"), failedChangeText);

@@ -6,6 +6,7 @@ import {
 import {
   readOwn,
   requireExactKeys,
+  requireListKeys,
   requireNonemptyString,
   requireObject,
 } from "./decoder-primitives.js";
@@ -44,7 +45,7 @@ export function decodeDefinitionSchedule(
     "definition",
     "dueAt",
     "instance",
-    ...(status === DefinitionScheduleStatus.IdTaken ? ["cancelling"] : []),
+    ...(status === DefinitionScheduleStatus.IdTaken || status === DefinitionScheduleStatus.Unserved || status === DefinitionScheduleStatus.Unconfirmed ? ["cancelling"] : []),
     ...(status === DefinitionScheduleStatus.Refused ? ["refusal"] : []),
     ...(status === DefinitionScheduleStatus.Refused && Object.hasOwn(value, "refusalReason") ? ["refusalReason"] : []),
     "scheduleId",
@@ -74,6 +75,8 @@ export function decodeDefinitionSchedule(
       }
       return { ...base, status, instance };
     case DefinitionScheduleStatus.IdTaken:
+    case DefinitionScheduleStatus.Unserved:
+    case DefinitionScheduleStatus.Unconfirmed:
       if (instance !== null) {
         throw new TypeError(`${status} schedule.instance must be null`);
       }
@@ -102,7 +105,7 @@ export function decodeDefinitionScheduleListResponse(
   value: unknown,
 ): DefinitionScheduleListResponse {
   requireObject(value, "definition schedule list");
-  requireExactKeys(value, "definition schedule list", ["definition", "schedules"]);
+  const unnamed = requireListKeys(value, "definition schedule list", ["definition", "schedules"]);
   const definition = decodeDeployedDefinitionVersion(
     readOwn(value, "definition"),
     "definition",
@@ -118,7 +121,7 @@ export function decodeDefinitionScheduleListResponse(
     }
     return decoded;
   });
-  return { definition, schedules };
+  return { definition, schedules, ...unnamed };
 }
 
 /** Decodes the closed occurrence list of one exact deployed definition's Timer start, in strictly ascending due order. */

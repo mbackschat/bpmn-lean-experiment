@@ -1,5 +1,5 @@
 import { PublicApiErrorCode, decodePublicStoppedInstances, matchStoppedInstancesPath, reportInternalFailure } from "@bpmn-lean/platform-contracts";
-import type { InternalFailureReporter, PublicApiErrorResponse, PublicStoppedInstances } from "@bpmn-lean/platform-contracts";
+import type { DiagnosedFailure, InternalFailureReporter, PublicApiErrorResponse, PublicStoppedInstances } from "@bpmn-lean/platform-contracts";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
 
@@ -7,8 +7,8 @@ import { requireBodylessGet } from "./bodyless-get.js";
 import { stoppedInstancesPosition } from "./stopped-instance-row.js";
 import type { StoppedInstancesPosition } from "./stopped-instance-row.js";
 
-/** What the platform's store tells of the instances that stopped without a BPMN end. */
-export type StoppedInstancesReading = Omit<PublicStoppedInstances, "everyInstance">;
+/** What the platform's store tells of the instances that stopped without a BPMN end; `damaged` says why some of them cannot be named, and is absent without any. */
+export type StoppedInstancesReading = Omit<PublicStoppedInstances, "everyInstance" | "unnamed"> & Readonly<{ damaged?: readonly DiagnosedFailure[] }>;
 
 type StoppedInstancesHttpRoutesOptions = Readonly<{
   actors: ActorResolver;
@@ -17,6 +17,8 @@ type StoppedInstancesHttpRoutesOptions = Readonly<{
   read(after: StoppedInstancesPosition | null): Promise<StoppedInstancesReading>;
   /** Whether recovery Workers follow each instance, so that no stop waits for somebody to look. */
   everyInstance: boolean;
+  /** Told at every reading of each instance that the answer only counts, since its record cannot be read. */
+  reportDamaged(failure: DiagnosedFailure): void;
   reportInternalFailure: InternalFailureReporter;
 }>;
 
@@ -51,7 +53,11 @@ export class StoppedInstancesHttpRoutes {
       return invalidRequest();
     }
     try {
-      return jsonResponse(200, decodePublicStoppedInstances({ ...await this.options.read(after), everyInstance: this.options.everyInstance }));
+      const { damaged = [], ...reading } = await this.options.read(after);
+      for (const failure of damaged) this.options.reportDamaged(failure);
+      return jsonResponse(200, decodePublicStoppedInstances({
+        ...reading, ...damaged.length === 0 ? {} : { unnamed: damaged.length }, everyInstance: this.options.everyInstance,
+      }));
     } catch (error: unknown) {
       return this.#internalFailure(request, error);
     }

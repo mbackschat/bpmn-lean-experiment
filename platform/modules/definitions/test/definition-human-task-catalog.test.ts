@@ -183,7 +183,7 @@ test("refuses an invalid structured catalog before artifact or metadata writes",
       assert.equal(result.status, DefinitionDeploymentStatus.Rejected);
       assert.match(result.diagnostics[0]?.evidence ?? "", told);
       assert.deepEqual(artifacts.puts, []);
-      assert.deepEqual(await service.listLatestDefinitions(), []);
+      assert.deepEqual(await service.listLatestDefinitions(), { definitions: [], unnamed: 0 });
       assert.equal(
         await repository.getHumanTaskCatalog({
           processId: catalog.processId,

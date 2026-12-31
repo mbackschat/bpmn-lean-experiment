@@ -4,6 +4,7 @@ import type {
   DefinitionScheduledTimerStart,
 } from "./contracts.js";
 import {
+  UndecodableValueError,
   decodeCanonicalUtcInstant,
 } from "@bpmn-lean/platform-contracts";
 import {
@@ -15,12 +16,12 @@ import {
   DefinitionScheduleIntegrityError,
   DefinitionScheduleState,
   DefinitionScheduleValidationError,
-  definitionScheduleIdTaken,
   definitionScheduleOutcomeUnknown,
 } from "./definition-schedule-contracts.js";
 import type {
   DefinitionSchedule,
   DefinitionScheduleBase,
+  DefinitionScheduleNotInForceError,
   DefinitionScheduleRecord,
   DefinitionScheduleReference,
 } from "./definition-schedule-contracts.js";
@@ -66,6 +67,14 @@ export function requireCanonicalDueAt(value: string): string {
   }
 }
 
+export function storedDueAt(value: string): string {
+  try {
+    return requireCanonicalDueAt(value);
+  } catch (error: unknown) {
+    throw new UndecodableValueError("a stored planned start has invalid due_at", { cause: error });
+  }
+}
+
 export function projectDefinitionSchedule(
   record: DefinitionScheduleRecord,
 ): DefinitionSchedule {
@@ -108,9 +117,9 @@ export function projectUnknownDefinitionSchedule(record: DefinitionScheduleRecor
   return { ...scheduleBase(record), status: definitionScheduleOutcomeUnknown, instance: null };
 }
 
-/** What a reading tells of a row whose Schedule cannot be in the engine, since another installation's stands under its identifier. */
-export function projectTakenDefinitionSchedule(record: DefinitionScheduleRecord): DefinitionSchedule {
-  return { ...scheduleBase(record), status: definitionScheduleIdTaken, instance: null, cancelling: record.state === DefinitionScheduleState.Cancelling };
+/** What a reading tells of a row whose Schedule the engine does not have as the row says. */
+export function projectDefinitionScheduleNotInForce({ record, status }: DefinitionScheduleNotInForceError): DefinitionSchedule {
+  return { ...scheduleBase(record), status, instance: null, cancelling: record.state === DefinitionScheduleState.Cancelling };
 }
 
 function scheduleBase(record: DefinitionScheduleRecord): DefinitionScheduleBase {

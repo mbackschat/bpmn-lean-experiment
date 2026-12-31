@@ -415,6 +415,8 @@ type PublicStoppedInstances = DeepReadonly<{
     /** When the platform read for the first time that it stopped. */
     noticedAt: string;
   }[];
+  /** How many of this answer cannot be named because their record is damaged; absent without any. The log names each once. */
+  unnamed?: number;
   /** Asks for the ones before the last one named, as `?cursor=`; `null` where there are none. */
   nextCursor: string | null;
   /** Whether recovery Workers read each instance, so that no stop waits for somebody to look. */

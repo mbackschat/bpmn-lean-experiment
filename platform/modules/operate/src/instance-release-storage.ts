@@ -1,5 +1,5 @@
 import type { InstanceReleaseAudit, PublicInstanceRelease } from "@bpmn-lean/platform-contracts";
-import { decodeUnknownInstanceCause, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { decodeUnknownInstanceCause, DiagnosedFailure, FailureDiagnosis, parseStoredJson, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 
 import type { FoundProcessInstance } from "./contracts.js";
 import type { InstanceEndReading, UnknownInstanceReading, UnknownInstancesReading } from "./instance-release.js";
@@ -56,7 +56,7 @@ function readRelease(row: Row): Omit<PublicInstanceRelease, "instances"> {
 /** The times of an instance's release from the JSON list both stores tell them in, `null` where nobody released it. */
 export function readReleasedAt(encoded: unknown): FoundProcessInstance["released"] {
   if (encoded === null) return null;
-  const [recordedAt, lastReadAt] = JSON.parse(text(encoded)) as readonly unknown[];
+  const [recordedAt, lastReadAt] = parseStoredJson(text(encoded), "a stored release") as readonly unknown[];
   return { recordedAtEpochMs: whole(recordedAt), lastReadAtEpochMs: wholeOrNull(lastReadAt) };
 }
 
@@ -67,7 +67,7 @@ export function wholeOrNull(value: unknown): number | null {
 /** PostgreSQL tells a bigint as text. */
 export function whole(value: unknown): number {
   const number = typeof value === "string" ? Number(value) : value;
-  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 0) throw new TypeError("a stored release has a value that is no whole number");
+  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 0) throw new UndecodableValueError("a stored release has a value that is no whole number");
   return number;
 }
 

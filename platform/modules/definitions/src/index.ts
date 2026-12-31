@@ -55,6 +55,7 @@ export { DefinitionDeploymentService } from "./definition-deployment-service.js"
 export { announcingRegistrations } from "./definition-engine-registration.js";
 export { DefinitionStartService } from "./definition-start-service.js";
 export { UnsentStarts } from "./unsent-starts.js";
+export { GrowingPauses } from "@bpmn-lean/platform-recovery-runtime";
 export type { DefinitionStartReference, StartedProcessInstanceId } from "./definition-start-service.js";
 export {
   DefinitionCorrelatedMessageIntegrityError,
@@ -156,12 +157,14 @@ export { DefinitionSchemaResetRequiredError, definitionSqliteStore } from "./dat
 export {
   DefinitionScheduleConflictError,
   DefinitionScheduleHostPhase,
-  DefinitionScheduleIdTakenError,
+  DefinitionScheduleNotInForceError,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleNotFoundError,
   DefinitionScheduleState,
   DefinitionScheduleValidationError,
   definitionScheduleIdTaken,
+  definitionScheduleUnconfirmed,
+  definitionScheduleUnserved,
   definitionScheduleOutcomeUnknown,
 } from "./definition-schedule-contracts.js";
 export type {
@@ -235,7 +238,6 @@ export {
   PostgresqlDefinitionsRecoveryFailureCode,
   PostgresqlDefinitionsRecoveryFailureEvidence,
   PostgresqlDefinitionsRecoveryIntermediateResult,
-  PostgresqlDefinitionsRecoveryRetryReason,
   PostgresqlDefinitionsRecoveryStepKind,
   startGivenUp,
 } from "./postgresql-definitions-recovery-step.js";

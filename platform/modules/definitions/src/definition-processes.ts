@@ -1,15 +1,26 @@
 import type { DefinitionCall, EngineNumberedProcess, RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 
+import { DamagedEntryKind, UndecodableValueError, parseStoredJson } from "@bpmn-lean/platform-contracts";
+
 import { CalledWays, endOf, type NumberedProcess } from "./called-ways.js";
 import { versionKey } from "./contracts.js";
-import type { CallRefusal, CallerInForce, DefinitionReference, NewestProcess, RegisteredProcesses, StoredCaller, StoredFileProcess, StoredProcesses } from "./contracts.js";
+import { damagedEntry, readableEntries, type PassOver } from "./damaged-entries.js";
+import type { CallRefusal, CallerInForce, DefinitionReference, NewestProcess, PendingDefinitionReference, PendingProcesses, RegisteredFile, RegisteredProcesses, StoredCaller, StoredFileProcess, StoredProcesses } from "./contracts.js";
 
 /**
  * A name as the stores' JSON holds it. PostgreSQL reads no text with a null character out of JSON, which a process identifier here may
  * have, and SQL compares these names.
  */
 export const storedName = (name: string): string => encodeURIComponent(requireName(name));
-const readName = (stored: string): string => requireName(stored.includes("%") ? decodeURIComponent(stored) : stored);
+function readName(stored: unknown): string {
+  const name = requireName(stored);
+  if (!name.includes("%")) return name;
+  try {
+    return requireName(decodeURIComponent(name));
+  } catch (error: unknown) {
+    throw new UndecodableValueError("a stored process name is invalid", { cause: error });
+  }
+}
 
 /** What both stores write of a version: as compiled, and once more when it is registered. */
 export const processesOf = (processId: string, processes: StoredProcesses | undefined): StoredProcesses => processes ?? { declared: [processId], called: [] };
@@ -19,6 +30,27 @@ export const processesSqlValues = ({ declared, called }: StoredProcesses): reado
 /** A version stored before the store kept them, which has no row, tells its own process alone. */
 export function decodeProcesses(processId: string, declaredJson: unknown, calledJson: unknown): StoredProcesses {
   return declaredJson === null || declaredJson === undefined ? processesOf(processId, undefined) : { declared: decodeNames(declaredJson), called: decodeNames(calledJson) };
+}
+
+/** A record that cannot be read is told with its version, which must neither be taken for one that nobody sent nor keep the others from the engine. */
+export function decodePending(reference: PendingDefinitionReference, row: Row): PendingProcesses {
+  const { processId, version } = reference;
+  const read = <Value>(decode: () => Value, orElse: Value): Readonly<{ value: Value; error?: UndecodableValueError }> => {
+    try {
+      return { value: decode() };
+    } catch (error: unknown) {
+      if (!(error instanceof UndecodableValueError)) throw error;
+      return { value: orElse, error };
+    }
+  };
+  const declared = read(() => decodeProcesses(processId, row.declared_json, "[]").declared, [processId]);
+  const called = read(() => decodeProcesses(processId, row.declared_json == null ? null : "[]", row.called_json).called, []);
+  const refusal = read(() => decodeRefusal(row.refusal_json), null);
+  const error = declared.error ?? called.error ?? refusal.error;
+  return {
+    ...reference, declared: declared.value, called: called.value, refusal: refusal.value,
+    ...error === undefined ? {} : { unreadable: damagedEntry(DamagedEntryKind.DefinitionVersion, { process_id: processId, version }, error) },
+  };
 }
 
 /** The engine's numbers and calls of a registered version as the stores keep them, each value in an order of its own. */
@@ -66,13 +98,10 @@ export function registeredSqlValues(reference: DefinitionReference, { numbers, c
 
 const encodeNumbers = (numbers: readonly (readonly [name: string, number: number])[]): string => JSON.stringify(numbers.map(([processId, version]) => ({ processId, version })));
 
-/** The calls, with each file and each process written once: a version can reach the same ones by many ways. */
-type StoredCalls = Readonly<{
-  files: readonly (readonly [processId: string, version: number, sourceSha256: string])[];
-  processes: readonly (readonly [processId: string, version: number, file: number | null])[];
-  calls: readonly (readonly [caller: number, element: string, called: number, within: 0 | 1])[];
-}>;
-
+/**
+ * The calls as `{files: [processId, version, sourceSha256][], processes: [processId, version, file][], calls: [caller, element, called, within][]}`,
+ * where each file and each process is written once and then named by its place: a version can reach the same ones by many ways.
+ */
 function encodeCalls(calls: readonly DefinitionCall[]): string {
   const files = new Map<string, number>();
   const processes = new Map<string, number>();
@@ -90,11 +119,11 @@ function encodeCalls(calls: readonly DefinitionCall[]): string {
 }
 
 function decodeCalls(json: unknown): readonly DefinitionCall[] {
-  const { files, processes, calls } = JSON.parse(String(json)) as StoredCalls;
-  const deployed = files.map(([processId, version, sourceSha256]) => ({ processId: readName(processId), version: requireNumber(version), sourceSha256: requireName(sourceSha256) }));
-  const held = processes.map(([processId, version, file]): EngineNumberedProcess =>
-    ({ processId: readName(processId), version: requireNumber(version), deployedAs: file === null ? null : requireEntry(deployed[file]) }));
-  return calls.map(([caller, element, called, within]) => ({ caller: requireEntry(held[caller]), element: readName(element), called: requireEntry(held[called]), within: within === 1 }));
+  const { files, processes, calls } = recordOf(parseStoredJson(json, "stored calls"));
+  const deployed = tuplesOf(files).map(([processId, version, sourceSha256]) => ({ processId: readName(processId), version: requireNumber(version), sourceSha256: requireName(sourceSha256) }));
+  const held = tuplesOf(processes).map(([processId, version, file]): EngineNumberedProcess =>
+    ({ processId: readName(processId), version: requireNumber(version), deployedAs: file === null ? null : requireEntry(deployed, file) }));
+  return tuplesOf(calls).map(([caller, element, called, within]) => ({ caller: requireEntry(held, caller), element: readName(element), called: requireEntry(held, called), within: within === 1 }));
 }
 
 type Row = Readonly<Record<string, unknown>>;
@@ -103,19 +132,23 @@ type Row = Readonly<Record<string, unknown>>;
 export const decodeRegistered = (row: Row, processId: string): RegisteredProcesses => ({
   reference: { processId, version: requireNumber(Number(row.version)) },
   isWhole: row.declared_json !== null,
-  numbers: (JSON.parse(String(row.engine_versions_json)) as RegisteredDefinition["numbers"]).map(({ processId: name, version }) => ({ processId: readName(name), version: requireNumber(version) })),
+  numbers: listOf(parseStoredJson(row.engine_versions_json, "stored engine versions")).map(recordOf).map(({ processId: name, version }) => ({ processId: readName(name), version: requireNumber(version) })),
   calls: row.calls_json === null ? null : decodeCalls(row.calls_json),
 });
 
-export const decodeNewest = (row: Row, processId: string): NewestProcess => ({
-  processId: readName(String(row.name)), version: requireNumber(Number(row.number)),
-  file: { reference: { processId, version: requireNumber(Number(row.version)) }, declared: decodeProcesses(processId, row.declared_json, "[]").declared, direct: row.direct_json === null ? null : decodeDirect(row.direct_json) },
-});
+/** The number stands in an index of its own, so it is known also where the record of the file is damaged. */
+export function decodeNewest(row: Row, processId: string, passOver: PassOver): NewestProcess {
+  const [file = null] = readableEntries(DamagedEntryKind.CallsOfVersion, [row], (one): RegisteredFile => ({
+    reference: { processId, version: requireNumber(Number(one.version)) }, declared: decodeProcesses(processId, one.declared_json, "[]").declared,
+    direct: one.direct_json === null ? null : decodeDirect(one.direct_json),
+  }), passOver);
+  return { processId: readName(String(row.name)), version: requireNumber(Number(row.number)), file };
+}
 
 function decodeDirect(json: unknown): readonly NumberedProcess[] {
-  const pairs = JSON.parse(String(json)) as readonly (string | number)[];
+  const pairs = listOf(parseStoredJson(json, "stored direct calls"));
   const direct: NumberedProcess[] = [];
-  for (let at = 0; at < pairs.length; at += 2) direct.push({ processId: readName(String(pairs[at])), version: requireNumber(Number(pairs[at + 1])) });
+  for (let at = 0; at < pairs.length; at += 2) direct.push({ processId: readName(pairs[at]), version: requireNumber(pairs[at + 1]) });
   return direct;
 }
 
@@ -134,24 +167,37 @@ export const refusalSqlValue = (refusal: CallRefusal | null): string | null => r
 
 export function decodeRefusal(json: unknown): CallRefusal | null {
   if (json === null || json === undefined) return null;
-  const [code, evidence] = JSON.parse(String(json)) as readonly [string, string];
+  const [code, evidence] = listOf(parseStoredJson(json, "stored refusal"));
   return { code: requireName(code), evidence: requireName(evidence) };
 }
 
-function requireEntry<Entry>(entry: Entry | undefined): Entry {
-  if (entry === undefined) throw new TypeError("a stored call names no process");
+function requireEntry<Entry>(entries: readonly Entry[], place: unknown): Entry {
+  const entry = typeof place === "number" ? entries[place] : undefined;
+  if (entry === undefined) throw new UndecodableValueError("a stored call names no process");
   return entry;
 }
 
-const encodeNames = (names: readonly string[]): string => JSON.stringify(names.map(storedName));
-const decodeNames = (json: unknown): readonly string[] => (JSON.parse(String(json)) as readonly string[]).map(readName);
-
-function requireName(value: string): string {
-  if (typeof value !== "string" || value.length === 0 || !value.isWellFormed()) throw new TypeError("a stored process name is invalid");
+function listOf(value: unknown): readonly unknown[] {
+  if (!Array.isArray(value)) throw new UndecodableValueError("a stored list of a definition version is invalid");
   return value;
 }
 
-function requireNumber(value: number): number {
-  if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError("a stored process number is invalid");
+const tuplesOf = (value: unknown): readonly (readonly unknown[])[] => listOf(value).map(listOf);
+
+function recordOf(value: unknown): Row {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new UndecodableValueError("a stored record of a definition version is invalid");
+  return value as Row;
+}
+
+const encodeNames = (names: readonly string[]): string => JSON.stringify(names.map(storedName));
+const decodeNames = (json: unknown): readonly string[] => listOf(parseStoredJson(json, "stored processes")).map(readName);
+
+function requireName(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0 || !value.isWellFormed()) throw new UndecodableValueError("a stored process name is invalid");
+  return value;
+}
+
+function requireNumber(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) throw new UndecodableValueError("a stored process number is invalid");
   return value;
 }

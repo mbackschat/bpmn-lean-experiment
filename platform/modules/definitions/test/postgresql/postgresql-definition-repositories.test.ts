@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import {
   PostgresqlExactArtifactStore,
 } from "@bpmn-lean/platform-artifact-store";
+import { TimerStartWish } from "@bpmn-lean/platform-contracts";
+import type { DamagedEntry, DiagnosedFailure } from "@bpmn-lean/platform-contracts";
 import { DefinitionCompilationStatus } from "@bpmn-lean/platform-engine-gateway";
 import {
   createPostgresqlRuntime,
@@ -31,10 +33,12 @@ import {
   PostgresqlDefinitionsRecoveryCandidateSource,
   PostgresqlMessageStartPublicationRepository,
 } from "@bpmn-lean/platform-definitions";
-import type { NewDefinitionMetadata } from "@bpmn-lean/platform-definitions";
+import type { NewDefinitionMetadata, NewTimerStart } from "@bpmn-lean/platform-definitions";
 import {
   catalog,
   registerDefinitionsRepositoryContract,
+  schedule,
+  timerMetadata,
   type DefinitionsRepositoryContractFactory,
   sidecar,
   decisionFileContents,
@@ -300,6 +304,57 @@ if (baseUrl === undefined) {
       repository.getHumanTaskCatalog({ processId: "Corrupt_Catalog", version: 1 }),
       /canonical Human Task catalog/u,
     );
+  });
+
+  test("a damaged version, timer or planned start hides none of the others and is named to whoever counts it", async () => {
+    await resetDatabase(runtime);
+    await artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
+    const definitions = new PostgresqlDefinitionRepository(runtime);
+    const schedules = new PostgresqlDefinitionScheduleRepository(runtime);
+    const timers = new PostgresqlDefinitionTimerStartRepository(runtime);
+    const timerStart: NewTimerStart = { choice: TimerStartWish.Held, fallback: TimerStartWish.Held, schedule: null, afterLoss: false, atEpochMs: 1 };
+    const store = async (processId: string) => await definitions.allocateNext({ ...timerMetadata(), processId }, null, [], 0, timerStart);
+    const [first, second] = [await store("A"), await store("A")];
+    await store("B");
+    for (const { version } of [first, second]) await definitions.recordEngineRegistration({ processId: "A", version }, { state: "registered" });
+    await definitions.recordEngineRegistration({ processId: "B", version: 1 }, { state: "registered" });
+    await schedules.reserve(schedule(first, "broken", 1));
+    await schedules.reserve(schedule(first, "sound", 2));
+    const process = Buffer.from("A", "utf8");
+    await runtime.query({ text: `UPDATE bpmn_platform.definition_versions SET start_capabilities_json = '{"timerStarts": []}' WHERE process_id = $1 AND version = 2`, values: [process] });
+    await runtime.query({ text: "UPDATE bpmn_platform.definition_schedules SET due_at = 'never' WHERE process_id = $1 AND schedule_id = $2", values: [process, Buffer.from("broken", "utf8")] });
+    await runtime.query({ text: "UPDATE bpmn_platform.definition_timer_starts SET schedule_json = 'no schedule' WHERE process_id = $1 AND version = 2", values: [process] });
+    const without = async <Entry, Name>(list: (passOver: (damaged: DiagnosedFailure) => void) => Promise<readonly Entry[]>, name: (entry: Entry) => Name) => {
+      const damaged: (DamagedEntry | undefined)[] = [];
+      const entries = await list(({ entry }) => { damaged.push(entry); });
+      return [entries.map(name), damaged];
+    };
+    const [version, timer] = [{ kind: "definitionVersion", processId: "A", version: 2 }, { kind: "timerStart", processId: "A", version: 2 }];
+    assert.deepEqual(await without(async (passOver) => await definitions.listLatest(passOver), ({ processId }) => processId), [["B"], [version]]);
+    assert.deepEqual(await without(async (passOver) => await definitions.listVersions("A", passOver), ({ version }) => version), [[1], [version]]);
+    assert.deepEqual(await without(async (passOver) => await schedules.listForDefinition(first, passOver), ({ reference }) => reference.scheduleId), [["sound"], [{ kind: "plannedStart", processId: "A", version: 1, scheduleId: "broken" }]]);
+    assert.deepEqual(await without(async (passOver) => await timers.list(100, passOver), ({ reference }) => reference.processId), [["B"], [timer]]);
+    assert.deepEqual(await without(async (passOver) => (await timers.ofProcess("A", passOver)).timers, ({ reference }) => reference.version), [[1], [timer]]);
+    await assert.rejects(definitions.listLatest());
+    await assert.rejects(schedules.listForDefinition(first));
+    await assert.rejects(timers.list(100));
+    await assert.rejects(timers.ofProcess("A"));
+  });
+
+  test("a waiting version whose processes cannot be read is told as such beside the others", async () => {
+    await resetDatabase(runtime);
+    await artifacts.put({ sha256: sourceSha256, bytes: sourceBytes });
+    const definitions = new PostgresqlDefinitionRepository(runtime);
+    for (const processId of ["Check", "Order"]) await definitions.allocateNext(metadata(processId), null, [], 0, undefined, { declared: [processId, `${processId}_2`], called: ["Score"] });
+    const damaged = async (column: string, stored: string) => {
+      await runtime.query({ text: `UPDATE bpmn_platform.definition_processes SET ${column} = $1 WHERE process_id = $2`, values: [stored, Buffer.from("Check", "utf8")] });
+      return (await definitions.pendingProcesses()).map(({ processId, version, declared, called, refusal, unreadable }) => [processId, version, declared, called, refusal, unreadable?.entry]);
+    };
+    const entry = { kind: "definitionVersion", processId: "Check", version: 1 };
+    const order = ["Order", 1, ["Order", "Order_2"], ["Score"], null, undefined];
+    assert.deepEqual(await damaged("refusal_json", '["a code alone"]'), [["Check", 1, ["Check", "Check_2"], ["Score"], null, entry], order]);
+    assert.deepEqual(await damaged("called_json", "[5]"), [["Check", 1, ["Check", "Check_2"], [], null, entry], order]);
+    assert.deepEqual(await damaged("declared_json", "[5]"), [["Check", 1, ["Check"], [], null, entry], order]);
   });
 
   test("privileged presentation XML corruption fails digest validation", async () => {

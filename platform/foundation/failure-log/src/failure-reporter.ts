@@ -1,10 +1,19 @@
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+
 import { renderFailure, writeRenderedFailure, writeToStderr } from "./failure-line.js";
+import type { RenderedFailure } from "./failure-line.js";
 
 /** How long a failure stays untold after its line, so that an engine that is down for hours does not fill the log. */
 const quietMs = 5 * 60_000;
 
 /** How many different failures of one family are told apart at a time; any further ones share one line. */
 const failuresPerFamily = 16;
+
+/** How many stored entries that cannot be read are told of one by one; what is told of any further one is limited as every other failure is. */
+const entriesToldApart = 1_000;
+
+/** What says of one stored entry that it cannot be read. Every reading of its list meets it again, and it stays so until somebody acts. */
+const damagedEntries: ReadonlySet<unknown> = new Set([FailureDiagnosis.DefinitionEntryDamaged, FailureDiagnosis.InstanceRecordDamaged, FailureDiagnosis.InstanceSearchDamaged]);
 
 type Told = { atMs: number; untold: number };
 
@@ -25,15 +34,26 @@ export type FailureReporter<Family extends string = string> = (family: Family, e
  *
  * What is remembered is bounded: when a family has more different failures than it tells apart, those whose five minutes
  * are over make room, and the rest share one line in five minutes, with the number of others that were not told.
+ *
+ * That a stored entry cannot be read has one line of its own for each entry and none after it, whatever family meets it, so that no
+ * entry hides another and each is named. So whoever reads a list tells of its damaged entries every time.
  */
 export function createFailureReporter<Family extends string = string>(
   event: string,
   { writeLine = writeToStderr, now = () => performance.now() }: FailureReporterOptions = {},
 ): FailureReporter<Family> {
   const families = new Map<Family, FamilyFailures>();
+  const toldEntries = new Set<string>();
   return (family, error) => {
     try {
       const rendered = renderFailure(error);
+      const entry = damagedEntryOf(rendered);
+      if (entry !== null && toldEntries.has(entry)) return;
+      if (entry !== null && toldEntries.size < entriesToldApart) {
+        toldEntries.add(entry);
+        writeRenderedFailure({ event, family }, rendered, writeLine);
+        return;
+      }
       const nowMs = now();
       const { known, others } = failuresOf(families, family);
       const failure = JSON.stringify([rendered.name, rendered.code, rendered.errcode, rendered.stack?.[0]]);
@@ -53,6 +73,14 @@ export function createFailureReporter<Family extends string = string>(
       // A failure that cannot be told must not become one of the work it was met in.
     }
   };
+}
+
+/** The stored entry that a failure says cannot be read, itself or as its cause; `null` for any other failure. */
+function damagedEntryOf(failure: RenderedFailure): string | null {
+  for (let one: RenderedFailure | undefined = failure; one !== undefined; one = one.cause) {
+    if (damagedEntries.has(one.message)) return JSON.stringify([one.message, one.processInstanceId, one.entry]);
+  }
+  return null;
 }
 
 function neverTold(): Told {

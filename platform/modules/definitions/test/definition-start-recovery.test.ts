@@ -429,7 +429,7 @@ for (const verdict of ["commits", "refuses"] as const) {
       runtime: recoveryRuntime(engine.repository),
       host: engine.service(held.processes, () => "unused").directStartRecoveryHost(),
     });
-    await runRecoveryStep(step, engine.repository, "undecided-engine-instance", PostgresqlDefinitionsRecoveryStepKind.Retry);
+    await runRecoveryStep(step, engine.repository, "undecided-engine-instance", PostgresqlDefinitionsRecoveryStepKind.Undecided);
     assert.equal((await engine.repository.get("undecided-engine-instance"))?.state, ConfirmedProcessInstanceState.Starting);
     held.release(verdict);
 
@@ -459,7 +459,7 @@ test("an engine start its chain has not answered for is confirmed by neither the
   assert.equal(await state(), ConfirmedProcessInstanceState.Indeterminate);
   await service.reconcileProcessInstance("unanswered-engine-start");
   assert.equal(await state(), ConfirmedProcessInstanceState.Indeterminate);
-  await runRecoveryStep(step, engine.repository, "unanswered-engine-start", PostgresqlDefinitionsRecoveryStepKind.Retry);
+  await runRecoveryStep(step, engine.repository, "unanswered-engine-start", PostgresqlDefinitionsRecoveryStepKind.Undecided);
   assert.equal(await state(), ConfirmedProcessInstanceState.Indeterminate);
 
   held.answer();
@@ -479,7 +479,7 @@ test("a start whose engine step fails again and again says so, stays open, and i
   await assert.rejects(start(), (error: unknown) => error instanceof DefinitionStartFailingError &&
     error.cause instanceof Error && error.cause.message === "the start's response was lost");
   await assert.rejects(start(), DefinitionStartFailingError);
-  await runRecoveryStep(step, engine.repository, "failing-engine-start", PostgresqlDefinitionsRecoveryStepKind.Retry);
+  await runRecoveryStep(step, engine.repository, "failing-engine-start", PostgresqlDefinitionsRecoveryStepKind.Undecided);
   assert.equal(await state(), ConfirmedProcessInstanceState.Indeterminate);
 
   held.repair();
@@ -596,7 +596,7 @@ for (const unreadable of ["registry", "source"] as const) {
         await runRecoveryStep(step, engine.repository, instanceId, ends);
       };
 
-      await recover(PostgresqlDefinitionsRecoveryStepKind.Retry);
+      await recover(PostgresqlDefinitionsRecoveryStepKind.Undecided);
       assert.equal((await engine.repository.get(instanceId))?.state, ConfirmedProcessInstanceState.Reserved);
       if (recovery === "server") assert.match(reported.join("\n"), /^Error: .*could not be read$/u, "the operator is told once");
       reported.length = 0;

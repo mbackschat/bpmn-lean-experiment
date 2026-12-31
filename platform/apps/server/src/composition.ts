@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { FileArtifactStore } from "@bpmn-lean/platform-artifact-store";
-import { incidentsPath, processInstancesPath, workTasksPath } from "@bpmn-lean/platform-contracts";
+import { incidentsPath, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   BpmnAutoLayoutPresentationAdapter,
@@ -323,7 +323,7 @@ async function createLocalPlatformServer(
     const instanceReleaseService = new InstanceReleaseService({ repository: instanceReleases, population: enginePopulation, engine: engineRuntime.processOperations });
     const processInstances = new ProcessInstanceSearchService(
       processInstanceRepository,
-      (error) => reportInternalFailure({ route: "processInstanceList", method: "GET", path: processInstancesPath({}), error }),
+      (error) => reportServiceFailure(ServiceFailureFamily.InstanceList, error),
     );
     const incidents = new IncidentAggregationService({
       repository: processInstanceRepository,
@@ -437,6 +437,7 @@ async function createLocalPlatformServer(
       recordedInstances: async (ids) => await confirmedRepository.recordedInstances(ids),
       version: async (processId, version) => await storedVersionRegistration(repository, processId, version),
       deployments: new EngineDeploymentVersions({ repository, engine: engineRuntime.processOperations }),
+      reportDamaged: (failure) => reportServiceFailure(ServiceFailureFamily.Engine, failure),
       takeUp: takingUp({ operate: processInstanceRepository, work, starts: confirmedInstances, locators: engineRuntime.processWork }),
     });
     const timerStarts = new DefinitionTimerStartService({
@@ -616,6 +617,7 @@ async function createLocalPlatformServer(
       authorization: operationsAuthorization,
       read: async (after) => await stepStatisticsRepository.stoppedInstances(after),
       everyInstance: false,
+      reportDamaged: (failure) => reportServiceFailure(ServiceFailureFamily.InstanceList, failure),
       reportInternalFailure,
     });
     const failingInstanceRoutes = new FailingInstancesHttpRoutes({

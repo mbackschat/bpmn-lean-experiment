@@ -100,17 +100,16 @@ export interface RecoveryLeaseStore {
 /**
  * What an attempt makes of its item. `Complete` ends the lease and with it the count of attempts, so an item that is still
  * a candidate afterwards is asked for again at the next poll, without end. An item the attempt could not decide is
- * therefore `Undecided`: it keeps its lease row, and the loop lets it wait longer after every attempt. `Retry` is for an
- * attempt that could not do its work, at the family's own delay.
+ * therefore `Undecided`: it keeps its lease row, and the loop lets it wait longer after every attempt, up to the family's
+ * `longestItemPauseMs`. So does an item whose attempt threw.
  *
- * The count is of leases taken since the item last completed, not of questions the engine was asked: a `Retry`, a handler
- * that threw and a lease that expired raise it as well. An item that turns out undecided only after many of those, as
+ * The count is of leases taken since the item last completed, not of questions the engine was asked: a handler that threw
+ * and a lease that expired raise it as well. An item that turns out undecided only after many of those, as
  * after an outage, therefore waits the longest delay at once.
  */
 export enum RecoveryHandlerOutcomeKind {
   Complete = "complete",
   Undecided = "undecided",
-  Retry = "retry",
   Fail = "fail",
 }
 
@@ -140,7 +139,6 @@ type WrittenOutcome<Applied> = Readonly<{
 export type RecoveryHandlerOutcome = Readonly<{ cause: RecoveryCause }> & (
   | Readonly<{ kind: RecoveryHandlerOutcomeKind.Complete }> & WrittenOutcome<RecoveryGivenUp | void>
   | Readonly<{ kind: RecoveryHandlerOutcomeKind.Undecided }> & Partial<WrittenOutcome<void>>
-  | Readonly<{ kind: RecoveryHandlerOutcomeKind.Retry }>
   | Readonly<{
       kind: RecoveryHandlerOutcomeKind.Fail;
       failureCode: string;
@@ -154,6 +152,8 @@ export type RecoveryHandlerContext = Readonly<{
   signal: AbortSignal;
   /** Begins no write once the attempt's time is over, and says then that the lease is lost. */
   applyWhileOwned: (apply: RecoveryDatabaseApply) => Promise<LeaseMutationResult>;
+  /** Told when the item is of no more use to anybody, whatever becomes of this attempt: a growing pause ends then at the latest, and after it each has the family's first length. */
+  askAgainBy?: (epochMs: number) => void;
 }>;
 
 declare const pagedByRecoveryRuntime: unique symbol;
@@ -171,6 +171,8 @@ export type RecoveryLoopOptions = Readonly<{
   leaseDurationMs: number;
   itemDeadlineMs: number;
   retryDelayMs: number;
+  /** The longest pause of an item that was not settled, five minutes when absent; shorter where many wait for the one item. */
+  longestItemPauseMs?: number;
   concurrency: number;
   pollingDelayMs: number;
   createLeaseToken: () => string;

@@ -5,6 +5,7 @@ import type { PublicTimerStart, TimerStartListResponse, TimerStartSchedule } fro
 import type { DefinitionTimerHost, DefinitionTimerOrder } from "@bpmn-lean/platform-engine-gateway";
 
 import type { DefinitionReference, DefinitionRepository } from "./contracts.js";
+import { countingDamaged } from "./damaged-entries.js";
 import type {
   DefinitionTimerStartRepository, NewTimerStart, ProcessTimerStarts, StartByHand, StoredTimerStart, TimerStartChange, TimerStartChangeOutcome, TimerStartMark,
 } from "./definition-timer-start-contracts.js";
@@ -64,10 +65,17 @@ export class DefinitionTimerStartService {
   }
 
   /** The timer of a stored version that the engine did not refuse, `null` where there is none. */
-  async get({ processId, version }: DefinitionReference): Promise<PublicTimerStart | null> {
-    const { timers } = await this.options.repository.ofProcess(processId);
-    const timer = timers.find(({ reference }) => reference.version === version);
+  async get(reference: DefinitionReference): Promise<PublicTimerStart | null> {
+    const timer = await this.#stored(reference);
     return timer === undefined ? null : toPublicTimerStart(timer, this.options.now());
+  }
+
+  /** The timer of one version, which those of others that cannot be read say nothing about; the list of all timers and each pass over them tell of those. */
+  async #stored({ processId, version }: DefinitionReference): Promise<StoredTimerStart | undefined> {
+    const { timers } = await this.options.repository.ofProcess(processId, (damaged) => {
+      if (damaged.entry?.version === undefined || damaged.entry.version === version) throw damaged;
+    });
+    return timers.find(({ reference }) => reference.version === version);
   }
 
   async change(change: Omit<TimerStartChange, "atEpochMs">): Promise<TimerStartChanged> {
@@ -88,8 +96,7 @@ export class DefinitionTimerStartService {
   async markDone(reference: DefinitionReference, mark: Omit<TimerStartMark, "atEpochMs">): Promise<TimerStartMarked> {
     const { now, repository } = this.options;
     for (let tries = 0; tries < marksInOneRequest; tries += 1) {
-      const { timers } = await repository.ofProcess(reference.processId);
-      const read = timers.find((timer) => timer.reference.version === reference.version);
+      const read = await this.#stored(reference);
       if (read === undefined) return { kind: "notFound" };
       const next = markedTimer(read, { ...mark, atEpochMs: now() });
       if (next === null) return { kind: "otherCount" };
@@ -104,18 +111,21 @@ export class DefinitionTimerStartService {
   }
 
   async list(): Promise<TimerStartListResponse> {
-    const timers = await this.options.repository.list(maximumListedTimerStarts + 1);
+    const { readable: timers, unnamed } = await countingDamaged(this.options.reportFailure,
+      async (passOver) => await this.options.repository.list(maximumListedTimerStarts + 1, passOver));
     const nowEpochMs = this.options.now();
     return {
       timerStarts: timers.slice(0, maximumListedTimerStarts).map((timer) => toPublicTimerStart(timer, nowEpochMs)),
-      more: timers.length > maximumListedTimerStarts,
+      more: timers.length + unnamed > maximumListedTimerStarts,
+      ...unnamed === 0 ? {} : { unnamed },
     };
   }
 
   /**
    * Brings the timers of one process to what is wanted, the running version's first and then the end of those it replaced. A version that
    * waits for the engine or was refused leaves the timer of the running one alone. It throws when the engine cannot be asked, and when it
-   * lacks the running version, whose earlier ones then start nothing either.
+   * lacks the running version, whose earlier ones then start nothing either. A timer that cannot be read stops the pass: what it was held or
+   * replaced by decides about the others.
    */
   async settle(processId: string): Promise<void> {
     const stored = await this.options.repository.ofProcess(processId);

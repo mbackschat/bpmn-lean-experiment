@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { LeaseMutationResult, RecoveryHandlerOutcomeKind, RecoveryLoop } from "@bpmn-lean/platform-recovery-runtime";
 import {
   ConfirmedProcessInstanceIntegrityError,
   ConfirmedProcessInstancePublicationService,
@@ -234,7 +235,7 @@ test("a start of the local platform reports each open row whose identity cannot 
 
     const reported: unknown[] = [];
     assert.deepEqual(await schedules.listForReconciliation((error) => reported.push(error)), [scheduleReference("b")]);
-    assert.match(String(reported), /^TypeError: SQLite schedule row has invalid version$/u);
+    assert.match(String(reported), /^UndecodableValueError: SQLite schedule row has invalid version$/u);
     database.exec("UPDATE definition_schedules SET version = 1, schedule_id = '' WHERE schedule_id = 'a'");
 
     reported.length = 0;
@@ -244,7 +245,7 @@ test("a start of the local platform reports each open row whose identity cannot 
 
     reported.length = 0;
     assert.deepEqual(await schedules.listForReconciliation((error) => reported.push(error)), [scheduleReference("b")]);
-    assert.match(String(reported), /^TypeError: SQLite schedule row has invalid schedule_id$/u);
+    assert.match(String(reported), /^UndecodableValueError: SQLite schedule row has invalid schedule_id$/u);
 
     reported.length = 0;
     assert.deepEqual(await instances.listForReconciliation((error) => reported.push(error)), ["b"]);
@@ -427,6 +428,78 @@ test("the worker gives up a Schedule of unknown outcome with its reason", async 
     const error = step.cause?.error;
     assert(error instanceof DiagnosedFailure);
     assert.deepEqual([error.diagnosis, error.processInstanceId], [diagnosis, schedule("a").identity.processInstanceId]);
+  }
+});
+
+test("the worker waits longer each time for a planned start that fires without an answer, and asks at each poll until it fires", async () => {
+  const answers = [
+    [{ phase: "pending", paused: false }, PostgresqlDefinitionsRecoveryStepKind.Complete],
+    [{ phase: "firing", paused: false }, PostgresqlDefinitionsRecoveryStepKind.Undecided],
+    [new Error("the engine is away"), PostgresqlDefinitionsRecoveryStepKind.Undecided],
+  ] as const;
+  const stored = new ByteKeyedPostgresql();
+  const { schedules } = overPostgresql(stored.runtime);
+  await schedules.reserve(schedule("a"));
+  for (const state of ["creatingHost", "scheduled"] as const) {
+    await schedules.compareAndSet(await judgedIn(state === "scheduled" ? "creatingHost" : "creating", schedules.get(scheduleReference("a"))), { state });
+  }
+  const unused = async () => assert.fail("a stored schedule is only inspected");
+  for (const [answer, kind] of answers) {
+    const step = await new PostgresqlDefinitionScheduleRecoveryStep({
+      runtime: stored.runtime, artifacts: readerDependencies([]).artifacts,
+      host: {
+        inspect: async () => { if (answer instanceof Error) throw answer; return answer; },
+        createOrCompare: unused, pause: unused, hold: unused, delete: unused,
+      },
+    }).prepare(encodeDefinitionsRecoveryCandidateKey({ family: DefinitionsRecoveryFamily.Schedule, reference: scheduleReference("a") }));
+    assert.equal(step.kind, kind, answer instanceof Error ? "away" : answer.phase);
+  }
+});
+
+test("the worker asks again before a planned start is due, however long its pauses have grown and however the engine fails", async (context) => {
+  const dueAtMs = Date.parse(schedule("a").dueAt);
+  context.mock.timers.enable({ apis: ["Date"], now: dueAtMs - 120_000 });
+  const stored = new ByteKeyedPostgresql();
+  const { schedules } = overPostgresql(stored.runtime);
+  await schedules.reserve(schedule("a"));
+  await schedules.compareAndSet(await judgedIn("creating", schedules.get(scheduleReference("a"))), { state: "creatingHost" });
+  const unused = async () => assert.fail("only a creation is under way");
+  const itemKey = encodeDefinitionsRecoveryCandidateKey({ family: DefinitionsRecoveryFamily.Schedule, reference: scheduleReference("a") });
+  const pauseAfter = async (attempt: number, createOrCompare: () => Promise<never>): Promise<number | undefined> => {
+    const pauses: number[] = [];
+    const step = new PostgresqlDefinitionScheduleRecoveryStep({
+      runtime: stored.runtime, artifacts: readerDependencies([]).artifacts, host: { createOrCompare, inspect: unused, pause: unused, hold: unused, delete: unused },
+    });
+    let isTaken = false;
+    await new RecoveryLoop({
+      enqueueCandidates: async () => [{ itemKey, dueInMs: 0, attempts: attempt - 1 }],
+      claimFirst: async ({ family, leaseToken, workerId }) => {
+        if (isTaken) return null;
+        isTaken = true;
+        return { family, itemKey, leaseToken, workerId, leaseExpiresAtEpochMs: 1, attempt };
+      },
+      retry: async (_lease, { retryDelayMs }) => { pauses.push(retryDelayMs); return LeaseMutationResult.Applied; },
+      applyWhileOwned: unused, complete: unused, fail: unused,
+    }, {
+      family: "definitions.schedule", workerId: Uint8Array.of(1), batchSize: 1, leaseDurationMs: 30_000, itemDeadlineMs: 20, retryDelayMs: 1_000, concurrency: 1, pollingDelayMs: 250,
+      createLeaseToken: () => "00000000-0000-4000-8000-000000000001", listCandidateKeys: async () => [itemKey] as never, reportFailure: () => undefined,
+      handle: async (lease, attempted) => {
+        assert.equal((await step.prepare(lease.itemKey, attempted)).kind, PostgresqlDefinitionsRecoveryStepKind.Undecided);
+        return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
+      },
+    }).runOnce();
+    return pauses[0];
+  };
+  const away = async (): Promise<never> => { throw new Error("the engine is away"); };
+  const silent = async (): Promise<never> => await new Promise<never>(() => undefined);
+  for (const engine of [away, silent]) {
+    context.mock.timers.setTime(dueAtMs - 120_000);
+    assert.equal(await pauseAfter(40, engine), 110_000, "ten seconds before the date at the latest");
+    assert.equal(await pauseAfter(3, engine), 4_000, "a shorter pause stays");
+    context.mock.timers.setTime(dueAtMs - 9_000);
+    assert.equal(await pauseAfter(40, engine), 1_000, "in the last seconds at the family's own delay");
+    context.mock.timers.setTime(dueAtMs);
+    assert.equal(await pauseAfter(40, engine), 300_000, "nothing hurries once the date has passed");
   }
 });
 

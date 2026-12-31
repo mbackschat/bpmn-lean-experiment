@@ -19,7 +19,6 @@ test("Definitions recovery exposes one erasable closed step result", () => {
     "complete",
     "intermediate",
     "undecided",
-    "retry",
     "fail",
   ]);
   assert.deepEqual(Object.values(PostgresqlDefinitionsRecoveryFailureEvidence), [
@@ -251,9 +250,9 @@ test("PostgreSQL recovery clones the driver bytea before deferred host dispatch"
 // dispatcher and records a start the kernel refused, confirming only the kernel's committed verdict. A start the host
 // does not know may still have been sent, so its row stays open and must not end its lease.
 for (const [state, description, kind, written] of [
-  ["starting", "pending", PostgresqlDefinitionsRecoveryStepKind.Retry, []],
-  ["starting", "failing", PostgresqlDefinitionsRecoveryStepKind.Retry, []],
-  ["indeterminate", "failing", PostgresqlDefinitionsRecoveryStepKind.Retry, []],
+  ["starting", "pending", PostgresqlDefinitionsRecoveryStepKind.Undecided, []],
+  ["starting", "failing", PostgresqlDefinitionsRecoveryStepKind.Undecided, []],
+  ["indeterminate", "failing", PostgresqlDefinitionsRecoveryStepKind.Undecided, []],
   ["starting", "notCommitted", PostgresqlDefinitionsRecoveryStepKind.Complete, ["integrityFailure"]],
   ["starting", "missing", PostgresqlDefinitionsRecoveryStepKind.Undecided, ["indeterminate"]],
   ["indeterminate", "missing", PostgresqlDefinitionsRecoveryStepKind.Undecided, []],

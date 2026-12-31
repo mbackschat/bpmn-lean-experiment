@@ -4,10 +4,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after, mock, test } from "node:test";
 
-import { decodePublicInstanceSearch } from "@bpmn-lean/platform-contracts";
-import type { DeployedDefinitionVersion, EnginePopulationLook } from "@bpmn-lean/platform-contracts";
+import { FailureDiagnosis, decodePublicInstanceSearch } from "@bpmn-lean/platform-contracts";
+import type { DeployedDefinitionVersion, DiagnosedFailure, EnginePopulationLook } from "@bpmn-lean/platform-contracts";
 import { InstanceSearchService, SqliteInstanceSearchRepository, SqliteProcessInstanceRepository } from "@bpmn-lean/platform-operate";
 import type { InstanceSearchEngine, InstanceToTakeUp } from "@bpmn-lean/platform-operate";
 
@@ -36,6 +37,8 @@ function platform({ pageSize = 500 } = {}) {
     listless: false, /** What the look for the released instances answers, and until when each may ask. */ releasedFailure: null as { error: unknown } | null, askedReleased: [] as number[], shortPage: 500, sources: [] as number[],
     /** The times from which the short rounds read the running instances. */
     short: [] as number[],
+    /** What was told of rows that cannot be read. */
+    damaged: [] as DiagnosedFailure[],
     /** Told after each request to the engine, as something that happens meanwhile. */
     meanwhile: () => {},
   };
@@ -46,6 +49,7 @@ function platform({ pageSize = 500 } = {}) {
   const error = new Error("unavailable");
   const service = new InstanceSearchService({
     repository,
+    reportDamaged: (failure) => { at.damaged.push(failure); },
     population: { known: async () => at.run === null ? null : { ...knownEngine, firstRunId: at.run },
       look: async () => ({ look: at.look, bound: true, known: at.run === null ? null : { ...knownEngine, firstRunId: at.run }, failure: at.look === "unanswered" ? { error } : null }) },
     engine: {
@@ -112,6 +116,11 @@ function platform({ pageSize = 500 } = {}) {
     round: async () => { while ((await step()).again); },
     told: async () => decodePublicInstanceSearch(await service.tell()),
     state: async () => (await repository.read()).state,
+    damage: (sql: string) => {
+      const store = new DatabaseSync(join(directory, "operate.sqlite"));
+      store.exec(sql);
+      store.close();
+    },
   };
 }
 
@@ -473,6 +482,32 @@ test("an instance that cannot be recorded is reported and holds up no other, and
   at.now += 10 * minute;
   await round();
   assert.deepEqual([names(at.taken), (await told()).versions], [["one", "refused", "two"], []]);
+});
+
+test("found instances whose rows cannot be read hold up no other, however many come first, and each is told and stays missing", async () => {
+  const { at, damage, step, round, service } = platform();
+  at.versions = held;
+  const [cut, foreign] = [Array.from({ length: 120 }, (_, index) => `cut-${String(index).padStart(3, "0")}`), "of another release"];
+  at.held = [...cut.map((id) => direct(id, day)), direct(foreign, 2 * day), direct("sound", 3 * day)];
+  await step();
+  damage("UPDATE unrecorded_instances SET definition_json = '{\"ref\":' WHERE process_instance_id LIKE 'cut-%'");
+  damage("UPDATE unrecorded_instances SET definition_json = '{\"kind\":\"later\"}' WHERE process_instance_id = 'of another release'");
+  await round();
+  assert.deepEqual(names(at.taken), ["sound"]);
+  assert.deepEqual([...new Set(at.damaged.map(({ diagnosis, processInstanceId }) => `${String(diagnosis === FailureDiagnosis.InstanceSearchDamaged)} ${String(processInstanceId)}`))],
+    [...cut, foreign].map((id) => `true ${id}`));
+  assert.equal(await service.hasUnrecorded(), true, "nobody may take the lists for whole");
+});
+
+test("a version that arrives wakes the instances that wait for it though the row of another cannot be read", async () => {
+  const { at, damage, round } = platform();
+  at.held = [direct("cut", at.now - day, 5), direct("waits", at.now - day)];
+  await round();
+  damage("UPDATE unrecorded_instances SET definition_json = '{' WHERE process_instance_id = 'cut'");
+  at.versions = held;
+  at.now += 10 * minute;
+  await round();
+  assert.deepEqual(names(at.taken), ["waits"]);
 });
 
 test("what no time is left for is taken up in the next step", async () => {

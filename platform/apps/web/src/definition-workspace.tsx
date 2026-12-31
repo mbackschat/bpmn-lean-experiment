@@ -23,6 +23,7 @@ import { DefinitionStartPanel } from "./definition-start-panel";
 import type { DefinitionScheduleApiClient } from "./definition-schedule-api";
 import type { DefinitionApiClient } from "./definitions-api";
 import { LostVersionsQuestion } from "./lost-versions.tsx";
+import { UnnamedEntries } from "./unnamed-entries.tsx";
 import type { MessageStartPublicationApiClient } from "./message-start-publication-api";
 import { MessageStartPublicationPanel } from "./message-start-publication-panel";
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
@@ -56,6 +57,9 @@ export type DefinitionWorkspaceProps = Readonly<{
   versions: ReadonlyArray<DeployedDefinitionVersion>;
   /** The numbers among `versions` that the engine had not taken when they were read. */
   pendingVersions: ReadonlyArray<number>;
+  /** How many processes, and versions of the shown one, the lists lack because their record is damaged. */
+  unnamedDefinitions?: number | undefined;
+  unnamedVersions?: number | undefined;
 }>;
 
 export function DefinitionWorkspace({
@@ -78,6 +82,8 @@ export function DefinitionWorkspace({
   selected,
   versions,
   pendingVersions,
+  unnamedDefinitions,
+  unnamedVersions,
 }: DefinitionWorkspaceProps) {
   const [deployOpen, setDeployOpen] = useState(false);
   const [deploying, setDeploying] = useState(false);
@@ -184,6 +190,8 @@ export function DefinitionWorkspace({
         </form>
       </ModalDialog>
       {error === null || deployOpen ? null : <p className={styles.error} role="alert">{error}</p>}
+      <UnnamedEntries count={unnamedDefinitions} one="process" many="processes" />
+      <UnnamedEntries count={unnamedVersions} one="version of this process" many="versions of this process" />
       <NotReadAgain sinceMs={notReadSinceMs} what="The list of definitions and versions"> Later versions may be missing.</NotReadAgain>
       {!loading ? null
         : selected === null ? <p className={styles.loading} role="status">Refreshing definitions…</p>

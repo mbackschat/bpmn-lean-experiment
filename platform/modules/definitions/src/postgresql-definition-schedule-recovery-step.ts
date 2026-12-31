@@ -8,9 +8,12 @@ import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { ExactArtifactStore } from "./contracts.js";
 import {
-  DefinitionScheduleIdTakenError,
   DefinitionScheduleHostPhase,
+  DefinitionScheduleNotInForceError,
   DefinitionScheduleState,
+  definitionScheduleIdTaken,
+  definitionScheduleUnconfirmed,
+  definitionScheduleUnserved,
 } from "./definition-schedule-contracts.js";
 import type {
   DefinitionScheduleHost,
@@ -32,8 +35,7 @@ import {
   PostgresqlDefinitionsRecoveryFailureEvidence,
   PostgresqlDefinitionsRecoveryStepKind,
   PostgresqlDefinitionsRecoveryStoredValueError,
-  retryHostUnavailable,
-  unreadyStart,
+  undecided,
 } from "./postgresql-definitions-recovery-step.js";
 import type {
   PostgresqlDefinitionsRecoveryStepResult,
@@ -49,6 +51,9 @@ export type PostgresqlDefinitionScheduleRecoveryStepOptions = Readonly<{
   host: Pick<DefinitionScheduleHost, "createOrCompare" | "inspect" | "pause" | "hold" | "delete">;
 }>;
 
+/** How long before a planned start is due the engine is asked once more at the latest, so that one that is back by then still gets it. */
+const beforeDateMs = 10_000;
+
 /** Prepares one bounded Schedule lifecycle step and defers every write to its fence. */
 export class PostgresqlDefinitionScheduleRecoveryStep {
   readonly #options: PostgresqlDefinitionScheduleRecoveryStepOptions;
@@ -57,7 +62,8 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     this.#options = options;
   }
 
-  async prepare(itemKey: Uint8Array): Promise<PostgresqlDefinitionsRecoveryStepResult> {
+  /** `askAgainBy` is told the time after which no pause may end (`RecoveryHandlerContext`). */
+  async prepare(itemKey: Uint8Array, { askAgainBy }: Readonly<{ askAgainBy?: (epochMs: number) => void }> = {}): Promise<PostgresqlDefinitionsRecoveryStepResult> {
     const candidate = decodeDefinitionsRecoveryCandidateKey(
       DefinitionsRecoveryFamily.Schedule,
       itemKey,
@@ -83,6 +89,8 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
       );
     }
     if (record === null) return completeWithoutDatabaseChange();
+    const dueAtMs = Date.parse(record.dueAt);
+    if (Date.now() < dueAtMs && !isTerminalSchedule(record.state)) askAgainBy?.(dueAtMs - beforeDateMs);
     switch (record.state) {
       case DefinitionScheduleState.Creating:
         return apply(record, { state: DefinitionScheduleState.CreatingHost });
@@ -129,7 +137,7 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
       try {
         await this.#options.host.delete(request);
       } catch (error: unknown) {
-        return retryHostUnavailable({ error: unanswered === null ? error : new AggregateError([unanswered.error, error]) });
+        return undecided({ error: unanswered === null ? error : new AggregateError([unanswered.error, error]) });
       }
     }
     // A failure is recorded for good, unlike a change, which its fence compares with the row: the row may be another since
@@ -137,7 +145,7 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     if (!isDeepStrictEqual(current, record)) {
       return { kind: PostgresqlDefinitionsRecoveryStepKind.Complete, apply: async () => undefined, cause: unanswered };
     }
-    return answer.status === "rejected" ? retryHostUnavailable(unanswered) : applyHostResult(record, answer.value, expectPaused);
+    return answer.status === "rejected" ? undecided(unanswered) : applyHostResult(record, answer.value, expectPaused);
   }
 
   async #finish(
@@ -154,9 +162,9 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     if (isFailure(request)) return request;
     try {
       // A stopped Schedule stays until no create still under way could make one that fires; a later step asks again.
-      if (!await this.#options.host.delete(request)) return completeWithoutDatabaseChange();
+      if (!await this.#options.host.delete(request)) return undecided();
     } catch (error: unknown) {
-      return retryHostUnavailable({ error });
+      return undecided({ error });
     }
     return apply(
       record,
@@ -206,9 +214,9 @@ function applyHostResult(
 ): PostgresqlDefinitionsRecoveryStepResult {
   switch (result.phase) {
     case DefinitionScheduleHostPhase.Unserved:
-      return unreadyStart();
+      return undecided({ error: new DefinitionScheduleNotInForceError(record, definitionScheduleUnserved) });
     case DefinitionScheduleHostPhase.IdTaken:
-      return unreadyStart({ error: new DefinitionScheduleIdTakenError(record) });
+      return undecided({ error: new DefinitionScheduleNotInForceError(record, definitionScheduleIdTaken) });
     case DefinitionScheduleHostPhase.OutcomeUnknown: {
       const diagnosis = result.firingFailed ? FailureDiagnosis.PlannedStartFailed : FailureDiagnosis.PlannedStartForgotten;
       return failRecovery(
@@ -218,53 +226,35 @@ function applyHostResult(
       );
     }
     case DefinitionScheduleHostPhase.IntegrityFailure:
-      return failRecovery(
-        PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
-        PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
-        null,
-      );
+      return unconfirmed(record);
     case DefinitionScheduleHostPhase.Pending:
       if (result.paused !== expectPaused) {
-        return failRecovery(
-          PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
-          PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
-          null,
-        );
+        return unconfirmed(record);
       }
       if (expectPaused) {
         return apply(record, { state: DefinitionScheduleState.Cancelled });
       }
+      // It fires or is missed within minutes, so until then it is asked for at each poll.
       return record.state === DefinitionScheduleState.CreatingHost
         ? apply(record, { state: DefinitionScheduleState.Scheduled })
         : completeWithoutDatabaseChange();
     case DefinitionScheduleHostPhase.Firing:
       if (result.paused !== expectPaused) {
-        return failRecovery(
-          PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
-          PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
-          null,
-        );
+        return unconfirmed(record);
       }
-      // The action won any cancellation; the row keeps its state until the engine answers the firing.
+      // The action won any cancellation; the row keeps its state until the engine answers the firing, which takes as long as no
+      // Worker of the engine runs.
       return record.state === DefinitionScheduleState.CreatingHost
         ? apply(record, { state: DefinitionScheduleState.Scheduled })
-        : completeWithoutDatabaseChange();
+        : undecided();
     case DefinitionScheduleHostPhase.Refused:
       if (!isIdentity(result.code)) {
-        return failRecovery(
-          PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
-          PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
-          null,
-        );
+        return unconfirmed(record);
       }
       return apply(record, { state: DefinitionScheduleState.Refused, refusalCode: result.code });
     case DefinitionScheduleHostPhase.Started:
       if (!isIdentity(result.processLocator) || result.processInstanceId !== record.identity.processInstanceId) {
-        return failRecovery(
-          PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
-          PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
-          null,
-        );
+        return unconfirmed(record);
       }
       return apply(record, {
         state: DefinitionScheduleState.Started,
@@ -275,6 +265,14 @@ function applyHostResult(
     default:
       return assertNever(result);
   }
+}
+
+function unconfirmed(record: DefinitionScheduleRecord): PostgresqlDefinitionsRecoveryStepResult {
+  return failRecovery(
+    PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
+    PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
+    { error: new DefinitionScheduleNotInForceError(record, definitionScheduleUnconfirmed) },
+  );
 }
 
 function apply(

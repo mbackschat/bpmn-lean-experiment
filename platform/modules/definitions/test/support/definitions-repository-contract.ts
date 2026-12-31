@@ -148,7 +148,7 @@ export function registerDefinitionsRepositoryContract(
       const second = await definitions.allocateNext(metadata("Linked"), null, []);
       const next = { numbers: [{ processId: "Linked", version: 2 }], calls: null };
       await definitions.recordEngineRegistration(second, { state: "registered" }, next);
-      assert.deepEqual((await newest()).map(({ version, file }) => [version, file.reference.version, file.direct]), [[5, 1, []], [2, 2, null], [7, 1, linkedFile.direct]]);
+      assert.deepEqual((await newest()).map(({ version, file }) => [version, file?.reference.version, file?.direct]), [[5, 1, []], [2, 2, null], [7, 1, linkedFile.direct]]);
       const older = (name: string, version: number) => ({ processId: name, version, file: { processId: "Linked", version: 1 } });
       assert.deepEqual(await definitions.olderCallers(["Check"], 5), { callers: [older("Linked", 1)], total: 1 });
       assert.deepEqual((await inForce(null, 5)).callers, [caller("Second\u0000%", 7, true), current], "the other process of the file is still in force");

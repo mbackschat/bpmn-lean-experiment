@@ -167,7 +167,7 @@ test("creating cancellation is terminal locally and needs no cleanup", async () 
   });
 });
 
-test("a row that does not decode is found by its identity for recovery and fails the list alone", async () => {
+test("a row that does not decode is found by its identity for recovery, and the list goes on without it where somebody counts it", async () => {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-schedule-undecodable-"));
   const databaseFile = join(root, "definitions.sqlite");
   const repository = new SqliteDefinitionScheduleRepository(databaseFile);
@@ -180,7 +180,11 @@ test("a row that does not decode is found by its identity for recovery and fails
     assert.deepEqual(await repository.listForReconciliation((error) => { throw error; }), [reference("broken"), reference("sound")]);
     await assert.rejects(repository.get(reference("broken")));
     assert.equal((await repository.get(reference("sound")))?.state, DefinitionScheduleState.Creating);
-    await assert.rejects(repository.listForDefinition({ processId: "Process_Timer", version: 1 }));
+    const version = { processId: "Process_Timer", version: 1 };
+    await assert.rejects(repository.listForDefinition(version));
+    const causes: unknown[] = [];
+    assert.deepEqual((await repository.listForDefinition(version, (cause) => { causes.push(cause); })).map(({ reference: { scheduleId } }) => scheduleId), ["sound"]);
+    assert.equal(causes.length, 1);
   } finally {
     database.close();
     repository.close();

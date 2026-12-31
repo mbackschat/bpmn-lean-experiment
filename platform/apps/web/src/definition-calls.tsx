@@ -20,6 +20,7 @@ import styles from "./definition-calls.module.css";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { usePagePart } from "./page-part.ts";
 import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
+import { UnnamedEntries } from "./unnamed-entries.tsx";
 
 /** Which versions of other files' processes a version calls, and who calls its own. A version with neither shows nothing, as do its first moments. */
 export function DefinitionCalls({ api, definition }: Readonly<{ api: Pick<DefinitionApiClient, "getCalls" | "getCallers">; definition: DeployedDefinitionVersion }>) {
@@ -38,21 +39,21 @@ export function DefinitionCalls({ api, definition }: Readonly<{ api: Pick<Defini
   return <CallsOfVersion answer={view} again={view.state === DefinitionEngineState.Pending ? again : null} further={further} />;
 }
 
-export type FurtherCallers = Readonly<{ listed: readonly PublicCallerInForce[]; nextCursor: string | null; isPending: boolean; hasFailed: boolean; load: () => Promise<void> }>;
+export type FurtherCallers = Readonly<{ listed: readonly PublicCallerInForce[]; unnamed: number; nextCursor: string | null; isPending: boolean; hasFailed: boolean; load: () => Promise<void> }>;
 
 /** The callers in force behind the first part, kept while that part ends at the same place: another end means that the order has changed. */
 export function useFurtherCallers(api: Pick<DefinitionApiClient, "getCallers">, definition: DeployedDefinitionVersion, first: PublicCallersInForce | null): FurtherCallers {
   const start = first?.nextCursor ?? null;
-  const [held, setHeld] = useState<Omit<FurtherCallers, "load"> & Readonly<{ start: string | null }>>({ start: null, listed: [], nextCursor: null, isPending: false, hasFailed: false });
-  const { listed, nextCursor, isPending, hasFailed } = held.start === start ? held : { listed: [], nextCursor: start, isPending: false, hasFailed: false };
+  const [held, setHeld] = useState<Omit<FurtherCallers, "load"> & Readonly<{ start: string | null }>>({ start: null, listed: [], unnamed: 0, nextCursor: null, isPending: false, hasFailed: false });
+  const { listed, unnamed, nextCursor, isPending, hasFailed } = held.start === start ? held : { listed: [], unnamed: 0, nextCursor: start, isPending: false, hasFailed: false };
   const load = async (): Promise<void> => {
     if (nextCursor === null) return;
-    setHeld({ start, listed, nextCursor, isPending: true, hasFailed: false });
+    setHeld({ start, listed, unnamed, nextCursor, isPending: true, hasFailed: false });
     const next = await api.getCallers(definition, nextCursor).then(({ callersInForce }) => callersInForce, () => null);
     setHeld((now) => now.start !== start || now.nextCursor !== nextCursor ? now
-      : { start, listed: next === null ? listed : [...listed, ...next.listed], nextCursor: next === null ? nextCursor : next.nextCursor, isPending: false, hasFailed: next === null });
+      : { start, listed: next === null ? listed : [...listed, ...next.listed], unnamed: unnamed + (next?.unnamed ?? 0), nextCursor: next === null ? nextCursor : next.nextCursor, isPending: false, hasFailed: next === null });
   };
-  return { listed, nextCursor, isPending, hasFailed, load };
+  return { listed, unnamed, nextCursor, isPending, hasFailed, load };
 }
 
 /** The calls, read again while the page stands open: sooner while the engine has not taken the version, which ends by itself. */
@@ -66,7 +67,9 @@ export function useCallsOfVersion(api: Pick<DefinitionApiClient, "getCalls">, de
 
 export function CallsOfVersion({ answer, again, further }: Readonly<{ answer: DefinitionCallsResponse; again: ReactNode; further: FurtherCallers }>) {
   const { processId, version, state, refusal, areProcessesKnown, numbers, calls, callersInForce, olderCallers } = answer;
-  const isCalled = callersInForce.listed.length + olderCallers.listed.length > 0;
+  const lacking = [(callersInForce.unnamed ?? 0) + further.unnamed, olderCallers.unnamed ?? 0] as const;
+  // A caller that cannot be named still calls it.
+  const isCalled = callersInForce.listed.length + olderCallers.listed.length + lacking[0] + lacking[1] > 0;
   const replaced = state === DefinitionEngineState.Refused ? refusal?.evidence ?? null : null;
   if (state !== DefinitionEngineState.Pending && calls !== null && calls.listed.length === 0 && !isCalled && areProcessesKnown && replaced === null) return null;
   const otherNumbers = numbers.filter((number) => number.processId !== processId || number.version !== version);
@@ -80,7 +83,9 @@ export function CallsOfVersion({ answer, again, further }: Readonly<{ answer: De
         </>
       ) : null}
       {replaced === null ? null : <p>This version cannot come into use any more. <strong>{replaced}</strong> If this one is to be the current one, send its file again.</p>}
-      {areProcessesKnown ? null : (
+      {areProcessesKnown ? null : state === DefinitionEngineState.Pending ? (
+        <p>The platform cannot read its record of this version. Until it can, neither this version of <code>{processId}</code> nor a later one comes into use, and who calls another process of its file is not known. Tell whoever runs the platform: the log of the platform server names it.</p>
+      ) : (
         <p>This version is from before an update of the platform, and its file cannot be read any more. If it contains a second process, who calls that one is not known.</p>
       )}
       {otherNumbers.length === 0 ? null : (
@@ -90,7 +95,9 @@ export function CallsOfVersion({ answer, again, further }: Readonly<{ answer: De
       {calls === null ? <p>The engine no longer tells which versions this one calls.</p>
         : calls.listed.length === 0 ? null : <CalledVersions answer={answer} calls={calls} />}
       {callersInForce.listed.length === 0 ? null : <CallersInForce answer={answer} further={further} />}
+      <UnnamedEntries count={lacking[0] === 0 ? undefined : lacking[0]} one="process that calls this one" many="processes that call this one">So this list of callers is not complete.</UnnamedEntries>
       {olderCallers.listed.length === 0 ? null : <OlderCallers callers={olderCallers} />}
+      <UnnamedEntries count={lacking[1] === 0 ? undefined : lacking[1]} one="older version that calls this one" many="older versions that call this one">Instances of such a version that still run use this one.</UnnamedEntries>
       {isCalled ? (
         <p>
           An instance of a called process belongs to the instance that calls it: it is not listed under the called process, whose step counts leave it out.
@@ -145,7 +152,7 @@ function CalledVersions({ answer: { numbers }, calls }: Readonly<{ answer: Defin
           A newer version of <code>{caller.processId}</code> is deployed. Only instances of version {caller.version} that still run and starts that name it use this one, and what it calls stays as it is.
         </p>
       ))}
-      {behind !== undefined ? <><Effect {...behind} steps={calls.steps} />{calls.steps.cycle === null ? <Update caller={behind.caller} update={calls} /> : null}</>
+      {behind !== undefined ? <><Effect {...behind} steps={calls.steps} />{calls.steps.cycle === null && calls.steps.isUnknown !== true ? <Update caller={behind.caller} update={calls} /> : null}</>
         : current.length > 0 ? <p>These versions stay the same for this version, also when newer ones are deployed.</p> : null}
       <ul className={styles.entries}>
         {calls.listed.map(({ caller, path, available }) => {
@@ -196,7 +203,7 @@ function CallerBehind({ entry }: Readonly<{ entry: PublicCallerInForce }>) {
   return (
     <li>
       <Effect caller={entry.caller} path={entry.path} available={entry.available} steps={entry.steps} />
-      {entry.steps.cycle === null ? <Update caller={entry.caller} update={entry} /> : null}
+      {entry.steps.cycle === null && entry.steps.isUnknown !== true ? <Update caller={entry.caller} update={entry} /> : null}
       <p>Now: <Way path={[entry.caller, ...entry.path]} /></p>
     </li>
   );
@@ -218,6 +225,8 @@ function Effect({ caller, path, available, steps }: Readonly<{
           Deploying again does not change that, however often: the file of <code>{steps.cycle.calledFrom}</code> calls <code>{steps.cycle.processId}</code>, which comes with the file
           of <code>{steps.cycle.file}</code>, and that file calls the first one in turn. Move <code>{steps.cycle.processId}</code> to a file of its own.
         </>
+      ) : steps.isUnknown === true ? (
+        <>What to deploy to use version {available} cannot be told, because the platform cannot read its record of a version on the way. Tell whoever runs the platform: the log of the platform server names it.</>
       ) : isOneStep ? <>Deploy a new version of <code>{caller.processId}</code> to use version {available}.</> : <>To use version {available}, deploy the files below in their order.</>}{" "}
       Existing instances of <code>{caller.processId}</code>, and starts that name version {caller.version}, keep version {called.version}.
     </p>

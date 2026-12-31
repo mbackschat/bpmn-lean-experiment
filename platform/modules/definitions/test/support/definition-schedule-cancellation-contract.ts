@@ -19,14 +19,15 @@ import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gatewa
 import {
   ConfirmedProcessInstancePublicationService,
   DefinitionScheduleConflictError,
-  DefinitionScheduleIdTakenError,
-  DefinitionScheduleIntegrityError,
+  DefinitionScheduleNotInForceError,
   DefinitionScheduleService,
   DefinitionScheduleState,
   InMemoryConfirmedProcessInstanceRepository,
   PostgresqlDefinitionsRecoveryStepKind,
   definitionScheduleIdTaken,
   definitionScheduleOutcomeUnknown,
+  definitionScheduleUnconfirmed,
+  definitionScheduleUnserved,
 } from "@bpmn-lean/platform-definitions";
 import type {
   DefinitionScheduleHost,
@@ -90,17 +91,13 @@ export function registerScheduleCancellationContract(
     await fixture.reserveInterrupted("after");
     schedules.stored = (request) => ({ ...own(request)!, taskQueue: "of-the-other" });
     const refused = async (request: Promise<unknown>, state: DefinitionScheduleState): Promise<void> => {
-      await assert.rejects(request, (error: unknown) => error instanceof DefinitionScheduleIdTakenError && error.record.state === state);
+      await assert.rejects(request, notInForce(definitionScheduleIdTaken, state));
     };
-    const isRead = async (cancelling: boolean): Promise<void> => {
-      const read = await fixture.service().get(fixture.reference);
-      assert.deepEqual([read?.status, read?.instance, read !== null && "cancelling" in read && read.cancelling], [definitionScheduleIdTaken, null, cancelling]);
-      assert.deepEqual(await fixture.service().list(fixture.reference), [read]);
-    };
+    const isRead = async (cancelling: boolean): Promise<void> => { await fixture.isTold(definitionScheduleIdTaken, cancelling); };
     /** Asked for again after ever longer pauses, since the other one may stay for months. */
     const isAskedLater = async (): Promise<void> => {
       const failures = await fixture.recover();
-      assert.deepEqual(failures.map((failure) => [fixture.waitsLonger(failure), fixture.causeOf(failure) instanceof DefinitionScheduleIdTakenError]), [[true, true]]);
+      assert.deepEqual(failures.map((failure) => [fixture.waitsLonger(failure), diagnosisOf(fixture.causeOf(failure))]), [[true, FailureDiagnosis.PlannedStartIdTaken]]);
     };
     await refused(fixture.service().put({ ...fixture.reference, dueAt }), DefinitionScheduleState.CreatingHost);
     await isRead(false);
@@ -211,11 +208,11 @@ export function registerScheduleCancellationContract(
       const unknown = await fixture.service().get(fixture.reference);
       assert.deepEqual([unknown?.status, unknown?.instance], [definitionScheduleOutcomeUnknown, null]);
       assert.deepEqual(fixture.diagnoses(), [[FailureDiagnosis.PlannedStartForgotten, await fixture.instanceId()]]);
-      assert.deepEqual(await fixture.service().list(fixture.reference), [unknown]);
+      assert.deepEqual((await fixture.service().list(fixture.reference)).schedules, [unknown]);
       assert.deepEqual(await fixture.service().put({ ...fixture.reference, dueAt }), { created: false, schedule: unknown });
       assert.deepEqual(await fixture.service().delete(fixture.reference), unknown);
       assert.deepEqual(await fixture.observed(), [undefined, "absent"]);
-      assert.deepEqual(await fixture.service().list(fixture.reference), []);
+      assert.deepEqual((await fixture.service().list(fixture.reference)).schedules, []);
       assert.equal(await fixture.service().delete(fixture.reference), null);
       assert.deepEqual(await fixture.recover(), []);
       assert.deepEqual(await fixture.observed(), [undefined, "absent"], "recovery finds nothing to do for the row that is gone");
@@ -232,7 +229,7 @@ export function registerScheduleCancellationContract(
         return { refused: "the answer was lost" };
       };
       await assert.rejects(fixture.host.schedules.fire(hostScheduleId), /the answer was lost/u);
-      const [told, ...others] = await fixture.service().list(fixture.reference);
+      const { schedules: [told, ...others] } = await fixture.service().list(fixture.reference);
       assert.deepEqual([told?.status, others], [began ? DefinitionScheduleState.Started : definitionScheduleOutcomeUnknown, []]);
       assert.deepEqual(fixture.diagnoses(), began ? [] : [[FailureDiagnosis.PlannedStartFailed, await fixture.instanceId()]]);
       if (!began) assert.deepEqual(await fixture.service().delete(fixture.reference), told);
@@ -262,17 +259,33 @@ export function registerScheduleCancellationContract(
     assert.deepEqual([planned?.state, planned?.dueAt], [DefinitionScheduleState.Creating, later.dueAt]);
   });
 
-  scenario("a schedule that vanished before its instant is not told as unknown, and stays", async (fixture) => {
+  scenario("a schedule that vanished before its instant is told as not confirmed, not as unknown, and stays until its instant has passed", async (fixture) => {
     await fixture.service().put({ ...fixture.reference, dueAt });
     await fixture.host.schedules.delete(hostScheduleId);
-    await assert.rejects(fixture.service().list(fixture.reference), DefinitionScheduleIntegrityError);
-    await assert.rejects(fixture.service().delete(fixture.reference), DefinitionScheduleIntegrityError);
-    assert.equal((await fixture.schedules.get(fixture.reference))?.state, DefinitionScheduleState.Cancelling);
+    await fixture.isTold(definitionScheduleUnconfirmed, false);
+    await assert.rejects(fixture.service().put({ ...fixture.reference, dueAt }), notInForce(definitionScheduleUnconfirmed, DefinitionScheduleState.Scheduled));
+    await assert.rejects(fixture.service().delete(fixture.reference), notInForce(definitionScheduleUnconfirmed, DefinitionScheduleState.Cancelling));
+    await fixture.isTold(definitionScheduleUnconfirmed, true);
+    const instanceId = await fixture.instanceId();
+    assert.deepEqual(fixture.diagnoses(), Array.from({ length: 6 }, () => [FailureDiagnosis.PlannedStartUnconfirmed, instanceId]), "each request tells the operator log, which holds repeats back");
+    const recovered = (await fixture.recover()).map((failure) => diagnosisOf(fixture.causeOf(failure)));
+    assert.ok(recovered.length === 1 && (recovered[0] === FailureDiagnosis.PlannedStartUnconfirmed || recovered[0] === FailureDiagnosis.PlannedStartForgotten), "whoever recovers it says why; the worker compares no clock");
+    assert.equal((await fixture.schedules.get(fixture.reference))?.state, DefinitionScheduleState.Cancelling, "told and not stored");
+    fixture.at(due + 1);
+    assert.equal((await fixture.service().delete(fixture.reference))?.status, definitionScheduleOutcomeUnknown);
+    assert.deepEqual((await fixture.service().list(fixture.reference)).schedules, []);
+  });
+
+  scenario("a schedule that somebody paused at the host is told as not confirmed, and its cancellation is confirmed", async (fixture) => {
+    await fixture.service().put({ ...fixture.reference, dueAt });
+    await fixture.host.schedules.pause(hostScheduleId);
+    await fixture.isTold(definitionScheduleUnconfirmed, false);
+    assert.equal((await fixture.service().delete(fixture.reference))?.status, DefinitionScheduleState.Cancelled);
   });
 
   for (const [who, late] of [
     ["reading", async (fixture) => assert.equal(await fixture.service().get(fixture.reference), null)],
-    ["list", async (fixture) => assert.deepEqual(await fixture.service().list(fixture.reference), [])],
+    ["list", async (fixture) => assert.deepEqual((await fixture.service().list(fixture.reference)).schedules, [])],
     ["recovery", async (fixture) => { await fixture.recover(1); }],
   ] as ReadonlyArray<readonly [string, (fixture: Awaited<ReturnType<typeof scheduleFixture>>) => Promise<unknown>]>) {
     scenario(`the paused create a ${who} sent for a schedule that somebody took away meanwhile is removed`, async (fixture) => {
@@ -336,10 +349,21 @@ export function registerScheduleCancellationContract(
     await fixture.reserveInterrupted();
     fixture.serve({ timers: false });
     const [failure, ...others] = await fixture.recover();
-    assert.deepEqual([fixture.waitsLonger(failure), others], [true, []], "it may serve it again only after months");
+    assert.deepEqual([fixture.waitsLonger(failure), diagnosisOf(fixture.causeOf(failure)), others], [true, FailureDiagnosis.PlannedStartUnserved, []], "it may serve it again only after months");
+    await fixture.isTold(definitionScheduleUnserved, false);
+    await assert.rejects(fixture.service().put({ ...fixture.reference, dueAt }), notInForce(definitionScheduleUnserved, DefinitionScheduleState.CreatingHost));
     assert.deepEqual(fixture.host.schedules.created, []);
     assert.equal((await fixture.service().delete(fixture.reference))?.status, DefinitionScheduleState.Cancelled);
     assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Cancelled, "paused"]);
+  });
+
+  scenario("a schedule that the deployment did not serve is planned at the next reading once it does", async (fixture) => {
+    await fixture.reserveInterrupted();
+    fixture.serve({ timers: false });
+    await fixture.isTold(definitionScheduleUnserved, false);
+    fixture.serve({ timers: true });
+    assert.equal((await fixture.service().get(fixture.reference))?.status, DefinitionScheduleState.Scheduled);
+    assert.deepEqual(await fixture.observed(), [DefinitionScheduleState.Scheduled, "running"]);
   });
 
   scenario("a deployment that stopped serving the program still reads and cancels an existing Schedule", async (fixture) => {
@@ -350,6 +374,11 @@ export function registerScheduleCancellationContract(
     assert.equal((await fixture.service().delete(fixture.reference))?.status, DefinitionScheduleState.Cancelled);
   });
 }
+
+const notInForce = (status: DefinitionScheduleNotInForceError["status"], state: DefinitionScheduleState) => (error: unknown): boolean =>
+  error instanceof DefinitionScheduleNotInForceError && error.status === status && error.record.state === state;
+
+const diagnosisOf = (error: unknown): unknown => error instanceof DiagnosedFailure ? error.diagnosis : error;
 
 type Overrides = Partial<DefinitionScheduleHost> & Readonly<{ beforeArtifacts?: () => Promise<void> }>;
 
@@ -427,6 +456,12 @@ async function scheduleFixture(open: (metadata: NewDefinitionMetadata, bytes: Ui
     instanceId: async () => (await store.schedules.get(reference))?.identity.processInstanceId,
     /** What the operator log was told, each with the instance it concerns. */
     diagnoses: () => failures.map((error) => error instanceof DiagnosedFailure ? [error.diagnosis, error.processInstanceId] : error),
+    /** That the item and the list tell the one schedule so. */
+    isTold: async (status: DefinitionScheduleNotInForceError["status"], cancelling: boolean): Promise<void> => {
+      const read = await service().get(reference);
+      assert.deepEqual([read?.status, read?.instance, read !== null && "cancelling" in read && read.cancelling], [status, null, cancelling]);
+      assert.deepEqual((await service().list(reference)).schedules, [read]);
+    },
     host,
     schedules: store.schedules,
     at: (epochMs: number) => { now = epochMs; },

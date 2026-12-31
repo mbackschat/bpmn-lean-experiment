@@ -7,6 +7,8 @@ import type {
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
 import { readableItems, removeRecoveryItem } from "@bpmn-lean/platform-recovery-runtime";
 
+import { DamagedEntryKind, UndecodableValueError } from "@bpmn-lean/platform-contracts";
+import { failTheList, readableEntries, type PassOver } from "./damaged-entries.js";
 import type { DefinitionReference } from "./contracts.js";
 import {
   DefinitionScheduleConflictError,
@@ -22,7 +24,7 @@ import type {
   DefinitionScheduleTransition,
   NewDefinitionScheduleRecord,
 } from "./definition-schedule-contracts.js";
-import { isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule, requireRemovableSchedule } from "./definition-schedule-values.js";
+import { isTerminalSchedule, requireCanonicalDueAt, requireOwnSchedule, requireRemovableSchedule, storedDueAt } from "./definition-schedule-values.js";
 import {
   decodeNonemptyDefinitionMetadata,
   encodeNullablePostgresqlText,
@@ -131,6 +133,7 @@ export class PostgresqlDefinitionScheduleRepository
 
   async listForDefinition(
     reference: DefinitionReference,
+    passOver: PassOver = failTheList,
   ): Promise<ReadonlyArray<DefinitionScheduleRecord>> {
     const result = await this.#runtime.query({
       text: `
@@ -140,10 +143,10 @@ export class PostgresqlDefinitionScheduleRepository
       `,
       values: [encodePostgresqlText(reference.processId), reference.version],
     });
-    return result.rows.map((row) => {
+    return readableEntries(DamagedEntryKind.PlannedStart, result.rows, (row) => {
       const record = decodeRecord(row);
       return requireOwnSchedule({ ...reference, scheduleId: record.reference.scheduleId }, record);
-    });
+    }, passOver);
   }
 
   async listForReconciliation(reportUnreadable: (error: unknown) => void): Promise<ReadonlyArray<DefinitionScheduleReference>> {
@@ -318,8 +321,8 @@ export function decodePostgresqlDefinitionScheduleRecord(
     definition.startCapabilities.timerStarts.length !== 1 ||
     definition.startCapabilities.timerStarts[0]?.startEventId !== timerStart.startEventId ||
     definition.startCapabilities.timerStarts[0]?.durationMs !== timerStart.durationMs
-  ) throw new TypeError("PostgreSQL schedule has divergent Timer Start capability");
-  const dueAt = requireCanonicalDueAt(requireNonemptyString(row, "due_at"));
+  ) throw new UndecodableValueError("PostgreSQL schedule has divergent Timer Start capability");
+  const dueAt = storedDueAt(requireNonemptyString(row, "due_at"));
   const state = decodeState(requireNonemptyString(row, "state"));
   const cancellationOrigin = decodeCancellationOrigin(
     requireNullableString(row, "cancellation_origin"),
@@ -329,7 +332,7 @@ export function decodePostgresqlDefinitionScheduleRecord(
   requireStateFields(state, cancellationOrigin, processLocator, refusalCode);
   const cleanupComplete = requireBoolean(row, "cleanup_complete");
   if (!isTerminalSchedule(state) && cleanupComplete) {
-    throw new TypeError("PostgreSQL schedule cleaned a nonterminal Schedule");
+    throw new UndecodableValueError("PostgreSQL schedule cleaned a nonterminal Schedule");
   }
   return {
     reference: decodeReference(row),
@@ -460,20 +463,20 @@ function requireStateFields(
   refusalCode: string | null,
 ): void {
   if ((state === DefinitionScheduleState.Cancelling) !== (origin !== null)) {
-    throw new TypeError("PostgreSQL schedule has invalid cancellation origin");
+    throw new UndecodableValueError("PostgreSQL schedule has invalid cancellation origin");
   }
   if ((state === DefinitionScheduleState.Started) !==
       (processLocator !== null)) {
-    throw new TypeError("PostgreSQL schedule has invalid Process locator");
+    throw new UndecodableValueError("PostgreSQL schedule has invalid Process locator");
   }
   if (processLocator !== null && !isNonemptyWellFormed(processLocator)) {
-    throw new TypeError("PostgreSQL schedule has malformed Process locator");
+    throw new UndecodableValueError("PostgreSQL schedule has malformed Process locator");
   }
   if ((state === DefinitionScheduleState.Refused) !== (refusalCode !== null)) {
-    throw new TypeError("PostgreSQL schedule has invalid refusal code");
+    throw new UndecodableValueError("PostgreSQL schedule has invalid refusal code");
   }
   if (refusalCode !== null && !isNonemptyWellFormed(refusalCode)) {
-    throw new TypeError("PostgreSQL schedule has malformed refusal code");
+    throw new UndecodableValueError("PostgreSQL schedule has malformed refusal code");
   }
 }
 
@@ -481,7 +484,7 @@ function decodeState(value: string): DefinitionScheduleState {
   if (Object.values(DefinitionScheduleState).includes(value as DefinitionScheduleState)) {
     return value as DefinitionScheduleState;
   }
-  throw new TypeError("PostgreSQL schedule has invalid state");
+  throw new UndecodableValueError("PostgreSQL schedule has invalid state");
 }
 
 function decodeCancellationOrigin(
@@ -489,7 +492,7 @@ function decodeCancellationOrigin(
 ): DefinitionScheduleCancellationOrigin | null {
   if (value === null || value === DefinitionScheduleState.CreatingHost ||
       value === DefinitionScheduleState.Scheduled) return value;
-  throw new TypeError("PostgreSQL schedule has invalid cancellation origin");
+  throw new UndecodableValueError("PostgreSQL schedule has invalid cancellation origin");
 }
 
 function requireInputString(value: string, label: string): void {

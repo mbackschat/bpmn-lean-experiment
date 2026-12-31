@@ -12,6 +12,7 @@ export { RequestPace } from "./request-pace.js";
 export type { RequestPaceOptions } from "./request-pace.js";
 export * from "./recovery-contracts.js";
 export * from "./recovery-loop.js";
+export { longestFamilyPauseMs } from "./recovery-backoff.js";
 export * from "./recovery-queue.js";
 export * from "./removed-item.js";
 export * from "./start-recovery.js";

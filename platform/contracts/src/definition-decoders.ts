@@ -9,6 +9,7 @@ import {
 import {
   readOwn,
   requireExactKeys,
+  requireListKeys,
   requireNonemptyString,
   requireNullableNonemptyString,
   requireObject,
@@ -72,9 +73,10 @@ export function decodeDefinitionNoticesResponse(value: unknown): DefinitionNotic
 /** Decodes the collection response used by definition-list clients. */
 export function decodeDefinitionListResponse(value: unknown): DefinitionListResponse {
   requireObject(value, "definition list");
-  requireExactKeys(value, "definition list", ["definitions"]);
+  const unnamed = requireListKeys(value, "definition list", ["definitions"]);
   return {
     definitions: decodeDefinitionArray(readOwn(value, "definitions"), "definitions"),
+    ...unnamed,
   };
 }
 
@@ -84,7 +86,7 @@ export function decodeDefinitionVersionListResponse(
 ): DefinitionVersionListResponse {
   requireObject(value, "definition version list");
   const isPending = Object.hasOwn(value, "pending");
-  requireExactKeys(value, "definition version list", isPending ? ["pending", "processId", "versions"] : ["processId", "versions"]);
+  const unnamed = requireListKeys(value, "definition version list", isPending ? ["pending", "processId", "versions"] : ["processId", "versions"]);
   const processId = requireNonemptyString(readOwn(value, "processId"), "processId");
   const versions = decodeDefinitionArray(readOwn(value, "versions"), "versions");
   versions.forEach((version, index) => {
@@ -92,10 +94,10 @@ export function decodeDefinitionVersionListResponse(
       throw new TypeError(`versions[${index}].processId must equal processId`);
     }
   });
-  if (!isPending) return { processId, versions };
+  if (!isPending) return { processId, versions, ...unnamed };
   const pending = readOwn(value, "pending");
   if (!Array.isArray(pending) || pending.length === 0) throw new TypeError("pending must be a nonempty array");
-  return { processId, versions, pending: pending.map((version: unknown, index) => {
+  return { processId, versions, ...unnamed, pending: pending.map((version: unknown, index) => {
     if (!versions.some((listed) => listed.version === version)) throw new TypeError(`pending[${index}] must be a listed version`);
     return requirePositiveSafeInteger(version, `pending[${index}]`);
   }) };

@@ -16,6 +16,7 @@ import {
 } from "@bpmn-lean/platform-operate";
 import {
   LeaseMutationResult,
+  longestFamilyPauseMs,
   RecoveryHandlerOutcomeKind,
   RecoveryLoop,
 } from "@bpmn-lean/platform-recovery-runtime";
@@ -94,6 +95,19 @@ function pace(
     : { batchSize, concurrency };
 }
 
+/**
+ * The longest pause of an item in the families where more than the item waits for it. The five minutes of the others would let the
+ * action history fall behind, hide the instances that the engine began, or make both lists old.
+ */
+const longestItemPauseMs: Partial<Record<RecoveryWorkerFamily, number>> = {
+  // One item is all that the family has.
+  [RecoveryWorkerFamily.OperateIncidentAudit]: longestFamilyPauseMs,
+  [RecoveryWorkerFamily.WorkAudit]: longestFamilyPauseMs,
+  [RecoveryWorkerFamily.OperateEnginePopulation]: longestFamilyPauseMs,
+  [RecoveryWorkerFamily.OperateInstanceSearch]: longestFamilyPauseMs,
+  [RecoveryWorkerFamily.InstancesLook]: longestFamilyPauseMs,
+};
+
 export type RecoveryFamilyBinding = Readonly<{
   family: string;
   listCandidateKeys: RecoveryLoopOptions["listCandidateKeys"];
@@ -143,6 +157,7 @@ export function createRecoveryLoops(
   const bindings = exactBindings(options.bindings);
   return recoveryWorkerFamilies.map((family) => {
     const binding = bindings.get(family)!;
+    const { [family]: longestPauseMs } = longestItemPauseMs;
     const loop = new RecoveryLoop(options.store, {
       family,
       workerId: Uint8Array.from(options.workerId),
@@ -150,6 +165,7 @@ export function createRecoveryLoops(
       leaseDurationMs: options.leaseDurationMs,
       itemDeadlineMs: options.itemDeadlineMs,
       retryDelayMs: options.retryDelayMs,
+      ...(longestPauseMs === undefined ? {} : { longestItemPauseMs: longestPauseMs }),
       pollingDelayMs: options.pollingDelayMs,
       createLeaseToken: options.createLeaseToken,
       listCandidateKeys: binding.listCandidateKeys,
@@ -170,11 +186,11 @@ export function createRecoveryLoops(
 
 /** Runs every Definitions intermediate behind both the generic and module-specific fences. */
 export async function handleDefinitionsRecoveryStep(
-  prepare: (itemKey: Uint8Array) => Promise<PostgresqlDefinitionsRecoveryStepResult>,
+  prepare: (itemKey: Uint8Array, attempt: RecoveryHandlerContext) => Promise<PostgresqlDefinitionsRecoveryStepResult>,
   itemKey: Uint8Array,
   context: RecoveryHandlerContext,
 ): Promise<RecoveryHandlerOutcome> {
-  let result = await prepare(Uint8Array.from(itemKey));
+  let result = await prepare(Uint8Array.from(itemKey), context);
   while (result.kind === PostgresqlDefinitionsRecoveryStepKind.Intermediate) {
     const intermediate = result;
     const moduleMutation: {
@@ -217,8 +233,6 @@ export async function handleIncidentActionRecovery(
       return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
     case "undecided":
       return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply, cause: result.cause };
-    case "retry":
-      return { kind: RecoveryHandlerOutcomeKind.Retry, cause: result.cause };
   }
 }
 
@@ -244,7 +258,7 @@ export async function handleStepStatistics(
 }
 
 /** Looks whether Temporal shows the engine the store belongs to. Any answer rests until the next look is due. Without one the
- * item waits longer each time, since a connection that lacks the right to read may never get one. */
+ * item waits longer each time, up to the family's longest pause, since a connection that lacks the right to read may never get one. */
 export async function handleEnginePopulation(population: Pick<EnginePopulationService, "look">): Promise<RecoveryHandlerOutcome> {
   const { failure: unanswered } = await population.look();
   return unanswered === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Undecided, cause: unanswered };
@@ -262,7 +276,7 @@ export async function handleInstanceSearch(search: Pick<InstanceSearchService, "
 /** Goes on with the look at the engine's list. A page that failed is asked for again soon, since every instance of both lists waits for the look. */
 export async function handleInstanceLook(look: Pick<InstanceLookService, "step">, context: Pick<RecoveryHandlerContext, "deadlineEpochMs">): Promise<RecoveryHandlerOutcome> {
   const cause = await look.step(context.deadlineEpochMs);
-  return cause === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Retry, cause };
+  return cause === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Undecided, cause };
 }
 
 function mapDefinitionsResult(
@@ -273,8 +287,6 @@ function mapDefinitionsResult(
       return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
     case PostgresqlDefinitionsRecoveryStepKind.Undecided:
       return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply, cause: result.cause };
-    case PostgresqlDefinitionsRecoveryStepKind.Retry:
-      return { kind: RecoveryHandlerOutcomeKind.Retry, cause: result.cause };
     case PostgresqlDefinitionsRecoveryStepKind.Fail:
       return failure(result);
   }

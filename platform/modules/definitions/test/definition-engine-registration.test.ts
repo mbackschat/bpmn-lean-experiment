@@ -29,6 +29,7 @@ import {
   DefinitionRegistrationUndecidedError,
   DefinitionVersionPendingError,
   DefinitionsRecoveryFamily,
+  GrowingPauses,
   encodeDefinitionsRecoveryCandidateKey,
   PostgresqlDefinitionsRecoveryStepKind,
   PostgresqlEngineRegistrationRecoveryStep,
@@ -205,12 +206,12 @@ test("a version the engine refuses is recorded, no longer listed, and never regi
       error instanceof DefinitionEngineRegistrationError && error.code === "deployment.messageStartName" &&
       error.definition.version === 1);
     assert.deepEqual(await listedVersions(service, "P"), []);
-    assert.deepEqual(await service.listLatestDefinitions(), []);
+    assert.deepEqual(await service.listLatestDefinitions(), { definitions: [], unnamed: 0 });
     assert.equal((await service.getDefinitionMetadata({ processId: "P", version: 1 }))?.version, 1);
     await deploy(service, "P", "2");
     await service.reconcileAll(unreported);
     assert.deepEqual(engine.requests, ["P/1", "P/2"]);
-    assert.deepEqual((await service.listLatestDefinitions()).map(({ version }) => version), [2]);
+    assert.deepEqual((await service.listLatestDefinitions()).definitions.map(({ version }) => version), [2]);
   });
 });
 
@@ -240,6 +241,46 @@ for (const [refuser, answer, diagnosis] of [["the engine for the moment", "undec
     });
   });
 }
+
+test("rounds ask ever more rarely for a version that stays pending, and at once for one of another process", async () => {
+  await withService(async (service, engine) => {
+    engine.answer("P/1", "undecide", "undecide", "undecide", "undecide");
+    await assert.rejects(deploy(service, "P", "1"), DefinitionVersionPendingError);
+    engine.answer("Q/1", "undecide");
+    let nowMs = 0;
+    const pauses = new GrowingPauses(10_000, () => nowMs);
+    const asked: (readonly string[])[] = [];
+    for (nowMs = 0; nowMs <= 70_000; nowMs += 10_000) {
+      if (nowMs === 40_000) await assert.rejects(deploy(service, "Q", "1"), DefinitionVersionPendingError);
+      engine.requests.length = 0;
+      await service.reconcileAll({ reportFailure: () => undefined, pauses });
+      asked.push([...engine.requests]);
+    }
+    assert.deepEqual(asked, [["P/1"], ["P/1"], [], ["P/1"], ["Q/1"], [], [], ["P/1"]]);
+  });
+});
+
+test("a version that came into use by a deployment leaves no pause behind for the next one of its process", async () => {
+  await withService(async (service, engine) => {
+    engine.answer("P/1", ...Array.from({ length: 5 }, () => "undecide" as const));
+    await assert.rejects(deploy(service, "P", "1"), DefinitionVersionPendingError);
+    let nowMs = 0;
+    const pauses = new GrowingPauses(10_000, () => nowMs);
+    const round = async () => {
+      engine.requests.length = 0;
+      await service.reconcileAll({ reportFailure: () => undefined, pauses });
+      return [...engine.requests];
+    };
+    for (nowMs = 0; nowMs <= 70_000; nowMs += 10_000) await round();
+    await deploy(service, "P", "2");
+    assert.deepEqual(await round(), []);
+    engine.answer("P/3", "undecide", "undecide", "undecide");
+    await assert.rejects(deploy(service, "P", "3"), DefinitionVersionPendingError);
+    assert.deepEqual(await round(), ["P/3"], "due at once, and not after the pause of a version that is long in use");
+    nowMs += 10_000;
+    assert.deepEqual(await round(), ["P/3"], "after the first pause, and not the longest");
+  });
+});
 
 test("a deployment the engine is silent about says in time that its version is stored, and the answer is recorded when it comes", { timeout: 5_000 }, async () => {
   await withService(async (_service, engine, _waits, _damage, repository) => {

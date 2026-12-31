@@ -79,12 +79,18 @@ test("shared composition reports an unexpected request failure through its repor
   const reports: InternalFailureReport[] = [];
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
-  // The fake database answers every query with the readiness row, which no definition read can decode.
+  const database = fakeDatabase([], []);
   const runtime = await createPlatformServer(
     { ...sharedConfig(), port, publicOrigin: origin },
     {
       createSharedServer: (config) => createSharedPlatformServer(config, {
-        createPostgresqlRuntime: () => fakeDatabase([], []),
+        createPostgresqlRuntime: () => ({
+          ...database,
+          query: async (asked) => {
+            if (asked.text.includes("process_version_rank")) throw new Error("the database refused the question");
+            return await database.query(asked);
+          },
+        }),
         createEngineRuntime: () => fakeEngine([]),
         reportInternalFailure: (report) => reports.push(report),
       }),

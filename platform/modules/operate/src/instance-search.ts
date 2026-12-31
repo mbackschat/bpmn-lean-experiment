@@ -1,7 +1,7 @@
 import {
   EnginePopulationLook, UnrecordedVersionState, maximumUnrecordedVersions, publicationDefinition, requirePublicationDefinitionIdentity, samePublicationDefinition,
 } from "@bpmn-lean/platform-contracts";
-import type { DeployedDefinitionVersion, PublicInstanceSearch, PublicProcessInstanceIdentity, PublicationDefinitionIdentity } from "@bpmn-lean/platform-contracts";
+import type { DeployedDefinitionVersion, DiagnosedFailure, PublicInstanceSearch, PublicProcessInstanceIdentity, PublicationDefinitionIdentity } from "@bpmn-lean/platform-contracts";
 
 import type { EnginePopulationService } from "./engine-population.js";
 import { compareCanonicalStrings } from "./incident-values.js";
@@ -112,6 +112,13 @@ export type UnrecordedInstancesReading = Readonly<{
   deployments: readonly Readonly<{ deploymentId: number; source: Readonly<{ processId: string; sourceSha256: string }> | null; instances: number }>[];
 }>;
 
+/** An instance found, as the engine is to be asked for it. */
+export type DueInstance = Readonly<{
+  processInstanceId: string; committed: boolean; definition: PublicationDefinitionIdentity | null; deploymentId: number | null;
+  /** Whether its taking up began, so that a part of it may be recorded. */
+  begun: boolean;
+}>;
+
 export interface InstanceSearchRepository {
   /** `revision` counts the writes, 0 before the first. The short round rests until its own time, 0 before the first one. */
   read(): Promise<Readonly<{ revision: number; state: InstanceSearchState | null; shortRestsUntilEpochMs: number; nowEpochMs: number }>>;
@@ -119,12 +126,8 @@ export interface InstanceSearchRepository {
   write(revision: number, change: InstanceSearchChange): Promise<boolean>;
   /** Lets the short round rest and removes the instances that it recorded, which a round may have found as well. */
   endShortRound(restsUntilEpochMs: number, settled: readonly string[]): Promise<void>;
-  /** The instances the engine is to be asked for by `nowEpochMs`, those due longest first. */
-  due(nowEpochMs: number, limit: number): Promise<readonly Readonly<{
-    processInstanceId: string; committed: boolean; definition: PublicationDefinitionIdentity | null; deploymentId: number | null;
-    /** Whether its taking up began, so that a part of it may be recorded. */
-    begun: boolean;
-  }>[]>;
+  /** The instances the engine is to be asked for by `nowEpochMs`, those due longest first. One whose row cannot be read goes to `passOver` and stays found; without it all fail. */
+  due(nowEpochMs: number, limit: number, passOver?: (damaged: DiagnosedFailure) => void): Promise<readonly DueInstance[]>;
   /** The versions and deployments of the instances whose start committed and that are due only after `nowEpochMs`. */
   waiting(nowEpochMs: number): Promise<Readonly<{ definitions: readonly PublicationDefinitionIdentity[]; deploymentIds: readonly number[] }>>;
   /** Whether an instance is there that `tell` tells of, other than one whose start is undecided. */
@@ -180,6 +183,8 @@ type InstanceSearchServiceOptions = Readonly<{
   deployments: DeploymentVersions;
   /** Records the instance as one that the platform found and says whether it is recorded; it may be asked again after a part was done. */
   takeUp(found: InstanceToTakeUp): Promise<boolean>;
+  /** Told at every step of each instance found that is not taken up, since its row cannot be read. */
+  reportDamaged(failure: DiagnosedFailure): void;
   /** Looks for the released instances (`InstanceReleaseService`), each time a round came to its rest. */
   askSetAside?(sendBeforeEpochMs: number): Promise<InstanceSearchStep["failure"]>;
 }>;
@@ -448,7 +453,7 @@ export class InstanceSearchService {
   ): Promise<Readonly<{ change: InstanceSearchChange; committed: readonly InstanceToTakeUp[]; unresolved: InstanceSearchStep["failure"] }>> {
     const { repository, engine, recordedInstances } = this.options;
     const nextRound = nextRoundAt(state, nowEpochMs);
-    const due = await repository.due(nowEpochMs, askedPerStep);
+    const due = await repository.due(nowEpochMs, askedPerStep, this.options.reportDamaged);
     const { recorded, open } = await recordedInstances(due.map(({ processInstanceId }) => processInstanceId));
     const settled = [...recorded];
     const putOff = [...open].map((processInstanceId) => ({ processInstanceId, committed: null, asksAtEpochMs: nextRound }));

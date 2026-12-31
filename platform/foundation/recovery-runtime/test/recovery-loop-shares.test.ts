@@ -63,7 +63,7 @@ test("an item of the backlog whose first attempt failed waits in the round like 
     handle: async ({ itemKey }) => {
       const id = itemKey[0]!;
       read.push(id);
-      if (id === 100) return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
+      if (id === 100) return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
       if (id === 101) unread.pop();
       return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
     },
@@ -130,7 +130,7 @@ test("an item that is asked for and whose reading failed waits for its turn in t
   const read = await readWithWishes(14, () => asked, {
     batchSize: 1,
     handle: async ({ itemKey: [id] }) => {
-      if (id === 10) return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
+      if (id === 10) return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
       if (id === 9) asked.pop();
       return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
     },
@@ -250,7 +250,7 @@ test("an item for a loop at rest whose attempt failed is taken again once its pa
     listAtRest: async () => [Uint8Array.of(8)] as unknown as RecoveryCandidatePage,
     handle: async () => {
       attempts += 1;
-      return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
+      return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
     },
   }));
   for (let batch = 0; batch < 2; batch += 1) await loop.runOnce();

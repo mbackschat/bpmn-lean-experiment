@@ -86,6 +86,8 @@ export class RecoveryLoop {
   #askedAgain: readonly string[] = [];
   /** How often in a row a look for the items of these lists failed, and until when there is no other. */
   readonly #failedLooks = { listWished: { inARow: 0, againAtEpochMs: 0 }, listAtRest: { inARow: 0, againAtEpochMs: 0 } };
+  /** What the handler told of a leased item with `askAgainBy`. */
+  readonly #askAgainBy = new WeakMap<RecoveryLease, number>();
   /** What stops `runUntilAborted`, once that was called. */
   #stop: AbortSignal | null = null;
 
@@ -291,6 +293,7 @@ export class RecoveryLoop {
           await this.#options.handle(handlerLease, {
             signal,
             deadlineEpochMs,
+            askAgainBy: (epochMs) => { this.#askAgainBy.set(fencedLease, epochMs); },
             applyWhileOwned: async (apply) => {
               if (signal.aborted) return LeaseMutationResult.LeaseLost;
               writesUnderWay += 1;
@@ -310,7 +313,7 @@ export class RecoveryLoop {
         batch.run.retried += 1;
         return;
       }
-      await this.#applyRetry(fencedLease, { retryDelayMs: this.#options.retryDelayMs }, batch);
+      await this.#applyRetry(fencedLease, { retryDelayMs: this.#pauseAfter(error, fencedLease) }, batch);
       return;
     }
 
@@ -326,7 +329,7 @@ export class RecoveryLoop {
           return;
         }
         case RecoveryHandlerOutcomeKind.Undecided: {
-          const retryDelayMs = recoveryBackoffMs(this.#options.retryDelayMs, fencedLease.attempt);
+          const retryDelayMs = this.#growingPauseMs(fencedLease);
           const own = new OwnFailure();
           const { apply } = outcome;
           await this.#applyRetry(
@@ -337,9 +340,6 @@ export class RecoveryLoop {
           );
           return;
         }
-        case RecoveryHandlerOutcomeKind.Retry:
-          await this.#applyRetry(fencedLease, { retryDelayMs: this.#options.retryDelayMs }, batch);
-          return;
         case RecoveryHandlerOutcomeKind.Fail:
           await this.#fail(fencedLease, outcome, outcome.cause, batch);
           return;
@@ -348,8 +348,20 @@ export class RecoveryLoop {
       }
     } catch (error: unknown) {
       this.#options.reportFailure(error);
-      await this.#applyRetry(fencedLease, { retryDelayMs: this.#options.retryDelayMs }, batch);
+      await this.#applyRetry(fencedLease, { retryDelayMs: this.#growingPauseMs(fencedLease) }, batch);
     }
+  }
+
+  /** An attempt that lost to another transaction may well succeed soon. Any other failure may last, as an engine that takes a question and never answers does. */
+  #pauseAfter(error: unknown, lease: RecoveryLease): number {
+    return isLostToAnother(error) ? this.#options.retryDelayMs : this.#growingPauseMs(lease);
+  }
+
+  #growingPauseMs(lease: RecoveryLease): number {
+    const { longestItemPauseMs, retryDelayMs } = this.#options;
+    const pauseMs = recoveryBackoffMs(retryDelayMs, lease.attempt, longestItemPauseMs);
+    const askAgainBy = this.#askAgainBy.get(lease);
+    return askAgainBy === undefined ? pauseMs : Math.min(pauseMs, Math.max(retryDelayMs, askAgainBy - Date.now()));
   }
 
   /** An item that is not given up after all, as another Worker has it or the write failed, leaves only the caught error to report. */
@@ -384,7 +396,7 @@ export class RecoveryLoop {
     batch: Batch,
     onFailure?: OnFailure,
   ): Promise<boolean> {
-    let lostToAnother: boolean;
+    let failed: unknown;
     let failure: RecoveryItemFailure | null;
     try {
       const result = await write();
@@ -396,12 +408,12 @@ export class RecoveryLoop {
         return false;
       }
       this.#options.reportFailure(error);
-      lostToAnother = error instanceof RecoveryRaceLostError || isLostWait(error);
-      failure = areRefusedValues(error) ? "refusedValues" : !lostToAnother && onFailure?.own.error === error ? "threw" : null;
+      failed = error;
+      failure = areRefusedValues(error) ? "refusedValues" : !isLostToAnother(error) && onFailure?.own.error === error ? "threw" : null;
     }
-    if (!lostToAnother && !await this.#confirmStore(batch)) return false;
+    if (!isLostToAnother(failed) && !await this.#confirmStore(batch)) return false;
     try {
-      const retryDelayMs = lostToAnother ? this.#options.retryDelayMs : recoveryBackoffMs(this.#options.retryDelayMs, lease.attempt);
+      const retryDelayMs = this.#pauseAfter(failed, lease);
       const ifFailed = onFailure?.ifFailed;
       const input = failure === null || ifFailed === undefined ? { retryDelayMs } : { retryDelayMs, apply: async (session: PostgresqlSession) => { await ifFailed(session, failure); } };
       recordMutation(await this.#store.retry(lease, input), batch.run, "retried");
@@ -425,6 +437,10 @@ export class RecoveryLoop {
       return false;
     }
   }
+}
+
+function isLostToAnother(error: unknown): boolean {
+  return error instanceof RecoveryRaceLostError || isLostWait(error);
 }
 
 /**
@@ -481,6 +497,9 @@ function validateLoopOptions(options: RecoveryLoopOptions): void {
     "retryDelayMs",
     recoveryBounds.durationMs,
   );
+  if (options.longestItemPauseMs !== undefined) {
+    validateNonnegativeBoundedInteger(options.longestItemPauseMs, "longestItemPauseMs", recoveryBounds.durationMs);
+  }
   validateBoundedInteger(
     options.concurrency,
     "concurrency",
