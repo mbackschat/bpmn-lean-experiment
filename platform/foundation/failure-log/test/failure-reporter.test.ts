@@ -12,7 +12,7 @@ type Line = Readonly<{
   family: string;
   repeated?: number;
   others?: number;
-  error: Readonly<{ name: string; code?: unknown; stack?: readonly string[]; entry?: unknown; processInstanceId?: string; cause?: Line["error"] }>;
+  error: Readonly<{ name: string; message?: string; code?: unknown; stack?: readonly string[]; entry?: unknown; processInstanceId?: string; cause?: Line["error"] }>;
 }>;
 
 function reporter() {
@@ -64,7 +64,7 @@ test("each entry that cannot be read has one line that names it by its identity 
 
 test("a record at which the program makes a mistake has one line that says so, with the class of the error alone", () => {
   const { clock, report, told } = reporter();
-  for (const family of ["a", "b"]) {
+  for (const family of ["a", "b"] as const) {
     for (const processInstanceId of ["i-1", "i-2"]) report(family, new DiagnosedFailure(FailureDiagnosis.RecordNotUnderstood, { processInstanceId, cause: new RangeError("the customer's name") }));
     clock.now += 5 * minute;
   }

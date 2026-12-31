@@ -93,7 +93,7 @@ test("a stored PostgreSQL value never reaches the log line of the instance that 
     assert.deepEqual(value.unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["unreadable", 1]]);
     assert.equal(JSON.stringify(value).includes(marker), false);
   });
-  assertPrivate(lines, ["DiagnosedFailure", "SyntaxError"]);
+  assertPrivate(lines, ["DiagnosedFailure", "UndecodableValueError", "SyntaxError"]);
 });
 
 test("nothing a thrown value says of itself reaches the line, however it is thrown", async () => {
@@ -170,14 +170,15 @@ test("only a file counts as the place an error was thrown at", async () => {
   }
 });
 
-/** Asserts one line that names each error class of the chain, tells where each was thrown and holds no stored value. */
+/** Asserts one line that names each error class of the chain, tells where each was thrown and holds no stored value, nor any message but that of a diagnosis. */
 function assertPrivate(lines: readonly string[], classes: readonly string[]): void {
   assert.equal(lines.length, 1);
   assert.equal(lines[0]!.includes(marker), false, lines[0]);
   const named: unknown[] = [];
-  type Rendered = Readonly<{ name: string; stack?: readonly string[]; cause?: Rendered }>;
+  type Rendered = Readonly<{ name: string; message?: string; stack?: readonly string[]; cause?: Rendered }>;
   for (let link: Rendered | undefined = (JSON.parse(lines[0]!) as { error: Rendered }).error; link !== undefined; link = link.cause) {
     named.push(link.name);
+    assert.equal(link.message !== undefined, link.name === "DiagnosedFailure", `${link.name} tells its message`);
     assert.ok((link.stack ?? []).some((site) => /^file:.*\.js:\d+:\d+$/u.test(site)), `${link.name} tells no throw site`);
   }
   assert.deepEqual(named, classes);
