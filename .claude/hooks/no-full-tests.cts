@@ -9,7 +9,7 @@
  * name (2026-12-27), so a checkout compiles at most three different projects within half an hour.
  */
 "use strict";
-const { mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { resolve } = require("node:path");
 
 const options = process.execArgv;
@@ -48,6 +48,9 @@ if (options.includes("--test") && !alive(process.env.BPMN_ALLOWED_TEST_RUN)) {
   if (paths.some((path) => path.endsWith("/schedule-oracle.test.ts")) && !options.some((word) => word.startsWith("--test-name-pattern"))) {
     refuse("schedule-oracle.test.ts searches a series of models; name one test with --test-name-pattern", 64);
   }
+
+  const gone = paths.find((path) => !existsSync(path));
+  if (gone !== undefined) refuse(`${gone} does not exist; node --test would leave it out and end green`, 64);
 
   const lock = `/tmp/bpmn-lean-experiment-${process.getuid()}.node-test.lock`;
   const take = () => { mkdirSync(lock); writeFileSync(`${lock}/pid`, String(process.pid)); };

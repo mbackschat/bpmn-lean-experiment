@@ -20,7 +20,7 @@ CLEAN = {"rm", "rmdir", "du", "df", "ls", "find", "stat", "cat", "head", "tail",
 CLEAN_GIT = {"status", "log", "diff", "push", "add", "commit", "branch", "for-each-ref", "rev-parse"}
 OWN = re.compile(r"run_guard|ccstatusline|watch_inbox|session-memwatch|mailbox\.py")
 SUITES = re.compile(r"(^|/)(verify|with-postgresql-18|test-cibseven-oracle)\.sh$|^(mvn|docker|temporal|playwright)$")
-PNPM_FULL = re.compile(r"^(test(:.*)?|verify.*|build|build:(verification-typescript|release.*|showcase.*|platform-(checkpoint|foundation|postgresql))|replace:.*|walkthrough:.*)$")
+PNPM_FULL = re.compile(r"^(test(:.*)?|verify.*|check:all-types|build|build:(verification-typescript|release.*|showcase.*|platform-(checkpoint|foundation|postgresql))|replace:.*|walkthrough:.*)$")
 
 def node_suite(words):
     """Why a `node … --test` command line is a whole suite, or None."""
@@ -35,6 +35,16 @@ def node_suite(words):
     if any(not re.search(r"\.[cm]?[jt]s$", w) for w in files): return "a test run must name files, not folders"
     if len(files) > FILES: return f"{len(files)} test files at once, more than {FILES}"
     return None
+
+def dispatch(words):
+    """Why a `gh` command line starts a GitHub run past the check before it, or None."""
+    args, value = [], False
+    for w in words[1:]:
+        if value: value = False; continue
+        if w in ("-R", "--repo", "--hostname"): value = True; continue
+        if not w.startswith("-"): args.append(w)
+    started = args[:2] == ["workflow", "run"] or (args[:1] == ["api"] and any(re.search(r"(^|/)dispatches(\?|$)", w) for w in args[1:]))
+    return "a GitHub run is started only by `node scripts/hosted-start.ts`, which checks the commit first (`check`, then `start <lanes>`)" if started else None
 
 def lean_full(words):
     """Why a `lake`/`lake.sh` command line is a full Lean build, or None."""
@@ -124,6 +134,7 @@ def refusal(command):
             why = node_suite(words)
             if why is None and "--test" in words and not re.search(r"--test-concurrency[= ][12]( |$)", " ".join(words)): why = "a test run needs --test-concurrency=1 or 2"
         elif name in ("lake", "lake.sh"): why = lean_full(words)
+        elif name == "gh": why = dispatch(words)
         elif name in ("pnpm", "pnpm.sh"):
             scripts = [w for w in words[1:] if not w.startswith("-") and w not in ("run", "exec")]
             if any(w in ("-r", "--recursive") for w in words): why = "a run over all packages"
