@@ -147,7 +147,7 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   assert.doesNotMatch(root["build:showcase-runtime"] ?? "", /platform-web/u);
   // The compile of every project took over from both; a second compile path would drift from it.
   assert.deepEqual([root["test:showcase:types"], root["build:showcase-types"]], [undefined, undefined]);
-  assert.equal(root["hosted:start"], "node scripts/hosted-start.ts");
+  assert.equal(root["hosted:start"], undefined);
   for (const name of [
     "test:showcase:m1",
     "test:showcase:m2",
