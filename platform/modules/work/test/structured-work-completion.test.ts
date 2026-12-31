@@ -344,6 +344,9 @@ test("a repeat of a completion that kept long texts is the same request, also wh
       assert.ok(first.kind === "result" && first.result.state === "committed", JSON.stringify(first).slice(0, 300));
       const kept = (harness.lastSubmittedValues as readonly Readonly<{ value: Readonly<{ kind: string }> }>[]).filter(({ value }) => value.kind === "kept");
       assert.equal(kept.length, 9);
+      const binding = (await harness.repository.getCompletionAction("approve-1"))?.binding;
+      assert.ok(binding !== undefined && "structuredCompletion" in binding);
+      assert.deepEqual(binding.structuredCompletion.shownVersions, request.shownVersions, "the only record of which kept texts were approved");
       harness.store(stored("z"));
       assert.deepEqual(await harness.service.completeTask("approve-1", request), first);
       for (const other of [{ text00: "other" }, { text15: "other" }, { agreed: "no" }]) {

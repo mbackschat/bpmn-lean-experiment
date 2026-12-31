@@ -109,6 +109,7 @@ export class WorkCompletionService {
         structuredCompletion: {
           catalogIdentity: form.catalogIdentity,
           resolutionActionId: computation.resolutionActionId,
+          ...(request.shownVersions === undefined ? {} : { shownVersions: request.shownVersions }),
           submittedKeys: computation.submittedKeys,
           submittedValues: computation.submittedValues,
         },

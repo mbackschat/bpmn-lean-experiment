@@ -359,6 +359,34 @@ test("persists the structured completion root binding and conflicts on changed c
   }
 });
 
+test("a structured completion keeps the versions its request was shown, and one without them stays as it was", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-shown-versions-"));
+  const databaseFile = join(root, "work.sqlite");
+  const plain = structuredCompletionBinding("structured-1");
+  const shown = (shownVersions: string[]) => ({ ...plain, structuredCompletion: { ...plain.structuredCompletion, shownVersions } });
+  const reserve = (repository: SqliteWorkRepository, binding: StructuredWorkCompletionBinding) =>
+    repository.reserveCompletion({ binding, audit: completionAudit("reserved", binding.actionId) });
+  try {
+    for (const binding of [shown(["RBNvo1WzZ4oRRq0W9-hkng"]), plain]) {
+      const file = "shownVersions" in binding.structuredCompletion ? databaseFile : `${databaseFile}.plain`;
+      let repository = new SqliteWorkRepository(file);
+      try {
+        await repository.recordConfirmedProcessInstance(publication);
+        await repository.claimTask(claimInput("claim-1", "actor-a", 0, "event-claim"));
+        await assert.rejects(reserve(repository, shown(["not a version"])), TypeError);
+        assert.equal((await reserve(repository, binding)).kind, "reserved");
+        await repository.close();
+        repository = new SqliteWorkRepository(file);
+        assert.deepEqual((await repository.getCompletionAction(binding.actionId))?.binding, binding);
+      } finally {
+        await repository.close();
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("persists and acknowledges the audit outbox across reopen", async () => {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-outbox-"));
   const databaseFile = join(root, "work.sqlite");

@@ -146,6 +146,11 @@ export type StructuredWorkCompletionBinding = DeepReadonly<{
     catalogIdentity: HumanTaskCatalogBindingIdentityV1;
     resolutionActionId: string;
     /**
+     * The versions of the values that the form showed, one for each of its fields, where the request named them. For a
+     * field that is `kept` they alone tell which value was approved.
+     */
+    shownVersions?: string[];
+    /**
      * The fields the request named, in canonical order. `submittedValues` has an entry for every field, so it
      * does not tell a request that left one out from one that named that value.
      */

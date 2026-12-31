@@ -25,6 +25,7 @@ export {
 } from "./work-completion-decoders.js";
 export {
   decodePublicFormValue,
+  decodeValueVersions,
   decodePublicTaskDetail,
   isPublicStringList,
   publicTaskDetailSignedPositions,
