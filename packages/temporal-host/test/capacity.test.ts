@@ -73,7 +73,7 @@ test("a candidate exactly at every chain bound fits, and one unit past any bound
 });
 
 const quiet: import("../src/capacity.ts").RunUsage =
-  { historyEvents: 0, historyBytes: 0, continueAsNewSuggested: false, updates: 0, retainedPublicationBytes: 0 };
+  { historyEvents: 0, historyBytes: 0, continueAsNewSuggested: false, updates: 0, retainedPublicationBytes: 0, stepWeightBytes: 0 };
 
 test("each rollover trigger fires exactly at its bound, and a test's lower event budget wins over the table's", () => {
   const budget = capacity.eventBudget(10_000, null);
@@ -91,7 +91,17 @@ test("each rollover trigger fires exactly at its bound, and a test's lower event
   const room = chainCapacity.retainedPublicationBytes - chainCapacity.publicationBatchBytes;
   assert.equal(due({ retainedPublicationBytes: room }), false, "a full batch still fits");
   assert.equal(due({ retainedPublicationBytes: room + 1 }), true);
+  assert.equal(due({ stepWeightBytes: chainCapacity.runWeightBytes - 1 }), false);
+  assert.equal(due({ stepWeightBytes: chainCapacity.runWeightBytes }), true);
+  assert.equal(due({ stepWeightBytes: chainCapacity.runWeightBytes - 512 * 100, historyEvents: 99 }), false);
+  assert.equal(due({ stepWeightBytes: chainCapacity.runWeightBytes - 512 * 100, historyEvents: 100 }), true, "an Event weighs half a KiB");
   assert.equal(due({ continueAsNewSuggested: true }), true);
+});
+
+test("a step weighs what it published and a sixteenth of the state", () => {
+  assert.equal(capacity.stepWeightBytes(0, 0), 0);
+  assert.equal(capacity.stepWeightBytes(256 * 1_024, 1_000), 16 * 1_024 + 1_000);
+  assert.equal(capacity.stepWeightBytes(17, 0), 2, "never less than its share");
 });
 
 test("a caller's Update is fenced at the Run's accepted count and at the in-flight count", () => {

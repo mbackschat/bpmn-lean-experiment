@@ -9,7 +9,7 @@ const { Room, WayIn, runRoom } = await load("run-room") as typeof import("../src
 const { chainCapacity, chainRolloverDue } = await load("capacity") as typeof import("../src/capacity.ts");
 const { DeliveryRefusal, deliveryRefusal } = await load("protocol") as typeof import("../src/protocol.ts");
 
-const quiet: RoomUse = { historyEvents: 0, historyBytes: 0, continueAsNewSuggested: false, updates: 0, retainedPublicationBytes: 0, taken: 1, inFlight: 0 };
+const quiet: RoomUse = { historyEvents: 0, historyBytes: 0, continueAsNewSuggested: false, updates: 0, retainedPublicationBytes: 0, stepWeightBytes: 0, taken: 1, inFlight: 0 };
 const uses = {
   "one below every mark": { updates: 1_499, historyEvents: 15_999, historyBytes: 16 * 1_048_576 - 1, inFlight: 7 },
   "eight Updates of callers under way": { inFlight: 8 },

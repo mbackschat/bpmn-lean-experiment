@@ -29,6 +29,12 @@ export const chainCapacity = {
   callerHistoryBytes: 16 * MiB,
   /** Canonical bytes of the publication batches one Run retains. */
   retainedPublicationBytes: 2 * MiB,
+  /**
+   * The weight at which a Run continues as new: what a replay does again, `stepWeightBytes` for each step and half a KiB for
+   * each Event. A replay blocks every other Workflow of its Worker, and past 30 s its Task is lost. 7 MiB replay in 5 to 6 s
+   * (calculated from Runs measured 2026-12-31). A sixteenth of the state is more than it costs, which was about a 24th.
+   */
+  runWeightBytes: 7 * MiB,
   updatesPerRun: 1_500,
   /**
    * The Updates at which a Run turns its population away too (`populationFence`). The 100 that are left of the 2,000 Temporal
@@ -240,7 +246,16 @@ export interface RunUsage {
   readonly continueAsNewSuggested: boolean;
   readonly updates: number;
   readonly retainedPublicationBytes: number;
+  /** The sum of `stepWeightBytes` over the steps that this Run judged and a replay judges again. */
+  readonly stepWeightBytes: number;
 }
+
+/** What one step beside a state of `stateBytes` weighs that published `batchBytes`; one that was not taken weighs as much. */
+export function stepWeightBytes(stateBytes: number, batchBytes: number): number {
+  return batchBytes + Math.ceil(stateBytes / 16);
+}
+/** What an Event weighs. */
+const eventWeightBytes = 512;
 
 /**
  * Whether the Run's Event History leaves no more room for a caller's input. Who is refused at this mark and at those of the
@@ -253,7 +268,7 @@ export function historySpent(usage: Pick<RunUsage, "historyEvents" | "historyByt
 /**
  * Whether the Run should continue as new: the SDK suggests it, or Event History reaches `eventBudget` (the program's
  * budget, never above `historyEvents` unless a test overrides it) or `historyBytes`, or the mark at which callers are
- * turned away, or the Run accepted `updatesPerRun` Updates, or a further batch of up to `publicationBatchBytes` could
+ * turned away, or the Run weighs `runWeightBytes`, or it accepted `updatesPerRun` Updates, or a further batch of up to `publicationBatchBytes` could
  * take the retained publication past its bound.
  * Detection follows an activation, so a Run may overshoot a trigger by the work it drains before it rolls over.
  */
@@ -262,6 +277,7 @@ export function rolloverDue(usage: RunUsage, eventBudget: number): boolean {
     usage.historyEvents >= eventBudget ||
     usage.historyBytes >= chainCapacity.historyBytes ||
     historySpent(usage) ||
+    usage.stepWeightBytes + usage.historyEvents * eventWeightBytes >= chainCapacity.runWeightBytes ||
     usage.updates >= chainCapacity.updatesPerRun ||
     usage.retainedPublicationBytes + chainCapacity.publicationBatchBytes > chainCapacity.retainedPublicationBytes;
 }

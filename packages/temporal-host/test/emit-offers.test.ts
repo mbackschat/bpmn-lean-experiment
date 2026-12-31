@@ -84,7 +84,7 @@ test("a verdict for an emit that settled or was accepted meanwhile changes nothi
 });
 
 test("a chain Run continues as new by its Update count alone, so wakes never take it to Temporal's limit", () => {
-  const usage = { historyEvents: 10, historyBytes: 0, continueAsNewSuggested: false, updates: chainCapacity.updatesPerRun, retainedPublicationBytes: 0 };
+  const usage = { historyEvents: 10, historyBytes: 0, continueAsNewSuggested: false, updates: chainCapacity.updatesPerRun, retainedPublicationBytes: 0, stepWeightBytes: 0 };
   assert.equal(chainRolloverDue(chainCapacity.updatesPerRun, usage, 1_000), true, "whatever came of the Updates");
   assert.equal(chainRolloverDue(0, { ...usage, updates: 0, historyEvents: 1_000 }, 1_000), false,
     "a Run that took nothing never rolls over for its own history, which would chain Runs without progress");

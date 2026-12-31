@@ -19,8 +19,8 @@
  * inputs.
  *
  * The Run continues as new once a rollover trigger fires (`capacity.ts`, `rolloverDue`: Event History against the budget
- * derived from the program's requirements and the table's trigger, history bytes, accepted Updates, retained
- * publication): it stops starting Activities, but for released steps, waits until none is in flight, no arrival is queued and every Update
+ * derived from the program's requirements and the table's trigger, history bytes, the weight of its steps, accepted
+ * Updates, retained publication): it stops starting Activities, but for released steps, waits until none is in flight, no arrival is queued and every Update
  * handler has finished, and carries `{program, state, publication cursor}` and what it owes. Durable timers do not cross
  * Runs; the next Run re-arms them from the carried state at their remaining logical delay. The wait of a failed effect
  * for its next run's due time is such a timer, not an Activity in flight, so it holds no draining Run. An Activity whose
@@ -127,6 +127,7 @@ import {
   chainCapacity,
   eventBudget,
   chainRolloverDue,
+  stepWeightBytes,
   textPage,
   type RunUsage,
 } from "./capacity.js";
@@ -382,6 +383,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   let log = openLog(args.kind === RunKind.Continue ? args.cursor : initialCursor);
   let halt: Halt | null = args.kind === RunKind.Continue ? args.halt : null;
   let commits = 0;
+  /** The bytes of the present state, and what the steps weigh that this Run judged (`weigh`). */
+  let stateBytes = args.kind === RunKind.Continue ? canonicalBytes(args.state) : 0;
+  let stepsWeigh = 0;
   /** What the Run took from outside, the progress a rollover needs (`chainRolloverDue`). */
   let taken = 0;
   const scope: PopulationScope | null = args.population;
@@ -530,6 +534,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     continueAsNewSuggested: workflowInfo().continueAsNewSuggested,
     updates: accepted,
     retainedPublicationBytes: log.retainedBytes,
+    stepWeightBytes: stepsWeigh,
   });
   const used = (): RoomUse => ({ ...usage(), taken, inFlight });
   setHandler(emitSettledSignal, (revision) => {
@@ -558,6 +563,13 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
 
   /** What a judgement of an Update depends on (`judgedOnce`). */
   const judgementStandsOn = (): readonly unknown[] => [currentUpdateInfo()?.id, instant(), instance, log, held, holds];
+  /**
+   * Counts a step that the Run judged, `null` for one that came to no candidate, before it is committed or dropped. Never in a
+   * validator, which no replay runs: the handler counts what its validator judged. All Workers of a Run must count alike.
+   */
+  const weigh = (judged: Judged<S> | null): void => {
+    stepsWeigh += judged?.committed === true ? stepWeightBytes(judged.stateBytes, judged.batchBytes) : stepWeightBytes(stateBytes, 0);
+  };
   /** One input through the kernel, judged against the chain's bounds; nothing is committed. */
   const judge = (commandId: string, input: I): Judged<S> => {
     const applied = applyInput(port, program, instance?.state ?? null, input);
@@ -569,6 +581,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     holds = stillHeld(holds, judged.view);
     log = judged.log;
     held = judged.carry;
+    stateBytes = judged.stateBytes;
     commits += 1;
   };
   /**
@@ -577,6 +590,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    */
   const commit = (commandId: string, input: I): Judged<S> => {
     const judged = judge(commandId, input);
+    weigh(judged);
     if (judged.committed) commitJudged(judged);
     return judged;
   };
@@ -588,8 +602,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    * bound's code and commits nothing.
    */
   const reached = (commandId: string, step: PopulationStartStep<S>, origin: PopulationOrigin, before: Judged<S> | null = null): ReachOutcome => {
-    if (step.kind !== "committed") return step;
+    if (step.kind !== "committed") {
+      weigh(null);
+      return step;
+    }
     const judged = before ?? judgeStep(commandId, step, origin);
+    weigh(judged);
     if (!judged.committed) return { kind: "failed", failure: populationPort.capacityFailure(judged.code) };
     commitJudged(judged);
     return judged.answer;
@@ -650,6 +668,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (known !== undefined) return told(known, reach);
     if (instance === null || over()) return alone({ kind: "skipped" });
     const { step, judged } = judgedDelivery.take() ?? { step: stepOf(sent, instance), judged: null };
+    if (step.kind === "skipped") weigh(null);
     const outcome = named(step.kind === "skipped" ? step : reached(deliveryId, step, { kind: InputOrigin.Delivery, deliveryId }, judged));
     if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
     return told(outcome, reach);
@@ -743,6 +762,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const judgedInput = judgedOnce<Judged<S>>(judgementStandsOn);
   const submitted = (route: Route, stimulus: JsonValue): CommandResult => {
     const judged = judgedInput.take() ?? judgeCallers(admitted(route, stimulus));
+    weigh(judged);
     if (judged.committed) commitJudged(judged);
     if (judged.committed) inputs = remembered(inputs, currentUpdateInfo()?.id, log.cursor.revision);
     return commandResult(judged, log.cursor.revision);
@@ -931,7 +951,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return assertNever(arrival);
   };
 
-  const judgeArrival = (arrival: InputArrival, wait: WaitView): Judged<S> => judge(arrivalCommandId(arrival), arrivalInput(port, arrival, wait, instant()));
+  /** Counts too what is judged and then waits (`madeUp`): a replay judges it again. */
+  const judgeArrival = (arrival: InputArrival, wait: WaitView): Judged<S> => {
+    const judged = judge(arrivalCommandId(arrival), arrivalInput(port, arrival, wait, instant()));
+    weigh(judged);
+    return judged;
+  };
   /**
    * Applies `arrival`, whose wait is open: why its step is held, `null` when it commits. `code` is that of the kernel or of
    * the bound that refused it; an answer of `unsupported` has none, since whoever ran the effect wrote its code.

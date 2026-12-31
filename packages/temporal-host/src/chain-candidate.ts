@@ -66,10 +66,12 @@ type CommittedReach = Extract<ReachOutcome, { readonly kind: "committed" }>;
 
 /**
  * A candidate the host may commit with its view, appended log and carry, or why not; `capacity` marks a host refusal. A
- * population input is answered with `answer`, the one `carry` holds for its repeat.
+ * population input is answered with `answer`, the one `carry` holds for its repeat. `stateBytes` and `batchBytes` are what
+ * the judgement measured of the state and of the batches this input adds to the log.
  */
 export type Judged<S> =
-  | { readonly committed: true; readonly state: S; readonly view: HostView; readonly log: PublicationLog; readonly carry: HeldCarry; readonly answer: CommittedReach }
+  | { readonly committed: true; readonly state: S; readonly view: HostView; readonly log: PublicationLog; readonly carry: HeldCarry; readonly answer: CommittedReach;
+      readonly stateBytes: number; readonly batchBytes: number }
   | StepRefusal;
 
 /** A capacity refusal: no kernel verdict, so `unsupported`; a caller's Update is refused with it in its validator. */
@@ -219,9 +221,10 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
   const activityRequestBytes = (plan?.startEffects ?? []).map(canonicalBytes);
   const scriptRequestBytes = (plan?.evaluateScripts ?? []).map(canonicalBytes);
   const timers = plan?.armTimers.length ?? 0;
+  const batchBytes = lastBatchBytes(log, next);
   const refused = chainRefusal({
     stateBytes,
-    batchBytes: lastBatchBytes(log, next),
+    batchBytes,
     activityRequestBytes,
     scriptRequestBytes,
     unservableHandlers: (plan?.startEffects ?? []).filter((request) => handlerKeyRefusal(request) !== null).length,
@@ -231,5 +234,5 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
       holdReserveBytes(activityRequestBytes.length + scriptRequestBytes.length + timers)) +
       inputLedgerReserveBytes + haltReserveBytes,
   });
-  return refused === null ? { committed: true, state, view, log: next, carry, answer } : capacityRefusal(refused);
+  return refused === null ? { committed: true, state, view, log: next, carry, answer, stateBytes, batchBytes } : capacityRefusal(refused);
 }
