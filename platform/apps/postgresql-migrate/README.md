@@ -255,7 +255,7 @@ If you [go on all the same](#if-you-go-on-all-the-same), look for these instance
 
 For every update:
 
-- A held step can have the new reasons `scriptVariableUnnamed` and `tooMuchForScript`, and a refused completion and a failed Signal the second one. A strict reader of the former answers refuses them, so replace all servers and recovery Workers together.
+- A held step can have the new reasons `scriptVarUnnamed` and `tooMuchForScript`, and a refused completion and a failed Signal the second one. A strict reader of the former answers refuses them, so replace all servers and recovery Workers together.
 
 ## Tests
 

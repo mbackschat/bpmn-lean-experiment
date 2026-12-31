@@ -15,7 +15,7 @@ export const scriptEndText: Readonly<Record<ScriptHoldReason | ScriptFailure, st
   [HeldStepReason.ScriptThrew]: "The script threw an error. The text of the error is not shown, because it can hold values of the instance. Often a variable does not exist, or the script uses a JavaScript function newer than 2021. Run the script outside the engine with such values to find the mistake.",
   [HeldStepReason.ScriptTime]: "The script did not end within its time limit. Another attempt can end differently only if the computer was overloaded. Otherwise change the script so that it has less to do.",
   [HeldStepReason.ScriptValue]: "The script read a variable whose value no script can be given, such as a Decimal or a date. Change the model so that the script does not read it, or that the value is stored as a text or a number.",
-  [HeldStepReason.ScriptVariableUnnamed]: "The script read a variable by a name that it puts together or finds only while it runs. The values of the instance are too long together to give a script all of them, so it got only those of the variables whose names are written out in it. Write out the name of every variable that the script reads.",
+  [HeldStepReason.ScriptVarUnnamed]: "The script read a variable by a name that it puts together or finds only while it runs. The values of the instance are too long together to give a script all of them, so it got only those of the variables whose names are written out in it. Write out the name of every variable that the script reads.",
 };
 
 /** What the step, the task or the Event before a Script leads to when the engine refuses to go there. The Script can stand in a called Process or behind an Event of the instance, so it need not be the next one drawn. */

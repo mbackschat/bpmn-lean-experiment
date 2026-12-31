@@ -319,7 +319,7 @@ type PublicHeldStep = DeepReadonly<{
     reason:
       | "answerRefused" | "answerTooLarge" | "answerUnreadable" | "limitReached"
       | "scriptEnded" | "scriptHostObject" | "scriptLanguage" | "scriptLost" | "scriptMemory" | "scriptName"
-      | "scriptResult" | "scriptThrew" | "scriptTime" | "scriptValue" | "scriptVariableUnnamed" | "stepFailed" | "tooMuchForScript" | "unknown";
+      | "scriptResult" | "scriptThrew" | "scriptTime" | "scriptValue" | "scriptVarUnnamed" | "stepFailed" | "tooMuchForScript" | "unknown";
     received: "answer" | "failure" | "none" | "unknown";
     /** Present exactly when the step is a Script. */
     script?: true;

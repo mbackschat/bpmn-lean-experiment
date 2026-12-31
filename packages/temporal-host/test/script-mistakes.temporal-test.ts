@@ -121,7 +121,7 @@ test("beside more text than one request takes, a Script that writes out what it 
     const unnamed = await reached("Object.prototype.__defineGetter__('g', Object.prototype.valueOf); g['t' + '1'].length");
     const { holds } = await until("the step held", () => run.client.hostView(unnamed), (view) => view.holds.length > 0);
     assert.deepEqual(holds.map(({ reason, received, occurrence, script: isScript }) => [reason, received, occurrence.elementId, isScript]),
-      [["scriptVariableUnnamed", "none", "S", true]]);
+      [["scriptVarUnnamed", "none", "S", true]]);
     assert.equal(run.worker.getState(), "RUNNING");
   } finally {
     await run.stop();

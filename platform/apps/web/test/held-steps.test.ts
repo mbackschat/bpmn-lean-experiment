@@ -63,7 +63,7 @@ test("a held Script says why it stopped and that another attempt runs it again, 
     .exec(html)?.[1];
   assert.ok(id !== undefined);
   assert.equal(html.split(`aria-describedby="${id}"`).length, 3);
-  const unnamed = render([script(1, "scriptVariableUnnamed")]);
+  const unnamed = render([script(1, "scriptVarUnnamed")]);
   assert.match(unnamed, /too long together to give a script all of them, so it got only those of the variables whose names are written out in it\. Write out the name of every variable that the script reads\./u);
   const both = render([held, script(2)]);
   assert.match(both, /calls the handler of the step again/u);

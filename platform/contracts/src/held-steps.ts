@@ -43,7 +43,7 @@ export const HeldStepReason = {
   ScriptThrew: ScriptFailure.Threw,
   ScriptTime: ScriptFailure.Time,
   ScriptValue: "scriptValue",
-  ScriptVariableUnnamed: "scriptVariableUnnamed",
+  ScriptVarUnnamed: "scriptVarUnnamed",
   StepFailed: "stepFailed",
   /** The step leads to a Script that names more text than the engine hands to one, or may name any. */
   TooMuchForScript: "tooMuchForScript",
