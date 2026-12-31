@@ -46,12 +46,13 @@ for (const [when, asked] of [
     await withDefinition(async ({ server, start, instances }) => {
       await server.restart(300);
       server.engine.fallSilent(asked);
-      assert.equal((await start("once")).status, 500);
-      assert.equal((await start("once")).status, 500);
+      for (const { status, body } of [await start("once"), await start("once")]) {
+        assert.deepEqual([status, (body as Readonly<{ error: Readonly<{ code: string }> }>).error.code], [503, "startUndecided"]);
+      }
       server.engine.answerAgain();
       const deadline = Date.now() + 5_000;
       let repeated = await start("once");
-      while ((repeated.status === 500 || repeated.status === 503) && Date.now() < deadline) repeated = await start("once");
+      while (repeated.status === 503 && Date.now() < deadline) repeated = await start("once");
       await server.restart();
       assert.deepEqual(await instances(), [instanceOf(repeated)]);
       assert.equal((await start("once")).status, 200);
