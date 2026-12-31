@@ -14,7 +14,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { createEngineHostRuntime } from "@bpmn-lean/engine-api";
 import {
-  decodeDefinitionDeployResult, decodeProcessInstanceStartResult, decodePublicIncidentSnapshot, decodeWorkTaskSnapshot, definitionVersionStartPath, incidentsPath, workTasksPath,
+  FailureDiagnosis, decodeDefinitionDeployResult, decodeProcessInstanceStartResult, decodePublicIncidentSnapshot, decodeWorkTaskSnapshot, definitionVersionStartPath, incidentsPath, workTasksPath,
 } from "@bpmn-lean/platform-contracts";
 import { EffectResultKind } from "@bpmn-lean/temporal-host/worker";
 
@@ -59,7 +59,8 @@ let temporal: Temporal | null = null;
 before(async () => {
   await withDatabase(base, async (sql) => await sql(`CREATE DATABASE ${databaseName}`));
   await migrate(database);
-  temporal = await startTemporal(join(directory, "temporal.db"));
+  // The development server takes 100 questions a second to its list; a server as it is installed takes these 10.
+  temporal = await startTemporal(join(directory, "temporal.db"), ["--dynamic-config-value", "frontend.namespaceRPS.visibility=10"]);
   await temporal.serve([mail]);
 });
 
@@ -105,6 +106,9 @@ test("among 500 open instances a new one, a step and an incident show in the lis
         const told_ = new Set(decodePublicIncidentSnapshot(body).incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId));
         return failing.every((id) => told_.has(id));
       });
+      const written = platform.output();
+      assert.ok(!written.includes(FailureDiagnosis.InstanceListRefused), "Temporal had room for each look of the recovery Worker");
+      if (written.includes(FailureDiagnosis.InstanceListSlow)) warn("a look at Temporal's list was too slow for the permitted age");
       told("incidents", { all: failing.length, afterMs: Math.round(performance.now() - from) });
     } finally {
       await runtime.close();

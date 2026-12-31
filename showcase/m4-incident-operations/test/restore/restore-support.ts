@@ -144,6 +144,8 @@ export type Platform = Readonly<{
   ask: (method: "GET" | "POST" | "PUT", path: string, body?: Body) => Promise<Answer>;
   /** Asks until `holds` takes the answer, and does `between` before each further question. */
   until: (path: string, what: string, holds: (body: unknown) => boolean, between?: () => Promise<void>) => Promise<unknown>;
+  /** What the server and the recovery Worker wrote so far. */
+  output: () => string;
 }>;
 
 /** Runs `use` with one server and one recovery Worker over the database, and stops both behind it. */
@@ -185,7 +187,7 @@ export async function withPlatform<Result>(connectionString: string, temporal: T
   };
   try {
     await until("/api/v1/definitions", "a server that answers", () => true);
-    return await use({ ask, until });
+    return await use({ ask, until, output: () => parts.map(({ output }) => output(Infinity)).join("\n") });
   } catch (error: unknown) {
     const state = await foundState(connectionString, ask);
     throw new Error([error instanceof Error ? error.message : String(error), state, ...parts.map(({ output }) => output())].join("\n"), { cause: error });
@@ -260,16 +262,16 @@ async function foundState(connectionString: string, ask: Platform["ask"]): Promi
   return lines.join("\n");
 }
 
-type Part = Readonly<{ process: ChildProcess; ended: Promise<void>; output: () => string; stop: () => Promise<void> }>;
+type Part = Readonly<{ process: ChildProcess; ended: Promise<void>; output: (characters?: number) => string; stop: () => Promise<void> }>;
 
 /** Runs a built program with the settings `environment` alone. */
 function run(program: string, environment: Readonly<Record<string, string>>): Part {
   const child = spawn(process.execPath, [fileURLToPath(new URL(program, root))], { env: { PATH: process.env.PATH, ...environment }, stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
-  for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text: string) => { output = `${output}${text}`.slice(-8_000); });
+  for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text: string) => { output = `${output}${text}`.slice(-400_000); });
   const ended = new Promise<void>((resolve) => { child.once("close", () => { resolve(); }).once("error", () => { resolve(); }); });
   return {
-    process: child, ended, output: () => `${program}:\n${output}`,
+    process: child, ended, output: (characters = 8_000) => `${program}:\n${output.slice(-characters)}`,
     stop: async () => {
       if (child.exitCode !== null || child.signalCode !== null) return;
       child.kill("SIGTERM");

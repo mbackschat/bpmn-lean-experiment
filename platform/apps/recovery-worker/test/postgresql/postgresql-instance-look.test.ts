@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 
 import { PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
-import { dueReadingsSql, endSilence, instanceLookDueSql, longestUnreadSql, PostgresqlInstanceLookRepository, recordLook, recordReading } from "@bpmn-lean/platform-recovery-runtime";
+import { dueReadingsSql, endSilence, instanceLookDueSql, longestUnreadSql, PostgresqlInstanceLookRepository, recordLook, recordPage, recordReading } from "@bpmn-lean/platform-recovery-runtime";
 import type { PostgresqlQuery } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
@@ -118,6 +118,33 @@ if (baseUrl === undefined) {
     const listed = ids.map((processInstanceId, index) => ({ processInstanceId, mark: index % 100 === 0 ? "run:2" : "run:1", listedAtEpochMs: 5_000 }));
     assert.equal(await recordLook(counting, null, { beganAtEpochMs: 5_000, endedAtEpochMs: 6_000, restsUntilEpochMs: 11_000, listed }), true);
     assert.deepEqual(changed, [1, 1, 50, 0]);
+
+    // The first page of the next look: while the last whole one is young only what moved is written, and else every instance of the page.
+    const page = (at: number) => ({ beganAtEpochMs: at, endedAtEpochMs: at, listed: listed.slice(0, 500).map((instance, index) => ({ ...instance, mark: index === 1 ? "run:3" : instance.mark, listedAtEpochMs: at })) });
+    for (const [at, rows] of [[19_000, 1], [21_000, 494], [22_000, 0]] as const) {
+      changed.length = 0;
+      await recordPage(counting, 5_000, page(at));
+      assert.deepEqual(changed, [1, 0, rows], String(at));
+    }
+  });
+
+  test("pages and looks of several recovery Workers at once wait for each other and never for ever", async () => {
+    const ids = Array.from({ length: 200 }, (_, index) => `instance-${String(index)}`);
+    for (const id of ids) {
+      await register(id);
+      await recordReading(runtime, { processInstanceId: id, readAtEpochMs: 1_000, mark: "run:1", listedMark: null, lookAgainAtEpochMs: null, incomplete: false, actionHeads: { work: 0, operate: 0 } });
+    }
+    const listedAt = (at: number) => (at % 2 === 0 ? ids : ids.toReversed()).map((processInstanceId) => ({ processInstanceId, mark: `run:${String(at)}`, listedAtEpochMs: at }));
+    await Promise.all(Array.from({ length: 24 }, async (_, index) => {
+      const at = 2_000 + index;
+      const told = { beganAtEpochMs: at, endedAtEpochMs: at, listed: listedAt(at) };
+      await runtime.transaction(async (session) => {
+        if (index % 3 === 0) await recordLook(session, null, { ...told, restsUntilEpochMs: at });
+        else await recordPage(session, null, told);
+      });
+    }));
+    const { rows } = await runtime.query({ text: "SELECT DISTINCT listed_mark, listed_at_epoch_ms::integer AS at FROM bpmn_platform.instance_readings" });
+    assert.deepEqual(rows, [{ listed_mark: "run:2023", at: 2_023 }], "the newest page stands, whoever wrote last");
   });
 
   test("a look that waits for a reading under way judges by what that reading stored", async () => {

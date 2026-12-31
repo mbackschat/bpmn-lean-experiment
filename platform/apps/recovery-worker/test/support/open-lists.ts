@@ -205,7 +205,7 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     pass: async (milliseconds: number) => {
       for (const [table, columns] of Object.entries({
         instance_look: ["began_at_epoch_ms", "rests_until_epoch_ms", "turn_at_epoch_ms", "unshown_since_epoch_ms", "put_back_at_epoch_ms"], engine_silence: ["since_epoch_ms"],
-        instance_readings: ["told_since_epoch_ms", "complete_again_at_epoch_ms", "unshown_since_epoch_ms", "read_at_epoch_ms", "unanswered_since_epoch_ms", "behind_since_epoch_ms", "read_again_at_epoch_ms", "look_again_at_epoch_ms", "history_whole_until_epoch_ms", "history_again_at_epoch_ms"],
+        instance_readings: ["told_since_epoch_ms", "listed_at_epoch_ms", "complete_again_at_epoch_ms", "unshown_since_epoch_ms", "read_at_epoch_ms", "unanswered_since_epoch_ms", "behind_since_epoch_ms", "read_again_at_epoch_ms", "look_again_at_epoch_ms", "history_whole_until_epoch_ms", "history_again_at_epoch_ms"],
         operate_reading_wishes: ["asked_at_epoch_ms"],
         work_instance_readings: ["unread_since_epoch_ms"], operate_instance_readings: ["unread_since_epoch_ms"],
       })) {

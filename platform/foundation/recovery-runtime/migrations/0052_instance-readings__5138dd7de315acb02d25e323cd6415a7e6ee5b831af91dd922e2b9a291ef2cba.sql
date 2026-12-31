@@ -43,9 +43,12 @@ CREATE TABLE bpmn_platform.instance_readings (
   told_since_epoch_ms bigint CHECK (told_since_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- When a reading first told a mark that the list lacks, NULL while it lacks none.
   unshown_since_epoch_ms bigint CHECK (unshown_since_epoch_ms BETWEEN 0 AND 9007199254740991),
-  -- What the last look that told something new found: the mark in the list, 'none' where the list showed the instance without one,
+  -- What the last look or page that told something new found: the mark in the list, 'none' where the list showed the instance without one,
   -- 'several' where it showed two at once, 'missing' where a whole look did not find it; NULL before the first.
   listed_mark text CHECK (length(listed_mark) > 0),
+  -- When the page of the list was asked for that last wrote listed_mark. A page asked for before it changes nothing here. A page writes it for
+  -- an instance at rest only where it would else count as old.
+  listed_at_epoch_ms bigint CHECK (listed_at_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- The listed_mark that the reading found: the list told nothing new for as long as both are the same.
   answered_mark text CHECK (length(answered_mark) > 0),
   -- Since when the stored reading may no longer be what the engine has, NULL while the list shows the mark that was read.
@@ -78,8 +81,8 @@ CREATE VIEW bpmn_platform.open_instances (process_instance_id) AS
   UNION
   SELECT process_instance_id FROM bpmn_platform.work_processes WHERE observation IN ('active', 'indeterminate');
 
--- Up to when each stored reading is known to be what the engine had. One that the list shows as unchanged was so at the last look, or
--- until the first step that the list is known to lack. While the engine answers nobody, nothing is known of later than the silence.
+-- Up to when each stored reading is known to be what the engine had. One that the list shows as unchanged was so at the last look or at the
+-- page that confirmed it since, or until the first step that the list is known to lack. While the engine answers nobody, nothing is known of later than the silence.
 -- A reading of a time to come is from before the clock was put back, so there is no telling its age: it counts as none.
 CREATE VIEW bpmn_platform.fresh_readings (process_instance_id, fresh_at_epoch_ms) AS
   SELECT reading.process_instance_id,
@@ -88,16 +91,20 @@ CREATE VIEW bpmn_platform.fresh_readings (process_instance_id, fresh_at_epoch_ms
     SELECT stored.process_instance_id,
       CASE
         WHEN stored.behind_since_epoch_ms IS NOT NULL THEN stored.behind_since_epoch_ms
-        WHEN look.shows_until_epoch_ms > stored.read_at_epoch_ms THEN look.shows_until_epoch_ms
-        ELSE stored.read_at_epoch_ms
+        WHEN stored.shown_at_epoch_ms <= stored.read_at_epoch_ms OR look.unshown_since_epoch_ms <= stored.read_at_epoch_ms THEN stored.read_at_epoch_ms
+        WHEN look.unshown_since_epoch_ms < stored.shown_at_epoch_ms THEN look.unshown_since_epoch_ms
+        ELSE COALESCE(stored.shown_at_epoch_ms, stored.read_at_epoch_ms)
       END AS fresh_at_epoch_ms
-    FROM bpmn_platform.instance_readings AS stored
-    LEFT JOIN (
-      SELECT CASE WHEN unshown_since_epoch_ms < began_at_epoch_ms THEN unshown_since_epoch_ms ELSE began_at_epoch_ms END AS shows_until_epoch_ms
-      FROM bpmn_platform.instance_look
-      WHERE began_at_epoch_ms <= floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint
-    ) AS look ON true
-    WHERE stored.read_at_epoch_ms <= floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint + 1000
+    FROM (
+      SELECT reading.process_instance_id, reading.read_at_epoch_ms, reading.behind_since_epoch_ms,
+        CASE WHEN reading.listed_at_epoch_ms <= clock.now_epoch_ms AND COALESCE(whole.began_at_epoch_ms < reading.listed_at_epoch_ms, true)
+          THEN reading.listed_at_epoch_ms ELSE whole.began_at_epoch_ms END AS shown_at_epoch_ms
+      FROM bpmn_platform.instance_readings AS reading
+      CROSS JOIN (SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint AS now_epoch_ms) AS clock
+      LEFT JOIN bpmn_platform.instance_look AS whole ON whole.began_at_epoch_ms <= clock.now_epoch_ms
+      WHERE reading.read_at_epoch_ms <= clock.now_epoch_ms + 1000
+    ) AS stored
+    LEFT JOIN bpmn_platform.instance_look AS look ON look.singleton
   ) AS reading
   LEFT JOIN bpmn_platform.engine_silence AS silence ON silence.singleton;
 

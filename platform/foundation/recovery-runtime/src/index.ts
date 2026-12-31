@@ -7,6 +7,8 @@ export * from "./postgresql-instance-readings.js";
 export * from "./postgresql-recovery-lease-store.js";
 export * from "./recovery-answer.js";
 export * from "./recovery-candidate-pager.js";
+export { RequestPace } from "./request-pace.js";
+export type { RequestPaceOptions } from "./request-pace.js";
 export * from "./recovery-contracts.js";
 export * from "./recovery-loop.js";
 export * from "./recovery-queue.js";

@@ -17,6 +17,8 @@ const observedAfter = "bpmn-projection-observed-after-epoch-ms";
 const stepsForOnePage = 20;
 /** No more steps under way than this, so that a slow machine gets fewer steps and no pile of them. */
 const underWayAtMost = 100;
+/** Its looks at Temporal's list are two pages at most, so four questions a second: beside the three of the platform the server's limit of 10 holds. */
+const lookPauseMs = 500;
 
 type Watched = {
   readonly id: string; readonly activation: number; readonly answeredMs: number;
@@ -100,7 +102,7 @@ export class WatchedSteps {
     const begunMs = performance.now();
     let isOver = false;
     const broken: unknown[] = [];
-    const looks = ([[250, async () => { await this.#look(); }], [500, async () => { await this.#askLists(); }], [500, async () => { await this.#askPages(); }]] as const)
+    const looks = ([[lookPauseMs, async () => { await this.#look(); }], [500, async () => { await this.#askLists(); }], [500, async () => { await this.#askPages(); }]] as const)
       .map(async ([pauseMs, look]) => { await this.#every(pauseMs, () => isOver, look).catch((error: unknown) => { broken.push(error); isOver = true; }); });
     for (let index = 0; index < count && !isOver; index += 1) {
       await delay(Math.max(0, begunMs + index * everyMs - performance.now()));

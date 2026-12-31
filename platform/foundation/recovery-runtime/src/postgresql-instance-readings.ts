@@ -2,7 +2,7 @@ import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-p
 import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { severalMarks } from "./instance-look.js";
-import type { InstanceLookRepository, WholeLook } from "./instance-look.js";
+import type { InstanceLookRepository, ListedPage, WholeLook } from "./instance-look.js";
 import { actionHeadsSql, mayHaveBeenChangedSinceSql } from "./later-actions.js";
 import type { ActionHeads } from "./later-actions.js";
 import type { RecoveryCause } from "./recovery-contracts.js";
@@ -35,6 +35,11 @@ const missedForAtMostMs = 600_000;
 const lookLateAfterMs = 30_000;
 /** A silence that was this long was an outage and not one instance that never answers, whose question another one refutes sooner. */
 const outageFromMs = 30_000;
+/**
+ * A page confirms an instance at rest in its own row only where nothing younger than this does, half of the 30 seconds that a server permits
+ * unless it is set otherwise. While looks are quick, the one row of the whole look tells of all of them, and no other is written.
+ */
+const confirmedAnewAfterMs = 15_000;
 
 const nowSql = "(SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint)";
 
@@ -76,9 +81,105 @@ export class PostgresqlInstanceLookRepository implements InstanceLookRepository 
     return { beganAtEpochMs: timeOrNull(row?.began_at_epoch_ms), nowEpochMs: time(row?.now_epoch_ms) };
   }
 
+  async writePage(after: number | null, page: ListedPage): Promise<void> {
+    await this.runtime.transaction(async (session) => { await recordPage(session, after, page); });
+  }
+
   async write(after: number | null, look: WholeLook): Promise<boolean> {
     return await this.runtime.transaction(async (session) => await recordLook(session, after, look));
   }
+}
+
+/**
+ * Whether the row `stored` has what a page showed that was asked for after the one of `told`, as another recovery Worker may have: an older
+ * page or look then changes nothing in it. A time to come is from before the clock was put back and counts for nothing.
+ */
+const hasNewerSql = (told: string): string =>
+  `COALESCE(stored.listed_at_epoch_ms > ${told} AND stored.listed_at_epoch_ms <= ${latestTimeSql(nowSql)}, false)`;
+
+/**
+ * The stored readings as `told`, each with what the list shows of it: `$1` to `$3` are the listed instances, `$4` is when the look
+ * began, `$5` when the look or page was there. A whole look tells of every reading, one page of its own instances alone.
+ */
+const toldSql = (isWhole: boolean): string => {
+  const at = "COALESCE(listed.listed_at_epoch_ms, CAST($4 AS bigint))";
+  return `listed (process_instance_id, mark, listed_at_epoch_ms) AS (
+    SELECT * FROM unnest($1::bytea[], $2::text[], $3::bigint[])
+  ), told AS (
+    SELECT stored.process_instance_id, COALESCE(listed.mark, '${Listed.Missing}') AS mark, ${at} AS listed_at_epoch_ms, ${hasNewerSql(at)} AS is_passed
+    FROM ${readingsTable} AS stored ${isWhole ? "LEFT " : ""}JOIN listed ON listed.process_instance_id = stored.process_instance_id
+  )`;
+};
+
+/** Since when the list lacks a step of any of these instances, `NULL` where it lacks none, by the newer of what is told and what is stored of each. */
+const missedSinceSql = `(
+  SELECT min(since_epoch_ms) FROM (
+    SELECT ${lackingSinceSql("newest.mark", "newest")} AS since_epoch_ms, newest.at_epoch_ms FROM (
+      SELECT stored.*, CASE WHEN told.is_passed THEN stored.listed_mark ELSE told.mark END AS mark,
+        CASE WHEN told.is_passed THEN stored.listed_at_epoch_ms ELSE told.listed_at_epoch_ms END AS at_epoch_ms
+      FROM ${readingsTable} AS stored JOIN told ON told.process_instance_id = stored.process_instance_id
+      WHERE stored.read_at_epoch_ms <= CAST($5 AS bigint) OR told.is_passed
+    ) AS newest
+  ) AS missed
+  WHERE since_epoch_ms < at_epoch_ms AND since_epoch_ms > CAST($4 AS bigint) - ${String(missedForAtMostMs)}
+)`;
+
+/**
+ * Stores in the rows of the readings what a look or a page tells that is new, `$6` being when the last whole look before it began. Of what
+ * was read it shows what the engine had when the list last showed the instance unchanged, so from then on the reading is behind. A page that
+ * was asked for before the instance was read may show less than the reading, so only the mark that was read is news in it, and the
+ * next look tells the rest. Of an instance that the list shows twice with different marks only a whole look tells anything.
+ */
+async function tellReadings(session: Pick<PostgresqlSession, "query">, after: number | null, look: ListedPage, isWhole: boolean): Promise<void> {
+  const isNews = `stored.listed_mark IS DISTINCT FROM told.mark
+    AND (told.mark = stored.read_mark OR stored.read_at_epoch_ms NOT BETWEEN told.listed_at_epoch_ms AND CAST($5 AS bigint))`;
+  const longAgo = `told.listed_at_epoch_ms - ${String(confirmedAnewAfterMs)}`;
+  const isDue = isWhole ? isNews : `CASE WHEN stored.listed_mark = '${severalMarks}' THEN false WHEN stored.listed_mark = told.mark THEN
+      ${lackingSinceSql("told.mark", "stored")} < told.listed_at_epoch_ms OR (
+        told.mark = stored.read_mark AND stored.read_at_epoch_ms < ${longAgo} AND COALESCE(stored.listed_at_epoch_ms < ${longAgo}, true)
+        AND NOT EXISTS (SELECT 1 FROM ${lookTable} WHERE began_at_epoch_ms >= ${longAgo} AND began_at_epoch_ms <= ${latestTimeSql(nowSql)})
+      )
+    ELSE ${isNews} END`;
+  await session.query({
+    text: `
+      WITH ${toldSql(isWhole)}
+      UPDATE ${readingsTable} AS stored
+      SET listed_mark = told.mark,
+          listed_at_epoch_ms = told.listed_at_epoch_ms,
+          behind_since_epoch_ms = CASE
+            WHEN told.mark = stored.read_mark THEN NULL
+            WHEN stored.behind_since_epoch_ms IS NOT NULL THEN stored.behind_since_epoch_ms
+            WHEN stored.listed_at_epoch_ms > stored.read_at_epoch_ms AND stored.listed_at_epoch_ms < told.listed_at_epoch_ms
+              AND COALESCE(CAST($6 AS bigint) < stored.listed_at_epoch_ms, true) THEN stored.listed_at_epoch_ms
+            WHEN stored.read_at_epoch_ms < CAST($6 AS bigint) AND CAST($6 AS bigint) < CAST($4 AS bigint) THEN CAST($6 AS bigint)
+            ELSE stored.read_at_epoch_ms
+          END,
+          unshown_since_epoch_ms = CASE WHEN stored.listed_mark = told.mark THEN stored.unshown_since_epoch_ms ELSE ${lackingSinceSql("told.mark", "stored")} END
+      FROM told
+      WHERE stored.process_instance_id = told.process_instance_id AND NOT told.is_passed AND (${isDue})
+    `,
+    values: [...listedColumns(look), look.beganAtEpochMs, look.endedAtEpochMs, after],
+  });
+}
+
+/**
+ * Stores what one page of the list tells of its own instances, in the caller's transaction, before the look is whole: what is new, and of
+ * the unchanged ones that they were so when the page was asked for. That a step is lacking counts at once; that none is lacking only
+ * a whole look can say, and so it does of an instance that is gone. The row of the look comes first here, too: of two that write at the same
+ * time the second waits there, and only its later statements see what the first one stored.
+ */
+export async function recordPage(session: Pick<PostgresqlSession, "query">, after: number | null, page: ListedPage): Promise<void> {
+  await session.query({ text: `INSERT INTO ${lookTable} (singleton) VALUES (true) ON CONFLICT (singleton) DO UPDATE SET singleton = true` });
+  await session.query({
+    text: `
+      WITH ${toldSql(false)}, missed (since_epoch_ms) AS (SELECT ${missedSinceSql})
+      UPDATE ${lookTable} AS look SET unshown_since_epoch_ms = missed.since_epoch_ms
+      FROM missed
+      WHERE missed.since_epoch_ms < look.unshown_since_epoch_ms OR (look.unshown_since_epoch_ms IS NULL AND missed.since_epoch_ms IS NOT NULL)
+    `,
+    values: [...listedColumns(page), page.beganAtEpochMs, page.endedAtEpochMs],
+  });
+  await tellReadings(session, after, page, false);
 }
 
 /**
@@ -92,9 +193,6 @@ export class PostgresqlInstanceLookRepository implements InstanceLookRepository 
  * since Temporal writes the steps of different instances in no order: by the hash of the identity into shards, each with a queue of its
  * own, 512 tasks side by side, and a failed one again after a pause of up to 3 minutes (Server 1.31.0, `common/util.go` and
  * `service/history/queues/executable.go`, read on 2026-12-31). An instance that the list has lost for good ages alone after 10 minutes.
- *
- * What was read shows only what the engine had at the look before, so from then on it is behind. A page that was asked for before
- * the instance was read may show less than the reading, so only the mark that was read is news in it, and the next look tells the rest.
  */
 export async function recordLook(session: Pick<PostgresqlSession, "query">, after: number | null, look: WholeLook): Promise<boolean> {
   const { rowCount } = await session.query({
@@ -109,20 +207,9 @@ export async function recordLook(session: Pick<PostgresqlSession, "query">, afte
   if (rowCount !== 1) return false;
   await session.query({
     text: `
-      WITH listed (process_instance_id, mark, listed_at_epoch_ms) AS (
-        SELECT * FROM unnest($1::bytea[], $2::text[], $3::bigint[])
-      ), known AS (
-        SELECT stored.*, COALESCE(listed.mark, '${Listed.Missing}') AS mark, COALESCE(listed.listed_at_epoch_ms, CAST($4 AS bigint)) AS listed_at_epoch_ms
-        FROM ${readingsTable} AS stored LEFT JOIN listed ON listed.process_instance_id = stored.process_instance_id
-        WHERE stored.read_at_epoch_ms <= CAST($5 AS bigint)
-      ), missed AS (
-        SELECT ${lackingSinceSql("known.mark", "known")} AS since_epoch_ms, listed_at_epoch_ms FROM known
-      )
+      WITH ${toldSql(true)}
       UPDATE ${lookTable}
-      SET unshown_since_epoch_ms = (
-            SELECT min(since_epoch_ms) FROM missed
-            WHERE since_epoch_ms < listed_at_epoch_ms AND since_epoch_ms > CAST($4 AS bigint) - ${String(missedForAtMostMs)}
-          ),
+      SET unshown_since_epoch_ms = ${missedSinceSql},
           put_back_at_epoch_ms = COALESCE(
             (SELECT max(older_since_epoch_ms) FROM bpmn_platform.operate_engine_population WHERE older_since_epoch_ms <= CAST($4 AS bigint)),
             CASE WHEN put_back_at_epoch_ms <= CAST($4 AS bigint) THEN put_back_at_epoch_ms END
@@ -130,31 +217,7 @@ export async function recordLook(session: Pick<PostgresqlSession, "query">, afte
     `,
     values: [...listedColumns(look), look.beganAtEpochMs, look.endedAtEpochMs],
   });
-  await session.query({
-    text: `
-      WITH listed (process_instance_id, mark, listed_at_epoch_ms) AS (
-        SELECT * FROM unnest($1::bytea[], $2::text[], $3::bigint[])
-      ), told AS (
-        SELECT known.process_instance_id, COALESCE(listed.mark, '${Listed.Missing}') AS mark,
-          COALESCE(listed.listed_at_epoch_ms, CAST($4 AS bigint)) AS listed_at_epoch_ms
-        FROM ${readingsTable} AS known LEFT JOIN listed ON listed.process_instance_id = known.process_instance_id
-      )
-      UPDATE ${readingsTable} AS stored
-      SET listed_mark = told.mark,
-          behind_since_epoch_ms = CASE
-            WHEN told.mark = stored.read_mark THEN NULL
-            WHEN stored.behind_since_epoch_ms IS NOT NULL THEN stored.behind_since_epoch_ms
-            WHEN stored.read_at_epoch_ms < CAST($6 AS bigint) AND CAST($6 AS bigint) < CAST($4 AS bigint) THEN CAST($6 AS bigint)
-            ELSE stored.read_at_epoch_ms
-          END,
-          unshown_since_epoch_ms = ${lackingSinceSql("told.mark", "stored")}
-      FROM told
-      WHERE stored.process_instance_id = told.process_instance_id
-        AND stored.listed_mark IS DISTINCT FROM told.mark
-        AND (told.mark = stored.read_mark OR stored.read_at_epoch_ms NOT BETWEEN told.listed_at_epoch_ms AND CAST($5 AS bigint))
-    `,
-    values: [...listedColumns(look), look.beganAtEpochMs, look.endedAtEpochMs, after],
-  });
+  await tellReadings(session, after, look, true);
   const { rowCount: deleted } = await session.query({
     text: `
       DELETE FROM ${readingsTable} AS stored
@@ -170,7 +233,7 @@ export async function recordLook(session: Pick<PostgresqlSession, "query">, afte
   return true;
 }
 
-function listedColumns({ listed }: WholeLook): readonly unknown[] {
+function listedColumns({ listed }: ListedPage): readonly unknown[] {
   return [
     listed.map(({ processInstanceId }) => Buffer.from(processInstanceId, "utf8")), listed.map(({ mark }) => mark ?? Listed.WithoutMark),
     listed.map(({ listedAtEpochMs }) => listedAtEpochMs),

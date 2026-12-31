@@ -104,6 +104,7 @@ import {
   handleStepStatistics,
   RecoveryWorkerFamily,
 } from "./family-loops.js";
+import { pacedListRequests } from "./list-requests.js";
 import type {
   RecoveryFamilyBinding,
   SupervisedRecoveryLoop,
@@ -325,10 +326,11 @@ function createDomainRecoveryBindings(
     ...enginePopulationLines(config, (line) => { process.stdout.write(line); }),
   });
   const instanceReleases = new InstanceReleaseService({ repository: releases, population: enginePopulation, engine: engine.processOperations });
+  const listRequests = pacedListRequests(engine.processOperations);
   const instanceSearch = new InstanceSearchService({
     askSetAside: async (sendBeforeEpochMs) => await instanceReleases.askSetAside(sendBeforeEpochMs),
     repository: new PostgresqlInstanceSearchRepository(database),
-    engine: engine.processOperations,
+    engine: listRequests.search,
     population: enginePopulation,
     recordedInstances: async (ids) => await confirmedRepository.recordedInstances(ids),
     version: async (processId, version) => await storedVersionRegistration(definitions, processId, version),
@@ -337,7 +339,7 @@ function createDomainRecoveryBindings(
   });
   const instanceLook = new InstanceLookService({
     repository: new PostgresqlInstanceLookRepository(database),
-    listRunning: async (page, sendBeforeEpochMs) => await engine.processOperations.instancesSince(null, page, sendBeforeEpochMs, true),
+    ...listRequests.look,
     everyMs: config.projectionRefreshAfterMs,
     reportSlowLook: () => { reportFailure(RecoveryWorkerFamily.InstancesLook, new DiagnosedFailure(FailureDiagnosis.InstanceListSlow)); },
   });

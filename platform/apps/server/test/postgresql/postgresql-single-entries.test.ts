@@ -79,7 +79,7 @@ if (baseUrl === undefined) {
       }
       await runtime.query({ text: `
         UPDATE bpmn_platform.instance_look SET began_at_epoch_ms = began_at_epoch_ms - 31000;
-        UPDATE bpmn_platform.instance_readings SET read_at_epoch_ms = read_at_epoch_ms - 31000;
+        UPDATE bpmn_platform.instance_readings SET read_at_epoch_ms = read_at_epoch_ms - 31000, listed_at_epoch_ms = listed_at_epoch_ms - 31000;
       ` });
       assert.equal(await openInstances(), withEntries.length);
       // A server shares a reading for two seconds, and the statements above changed the times of what it read.
