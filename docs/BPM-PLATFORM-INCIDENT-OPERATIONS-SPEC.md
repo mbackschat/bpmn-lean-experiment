@@ -558,8 +558,9 @@ type PublicFailingInstances = DeepReadonly<{
       known: boolean;
       stands: (
         | { cause: "gone" | "shardLost" | "actionFailed" | "stepWaits" | "deploymentWaits"; since: string | null }
-        /** The instance is `null` where the platform has no record of it; `others` counts those more that the engine knows by now. */
-        | { cause: "instanceSilent"; since: string; instance: PublicProcessInstanceIdentity | null; others: number }
+        /** The instance is `null` where the platform has no record of it; `others` counts those more that the engine knows by now; `message` is the Message that waits for it, null where it is a Signal. */
+        | { cause: "instanceSilent"; since: string; instance: PublicProcessInstanceIdentity | null; others: number;
+            message: { process: { processId: string; version: number } | null; messageId: string | null } | null }
       )[];
       /** How many instances wait for a Message or a Signal and at how many addresses, and how many the engine takes; null where it did not tell. */
       waiting: { instances: { held: number; limit: number }; addresses: { held: number; limit: number } } | null;
@@ -578,6 +579,20 @@ type PublicFailingInstances = DeepReadonly<{
         receiver: { kind: "waits" | "mayWait"; instance: PublicProcessInstanceIdentity | null } | { kind: "start"; processId: string | null } | { kind: "mayStart" };
         sender: PublicProcessInstanceIdentity | null;
       }[];
+      /** The Messages refused because an instance did not answer, one for each instance, version and Message, the last one first; at most 16. */
+      unansweredMessages: {
+        instance: PublicProcessInstanceIdentity | null;
+        process: { processId: string; version: number } | null;
+        /** The ID in the model; `null` for a Message that was sent by its name. */
+        messageId: string | null;
+        refused: number;
+        first: string;
+        last: string;
+        /** Since when the engine is past the instance; `null` while it is not since `last`. */
+        answered: string | null;
+      }[];
+      /** Since when the engine counts them; `null` where nobody does. */
+      unansweredSince: string | null;
     };
   };
 }>;
@@ -606,8 +621,14 @@ The engine can stand without failing at a step, as where it waits for a part tha
 - **Signals that failed at their receiver.** Each instance that a thrown Signal reaches takes its next steps on its own ([CIB-INT-0033](CIB-BPMN-RELATION-REGISTER.md#cib-int-0033--cib-commits-every-receiver-of-one-stimulus-in-one-transaction)). Where they fail, the instance stands as if no Signal had come, a Process that the Signal should start does not exist, and the thrower went on without hearing of it. The page tells for 30 days, of the newest eight causes that the engine remembers, one line for each: the last receiver, the Event it waited at or should begin with, why in fixed words, how often, the first and the last time, and the instance that threw the last one. The engine's own code is not told, since the words are what a person can act on. The version is told, so that a failure of a corrected version is another line than one of the version before; where the engine does not tell it within five seconds, or has lost it, a start is named by its Process ID alone. An instance that waits in a called Process is named as the instance that was started, which has the page. The version is that instance's too, also where the Event stands in another file's Process, so the page tells to correct and deploy that file first and then its callers, which keep the version they call until they are deployed again. Equal element IDs in several called files, or in two versions of one, are one cause to the engine, and the page says that such a line counts them together. The other receivers of a cause are not named and the instance search does not know a step, so the page says that every instance of the version that waits at the same step may be one of them. Fewer than eight lines stand where names are long, and a cause that gave way begins to count anew. Product 2 can neither change an instance's data nor send a Signal, and the page says so: a waiting instance can be helped where one of its open tasks enters what is missing, else a corrected version is deployed, the instance cancelled and its work started again. The page of an instance tells the same while the instance is the last receiver named, so an instance without that note may have missed a Signal too. The two times come from the clocks of the servers that run the engine; where one is set back, the last time stays at the later one it had.
 - **A Process that may have had to start.** Where the engine [lost the current version](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#lost-deployments) of a Process, nobody knows which Signals start it. A Signal that an instance throws reaches everybody else then, and the same list has a line of the kind `mayStart`: a Process may not have been started, and which one the engine cannot say. It counts every Signal that instances throw meanwhile, whether or not it would start that Process, so the page asks a person to judge it, and to deploy the Process again, which ends it.
 - **An instance that did not answer.** The engine asks each instance that may wait for a thrown Signal. One that [does not answer](kernel/ARCHITECTURE-SPEC.md#population-ingress), as one that the present release cannot run on, would keep every later Message and Signal waiting, so the engine goes on without it after at least ten minutes, longer with many such instances. For an hour after that, it waits for only two attempts, as long as no more instances are silent than it gave up before, and then an instance with nothing wrong can be among them, if the engine had too much to do, if broken instances beside it took the time, or if it only waited to be [rebuilt](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#one-rebuild-at-a-time) in another engine Worker. For one that waits for that in the Worker that asks, the engine waits longer, about half an hour in all for the Signals after one restart. The same list has a line of the kind `mayWait` with the reason `noAnswer`. It counts how often an instance was left out, so three instances that missed two Signals each count six, and it names the last instance alone. The page says both, since it cannot tell the others. The log of the engine Worker can: it has a line for each of ten instances at most each time some are left out, with the Workflow and the Process instance, and one line with the number of the rest. The name of the Signal is not there, since an expression can make it of an instance's data. Whether they waited for the Signal nobody knows. An instance that did wait needs the Signal once more, which only an instance that comes to the sending step brings, and which may also start new instances.
+- **Messages refused because an instance did not answer.** Whether an instance waits for a Message only the instance can tell. While one [does not answer](kernel/ARCHITECTURE-SPEC.md#population-ingress), every Message with the same ID to its version is refused with `host.population.receiverUnanswered`, also those for other customers, and nothing changes. The sender reads that an instance did not answer and that the Incidents page names it. The page has one line for each instance, version and Message: which instance, which Message, how often, the last time, and whether further ones are refused too or since when the engine is past the instance. It never calls the instance broken, since a healthy one that waits to be rebuilt in another engine Worker looks the same. While a Message still waits for such an instance, the text of the standing engine names that Message too. The limits:
+  - The engine keeps the lines in memory and begins anew with each new Run of its ingress, so an empty list proves nothing about the time before `unansweredSince`, which the page tells.
+  - The key, the value, the command ID and the name of the Message are not told. The ID is told only where the Message was sent by its channel, as the platform sends it: a name can come from an instance's data ([CIB-INT-0024](CIB-BPMN-RELATION-REGISTER.md#cib-int-0024--a-message-name-given-by-an-expression-is-resolved-when-its-subscription-opens)). Such a line says "A Message".
+  - Whether an instance answers again shows only once the engine asks it, as with the next such Message, or once the instance reaches the engine by itself.
+  - Only the newest 16 lines are kept. Where a release broke many instances, the list shows that it is the release, and helps nobody to a delivery.
+  - A line whose instance the engine is past goes 30 days after the last refusal; one that still holds Messages up stays.
 
-The page does not say that there are no incidents while it shows a Signal of either list. Unlike a [stopped instance](#an-instance-that-stopped-without-an-end), which stands for ever, such a line goes after 30 days.
+The page does not say that there are no incidents while it shows such a line or a Signal of either list. Unlike a [stopped instance](#an-instance-that-stopped-without-an-end), which stands for ever, a Signal's line goes after 30 days.
 
 ### The engine of this environment
 
