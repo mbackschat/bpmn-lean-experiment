@@ -9,12 +9,18 @@
  * - `single`: 300 small cold instances asked one after the other, the measurement behind `workflowPolls` (29 December 2026: 3.2 s with
  *   eight polls, 16 s with one); and one Run of tiny steps with a large state.
  *
+ * - `places-new`, `places-beside`: which Runs a new Worker has under way at a time, by which kind of poll each came and how long it
+ *   kept its place (`probe/watch.ts`): twelve cold Runs at once, and three beside sixty starts; with two places for good and with
+ *   today's forty, which the watching supplier hands out itself.
+ * - `cures`: one cold Run beside a state of four sizes, rebuilt with the bundle before the two cures, with the first and with both.
+ *
  * Every figure ends green, a Run that was not rebuilt in time included. Red is only a fault of the measurement. The Service Task
  * `Hold` keeps each Run from continuing as new, but none is longer than an ordinary one at its end. A Run is woken by a Signal
  * that its Workflow does not know, the only Events it gets, so its attempts are not set back meanwhile.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { cpus, loadavg } from "node:os";
 import { after, before, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -28,12 +34,14 @@ import { createCachedLocalEnvironment, type RunHistoryEvent } from "@bpmn-lean/t
 import { EffectResultKind, createHostActivities, loadWorkflowBundle, workflowPolls, type EffectResult } from "@bpmn-lean/temporal-host/worker";
 
 import { Places, tunerOf } from "../probe/places.ts";
+import { account, momentAt, placesOf, Watch } from "../probe/watch.ts";
 import type { JsonValue } from "../src/port.ts";
 import { instanceId } from "./fixtures/capacity-journey.ts";
 import { quiet, quietVariables, shortCommand, shortInstance, smallStepsBeside } from "./fixtures/rebuild-models.ts";
 
 const load = async <Module>(name: string): Promise<Module> => await import(new URL(`../dist/${name}.js`, import.meta.url).href) as Module;
-const { canonicalBytes } = await load<typeof import("../src/capacity.ts")>("capacity");
+const { canonicalBytes, readPages } = await load<typeof import("../src/capacity.ts")>("capacity");
+const { canonicalJson } = await load<typeof import("../src/canonical-json.ts")>("canonical-json");
 const { openEngineWorker } = await load<typeof import("../src/engine-worker.ts")>("engine-worker");
 const { handlerQueue } = await load<typeof import("../src/handler-queue.ts")>("handler-queue");
 const { publicationQuery, stateQuery } = await load<typeof import("../src/protocol.ts")>("protocol");
@@ -44,8 +52,8 @@ const [KiB, MiB] = [1_024, 1_048_576];
 const ordinaryEvents = 3_300;
 /** The server counts a Worker's own queue as left once nobody asked there for 10 s, and offers the Task to all (1.31.2). */
 const leftAloneMs = 12_000;
-/** The job's process has 960 s; what is not rebuilt by then is told as such. */
-const lastWordMs = 900_000;
+/** The job's process has 720 s; what is not rebuilt by then is told as such. */
+const lastWordMs = 690_000;
 const effect = { protocol: "urn:bpmn-lean:effect-protocol:activity-v1", operation: "urn:bpmn-lean:effect-operation:probe-v1" };
 const queue = `rebuilds-${randomUUID()}`;
 const processor = `${String(cpus().length)} x ${cpus()[0]?.model ?? "?"}`;
@@ -56,6 +64,7 @@ const suppliers = {
   "rule from one": () => new Places(1),
   "rule from two": () => new Places(2),
   "always two": () => new Places(2, 2),
+  "today's forty, watched": () => new Places(40, 40),
 } as const;
 type Variant = keyof typeof suppliers;
 const others = ["rule from one", "rule from two", "always two"] as const;
@@ -73,6 +82,8 @@ let client: ProcessClient;
 let beside: Readonly<{ stop: () => Promise<void> }>;
 let engine: Readonly<{ stop: () => Promise<void> }> | undefined;
 let places: Places | null = null;
+let watch = new Watch();
+type Bundle = Awaited<ReturnType<typeof loadWorkflowBundle>>;
 const never = Promise.withResolvers<EffectResult>();
 const faults: string[] = [];
 
@@ -89,11 +100,14 @@ const serve = (worker: { run(): Promise<void>; shutdown(): void }, name: string)
 const activities = () => createHostActivities({ scriptTimeoutMs: 1_000, handlerTimeoutMs: 1_800_000, effects: () => never.promise });
 
 /** A Worker with an empty cache in place of the one before. */
-async function begin(variant: Variant): Promise<void> {
+async function begin(variant: Variant, bundle?: Bundle): Promise<void> {
   assert.equal(engine, undefined);
   places = suppliers[variant]();
-  engine = serve(await openEngineWorker({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: await loadWorkflowBundle(),
-    activities: activities(), ...workflowPolls, ...(places === null ? {} : { tuner: tunerOf(places) }) }), "the engine's Worker");
+  const worker = await openEngineWorker({ connection: environment.nativeConnection, taskQueue: queue, workflowBundle: bundle ?? await loadWorkflowBundle(),
+    activities: activities(), ...workflowPolls, ...(places === null ? {} : { tuner: tunerOf(places) }) });
+  watch = new Watch();
+  watch.attach(worker);
+  engine = serve(worker, "the engine's Worker");
 }
 async function end(): Promise<void> {
   await engine?.stop();
@@ -222,17 +236,61 @@ const words = (rebuilt: readonly Rebuilt[], untilMs: number): string => {
 };
 const seen = (): string => places === null ? "" : `; places: ${places.summary()}`;
 
+const queueKinds: Readonly<Record<string, string>> = { "1": "shared", "2": "own", TASK_QUEUE_KIND_NORMAL: "shared", TASK_QUEUE_KIND_STICKY: "own" };
+type Scheduled = Readonly<{ attempt?: number | null; taskQueue?: Readonly<{ kind?: unknown }> | null }>;
+
+/**
+ * One row for each Workflow Task of `chains` since `zero`, both clocks read at one moment, and what holds for all of them together.
+ * `poll` is the kind of poll that held the place, `server` the queue the Run's own history names for the Task, which the server
+ * writes for the last attempt alone. The place belongs to the row for certain only where `of` is 1.
+ */
+async function table(label: string, chains: readonly Chain[], stands: readonly { readonly events: number }[], zero: number): Promise<void> {
+  const until = performance.now();
+  const record = places?.record.filter(({ releasedAt }) => releasedAt === null || releasedAt > zero) ?? [];
+  const stretches = watch.stretches.filter(({ endedAt }) => endedAt === null || endedAt > zero);
+  const placed = placesOf(stretches, record);
+  const at = (time: number | null | undefined): string => time == null ? "-" : ((time - zero) / 1_000).toFixed(2);
+  const rows: string[][] = [["Run", "poll", "of", "history", "Events", "given", "used", "begun", "in thread", "till", "ended", "released", "thread s", "activations", "cold then", "places then", "server", "attempt", "ended how"]];
+  const mine = new Map(chains.map(({ runId }, index) => [runId, index] as const));
+  const histories = await Promise.all(chains.map((chain, index) => eventsAfter(chain, stands[index]!.events)));
+  for (const stretch of stretches.filter(({ runId }) => mine.has(runId)).slice(0, 40)) {
+    const index = mine.get(stretch.runId)!;
+    const history = histories[index]!;
+    const started = history.find(({ eventId }) => Number(eventId) === stretch.toEvent);
+    const answered = history.find((event) => Number(event.workflowTaskCompletedEventAttributes?.startedEventId ?? event.workflowTaskTimedOutEventAttributes?.startedEventId) === stretch.toEvent);
+    const scheduled = history.findLast(({ eventId }) => Number(eventId) < stretch.toEvent && eventId !== started?.eventId) as { readonly workflowTaskScheduledEventAttributes?: Scheduled } | undefined;
+    const task = scheduled?.workflowTaskScheduledEventAttributes;
+    const found = placed.get(stretch);
+    const then = momentAt(stretch.beganAt, stretches, record);
+    rows.push([String(index + 1), found === undefined ? "none" : found.place.shared ? "shared" : "own", String(found?.among ?? 0),
+      found === undefined ? "-" : found.place.partial === true ? "part" : "full", `${String(stretch.fromEvent)}-${String(stretch.toEvent)}`,
+      at(found?.place.givenAt), at(found?.place.usedAt), at(stretch.beganAt), at(stretch.threadFrom), at(stretch.threadTo), at(stretch.endedAt), at(found?.place.releasedAt),
+      (stretch.threadMs / 1_000).toFixed(2), String(stretch.activations), String(then.cold), `${String(then.shared)}+${String(then.own)}`,
+      queueKinds[String(task?.taskQueue?.kind)] ?? "-", String(task?.attempt ?? "-"),
+      stretch.failed ?? (answered === undefined ? "no answer in the history" : answered.workflowTaskCompletedEventAttributes == null ? "timed out" : "completed")]);
+  }
+  const widths = rows[0]!.map((_, column) => Math.max(...rows.map((row) => row[column]!.length)));
+  const { most, mostShared, mostOwn, withoutMs } = account(stretches, record, until);
+  const others = stretches.filter(({ runId }) => !mine.has(runId));
+  const kinds = (of: typeof stretches): string => `${String(of.filter((one) => placed.get(one)?.place.shared === true).length)} by shared, ${String(of.filter((one) => placed.get(one)?.place.shared === false).length)} by own polls, ${String(of.filter((one) => !placed.has(one)).length)} by none`;
+  say(`places: ${label}: at most ${String(most.cold)} cold Runs under way, first at ${at(most.at)} s, with ${String(most.shared)} shared and ${String(most.own)} own places in use then; ` +
+    `at most ${String(mostShared)} shared and ${String(mostOwn)} own places in use at any time; more Runs than places in use for ${inSeconds(withoutMs)} s; ` +
+    `cold Tasks ${kinds(stretches.filter(({ cold }) => cold))}; ${String(others.length)} other Tasks, ${kinds(others)}; ${String(watch.evictions)} taken out of memory`);
+  process.stdout.write(`${rows.map((row) => `TABLE ${row.map((cell, column) => cell.padStart(widths[column]!)).join(" | ")}`).join("\n")}\n`);
+}
+
 /** `chains` wake while no Worker runs, and a new one finds them all. */
-async function restart(label: string, variant: Variant, chains: readonly Chain[], withinMs: number): Promise<void> {
+async function restart(label: string, variant: Variant, chains: readonly Chain[], withinMs: number, tabled = false): Promise<void> {
   await end();
   await sleep(leftAloneMs);
   const stands = await Promise.all(chains.map(describe));
   await wake(chains);
   await begin(variant);
-  const from = Date.now();
+  const [from, zero] = [Date.now(), performance.now()];
   const until = Math.min(from + withinMs, from + lastWordMs - process.uptime() * 1_000);
   const rebuilt = await watched(chains, stands, from, until);
   say(`restart: ${label}, ${variant}: ${words(rebuilt, until - from)}${seen()}`);
+  if (tabled) await table(`${label}, ${variant}`, chains, stands, zero);
 }
 
 /** `chains` wake at a Worker that has none of them in memory and as many polls open as it lets itself have. */
@@ -290,12 +348,12 @@ async function warm(variant: Variant, program: JsonValue): Promise<readonly stri
 }
 
 /** At a warm Worker `cold` wake, and a moment later sixty instances start and one in memory after the other gets its command. */
-async function besides(variant: Variant, cold: readonly Chain[], program: JsonValue): Promise<void> {
+async function besides(variant: Variant, cold: readonly Chain[], program: JsonValue, tabled = false): Promise<void> {
   await end();
   await sleep(leftAloneMs);
   const inMemory = await warm(variant, program);
   const stands = await Promise.all(cold.map(describe));
-  const from = Date.now();
+  const [from, zero] = [Date.now(), performance.now()];
   await wake(cold);
   await sleep(300);
   let over = false;
@@ -315,6 +373,42 @@ async function besides(variant: Variant, cold: readonly Chain[], program: JsonVa
   await commands;
   say(`beside ${String(cold.length)} cold, ${variant}: 60 starts ${spread(begun.tookMs)}${failures(begun.failed)}; the first command ${inSeconds(commandsMs[0] ?? 0)} s, all ${String(commandsMs.length)} ${spread(commandsMs)}; ` +
     `${words(rebuilt, 240_000)}${seen()}`);
+  if (tabled) await table(`${String(cold.length)} cold beside 60 starts, ${variant}`, cold, stands, zero);
+}
+
+const bundleNames = ["before", "sorting left out", "both cures"] as const;
+
+/** One Run beside `groups` times `perGroup` open tasks, rebuilt once with each of the bundles that the job made. */
+async function cured(groups: number, perGroup: number): Promise<void> {
+  const folder = process.env["REBUILD_BUNDLES"] ?? assert.fail("REBUILD_BUNDLES names the folder of the bundles");
+  const bundles = await Promise.all(["before", "a", "both"].map(async (name) => JSON.parse(await readFile(`${folder}/${name}.json`, "utf8")) as Bundle));
+  assert.equal(new Set(bundles.map(({ code }) => code)).size, bundles.length, "the bundles are three different ones");
+  await end();
+  await begin("today", bundles[2]!);
+  const [chain] = await filled(1, await smallStepsBeside(groups, perGroup), ordinaryEvents, 200_000);
+  let first: unknown;
+  for (const [index, bundle] of bundles.entries()) {
+    await end();
+    await sleep(leftAloneMs);
+    const stand = await describe(chain!);
+    await wake([chain!]);
+    await begin("today", bundle);
+    const from = Date.now();
+    const [rebuilt] = await watched([chain!], [stand], from, Math.min(from + 90_000, from + lastWordMs - process.uptime() * 1_000));
+    const failed = (await eventsAfter(chain!, stand.events)).filter((event) => (event as { workflowTaskFailedEventAttributes?: unknown }).workflowTaskFailedEventAttributes != null).length;
+    const stretch = watch.stretches.find(({ cold }) => cold);
+    // The state as each step measures it.
+    const state = await readPages((at) => handle(chain!).query(stateQuery, at));
+    const bytes = canonicalBytes(state);
+    assert.equal(bytes, Buffer.byteLength(canonicalJson(state)));
+    const answers = { state, view: await client.hostView(chain!.id), published: await handle(chain!).query(publicationQuery, 0, 100) };
+    first ??= answers;
+    assert.deepEqual(answers, first, `the answers with "${bundleNames[index]!}"`);
+    assert.equal(failed, 0, `a Workflow Task failed with "${bundleNames[index]!}"`);
+    say(`cures: ${String(groups * perGroup)} open tasks, state ${String(Math.round(bytes / KiB))} KiB, ${bundleNames[index]!}: ` +
+      `Task ${rebuilt!.taskMs === null ? "NOT WITHIN 90 s" : `${inSeconds(rebuilt!.taskMs)} s`}, in the Workflow thread ${stretch === undefined ? "?" : inSeconds(stretch.threadMs)} s for ${String(stretch?.activations ?? 0)} activations; ` +
+      `same state, view and publications as before, ${String(bytes)} bytes with and without sorting; attempts ${String(rebuilt!.attempt)}`);
+  }
 }
 
 const run = (name: string, work: () => Promise<void>): void => {
@@ -358,6 +452,21 @@ if (["twelve-today", "twelve-new", "twelve-warm", "six"].includes(part)) {
       say(`500 starts, ${variant}: all answered after ${inSeconds(performance.now() - at)} s, ${spread(tookMs)}${failures(failed)}${seen()}`);
     }
   });
+} else if (part === "places-new") {
+  run("the places of twelve cold Runs", async () => {
+    await begin("today");
+    const chains = await filled(12, await ordinary(), ordinaryEvents, 300_000);
+    // Last, since its Worker still works on what nobody waits for.
+    for (const variant of ["always two", "always two", "today's forty, watched"] as const) await restart("12 at once", variant, chains, 150_000, true);
+  });
+} else if (part === "places-beside") {
+  run("the places of three cold Runs beside starts", async () => {
+    await begin("today");
+    const [cold, short] = [await filled(3, await ordinary(), ordinaryEvents, 300_000), await shortInstance()];
+    for (const variant of ["always two", "always two", "today's forty, watched"] as const) await besides(variant, cold, short, true);
+  });
+} else if (part === "cures") {
+  for (const [groups, perGroup] of [[0, 0], [2, 35], [4, 50], [4, 58]] as const) run(`the cures beside ${String(groups * perGroup)} open tasks`, () => cured(groups, perGroup));
 } else if (part === "single") {
   run("small cold instances one after the other", async () => {
     await begin("today");

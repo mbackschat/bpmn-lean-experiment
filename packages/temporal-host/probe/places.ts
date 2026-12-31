@@ -10,7 +10,16 @@ import type { CustomSlotSupplier, SlotPermit, TunerHolder, WorkflowSlotInfo } fr
 
 const rule = { shortMs: 500, longMs: 2_000 } as const;
 
-interface Place extends SlotPermit { readonly shared: boolean; usedAt: number | null }
+/** One place, from when a poll got it to when it came back; all times are `performance.now()`. */
+export interface Place extends SlotPermit {
+  /** Whether a poll of the queue that all Workers share holds it; otherwise one of the Worker's own queue. */
+  readonly shared: boolean;
+  readonly givenAt: number;
+  usedAt: number | null;
+  /** What the SDK says of the Task when it uses the place: its history begins where the Worker's memory of the Run ends. */
+  partial: boolean | null;
+  releasedAt: number | null;
+}
 interface Waiting { readonly take: (place: Place) => void }
 
 export class Places implements CustomSlotSupplier<WorkflowSlotInfo> {
@@ -20,6 +29,8 @@ export class Places implements CustomSlotSupplier<WorkflowSlotInfo> {
   readonly #held = new Set<Place>();
   readonly #waiting = new Set<Waiting>();
   #places: number;
+  /** Every place given, in order, for `watch.ts`. */
+  readonly record: Place[] = [];
   /** The most Tasks of the shared queue that ran at a time, since the last `summary`. */
   #mostRunning = 0;
   #longest = 0;
@@ -45,14 +56,16 @@ export class Places implements CustomSlotSupplier<WorkflowSlotInfo> {
   /** Only a Task that the server hands over with an answer asks this way; the engine asks for none. */
   tryReserveSlot(): SlotPermit | null { return null; }
 
-  markSlotUsed({ permit }: { readonly permit: SlotPermit }): void {
+  markSlotUsed({ permit, slotInfo }: { readonly permit: SlotPermit; readonly slotInfo: WorkflowSlotInfo }): void {
     (permit as Place).usedAt = performance.now();
+    (permit as Place).partial = slotInfo.isSticky;
     this.#mostRunning = Math.max(this.#mostRunning, [...this.#held].filter(({ shared, usedAt }) => shared && usedAt !== null).length);
   }
 
   releaseSlot({ permit }: { readonly permit: SlotPermit }): void {
     const place = permit as Place;
     this.#held.delete(place);
+    place.releasedAt = performance.now();
     const took = place.usedAt === null ? null : performance.now() - place.usedAt;
     if (took !== null) this.#longest = Math.max(this.#longest, took);
     if (took !== null && took > rule.longMs) this.#places = this.#floor;
@@ -68,8 +81,9 @@ export class Places implements CustomSlotSupplier<WorkflowSlotInfo> {
   }
 
   #take(shared: boolean): Place {
-    const place: Place = { shared, usedAt: null };
+    const place: Place = { shared, givenAt: performance.now(), usedAt: null, partial: null, releasedAt: null };
     this.#held.add(place);
+    this.record.push(place);
     return place;
   }
 
