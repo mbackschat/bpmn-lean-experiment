@@ -414,7 +414,21 @@ The Incidents page names an instance that the engine waits for and that does not
 It is this case if the page still names the same instance, and no other beside it, after an hour, and the log of the engine Worker has the line “an instance does not say which Signals it threw; its history is read for them”. The line names the Workflow of the instance.
 
 1. **Let the release that the instance ran under before serve it once.** Stop all engine Workers of the present release first, then start those of the one before, and never run both at once. As soon as the page names the instance no more, its Signals are on their way, and you can change back in the same order. If the page says instead that the engine gave no answer, its server is newer than these Workers and cannot tell. Then look in Temporal: the Signals are on their way once the Workflow `runPopulationIngress` has no pending Activity `readPopulationIntents` any more. Nothing is lost so.
-2. **Only if that is not possible, remove the instance in Temporal:** `temporal workflow delete --workflow-id` with the Workflow ID from that line, and with your address and Namespace. This ends the instance with its open tasks, and gives up its Signals: whoever waits for them goes on waiting. To terminate it is not enough, since the engine then still finds what is left of it and waits on. Remove no other Workflow, above all none of the engine's own, since [nothing takes their place](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#what-the-ingress-says-of-itself). The engine goes on some minutes later, and its log says that Temporal holds the instance no more. In Product 2 it is then one that [Temporal does not know](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-temporal-does-not-know), and can be released there.
+2. **Only if that is not possible, delete the instance in Temporal.** What is lost for good: the instance with its open tasks and its history in Temporal, and the Signals that it still owes. Whoever waits for them goes on waiting. To terminate it is not enough, since the engine then still finds what is left of it and waits on. Delete no other Workflow, above all none of the engine's own, since [nothing takes their place](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#what-the-ingress-says-of-itself).
+
+   Put in the Workflow ID from that line, and the address and the Namespace that the engine Workers use. With TLS, an API key or Compose it needs [a little more](../platform/apps/server/README.md#a-start-whose-outcome-stays-unknown). It does not ask whether you are sure:
+
+   ```sh
+   temporal workflow delete --address ADDRESS --namespace NAMESPACE --workflow-id 'WORKFLOW ID'
+   ```
+
+   Temporal takes the order at once and carries it out later, mostly within a minute. It is done once this answers that the Workflow was not found:
+
+   ```sh
+   temporal workflow describe --address ADDRESS --namespace NAMESPACE --workflow-id 'WORKFLOW ID'
+   ```
+
+   The engine goes on within some minutes after that, and its log says that Temporal holds the instance no more. In Product 2 it is then one that [Temporal does not know](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-temporal-does-not-know), and can be released there.
 
 ## Timer starts
 
