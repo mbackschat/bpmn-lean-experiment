@@ -97,6 +97,8 @@ type Drawn = Readonly<{
   onChange?: (event: object) => void;
   onPress?: () => void;
   type?: string;
+  ref?: unknown;
+  afterwards?: unknown;
 }>;
 
 function elementsOf(node: ReactNode): readonly Drawn[] {
@@ -152,5 +154,12 @@ test("another instance is started after “Start another”, or with a changed v
   await press("Start version 1");
   await press("Start version 1");
   assert.deepEqual(sent, ["start-1", "start-2", "start-3"]);
+  page.leave();
+});
+
+test("the start panel gives the notice the business key field to go on to", () => {
+  const { page } = startPage();
+  const drawn = elementsOf(page.result);
+  assert.equal(drawn.find((element) => element.afterwards !== undefined)!.afterwards, drawn.find((element) => element.type === "text" && element.ref !== undefined)!.ref);
   page.leave();
 });

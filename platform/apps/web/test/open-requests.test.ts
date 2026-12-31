@@ -179,7 +179,7 @@ test("a first start that the server refuses is not kept as one without an answer
   assert.equal(open(new OpenRequests(storage)).length, 1);
 });
 
-type Drawn = Readonly<{ children?: ReactNode; name?: string; onChange?: (event: object) => void; onPress?: () => void; onSubmit?: (event: object) => void; type?: unknown }>;
+type Drawn = Readonly<{ children?: ReactNode; name?: string; onChange?: (event: object) => void; onPress?: () => void; onSubmit?: (event: object) => void; type?: unknown; tabIndex?: number; ref?: { current: unknown }; afterwards?: unknown }>;
 
 function elementsOf(node: ReactNode): readonly Drawn[] {
   if (Array.isArray(node)) return node.flatMap(elementsOf);
@@ -190,6 +190,7 @@ function elementsOf(node: ReactNode): readonly Drawn[] {
 function mounted(panel: ComponentType<object>, own: object) {
   const page = pageOf(() => (panel as (props: object) => ReactElement)(own));
   return {
+    drawn: () => elementsOf(page.result),
     markup: () => renderToStaticMarkup(page.result),
     enter: async (name: string, value: string) => {
       elementsOf(page.result).find((element) => element.name === name)!.onChange!({ currentTarget: { value } });
@@ -301,7 +302,7 @@ test("the notice of an open request tells when it was sent and forgets it at the
   const storage = tab();
   const requests = new OpenRequests(storage, () => new Date("2026-05-04T03:02:01.000Z"));
   (await requests.send(start("one"), () => "first")).unanswered();
-  const notice = mounted(OpenRequestNotice!, { requests, kind: OpenRequestKind.Start, definition });
+  const notice = mounted(OpenRequestNotice!, { requests, kind: OpenRequestKind.Start, definition, afterwards: { current: null } });
   const markup = notice.markup();
   assert.match(markup, /<time dateTime="2026-05-04T03:02:01\.000Z">/u);
   assert.match(markup, /Enter the same values and start again: that asks what became of it and gives no second instance\./u);
@@ -310,4 +311,41 @@ test("the notice of an open request tells when it was sent and forgets it at the
   assert.deepEqual([notice.markup(), storage.read(), (await requests.send(start("one"), () => "second")).id], ["", "[]", "second"]);
   notice.leave();
   assert.equal(renderToStaticMarkup(createElement(OpenRequestNotice!, { requests: new OpenRequests(), kind: OpenRequestKind.Start, definition } as object)), "");
+});
+
+test("a double click on “Forget it” forgets one open request, and the focus goes on to what is left", async () => {
+  const requests = new OpenRequests(tab());
+  const openStarts = () => requests.open(OpenRequestKind.Start, definition).length;
+  (await requests.send(start("one"), () => "first")).unanswered();
+  (await requests.send(start("two"), () => "second")).unanswered();
+  const focused: string[] = [];
+  const focusable = (name: string) => ({ current: { focus: () => { focused.push(name); } } });
+  const notice = mounted(OpenRequestNotice!, { requests, kind: OpenRequestKind.Start, definition, afterwards: focusable("form") });
+  // Nothing draws here, so the notice's own element is stood in for.
+  notice.drawn().find(({ tabIndex }) => tabIndex === -1)!.ref!.current = focusable("notice").current;
+  const forget = "Forget it: a further start is a new one";
+  await notice.press(forget);
+  assert.deepEqual([openStarts(), focused], [1, ["notice"]]);
+  await notice.press(forget);
+  assert.equal(openStarts(), 1, "the second click lands on the next request's button");
+  assert.match(notice.markup(), /So that a double click forgets one only/u);
+  await notice.press("Forget another");
+  await notice.press(forget);
+  assert.deepEqual([openStarts(), focused.at(-1)], [0, "form"]);
+  (await requests.send(start("three"), () => "third")).unanswered();
+  await notice.settle();
+  await notice.press(forget);
+  assert.equal(openStarts(), 0, "a notice that had gone answers its first press again");
+  notice.leave();
+});
+
+test("each panel gives the notice its own first field to go on to", async () => {
+  const api = { getCapabilities: async () => ({ definition, messages: [capability] }) };
+  for (const [panel, field] of [[MessageStartPublicationPanel!, "publicationId"], [CorrelatedMessagePanel!, "commandId"]] as const) {
+    const page = mounted(panel, { api, definition, requests: new OpenRequests(tab()) });
+    await page.settle();
+    const afterwards = page.drawn().find((element) => element.afterwards !== undefined)!.afterwards;
+    assert.equal(afterwards, page.drawn().find(({ name }) => name === field)!.ref, field);
+    page.leave();
+  }
 });

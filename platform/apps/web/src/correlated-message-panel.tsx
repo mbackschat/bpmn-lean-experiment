@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import {
@@ -60,6 +60,7 @@ export function CorrelatedMessagePanel({
   );
   /** Whether the person wrote the command ID or asked for a new one since the last sending, so that it goes as it stands. */
   const [isIdChosen, setIdChosen] = useState(false);
+  const commandIdField = useRef<HTMLInputElement>(null);
   const [messageValue, setMessageValue] = useState("");
   const [publication, setPublication] =
     useState<DefinitionCorrelatedMessagePublication | null>(null);
@@ -196,6 +197,7 @@ export function CorrelatedMessagePanel({
             <label>
               Command ID
               <input
+                ref={commandIdField}
                 name="commandId"
                 type="text"
                 value={commandId}
@@ -234,7 +236,7 @@ export function CorrelatedMessagePanel({
                 New command
               </Button>
             </div>
-            <OpenRequestNotice requests={requests} kind={OpenRequestKind.CorrelatedMessage} definition={definition} />
+            <OpenRequestNotice requests={requests} kind={OpenRequestKind.CorrelatedMessage} definition={definition} afterwards={commandIdField} />
           </form>
         </>
       )}

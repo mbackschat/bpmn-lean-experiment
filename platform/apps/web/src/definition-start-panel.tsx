@@ -50,6 +50,7 @@ export function DefinitionStartPanel({
   const isTimed = definition.startCapabilities.timerStarts.length > 0;
   const addInputButton = useRef<HTMLButtonElement>(null);
   const startButton = useRef<HTMLButtonElement>(null);
+  const businessKeyField = useRef<HTMLInputElement>(null);
   const startPending = useRef(false);
   const automaticNavigation = useRef(new LatestRequest());
   const spent = useSpentPress();
@@ -99,13 +100,13 @@ export function DefinitionStartPanel({
           {starting ? "Starting…" : `Start version ${definition.version}`}
         </Button>
       </div>
-      <OpenRequestNotice requests={attempts.requests} kind={OpenRequestKind.Start} definition={definition} />
+      <OpenRequestNotice requests={attempts.requests} kind={OpenRequestKind.Start} definition={definition} afterwards={businessKeyField} />
       {undecided ? <p role="status">{stillAsking}</p> : null}
       {isTimed ? <p className={styles.besideTimer} id={besideTimer}>{startBesideTimerText} Operations, Timers, shows the timer&apos;s next start and whether it is held.</p> : null}
       <div className={styles.businessKey}>
         <label>
           Business key (optional)
-          <input type="text" value={businessKey} disabled={starting} aria-describedby={businessKeyHelp} onChange={(event) => { setBusinessKey(event.currentTarget.value); }} />
+          <input ref={businessKeyField} type="text" value={businessKey} disabled={starting} aria-describedby={businessKeyHelp} onChange={(event) => { setBusinessKey(event.currentTarget.value); }} />
         </label>
         <p id={businessKeyHelp}>{businessKeyHelpText}</p>
       </div>

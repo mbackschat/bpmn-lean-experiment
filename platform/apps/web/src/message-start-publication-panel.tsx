@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { MessageStartPublicationStatus } from "@bpmn-lean/platform-contracts";
@@ -38,6 +38,7 @@ export function MessageStartPublicationPanel({
   const [isIdChosen, setIdChosen] = useState(false);
   const [businessKey, setBusinessKey] = useState("");
   const businessKeyHelp = useId();
+  const publicationIdField = useRef<HTMLInputElement>(null);
   const [publication, setPublication] = useState<MessageStartPublication | null>(null);
   const [busy, setBusy] = useState<"publish" | "refresh" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -151,6 +152,7 @@ export function MessageStartPublicationPanel({
           <label>
             Publication ID
             <input
+              ref={publicationIdField}
               name="publicationId"
               type="text"
               value={publicationId}
@@ -176,7 +178,7 @@ export function MessageStartPublicationPanel({
           <Button type="submit" isPending={busy !== null}>
             {busy === "publish" ? "Publishing…" : "Publish Message Start"}
           </Button>
-          <OpenRequestNotice requests={requests} kind={OpenRequestKind.MessageStart} definition={definition} />
+          <OpenRequestNotice requests={requests} kind={OpenRequestKind.MessageStart} definition={definition} afterwards={publicationIdField} />
         </form>
       ) : null}
 
