@@ -20,7 +20,13 @@ export type ScriptReply =
   | { readonly fault: { readonly name: string; readonly message: string } };
 
 // Where the machine runs short of memory, Linux is to end this process before the Worker: typed arrays count toward no heap limit.
-if (process.platform === "linux") writeFileSync("/proc/self/oom_score_adj", "1000");
+if (process.platform === "linux") {
+  try {
+    writeFileSync("/proc/self/oom_score_adj", "1000");
+  } catch {
+    // A container may keep this file from its processes, and Scripts are to run there as well.
+  }
+}
 
 // As in GraalJS, whose `js.unhandled-rejections` is `none` by default: the completion value counts.
 process.on("unhandledRejection", () => undefined);
