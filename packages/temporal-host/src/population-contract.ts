@@ -20,7 +20,7 @@ import type { KeyedRegistration, RegistrationRefusalCode, RegistrationVerdict, R
 import type { PackedReceivers, ScanCursor, ScanPage } from "./population-scan.js";
 import type { AtShard, ShardName } from "./population-shards.js";
 import type { ClosingAnswer, ClosingRequest } from "./population-closing.js";
-import type { Silent } from "./population-silent.js";
+import type { CarriedSilence, Silent } from "./population-silent.js";
 import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
 import type { TimerDates, TimerDriver, TimerLook, TimerName } from "./timer-driver.js";
 
@@ -54,7 +54,7 @@ export interface PopulationScope {
  * populations; `carried` is its state across Continue-As-New, `null` of the Run its creation starts, which serves nobody
  * until the creation opens it (`population-creation.ts`).
  */
-export interface PopulationIngressArgs {
+export interface PopulationIngressArgs extends CarriedSilence {
   readonly population: string;
   readonly config: HostConfig;
   readonly rolloverEvents: number | null;

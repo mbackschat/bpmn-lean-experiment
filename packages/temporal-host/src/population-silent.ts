@@ -71,6 +71,20 @@ export function stillSilent(kept: readonly EndedFor[], nowMs: number): Silent {
   return silent.length === held.length ? { silent } : { silent, lately: true };
 }
 
+/** What an ingress Run tells the next one of the waits that ended for silent instances: when the last one did, by its clock, and no name. */
+export interface CarriedSilence {
+  readonly silentMs?: number;
+}
+
+/** What goes along of `kept` at `nowMs`; nothing once all of it lapsed. */
+export function carriedSilence(kept: readonly EndedFor[], nowMs: number): CarriedSilence {
+  const held = kept.map(({ atMs }) => atMs).filter((atMs) => nowMs - atMs < silenceKeptMs);
+  return held.length === 0 ? {} : { silentMs: Math.max(...held) };
+}
+
+/** What a Run knows at its beginning: with the time alone it ends the wait for any instance that fails twice, until an hour after it. */
+export const silencesOf = ({ silentMs }: CarriedSilence): readonly EndedFor[] => silentMs === undefined ? [] : [{ workflowId: null, atMs: silentMs }];
+
 /** The instances that a thrown Signal's look passed over: how many, and the last of them, by its chain and the instance the chain was started as. */
 export interface PassedOver {
   readonly count: number;

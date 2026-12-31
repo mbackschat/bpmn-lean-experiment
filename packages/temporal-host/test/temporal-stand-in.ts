@@ -1133,7 +1133,8 @@ export class TemporalStandIn {
           stopWaiting();
           if (!open) return;
         }
-        const currentAttemptScheduledTimestampMs = this.now;
+        // Whole milliseconds, to which the SDK rounds what the server tells (`tsToMs`, @temporalio/common 1.27.0).
+        const currentAttemptScheduledTimestampMs = Math.floor(this.now);
         const answered = await acting.run({ temporal: this, run: null, actor: label, scope: null }, async (): Promise<Settled | null> => {
           await new Promise<void>((begin) => { this.move(label, `${label} begins`, () => { begin(); }); });
           const environment = new MockActivityEnvironment({ taskQueue, attempt, scheduledTimestampMs, currentAttemptScheduledTimestampMs, startToCloseTimeoutMs: milliseconds(options.startToCloseTimeout), heartbeatDetails, workflowExecution: { workflowId: run.info.workflowId, runId: run.info.runId } }, { client: this.client(), logger: silent });

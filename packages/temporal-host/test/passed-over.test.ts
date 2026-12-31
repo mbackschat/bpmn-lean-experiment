@@ -41,8 +41,9 @@ async function listened(...listening: readonly string[]) {
   const waitsAt = (name: string): readonly string[] => (JSON.parse((temporal.peek(name, "hostView", 0) as { readonly text: string }).text) as
     { readonly view: { readonly openWaits: readonly { readonly id: { readonly elementId: string } }[] } }).view.openWaits.map(({ id }) => id.elementId);
   const passes = async (minutes: number): Promise<void> => {
-    const until = temporal.now + minutes * minute;
-    await temporal.settle(() => temporal.now >= until, { limit: 50_000 });
+    let over = false;
+    temporal.after(minutes * minute, "clock", `${String(minutes)} minutes`, () => { over = true; });
+    await temporal.settle(() => over, { limit: 50_000 });
   };
   return { ...host, thrown, failed, waitsAt, passes };
 }
@@ -84,6 +85,26 @@ test("once an instance was passed over, others are after two failed attempts, on
   temporal.mends("A");
   assert.ok(await temporal.settle(() => told.settled, { limit: 5_000 }));
   assert.deepEqual([waitsAt("A"), (await failed())[0]?.count], [["Last"], 6], "it failed once");
+});
+
+test("the ingress's next Run does not begin the ten minutes anew, for an hour after the last wait that ended", async () => {
+  const { temporal, thrown, failed, waitsAt, passes } = await listened("A", "B", "C");
+  /** The minutes the Signal of `commandId` takes, which the ingress performs in its next Run. */
+  const inNextRun = async (commandId: string): Promise<number> => {
+    const { info } = temporal.run(ingressId)!;
+    info.continueAsNewSuggested = true;
+    const [, minutes] = await thrown(commandId);
+    assert.notEqual(temporal.run(ingressId)!.info.runId, info.runId);
+    return minutes;
+  };
+  temporal.breaks("A");
+  assert.deepEqual((await thrown("first"))[0], ["B", "C"]);
+  const lately = await inNextRun("second");
+  assert.ok(lately < 0.1, String(lately));
+  assert.deepEqual([(await failed())[0]?.count, waitsAt("B")], [2, ["Last"]]);
+  await passes(61);
+  const anew = await inNextRun("third");
+  assert.ok(anew >= 10, String(anew));
 });
 
 test("time in which the registry shard did not answer either passes nobody over", async () => {

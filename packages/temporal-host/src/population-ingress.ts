@@ -176,7 +176,7 @@ import { populationResult, takeAnswer } from "./population-record.js";
 import {
   emptyShard, registryCapacity, registryShardOf, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration, type RegistrationVerdict,
 } from "./population-registry.js";
-import { receiverUnansweredCode, remembered, stillSilent, type EndedFor, type PassedOver } from "./population-silent.js";
+import { carriedSilence, receiverUnansweredCode, remembered, silencesOf, stillSilent, type EndedFor, type PassedOver } from "./population-silent.js";
 import { isLost, isOpen, shardLostCode, withOpen, type AtShard, type ShardName } from "./population-shards.js";
 import { RunFence, loads, noLoad, updateBudget, type Load, type Sender } from "./population-fence.js";
 import { budgetedScan, historyBound, loweredHistory, type ScanRun } from "./population-history.js";
@@ -501,8 +501,8 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   /** When the main loop began what it does now, which `populationResult` tells: its caller judges whether that takes too long. */
   let steppedMs = Date.now();
   const stepped = (): void => { steppedMs = Date.now(); };
-  /** The instances that did not answer and for which this Run ended a wait; the next one learns of them anew. */
-  let silences: readonly EndedFor[] = [];
+  /** The instances that did not answer and for which this Run ended a wait; of an earlier Run's only the time of the last one. */
+  let silences: readonly EndedFor[] = silencesOf(args);
   /** That a thrown Signal passed instances over, of which only the last is named. */
   const passedOver = (over: PassedOver | undefined): void => {
     if (over === undefined) return;
@@ -912,8 +912,9 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
         if (fitted === null) throw ApplicationFailure.create({ message: ingressContinuationCode, nonRetryable: true });
         const staysMs = unreadUntil(fitted, settledAt, populationCapacity.answerUnreadMs) - Date.now();
         if (staysMs <= 0) {
+          const { silentMs: _earlier, ...same } = args;
           return continueAsNew<(next: PopulationIngressArgs) => Promise<void>>({
-            ...args, continuationBytes: loweredContinuation(frame), historyBytes: loweredHistory(frame.historyBytes),
+            ...same, ...carriedSilence(silences, Date.now()), continuationBytes: loweredContinuation(frame), historyBytes: loweredHistory(frame.historyBytes),
             carried: carriedState(port, withoutAnswers(fitted)),
           });
         }

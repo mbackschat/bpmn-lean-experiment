@@ -480,7 +480,7 @@ test("the ingress's widest state at rest between commands leaves room for an adm
   const largest = { ...shell, variables: "v".repeat(chainCapacity.stimulusBytes - JSON.stringify(shell).length) };
   const taken = (margin: number) =>
     "state" in population.enqueueCommand({ ...frame, continuationBytes: frame.continuationBytes - margin }, state, shell.commandId, "broadcast", largest, "d".repeat(64), []);
-  // Measured 2026-12-31: 68,311 bytes of room, 1,577 more than the largest command's entry.
+  // Measured 2026-12-31: 68,283 bytes of room, 1,549 more than the largest command's entry.
   assert.ok(taken(restingMargin), `${String(room)} bytes of room at rest leave the largest command less than ${String(restingMargin)} to spare. Whatever was added to what the ingress ` +
     "holds back at rest took them: give it a smaller bound, or room from another part of that state (`noticeBytes` in signal-notices.ts, the counts of `registeredAtMost`, the Timer start " +
     "ledger). Below the entry itself, a full population refuses that command for good; so this margin is lowered only by a decision, never to pass.");
