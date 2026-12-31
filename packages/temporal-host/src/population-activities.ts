@@ -81,7 +81,7 @@ import { areRecords, isCount, isRecord, type NotingAttempt } from "./population-
 import { firstReceiver, isClosingPlace } from "./population-closing.js";
 import { PopulationGoneError } from "./population-gone.js";
 import { deploymentLostCode, withLost, type AskedDeployments } from "./population-lost.js";
-import { registryCapacity, type RegistryLookup, type WaitAddress } from "./population-registry.js";
+import { registryCapacity, type IdentityEntry, type RegistryLookup, type WaitAddress } from "./population-registry.js";
 import { expandStrings } from "./wire-codec.js";
 import { PageFill, type Gathered, type PackedChainSignals, type ScanCursor, type ScanPage } from "./population-scan.js";
 import { isSnapshotPlace, snapshotPage, type SnapshotPage, type SnapshotPlace } from "./population-snapshot.js";
@@ -459,6 +459,23 @@ async function deploymentSignals(client: Client, population: string, action: Sig
   return asked?.answer ?? null;
 }
 
+/** How many of the instances passed over at once the log names, each on a line of its own. */
+const passedOverNamed = 10;
+
+/**
+ * Names the instances that the thrown Signal `address` passes over in the Worker's log, the only place that names more than the
+ * last of them, and counts the others. Of the Signal and the instances it holds names alone.
+ */
+function logPassedOver(address: SignalScanAction["address"], chains: readonly IdentityEntry[]): void {
+  const { log } = Context.current();
+  const signal = isRecord(address) ? address["name"] : null;
+  for (const [silentWorkflow, processInstanceId] of chains.slice(0, passedOverNamed)) {
+    log.warn("an instance did not answer and was passed over: it may have missed a Signal", { silentWorkflow, processInstanceId, signal });
+  }
+  const others = chains.length - passedOverNamed;
+  if (others > 0) log.warn("more instances did not answer and were passed over with them, not named here", { others, signal });
+}
+
 /** A page of a cascade's snapshot, read in the kernel's order through the registry shards' identity-ordered lookups. */
 function snapshot(client: Client, request: SnapshotRequest, attempt: NotingAttempt<SnapshotPlace>): Promise<SnapshotPage> {
   const { population, action, openShards, silent = [], lately } = request;
@@ -480,6 +497,7 @@ function snapshot(client: Client, request: SnapshotRequest, attempt: NotingAttem
       return deploymentSignals(client, population, action, deploymentId);
     },
     ranOut,
+    passesOver: (chains) => { logPassedOver(action.address, chains); },
   }, action.deployments, request.from, request.want, attempt,
   { silent, ...lately === undefined ? {} : { lately }, nowMs: Context.current().info.currentAttemptScheduledTimestampMs });
 }

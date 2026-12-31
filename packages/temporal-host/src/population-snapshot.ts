@@ -47,6 +47,8 @@ export interface SnapshotReaders {
   readonly deployment: (deploymentId: number) => Promise<SnapshotStarts[number] | null>;
   /** Whether `failure`, with which `chain` ended, says only that the time of the call was over. */
   readonly ranOut: (failure: unknown) => boolean;
+  /** Told of the chains the page passes over at the end of a round, some of them again where an attempt is lost before it told how far it came. */
+  readonly passesOver: (chains: readonly IdentityEntry[]) => void;
 }
 
 /** The chains a shard's lookup answers at a time, and the shards asked and the chains whose answers one step reads together. */
@@ -288,6 +290,7 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
         note(place());
         throw failures.get(unanswered) ?? new Error(`${unanswered} did not answer: an attempt before this one asked it`);
       }
+      read.passesOver(silent.map(({ entry }) => entry));
       passed = silent.reduce<AskedInstances>((held, { entry: [workflowId, instanceId] }) => bothPassed(held, { passedOver: { count: 1, workflowId, instanceId } }), passed);
       merge = { ...merge, least: merge.least.map((chain) => isAsked(chain) ? chain : { shard: chain.shard, entry: chain.entry, chain: null }) };
     }
