@@ -883,7 +883,7 @@ Then repeat [the block that puts back](#putting-the-backup-back).
 psql -X --dbname=postgres --set=ON_ERROR_STOP=1 --command="SELECT datname AS database, pg_size_pretty(pg_database_size(datname)) AS size FROM pg_database WHERE datname ~ '_(before|unfinished)_[0-9]{8}_[0-9]{6}\$' ORDER BY 1"
 ```
 
-PostgreSQL's own program [`dropdb`](https://www.postgresql.org/docs/18/app-dropdb.html) removes one of them for good. Give it one full name from this list, typed out, with the time in it. A name without a time is a database in use.
+PostgreSQL's own program [`dropdb`](https://www.postgresql.org/docs/18/app-dropdb.html) removes one of them for good, and does not ask before. Give it one full name from this list, typed out, with the time in it. A name without a time is a database in use.
 
 ### With Compose
 
@@ -1127,7 +1127,7 @@ docker compose exec -T temporal sh -c 'du -sh /var/lib/temporal/before_* /var/li
 docker compose exec -T postgresql sh -c 'du -sh /var/lib/postgresql/before_* /var/lib/postgresql/incoming_* || true'
 ```
 
-In `docker compose exec --user root postgresql`, `dropdb --username=bpmn_admin` with one full name removes a database and `rm -r` with one full path a folder; for the folders of Temporal it is `docker compose exec --user root temporal`. A database or a folder named here is in nobody's use, and everything else is.
+In `docker compose exec --user root postgresql`, `dropdb --username=bpmn_admin` with one full name removes a database and `rm -r` with one full path a folder, both without asking; for the folders of Temporal it is `docker compose exec --user root temporal`. A database or a folder named here is in nobody's use, and everything else is.
 
 ## When the disk is full
 
