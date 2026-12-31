@@ -237,7 +237,7 @@ export {
 export { FailingReason as EngineFailingReason, PopulationPart as EnginePart, PopulationSightingKind as EngineSightingKind, PopulationStandCause as EngineStandCause, type PopulationSighting as EngineSighting } from "@bpmn-lean/temporal-host/host";
 export { UntakenReason as EngineUntakenReason, type UntakenElement as EngineUntakenElement, type UntakenReading as EngineUntakenReading, type UntakenSteps as EngineUntakenSteps } from "@bpmn-lean/temporal-host/host";
 export {
-  engineComputedValueCodes, engineEntriesExpectedCode, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineValueTooLargeCodes,
+  engineComputedValueCodes, engineEntriesExpectedCode, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineTooMuchForScriptCode, engineValueTooLargeCodes,
 } from "./completion-refusal.js";
 export { engineCommandIdentifierTooLongCode } from "./command-identifier.js";
 export {

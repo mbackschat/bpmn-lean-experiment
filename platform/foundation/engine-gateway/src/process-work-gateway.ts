@@ -11,6 +11,7 @@ import {
   engineTooManyStepsCodes,
   engineTooManyTimersCode,
   engineTooMuchDataCodes,
+  engineTooMuchForScriptCode,
   engineValueTooLargeCodes,
   observeOpenWork,
   parseEngineProcessLocator,
@@ -228,6 +229,7 @@ function refusalReason(code: string | null): CompletionRefusalReason | null {
   if (engineValueTooLargeCodes.includes(code)) return CompletionRefusalReason.ValueTooLarge;
   if (engineComputedValueCodes.includes(code)) return CompletionRefusalReason.ResultNotStorable;
   if (engineTooMuchDataCodes.includes(code)) return CompletionRefusalReason.TooMuchData;
+  if (code === engineTooMuchForScriptCode) return CompletionRefusalReason.TooMuchForScript;
   if (engineTooManyStepsCodes.includes(code)) return CompletionRefusalReason.TooManySteps;
   return code === engineTooManyTimersCode ? CompletionRefusalReason.TooManyTimers : null;
 }

@@ -123,7 +123,7 @@ test("each entry of the list may name its step and the business keys by which a 
     heldSteps: [{ hostingInstance, heldStep: { id: { life: "life-1", number: 1, occurrence: { ...step, activation: 1 } }, heldAt: "2026-12-28T01:02:03.004Z", reason: "stepFailed", received: "none" }, ...over }],
     unsupportedIncidents: [{ hostingInstance, entry: { ...step, reason: "timer" }, ...over }],
   });
-  const marks = { unsearchedBusinessKeys: true, unsearchedStepNames: true };
+  const marks = { lostStepNames: true, unsearchedBusinessKeys: true, unsearchedStepNames: true };
   for (const snapshot of [listed(texts), listed({ ...texts, mayBeOver: undefined }), { ...listed({}), ...marks }]) {
     const own = JSON.parse(JSON.stringify(snapshot)) as typeof snapshot;
     assert.deepEqual(decodePublicIncidentSnapshot(own), own);
@@ -134,7 +134,7 @@ test("each entry of the list may name its step and the business keys by which a 
     for (const member of ["incidents", "heldSteps", "unsupportedIncidents"] as const) assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], [member]: listed(wrong)[member] }), TypeError);
   }
   assert.throws(() => decodePublicIncidentSnapshot({ incidents: [{ ...incident, businessKeys: { originalProcess: key } }] }), TypeError, "an incident of the started instance has no other process");
-  for (const mark of ["unsearchedBusinessKeys", "unsearchedStepNames"]) assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], [mark]: false }), TypeError);
+  for (const mark of ["lostStepNames", "unsearchedBusinessKeys", "unsearchedStepNames"]) assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], [mark]: false }), TypeError);
   assert.throws(() => decodePublicIncident({ ...incident, stepName: "Charge the card" }), TypeError);
 });
 

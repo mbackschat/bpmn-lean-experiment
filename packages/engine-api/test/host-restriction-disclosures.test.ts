@@ -145,12 +145,13 @@ test("every disclosed limit equals the host's capacity table", () => {
     assert.equal(limit.value, table[limit.capacity], `${code}: ${limit.table}.${limit.capacity}`);
   }
   // A refused bound's code names its key: `program` reads `programBytes`, `updates` reads `updatesPerRun`.
-  // `history` reads the callers' mark, since `historyBytes` is the rollover trigger, which refuses nothing, and `handOff`
-  // the bound of the inputs that are derived of what a step throws.
+  // `history` reads the callers' mark, since `historyBytes` is the rollover trigger, which refuses nothing, `handOff`
+  // the bound of the inputs that are derived of what a step throws, and `scriptRequest` the one of every effect's request.
   for (const bound of Object.values(CapacityBound)) {
     const limit = hostRestrictions.find(({ code }) => code === capacityCode(bound))?.limit;
     assert.ok(limit !== null && limit !== undefined, `${bound} must state its limit`);
-    const keys: readonly string[] = bound === CapacityBound.History ? ["callerHistoryBytes"] : bound === CapacityBound.HandOff ? ["stimulusBytes"] : [bound, `${bound}Bytes`, `${bound}PerRun`];
+    const keys: readonly string[] = bound === CapacityBound.History ? ["callerHistoryBytes"] : bound === CapacityBound.HandOff ? ["stimulusBytes"]
+      : bound === CapacityBound.ScriptRequest ? ["effectRequestBytes"] : [bound, `${bound}Bytes`, `${bound}PerRun`];
     assert.ok(limit.table === HostLimitTable.Chain && keys.includes(limit.capacity),
       `${bound} must not read ${limit.table}.${limit.capacity}`);
   }

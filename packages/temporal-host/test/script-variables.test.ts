@@ -10,8 +10,8 @@ import { test } from "node:test";
 import type { ScriptRequest } from "../src/host-machine.ts";
 import type { Binding, JsonValue, WaitView } from "../src/port.ts";
 import * as fx from "./fixtures/capacity-journey.ts";
-import { effectOf } from "./fixtures/host-views.ts";
-import { flows, model, user } from "./fixtures/service-tasks.ts";
+import { effectOf, firesAt } from "./fixtures/host-views.ts";
+import { flows, model, service, timer, user } from "./fixtures/service-tasks.ts";
 
 const load = (name: string): Promise<unknown> => import(new URL(`../dist/${name}.js`, import.meta.url).href);
 const { createMemoryProcessHost } = await load("memory-host") as typeof import("../src/memory-host.ts");
@@ -100,8 +100,25 @@ test("a Script that names too much, or could name anything, is refused with the 
   const all = large.slice(1).map(({ name }) => name).join(" + ");
   for (const source of [all, "this['pri' + 'ce']", "globalThis['pri' + 'ce']", "eval('pri' + 'ce')", "Function('return pri' + 'ce')()", "[].constructor.name", "pri\\u0063e"]) {
     const { host, answer, request } = await reach(source, large);
-    assert.deepEqual([answer, request], [{ outcome: "rejected", code: "host.capacity.effectRequest", revision: null }, null], source);
+    assert.deepEqual([answer, request], [{ outcome: "rejected", code: "host.capacity.scriptRequest", revision: null }, null], source);
     assert.deepEqual((await host.hostView(workflowId)).view?.openWaits.map(({ id }) => id.elementId), ["U"], source);
     if (source !== all) assert.equal((await reach(source, small)).answer.outcome, "committed", source);
+  }
+});
+
+test("a Timer or a Service Task that leads to a Script that names too much is held with a reason that says so", async () => {
+  for (const [id, element, received] of [["Wait", `<bpmn:intermediateCatchEvent id="Wait">${timer("PT1M")}</bpmn:intermediateCatchEvent>`, "none"], ["Call", service("Call"), "answer"]] as const) {
+    const program = await model(user("U"), element, `<bpmn:scriptTask id="S" scriptFormat="javascript"><bpmn:script>1 // in this order</bpmn:script></bpmn:scriptTask>`,
+      flows(["Start", "U"], ["U", id], [id, "S"], ["S", "End"]));
+    const host = createMemoryProcessHost({ taskQueue: "script-variables", now: () => 5_000 });
+    const start = { kind: "start", commandId: "s", instanceId: fx.instanceId, variables: large.slice(0, 6) } as unknown as JsonValue;
+    await host.start({ workflowId, program, config: { scheduling: Scheduling.Durable, historyEventBudget: null }, start });
+    assert.equal((await host.command(workflowId, fx.completeTask("complete", "U", 1, large.slice(6) as unknown as JsonValue[]))).outcome, "committed");
+    const wait = (await host.hostView(workflowId)).view!.openWaits.find((open) => open.id.elementId === id)!;
+    await host.arrive(workflowId, { commandId: "the host's", occurrence: wait.id as unknown as JsonValue,
+      ...(id === "Wait" ? { kind: "timerFire", logicalTimeMs: firesAt(wait)! } : { kind: "effectResult", outcome: { kind: "success", outputs: [] } }) });
+    const { holds, view } = await host.hostView(workflowId);
+    assert.deepEqual([holds.map(({ reason, received: brought, occurrence }) => [reason, brought, occurrence.elementId]), view?.openWaits.map((open) => open.id.elementId)],
+      [[["tooMuchForScript", received, id]], [id]]);
   }
 });

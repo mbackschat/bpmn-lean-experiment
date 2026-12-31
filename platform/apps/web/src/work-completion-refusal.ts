@@ -1,6 +1,7 @@
 import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 import type { WorkCompletionResult } from "@bpmn-lean/platform-contracts";
 
+import { anyVariableNamed, tooMuchForScript } from "./script-end-texts.ts";
 import { entriesExpectedMessage, refusalWithoutEntries } from "./work-refusal-without-entries.ts";
 
 type RejectedCompletion = Extract<WorkCompletionResult, { state: "rejected" }>;
@@ -32,6 +33,8 @@ function reasonMessage(reason: CompletionRefusalReason): string {
       return "The task was not completed, because a later step computes something from the instance's data that the engine cannot compute or store. Nothing was changed, and the task stays open. Shorter texts or smaller numbers can help; if they do not, tell whoever maintains the process model.";
     case CompletionRefusalReason.TooMuchData:
       return "With these entries the Process instance would hold or pass on more data at once than the engine can take. Nothing was changed, and the task stays open. Shorter texts can help; if they do not, tell whoever maintains the process model.";
+    case CompletionRefusalReason.TooMuchForScript:
+      return `The task was not completed, because it ${tooMuchForScript}. Nothing was changed, and the task stays open. Shorter texts can help; if they do not, tell whoever maintains the process model that the script has to name fewer variables. ${anyVariableNamed}`;
     case CompletionRefusalReason.TooManySteps:
       return "After this task the Process would run more steps at once than the engine can take, as in a loop that does not end, or would pass long business keys to many called Processes. Nothing was changed, and the task stays open. Check your entries, since another choice may lead past it, and shorten a business key among them; if that does not help, tell whoever maintains the process model.";
     case CompletionRefusalReason.TooManyTimers:

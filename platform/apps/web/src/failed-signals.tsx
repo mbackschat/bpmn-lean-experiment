@@ -6,6 +6,7 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import styles from "./failing-instances.module.css";
 import type { FailingInstancesView } from "./failing-instances.tsx";
 import { NamedInstance, isSignalShown } from "./named-instance.tsx";
+import { tooMuchForScriptText } from "./script-end-texts.ts";
 
 type OpenInstance = (processInstanceId: string) => void;
 
@@ -131,6 +132,8 @@ export function signalFailureText(reason: SignalFailureReason): string {
       return "A step after it computes something that the engine cannot compute or store. Shorter texts or smaller numbers can help.";
     case SignalFailureReason.TooMuchData:
       return "It would have held or passed on more data at once than the engine can take. Shorter texts can help.";
+    case SignalFailureReason.TooMuchForScript:
+      return `It ${tooMuchForScriptText}`;
     case SignalFailureReason.TooManySteps:
       return "It would have run more steps at once than the engine can take, as in a loop that does not end.";
     case SignalFailureReason.TooManyTimers:

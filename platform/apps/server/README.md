@@ -18,7 +18,7 @@ The default listener is `http://127.0.0.1:3000`, with local SQLite and filesyste
 
 At its start, local mode looks for [the engine its store belongs to](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment) before it listens. If Temporal does not answer, the start takes up to five seconds longer and a `serviceFailure` line of the family `engine` says why.
 
-Before an update, stop the server and copy the data directory. A new version may change the files when it opens them, and the version before then refuses them. The copy is the only way back, without what happened since.
+An update [replaces everything that is stored](../postgresql-migrate/README.md#what-an-update-replaces), the data directory as well as the local Temporal. Before an update, stop the server and copy the data directory. A new version may change the files when it opens them, and the version before then refuses them. The copy is the only way back, without what happened since.
 
 In local mode, a complete history of a long-running instance is not guaranteed. Product 2 reads it only when somebody opens the instance, and steps that Temporal has deleted by then are missing for good. The history, its export and the metrics then say what is missing, but nothing warns before. A long history may need several attempts. One request reads on in a history for 20 seconds and keeps what it read. If the history is longer, the answer is a 503 that says it is not available yet: an open execution page asks again by itself, the statistics of a definition only when somebody asks for them again.
 

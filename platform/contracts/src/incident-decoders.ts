@@ -237,7 +237,7 @@ export function decodePublicIncidentSnapshot(
   const hasUnread = Object.hasOwn(value, "unread");
   const hasHeldSteps = Object.hasOwn(value, "heldSteps");
   const hasUntakenSteps = Object.hasOwn(value, "untakenSteps");
-  const unsearched = (["unsearchedBusinessKeys", "unsearchedStepNames"] as const).filter((mark) => Object.hasOwn(value, mark));
+  const unsearched = (["lostStepNames", "unsearchedBusinessKeys", "unsearchedStepNames"] as const).filter((mark) => Object.hasOwn(value, mark));
   requireExactKeys(value, "public incident snapshot", [
     ...(hasAged ? ["aged"] : []),
     ...(hasHeldSteps ? ["heldSteps"] : []),

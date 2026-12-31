@@ -9,6 +9,10 @@ import { callingFile } from "./support/calling-files.ts";
 import type { CallingProcess } from "./support/calling-files.ts";
 import { decisionPlatform, profile, text } from "./support/decision-file-platform.ts";
 
+/** What one answer tells of `steps`: the names, `null` for a step without one, and why the others have none. */
+const told = async (service: DefinitionStepNameService, ...steps: Parameters<ReturnType<DefinitionStepNameService["forAnswer"]>["stepNames"]>[0]) =>
+  (await service.forAnswer().stepNames(steps)).map((step) => "name" in step ? step.name : step.unknown);
+
 /** The identity that the kernel gives an instance which `call` started in `caller`. */
 const called = (caller: string, call: string): string => `call:${String(Buffer.byteLength(caller))}:${caller}:${String(Buffer.byteLength(call))}:${call}:1`;
 
@@ -31,7 +35,7 @@ async function platform() {
   await deploy(file({ Order_S: "Order begins", Order_C0: "Check the credit" }, { id: "Order", calls: ["Check"] }));
   await deploy(file({ Check_S: "A newer name" }, { id: "Check" }));
   const [order, check, score] = await Promise.all(["Order", "Check", "Score"].map(async (processId) => (await definitions.get({ processId, version: 1 }))!));
-  const told: DiagnosedFailure[] = [];
+  const reported: DiagnosedFailure[] = [];
   const state = { reads: 0, isAway: false, nowMs: 0 };
   const store = { ...artifacts, get: async (digest: string) => {
     state.reads += 1;
@@ -39,9 +43,9 @@ async function platform() {
     return await artifacts.get(digest);
   } };
   const made = (over: Readonly<{ artifacts?: typeof store; waitMs?: number }> = {}) =>
-    new DefinitionStepNameService({ repository: definitions, artifacts: store, nowMs: () => state.nowMs, reportFailure: (failure) => { told.push(failure); }, ...over });
+    new DefinitionStepNameService({ repository: definitions, artifacts: store, nowMs: () => state.nowMs, reportFailure: (failure) => { reported.push(failure); }, ...over });
   const step = (processInstanceId: string, elementId: string, definition = order!) => ({ definition, hostingProcessInstanceId: "o", processInstanceId, elementId });
-  return { definitions, artifacts, state, told, made, step, store, order: order!, check: check!, score: score! };
+  return { definitions, artifacts, state, reported, made, step, store, order: order!, check: check!, score: score! };
 }
 
 const inCheck = called("o", "Order_C0");
@@ -49,18 +53,18 @@ const inInner = called(inCheck, "Check_C0");
 const inScore = called(inCheck, "Check_C1");
 
 test("a step has the name of the file that its process came with, through every call, and a file is read once", async () => {
-  const { made, step, state, told } = await platform();
+  const { made, step, state, reported } = await platform();
   const service = made();
   const steps = [step("o", "Order_S"), step("o", "Order_C0"), step("o", "Order_E"), step("o", "Gone"), step(inCheck, "Check_S"), step(inInner, "Inner_S"), step(inScore, "Score_S")];
   const names = ["Order begins", "Check the credit", null, null, "Check begins", "Inner & begins", "Score begins"];
-  assert.deepEqual(await service.stepNames(steps), names);
-  assert.deepEqual(await service.stepNames(steps.toReversed()), names.toReversed());
-  assert.deepEqual([state.reads, told], [3, []]);
+  assert.deepEqual(await told(service, ...steps), names);
+  assert.deepEqual(await told(service, ...steps.toReversed()), names.toReversed());
+  assert.deepEqual([state.reads, reported], [3, []]);
 });
 
 test("a called step never gets the name that its caller's file has for the same identifier", async () => {
   const { made, step } = await platform();
-  assert.deepEqual(await made().stepNames([step(inCheck, "Order_S"), step(called("other", "Order_C0"), "Check_S"), step(called("o", "Order_C9"), "Order_S")]), [null, undefined, undefined]);
+  assert.deepEqual(await told(made(), step(inCheck, "Order_S"), step(called("other", "Order_C0"), "Check_S"), step(called("o", "Order_C9"), "Order_S")), [null, "lost", "lost"]);
 });
 
 test("of a version stored before its calls were, only the steps of its own file can be told", async () => {
@@ -68,45 +72,48 @@ test("of a version stored before its calls were, only the steps of its own file 
   const registered = definitions.registeredProcesses.bind(definitions);
   definitions.registeredProcesses = async (reference) => ({ ...(await registered(reference))!, calls: null });
   const inOwnFile = called("o", "Check_C0");
-  assert.deepEqual(await made().stepNames([step(inOwnFile, "Inner_S", check), step(called("o", "Check_C1"), "Score_S", check), step(inCheck, "Check_S"), step("o", "Order_S")]),
-    ["Inner & begins", undefined, undefined, "Order begins"]);
+  assert.deepEqual(await told(made(), step(inOwnFile, "Inner_S", check), step(called("o", "Check_C1"), "Score_S", check), step(inCheck, "Check_S"), step("o", "Order_S")),
+    ["Inner & begins", "lost", "lost", "Order begins"]);
 });
 
 test("another file under the number of a version gives no name, and the file is found where it was stored again", async () => {
   const { made, step, definitions, order } = await platform();
   const elsewhere = { ...order, source: { ...order.source, sha256: "f".repeat(64) } };
-  assert.deepEqual(await made().stepNames([step("o", "Order_S", elsewhere), step(inCheck, "Check_S", elsewhere)]), [undefined, undefined]);
+  assert.deepEqual(await told(made(), step("o", "Order_S", elsewhere), step(inCheck, "Check_S", elsewhere)), ["lost", "lost"]);
   await definitions.allocateNext(order, null, [], 2);
   const get = definitions.get.bind(definitions);
   definitions.get = async (reference) => reference.processId === "Order" && reference.version === 1 ? null : await get(reference);
-  assert.deepEqual(await made().stepNames([step("o", "Order_S"), step(inCheck, "Check_S")]), ["Order begins", undefined]);
+  assert.deepEqual(await told(made(), step("o", "Order_S"), step(inCheck, "Check_S")), ["Order begins", "lost"]);
 });
 
-test("a damaged file is told once and takes no other name away, and it is not read again for ten minutes", async () => {
-  const { made, step, state, told, artifacts, store, check } = await platform();
+test("a damaged file is reported once and takes no other name away, and it is not read again for ten minutes", async () => {
+  const { made, step, state, reported, artifacts, store, check } = await platform();
   const service = made({ artifacts: { ...store, get: async (digest: string) => {
     state.reads += 1;
     return digest === check.source.sha256 ? null : await artifacts.get(digest);
   } } });
-  const look = async () => await service.stepNames([step(inCheck, "Check_S"), step("o", "Order_S")]);
-  assert.deepEqual([await look(), await look()], [[undefined, "Order begins"], [undefined, "Order begins"]]);
-  assert.deepEqual([state.reads, told.map(({ diagnosis }) => diagnosis)], [2, [FailureDiagnosis.StepNamesUnreadable]]);
+  const look = async () => await told(service, step(inCheck, "Check_S"), step("o", "Order_S"));
+  assert.deepEqual([await look(), await look()], [["lost", "Order begins"], ["lost", "Order begins"]]);
+  assert.deepEqual([state.reads, reported.map(({ diagnosis }) => diagnosis)], [2, [FailureDiagnosis.StepNamesUnreadable]]);
   state.nowMs = 10 * 60_000;
   await look();
-  assert.deepEqual([state.reads, told.length], [3, 1]);
+  assert.deepEqual([state.reads, reported.length], [3, 1]);
 });
 
-test("a store that is away is told once for each time, and the next look has the names again", async () => {
-  const { made, step, state, told } = await platform();
+test("a store that is away is reported once for each time and asked again only after ten seconds, and what was read stays", async () => {
+  const { made, step, state, reported } = await platform();
   const service = made();
-  const look = async () => await service.stepNames([step("o", "Order_S"), step(inCheck, "Check_S")]);
+  const look = async () => await told(service, step("o", "Order_S"), step(inCheck, "Check_S"));
   state.isAway = true;
-  assert.deepEqual([await look(), await look()], [[undefined, undefined], [undefined, undefined]]);
-  assert.equal(told.length, 1);
+  assert.deepEqual([await look(), await look()], [["notYet", "notYet"], ["notYet", "notYet"]]);
+  assert.deepEqual([state.reads, reported.length], [2, 1]);
   state.isAway = false;
+  state.nowMs = 9_999;
+  assert.deepEqual([await look(), state.reads], [["notYet", "notYet"], 2]);
+  state.nowMs = 10_000;
   assert.deepEqual(await look(), ["Order begins", "Check begins"]);
   state.isAway = true;
-  assert.deepEqual([await service.stepNames([step(inScore, "Score_S")]), told.length], [[undefined], 2]);
+  assert.deepEqual([await told(service, step(inScore, "Score_S"), step("o", "Order_S")), reported.length], [["notYet", "Order begins"], 2]);
 });
 
 test("a list waits no longer than its time, and what was read meanwhile is there for the next look", async () => {
@@ -116,9 +123,31 @@ test("a list waits no longer than its time, and what was read meanwhile is there
     if (digest === check.source.sha256) await slow;
     return await store.get(digest);
   } } });
-  const look = async () => await service.stepNames([step("o", "Order_S"), step(inCheck, "Check_S"), step(inScore, "Score_S")]);
-  assert.deepEqual(await look(), ["Order begins", undefined, undefined]);
+  const look = async () => await told(service, step("o", "Order_S"), step(inCheck, "Check_S"), step(inScore, "Score_S"));
+  assert.deepEqual(await look(), ["Order begins", "notYet", "notYet"]);
   resolve();
   await new Promise((done) => { setTimeout(done, 20); });
   assert.deepEqual(await look(), ["Order begins", "Check begins", "Score begins"]);
+});
+
+test("one answer waits two seconds in all for a silent store, and for ten seconds no other one waits at all", { timeout: 20_000 }, async (context) => {
+  const { made, step, state, store } = await platform();
+  const service = made({ artifacts: { ...store, get: async (digest: string) => {
+    state.reads += 1;
+    return state.isAway ? await new Promise<never>(() => {}) : await store.get(digest);
+  } } });
+  assert.deepEqual(await told(service, step("o", "Order_S")), ["Order begins"]);
+  state.isAway = true;
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const answer = service.forAnswer();
+  const first = answer.stepNames([step(inCheck, "Check_S")]);
+  context.mock.timers.tick(2_000);
+  assert.deepEqual(await first, [{ unknown: "notYet" }]);
+  // The clock stands still from here, so whatever waited would never answer.
+  assert.deepEqual(await answer.stepNames([step(inScore, "Score_S")]), [{ unknown: "notYet" }]);
+  assert.deepEqual(await told(service, step(inCheck, "Check_S"), step("o", "Order_S")), ["notYet", "Order begins"]);
+  state.nowMs = 10_000;
+  const later = told(service, step(inCheck, "Check_S"));
+  context.mock.timers.tick(2_000);
+  assert.deepEqual(await later, ["notYet"]);
 });

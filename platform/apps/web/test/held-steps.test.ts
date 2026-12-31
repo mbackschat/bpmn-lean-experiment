@@ -49,6 +49,11 @@ test("a held step shows its Process, step, time, reason and what had arrived, wi
   assert.equal(render([]), "");
 });
 
+test("a step held before a Script that names too much says that a Script is the reason, and what counts as naming everything", () => {
+  const html = render([{ ...heldStep(1), heldStep: { ...heldStep(1).heldStep, reason: "tooMuchForScript" } } as PublicListedHeldStep]);
+  assert.match(html, /leads to a Script that names more text than the engine hands to a script \(64 KiB\)\. Shorten the texts, or let the script name fewer variables\..*this, globalThis, eval, Function, constructor or \\u counts as naming every variable, also in a comment/u);
+});
+
 test("a held Script says why it stopped and that another attempt runs it again, and nothing of a handler or of a corrected value", () => {
   const script = (number: number, reason = "scriptThrew") => ({ ...heldStep(number), heldStep: { ...heldStep(number).heldStep, reason, script: true } }) as PublicListedHeldStep;
   const html = render([script(1), script(2, "limitReached")]);
@@ -58,7 +63,7 @@ test("a held Script says why it stopped and that another attempt runs it again, 
     .exec(html)?.[1];
   assert.ok(id !== undefined);
   assert.equal(html.split(`aria-describedby="${id}"`).length, 3);
-  const unnamed = render([script(1, "scriptVariableUnnamed")]);
+  const unnamed = render([script(1, "scriptVarUnnamed")]);
   assert.match(unnamed, /too long together to give a script all of them, so it got only those of the variables whose names are written out in it\. Write out the name of every variable that the script reads\./u);
   const both = render([held, script(2)]);
   assert.match(both, /calls the handler of the step again/u);

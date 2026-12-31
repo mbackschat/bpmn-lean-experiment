@@ -209,6 +209,8 @@ export enum CompletionRefusalReason {
   ResultNotStorable = "resultNotStorable",
   /** With these values the instance would hold or pass on more data at once than the engine takes. */
   TooMuchData = "tooMuchData",
+  /** The task leads to a Script that names more text than the engine hands to one, or may name any. */
+  TooMuchForScript = "tooMuchForScript",
   /**
    * With these values the instance would run more steps at once than the engine takes, whether or not they ever ended. What
    * counts includes the business key given to each called Process, so there a shorter key can help.

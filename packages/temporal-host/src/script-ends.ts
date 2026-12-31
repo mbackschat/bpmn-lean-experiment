@@ -29,7 +29,7 @@ type HoldCause = Pick<HeldStep, "reason" | "received">;
 const refusalCauses: Readonly<Record<ScriptRefusal, HoldCause>> = {
   [ScriptRefusal.HostObject]: { reason: HoldReason.ScriptHostObject, received: HoldReceived.None },
   [ScriptRefusal.Result]: { reason: HoldReason.ScriptResult, received: HoldReceived.Answer },
-  [ScriptRefusal.Unnamed]: { reason: HoldReason.ScriptVariableUnnamed, received: HoldReceived.None },
+  [ScriptRefusal.Unnamed]: { reason: HoldReason.ScriptVarUnnamed, received: HoldReceived.None },
   [ScriptRefusal.Value]: { reason: HoldReason.ScriptValue, received: HoldReceived.None },
 };
 

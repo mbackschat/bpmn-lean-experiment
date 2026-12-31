@@ -61,6 +61,8 @@ test("the widest hold takes 72 bytes, an effect in the line takes less, and the 
   assert.deepEqual([works, member([]), member([row, row]) - member([row])], [96, 74, 72]);
   const back = [row[0], row[2], row[2], Number.MAX_SAFE_INTEGER] as const;
   assert.ok(member([], [back, back]) - member([], [back]) < 72);
+  // The reserve follows from the names, so a longer one would take room from every admission: give a new reason a short name.
+  assert.deepEqual(Object.values(HoldReason).filter((reason) => reason.length > HoldReason.AnswerUnreadable.length), []);
   const name = canonicalBytes("holds") + 2;
   assert.deepEqual([name + held.holdReserveBytes(0), held.holdReserveBytes(1) - held.holdReserveBytes(0)], [74, 72]);
   for (const reason of Object.values(HoldReason)) {

@@ -22,14 +22,20 @@ export type StepOfInstance = Readonly<{
   elementId: string;
 }>;
 
+/** The name of a step, `null` for one that has none, or why nobody can tell it: its file is not read yet, or it is lost. */
+export type StepName = Readonly<{ name: string | null }> | Readonly<{ unknown: "notYet" | "lost" }>;
+
 /** How many characters of identifiers and names are held, so that the next reading of a list parses no file. */
 const heldCharacters = 20_000_000;
 /** What an entry of a map takes besides its texts, as characters. */
 const entryCharacters = 50;
 const heldCalledProcesses = 10_000;
 
-/** How long a list waits for the names. What is not read by then is read on, for the next look a few seconds later. */
+/** How long an answer waits for the names, however often it asks. What is not read by then is read on, for a later look. */
 const waitMs = 2_000;
+
+/** How long no look waits, and none asks the store, after it failed or did not answer in time. */
+const pauseMs = 10_000;
 
 /** How long a file whose steps nobody can tell is not tried again. */
 const unknownHeldMs = 10 * 60_000;
@@ -41,6 +47,8 @@ export class DefinitionStepNameService {
   readonly #called: Kept<ExactDefinition>;
   readonly #toldDamaged = new Set<string>();
   #isAwayTold = false;
+  #pausedUntilMs = -Infinity;
+  readonly #nowMs: () => number;
 
   constructor(private readonly dependencies: Readonly<{
     repository: Pick<DefinitionRepository, "get"> & Pick<DefinitionCallRepository, "registeredProcesses" | "versionOfSource">;
@@ -49,38 +57,64 @@ export class DefinitionStepNameService {
     waitMs?: number;
     nowMs?: () => number;
   }>) {
-    const now = dependencies.nowMs ?? Date.now;
-    this.#files = new Kept(heldCharacters, charactersOf, now);
-    this.#called = new Kept(heldCalledProcesses, () => 1, now);
+    this.#nowMs = dependencies.nowMs ?? Date.now;
+    this.#files = new Kept(heldCharacters, charactersOf, this.#nowMs);
+    this.#called = new Kept(heldCalledProcesses, () => 1, this.#nowMs);
   }
 
-  /** The name of each step, `null` for one that has none and `undefined` where nobody can tell it now. */
-  async stepNames(steps: readonly StepOfInstance[]): Promise<readonly (string | null | undefined)[]> {
-    const names: (string | null | undefined)[] = steps.map(() => undefined);
-    const places = Map.groupBy(steps.map(({ definition: { processId, version, source }, hostingProcessInstanceId, processInstanceId, elementId }, index) => ({
+  /** Reads the names for one answer, whose questions together wait no longer than one. */
+  forAnswer(): Readonly<{ stepNames(steps: readonly StepOfInstance[]): Promise<readonly StepName[]> }> {
+    const wait = new OneWait(this.dependencies.waitMs ?? waitMs);
+    return { stepNames: async (steps) => await this.#stepNames(steps, wait) };
+  }
+
+  async #stepNames(steps: readonly StepOfInstance[], wait: OneWait): Promise<readonly StepName[]> {
+    const names: StepName[] = steps.map(() => ({ unknown: "notYet" }));
+    const entries = steps.map(({ definition: { processId, version, source }, hostingProcessInstanceId, processInstanceId, elementId }, index) => ({
       index, elementId, definition: { processId, version, sourceSha256: source.sha256 }, calls: instanceCallsWithin(hostingProcessInstanceId, processInstanceId),
-    })), ({ definition, calls }) => JSON.stringify([keyOf(definition), calls]));
-    const read = async (): Promise<void> => {
-      let isAway = false;
-      for (const [place, entries] of places) {
-        const [{ definition, calls }] = entries as [typeof entries[number]];
-        if (calls === null) continue;
-        try {
-          const version = calls.length === 0 ? definition : await this.#called.get(place, async () => await this.#versionBehind(definition, calls));
-          const file = version === null ? null : await this.#stepsOf(version);
-          if (file !== null) for (const { index, elementId } of entries) names[index] = file.names.get(elementId) ?? null;
-        } catch (cause: unknown) {
-          isAway = true;
-          this.#tellAway(cause);
-        }
-      }
-      if (!isAway) this.#isAwayTold = false;
+    }));
+    const places = Map.groupBy(entries, ({ definition, calls }) => JSON.stringify([keyOf(definition), calls]));
+    const tell = (place: string, file: StepsOfFile | null): void => {
+      for (const { index, elementId } of places.get(place) ?? []) names[index] = file === null ? { unknown: "lost" } : { name: file.names.get(elementId) ?? null };
     };
-    const { promise: late, resolve } = Promise.withResolvers<void>();
-    const timer = setTimeout(resolve, this.dependencies.waitMs ?? waitMs);
-    await Promise.race([read(), late]);
-    clearTimeout(timer);
+    const unread: Place[] = [];
+    for (const [key, [entry]] of places) {
+      const place = { key, definition: entry!.definition, calls: entry!.calls };
+      const file = this.#heldFileOf(place);
+      if (file === undefined) unread.push(place);
+      else tell(key, file);
+    }
+    if (unread.length > 0 && this.#nowMs() >= this.#pausedUntilMs && !await wait.for(this.#read(unread, tell))) this.#pause();
     return [...names];
+  }
+
+  /** The file of the process at the place if it was read before, `null` where nobody can tell it. */
+  #heldFileOf({ key, definition, calls }: Place): StepsOfFile | null | undefined {
+    if (calls === null) return null;
+    const version = calls.length === 0 ? definition : this.#called.held(key);
+    return version === null || version === undefined ? version : this.#files.held(keyOf(version));
+  }
+
+  async #read(places: readonly Place[], tell: (place: string, file: StepsOfFile | null) => void): Promise<void> {
+    let isAway = false;
+    for (const { key, definition, calls } of places) {
+      if (calls === null) continue;
+      try {
+        const version = calls.length === 0 ? definition : await this.#called.get(key, async () => await this.#versionBehind(definition, calls));
+        tell(key, version === null ? null : await this.#stepsOf(version));
+      } catch (cause: unknown) {
+        isAway = true;
+        this.#pause();
+        this.#tellAway(cause);
+      }
+    }
+    if (isAway) return;
+    this.#isAwayTold = false;
+    this.#pausedUntilMs = -Infinity;
+  }
+
+  #pause(): void {
+    this.#pausedUntilMs = this.#nowMs() + pauseMs;
   }
 
   /** The version whose file has the process behind `calls`, the first of which is in the file of `hosting`, whose stored calls say which version each one runs. */
@@ -147,7 +181,33 @@ export class DefinitionStepNameService {
   }
 }
 
+/** A process of an instance, under the key of the Calls that lead to it, which are `null` where its identity does not tell them. */
+type Place = Readonly<{ key: string; definition: ExactDefinition; calls: readonly string[] | null }>;
+
 class UnreadableFileError extends Error {}
+
+/** One time to wait, which begins with the first question and is shared by all later ones. */
+class OneWait {
+  #end: Readonly<{ timer: NodeJS.Timeout; over: Promise<false> }> | undefined;
+
+  constructor(private readonly ms: number) {}
+
+  /** Whether `reading` ended before the time was over. */
+  async for(reading: Promise<void>): Promise<boolean> {
+    this.#end ??= this.#begin();
+    const { timer, over } = this.#end;
+    timer.ref();
+    const isRead = await Promise.race([reading.then(() => true), over]);
+    // It must not keep a server from ending that has answered.
+    timer.unref();
+    return isRead;
+  }
+
+  #begin(): Readonly<{ timer: NodeJS.Timeout; over: Promise<false> }> {
+    const { promise: over, resolve } = Promise.withResolvers<false>();
+    return { timer: setTimeout(() => { resolve(false); }, this.ms), over };
+  }
+}
 
 const keyOf = (definition: ExactDefinition): string => JSON.stringify([versionKey(definition), definition.sourceSha256]);
 
@@ -163,23 +223,35 @@ function charactersOf({ names, calls }: StepsOfFile): number {
   return [...names, ...calls].reduce((sum, [id, text]) => sum + entryCharacters + id.length + text.length, entryCharacters);
 }
 
+type KeptEntry<Value> = { readonly value: Promise<Value | null>; read?: Value | null; until: number; size: number };
+
 /** What was read, up to `maximum` by `sizeOf`, after which what nobody asked for the longest goes. What failed is not kept, and what nobody can tell for a while. */
 class Kept<Value> {
-  readonly #entries = new Map<string, { readonly value: Promise<Value | null>; until: number; size: number }>();
+  readonly #entries = new Map<string, KeptEntry<Value>>();
   #size = 0;
 
   constructor(private readonly maximum: number, private readonly sizeOf: (value: Value) => number, private readonly now: () => number) {}
 
-  get(key: string, read: () => Promise<Value | null>): Promise<Value | null> {
+  /** What was read, `undefined` for what was not or is still being read. */
+  held(key: string): Value | null | undefined {
+    return this.#kept(key)?.read;
+  }
+
+  #kept(key: string): KeptEntry<Value> | undefined {
     const kept = this.#entries.get(key);
-    if (kept !== undefined && this.now() < kept.until) {
-      this.#entries.delete(key);
-      this.#entries.set(key, kept);
-      return kept.value;
-    }
-    const entry = { value: read(), until: Infinity, size: 0 };
+    if (kept === undefined || this.now() >= kept.until) return undefined;
+    this.#entries.delete(key);
+    this.#entries.set(key, kept);
+    return kept;
+  }
+
+  get(key: string, read: () => Promise<Value | null>): Promise<Value | null> {
+    const kept = this.#kept(key);
+    if (kept !== undefined) return kept.value;
+    const entry: KeptEntry<Value> = { value: read(), until: Infinity, size: 0 };
     this.#entries.set(key, entry);
     entry.value.then((value) => {
+      entry.read = value;
       if (value === null) entry.until = this.now() + unknownHeldMs;
       else this.#grow(entry, this.sizeOf(value));
     }, () => { if (this.#entries.get(key) === entry) this.#entries.delete(key); });

@@ -628,10 +628,10 @@ async function createLocalPlatformServer(
       actors,
       authorization: operationsAuthorization,
       aggregation: {
-        currentSnapshot: async (find) => ({
-          value: await incidentTexts.addTo(await incidents.currentSnapshot(find === undefined ? undefined : incidentTexts.searchFor(find)), find),
-          freshness: null,
-        }),
+        currentSnapshot: async (find) => {
+          const texts = incidentTexts.forAnswer(find);
+          return { value: await texts.addTo(await incidents.currentSnapshot(texts.search)), freshness: null };
+        },
         findIncident: async (incidentId) => {
           const value = await incidents.findIncident(incidentId);
           return value === null ? null : { value, freshness: null };
