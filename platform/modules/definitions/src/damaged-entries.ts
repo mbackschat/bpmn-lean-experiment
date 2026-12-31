@@ -1,6 +1,6 @@
 /** The rows of the lists that go on without an entry that cannot be read, for both stores. */
-import { DiagnosedFailure, FailureDiagnosis, UndecodableValueError } from "@bpmn-lean/platform-contracts";
-import type { DamagedEntry, DamagedEntryKind } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, UndecodableValueError } from "@bpmn-lean/platform-contracts";
+import type { DamagedEntry } from "@bpmn-lean/platform-contracts";
 
 /** Told which entry of a list cannot be read and why, which the list then goes on without. */
 export type PassOver = (damaged: DiagnosedFailure) => void;
@@ -40,6 +40,14 @@ export function readableEntries<Stored extends Row, Entry>(kind: DamagedEntryKin
     }
   }
   return entries;
+}
+
+/** `readableEntries` of the versions that the engine has not taken. One that does not tell its process may be the earlier version of any, so none is taken before it. */
+export function waitingEntries<Stored extends Row, Entry>(rows: Iterable<Stored>, decode: (row: Stored) => Entry, passOver: PassOver): readonly Entry[] {
+  return readableEntries(DamagedEntryKind.DefinitionVersion, rows, decode, (damaged) => {
+    const { entry, cause } = damaged;
+    passOver(entry === undefined || entry.processId !== undefined ? damaged : new DiagnosedFailure(FailureDiagnosis.WaitingVersionNameless, { entry, cause }));
+  });
 }
 
 export function damagedEntry(kind: DamagedEntryKind, row: Row, cause: unknown): DiagnosedFailure {

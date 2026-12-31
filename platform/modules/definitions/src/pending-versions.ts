@@ -38,6 +38,18 @@ export class PendingVersions {
     return this.#find(processId, version)?.unreadable ?? null;
   }
 
+  /** Whether a pending version stays so because a record cannot be read: its own, that of an earlier one, or such a one of a version that it waits for. */
+  isBehindUnreadable(reference: PendingDefinitionReference): boolean {
+    const passed = new Set<string>();
+    for (let one: PendingDefinitionReference | undefined = reference; one !== undefined && !passed.has(one.processId);) {
+      const { processId, version } = one;
+      if (this.#versions.some((each) => each.processId === processId && (each.version === null || (each.unreadable !== undefined && each.version <= (version ?? Infinity))))) return true;
+      passed.add(processId);
+      one = version === null ? undefined : this.waitsFor(processId, version)?.by;
+    }
+    return false;
+  }
+
   /** The processes of the file of a pending version. */
   declaredBy(processId: string, version: number): readonly string[] {
     return this.#find(processId, version)?.declared ?? [processId];

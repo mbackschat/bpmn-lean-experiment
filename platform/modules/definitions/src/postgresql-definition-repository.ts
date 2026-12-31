@@ -9,7 +9,7 @@ import type {
 
 import type { NumberedProcess } from "./called-ways.js";
 import { versionKey } from "./contracts.js";
-import { failTheList, readableEntries, type PassOver } from "./damaged-entries.js";
+import { failTheList, readableEntries, waitingEntries, type PassOver } from "./damaged-entries.js";
 import type {
   CallRefusal,
   CallerInForce,
@@ -245,7 +245,7 @@ export class PostgresqlDefinitionRepository implements
       `,
       values: [processId === undefined ? null : encodePostgresqlText(processId)],
     });
-    return unplacedFirst(readableEntries(DamagedEntryKind.DefinitionVersion, result.rows, decodePendingReference, failTheList));
+    return unplacedFirst(waitingEntries(result.rows, decodePendingReference, failTheList));
   }
 
   async pendingProcesses(passOver: PassOver = failTheList): Promise<ReadonlyArray<PendingProcesses>> {
@@ -260,7 +260,7 @@ export class PostgresqlDefinitionRepository implements
         ORDER BY definition.process_id ASC, definition.version ASC
       `,
     });
-    return readableEntries(DamagedEntryKind.DefinitionVersion, rows, (row) => decodePending(decodePendingReference(row), row), passOver);
+    return waitingEntries(rows, (row) => decodePending(decodePendingReference(row), row), passOver);
   }
 
   async replacingFile({ processId, version }: DefinitionReference, declared: readonly string[]): Promise<StoredFileProcess | null> {

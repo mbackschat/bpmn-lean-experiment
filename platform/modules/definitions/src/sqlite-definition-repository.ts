@@ -20,7 +20,7 @@ import {
 import type { HumanTaskCatalogV1, PublicationDefinitionIdentity } from "@bpmn-lean/platform-contracts";
 
 import { versionKey } from "./contracts.js";
-import { failTheList, readableEntries, type PassOver } from "./damaged-entries.js";
+import { failTheList, readableEntries, waitingEntries, type PassOver } from "./damaged-entries.js";
 import type { NumberedProcess } from "./called-ways.js";
 import type {
   CallRefusal,
@@ -297,7 +297,7 @@ export class SqliteDefinitionRepository implements
     `);
     // As a number, one integer beyond 2^53 would fail the read of every row.
     pending.setReadBigInts(true);
-    return unplacedFirst(readableEntries(DamagedEntryKind.DefinitionVersion, pending.all(processId ?? null, processId ?? null), decodePendingReference, failTheList));
+    return unplacedFirst(waitingEntries(pending.all(processId ?? null, processId ?? null), decodePendingReference, failTheList));
   }
 
   async pendingProcesses(passOver: PassOver = failTheList): Promise<ReadonlyArray<PendingProcesses>> {
@@ -311,7 +311,7 @@ export class SqliteDefinitionRepository implements
       ORDER BY definition.process_id ASC, definition.version ASC
     `);
     pending.setReadBigInts(true);
-    return readableEntries(DamagedEntryKind.DefinitionVersion, pending.all(), (row) => decodePending(decodePendingReference(row), row), passOver);
+    return waitingEntries(pending.all(), (row) => decodePending(decodePendingReference(row), row), passOver);
   }
 
   async replacingFile({ processId, version }: DefinitionReference, declared: readonly string[]): Promise<StoredFileProcess | null> {

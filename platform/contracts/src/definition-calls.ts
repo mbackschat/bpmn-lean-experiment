@@ -89,6 +89,8 @@ export type DefinitionCallsResponse = Readonly<{
   state: DefinitionEngineState;
   /** For a pending version, the called process of which an earlier sent file waits itself, and that file; `null` where none does. */
   waitsFor: Readonly<{ processId: string; file: string; version: number | null }> | null;
+  /** There where a pending version does not come into use by itself, since a record that it needs first cannot be read: its own, an earlier one's or one of another process. */
+  needsOperator?: true;
   /** Why the engine refused the version for good, or a pending one when it was last asked, for what that one calls. A deployment can end the latter. */
   refusal: PublicVersionRefusal | null;
   /** For a pending version, the pending versions of other files that wait for it. */
@@ -154,12 +156,15 @@ export function decodeDefinitionCallersResponse(value: unknown): DefinitionCalle
 
 export function decodeDefinitionCallsResponse(value: unknown): DefinitionCallsResponse {
   requireObject(value, "calls");
-  requireExactKeys(value, "calls", ["areProcessesKnown", "callersInForce", "calls", "numbers", "olderCallers", "pendingCallers", "processId", "refusal", "state", "version", "waitsFor"]);
+  const needsOperator = Object.hasOwn(value, "needsOperator");
+  requireExactKeys(value, "calls", ["areProcessesKnown", "callersInForce", "calls", "numbers", "olderCallers", "pendingCallers", "processId", "refusal", "state", "version", "waitsFor", ...needsOperator ? ["needsOperator"] : []]);
   const calls = readOwn(value, "calls");
+  if (needsOperator && (readOwn(value, "needsOperator") !== true || readOwn(value, "state") !== DefinitionEngineState.Pending)) throw new TypeError("calls.needsOperator is there for a pending version alone");
   return {
     ...decodeNumber(value, "calls"),
     state: decodeState(readOwn(value, "state")),
     waitsFor: decodeWait(readOwn(value, "waitsFor")),
+    ...needsOperator ? { needsOperator } : {},
     refusal: decodeRefusal(readOwn(value, "refusal")),
     pendingCallers: decodePart(readOwn(value, "pendingCallers"), "pendingCallers", (entry, label) => {
       requireExactKeys(entry, label, ["processId", "version"]);

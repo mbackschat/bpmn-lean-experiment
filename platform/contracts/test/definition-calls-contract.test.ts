@@ -20,6 +20,12 @@ test("an answer about calls counts the callers it lacks, exactly where it lacks 
   }
 });
 
+test("only a version that waits can need an operator to come into use", () => {
+  const waits = { ...answer, state: "pending" };
+  assert.deepEqual(decodeDefinitionCallsResponse({ ...waits, needsOperator: true }), { ...waits, needsOperator: true });
+  for (const wrong of [{ ...waits, needsOperator: false }, { ...answer, needsOperator: true }]) assert.throws(() => decodeDefinitionCallsResponse(wrong), TypeError);
+});
+
 test("steps that nobody can tell are no steps at all", () => {
   const withSteps = (changed: object) => ({ ...answer, calls: { ...answer.calls, steps: { ...steps, ...changed } } });
   assert.deepEqual(decodeDefinitionCallsResponse(withSteps({ isUnknown: true })), withSteps({ isUnknown: true }));

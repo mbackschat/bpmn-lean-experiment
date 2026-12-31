@@ -84,6 +84,15 @@ test("a past release that cannot be read has one line, by its ID", () => {
   assert.deepEqual(told().map(({ error }) => error.entry), [entry, { kind: "instanceRelease" }]);
 });
 
+test("a waiting version that does not tell its process has one line, whatever is deployed after it", () => {
+  const { clock, report, told } = reporter();
+  for (const version of [1, 1, 2]) {
+    report("a", new Error("a version waits", { cause: new DiagnosedFailure(FailureDiagnosis.WaitingVersionNameless, { entry: { kind: DamagedEntryKind.DefinitionVersion, version } }) }));
+    clock.now += 5 * minute;
+  }
+  assert.deepEqual(told().map(({ error }) => error.cause?.entry), [1, 2].map((version) => ({ kind: "definitionVersion", version })));
+});
+
 test("a part of an identity of another form is left out, and an unknown kind names nothing", () => {
   const { report, told } = reporter();
   report("a", damaged({ kind: DamagedEntryKind.TimerStart, processId: 5, version: "the customer" } as unknown as DamagedEntry));
