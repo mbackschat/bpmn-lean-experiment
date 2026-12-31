@@ -20,6 +20,8 @@ import type { DefinitionStartAttempts } from "./definition-start-attempt.ts";
 import { businessKeyHelpText, prepareDefinitionStartCommand } from "./definition-start-input.ts";
 import type { DefinitionStartInput } from "./definition-start-input.ts";
 import { useSpentPress } from "./use-spent-press.ts";
+import { OpenRequestNotice } from "./open-request-notice.tsx";
+import { OpenRequestKind } from "./open-requests.ts";
 
 export type DefinitionStartPanelProps = Readonly<{
   api: DefinitionApiClient;
@@ -96,6 +98,7 @@ export function DefinitionStartPanel({
           {starting ? "Starting…" : `Start version ${definition.version}`}
         </Button>
       </div>
+      <OpenRequestNotice requests={attempts.requests} kind={OpenRequestKind.Start} definition={definition} />
       {undecided ? <p role="status">{stillAsking}</p> : null}
       {isTimed ? <p className={styles.besideTimer} id={besideTimer}>{startBesideTimerText} Operations, Timers, shows the timer&apos;s next start and whether it is held.</p> : null}
       <div className={styles.businessKey}>

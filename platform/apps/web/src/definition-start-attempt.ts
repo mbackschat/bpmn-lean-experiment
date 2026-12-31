@@ -8,24 +8,24 @@ import type {
 import { DefinitionApiError } from "./definitions-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { adviseUnlessRefused } from "./definition-submission-advice.ts";
-
-/** The starts without an instance whose identities a page keeps; a form's values can be large, so it cannot keep them all. */
-export const rememberedStarts = 50;
+import { nothingDone, OpenRequestKind, OpenRequests, rememberedRequests } from "./open-requests.ts";
 
 /** Whoever looks a start up needs these; from the start ID the server's README leads to what became of it. */
 const tellOperations = (startId: string): string =>
   `the operations group the process, the version and the start ID ${startId}.`;
 
+const whereKept = `This tab remembers the last ${rememberedRequests} starts without an instance, over a reload too where the browser lets the page store something. Once the tab is closed, and in another tab or browser, a start is a new one and may give a second instance.`;
+
 /** No new start is advised after an open outcome, since Operations lists confirmed starts only. */
 const repeatOpenStart = (startId: string): string =>
-  `Wait a little, then start again here with the same version, business key and values: that gives the same instance and no second one. The page knows the last ${rememberedStarts} starts without an instance, until it is reloaded; after that, a start is a new one and may give a second instance. If this answer stays, give ${tellOperations(startId)}`;
+  `Wait a little, then start again here with the same version, business key and values: that gives the same instance and no second one. ${whereKept} If this answer stays, give ${tellOperations(startId)}`;
 
 export const repeatStartHere = (startId: string): string =>
   `The instance may exist already or still start, also where Operations does not list it. ${repeatOpenStart(startId)}`;
 
 /** The engine has such a start for certain and keeps trying by itself. */
 export const keepFailingStart = (startId: string): string =>
-  `Do not start it anew, also not after the page was reloaded: once the engine goes on, a second instance would run beside this one. Until the page is reloaded, starting again here with the same version, business key and values repeats this start: that gives the same instance and no second one. The page knows the last ${rememberedStarts} starts without an instance. Give ${tellOperations(startId)}`;
+  `Do not start it anew, also not in another tab or browser: once the engine goes on, a second instance would run beside this one. Starting again here with the same version, business key and values repeats this start: that gives the same instance and no second one. ${whereKept} Give ${tellOperations(startId)}`;
 
 /** How often the page repeats a start by itself whose outcome the server does not know yet. */
 export const undecidedStartRepeats = 3;
@@ -44,21 +44,23 @@ const isUndecided = (cause: unknown): boolean => cause instanceof DefinitionApiE
 
 /**
  * The starts of one page. A start of one version with one business key and one set of values keeps its identity until the server answers with its
- * instance, whatever else is started meanwhile, so sending it again repeats it. One that was rejected stored nothing, and
- * its identity serves on. One that the engine refused has used its identity up, so the same values start anew under another.
+ * instance, whatever else is started meanwhile and also over a reload, so sending it again repeats it. One that was rejected stored
+ * nothing, and its identity serves on. One that the engine refused has used its identity up, so the same values start anew under another.
  */
 export class DefinitionStartAttempts {
   readonly #createStartId: () => string;
   readonly #wait: (seconds: number) => Promise<void>;
-  /** The identity of each start without an instance, by version and command, the one sent last at the end. */
-  readonly #open = new Map<string, string>();
+  /** Where the identities are held, also those of the page's other requests. */
+  readonly requests: OpenRequests;
 
   constructor(
     createStartId: () => string = () => globalThis.crypto.randomUUID(),
     wait = (seconds: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, seconds * 1_000); }),
+    requests = new OpenRequests(),
   ) {
     this.#createStartId = createStartId;
     this.#wait = wait;
+    this.requests = requests;
   }
 
   /**
@@ -71,18 +73,27 @@ export class DefinitionStartAttempts {
     command: DefinitionVersionStartCommand,
     onUndecided: () => void = () => undefined,
   ): Promise<ProcessInstanceStartResult> {
-    const values = JSON.stringify([definition.processId, definition.version, command]);
-    const held = this.#open.get(values);
-    const startId = held ?? this.#createStartId();
-    this.#open.delete(values);
-    this.#open.set(values, startId);
-    for (const oldest of this.#open.keys()) {
-      if (this.#open.size <= rememberedStarts) break;
-      this.#open.delete(oldest);
+    const sending = await this.requests.send({ kind: OpenRequestKind.Start, definition, values: JSON.stringify(command) }, this.#createStartId);
+    const { id: startId, sentBefore } = sending;
+    let result: ProcessInstanceStartResult;
+    let sendings = 0;
+    const send = () => {
+      sendings += 1;
+      return api.start(definition, startId, command);
+    };
+    try {
+      result = await this.#sendUntilDecided(startId, sentBefore, send, onUndecided);
+    } catch (cause: unknown) {
+      // The advice added to a failure wraps the server's answer, which says whether anything was done.
+      const answer = cause instanceof Error && cause.cause !== undefined ? cause.cause : cause;
+      if (nothingDone(answer, sentBefore || sendings > 1)) sending.answered();
+      else sending.unanswered();
+      throw cause;
     }
-    const result = await this.#sendUntilDecided(startId, held !== undefined, () => api.start(definition, startId, command), onUndecided);
-    // A repeat of this start may have been answered before, and the same values started anew since.
-    if (result.status !== ProcessInstanceStartStatus.Rejected && this.#open.get(values) === startId) this.#open.delete(values);
+    if (result.status !== ProcessInstanceStartStatus.Rejected) sending.decided();
+    // An earlier sending of this start may still be on its way, and the rejection of a later one says nothing of it.
+    else if (sentBefore) sending.unanswered();
+    else sending.answered();
     return result;
   }
 

@@ -21,6 +21,9 @@ import { CorrelatedMessageUnavailableError } from "./correlated-message-api.ts";
 import type { CorrelatedMessageApi } from "./correlated-message-api.ts";
 import styles from "./correlated-message-panel.module.css";
 import { messageRefusalText } from "./correlated-message-refusal.ts";
+import { OpenRequestNotice } from "./open-request-notice.tsx";
+import { nothingDone, OpenRequestKind } from "./open-requests.ts";
+import type { OpenRequests, Sending } from "./open-requests.ts";
 
 const CorrelatedMessageFailureKind = {
   Unavailable: "unavailable",
@@ -35,6 +38,8 @@ type CorrelatedMessageFailure = Readonly<{
 export type CorrelatedMessagePanelProps = Readonly<{
   api: CorrelatedMessageApi;
   definition: DeployedDefinitionVersion;
+  /** The page's requests without an outcome, which outlive this panel. */
+  requests: OpenRequests;
   onOpenInstance?: OpenInstance;
 }>;
 
@@ -44,6 +49,7 @@ type OpenInstance = (instance: PublicProcessInstanceIdentity, found: boolean) =>
 export function CorrelatedMessagePanel({
   api,
   definition,
+  requests,
   onOpenInstance,
 }: CorrelatedMessagePanelProps) {
   const [capabilities, setCapabilities] =
@@ -52,6 +58,8 @@ export function CorrelatedMessagePanel({
   const [commandId, setCommandId] = useState<string>(
     () => globalThis.crypto.randomUUID(),
   );
+  /** Whether the person wrote the command ID or asked for a new one, which is then sent as it stands. */
+  const [isIdChosen, setIdChosen] = useState(false);
   const [messageValue, setMessageValue] = useState("");
   const [publication, setPublication] =
     useState<DefinitionCorrelatedMessagePublication | null>(null);
@@ -86,14 +94,21 @@ export function CorrelatedMessagePanel({
     setBusy("publish");
     setFailure(null);
     setPublication(null);
+    const sending = await requests.send(
+      { kind: OpenRequestKind.CorrelatedMessage, definition, values: JSON.stringify([selected.channel, selected.correlationKeyId, messageValue]) },
+      // The field's ID may stand for a Message of another value that is still open.
+      () => requests.holds(commandId) ? globalThis.crypto.randomUUID() : commandId,
+      isIdChosen ? commandId : undefined,
+    );
+    setCommandId(sending.id);
     try {
-      setPublication(await api.publish(
-        commandId,
-        capabilities,
-        selected,
-        { kind: "string", value: messageValue },
-      ));
+      const answer = await api.publish(sending.id, capabilities, selected, { kind: "string", value: messageValue });
+      settle(sending, answer);
+      setPublication(answer);
     } catch (cause: unknown) {
+      const isUnserved = cause instanceof CorrelatedMessageUnavailableError && !sending.sentBefore;
+      if (isUnserved || nothingDone(cause, sending.sentBefore)) sending.decided();
+      else sending.unanswered();
       setFailure(failureOf(cause));
     } finally {
       setBusy(null);
@@ -117,6 +132,7 @@ export function CorrelatedMessagePanel({
 
   function beginNewCommand(): void {
     setCommandId(globalThis.crypto.randomUUID());
+    setIdChosen(true);
     setPublication(null);
     setFailure(null);
   }
@@ -183,6 +199,7 @@ export function CorrelatedMessagePanel({
                 value={commandId}
                 onChange={(event) => {
                   setCommandId(event.currentTarget.value);
+                  setIdChosen(true);
                   setPublication(null);
                 }}
                 required
@@ -215,6 +232,7 @@ export function CorrelatedMessagePanel({
                 New command
               </Button>
             </div>
+            <OpenRequestNotice requests={requests} kind={OpenRequestKind.CorrelatedMessage} definition={definition} />
           </form>
         </>
       )}
@@ -225,6 +243,22 @@ export function CorrelatedMessagePanel({
       )}
     </section>
   );
+}
+
+/** Keeps a sent Message open unless the answer says what became of it, or that nothing did and nothing was sent before. */
+function settle(sending: Sending, { resolution }: DefinitionCorrelatedMessagePublication): void {
+  switch (resolution.kind) {
+    case DefinitionCorrelatedMessageResolutionKind.Semantic:
+      return sending.decided();
+    case DefinitionCorrelatedMessageResolutionKind.NotTaken:
+    case DefinitionCorrelatedMessageResolutionKind.NotAccepted:
+      return sending.sentBefore ? sending.unanswered() : sending.decided();
+    case DefinitionCorrelatedMessageResolutionKind.Held:
+    case DefinitionCorrelatedMessageResolutionKind.Indeterminate:
+      return sending.unanswered();
+    default:
+      return assertNever(resolution);
+  }
 }
 
 function Catches({ catches }: Readonly<{ catches: readonly PublicMessageCatch[] }>) {

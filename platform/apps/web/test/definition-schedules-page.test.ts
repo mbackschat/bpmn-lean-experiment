@@ -97,7 +97,7 @@ test("a press after a planned start was made sends nothing, until another date i
   const planned: string[] = [];
   const page = await opened({
     occurrences: async () => ({ occurrences: [{ dueAt: one }, { dueAt: two }] }),
-    create: async (_definition: unknown, scheduleId: string, { dueAt }: { dueAt: string }) => { planned.push(dueAt); return entry(scheduleId, DefinitionScheduleStatus.Active); },
+    create: async (_definition: unknown, scheduleId: string, { dueAt }: { dueAt: string }) => { planned.push(dueAt); return entry(scheduleId, DefinitionScheduleStatus.Scheduled); },
     cancel: async (_definition: unknown, scheduleId: string) => entry(scheduleId, DefinitionScheduleStatus.Cancelled),
   });
   // The handler the page had when it was pressed, which a press uses that arrives before the page is drawn anew.

@@ -24,6 +24,14 @@ import {
   snapshotExactDefinition,
 } from "./exact-definition.ts";
 
+/** No answer to a publication came back, so nobody knows whether the platform has it. */
+export class MessageStartPublicationUnansweredError extends Error {
+  constructor(cause: unknown) {
+    super("No answer came back, so nobody knows whether this publication started an instance. Publish again under the same publication ID with the same business key: the platform then tells what became of it and starts no second instance. Under another publication ID it can.", { cause });
+    this.name = "MessageStartPublicationUnansweredError";
+  }
+}
+
 /** Same-origin Message Start publication client bound to one exact deployed definition. */
 export class MessageStartPublicationApiClient {
   readonly #origin: string;
@@ -52,7 +60,7 @@ export class MessageStartPublicationApiClient {
         "content-type": "application/json",
       },
       body: JSON.stringify(expected.request),
-    });
+    }).catch((cause: unknown) => { throw new MessageStartPublicationUnansweredError(cause); });
     switch (response.status) {
       case 200:
       case 201:

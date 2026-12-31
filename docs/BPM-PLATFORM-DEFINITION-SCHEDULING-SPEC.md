@@ -168,6 +168,8 @@ A reserved row belongs to the program its version registered, whatever the engin
 
 A crash after host creation but before `scheduled` persistence is recovered by the exact describe-and-compare path. A crash after terminal state persistence but before host deletion is recovered by the cleanup flag. No database transaction remains open across a Temporal call.
 
+After the page of a version has created a schedule, its button [takes no further press](BPM-PLATFORM-UI-DESIGN-SPEC.md#requests-without-an-answer-and-second-presses) until another date is chosen or a schedule of that version is cancelled, so the second click of a double click sends nothing.
+
 ### Unknown outcome
 
 A schedule is told as `outcomeUnknown` when its due instant has passed by the platform's clock and nothing that Temporal still holds tells whether it fired (step 6). It may have started an instance that has ended and was removed since, or none. Local mode reaches this in ordinary use, because between two starts of the server it asks the engine about a schedule only when somebody reads it: Temporal forgets the Schedule seven days after its last event, and the instance after the retention period. In shared mode the recovery worker takes the outcome in time.

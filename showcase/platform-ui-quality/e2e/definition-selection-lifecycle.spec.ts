@@ -382,6 +382,8 @@ for (const destination of Object.values(GuidedStartDestination)) {
       }
       expect(starts).toBe(1);
       if (destination === GuidedStartDestination.WorkspaceReturn) {
+        // The same values are started again only at the person's word.
+        await page.getByRole("button", { name: "Start another", exact: true }).click();
         await page.getByRole("button", { name: "Start version 3", exact: true }).click();
         await expect(page).toHaveURL(/#\/operations\?instance=guided-instance$/);
         expect(starts).toBe(2);

@@ -4,7 +4,8 @@ import { test } from "node:test";
 import { undecidedStartRetrySeconds } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion, ProcessInstanceStartResult } from "@bpmn-lean/platform-contracts";
 
-import { DefinitionStartAttempts, keepFailingStart, rememberedStarts, repeatStartHere, undecidedStart, undecidedStartRepeats } from "../src/definition-start-attempt.ts";
+import { DefinitionStartAttempts, keepFailingStart, repeatStartHere, undecidedStart, undecidedStartRepeats } from "../src/definition-start-attempt.ts";
+import { rememberedRequests } from "../src/open-requests.ts";
 import { DefinitionApiClient, DefinitionApiError } from "../src/definitions-api.ts";
 import { adviseUnlessRefused, lookBeforeDeployingAgain } from "../src/definition-submission-advice.ts";
 
@@ -117,7 +118,7 @@ test("no advice after an open outcome leads to a second instance, and each names
   }
   for (const advice of [repeatStartHere, undecidedStart]) {
     assert.match(advice(""), /also where Operations does not list it/u);
-    assert.match(advice(""), /after that, a start is a new one and may give a second instance/u);
+    assert.match(advice(""), /in another tab or browser, a start is a new one and may give a second instance/u);
   }
 });
 
@@ -156,12 +157,12 @@ test("a start without an instance keeps its identity while other values and anot
 });
 
 test("the page remembers as many starts without an instance as it says, the oldest yielding first", async () => {
-  assert.match(repeatStartHere("start-1"), new RegExp(`the last ${rememberedStarts} starts`, "u"));
+  assert.match(repeatStartHere("start-1"), new RegExp(`the last ${rememberedRequests} starts`, "u"));
   const { sent, start } = page();
-  const values = Array.from({ length: rememberedStarts }, (_, index) => `v${index}`);
+  const values = Array.from({ length: rememberedRequests }, (_, index) => `v${index}`);
   for (const value of [...values, "v0", "one more", "v0", "v1"]) await start(value);
   // Sending "v0" again made it the youngest, so "v1" gave way.
-  assert.deepEqual(sent.slice(rememberedStarts), ["start-1", `start-${rememberedStarts + 1}`, "start-1", `start-${rememberedStarts + 2}`]);
+  assert.deepEqual(sent.slice(rememberedRequests), ["start-1", `start-${rememberedRequests + 1}`, "start-1", `start-${rememberedRequests + 2}`]);
 });
 
 test("a late answer to a start ends no later one of the same values", async () => {
@@ -175,13 +176,18 @@ test("a late answer to a start ends no later one of the same values", async () =
       return new Promise((resolve) => { waiting.push(resolve); });
     },
   }, definition, valued("a"));
+  // A start is kept by the digest of its values before it is sent, which the browser computes aside.
+  const onTheWay = () => new Promise((resolve) => { setTimeout(resolve, 20); });
   const [first, repeated] = [start(), start()];
+  await onTheWay();
   waiting[0]!(started);
   await first;
   const next = start();
+  await onTheWay();
   waiting[1]!(started);
   await repeated;
   const nextRepeated = start();
+  await onTheWay();
   for (const answer of waiting) answer(started);
   await Promise.all([next, nextRepeated]);
   assert.deepEqual(sent, ["start-1", "start-1", "start-2", "start-2"]);

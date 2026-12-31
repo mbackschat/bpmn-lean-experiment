@@ -19,6 +19,7 @@ import type { CorrelatedMessageApi } from "./correlated-message-api.ts";
 import { CorrelatedMessagePanel } from "./correlated-message-panel.tsx";
 import { DefinitionSchedulePanel } from "./definition-schedule-panel";
 import { DefinitionStartAttempts } from "./definition-start-attempt.ts";
+import { OpenRequests, tabStorage } from "./open-requests.ts";
 import { DefinitionStartPanel } from "./definition-start-panel";
 import type { DefinitionScheduleApiClient } from "./definition-schedule-api";
 import type { DefinitionApiClient } from "./definitions-api";
@@ -87,7 +88,7 @@ export function DefinitionWorkspace({
 }: DefinitionWorkspaceProps) {
   const [deployOpen, setDeployOpen] = useState(false);
   const [deploying, setDeploying] = useState(false);
-  const [startAttempts] = useState(() => new DefinitionStartAttempts());
+  const [startAttempts] = useState(() => new DefinitionStartAttempts(undefined, undefined, new OpenRequests(tabStorage())));
   async function submitDeployment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (deploying) return;
@@ -272,8 +273,8 @@ function DefinitionDetails({
         }}>
           <div className={styles.triggerPanels}>
             <p>Start or continue processes through messages and schedules.</p>
-            <CorrelatedMessagePanel key={`correlated-message:${definition.processId}:${definition.version}`} api={correlatedMessageApi} definition={definition} {...(onOpenInstance === undefined ? {} : { onOpenInstance })} />
-            <MessageStartPublicationPanel key={`message-publication:${definition.processId}:${definition.version}`} api={messageStartPublicationApi} definition={definition} />
+            <CorrelatedMessagePanel key={`correlated-message:${definition.processId}:${definition.version}`} api={correlatedMessageApi} definition={definition} requests={startAttempts.requests} {...(onOpenInstance === undefined ? {} : { onOpenInstance })} />
+            <MessageStartPublicationPanel key={`message-publication:${definition.processId}:${definition.version}`} api={messageStartPublicationApi} definition={definition} requests={startAttempts.requests} />
             <DefinitionSchedulePanel key={`schedule:${definition.processId}:${definition.version}`} api={scheduleApi} definition={definition} />
           </div>
         </InlineDisclosure>

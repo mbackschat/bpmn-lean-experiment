@@ -12,22 +12,30 @@ import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 import type { MessageStartPublicationApiClient } from "./message-start-publication-api";
 import { businessKeyHelpText, startedBusinessKey } from "./definition-start-input.ts";
 import { refusedStartMessage } from "./start-refusal.ts";
+import { OpenRequestNotice } from "./open-request-notice.tsx";
+import { nothingDone, OpenRequestKind } from "./open-requests.ts";
+import type { OpenRequests } from "./open-requests.ts";
 import styles from "./message-start-publication-panel.module.css";
 
 export type MessageStartPublicationPanelProps = Readonly<{
   api: MessageStartPublicationApiClient;
   definition: DeployedDefinitionVersion;
+  /** The page's requests without an outcome, which outlive this panel. */
+  requests: OpenRequests;
 }>;
 
 export function MessageStartPublicationPanel({
   api,
   definition,
+  requests,
 }: MessageStartPublicationPanelProps) {
   const messageStarts = definition.startCapabilities.messageStarts;
   const selectedCapability = messageStarts.length === 1 ? messageStarts[0] : undefined;
   const [publicationId, setPublicationId] = useState<string>(
     () => globalThis.crypto.randomUUID(),
   );
+  /** Whether the person wrote the ID in the field, which is then sent as it stands. */
+  const [isIdChosen, setIdChosen] = useState(false);
   const [businessKey, setBusinessKey] = useState("");
   const businessKeyHelp = useId();
   const [publication, setPublication] = useState<MessageStartPublication | null>(null);
@@ -37,7 +45,11 @@ export function MessageStartPublicationPanel({
   function show(answer: MessageStartPublication): void {
     setPublication(answer);
     // Its ID is used up, and the form that is shown again needs another.
-    if (answer.status === MessageStartPublicationStatus.Refused) setPublicationId(globalThis.crypto.randomUUID());
+    if (answer.status === MessageStartPublicationStatus.Refused) {
+      setPublicationId(globalThis.crypto.randomUUID());
+      setIdChosen(false);
+    }
+    if (isOver(answer)) requests.drop(OpenRequestKind.MessageStart, definition, answer.publicationId);
   }
 
   const isOpen = publication === null || publication.status === MessageStartPublicationStatus.Refused;
@@ -50,14 +62,22 @@ export function MessageStartPublicationPanel({
     setBusy("publish");
     setError(null);
     setPublication(null);
+    const key = startedBusinessKey(businessKey);
+    const sending = await requests.send(
+      { kind: OpenRequestKind.MessageStart, definition, values: JSON.stringify([selectedCapability.startEventId, key]) },
+      // The field's ID may stand for a publication of another business key that is still open.
+      () => requests.holds(publicationId) ? globalThis.crypto.randomUUID() : publicationId,
+      isIdChosen ? publicationId : undefined,
+    );
+    setPublicationId(sending.id);
     try {
-      show(await api.publish(
-        publicationId,
-        definition,
-        selectedCapability,
-        startedBusinessKey(businessKey),
-      ));
+      const answer = await api.publish(sending.id, definition, selectedCapability, key);
+      if (isOver(answer)) sending.decided();
+      else sending.unanswered();
+      show(answer);
     } catch (cause: unknown) {
+      if (nothingDone(cause, sending.sentBefore)) sending.decided();
+      else sending.unanswered();
       setError(errorMessage(cause));
     } finally {
       setBusy(null);
@@ -132,7 +152,10 @@ export function MessageStartPublicationPanel({
               name="publicationId"
               type="text"
               value={publicationId}
-              onChange={(event) => { setPublicationId(event.currentTarget.value); }}
+              onChange={(event) => {
+                setPublicationId(event.currentTarget.value);
+                setIdChosen(true);
+              }}
               required
             />
             <small>This caller-owned ID makes an identical retry refer to the same publication.</small>
@@ -151,6 +174,7 @@ export function MessageStartPublicationPanel({
           <Button type="submit" isPending={busy !== null}>
             {busy === "publish" ? "Publishing…" : "Publish Message Start"}
           </Button>
+          <OpenRequestNotice requests={requests} kind={OpenRequestKind.MessageStart} definition={definition} />
         </form>
       ) : null}
 
@@ -159,6 +183,10 @@ export function MessageStartPublicationPanel({
     </section>
   );
 }
+
+/** Whether the platform knows what became of a publication, so that the next one is another. */
+const isOver = ({ status }: MessageStartPublication): boolean =>
+  status === MessageStartPublicationStatus.Accepted || status === MessageStartPublicationStatus.Refused;
 
 function MessageStartCapability({
   capability,

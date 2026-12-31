@@ -368,3 +368,46 @@ test("String drafts survive permitted navigation and a failed Start without edit
   expect(startIds[1]).toBe(startIds[0]);
   expect(startIds[2]).not.toBe(startIds[0]);
 });
+
+test("a double click starts one instance, and a start whose answer was lost is asked after once the page is loaded again", async ({ page }) => {
+  await installPublicApiFixtures(page);
+  const startIds: string[] = [];
+  let loseAnswer = false;
+  await page.route("**/versions/7/starts/*", async (route) => {
+    startIds.push(new URL(route.request().url()).pathname);
+    if (loseAnswer) {
+      loseAnswer = false;
+      await route.abort();
+    } else {
+      await route.fulfill({ status: 201, json: { status: "started", contentCompared: true, instance: { processInstanceId: "one-instance", definition } } });
+    }
+  });
+  await openDefinitions(page);
+  const panel = page.getByRole("region", { name: "Ready to start", exact: true });
+  const start = panel.getByRole("button", { name: "Start version 7", exact: true });
+  const box = (await start.boundingBox())!;
+  const middle = [box.x + box.width / 2, box.y + box.height / 2] as const;
+  await page.mouse.dblclick(...middle);
+  await expect(page.getByTestId("started-instance-id")).toHaveText("one-instance");
+  // The second click of a slower pair, after the answer, and a key on the button that keeps the focus.
+  await page.mouse.click(...middle, { clickCount: 2 });
+  await start.focus();
+  await page.keyboard.press("Enter");
+  await expect(start).toBeDisabled();
+  await expect(start).toBeFocused();
+  expect(startIds).toHaveLength(1);
+
+  await panel.getByRole("button", { name: "Start another", exact: true }).click();
+  loseAnswer = true;
+  await start.click();
+  await expect(panel.getByRole("alert")).toContainText("start again here with the same version, business key and values");
+  await page.reload();
+  const open = panel.getByText("got no answer that says what became of it", { exact: false });
+  await expect(open).toBeVisible();
+  await start.click();
+  await expect(page.getByTestId("started-instance-id")).toHaveText("one-instance");
+  await expect(open).toHaveCount(0);
+  expect(startIds).toHaveLength(3);
+  expect(startIds[1]).not.toBe(startIds[0]);
+  expect(startIds[2]).toBe(startIds[1]);
+});

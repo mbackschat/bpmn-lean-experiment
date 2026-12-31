@@ -392,3 +392,12 @@ test("a publication carries the business key it is given, and one that no start 
   const target = { definition: { processId: definition.processId, version: definition.version }, messageStart };
   assert.deepEqual(bodies, [{ ...target, businessKey: "4711" }, target]);
 });
+
+test("a connection that drops at a publication says what that leaves open, and that another ID can deliver twice", async (context) => {
+  context.mock.method(globalThis, "fetch", async () => { throw new TypeError("Failed to fetch"); });
+  const client = new MessageStartPublicationApiClient("http://platform.example");
+  await assert.rejects(client.publish(publicationId, definition, definition.startCapabilities.messageStarts[0]), {
+    name: "MessageStartPublicationUnansweredError",
+    message: "No answer came back, so nobody knows whether this publication started an instance. Publish again under the same publication ID with the same business key: the platform then tells what became of it and starts no second instance. Under another publication ID it can.",
+  });
+});
