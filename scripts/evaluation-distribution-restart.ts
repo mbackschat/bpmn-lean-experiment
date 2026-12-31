@@ -10,13 +10,16 @@
  *
  * Usage: `node scripts/evaluation-distribution-restart.ts source` restarts the Compose project in the working
  * directory; `node scripts/evaluation-distribution-restart.ts published <launcher>` restarts the published bundle
- * through its launcher. `BPMN_EVALUATION_ORIGIN` names the public origin (default `http://127.0.0.1:3000`).
+ * through its launcher; `node scripts/evaluation-distribution-restart.ts restored` puts a backup back, and once more after the
+ * loss of both volumes, with the commands that the backup and restore guide prints. `BPMN_EVALUATION_ORIGIN` names the public origin (default `http://127.0.0.1:3000`).
  */
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+
+import { backupGuideCommands } from "./backup-guide-commands.ts";
 
 const modelUrl = new URL("../scenarios/user-task-assignment-form-metadata/process.bpmn", import.meta.url);
 const semanticProfile = "cibseven-2.2.0";
@@ -227,6 +230,33 @@ export function restartCommands(stack: "source" | "published", launcher?: string
   return [[launcher, "stop"], [launcher, "start"]];
 }
 
+/**
+ * One shell that takes a backup, puts it back beside what is there, then loses both volumes and puts it back once more. All its commands
+ * but the loss and the comparison of the file are the guide's own.
+ */
+export async function restoreCommand(): Promise<readonly string[]> {
+  const model = path.relative(process.cwd(), fileURLToPath(modelUrl));
+  const putBack = [
+    await backupGuideCommands("Putting back Temporal with Compose"),
+    await backupGuideCommands("Putting back Product 2's database with Compose"),
+  ];
+  const start = await backupGuideCommands("Starting with Compose");
+  const script = [
+    await backupGuideCommands("The folder of the backup"),
+    await backupGuideCommands("Taking a backup of both"),
+    ...putBack,
+    `export CHECKSUM="$(sha256sum "${model}" | cut -d ' ' -f 1)"`,
+    await backupGuideCommands("Getting the file of a lost version with Compose"),
+    `cmp "$CHECKSUM" "${model}" && rm "$CHECKSUM"`,
+    start,
+    "docker compose down --volumes --remove-orphans",
+    await backupGuideCommands("On a new computer, or where the volumes are gone"),
+    ...putBack,
+    start,
+  ];
+  return ["bash", "-euxo", "pipefail", "-c", script.join("\n")];
+}
+
 function run(command: readonly string[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const [program, ...args] = command;
@@ -238,10 +268,10 @@ function run(command: readonly string[]): Promise<void> {
 
 async function main(args: readonly string[]): Promise<void> {
   const [stack, launcher, ...rest] = args;
-  if ((stack !== "source" && stack !== "published") || rest.length > 0 || (stack === "source") !== (launcher === undefined)) {
-    throw new TypeError("usage: node scripts/evaluation-distribution-restart.ts source | published <launcher>");
+  if ((stack !== "source" && stack !== "restored" && stack !== "published") || rest.length > 0 || (stack === "published") === (launcher === undefined)) {
+    throw new TypeError("usage: node scripts/evaluation-distribution-restart.ts source | restored | published <launcher>");
   }
-  const commands = restartCommands(stack, launcher);
+  const commands = stack === "restored" ? [await restoreCommand()] : restartCommands(stack, launcher);
   const report = await proveRestartPreservesWork({
     origin: process.env["BPMN_EVALUATION_ORIGIN"] ?? "http://127.0.0.1:3000",
     fetch,

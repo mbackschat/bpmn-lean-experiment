@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
 
-import { proveRestartPreservesWork, restartCommands } from "./evaluation-distribution-restart.ts";
+import { backupGuideCommands } from "./backup-guide-commands.ts";
+import { proveRestartPreservesWork, restartCommands, restoreCommand } from "./evaluation-distribution-restart.ts";
 import type { RestartProofHost } from "./evaluation-distribution-restart.ts";
 
 type FetchInput = Parameters<typeof fetch>[0];
@@ -175,4 +177,19 @@ test("both stacks restart from what they already have, and never build or pull",
     ["deploy/evaluation/demo", "start"],
   ]);
   assert.throws(() => restartCommands("published"), /launcher/u);
+});
+
+// The lanes that run the guide's commands start seldom or late, so what can be known of them without a server is held here.
+test("the backup guide has every command that the lanes run, and a shell can read each of them", async () => {
+  const [shell, ...args] = await restoreCommand();
+  const scripts = [args.at(-1)!, ...await Promise.all([
+    "What to set first", "Taking a backup", "Seeing that nobody is connected", "Keeping the database that is there", "The two roles",
+    "Putting the backup back", "Seeing that it is back", "Getting the file of a lost version",
+  ].map(backupGuideCommands))];
+  for (const script of scripts) {
+    const { status, stderr } = spawnSync(shell!, ["-n", "-c", script], { encoding: "utf8" });
+    assert.deepEqual([status, stderr], [0, ""], script);
+  }
+  await assert.rejects(backupGuideCommands("Local mode"), /prints no command/u);
+  await assert.rejects(backupGuideCommands("No such heading"), /has no heading/u);
 });

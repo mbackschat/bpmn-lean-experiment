@@ -121,6 +121,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: ./scripts/pnpm.sh run test:restore:hosted:built
 
+      # Starts two servers of its own from the image of the service above, one of them without anything of the platform.
+      - name: Verify the commands of the backup guide
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: ./scripts/pnpm.sh run test:backup-guide:hosted:built
+
       - name: Verify the calls between files
         if: ${{ !cancelled() }}
         run: ./scripts/pnpm.sh run test:calls:hosted:built

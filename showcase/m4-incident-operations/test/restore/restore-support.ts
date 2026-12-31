@@ -126,12 +126,13 @@ export async function withDatabase<Result>(connectionString: string, use: (sql: 
   }
 }
 
-/** Brings an empty database to the schema of this release. */
-export async function migrate(connectionString: string): Promise<void> {
+/** Brings an empty database to the schema of this release, and returns what the command wrote. */
+export async function migrate(connectionString: string): Promise<string> {
   const migration = run("platform/apps/postgresql-migrate/dist/main.js", { PLATFORM_POSTGRESQL_MIGRATION_URL: connectionString });
   try {
     await withDeadline(migration.ended, waitMs, "the migration");
     if (migration.process.exitCode !== 0) throw new Error(`the migration failed: ${migration.output()}`);
+    return migration.output();
   } finally {
     await migration.stop();
   }
@@ -263,9 +264,9 @@ type Part = Readonly<{ process: ChildProcess; ended: Promise<void>; output: () =
 
 /** Runs a built program with the settings `environment` alone. */
 function run(program: string, environment: Readonly<Record<string, string>>): Part {
-  const child = spawn(process.execPath, [fileURLToPath(new URL(program, root))], { env: { PATH: process.env.PATH, ...environment }, stdio: ["ignore", "ignore", "pipe"] });
+  const child = spawn(process.execPath, [fileURLToPath(new URL(program, root))], { env: { PATH: process.env.PATH, ...environment }, stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
-  child.stderr.setEncoding("utf8").on("data", (text: string) => { output = `${output}${text}`.slice(-8_000); });
+  for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (text: string) => { output = `${output}${text}`.slice(-8_000); });
   const ended = new Promise<void>((resolve) => { child.once("close", () => { resolve(); }).once("error", () => { resolve(); }); });
   return {
     process: child, ended, output: () => `${program}:\n${output}`,

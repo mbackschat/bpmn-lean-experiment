@@ -66,6 +66,10 @@ jobs:
       - name: Prove that a no-build, no-pull restart preserves open work
         run: node scripts/evaluation-distribution-restart.ts source
 
+      - name: Prove that the guide's commands bring back open work after both volumes are gone
+        timeout-minutes: 8
+        run: node scripts/evaluation-distribution-restart.ts restored
+
       - name: Show service state after failure
         if: failure()
         run: docker compose ps && docker compose logs --no-color
