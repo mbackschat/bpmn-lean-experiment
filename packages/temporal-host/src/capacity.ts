@@ -19,7 +19,7 @@ export const chainCapacity = {
   historyEvents: 8_000,
   historyBytes: 8 * MiB,
   /**
-   * The Event History at which a Run takes no new input of a caller but one that ends its instance (`fullRun`), below
+   * The Event History at which a Run takes no new input of a caller but one that frees it (`fullRun`), below
    * the 50 MiB and 51,200 Events at which Temporal ends it (`limit.historySize.error`, `limit.historyCount.error`).
    * Twice the triggers above, so that the main loop usually meets a trigger first, on an input still taken: a refused
    * Update wakes no condition (SDK 1.27.0, `worker-interface.ts`). No bound of what a Run writes between two looks of
@@ -32,7 +32,7 @@ export const chainCapacity = {
   updatesPerRun: 1_500,
   /**
    * The Updates at which a Run turns its population away too (`populationFence`). The 100 that are left of the 2,000 Temporal
-   * takes (`history.maxTotalUpdates`) are for what ends the instance or withdraws an Activity under way, at most 32, for a
+   * takes (`history.maxTotalUpdates`) are for what ends the instance or withdraws an Activity under way, whoever sends it and at most 32, for a
    * refused registration, the answer to a population start and a delivery that an earlier Run took and the ingress repeats:
    * each few in a Run. A caller's repeat takes none of them, since it is turned away from `updatesPerRun` on.
    */
@@ -269,7 +269,7 @@ export function eventBudget(derived: number, override: number | null): number {
 
 /**
  * The refusal of a caller's Update before Temporal accepts it: a Run that accepted `updatesPerRun` Updates takes no more
- * until it rolls over, but for an input that ends its instance (`fullRun`), and `placeFence` bounds those that run at once.
+ * until it rolls over, but for an input that frees it (`fullRun`), and `placeFence` bounds those that run at once.
  */
 export function updateFence(accepted: number, inFlight: number): CapacityBound | null {
   return accepted >= chainCapacity.updatesPerRun ? CapacityBound.Updates : placeFence(inFlight);
@@ -299,7 +299,7 @@ export function historyFence(taken: number, usage: Pick<RunUsage, "historyEvents
   return taken > 0 && historySpent(usage) ? CapacityBound.History : null;
 }
 
-/** The mark that makes a Run full for a caller's new input, which it then takes only when that ends its instance (`workflow-host.ts`, `takes`). */
+/** The mark that makes a Run full for a caller's new input, which it then takes only when that ends its instance or withdraws an Activity under way (`workflow-host.ts`, `freesRun`). */
 export function fullRun(taken: number, usage: RunUsage): CapacityBound | null {
   return usage.updates >= chainCapacity.updatesPerRun ? CapacityBound.Updates : historyFence(taken, usage);
 }

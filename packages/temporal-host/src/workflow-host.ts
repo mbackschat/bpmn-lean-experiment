@@ -25,7 +25,7 @@
  * Runs; the next Run re-arms them from the carried state at their remaining logical delay. The wait of a failed effect
  * for its next run's due time is such a timer, not an Activity in flight, so it holds no draining Run. An Activity whose
  * transport fails is in flight for as long as Temporal retries it; meanwhile the Run fills, and past a mark it turns
- * callers' new inputs away (`fullRun`), but for one that ends the instance and so withdraws that Activity. A chain has as
+ * callers' new inputs away (`fullRun`), but for one that ends the instance or withdraws such an Activity. A chain has as
  * many Runs as it needs; each continues as new only once it took something (`chainRolloverDue`), and everything it must
  * carry was judged beforehand.
  *
@@ -719,18 +719,19 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   };
   /**
    * Refuses a caller's new input as its handler would, which judges it by the same `judgeCallers`, and changes nothing. A
-   * full Run takes only an input that ends its instance, whatever its kind, since that withdraws the Activity the Run
-   * waits for. The state cannot change between this and the handler: the SDK runs the handler up to its first `await` in
-   * the job that ran the validator (1.27.0, `internals.ts`, `doUpdate`). So a chain takes one input past the marks. It
-   * adds one Update to a Run in which callers otherwise use 1,500, and the population 1,900 (`refusedByFull`), of the 2,000 Temporal takes
-   * (`history.maxTotalUpdates`), and one Event for each Activity and Timer it withdraws, at most 32 and 96, and a few more
-   * to one past 16,000, which Temporal ends at 51,200 (`limit.historyCount.error`; Server 1.31.2, `common/dynamicconfig/constants.go`).
+   * full Run takes only an input that frees it, whatever its kind (`freesRun`). The state cannot change between this and the
+   * handler: the SDK runs the handler up to its first `await` in the job that ran the validator (1.27.0, `internals.ts`,
+   * `doUpdate`). So a Run takes at most 33 inputs past the marks, whoever sends them, beside those that withdraw a step a
+   * person released before: one sent again under another name frees nothing any more. They add 33 Updates to a Run in which
+   * callers otherwise use 1,500, and the population 1,900 (`refusedByFull`), of the 2,000 Temporal takes
+   * (`history.maxTotalUpdates`), at most 64 KiB each, and one Event for each Activity and Timer they withdraw and a few more
+   * to a history past 16,000, which Temporal ends at 51,200 (`limit.historyCount.error`; Server 1.31.2, `common/dynamicconfig/constants.go`).
    */
   const takes = (route: Route, stimulus: JsonValue): void => {
     const full = fullRun(taken, usage());
     const verdict = judgeCallers(admitted(route, stimulus));
     if (!verdict.committed && (verdict.capacity || (verdict.rejected && full === null))) throw rejection(verdict.code);
-    if (!verdict.committed || !hasEnded(verdict.view)) refuseBeyond(full);
+    if (!verdict.committed || !freesRun(verdict.view)) refuseBeyond(full);
   };
   const submitted = (route: Route, stimulus: JsonValue): CommandResult => {
     const judged = judgeCallers(admitted(route, stimulus));

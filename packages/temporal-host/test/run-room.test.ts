@@ -299,3 +299,23 @@ test("past the cut a cancellation whose publication is too large is refused for 
   }
   assert.equal(outcome(await chain.send(cancelling)), "committed");
 });
+
+/** `B`, then in a Sub-Process `U` beside the Service Task `S`, both ended by `U`'s completion, then `V`. */
+const freeing = (): Promise<JsonValue> => model(user("B"), user("V"),
+  `<bpmn:subProcess id="Sub"><bpmn:startEvent id="Begin"/><bpmn:parallelGateway id="Split"/>${user("U")}${service("S")}
+    <bpmn:endEvent id="Stop"><bpmn:terminateEventDefinition/></bpmn:endEvent><bpmn:endEvent id="Done"/>
+    ${flows(["Begin", "Split"], ["Split", "U"], ["Split", "S"], ["U", "Stop"], ["S", "Done"]).replaceAll('id="F', 'id="G')}</bpmn:subProcess>`,
+  flows(["Start", "B"], ["B", "Sub"], ["Sub", "V"], ["V", "End"]));
+
+for (const [mark, reach] of marks) {
+  test(`past ${mark} the completion of a task that withdraws the Activity the Run waits for is taken, and the instance goes on in its next Run`, async () => {
+    const chain = await hanging(freeing());
+    await reach(chain);
+    assert.equal(refusedWith(await chain.send(small(-1))), mark, "one that frees nothing is refused");
+    const completed = await chain.send(completing("U"));
+    assert.equal(outcome(completed), "committed");
+    assert.deepEqual([chain.run().ordinal, chain.asked.length, chain.snapshot().view?.openWaits.map(({ id }) => id.elementId)], [3, 1, ["V"]]);
+    assert.deepEqual(await chain.send(completing("U")), completed, "sent again, it is told its commit");
+    assert.equal(outcome(await chain.send(completing("V"))), "committed");
+  });
+}
