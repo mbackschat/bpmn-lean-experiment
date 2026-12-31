@@ -10,23 +10,19 @@ import { fileURLToPath } from "node:url";
 import {
   COMPILE_JOB,
   COMPILE_STEP,
-  GITHUB_ONLY,
   LANES,
-  RULE_TESTS,
   compiled,
   cureGaps,
   githubRemote,
-  isTestFile,
   measureRefusal,
   parseArguments,
-  ruleProcesses,
   startRefusal,
   unansweredRuns,
-  unprovenTests,
   type Run,
   type StartState,
 } from "./hosted-start.ts";
 import { parseCommits, privateFindings } from "./hosted-start-publication.ts";
+import { GITHUB_ONLY, RULE_TESTS, isTestFile, ruleProcesses, unprovenTests } from "./hosted-start-tests.ts";
 
 const read = (file: string): string => readFileSync(fileURLToPath(new URL(`../${file}`, import.meta.url)), "utf8");
 const at = (...parts: string[]): string => ["", ...parts].join("/");
