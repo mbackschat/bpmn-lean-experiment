@@ -93,7 +93,7 @@ test("among 500 open instances a new one, a step and an incident show in the lis
       const steps = new WatchedSteps(platform, runtime.host, taskQueue, result.definition);
       const filled = await startAndFind(platform, "first", firstInstances, 0);
       for (const id of filled.ids) steps.add(id);
-      told("first filling", { instances: firstInstances, startedInMs: filled.startedInMs, allInTheListAfterMs: filled.allListedInMs, eachInTheListAfterMs: spreadOf(filled.listedAfterMs) });
+      told("first filling", { instances: firstInstances, startedInMs: filled.startedInMs, firstInTheListAfterMs: filled.firstListedInMs, allInTheListAfterMs: filled.allListedInMs, eachInTheListAfterMs: spreadOf(filled.listedAfterMs) });
       warnFrom("the first filling of the lists", filled.allListedInMs, slowFrom.firstFillingMs);
 
       const [quiet, later] = await allOf([steps.take(20, 1_000, seenWithinMs), startAndFind(platform, "later", laterInstances, 2_000)]);
@@ -112,6 +112,8 @@ test("among 500 open instances a new one, a step and an incident show in the lis
         return failing.every((id) => told_.has(id));
       });
       const written = platform.output();
+      // Such a line tells nothing private, and one of them may be why the lists came late.
+      for (const line of written.split("\n")) if (/"event":"(recoverySummary|(recovery|service|internal)Failure)"/u.test(line)) console.log(line);
       assert.ok(!written.includes(FailureDiagnosis.InstanceListRefused), "Temporal had room for each look of the recovery Worker");
       if (written.includes(FailureDiagnosis.InstanceListSlow)) warn("a look at Temporal's list was too slow for the permitted age");
       told("incidents", { all: failing.length, afterMs: Math.round(performance.now() - from) });
@@ -180,7 +182,7 @@ async function startAndFind(platform: Platform, name: string, count: number, pau
     await failed;
   }
   return {
-    ids: [...startedMs.keys()], startedInMs: startedInMs!, allListedInMs: Math.round(Math.max(...listedAfterMs.values()) - begunMs),
+    ids: [...startedMs.keys()], startedInMs: startedInMs!, firstListedInMs: Math.round(Math.min(...listedAfterMs.values()) - begunMs), allListedInMs: Math.round(Math.max(...listedAfterMs.values()) - begunMs),
     listedAfterMs: [...startedMs].map(([id, ms]) => Math.max(0, listedAfterMs.get(id)! - ms)),
   };
 }

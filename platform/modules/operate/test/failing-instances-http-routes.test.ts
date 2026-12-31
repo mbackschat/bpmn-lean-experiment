@@ -19,7 +19,7 @@ const failing = (processInstanceId: string, sinceEpochMs: number | null) => ({ p
 
 /** The routes over an engine that answers `reading` and a platform that knows `known`, by whether its start is confirmed. */
 function platform(reading: () => Promise<FailingInstancesReading>, known: Readonly<Record<string, boolean | "unreadable">> = {}, permitted = true,
-  deployedVersion: (deploymentId: number) => Promise<{ readonly processId: string; readonly version: number } | null> = async () => null) {
+  deployedVersion: (deploymentId: number) => Promise<{ readonly processId: string; readonly version: number } | null> = async () => null, sharedForMs?: number) {
   const internal = recordingInternalFailures();
   const routes = new FailingInstancesHttpRoutes({
     actors: { resolveActor: () => ({ id: "someone", groups: [] }) },
@@ -31,6 +31,7 @@ function platform(reading: () => Promise<FailingInstancesReading>, known: Readon
       return confirmed === undefined ? null : { instance: instance(id), confirmed };
     },
     reportInternalFailure: internal.reporter,
+    ...(sharedForMs === undefined ? {} : { sharedForMs }),
   });
   const ask = async (init?: RequestInit, url = address) => {
     const response = await routes.handle(new Request(url, init));
@@ -122,6 +123,27 @@ test("nobody else is told, and the engine is not asked for them", async () => {
   const { ask } = platform(async () => { asked += 1; return { instances: [], more: false, engine: goesOn }; }, {}, false);
   assert.equal((await ask()).status, 403);
   assert.equal(asked, 0);
+});
+
+test("the pages that ask within the time share one question to the engine, and a failed one reaches only those who waited for it", async (context) => {
+  let [asked, nowMs, isAway] = [0, 1_000, false];
+  context.mock.method(performance, "now", () => nowMs);
+  const known: Record<string, boolean> = {};
+  const { ask } = platform(async () => {
+    asked += 1;
+    if (isAway) throw new Error("the engine is away");
+    return { instances: [failing("start", 1_000)], more: false, engine: goesOn };
+  }, known, true, undefined, 10_000);
+  const unnamed = async () => ((await ask()).body as { unnamed?: number }).unnamed;
+  assert.deepEqual([await Promise.all([unnamed(), unnamed()]), asked], [[1, 1], 1]);
+  known.start = false;
+  nowMs += 9_999;
+  assert.deepEqual([await unnamed(), asked], [0, 1], "what the platform knows of an instance is of now");
+  nowMs += 1;
+  isAway = true;
+  assert.deepEqual([(await ask()).status, asked], [500, 2]);
+  isAway = false;
+  assert.deepEqual([(await ask()).status, asked], [200, 3]);
 });
 
 test("an engine that cannot be asked is no empty list, and its cause goes to the internal report alone", async () => {

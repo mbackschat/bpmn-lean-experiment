@@ -8,7 +8,7 @@ import type { InstanceLookOptions } from "@bpmn-lean/platform-recovery-runtime";
 /**
  * How many questions one recovery Worker asks Temporal's list of Workflows in a second. A frontend takes 10 for a Namespace, with 10 at once
  * at most, unless `frontend.namespaceRPS.visibility` says otherwise (Server 1.31.0, `common/dynamicconfig/constants.go`; 100 on the
- * development server). So two Workers at this pace leave room for the pages that ask it too: the Incidents page does with three at once.
+ * development server). So two Workers at this pace leave room for the servers, each of which asks three at once every ten seconds at most.
  */
 export const listRequestsPerSecond = 3;
 

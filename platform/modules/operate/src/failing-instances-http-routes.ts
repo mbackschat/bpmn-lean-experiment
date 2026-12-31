@@ -23,6 +23,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
+import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-reading";
 
 import { requireBodylessGet } from "./bodyless-get.js";
 
@@ -63,14 +64,22 @@ type FailingInstancesHttpRoutesOptions = Readonly<{
   /** The platform's record of an instance, whose start may not be confirmed yet; `null` where it has none. */
   find(processInstanceId: string): Promise<Readonly<{ instance: PublicProcessInstanceIdentity; confirmed: boolean }> | null>;
   reportInternalFailure: InternalFailureReporter;
+  /** For how long after it ended one answer of the engine serves everybody who asks. Without it the engine is asked for each. */
+  sharedForMs?: number;
 }>;
 
 /**
  * Tells the operations group the instances the engine fails to carry on, and which parts of the engine itself stand so. The
- * engine is asked with every request, and nothing is stored. Such an instance may be in no other list: one whose start failed so was never confirmed.
+ * engine is asked, and nothing is stored; pages that ask soon after one another can share its answer. Such an instance may be in no other list: one whose start failed so was never confirmed.
  */
 export class FailingInstancesHttpRoutes {
-  constructor(private readonly options: FailingInstancesHttpRoutesOptions) {}
+  readonly #read: () => Promise<FailingInstancesReading>;
+
+  constructor(private readonly options: FailingInstancesHttpRoutesOptions) {
+    const read = async () => await options.engine.failingInstances();
+    const shared = options.sharedForMs === undefined ? null : new SharedReading(read, options.sharedForMs);
+    this.#read = shared === null ? read : async () => (await shared.look()).value;
+  }
 
   async handle(request: Request): Promise<Response | null> {
     const url = new URL(request.url);
@@ -103,7 +112,7 @@ export class FailingInstancesHttpRoutes {
   }
 
   async #list(request: Request): Promise<PublicFailingInstances> {
-    const { instances: told, more, engine } = await this.options.engine.failingInstances();
+    const { instances: told, more, engine } = await this.#read();
     const instances: PublicFailingInstance[] = [];
     let unnamed = 0;
     for (const { processInstanceId, reason, sinceEpochMs } of told) {

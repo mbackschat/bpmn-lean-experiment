@@ -196,6 +196,12 @@ export type SharedPlatformServerCompositionOverrides = Readonly<{
  */
 const listReadingSharedForMs = 2_000;
 
+/**
+ * How long one answer of the engine about what fails again and again serves all who ask. It takes three questions to Temporal's list, and each
+ * open page of the incidents or of an instance asks every 30 seconds, while a frontend takes 10 such questions a second for a Namespace.
+ */
+const failingInstancesSharedForMs = 10_000;
+
 /** Creates one PostgreSQL-only API replica with no startup reconciliation or fleet query. */
 export async function createSharedPlatformServer(
   config: ValidatedPlatformServerConfig,
@@ -651,6 +657,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     actors,
     authorization: operationsAuthorization,
     engine: dependencies.processOperations,
+    sharedForMs: failingInstancesSharedForMs,
     find: async (processInstanceId) => {
       const record = await confirmed.get(processInstanceId);
       return record === null ? null : { instance: record.instance, confirmed: record.state === ConfirmedProcessInstanceState.Confirmed };
