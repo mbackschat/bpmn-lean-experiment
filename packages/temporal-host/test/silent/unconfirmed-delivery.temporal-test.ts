@@ -1,11 +1,12 @@
 /**
- * An instance that does not confirm a Message, and two that do not confirm their start, on the pinned server: the server ends the
- * first attempt after its minute, from the second one on the population names the instance with the Message, and no more once it
- * answers. One of the starts is given up by terminating its instance, which never got through a Workflow Task: its sender
- * reads so, and the next Message starts another. The rules in detail are simulated (`unconfirmed-delivery.test.ts`).
+ * An instance that does not confirm a Message, and two that do not confirm their start, on the pinned server: from the second attempt
+ * on the population names the instance with the Message, and no more once it answers. One of the starts is given up by terminating
+ * its instance, which never got through a Workflow Task: under the same release its sender reads so, and the next Message starts
+ * another once a release can. The rules in detail are simulated (`unconfirmed-delivery.test.ts`).
  *
- * No Worker serves the instance during that minute. The ingress has to answer afterwards, and an instance that it starts is served
- * by the same Workers, so these then belong to a release that cannot begin the instance. Side by side the three wait only once.
+ * The Message finds no Worker of its instance, so the server ends the first attempt after its minute. A start finds the release that
+ * cannot begin the instance. Without any Worker of the engine a start asks no instance at all: the server refuses the Query for the
+ * program after about half a minute (hosted run of 2026-12-31). Side by side the three wait only once.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -66,20 +67,13 @@ function running(worker: Running): Leave {
 
 const partsOf = (taskQueue: string) => workerParts({ taskQueue, effects: [], scriptTimeoutMs: 1_000 });
 
-/** The Workflows of `queue` alone, by the release with `workflowBundle`: so its Activities stay when that release goes. */
-async function workflowsOf(queue: string, workflowBundle: WorkflowBundleWithSourceMap): Promise<Leave> {
-  const { activities: _apart, ...workflows } = partsOf(queue).engine;
-  return running(await EngineWorker.create({ connection: environment.nativeConnection, ...workflows, workflowBundle }));
-}
-
-/** The Activities of `queue`, of which the first attempt of `name` does nothing before `happens` is over. */
-async function activitiesOf(queue: string, name: "deliverInOrder" | "startPopulation", happens: Leave): Promise<Leave> {
-  const { connection, parts: { engine, waiting } } = { connection: environment.nativeConnection, parts: partsOf(queue) };
+/** The engine's Workers of `queue`, of the release with `workflowBundle`; the first delivery does nothing before `delivers` is over. */
+async function engineOf(queue: string, workflowBundle: WorkflowBundleWithSourceMap, delivers: Leave = async () => undefined): Promise<Leave> {
+  const [connection, { engine, waiting }] = [environment.nativeConnection, partsOf(queue)];
   const activities = engine.activities as Readonly<Record<string, (request: unknown) => Promise<unknown>>>;
-  const real = activities[name]!;
   let first: Promise<void> | undefined;
-  const own = running(await Worker.create({ connection, taskQueue: queue,
-    activities: { ...activities, [name]: async (request: unknown) => { await (first ??= happens()); return real(request); } } }));
+  const deliverInOrder = async (request: unknown): Promise<unknown> => { await (first ??= delivers()); return activities["deliverInOrder"]!(request); };
+  const own = running(await EngineWorker.create({ connection, ...engine, activities: { ...activities, deliverInOrder }, workflowBundle }));
   const asking = running(await Worker.create({ connection, ...waiting }));
   return async () => { await Promise.all([own(), asking()]); };
 }
@@ -92,8 +86,8 @@ const seen = <T>(label: string, read: () => Promise<T>, done: (value: T) => bool
 const silentOf = (stands: readonly PopulationStand[]) => stands.flatMap((stand) => stand.cause === PopulationStandCause.InstanceSilent ? [stand] : []);
 const nameIn = async (population: PopulationClient) => silentOf((await population.standing()).stands);
 
-/** That the server ended the first attempt of the ingress's Activity `name` in `population` after its minute, and gave out the second. */
-async function minuteOver(context: TestContext, population: string, name: string): Promise<void> {
+/** How the first attempt of the ingress's Activity `name` in `population` ended, once there is a second one, and after how long. */
+async function firstOver(context: TestContext, population: string, name: string) {
   const ingress = environment.client.workflow.getHandle(populationIngressWorkflowId(population));
   const pendingOf = async () => (await ingress.describe()).raw.pendingActivities?.find(({ activityType }) => activityType?.name === name);
   await seen(`${name} under way`, pendingOf, (pending) => pending?.attempt === 1 && pending.lastStartedTime != null, 30_000);
@@ -101,8 +95,7 @@ async function minuteOver(context: TestContext, population: string, name: string
   const again = await seen(`the second attempt of ${name}`, pendingOf, (pending) => (pending?.attempt ?? 0) > 1 && pending?.lastStartedTime != null);
   const tookMs = Math.round(performance.now() - began);
   context.diagnostic(`${name} was made again after ${String(tookMs)} ms, as attempt ${String(again!.attempt)}: ${again!.lastFailure?.message ?? "no failure"}`);
-  assert.equal(again!.lastFailure?.timeoutFailureInfo?.timeoutType, startToClose, JSON.stringify(again!.lastFailure));
-  assert.ok(tookMs > 50_000, `an attempt has a minute, not ${String(tookMs)} ms`);
+  return { tookMs, ranOut: again!.lastFailure?.timeoutFailureInfo?.timeoutType === startToClose };
 }
 
 /** The one instance that `population` names, once it does, without the time and the memo. */
@@ -116,7 +109,8 @@ async function named(context: TestContext, population: PopulationClient) {
   return { asked, workflowId, others, message };
 }
 
-type Entry = Readonly<{ kind: string; code?: string; deploymentId?: number; instanceId?: string }>;
+/** What the kernel writes of a Message: `committed` with one receiver that waited, else `fanOut` with an entry for each start (`packages/kernel/src/run/population.ts`, `resolutionJson`). */
+type Resolution = Readonly<{ kind: string; entries?: readonly Readonly<{ kind: string; code?: string; deploymentId?: number; instanceId?: string }>[] }>;
 
 /** The Message with the ID `messageId` of the first version; its caller may hear that the population stands, and `answerOf` reads what became of it. */
 function publish(population: PopulationClient, commandId: string, messageId: string, mode: "any" | "executionsOnly"): void {
@@ -124,18 +118,23 @@ function publish(population: PopulationClient, commandId: string, messageId: str
     .catch(() => undefined);
 }
 
-/** What the Message `commandId` did, one entry for each receiver. */
-async function answerOf(context: TestContext, population: PopulationClient, commandId: string): Promise<readonly Entry[]> {
+/** What the Message `commandId` did. */
+async function answerOf(context: TestContext, population: PopulationClient, commandId: string): Promise<Resolution> {
   const began = performance.now();
   const told = await seen(`the answer of ${commandId}`, () => population.result(commandId), ({ kind }) => kind === "settled");
   context.diagnostic(`${commandId} was answered after ${String(Math.round(performance.now() - began))} ms more`);
   assert.ok(told.kind === "settled" && "resolution" in told.answer, JSON.stringify(told));
-  return (told.answer.resolution as unknown as { readonly entries: readonly Entry[] }).entries;
+  return told.answer.resolution as unknown as Resolution;
+}
+/** The one start that a Message for a start made or missed. */
+function startIn({ kind, entries = [] }: Resolution) {
+  assert.deepEqual([kind, entries.length], ["fanOut", 1], JSON.stringify(entries));
+  return entries[0]!;
 }
 
 const eventsOf = async (workflowId: string) => (await environment.client.workflow.getHandle(workflowId).fetchHistory()).events ?? [];
 
-describe("an instance that does not answer the ingress for longer than an attempt lasts", { concurrency: true }, () => {
+describe("an instance that does not answer the ingress at the first attempt", { concurrency: true }, () => {
   test("is named with the Message that it does not confirm, and takes it once when a Worker serves it again", { timeout: limitMs }, async (context) => {
     const id = randomUUID();
     const [queue, own, workflowId] = [`unconfirmed-${id}`, `unconfirmed-${id}-instances`, `unconfirmed-one-${id}`];
@@ -143,7 +142,7 @@ describe("an instance that does not answer the ingress for longer than an attemp
     const processes = new ProcessClient(environment.client, own);
     const serve = async () => running(await createHostWorker({ connection: environment.nativeConnection, taskQueue: own, scriptTimeoutMs: 1_000, effects: [] }));
     let leaves = await serve();
-    const workers = [await workflowsOf(queue, await loadWorkflowBundle()), await activitiesOf(queue, "deliverInOrder", () => leaves())];
+    const engine = await engineOf(queue, await loadWorkflowBundle(), () => leaves());
     try {
       const program = await boundarySequence("message", false, ["H1", ["M"]]);
       assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "first", label: null, digest: "first", program }));
@@ -155,21 +154,22 @@ describe("an instance that does not answer the ingress for longer than an attemp
         ({ pendingWorkflowTask, pendingActivities }) => pendingWorkflowTask == null && (pendingActivities ?? []).length === 0, 20_000);
 
       publish(population, "m1", "M", "executionsOnly");
-      const over = minuteOver(context, queue, "deliverInOrder");
+      const over = firstOver(context, queue, "deliverInOrder");
       over.catch(() => undefined);
       // Well past the two seconds after which it would be named, and within the first attempt.
       for (let second = 0; second < 15; second += 1) await pause();
       assert.deepEqual(await nameIn(population), [], "the first attempt may still succeed");
-      await over;
+      const { tookMs, ranOut } = await over;
+      assert.ok(ranOut && tookMs > 50_000, `an attempt has a minute, and this one ended after ${String(tookMs)} ms`);
       assert.deepEqual(await named(context, population), { asked: "delivery", workflowId, others: 0, message: { deploymentId: 1, messageId: "M" } });
 
       leaves = await serve();
-      assert.deepEqual((await answerOf(context, population, "m1")).map(({ kind }) => kind), ["delivered"]);
+      assert.equal((await answerOf(context, population, "m1")).kind, "committed");
       assert.deepEqual((await population.standing()).stands, []);
       const { view } = await processes.hostView(workflowId);
       assert.equal(view?.openWaits.filter((wait) => wait.id.elementId === "OnH1M").length, 1, "it took the Message once");
     } finally {
-      await Promise.all([leaves(), ...workers.map((leave) => leave())]);
+      await Promise.all([leaves(), engine()]);
     }
   });
 
@@ -178,38 +178,44 @@ describe("an instance that does not answer the ingress for longer than an attemp
       : "is named with the Message that starts it, and starts once a release can begin it", { timeout: limitMs }, async (context) => {
       const queue = `unconfirmed-unstartable-${randomUUID()}`;
       const population = await createdPopulation(environment.client, queue, queue, config);
-      let leaves = await workflowsOf(queue, await loadWorkflowBundle());
-      const activities = await activitiesOf(queue, "startPopulation", () => leaves());
+      let leaves = await engineOf(queue, unfit);
       try {
         const program = await startedBy("message", "N");
         assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "first", label: null, digest: "first", program }));
         publish(population, "m1", "N", "any");
-        await minuteOver(context, queue, "startPopulation");
-
-        leaves = await workflowsOf(queue, unfit);
+        await firstOver(context, queue, "startPopulation");
         const { workflowId, ...told } = await named(context, population);
         assert.deepEqual(told, { asked: "start", others: 0, message: { deploymentId: 1, messageId: "N" } });
         const events = await seen("a failed Task of the instance", () => eventsOf(workflowId), (held) => held.some((event) => event.workflowTaskFailedEventAttributes != null), 20_000);
-        assert.ok(events.every((event) => event.workflowTaskCompletedEventAttributes == null), "it began nothing");
         await leaves();
 
-        if (terminated) await environment.client.workflow.getHandle(workflowId).terminate("no release can begin it");
-        leaves = await workflowsOf(queue, await loadWorkflowBundle());
-        const entries = await answerOf(context, population, "m1");
-        const { instanceId } = entries[0]!;
-        assert.deepEqual(entries.map(({ kind, code, deploymentId }) => [kind, code ?? deploymentId]), [terminated ? ["failed", "workflow-closed"] : ["started", 1]]);
-        assert.deepEqual((await population.standing()).stands, []);
-        let begun = instanceId;
+        let begun: string | undefined;
         if (terminated) {
+          // What the lifecycle specification has somebody look for first.
+          assert.ok(events.every((event) => event.workflowTaskCompletedEventAttributes == null), "it began nothing");
+          const instance = environment.client.workflow.getHandle(workflowId);
+          const { originalExecutionRunId, firstExecutionRunId } = events[0]!.workflowExecutionStartedEventAttributes!;
+          const { runId } = await instance.describe();
+          assert.deepEqual([originalExecutionRunId, firstExecutionRunId], [runId, runId], "this is its first Run");
+          await instance.terminate("no release can begin it");
+          leaves = await engineOf(queue, unfit);
+          const { kind, code } = startIn(await answerOf(context, population, "m1"));
+          assert.deepEqual([kind, code], ["failed", "workflow-closed"]);
+          assert.deepEqual((await population.standing()).stands, []);
+          await leaves();
+          leaves = await engineOf(queue, await loadWorkflowBundle());
           publish(population, "m2", "N", "any");
-          const next = await answerOf(context, population, "m2");
-          assert.deepEqual(next.map(({ kind }) => kind), ["started"]);
-          begun = next[0]!.instanceId;
+          begun = startIn(await answerOf(context, population, "m2")).instanceId;
+        } else {
+          leaves = await engineOf(queue, await loadWorkflowBundle());
+          begun = startIn(await answerOf(context, population, "m1")).instanceId;
+          assert.deepEqual((await population.standing()).stands, []);
         }
-        assert.equal(processInstanceWorkflowId(queue, begun!) === workflowId, !terminated, "the one that was named, or another once that was terminated");
-        await seen("the instance at its task", () => new ProcessClient(environment.client, queue).hostView(processInstanceWorkflowId(queue, begun!)), hasUserTask("Started"), 20_000);
+        assert.ok(begun !== undefined, "it started none");
+        assert.equal(processInstanceWorkflowId(queue, begun) === workflowId, !terminated, "the one that was named, or another once that was terminated");
+        await seen("the instance at its task", () => new ProcessClient(environment.client, queue).hostView(processInstanceWorkflowId(queue, begun)), hasUserTask("Started"), 20_000);
       } finally {
-        await Promise.all([leaves(), activities()]);
+        await leaves();
       }
     });
   }
