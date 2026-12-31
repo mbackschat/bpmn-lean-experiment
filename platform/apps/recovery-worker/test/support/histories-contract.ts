@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { RecoveryHandlerOutcomeKind } from "@bpmn-lean/platform-recovery-runtime";
 
 import { maxAgeMs, openLists } from "./open-lists.ts";
 import type { OpenLists } from "./open-lists.ts";
@@ -117,6 +118,9 @@ export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRunt
     await p.start("ended");
     p.engine.states.set("ended", "closed");
     for (const list of p.lists()) await list.end("ended");
+    p.engine.asked.length = 0;
+    const [first, third] = [await p.prepare(Buffer.from("ended"), 10_000, true, 2), await p.prepare(Buffer.from("ended"), 10_000, true, 3)];
+    assert.deepEqual([first.kind, third.kind, p.engine.asked], [RecoveryHandlerOutcomeKind.Complete, RecoveryHandlerOutcomeKind.Undecided, ["ended"]], "a pause comes first where two Workers ended with it");
     assert.deepEqual([await p.turn(), await p.readOn()], [[], ["ended"]]);
     assert.deepEqual([await pageOf(p, "ended"), await p.readOn()], [{ head: 2, isAged: false }, []]);
   },

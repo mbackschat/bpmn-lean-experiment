@@ -75,7 +75,7 @@ export class InstanceReading {
     return await this.#options.candidates.listHistories(this.#options.candidateLimit);
   }
 
-  /** What goes before the others: the turn where it did not go on for too long, and else the instances that somebody looks at. */
+  /** What goes before the others: the turn where it did not go on for too long, and else the instances that somebody waits for. */
   async listWished(): Promise<RecoveryCandidatePage> {
     const overdue = await this.#listOverdueTurn();
     return overdue.length > 0 ? overdue : await this.#options.candidates.listWished();
@@ -122,7 +122,7 @@ export class InstanceReading {
   }
 
   async handle(
-    { itemKey, leftBehind }: Pick<RecoveryLease, "itemKey" | "leftBehind">, attempt: Pick<RecoveryHandlerContext, "applyWhileOwned" | "deadlineEpochMs">,
+    { itemKey, leftBehind, attempt: attempts }: Pick<RecoveryLease, "itemKey" | "leftBehind" | "attempt">, attempt: Pick<RecoveryHandlerContext, "applyWhileOwned" | "deadlineEpochMs">,
   ): Promise<RecoveryHandlerOutcome> {
     const { database, family, engine, tasks, incidents, history, reportFailure } = this.#options;
     const processInstanceId = decodeOperateRecoveryCandidateKey(itemKey);
@@ -152,13 +152,17 @@ export class InstanceReading {
     const noAnswer = { status: "unreadable", cause: new Error("no attempt settled anything") } as const;
     const unreadable = await partsOf({ work: noAnswer, incidents: noAnswer });
     // One that ended is in no list, so nobody has to be told that it cannot be read.
-    const noteUnsettled = async (session: PostgresqlSession, diagnosis: FailureDiagnosis, atLeast?: number): Promise<void> => {
-      if (!isOpen || await storeUnsettled(session, processInstanceId, before, unreadable, atLeast) !== unsettledAttemptsAtFault) return;
-      reportFailure(new DiagnosedFailure(diagnosis, { processInstanceId }));
+    const noteUnsettled = async (session: PostgresqlSession, diagnosis: FailureDiagnosis, atLeast?: number): Promise<number> => {
+      const inARow = isOpen ? await storeUnsettled(session, processInstanceId, before, unreadable, atLeast) : 0;
+      if (inARow === unsettledAttemptsAtFault) reportFailure(new DiagnosedFailure(diagnosis, { processInstanceId }));
+      return inARow;
     };
     if (leftBehind === true) {
-      // Before the question, since this attempt may end as the ones before it.
-      await attempt.applyWhileOwned(async (session) => { await noteUnsettled(session, FailureDiagnosis.InstanceEndsAttempts); });
+      // Before the question, since this attempt may end as the ones before it. Nobody counts that for one that ended, but its attempts are counted.
+      let inARow = isOpen ? 0 : attempts - 1;
+      await attempt.applyWhileOwned(async (session) => { inARow = Math.max(inARow, await noteUnsettled(session, FailureDiagnosis.InstanceEndsAttempts)); });
+      // A Worker that has ended pauses for nobody, so this attempt gives its turn away for a pause that grows, and the next one asks.
+      if (inARow >= unsettledAttemptsAtFault) return { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null };
     }
 
     const unanswered = (cause: RecoveryCause): RecoveryHandlerOutcome => ({

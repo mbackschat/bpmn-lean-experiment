@@ -155,8 +155,8 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
   });
 
   const due = async () => await reading.listDue();
-  /** `leftBehind` is for an attempt after one that ended with its Worker. */
-  const prepare = async (key: Uint8Array, withinMs = 10_000, leftBehind = false): Promise<RecoveryHandlerOutcome> => await reading.handle({ itemKey: key, leftBehind }, {
+  /** `leftBehind` is for an attempt after one that ended with its Worker, and `attempts` counts them all since one came through. */
+  const prepare = async (key: Uint8Array, withinMs = 10_000, leftBehind = false, attempts = 1): Promise<RecoveryHandlerOutcome> => await reading.handle({ itemKey: key, leftBehind, attempt: attempts }, {
     deadlineEpochMs: Date.now() + withinMs,
     applyWhileOwned: async (apply) => { await runtime.transaction(async (session) => { await apply(session); }); return LeaseMutationResult.Applied; },
   });

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { RecoveryHandlerOutcomeKind } from "@bpmn-lean/platform-recovery-runtime";
 import { IncidentSnapshotUnavailableError } from "@bpmn-lean/platform-operate";
 import { WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
 
@@ -220,10 +221,14 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
       await attempt();
       await bothSeen(lists, read ? ["deadly", "good"] : ["good"], read ? {} : { notReadYet: 1 }, "one Worker may have been stopped");
       await p.pass(minute);
+      p.engine.asked.length = 0;
       for (let further = 0; further < 3; further += 1) {
-        await attempt();
+        assert.equal((await attempt()).kind, RecoveryHandlerOutcomeKind.Undecided);
         await bothSeen(lists, ["good"], { unreadable: 1 });
       }
+      assert.deepEqual(p.engine.asked, [], "the pause, which grows, comes before the question");
+      await p.prepare(Buffer.from("deadly"));
+      assert.deepEqual(p.engine.asked, ["deadly"], "the attempt after the pause asks");
       assert.deepEqual(p.reported.map((error) => error instanceof DiagnosedFailure && [error.diagnosis, error.processInstanceId]), [[FailureDiagnosis.InstanceEndsAttempts, "deadly"]]);
       assert.ok((await p.due()).some((key) => Buffer.from(key).toString() === "deadly"), "it stays due");
     }
@@ -327,6 +332,30 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
 
     await operateOn(runtime, retryOf("done"), "committed");
     for (const [each] of servers) assert.deepEqual(await seen(each), { told: ["open"], unread: { notReadYet: 1 }, mayBeOver: [] });
+  },
+
+  "what somebody did is read before all else that is due, the last action first and in turns with the pages that somebody looks at": async (runtime) => {
+    let nowMs = 0;
+    const p = openLists(runtime, () => nowMs);
+    const first = async () => (await p.reading.listWished()).map((key) => Buffer.from(key).toString());
+    await p.start("a", "b", "c", "cancelled", "page", "refused");
+    await p.turn();
+    await p.look();
+    await first();
+    await completeReview(runtime, "c", "committed");
+    await completeReview(runtime, "refused", "rejected");
+    await completeReview(runtime, "b", "indeterminate");
+    assert.deepEqual(await first(), ["b", "c"], "an action of which nobody knows whether it was committed counts too, a refused one does not");
+    await runtime.query({ text: "INSERT INTO bpmn_platform.operate_reading_wishes (process_instance_id, asked_at_epoch_ms) VALUES ($1, $2)", values: [Buffer.from("page"), Date.now() + 1_000] });
+    assert.deepEqual(await first(), ["b", "page", "c"]);
+    await p.store(await p.prepare(Buffer.from("b")));
+    assert.deepEqual(await first(), ["c", "page"]);
+    const { incident: _incident, interaction: _retry, ...common } = retryOf("cancelled");
+    await operateOn(runtime, { ...common, interaction: { kind: "cancelInstance", processInstanceId: "cancelled" } }, "committed");
+    assert.deepEqual(await first(), ["cancelled", "page", "c"], "the actions of both modules");
+    p.engine.states.set("cancelled", "closed");
+    await p.turn();
+    assert.deepEqual(await first(), ["page"], "every reading answers the action from before it");
   },
 
   "an instance that somebody cancelled is out of both lists at once, however old its reading is, and the end that the engine tells keeps it out": async (runtime) => {

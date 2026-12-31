@@ -52,6 +52,28 @@ export function mayHaveBeenChangedSinceSql(reading: string): string {
   return `EXISTS (${since("work", "work_action_head")} UNION ALL ${since("operate", "operate_action_head")})`;
 }
 
+/** An action is several events, so these are the last hundred actions of a module or more. Whatever is older waits its turn among all that is due. */
+const latestEvents = 500;
+
+/**
+ * A SELECT of the instances for which one of the latest actions may have been committed since they were read, with `behind`, how many events of
+ * its module there were since. It reads these events alone, however long the history is and however many instances are open.
+ */
+export const latelyActedOnSql = (() => {
+  const of = (source: string, head: string) => `
+    SELECT latest.process_instance_id, (SELECT ${head} FROM bpmn_platform.instance_action_heads) - latest.ordinal AS behind
+    FROM (
+      SELECT later.hosting_process_instance_id AS process_instance_id, later.ordinal FROM bpmn_platform.possible_instance_changes AS later
+      WHERE later.source = '${source}' AND later.ordinal > (SELECT ${head} FROM bpmn_platform.instance_action_heads) - ${String(latestEvents)}
+      ORDER BY later.ordinal DESC LIMIT ${String(latestEvents)}
+    ) AS latest
+    JOIN bpmn_platform.instance_readings AS reading ON reading.process_instance_id = latest.process_instance_id AND latest.ordinal > reading.${head}
+  `;
+  return `SELECT acted.process_instance_id, min(acted.behind) AS behind FROM (
+    ${of("work", "work_action_head")} UNION ALL ${of("operate", "operate_action_head")}
+  ) AS acted GROUP BY acted.process_instance_id`;
+})();
+
 /**
  * A SELECT of the actions committed for any instance after the numbers `heads`, parameters or values in SQL. It is for whoever holds a copy
  * of the readings for a few seconds, with the numbers that its statement saw: the stored numbers may be those of newer readings by now.
