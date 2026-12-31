@@ -163,7 +163,7 @@ import {
   createSharedPlatformServer,
 } from "./shared-composition.js";
 import {
-  createStaticAssetsRoute,
+  createStaticAssets,
 } from "./static-assets.js";
 
 const presentationGenerationDeadlineMs = 1_000;
@@ -232,9 +232,7 @@ async function createLocalPlatformServer(
   keyRoundEveryMs: number,
   engineRoundPauseMs: number,
 ): Promise<PlatformServerRuntime> {
-  const staticAssets = snapshot.webAssetDirectory === null
-    ? []
-    : [await createStaticAssetsRoute(snapshot.webAssetDirectory)];
+  const web = snapshot.webAssetDirectory === null ? null : await createStaticAssets(snapshot.webAssetDirectory);
   await mkdir(snapshot.dataDirectory, { recursive: true });
 
   const engineRuntime = createBpmnEngineGatewayRuntime({
@@ -727,6 +725,7 @@ async function createLocalPlatformServer(
       reportInternalFailure,
       answerLimitMs,
       unanswered: unansweredDefinitionRequest,
+      webBuild: web?.webBuild ?? null,
       routes: [
         (request) => operatorAuditRoutes.handle(request),
         (request) => incidentRoutes.handle(request),
@@ -745,7 +744,7 @@ async function createLocalPlatformServer(
         (request) => scheduleRoutes.handle(request),
         (request) => timerStartRoutes.handle(request),
         (request) => definitionRoutes.handle(request),
-        ...staticAssets,
+        ...(web === null ? [] : [web.route]),
       ],
     });
     resources.push(startInstanceSearch(instanceSearch, (error) => reportServiceFailure(ServiceFailureFamily.Engine, error)));

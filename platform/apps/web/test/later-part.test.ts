@@ -16,7 +16,9 @@ test("a part whose file did not arrive says so in its own place, and what a relo
   const error = await partFile(Promise.reject(new TypeError("Failed to fetch dynamically imported module"))).catch((reason: unknown) => reason);
   const html = renderToStaticMarkup(failedWith(error).render());
   assert.match(html, /^<p role="alert">This part of the page could not be loaded\./u);
-  assert.match(html, /submit or copy what you entered first\. Then reload the page/u);
+  // Nothing is to be submitted first: after an update what it would answer may be gone.
+  assert.match(html, /is still there, so copy what you need first\. Then reload the page/u);
+  assert.doesNotMatch(html, /submit/iu);
   assert.doesNotMatch(html, /fetch|module/u);
 });
 

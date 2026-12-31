@@ -1,7 +1,8 @@
-import { Activity, useEffect, useRef, useState } from "react";
+import { Activity, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 
 import styles from "./app-shell.module.css";
+import { otherWebBuild } from "./browser-fetch.ts";
 import { owedFocus, queueFocus } from "./queued-focus.ts";
 import type { FocusOwed } from "./queued-focus.ts";
 
@@ -68,6 +69,7 @@ export function AppShell({
   const focusOwed = useRef<FocusOwed | null>(null);
   const previousWorkspace = useRef(activeWorkspace);
   const [visited, setVisited] = useState<ReadonlySet<AppWorkspace>>(() => new Set([activeWorkspace]));
+  const updated = useSyncExternalStore(otherWebBuild.watch, otherWebBuild.seen, otherWebBuild.seen);
   const active = workspaceDetails.find(({ id }) => id === activeWorkspace);
   if (active === undefined) throw new Error("Unknown application workspace.");
   useEffect(() => {
@@ -106,6 +108,11 @@ export function AppShell({
         <p className={styles.identity}>Signed in as <strong>demo-user</strong></p>
       </aside>
       <main className={styles.content}>
+        {/* The region stands before the line comes, or a screen reader may not tell it. It is no status, so that the page has no empty
+            one beside the statuses of what it shows, and the line in it is none, which could be told twice. */}
+        <div className={styles.updated} aria-live="polite">{updated
+          ? <p>The platform was updated. Reloading this page loses what you entered and what it knows of actions whose outcome is open. Copy what you need, then reload the page.</p>
+          : null}</div>
         <header className={styles.header}>
           <h1 ref={pageHeading} tabIndex={-1}>{active.heading}</h1>
           <p>{active.summary}</p>

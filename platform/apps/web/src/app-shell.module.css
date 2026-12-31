@@ -72,6 +72,24 @@
   padding: var(--ui-space-6) var(--ui-space-7) var(--ui-space-7);
 }
 
+/* Stays in sight however far down the page is read, and takes no room while it says nothing. */
+.updated:not(:empty) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  max-width: 76rem;
+  margin-bottom: var(--ui-space-5);
+  border: var(--ui-border);
+  border-radius: var(--ui-radius-control);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  background: var(--ui-color-accent-soft);
+  font: var(--ui-font-label);
+}
+
+.updated p {
+  margin: 0;
+}
+
 .header {
   max-width: 76rem;
   margin-bottom: var(--ui-space-5);

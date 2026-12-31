@@ -7,7 +7,7 @@ import type {
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { DiagnosedFailure, FailureDiagnosis, PublicApiErrorCode, RequestBrokenOffError, isRequestBrokenOff } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, PublicApiErrorCode, RequestBrokenOffError, isRequestBrokenOff, webBuildHeaderName } from "@bpmn-lean/platform-contracts";
 import type {
   InternalFailureReporter,
   PublicApiErrorCode as PublicApiErrorCodeValue,
@@ -43,6 +43,8 @@ export type PlatformHttpServerOptions = Readonly<{
   reportInternalFailure: InternalFailureReporter;
   answerLimitMs?: number;
   unanswered?: UnansweredReply;
+  /** What names the web build the server serves, which every answer under `/api` then carries. */
+  webBuild?: string | null;
 }>;
 
 type StreamingRequestInit = RequestInit & Readonly<{
@@ -59,6 +61,7 @@ export function createPlatformHttpServer(
     reportInternalFailure: options.reportInternalFailure,
     answerLimitMs: options.answerLimitMs ?? defaultAnswerLimitMs,
     ...(options.unanswered === undefined ? {} : { unanswered: options.unanswered }),
+    webBuild: options.webBuild ?? null,
   });
 }
 
@@ -69,14 +72,17 @@ export function createPlatformHttpServerFromValidatedOrigin(
     reportInternalFailure: InternalFailureReporter;
     answerLimitMs: number;
     unanswered?: UnansweredReply;
+    webBuild: string | null;
   }>,
 ): Server {
   const publicOrigin = options.publicOrigin;
   const routes = snapshotRoutes(options.routes);
   const reportInternalFailure = options.reportInternalFailure;
-  const { answerLimitMs, unanswered = () => null } = options;
+  const { answerLimitMs, unanswered = () => null, webBuild } = options;
   const server = new PlatformHttpServer();
   server.on("request", (incoming, outgoing) => {
+    // Set before anything is answered, so that every answer has it, a failure's too.
+    if (webBuild !== null && /^\/api(?:[/?]|$)/u.test(incoming.url ?? "")) outgoing.setHeader(webBuildHeaderName, webBuild);
     void serveIncomingRequest(
       publicOrigin,
       routes,

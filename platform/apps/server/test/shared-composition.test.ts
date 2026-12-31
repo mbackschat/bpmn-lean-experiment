@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
@@ -80,8 +83,10 @@ test("shared composition reports an unexpected request failure through its repor
   const port = await allocatePort();
   const origin = `http://127.0.0.1:${port}`;
   const database = fakeDatabase([], []);
+  const webAssetDirectory = await mkdtemp(join(tmpdir(), "bpmn-platform-shared-web-"));
+  await writeFile(join(webAssetDirectory, "index.html"), "<head></head>");
   const runtime = await createPlatformServer(
-    { ...sharedConfig(), port, publicOrigin: origin },
+    { ...sharedConfig(), port, publicOrigin: origin, webAssetDirectory },
     {
       createSharedServer: (config) => createSharedPlatformServer(config, {
         createPostgresqlRuntime: () => ({
@@ -113,8 +118,10 @@ test("shared composition reports an unexpected request failure through its repor
     assert.equal(reports[0]!.route, "DefinitionHttpRoutes");
     assert.equal(reports[0]!.method, "GET");
     assert.equal(reports[0]!.path, "/api/v1/definitions");
+    assert.equal(response.headers.get("bpmn-web-build"), createHash("sha256").update("<head></head>").digest("hex"));
   } finally {
     await runtime.close();
+    await rm(webAssetDirectory, { recursive: true, force: true });
   }
 });
 

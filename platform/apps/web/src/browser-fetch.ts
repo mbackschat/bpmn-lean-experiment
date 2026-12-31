@@ -1,8 +1,35 @@
+import { webBuildHeaderName, webBuildMetaName } from "@bpmn-lean/platform-contracts";
+
 /**
  * How long a reading may stay without a sign of the server. The server gives every answer, also that it has none, within 30 seconds
  * (`defaultAnswerLimitMs` in its `http-adapter.ts`), and the rest is for the way.
  */
 const silenceLimitMs = 45_000;
+
+let answeredByOtherBuild = false;
+const watchers = new Set<() => void>();
+
+/**
+ * Whether an answer came from a server with another web build than this page's. Once so, it stays so: the page is as old as it
+ * is until it is loaded anew, whatever later answers say.
+ */
+export const otherWebBuild = {
+  seen: (): boolean => answeredByOtherBuild,
+  watch: (changed: () => void): (() => void) => {
+    watchers.add(changed);
+    return () => { watchers.delete(changed); };
+  },
+};
+
+function compareWebBuild(answer: Response): void {
+  if (answeredByOtherBuild) return;
+  const answered = answer.headers.get(webBuildHeaderName);
+  if (answered === null || typeof document === "undefined") return;
+  const own = document.querySelector(`meta[name="${webBuildMetaName}"]`)?.getAttribute("content");
+  if (!own || own === answered) return;
+  answeredByOtherBuild = true;
+  for (const changed of watchers) changed();
+}
 
 /**
  * The page's one way to the server. A reading that hears nothing for so long is ended, and so fails. A connection that dies without a
@@ -12,7 +39,11 @@ const silenceLimitMs = 45_000;
  * Whatever is no reading waits as long as the browser does: ending a claim or an action here would only leave open what became of it.
  */
 export const browserFetch: typeof fetch = async (input, init) => {
-  if ((init?.method ?? "GET") !== "GET") return await globalThis.fetch(input, init);
+  if ((init?.method ?? "GET") !== "GET") {
+    const answer = await globalThis.fetch(input, init);
+    compareWebBuild(answer);
+    return answer;
+  }
   const silence = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const heard = (): void => {
@@ -22,6 +53,7 @@ export const browserFetch: typeof fetch = async (input, init) => {
   heard();
   try {
     const response = await globalThis.fetch(input, { ...init, signal: silence.signal });
+    compareWebBuild(response);
     if (response.body === null) {
       clearTimeout(timer);
       return response;
