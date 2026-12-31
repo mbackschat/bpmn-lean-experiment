@@ -185,7 +185,8 @@ test("the steps that wait are handed over in the contract's words, and what cann
   // A cause that a later engine knows and this platform does not.
   const later = await observedWith(1_000, [{ occurrence: due, dueMs: 1_000, cause: "somethingNew" }]);
   assert.deepEqual([later.waitingSteps, later.incidents, later.stepsFailure !== undefined], ["notKnown", observed.incidents, true]);
-  const unworkable = await observedWith(Number.MAX_SAFE_INTEGER);
+  // A date before any that a clock can name: one to come would be left out as not late.
+  const unworkable = await observedWith(-Number.MAX_SAFE_INTEGER);
   assert.deepEqual([unworkable.waitingSteps, unworkable.incidents, unworkable.stepsFailure?.cause instanceof RangeError], ["notKnown", observed.incidents, true]);
 });
 

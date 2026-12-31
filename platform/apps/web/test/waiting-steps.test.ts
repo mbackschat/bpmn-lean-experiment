@@ -22,7 +22,7 @@ const entry = (over: Partial<Calls> = {}): Calls => ({
   awaitedSteps: [{ occurrence: run("book"), stepName: "Book carrier" }], moreAwaitedCalls: 0, ...over,
 });
 const signals = (moreSteps = 0): PublicWaitingInstance => ({ cause: "earlierSignals", hostingInstance: hosting("order-1"), occurrence: run("remind"), stepName: "Remind warehouse", dueAt: due, moreSteps });
-const dates = (stepName?: string): PublicWaitingInstance => ({
+const dates = (stepName?: string): Extract<PublicWaitingInstance, { cause: "earlierDates" }> => ({
   cause: "earlierDates", hostingInstance: hosting("order-1"), occurrence: run("close"), stepName: "Close the case", dueAt: due, moreSteps: 0,
   follows: { occurrence: run("remind"), ...(stepName === undefined ? {} : { stepName }) },
 });
@@ -57,6 +57,13 @@ test("a step that waits for earlier dates names the step that it follows, by its
   assert.ok(text.includes("“Close the case” was due on 31 December 2020 at 09:12 and waits. It waits for earlier dates: it follows “Remind”. If those dates never end, as in a loop that repeats a date already passed, end the instance with Cancel Process."), text);
   assert.doesNotMatch(text, /soon|Signal|has done very much|timer|temporal|workflow|activity|incident|answer/iu);
   assert.match(render({ instances: [dates()] }), /it follows <code>remind<\/code>\./u);
+});
+
+test("the step that is followed is told with its instance where that is another one than the waiting step's", () => {
+  const followed = (own: string, follows: string): string => words(render({ instances: [{ ...dates(), occurrence: run("close", own), follows: { occurrence: run("remind", follows), stepName: "Remind" } }] }));
+  assert.ok(followed("order-1", "called-7").includes("it follows “Remind” in called instance called-7."), followed("order-1", "called-7"));
+  assert.ok(followed("called-7", "order-1").includes("it follows “Remind” in instance order-1."), followed("called-7", "order-1"));
+  assert.ok(followed("called-7", "called-7").includes("it follows “Remind”. "), followed("called-7", "called-7"));
 });
 
 test("the heading holds for every cause", () => {

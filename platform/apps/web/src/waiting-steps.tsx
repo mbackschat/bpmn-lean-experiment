@@ -44,7 +44,7 @@ function Waiting({ entry, openInstance }: Opening & Readonly<{ entry: PublicWait
     <li>
       <p>
         <StepName step={entry} /> was due on <time dateTime={dueAt}>{dueText(dueAt)}</time> and waits{moreSteps === 0 ? "" : moreSteps === 1 ? ", as does 1 other step of this instance" : `, as do ${moreSteps} other steps of this instance`}.
-        {" "}<WhatItWaitsFor cause={entry} standstillPage="this page" />
+        {" "}<WhatItWaitsFor cause={entry} own={occurrence.processInstanceId} hosting={hostingInstance.processInstanceId} standstillPage="this page" />
       </p>
       <p>
         <Instance instance={hostingInstance} {...(openInstance === undefined ? {} : { openInstance })}><CalledInstance hosting={hostingInstance.processInstanceId} own={occurrence.processInstanceId} /></Instance>
@@ -58,7 +58,12 @@ function Waiting({ entry, openInstance }: Opening & Readonly<{ entry: PublicWait
  * What a step waits for and what can be done; `standstillPage` names the page that tells whether messages and new starts stand
  * still. Cancel Process is no way out while Signals are not delivered: the engine does not confirm it until they are.
  */
-export function WhatItWaitsFor({ cause, standstillPage }: Readonly<{ cause: PublicWaitingCause; standstillPage: "this page" | "the Incidents page" }>): ReactElement {
+export function WhatItWaitsFor({ cause, own, hosting, standstillPage }: Readonly<{
+  cause: PublicWaitingCause;
+  /** The instance of the step that waits, and the one that it is part of or is itself. */
+  own: string; hosting: string;
+  standstillPage: "this page" | "the Incidents page";
+}>): ReactElement {
   switch (cause.cause) {
     case WaitingCause.Calls: {
       const { awaitedSteps, moreAwaitedCalls } = cause;
@@ -74,7 +79,7 @@ export function WhatItWaitsFor({ cause, standstillPage }: Readonly<{ cause: Publ
     case WaitingCause.EarlierDates:
       return (
         <>
-          It waits for earlier dates: it follows <StepName step={cause.follows} />.
+          It waits for earlier dates: it follows <StepName step={cause.follows} /><Elsewhere own={own} followed={cause.follows.occurrence.processInstanceId} hosting={hosting} />.
           {" "}If those dates never end, as in a loop that repeats a date already passed, end the instance with <strong>Cancel Process</strong>.
         </>
       );
@@ -86,6 +91,12 @@ export function WhatItWaitsFor({ cause, standstillPage }: Readonly<{ cause: Publ
         </>
       );
   }
+}
+
+/** Which instance a followed step is of, where it is not that of the step that waits. */
+function Elsewhere({ own, followed, hosting }: Readonly<{ own: string; followed: string; hosting: string }>): ReactElement | null {
+  if (followed === own) return null;
+  return followed === hosting ? <> in instance <code>{followed}</code></> : <CalledInstance hosting={own} own={followed} />;
 }
 
 function Instance({ instance: { processInstanceId, definition: { processId, version } }, openInstance, children }: Opening & Readonly<{ instance: PublicProcessInstanceIdentity; children?: ReactNode }>) {

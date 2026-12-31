@@ -50,7 +50,7 @@ export function waitNotes(current: PublicCommittedExecution, view: PartView<Publ
       return (
         <>
           {due === undefined ? null : <>, due <time dateTime={new Date(due).toISOString()}>{dueText(new Date(due).toISOString())}</time></>}
-          {mark === undefined ? null : <p data-ui="waiting-step">Due and waiting. <WhatItWaitsFor cause={mark.cause} standstillPage="the Incidents page" /></p>}
+          {mark === undefined ? null : <p data-ui="waiting-step">Due and waiting. <WhatItWaitsFor cause={mark.cause} own={wait.id.processInstanceId} hosting={current.state.instanceId} standstillPage="the Incidents page" /></p>}
         </>
       );
     },

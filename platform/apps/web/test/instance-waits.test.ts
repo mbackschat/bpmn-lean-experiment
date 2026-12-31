@@ -18,7 +18,7 @@ const occurrence = (elementId: string) => ({ processInstanceId: "order-1", eleme
 const open = (elementId: string, detail: object) => ({ id: occurrence(elementId), definition: null, input: null, detail });
 const timer = (elementId: string) => open(elementId, { kind: "timer", deadlineMs: Date.parse(at(12)), recurrence: null });
 const effect = (elementId: string) => open(elementId, { kind: "effect" });
-const state = (...openWaits: readonly object[]) => ({ processInstanceId: "order-1", state: { status: "running", openWaits } }) as unknown as PublicCommittedExecution;
+const state = (...openWaits: readonly object[]) => ({ state: { instanceId: "order-1", status: "running", openWaits } }) as unknown as PublicCommittedExecution;
 const step = (elementId: string, why: object): WaitingStep => ({ occurrence: occurrence(elementId), dueAt: at(12), ...why }) as WaitingStep;
 const calls = { cause: "calls" } as const;
 const signals = { cause: "earlierSignals" } as const;
@@ -54,6 +54,13 @@ test("a step that waits says on its open wait why, in the words of the Incidents
   assert.ok(row(html, "Tell").includes("Due and waiting. It goes on by itself once the Signals that this instance sent earlier are delivered. If that takes long, look whether an engine Worker runs and whether the Incidents page says “Messages and new starts stand still”."), row(html, "Tell"));
   assert.doesNotMatch(row(html, "Book"), /waiting/u);
   assert.ok(words(html).includes("What waits, and why, was read on 31 December 2020 at 09:30; it may have changed since."), words(html));
+});
+
+test("a followed step of another instance than the waiting one is told with its instance", () => {
+  const called = { ...open("Charge", { kind: "timer", deadlineMs: Date.parse(at(12)), recurrence: null }), id: { processInstanceId: "called-7", elementId: "Charge", activation: 1 } };
+  const followed = { processInstanceId: "called-7", elementId: "Charge", activation: 1 };
+  const html = render(state(timer("Close"), called), read([step("Close", { cause: "earlierDates", follows: followed })]));
+  assert.ok(row(html, "Close").includes("it follows Charge in called instance called-7."), row(html, "Close"));
 });
 
 test("what the shown state no longer bears out is not said", () => {

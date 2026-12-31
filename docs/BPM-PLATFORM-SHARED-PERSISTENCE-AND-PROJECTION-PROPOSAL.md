@@ -268,7 +268,7 @@ While nothing else is due, the recovery Workers read the instances one after the
 
 Everything else that is due comes first. While it leaves the Workers no pause, each of them still makes one reading of the turn every 2 seconds, and a turn through 5,000 instances then takes about 2.8 hours with one Worker.
 
-Instances with an Activity under way, and those for which their engine named a time, are read every 20 seconds besides. From 1,667 such instances on the pause grows with their number, to a minute with 5,000, so that together they take no more than about 83 questions a second. From about 2,500 on the pause is longer than the 30 seconds of the shipped setting, and the incident list says that a part of it is older than permitted.
+Instances with an Activity under way, and those for which their engine named a time, are read every 20 seconds besides. From 1,667 such instances on the pause grows with their number, to a minute with 5,000, so that up to there they take no more than about 83 questions a second. Beyond 5,000 the pause grows no further, and their questions grow with their number again. From about 2,500 on the pause is longer than the 30 seconds of the shipped setting, and the incident list says that a part of it is older than permitted.
 
 #### Limits with many open instances
 
