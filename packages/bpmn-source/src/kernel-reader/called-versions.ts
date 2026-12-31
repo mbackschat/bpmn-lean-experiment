@@ -10,7 +10,7 @@
  */
 import { callPayload, carriedId, copyOf, fields, headerFields, jsonList, sourceOf, sourceProcess, string, variant } from "./assembly.js";
 import type { Copy, Fields } from "./assembly.js";
-import { compareIds } from "./wire.js";
+import { assertNever, compareIds } from "./wire.js";
 import type { KernelJson } from "./wire.js";
 import { CallBindingKind } from "./work.js";
 
@@ -132,13 +132,14 @@ export type ProcessVersion = Readonly<{ key: string; version: number; deployment
 export type BoundCall = Readonly<{ caller: ProcessVersion; element: string; called: ProcessVersion; within: boolean }>;
 
 /** Whether a Call with `binding`, whose fixed version or tag is `fixed`, may be bound to `process`, a process it names (`CallBinding.selects`). */
-function admits(binding: CallBindingKind, fixed: string | null, caller: ProcessVersion, process: ProcessVersion, versionTag: KernelJson): boolean {
+function mayBind(binding: CallBindingKind, fixed: string | null, caller: ProcessVersion, process: ProcessVersion, versionTag: KernelJson): boolean {
   switch (binding) {
     case CallBindingKind.Latest: return process.deploymentId <= caller.deploymentId;
     case CallBindingKind.Deployment: return process.deploymentId === caller.deploymentId;
     case CallBindingKind.Version: return process.deploymentId <= caller.deploymentId && fixed !== null && Number(fixed) === process.version;
     case CallBindingKind.VersionTag: return process.deploymentId <= caller.deploymentId && fixed !== null && fixed === versionTag;
   }
+  return assertNever(binding);
 }
 
 /**
@@ -162,7 +163,7 @@ export function boundCalls(registered: RegisteredProgram): readonly BoundCall[] 
     const call = callPayload(element);
     const name = call === null ? null : calledName(call, byKey);
     if (call === null || name === null) return [];
-    const called = held.filter(({ definition, as }) => names(name, definition, byKey) && admits(bindingOf(call), fixedBy(call), caller, as, definition["versionTag"] ?? null))
+    const called = held.filter(({ definition, as }) => names(name, definition, byKey) && mayBind(bindingOf(call), fixedBy(call), caller, as, definition["versionTag"] ?? null))
       .reduce<ProcessVersion | null>((newest, { as }) => newest === null || as.deploymentId > newest.deploymentId ? as : newest, null);
     if (called === null) return [];
     return [{ caller, element: string(fields(headerFields(element)["origin"], "origin")["sourceId"], "source id"), called, within: called.deploymentId === caller.deploymentId }];
