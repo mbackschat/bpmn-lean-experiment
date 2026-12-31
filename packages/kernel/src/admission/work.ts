@@ -788,12 +788,16 @@ function taskListenerRefusal(listeners: readonly TaskListener[]): string | null 
  * CIB evaluates it (`BpmnParse.java:2829-2831`), and so is the description under `TaskDescription.Published`
  * (CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim`
  * left empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold
- * (CIB-EXT-0011). Its task listeners are refused (`taskListenerRefusal`): a timeout listener's Timer runs, but no listener
+ * (CIB-EXT-0011). A literal assignee, and each user or group a literal candidate entry names, is at most
+ * `Bounds.keyBytes` UTF-8 bytes, as a computed one is (`ctxIdentifier`); PostgreSQL keeps 255 characters of each for CIB.
+ * Its task listeners are refused (`taskListenerRefusal`): a timeout listener's Timer runs, but no listener
  * has a body to run yet (R-18). A property that writes is refused (`work.user.property`) until the
  * reader reads one (R-51); one without a write only makes the task a scope (`workScopeInLoop`).
  */
 function userTask(options: ProfileOptions, reading: (dates: boolean, expression: Expression) => string | null, task: UserWork): string | null {
   const always = (): boolean => true;
+  const names = (value: string): boolean => utf8ByteSize(value) <= options.bounds.keyBytes;
+  const named = (value: string): boolean => candidateSplit(value).every(names);
   const readableDate = (value: string): boolean => taskDate(value) !== null;
   const field = (refusal: string, admitted: (value: string) => boolean, source: ValueSource | null): string | null =>
     taskField(options, (expression) => reading(false, expression), refusal, admitted, source);
@@ -808,13 +812,13 @@ function userTask(options: ProfileOptions, reading: (dates: boolean, expression:
     }
     return assertNever(entry);
   };
-  const assignee = field("work.user.assignee", always, task.assignee);
-  const users = task.candidateUsers.reduce<string | null>((found, user) => found ?? field("work.user.candidateUsers", always, user), null);
+  const assignee = field("work.user.assignee", names, task.assignee);
+  const users = task.candidateUsers.reduce<string | null>((found, user) => found ?? field("work.user.candidateUsers", named, user), null);
   const dueDate = date("work.user.dueDate", task.dueDate);
   const followUpDate = date("work.user.followUpDate", task.followUpDate);
   const priority = field("work.user.priority", (value) => taskPriority(value) !== null, task.priority);
   const groups = task.candidateGroups.reduce<string | null>(
-    (found, group) => found ?? field("work.user.candidateGroupExpression", always, group), null);
+    (found, group) => found ?? field("work.user.candidateGroupExpression", named, group), null);
   const description = options.taskDescription === TaskDescription.Published
     ? field("work.user.description", always, task.description)
     : null;

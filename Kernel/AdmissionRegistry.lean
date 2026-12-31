@@ -199,7 +199,7 @@ def throwSite (program : Program) (header : Header) (envelope : EventEnvelope) :
       Admission.Data.mappings program.options [(typed program header [] (site program (some header.id)), list)] <|>
         Admission.Data.copies program.options.deploymentErrors list
     delegateRoot := Admission.Work.delegateRoot program
-    literal := Admission.Data.literal program.options.bounds
+    literal := Admission.Data.literal (Admission.Data.nameBounds program.options.bounds)
     reference := compensationTarget program header
     envelope }
 
@@ -333,7 +333,8 @@ def kindChecks (program : Program) (throws : List Element) : Element → Option 
       (payload.work.call?.bind fun work =>
         Admission.Data.mappings program.options [(site program (some header.id), copiedMappings work.inputs),
           (site program (some header.id), copiedMappings work.outputs)] <|>
-          work.businessKeys.findSome? (Admission.Data.valueSource program.options (site program (some header.id)) true) <|>
+          work.businessKeys.findSome? (Admission.Data.valueSource
+            { program.options with bounds := Admission.Data.nameBounds program.options.bounds } (site program (some header.id)) true) <|>
           Admission.Data.copies program.options.deploymentErrors (copiedMappings (work.inputs ++ work.outputs))) <|>
       Admission.Work.activity program header payload
           (fun dates => Admission.Data.loopAt program.options.bounds { site program (some header.id) with dates }) <|>

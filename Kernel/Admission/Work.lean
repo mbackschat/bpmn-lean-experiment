@@ -551,24 +551,28 @@ literal date outside `Moment.taskDate?` and a literal priority outside `taskPrio
 pinned CIB evaluates it (`BpmnParse.java:2829-2831`), and so is the description under `TaskDescription.published`
 (CIB-EXT-0050), which is inert otherwise. A literal candidate entry CIB splits into an empty entry, one Java's `trim` left
 empty included, CIB publishes as a candidate with the empty ID, which the canonical result cannot hold (CIB-EXT-0011).
+A literal assignee, and each user or group a literal candidate entry names, is at most `Bounds.keyBytes` UTF-8 bytes, as a
+computed one is (`Ctx.identifier`); PostgreSQL keeps 255 characters of each for CIB.
 Its task listeners are refused (`taskListenerRefusal`): a timeout listener's Timer runs, but no listener has a body to
 run yet (R-18).
 A property that writes is refused (`work.user.property`) until the reader reads one (R-51); one without a write only makes
 the task a scope (`Work.scopeInLoop`). -/
 def userTask (options : ProfileOptions) (reading : Bool → Expression → Option String) (task : UserWork) : Option String :=
   let always (_ : String) : Bool := true
+  let names (value : String) : Bool := value.utf8ByteSize ≤ options.bounds.keyBytes
+  let named (value : String) : Bool := (candidateSplit value).all names
   let readableDate (value : String) : Bool := (Moment.taskDate? value).isSome
   let field := taskField options (reading false)
   let date (refusal : String) := taskField options (reading true) refusal readableDate
   let splitsEmpty : ValueSource → Bool := fun
     | .literal value => (candidateSplit value).any String.isEmpty
     | .expression _ => false
-  let assignee := field "work.user.assignee" always task.assignee
-  let users := task.candidateUsers.findSome? (field "work.user.candidateUsers" always ∘ some)
+  let assignee := field "work.user.assignee" names task.assignee
+  let users := task.candidateUsers.findSome? (field "work.user.candidateUsers" named ∘ some)
   let dueDate := date "work.user.dueDate" task.dueDate
   let followUpDate := date "work.user.followUpDate" task.followUpDate
   let priority := field "work.user.priority" (fun value => (taskPriority? value).isSome) task.priority
-  let groups := task.candidateGroups.findSome? (field "work.user.candidateGroupExpression" always ∘ some)
+  let groups := task.candidateGroups.findSome? (field "work.user.candidateGroupExpression" named ∘ some)
   let description := if options.taskDescription == .published then
     field "work.user.description" always task.description else none
   if assignee.isSome then assignee

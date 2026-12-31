@@ -1,16 +1,18 @@
 /**
  * A program's bounds hold a text (`Bounds.textBytes`) and a name, key or identifier (`Bounds.keyBytes`) each to its own
  * figure. Both are 1,024 bytes by default, so only a program that gives them two figures shows which one a check reads.
- * Map keys, digests, handler texts, thrown codes and an issuing user's identifiers are names; a String is a text wherever
- * it stands, an Error's message included.
+ * Map keys, digests, handler texts, thrown codes, an issuing user's identifiers, and the users, groups, business keys and
+ * modeled correlation keys a model states or computes are names; a String is a text wherever it stands, an Error's message
+ * and a comma-separated list of names included.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { admit, decodeProgram, step, stimulusFromJson } from "./lean-paired.ts";
+import { admit, decodeProgram, step, stimulusFromJson, valuesOf } from "./lean-paired.ts";
 
 import {
-  activity, base, end, literalValue, replace, serviceWork, structuredMapping, task, text, userWork, wired, withOptions,
+  activity, append, base, callWork, catchEvent, channel, computed, criterion, definitionRef, end, flow, juel, literalValue, message, qName,
+  replace, serviceWork, start, structuredMapping, task, text, userWork, variable, wired, withFlows, withOptions,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
@@ -104,4 +106,89 @@ test("a structured parameter's key is held to the key bound", () => {
   const built: Json = { evaluator: "juel", structuredParameters: "built" };
   assert.notEqual(refused(longTexts, parameter("k".repeat(key)), built), "mapping.structuredParameter.bounds");
   assert.equal(refused(longTexts, parameter("k".repeat(key + 1)), built), "mapping.structuredParameter.bounds");
+});
+
+/** Any JUEL options a site below needs. */
+const underJuel: Json = {
+  evaluator: "juel", calledBusinessKey: "evaluated", signalNames: "addresses", branchSchedule: "declarationDepthFirst", signalPayload: "variables",
+};
+
+/** What starting `program` with the variable `x` answers under `longTexts`: the open waits' details, or the failure. */
+function run(program: Json, x: Json): unknown {
+  const decoded = decodeProgram(wired(withOptions(program, { ...underJuel, bounds: longTexts })));
+  assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+  assert.equal(admit(decoded.value), null);
+  const input = stimulusFromJson({ kind: "start", commandId: "start", instanceId: "I", variables: [{ name: "x", value: x }] });
+  assert.ok(input.ok, input.ok ? "" : input.refusal);
+  const outcome = step(decoded.value, null, input.value[1]);
+  return outcome.ok ? valuesOf(outcome.value.openItems).map((item) => (item.kind as unknown as { detail?: Json }).detail) : { ...outcome.failure };
+}
+
+const tooLong = { tag: "unsupported", code: "identifier-bound" };
+const opening = (fields: Json): Json => task(activity("T", userWork(fields)))(base());
+const x = computed(variable("x"));
+/** `${x.concat('')}`, the same text by way of the evaluator's own result check, which `${x}` does not pass. */
+const evaluated = (name = "x"): Json => juel(
+  { identifier: { name } }, { stringLiteral: { value: "" } }, { call: { payload: { receiver: 0, target: "concat", args: [1] } } });
+/** `${x.substring(0,20)}`. */
+const cut = juel({ identifier: { name: "x" } }, { integer: { digits: "0" } }, { integer: { digits: "20" } },
+  { call: { payload: { receiver: 0, target: "substring", args: [1, 2] } } });
+
+test("a computed assignee is held to the key bound however its expression is written, and a task's name to the text bound", () => {
+  for (const source of [x, computed(evaluated())]) {
+    assert.deepEqual((run(opening({ assignee: source }), string(key)) as Json[])[0]!["assignee"], "v".repeat(key));
+    assert.deepEqual(run(opening({ assignee: source }), string(key + 1)), tooLong);
+    assert.deepEqual((run(opening({ name: source }), string(longer)) as Json[])[0]!["name"], "v".repeat(longer));
+  }
+});
+
+test("a name cut from a longer text stays possible", () => {
+  assert.deepEqual((run(opening({ assignee: computed(cut) }), string(longer)) as Json[])[0]!["assignee"], "v".repeat(20));
+});
+
+test("each candidate is held to the key bound, a comma-separated text of them and a List's sum to their own bounds", () => {
+  const names = (bytes: number): string[] => ["a", "b", "c"].map((letter) => letter.repeat(bytes));
+  const [fit, over] = [names(key), names(key + 1)];
+  for (const field of ["candidateUsers", "candidateGroups"]) {
+    for (const value of [(all: string[]): Json => ({ kind: "string", value: all.join(",") }), (all: string[]): Json => ({ kind: "stringList", value: all })]) {
+      assert.deepEqual((run(opening({ [field]: [x] }), value(fit)) as Json[])[0]![field], fit);
+      assert.deepEqual(run(opening({ [field]: [x] }), value(["a", over[1]!])), tooLong);
+    }
+  }
+});
+
+const calling = (businessKey: Json): Json => {
+  const called = withFlows(
+    append(task(activity("T", callWork({ businessKeys: [businessKey] })))(base()),
+      start("CS"), activity("CT", userWork(), { incoming: [], outgoing: [] }), end("CE")),
+    flow("CS_out", "CS", "CT"), flow("CE_in", "CT", "CE"));
+  return { ...called, processes: [{ definition: definitionRef("Called"), children: ["CS", "CT", "CE"], variables: [], executable: true,
+    declarations: [], priorities: { job: null, task: null }, listeners: [] }] };
+};
+const signalling = (businessKey: Json): Json => thrown({ signal: { payload: {
+  signalRef: qName("Sig"), name: text("S"), payload: [], businessKey, asynchronous: false } } });
+
+test("a computed business key, a Call's or a thrown Signal's, is held to the key bound", () => {
+  for (const program of [calling, signalling]) {
+    for (const source of [variable("x"), evaluated()]) {
+      assert.ok(Array.isArray(run(program(source), string(key))), program.name);
+      assert.deepEqual(run(program(source), string(key + 1)), tooLong);
+    }
+  }
+});
+
+test("admission holds a stated user, group and business key to the key bound, and a task's name to none", () => {
+  const stated = (bytes: number): Json => text(`a,${"g".repeat(bytes)}`);
+  const literal = (bytes: number): Json => literalValue(string(bytes));
+  for (const [program, code] of [
+    [(bytes: number) => opening({ assignee: text("a".repeat(bytes)) }), "work.user.assignee"],
+    [(bytes: number) => opening({ candidateUsers: [stated(bytes)] }), "work.user.candidateUsers"],
+    [(bytes: number) => opening({ candidateGroups: [stated(bytes)] }), "work.user.candidateGroupExpression"],
+    [(bytes: number) => calling(literal(bytes)), "value.outsideDomain"],
+    [(bytes: number) => signalling(literal(bytes)), "value.outsideDomain"],
+  ] as const) {
+    assert.equal(refused(longTexts, program(key), underJuel), null, code);
+    assert.equal(refused(longTexts, program(key + 1), underJuel), code);
+  }
+  assert.equal(refused(longTexts, opening({ name: text("n".repeat(longer)) }), underJuel), null);
 });

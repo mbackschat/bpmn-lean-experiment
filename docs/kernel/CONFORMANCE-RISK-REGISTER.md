@@ -335,7 +335,7 @@ Every admission refusal code ([the refusal guard](../../scripts/kernel-guards-re
 | `work.rule.outputName`, `work.rule.resultVariable` | R-47 |
 | `work.script.source`, `work.service.blankImplementation`, `work.service.resultVariable` | R-P1: `work.script.source` `ScriptUtil.java:68`, `BpmnParse.java:2214-2218`; `work.service.blankImplementation` `BpmnParse.java:2286-2304`; `work.service.resultVariable` `BpmnParse.java:2288-2289,2294-2295` |
 | `work.service.externalOutflows` | R-70 |
-| `work.service.implementationTooLong` | R-P4: `Bounds.keyBytes` (`Kernel/IL/Types/Options.lean:599`), refused at `Kernel/Admission/Work.lean:621` |
+| `work.service.implementationTooLong` | R-P4: `Bounds.keyBytes` (`Kernel/IL/Types/Options.lean:599`), refused at `Kernel/Admission/Work.lean:625` |
 | `work.user.assignee`, `work.user.candidateGroupExpression`, `work.user.candidateUsers`, `work.user.description`, `work.user.dueDate`, `work.user.emptyCandidate`, `work.user.followUpDate`, `work.user.name`, `work.user.priority` | R-63 |
 | `work.user.property` | R-51 |
 | `work.user.timeoutListener` | R-N4, R-18 |

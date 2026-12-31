@@ -247,7 +247,7 @@ function throwSite(program: Program, header: Header, envelope: EventEnvelope): P
     mappings: (list) => Data.mappings(program.options, [[typed(program, header, [], site(program, header.id)), list]]) ??
       Data.copies(program.options.deploymentErrors, list),
     delegateRoot: (token) => Work.delegateRoot(program, token),
-    literal: (value) => Data.literal(program.options.bounds, value),
+    literal: (value) => Data.literal(Data.nameBounds(program.options.bounds), value),
     reference: (target) => compensationTarget(program, header, target),
     envelope,
   };
@@ -563,7 +563,8 @@ function kindChecks(program: Program, throws: readonly Element[], entry: Element
           ? null
           : Data.mappings(program.options, [[site(program, header.id), copiedMappings(call.inputs)],
             [site(program, header.id), copiedMappings(call.outputs)]]) ??
-            firstOf(call.businessKeys, (key) => Data.valueSource(program.options, site(program, header.id), true, key)) ??
+            firstOf(call.businessKeys, (key) => Data.valueSource(
+              { ...program.options, bounds: Data.nameBounds(program.options.bounds) }, site(program, header.id), true, key)) ??
             Data.copies(program.options.deploymentErrors, copiedMappings([...call.inputs, ...call.outputs]))),
         () => Work.activity(program, header, payload,
           (dates, expression) => Data.loopAt(program.options.bounds, { ...site(program, header.id), dates }, expression)),

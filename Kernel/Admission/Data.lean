@@ -357,6 +357,10 @@ items reach their variables without another check (`Kernel.Feature.MultiInstance
 def literal (bounds : Bounds) (value : Value) : Option String :=
   literalKind value <|> if inValueDomain bounds value then none else some "value.outsideDomain"
 
+/-- The bounds a literal that is a name, a business key, is held to: a String of at most `Bounds.keyBytes`. A computed one is
+held to them where it is evaluated (`Ctx.identifier`). -/
+def nameBounds (bounds : Bounds) : Bounds := { bounds with textBytes := min bounds.textBytes bounds.keyBytes }
+
 /-- A Multi-Instance loop expression or a User Task field under `Evaluator.juel`: JUEL, a variable read or text
 ([Multi-Instance level](../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#multi-instance-level),
 [Task fields level](../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#task-fields-level)). CIB reads no declared

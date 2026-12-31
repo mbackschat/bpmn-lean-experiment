@@ -13,10 +13,10 @@ export const engineEntriesExpectedCode = "output-unavailable";
 /** A submitted value lies outside what the engine stores, or all of them together are more than one command carries. */
 export const engineValueTooLargeCodes: readonly string[] = ["value-outside-domain", capacityCode(CapacityBound.Stimulus)];
 
-/** A later step computed a text, a number or a collection that the engine does not store. */
+/** A later step computed a text, a number, a collection or the name of a user, a group or a business key that the engine does not store. */
 export const engineComputedValueCodes: readonly string[] = [
   "juel.resultOutsideDomain", "juel.textCapacity", "juel.decimalRange", "mapping.valueOutsideDomain", "write.valueOutsideDomain",
-  "decision-result-outside-domain", "decision-conversion-range",
+  "decision-result-outside-domain", "decision-conversion-range", "identifier-bound",
 ];
 
 /** The instance would hold more data, or hand a handler more at once, than the engine takes. */

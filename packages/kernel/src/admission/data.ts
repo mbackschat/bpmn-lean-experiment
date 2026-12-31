@@ -361,6 +361,12 @@ export function literal(bounds: Bounds, value: Value): string | null {
 }
 
 /**
+ * The bounds a literal that is a name, a business key, is held to: a String of at most `Bounds.keyBytes`. A computed one
+ * is held to them where it is evaluated (`ctxIdentifier` in `hooks.ts`).
+ */
+export const nameBounds = (bounds: Bounds): Bounds => ({ ...bounds, textBytes: Math.min(bounds.textBytes, bounds.keyBytes) });
+
+/**
  * A Multi-Instance loop expression or a User Task field under `Evaluator.juel`: JUEL, a variable read or text (the
  * Multi-Instance and Task fields levels). CIB reads no declared language at either (`BpmnParse.java:1824-1838`,
  * `:2829-2990`), so a declared one is refused; `counters` admits the counter names, which a completion condition and a
