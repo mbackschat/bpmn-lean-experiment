@@ -49,11 +49,11 @@ export function StoppedInstancesSection({ view, openInstance }: Readonly<{ view:
       <h3>{heading}</h3>
       <p>
         {count === 1 ? "1 Process instance goes on" : `${count.toLocaleString("en")} Process instances go on`} no more, although
-        {count === 1 ? " its Process" : " their Process"} did not end. No other list has their tasks or incidents any more. What they did stays done.
+        {count === 1 ? " its Process" : " their Process"} did not end. No other list has their tasks or incidents any more. What they did stays done. Nobody who had one of their tasks is told, so tell them.
       </p>
       <p>
         Nothing resumes a stopped instance. Open it to see how far it came, and start the work again if it is still needed.
-        Where too many instances waited, first see to it that fewer do, or the new one is stopped as well.
+        If this page also warns above that the engine takes no further waiting instance, or soon will not, first make room as it says there, or the new one may be stopped as well.
       </p>
       {named.length === 0 ? null : (
         <DataTable

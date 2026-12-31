@@ -28,7 +28,7 @@ export async function readPostgresqlStoppedInstances(session: PostgresqlSession)
           FROM bpmn_platform.operate_process_instances
           WHERE process_id = concerned.process_id AND definition_version = concerned.definition_version AND source_sha256 = concerned.source_sha256
           ORDER BY ordinal DESC
-          LIMIT (SELECT greatest(1, $1::bigint / count(*)) FROM concerned)
+          LIMIT (SELECT greatest(1, $1::bigint / greatest(count(*), 1)) FROM concerned)
         ) AS process
         JOIN bpmn_platform.operate_execution_publications AS execution USING (process_instance_id)
         WHERE execution.current_stopped IS NOT NULL OR execution.status = 'endedOutside'

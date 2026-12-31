@@ -154,7 +154,9 @@ test("an instance ended outside the engine keeps its last state with a mark, and
     const { count, named } = await listed();
     assert.deepEqual([count, named.map(({ instance, stopped, stopReason }) => [instance.processInstanceId, stopped, stopReason])], [1, [[processInstanceId, "endedOutsideEngine", null]]]);
     assert.deepEqual(decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks, []);
-    assert.equal((await send("GET", workTaskPath({ processInstanceId, elementId: "Review", activation: 1 }))).status, 404);
+    const gone = await send("GET", workTaskPath({ processInstanceId, elementId: "Review", activation: 1 }));
+    assert.equal(gone.status, 404);
+    assert.match((gone.body as Readonly<{ error: Readonly<{ message: string }> }>).error.message, /may have gone on, ended or been stopped\. If you expected to find it here, ask an operator/u);
 
     engine("forgotten");
     assert.deepEqual(await metrics(), ended, "the mark was read in time");

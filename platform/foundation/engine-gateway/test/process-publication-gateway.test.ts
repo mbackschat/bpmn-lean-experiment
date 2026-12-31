@@ -6,7 +6,7 @@ import { BpmnEngineGateway, BpmnProcessExecutionPublicationGateway, BpmnProcessF
 
 import { limits, profileRelations, register, scenarioBytes, sha256, standardProfile, testHost } from "./support.ts";
 
-test("an instance without a committed step is asked for again, and only one the engine does not know is not found", async () => {
+test("an instance without a committed step is asked for again, only one the engine does not know is not found, and one it stopped tells why", async () => {
   const host = testHost();
   const engine = new BpmnEngineGateway({ ...limits, host, profileRelations });
   const bytes = await scenarioBytes("user-task-preserved-notation/process.bpmn");
@@ -31,5 +31,20 @@ test("an instance without a committed step is asked for again, and only one the 
     });
     assert.deepEqual(await observe("started"), { kind: "unavailable", paused: true });
     Object.defineProperty(host.processes, "publication", { configurable: true, value: publication });
+  }
+
+  const executions = new BpmnProcessExecutionPublicationGateway(host);
+  const halted = async (code: string) => {
+    const hostView = host.processes.hostView.bind(host.processes);
+    Object.defineProperty(host.processes, "hostView", {
+      configurable: true, value: async (id: string) => ({ ...await hostView(id), halt: { commandId: "c", outcome: "unsupported", code } }),
+    });
+    const answer = await executions.observe({ locator: locators.canonicalLocator("started"), definition, processInstanceId: "started", afterRevision: 0 });
+    Object.defineProperty(host.processes, "hostView", { configurable: true, value: hostView });
+    return answer.kind === "available" ? [answer.page.current?.stopped, answer.page.current?.stopReason] : answer.kind;
+  };
+  for (const [code, reason] of [["host.population.registrationCapacity", "waitingInstancesFull"], ["host.population.addressKeyCapacity", "waitedAddressesFull"],
+    ["host.population.registryShardFull", "recordPartFull"], ["host.population.registrationSuperseded", "earlierEntry"], ["of a later release", undefined]] as const) {
+    assert.deepEqual(await halted(code), ["stoppedByEngine", reason], code);
   }
 });

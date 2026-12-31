@@ -37,8 +37,10 @@ export function WaitingRoomSection({ view }: Readonly<{ view: FailingInstancesVi
         {isFull ? "The engine stops" : "the engine stops"} each further instance that comes to such a wait, for good and however long it has run.
       </p>
       <p>
-        Those that wait already go on. To make room, cancel instances that need not wait any more or let their Messages come,
-        and start no new ones that will wait until then. No setting raises the limits.
+        Those that wait already go on. An open task counts too if a Message or a Signal can interrupt it or go with it; a Timer does not count.
+        To make room, have waiting instances finish: complete such tasks, let the Messages come, or end an instance that is not needed any more
+        with Cancel Process on its page under Operations, Process instances. The two numbers here then fall. Until then, start nothing that will
+        wait. No setting raises the limits.
       </p>
     </section>
   );
@@ -58,8 +60,9 @@ export function CutSignalsSection({ view, openInstance }: Readonly<{ view: Faili
         How many is not known. The instance that sent it was told nothing and went on.
       </p>
       <p>
-        Those left out still wait. Once an instance sends the same Signal again, it reaches the next ones. A Process that it starts, or a step that
-        reacts to it each time, then begins once more as well.
+        Those left out still wait. These pages cannot send a Signal: only an instance that comes to the sending step does. Starting the Process of
+        such an instance again therefore helps only where all its steps may happen twice. The Signal then reaches the next ones, about 1,000 at
+        most again. A Process that it starts, or a step that reacts to it each time, then begins once more as well.
       </p>
       <DataTable
         aria-label={heading}

@@ -370,8 +370,9 @@ function invalidRequest(): Response {
   return errorResponse(400, PublicApiErrorCode.InvalidRequest, "The Work request is invalid.");
 }
 
+/** One text for every reason, since a task that is hidden from this person must not read differently from one that is gone. */
 function notFound(): Response {
-  return errorResponse(404, PublicApiErrorCode.NotFound, "The Work task was not found.");
+  return errorResponse(404, PublicApiErrorCode.NotFound, "This task is not open for you. It may be completed or in other hands, or its Process instance may have gone on, ended or been stopped. If you expected to find it here, ask an operator.");
 }
 
 function conflict(): Response {
