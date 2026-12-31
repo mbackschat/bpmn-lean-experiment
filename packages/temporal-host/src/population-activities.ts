@@ -260,6 +260,15 @@ function askShard<Answer, Args extends unknown[]>(client: Client, population: st
   return answeredBy(workflowId, () => atShard(client, workflowId, name, () => askOpenChain(client, workflowId, query, ...args)));
 }
 
+/** The gRPC status DEADLINE_EXCEEDED ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
+const grpcDeadlineExceeded = 4;
+
+/** Whether a call ended with `failure` only because its time was over. */
+function ranOut(failure: unknown): boolean {
+  for (let cause = failure; cause instanceof Error; cause = cause.cause) if (isGrpcServiceError(cause)) return cause.code === grpcDeadlineExceeded;
+  return false;
+}
+
 const registryShard = (shard: number): ShardName => ({ kind: "registry", shard });
 const keyShard = (shard: number): ShardName => ({ kind: "keys", shard });
 
@@ -465,6 +474,7 @@ function snapshot(client: Client, request: SnapshotRequest, attempt: NotingAttem
       unlessCancelled();
       return deploymentSignals(client, population, action, deploymentId);
     },
+    ranOut,
   }, action.deployments, request.from, request.want, attempt,
   { silent, ...lately === undefined ? {} : { lately }, nowMs: Context.current().info.currentAttemptScheduledTimestampMs });
 }

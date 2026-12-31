@@ -86,6 +86,7 @@ async function run({ population: name, receivers, throws, wide = 0, used, waits 
       lookup: async (_shard, after) => ({ chains: waiting !== undefined && after === null ? [[`w-${waiting}`, waiting]] : [], more: false }),
       chain: async (workflowId) => ({ workflowId, instanceId: waiting!, refusesVariables: false, receivers: packReceivers(receiversOf(waiting!) as unknown as readonly JsonValue[]) }),
       deployment: async (deploymentId) => ({ deploymentId, receivers: [], refusesVariables: false, summary: null }),
+      ranOut: () => false,
     }, action.deployments.slice(0, asks), from, want);
   };
   const readers = {

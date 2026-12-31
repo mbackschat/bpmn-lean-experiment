@@ -174,8 +174,8 @@ test("a lost version that a Signal could not ask is told as a Process that may n
 test("an instance that did not answer is told as one that may have missed the Signal, with how long the engine asks and what helps", () => {
   const line = (over: Parameters<typeof failed>[0] = {}) => failed({ last: new Date().toISOString(), elementId: null, process: null, reason: SignalFailureReason.NoAnswer, receiver: { kind: "mayWait", instance }, ...over });
   const html = render(FailedSignalsSection, saying({ failedSignals: [line({ count: 3 })] }), () => undefined);
-  for (const text of ["Open Process instance order-1", "did not answer and may have missed it", "nobody knows whether it waited for it", "for about ten minutes", "gives up others after two failed attempts for an hour",
-    "an instance with nothing wrong can be among them", "names the last one and counts the others", "it needs the Signal once more", "3 times since", "The instance did not answer the engine in time",
+  for (const text of ["Open Process instance order-1", "did not answer and may have missed it", "nobody knows whether it waited for it", "for at least ten minutes, longer if there are many", "gives up others after two failed attempts for an hour",
+    "An instance with nothing wrong can be among them", "broken instances beside it took the time", "counts how often an instance was left out", "names the last one alone", "these pages cannot tell the others", "it needs the Signal once more", "3 times since", "The instance did not answer the engine in time",
     "Nothing sends the Signal again", "a Process that it starts begins once more as well"]) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /was left waiting|was not started|These pages cannot change its data|The version named here/u);
   assert.ok(render(FailedSignalsSection, saying({ failedSignals: [line({ receiver: { kind: "mayWait", instance: null } })] })).includes("An instance that the platform cannot name did not answer"));

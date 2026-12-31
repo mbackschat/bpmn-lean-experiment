@@ -80,10 +80,11 @@ export function FailedSignalsSection({ view, openInstance }: Readonly<{ view: Fa
       ) : null}
       {kinds.has("mayWait") ? (
         <p>
-          An instance that did not answer the engine may have missed the Signal, and nobody knows whether it waited for it. The engine asks such an instance for about ten
-          minutes. Once it gave one up, it gives up others after two failed attempts for an hour, so an instance with nothing wrong can be among them if the engine
-          had too much to do. A line names the last one and counts the others. Open it to see whether it goes on: if it still waits for the Signal, it needs
-          the Signal once more.
+          An instance that did not answer the engine may have missed the Signal, and nobody knows whether it waited for it. The engine asks such an instance for at
+          least ten minutes, longer if there are many. Once it gave one up, it gives up others after two failed attempts for an hour. An instance with nothing wrong
+          can be among them, if the engine had too much to do or broken instances beside it took the time. A line counts how often an instance was left out, and names
+          the last one alone: these pages cannot tell the others. Open an instance to see whether it goes on: if it still waits for the Signal, it needs the
+          Signal once more.
         </p>
       ) : null}
       <p>

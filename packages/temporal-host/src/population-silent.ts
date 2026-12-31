@@ -8,7 +8,8 @@
  * The first one costs `silenceLimit`. A release that breaks one instance mostly breaks many, so from then on, and until each
  * instance it ended a wait for has answered, shown otherwise that it runs or lapsed (`silenceKeptMs`), the ingress's Run ends
  * the wait for any instance that fails twice in a row within it. One failure alone never does. An instance that runs, but whose
- * Worker had too much to do both times, is taken for a silent one then: nothing tells the two apart.
+ * Worker had too much to do both times, or spent the time on broken ones, is taken for a silent one then: nothing tells the
+ * two apart.
  *
  * Only attempts of the asking Activity count in which the instance's registry shard answered, and no time in which nobody
  * could ask (`silenceGapMs`), so that a Worker or a server that is away ends no wait. Time is the server's, the instant it

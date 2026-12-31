@@ -45,6 +45,8 @@ export interface SnapshotReaders {
   readonly chain: (workflowId: string) => Promise<PackedChainSignals | null>;
   /** `null` for a lost deployment, which the page counts and passes over. */
   readonly deployment: (deploymentId: number) => Promise<SnapshotStarts[number] | null>;
+  /** Whether `failure`, with which `chain` ended, says only that the time of the call was over. */
+  readonly ranOut: (failure: unknown) => boolean;
 }
 
 /** The chains a shard's lookup answers at a time, and the shards asked and the chains whose answers one step reads together. */
@@ -176,8 +178,16 @@ function toAsk(least: readonly Merged[], round: number, silences: Rounds): reado
 async function askedOn(read: SnapshotReaders, least: readonly Merged[], round: number, silences: Rounds): Promise<readonly [readonly Merged[], ReadonlyMap<string, unknown>]> {
   const group = toAsk(least, round, silences);
   const outcomes = await Promise.allSettled(group.map(({ entry: [workflowId] }) => read.chain(workflowId)));
-  // Beside one that answered, a failure tells nothing in a later round: that one may have taken the time it had.
-  const counts = round === 0 || outcomes.every(({ status }) => status === "rejected");
+  const nobodyAnswered = outcomes.every(({ status }) => status === "rejected");
+  const someFailedThemselves = outcomes.some((outcome) => outcome.status === "rejected" && !read.ranOut(outcome.reason));
+  /**
+   * Whether the round is over for one that failed with `reason`. In a later round not beside one that answered, nor for a call
+   * that only ran out of time beside one that failed by itself, as at the end of a replay: either may have taken the Worker's
+   * time. The look ends all the same, since the round is over for at least one of every group: for those that answered, else
+   * for those that failed by themselves, else for all. Where one replay takes more than half a call's time, a whole group can
+   * run out behind the replay before it, and healthy ones count.
+   */
+  const counts = (reason: unknown): boolean => round === 0 || nobodyAnswered && (!someFailedThemselves || !read.ranOut(reason));
   const told = new Map(group.map((chain, index) => [chain, outcomes[index]!] as const));
   const failures = new Map<string, unknown>();
   const asked = least.map((chain): Merged => {
@@ -189,7 +199,7 @@ async function askedOn(read: SnapshotReaders, least: readonly Merged[], round: n
       return { shard, entry, chain: outcome.value };
     }
     failures.set(entry[0], outcome.reason);
-    return { shard, entry, rounds: counts ? round + 1 : round, tries: tries + 1 };
+    return { shard, entry, rounds: counts(outcome.reason) ? round + 1 : round, tries: tries + 1 };
   });
   return [asked, failures];
 }

@@ -25,6 +25,9 @@ const { canonicalBytes } = await load("capacity") as typeof import("../src/capac
 /** An ingress Activity's own minute, the native client's limit of a call (`OTHER_CALL_TIMEOUT`, Core of SDK 1.27.0), and how often it sends a heartbeat (`defaultHeartbeatThrottleInterval`). */
 const [attemptMs, callMs, heartbeatMs] = [60_000, 30_000, 30_000];
 
+/** What the server's clock shows as a page begins, later than any test sets it back. */
+const startedAtMs = 86_400_000;
+
 type Name = "askReceivers" | "readSnapshot" | "findFirstReceiver";
 
 interface Slow {
@@ -42,10 +45,18 @@ interface Slow {
   readonly backwards?: boolean;
   /** The Workflows that give no answer of any kind until the call ends, while the Worker goes on with the others. */
   readonly hangs?: (workflowId: string) => boolean;
+  /**
+   * That the Worker holds no instance in memory and has one thread: each Query of one replays it for `ms`, one after the other
+   * and on after the call ended, and one of the `broken` fails at the end of its replay. A Query whose call ended before its
+   * turn is not taken any more.
+   */
+  readonly cold?: { readonly ms: number; readonly broken: ReadonlySet<string> };
   /** The failure of a Query, by its number from 1 over all attempts. */
   readonly fails?: (workflowId: string, number: number) => Error | null;
   /** What the server waits before the attempt after one that failed or ran out of time; one that handed its page on names its own pause. */
   readonly pauseMs?: number;
+  /** When the server's clock is set back, and by how much: an attempt is told its time by that clock. */
+  readonly setBack?: { readonly afterMs: number; readonly byMs: number };
   /** The rest of the request. */
   readonly silent?: import("../src/population-silent.ts").Silent;
 }
@@ -55,11 +66,11 @@ const deadline = (): Error => new ServiceError("Failed to query Workflow", { cau
 const encoded = (details: unknown): unknown => details === undefined ? undefined : JSON.parse(JSON.stringify(details));
 
 /** The answer of the Activity `name` to `request` once an attempt has it, and what the attempts did. */
-async function answered(name: Name, request: unknown, { client, takes, lost = {}, left, most = 40, endsEverywhere = false, backwards = false, hangs = () => false, fails = () => null, pauseMs = 0, silent = { silent: [] } }: Slow) {
+async function answered(name: Name, request: unknown, { client, takes, lost = {}, left, most = 40, endsEverywhere = false, backwards = false, hangs = () => false, cold, fails = () => null, pauseMs = 0, setBack, silent = { silent: [] } }: Slow) {
   let now = 0;
   const asked: string[] = [];
   const ends: string[] = [];
-  let [widest, numbered] = [0, 0];
+  let [widest, numbered, busyUntil] = [0, 0, 0];
   const stack: (() => void)[] = [];
   // The details the server holds.
   let held = left;
@@ -77,6 +88,17 @@ async function answered(name: Name, request: unknown, { client, takes, lost = {}
         now = Math.max(now, from + callMs);
         throw deadline();
       }
+      if (cold !== undefined && query === "signalReceivers") {
+        const [turn, over] = [Math.max(busyUntil, from), from + callMs];
+        if (turn < over) busyUntil = turn + cold.ms;
+        const inTime = turn + cold.ms <= over;
+        asked.push(workflowId);
+        await new Promise(setImmediate);
+        now = Math.max(now, Math.min(turn + cold.ms, over));
+        if (!inTime) throw deadline();
+        if (cold.broken.has(workflowId)) throw failure(3, noReplay);
+        return client.workflow.getHandle(workflowId).query({ name: query } as never, ...args as []);
+      }
       if (backwards) {
         await new Promise<void>((answer) => {
           stack.push(() => { now += takes(workflowId, query); answer(); });
@@ -88,13 +110,13 @@ async function answered(name: Name, request: unknown, { client, takes, lost = {}
         worker = turn;
         await turn;
       }
-      const failure = fails(workflowId, number);
-      if (failure !== null) throw failure;
+      const failed = fails(workflowId, number);
+      if (failed !== null) throw failed;
       if (now - from > callMs) throw deadline();
       asked.push(workflowId);
       return client.workflow.getHandle(workflowId).query({ name: query } as never, ...args as []);
     });
-    const environment = new MockActivityEnvironment({ attempt, currentAttemptScheduledTimestampMs: begun, startToCloseTimeoutMs: attemptMs, ...(held === undefined ? {} : { heartbeatDetails: held }) }, { client: slow });
+    const environment = new MockActivityEnvironment({ attempt, currentAttemptScheduledTimestampMs: startedAtMs + begun - (setBack !== undefined && begun >= setBack.afterMs ? setBack.byMs : 0), startToCloseTimeoutMs: attemptMs, ...(held === undefined ? {} : { heartbeatDetails: held }) }, { client: slow });
     environment.on("heartbeat", (details: unknown) => {
       // Encoded only once the attempt ended: the SDK encodes a heartbeat after the one before it, while the Activity goes on.
       last = details;
@@ -380,6 +402,36 @@ for (const [silentOnes, lately, atLeast, atMost] of [[1, false, 10, 13], [100, f
   });
 }
 
+test("a clock set back by an hour begins the ten minutes anew, for a look and for a command, and adds no hour to them", async () => {
+  for (const [name, request] of [["readSnapshot", everybody], ["askReceivers", requests[0]![1]]] as const) {
+    const { took } = await answered(name, request, { client: world(), ...silences[0]![1], pauseMs: 60_000, most: 200, setBack: { afterMs: 5 * 60_000, byMs: 3_600_000 } });
+    assert.ok(took >= 15 * 60_000 && took <= 20 * 60_000, `${name}: ${String(took / 60_000)} minutes`);
+  }
+});
+
+/** Every chain, in the order in which a look asks them. */
+const all = Array.from({ length: chains }, (_, index) => index).sort((one, other) => compareStrings(identity(one), identity(other)));
+/**
+ * Healthy instances beside those whose replay fails, one Worker for all of them. A broken one replays anew at each Query and
+ * takes the time from the calls behind it, which then only run out. By a group's failures alone 2, 12, 35 and 14 healthy
+ * ones of these cases were passed over, as many with an earlier silence as without (2026-12-31).
+ */
+for (const [mixture, isBroken, seconds, atMost] of [
+  ["a hundred", (place: number) => place % 2 === 0, 3, 25], ["a hundred", (place: number) => place % 2 === 0, 5, 35], ["a hundred", (place: number) => place % 2 === 0, 8, 65],
+  ["fifteen", (place: number) => place % 13 === 0 && place < 195, 8, 50],
+] as const) {
+  for (const lately of [false, true]) {
+    test(`a thrown Signal passes over ${mixture} of 200 instances whose replay fails after ${String(seconds)} s${lately ? ", once another one was silent" : ""}, and over no healthy one`, async () => {
+      const broken = new Set(all.filter((_index, place) => isBroken(place)));
+      const { answer, took } = await answered("readSnapshot", { population, action: { kind: "scanSnapshot", ...sent, deployments: [], reach: 999 }, from: null, want: 1_000 },
+        { client: populationClient(chains, 0), takes: quick, cold: { ms: seconds * 1_000, broken: new Set([...broken].map(chainId)) }, pauseMs: 60_000, most: 2_000, silent: { silent: [], ...lately ? { lately } : {} } });
+      const { found, passedOver } = snapshotOf(answer);
+      assert.deepEqual([all.filter((index) => !broken.has(index) && !found.includes(index)), found.length, passedOver?.count], [[], chains - broken.size, broken.size]);
+      assert.ok(took <= atMost * 60_000, `${String(took / 60_000)} minutes`);
+    });
+  }
+}
+
 test("a command's page ends in time at an instance that never answers, also where a hundred do not", async () => {
   const { answer, took } = await answered("askReceivers", requests[0]![1], { client: world(), takes: quick, hangs: (workflowId) => !workflowId.startsWith("bpmn-registry-"), pauseMs: 60_000 });
   assert.equal(typeof (answer as import("../src/population-contract.ts").ReceiverUnanswered).unanswered, "string");
@@ -425,6 +477,7 @@ async function inPages(shards: readonly (readonly Entry[])[], answers: (workflow
       return width === 0 ? null : { workflowId, instanceId: "i", refusesVariables: false, receivers: { count: 1, wide: "x".repeat(width) } } as never;
     }),
     deployment: async () => null,
+    ranOut: () => false,
   };
   const pages: (readonly [string, unknown])[] = [];
   for (let from: Cursor | null = null, first = true; first || from !== null; first = false) {
