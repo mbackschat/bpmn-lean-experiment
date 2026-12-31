@@ -504,15 +504,15 @@ test("the versions and deployments that can be read are told without one that ca
   at.held = [direct("cut", day, 3), direct("other form", day, 5), ...["one", "two"].map((id) => direct(id, day, 4)), direct("nine", day, 9), direct("ten", day, 10)];
   await round();
   const whole = await told();
-  assert.deepEqual([whole.versions.map(({ version }) => version), whole.moreVersions], [[3, 4, 5, 9, 10], false]);
+  assert.deepEqual([whole.versions.map(({ version }) => version), whole.moreVersions, whole.hasUnreadable], [[3, 4, 5, 9, 10], false, undefined]);
   damage("UPDATE unrecorded_instances SET definition_json = '{' WHERE process_instance_id = 'cut'");
   damage("UPDATE unrecorded_instances SET definition_json = '{\"kind\":\"later\"}' WHERE process_instance_id = 'other form'");
   at.damaged.length = 0;
-  const { versions, moreVersions } = await told();
-  assert.deepEqual([versions.map(({ version, instances }) => [version, instances]), moreVersions], [[[4, 2], [9, 1], [10, 1]], true]);
+  const { versions, moreVersions, hasUnreadable } = await told();
+  assert.deepEqual([versions.map(({ version, instances }) => [version, instances]), moreVersions, hasUnreadable], [[[4, 2], [9, 1], [10, 1]], false, true]);
   assert.deepEqual(at.damaged.map(({ diagnosis }) => diagnosis), [FailureDiagnosis.InstanceSearchDamaged, FailureDiagnosis.InstanceSearchDamaged]);
   damage("DELETE FROM unrecorded_instances WHERE process_instance_id NOT IN ('cut', 'other form')");
-  assert.deepEqual([await told()].map(({ versions, moreVersions }) => [versions, moreVersions]), [[[], true]]);
+  assert.deepEqual([await told()].map(({ versions, moreVersions, hasUnreadable }) => [versions, moreVersions, hasUnreadable]), [[[], false, true]]);
 });
 
 test("a version that arrives wakes the instances that wait for it though the row of another cannot be read", async () => {

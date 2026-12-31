@@ -328,9 +328,9 @@ export class InstanceSearchService {
     }
     const { searchedToEpochMs, away, foreign, restsUntilEpochMs } = state;
     // One that was young at a round is due a round later, so what the engine begins by itself is asked before it is missed here.
-    let lacksOne = false;
+    let hasUnreadable = false;
     const { firstUnaskedAtEpochMs, unasked, undecided, takenUp, versions, deployments } = await repository.tell((searchedToEpochMs ?? 0) - instanceSearchEveryMs, maximumUnrecordedVersions + 1, (damaged) => {
-      lacksOne = true;
+      hasUnreadable = true;
       this.options.reportDamaged(damaged);
     });
     const told = await this.#versionsAndDeployments(state.firstRunId, versions, deployments);
@@ -340,7 +340,7 @@ export class InstanceSearchService {
     return {
       looking: away || behind || unasked > leftOut,
       searchedAt: searchedToEpochMs === null ? null : new Date(Math.max(0, Math.min(searchedToEpochMs, firstUnaskedAtEpochMs ?? Infinity) - certainAfterMs)).toISOString(),
-      ...told, moreVersions: told.moreVersions || lacksOne, undecided: undecided + leftOut, takenUp, foreign,
+      ...told, ...hasUnreadable ? { hasUnreadable: true } as const : {}, undecided: undecided + leftOut, takenUp, foreign,
     };
   }
 

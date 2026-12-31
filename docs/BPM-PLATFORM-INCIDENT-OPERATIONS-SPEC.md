@@ -638,7 +638,7 @@ type PublicInstanceSearch = DeepReadonly<{
   looking: boolean;
   /** Everything that began before this moment was searched for, null before the first search came through. It lies at least 20 minutes before the last round. */
   searchedAt: string | null;
-  /** The versions they run, in the order of process and number, at most 50; `moreVersions` tells that there are others, or one that cannot be read. */
+  /** The versions they run, in the order of process and number, at most 50; `moreVersions` tells that there are others. */
   versions: {
     processId: string;
     version: number;
@@ -652,6 +652,8 @@ type PublicInstanceSearch = DeepReadonly<{
    */
   deployments: { number: number; processId: string | null; sourceSha256: string | null; instances: number }[];
   moreVersions: boolean;
+  /** There where the platform cannot read of some instances which version they run: they stand in no number here, and the log names them. */
+  hasUnreadable?: true;
   /** Instances that could not be asked yet whether their start went through; they stand in no other number. */
   undecided: number;
   /** Instances that were taken up whole, of all rounds until now. */
