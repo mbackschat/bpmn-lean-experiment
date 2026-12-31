@@ -203,6 +203,13 @@ Migration 0051 adds three empty tables: what a version declares and calls, with 
 - The operator log has the new line `EngineCallsUnfit` for a version that the engine does not take with the processes it calls, once for each reason.
 - A recovery Worker makes two more reads for a process with pending versions, however many those are: the pending versions of all processes with what they declare and call, and the numbers stored for its own. For each version that it is about to ask for it makes one more, which reads by key whether a file stored later has one of its processes in force; one that has ends the version, with one statement more for the reason. An answer is recorded in one statement as before, which now writes one row for the version, one for each process of its file, one for each version in another file that it reaches and, for each file from before the update that it calls, one for that file and one for each called process of it. A reason that keeps a version back is one statement more, when it changes.
 
+### Retry cycles of Manual Tasks
+
+The engine ignores `camunda:failedJobRetryTimeCycle` at a Manual Task and at its loop, [as CIB does](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-lim-0219--cib-reads-no-retry-cycle-at-a-manual-task). No migration belongs to it.
+
+- A version deployed earlier whose file states such a cycle can no longer be started: the start is refused with `host.deployment.programChanged`. Deploy the same file again and start the new version. The page of the version names the cycle but does not say that it has to be deployed again.
+- Its running instances go on with the cycle, as do its Timer starts and Message starts and the callers deployed before.
+
 ## Tests
 
 The ordinary package loop is database-free:

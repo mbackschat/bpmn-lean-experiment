@@ -238,7 +238,7 @@ test("a step no Worker has taken for five minutes is told beside the incidents, 
   const described = await processes.describe(workflowId);
   assert.ok(described !== null);
   const step: PendingStep = { id: "1", activity: "executeEffect", taskQueue: JSON.stringify(["bpmn-lean-effect", described.taskQueue, handler.protocol, handler.operation]),
-    stand: PendingStand.Waiting, attempt: 1, scheduledAtMs: now - untakenAfterMs };
+    stand: PendingStand.Waiting, attempt: 1, scheduledAtMs: now - untakenAfterMs, notBegun: false };
   /** The reading while the server's descriptions tell `answers`, one after the other; `null` in their place is a failure. */
   const observed = async (...answers: readonly (Partial<ProcessDescription> | null)[]) => {
     const left = [...answers];

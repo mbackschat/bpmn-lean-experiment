@@ -56,6 +56,23 @@ test("a version tells later what its deployment told of a list that no repetitio
   assert.deepEqual(decodeDefinitionNoticesResponse(await later.json()), { processId: "Collect", version: 1, notices: expected });
 });
 
+test("a Manual Task with two retry cycles deploys as in CIB, and its version tells that neither counts", async () => {
+  const { ask } = server();
+  const cycles = ["R1/PT1M", "${cycle}"].map((cycle) => `<camunda:failedJobRetryTimeCycle>${cycle}</camunda:failedJobRetryTimeCycle>`).join("");
+  const model = (kind: string) => Uint8Array.from(text(`<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">
+<process id="Pack" isExecutable="true"><startEvent id="S"/><sequenceFlow id="F1" sourceRef="S" targetRef="Wrap"/>
+<${kind} id="Wrap" camunda:asyncAfter="true"><extensionElements>${cycles}</extensionElements></${kind}>
+<sequenceFlow id="F2" sourceRef="Wrap" targetRef="E"/><endEvent id="E"/></process></definitions>`));
+  const deploy = (kind: string) => ask(`/api/v1/definitions?${new URLSearchParams({ sourceId: "s", semanticProfile: profile.id }).toString()}`,
+    { method: "POST", body: model(kind), headers: { "content-type": "application/xml" } });
+  assert.match(await (await deploy("task")).text(), /job\.retryCycleRepeated/u, "CIB refuses a second cycle at a task whose cycle it reads");
+  const deployed = await deploy("manualTask");
+  assert.equal(deployed.status, 201, await deployed.clone().text());
+  const notices = [{ code: "reader.retryCycleIgnored", element: "Wrap", detail: "R1/PT1M" }];
+  assert.deepEqual(decodeDefinitionNoticesResponse(await (await ask(definitionNoticesPath("Pack", 1))).json()), { processId: "Pack", version: 1, notices });
+});
+
 test("an engine that gives no verdict on the model, because it is busy or slow, keeps no notice back", async (context) => {
   const platform = server();
   await deployCollecting(platform);

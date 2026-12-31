@@ -8,9 +8,17 @@ import styles from "./untaken-steps.module.css";
 const reasonText: Readonly<Record<UntakenStepReason, string>> = {
   notTaken: "No Worker has taken this step since it became due",
   nextAttemptNotTaken: "No Worker has taken the next attempt of this step",
+  notBegun: "Workers take this step again and again, but cannot begin it",
 };
 
-const heading = "Steps no Worker has taken";
+/** No Worker of the engine is missing where a Script is told, since one had to answer for its instance just before. */
+const scriptReasonText: Readonly<Record<UntakenStepReason, string>> = {
+  notTaken: "No Worker has taken this Script since it became due. All Workers of the engine are busy with other Scripts, or one has only just started. Another engine Worker evaluates four more at a time.",
+  nextAttemptNotTaken: "No Worker has taken the next attempt of this Script. All Workers of the engine are busy with other Scripts, or one has only just started. Another engine Worker evaluates four more at a time.",
+  notBegun: "This Script is taken again and again, but gets no process to evaluate it in. The Worker that took it may lack memory, or may not be allowed to start processes. The Worker's log names the reason.",
+};
+
+const heading = "Steps waiting for a Worker";
 
 /**
  * The steps that wait for a Worker, by the handler they wait for. They are no failures and there is no operation on them:
@@ -25,8 +33,8 @@ export function UntakenStepsSection({ untaken, openInstance }: Readonly<{ untake
       {handlers.length === 0 ? null : (
         <>
           <p>
-            These steps have waited for five minutes or longer. Their Worker may be missing, stopped or busy.
-            Each one goes on by itself once a Worker takes it.
+            These steps have waited for five minutes or longer. Their Worker may be missing, stopped or busy, or unable to begin them.
+            Each one goes on by itself once a Worker begins it.
           </p>
           <DataTable
             aria-label={heading}
@@ -53,7 +61,7 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
     cell: ({ handler }) => <Handler handler={handler} />,
   }, {
     id: "reason", header: "Reason", responsiveLabel: "Reason", cardWidth: DataTableCardWidth.Full,
-    cell: ({ reason }) => reasonText[reason],
+    cell: ({ handler, reason }) => (handler === null ? scriptReasonText : reasonText)[reason],
   }, {
     id: "steps", header: "Steps", responsiveLabel: "Steps",
     cell: (line) => (

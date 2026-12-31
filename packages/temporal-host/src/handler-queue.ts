@@ -1,6 +1,6 @@
 /**
- * The Task Queues beside the engine's: one per handler of an effect, and the one of the Activities that wait for the
- * population ingress. Each handler key, a protocol and an operation, has a queue of its own, so an
+ * The Task Queues beside the engine's: one per handler of an effect, the one of the Activities that wait for the
+ * population ingress and the one of the Scripts. Each handler key, a protocol and an operation, has a queue of its own, so an
  * effect waits for a Worker that serves its handler and no other Worker takes it. The name follows from the engine queue
  * the Workflow runs on, which Continue-As-New keeps, and the key, which the committed state holds; so nothing stores or
  * configures it, and an effect that runs again goes where it went before. This is the only place that forms the name:
@@ -12,6 +12,7 @@ import type { HandlerKey } from "./handler-contract.js";
 
 const mark = "bpmn-lean-effect";
 const waitingMark = "bpmn-lean-waiting";
+const scriptMark = "bpmn-lean-script";
 
 /**
  * The bound on an engine queue's name, as JSON writes it without its quotes. With the longest key
@@ -32,6 +33,15 @@ export function handlerQueue(engineQueue: string, { protocol, operation }: Handl
  */
 export function waitingQueue(engineQueue: string): string {
   return canonicalJson([waitingMark, engineQueue]);
+}
+
+/**
+ * The Task Queue of the Scripts, of which a Worker takes no more than it has processes for them. The others wait here and hold
+ * nothing. On the engine's queue, more than a hundred at once would hold every place of its Activities while they wait for a process, and
+ * the population would stand as it did for `waitingQueue`'s.
+ */
+export function scriptQueue(engineQueue: string): string {
+  return canonicalJson([scriptMark, engineQueue]);
 }
 
 /** The engine's queue of an Activity that runs on `taskQueue`: every Workflow an Activity starts runs there, never on a waiting queue, which no Worker serves Workflows from. */
@@ -63,6 +73,7 @@ export function engineQueueRefusal(engineQueue: string): string | null {
     return `the engine's Task Queue must not have a name reserved by Temporal: ${engineQueue}`;
   }
   if (engineQueue.startsWith(`["${waitingMark}",`)) return "the engine's Task Queue must not be that of its waiting Activities";
+  if (engineQueue.startsWith(`["${scriptMark}",`)) return "the engine's Task Queue must not be that of its Scripts";
   return engineQueue.startsWith(`["${mark}",`) ? "the engine's Task Queue must not be a handler's own" : null;
 }
 

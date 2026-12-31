@@ -1,6 +1,6 @@
 /**
- * The host Worker: the Workflow bundle, the population's Activities and the Script handler on the engine's Task Queue, the
- * Activities that wait for the population ingress on a second one, and each of the caller's effect handlers on a Task Queue
+ * The host Worker: the Workflow bundle and the population's Activities on the engine's Task Queue, the Activities that wait
+ * for the population ingress on a second one, the Scripts on a third, and each of the caller's effect handlers on a Task Queue
  * of its own (`handler-queue.ts`).
  */
 import { fileURLToPath } from "node:url";
@@ -13,13 +13,14 @@ import {
   type WorkflowBundleWithSourceMap,
 } from "@temporalio/worker";
 
-import { createEngineActivities, createWaitingActivities } from "./activities.js";
+import { createEngineActivities, createScriptActivities, createWaitingActivities } from "./activities.js";
 import { EngineWorker, openEngineWorker } from "./engine-worker.js";
 import type { EffectRegistration } from "./handler-contract.js";
-import { waitingQueue } from "./handler-queue.js";
+import { scriptQueue, waitingQueue } from "./handler-queue.js";
 import { handlerParts, type WorkerPart } from "./handler-worker.js";
+import { scriptProcessLimits, scriptProcesses, type ScriptProcesses } from "./script-processes.js";
 import { openWorker } from "./sdk-worker.js";
-import { openWorkers, type GroupedWorker } from "./worker-group.js";
+import { openWorkers, type GroupedWorker, type OpenedWorker } from "./worker-group.js";
 
 export { createHostActivities, type HostActivityOptions } from "./activities.js";
 export type { EffectContext, EffectHandler, EffectRegistration, HandlerRequest } from "./handler-contract.js";
@@ -126,6 +127,9 @@ export interface HostWorkerOptions {
  */
 export const waitingPlaces = 6;
 
+/** What a Worker keeps open to ask for Scripts, as for the calls of a handler (`handler-worker.ts`): the server counts such requests (`docs/ARCHITECTURE.md`). */
+const scriptPolls = 2;
+
 /**
  * How the engine's Worker asks for Workflow Tasks: eight polls on the queue all engine Workers share and eight on its own, which
  * brings it the instances it holds in memory. Without a setting the SDK's core 1.27.0 makes that one and four.
@@ -148,19 +152,27 @@ export interface WorkerParts {
   readonly engine: WorkerPart & typeof workflowPolls;
   /** The Activities that wait for the population ingress (`WaitingActivity`). */
   readonly waiting: WorkerPart;
+  /** The Scripts, which wait at Temporal for a process of this Worker or of another. */
+  readonly scripts: WorkerPart;
   readonly handlers: readonly WorkerPart[];
 }
 
-/** The engine's own Worker, that of its waiting Activities and one per handler, as `options` ask for them; throws when no process can serve them together. */
+/** The engine's own Worker, that of its waiting Activities, that of its Scripts and one per handler, as `options` ask for them; throws when no process can serve them together. */
 export function workerParts(options: Omit<HostWorkerOptions, "connection">): WorkerParts {
   const handlers = handlerParts(options.taskQueue, options.effects, options.callsPerHandler);
   return {
-    engine: { taskQueue: options.taskQueue, activities: createEngineActivities({ scriptTimeoutMs: options.scriptTimeoutMs }), ...workflowPolls },
+    engine: { taskQueue: options.taskQueue, activities: createEngineActivities(), ...workflowPolls },
     waiting: {
       taskQueue: waitingQueue(options.taskQueue),
       activities: createWaitingActivities(),
       maxConcurrentActivityTaskExecutions: waitingPlaces,
       maxConcurrentActivityTaskPolls: waitingPlaces,
+    },
+    scripts: {
+      taskQueue: scriptQueue(options.taskQueue),
+      activities: createScriptActivities({ scriptTimeoutMs: options.scriptTimeoutMs }),
+      maxConcurrentActivityTaskExecutions: scriptProcessLimits.places,
+      maxConcurrentActivityTaskPolls: scriptPolls,
     },
     handlers,
   };
@@ -170,11 +182,21 @@ export function workerParts(options: Omit<HostWorkerOptions, "connection">): Wor
 export type HostWorker = GroupedWorker;
 
 /**
+ * Opens the Scripts' Worker once a process for them stood ready. One that can start none would take Scripts again and
+ * again, keep them from the Workers that could evaluate them, and evaluate none, so such a process of Workers serves nothing.
+ */
+export async function openScriptWorker(processes: Pick<ScriptProcesses, "begin">, open: () => Promise<OpenedWorker>): Promise<OpenedWorker> {
+  await processes.begin();
+  return open();
+}
+
+/**
  * The process's Workers over `options.connection`, none of which polls before `run`. A handler list no process can serve is
- * refused before any of them exists, and when one cannot be created, the others are ended before this fails.
+ * refused before any of them exists, and when one cannot be created, or no process for Scripts can be started, the others are
+ * ended before this fails.
  */
 export async function createHostWorker(options: HostWorkerOptions): Promise<HostWorker> {
-  const { engine, waiting, handlers } = workerParts(options);
+  const { engine, waiting, scripts, handlers } = workerParts(options);
   const shared = {
     connection: options.connection,
     ...(options.namespace === undefined ? {} : { namespace: options.namespace }),
@@ -183,7 +205,9 @@ export async function createHostWorker(options: HostWorkerOptions): Promise<Host
   const workflowBundle = await loadWorkflowBundle();
   return openWorkers([
     () => openEngineWorker({ ...shared, ...engine, workflowBundle }),
-    ...[waiting, ...handlers].map((part) => () => openWorker({ ...shared, ...part })),
+    () => openWorker({ ...shared, ...waiting }),
+    () => openScriptWorker(scriptProcesses, () => openWorker({ ...shared, ...scripts })),
+    ...handlers.map((part) => () => openWorker({ ...shared, ...part })),
   ]);
 }
 

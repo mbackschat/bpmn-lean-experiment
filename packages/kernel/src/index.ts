@@ -43,11 +43,11 @@ export {
   type TimerFiring,
 } from "./il/codec/stimulus.js";
 export { hooks } from "./registry.js";
-export { integerBound, publishedNameCharacters } from "./hooks.js";
+export { integerBound } from "./hooks.js";
 export { defaultBounds, MultiInstanceOutputs, OutputContext, type Bounds } from "./il/types/options.js";
 export { step } from "./step.js";
 export {
-  definitionCapabilities, hostRequirements, hostView, nameWithinBound, publishedNames, publishedReferences, recorded, refusesSignalVariables, rootStarts,
+  definitionCapabilities, hostRequirements, hostView, instanceText, nameWithinBound, publishedNameCharacters, publishedNames, publishedReferences, recorded, refusesSignalVariables, rootStarts,
 } from "./host.js";
 export {
   ElementTag, EventRoleTag, GatewayKindTag, MappingDialect, MultiInstanceMode, Placement, ScopeKindTag, ThrowTag,
@@ -68,7 +68,7 @@ export {
   insertScope, scopeList, insertItem, itemList, openItemAttachedTo, OpenKindTag, ResumeTag, RunEndTag, variablesList, orderedInsert, jobPhaseView,
 } from "./state.js";
 export type { Compensable, CompensationRun, Compensations, FeatureSlots, Issue, MultiInstanceRun, Occurrence, Variables } from "./state.js";
-export { ActivationRole, compareScopeOccurrenceId, instanceText, rootScope, scopeParent } from "./state/key.js";
+export { ActivationRole, compareScopeOccurrenceId, rootScope, scopeParent } from "./state/key.js";
 export type { OccurrenceId } from "./state/key.js";
 export { recountBusy, restoreIndexes } from "./state/rename.js";
 export { decodeState, encodeState, type WireState } from "./state/codec.js";

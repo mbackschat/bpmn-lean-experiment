@@ -762,6 +762,39 @@ test("a retry cycle is an expression where CIB's isExpression holds, its trimmed
   assert.deepEqual(await cycles("R3/\${period}"), [{ literal: { value: "R3/${period}" } }]);
 });
 
+test("a retry cycle at a Manual Task or at its loop is dropped with a notice, whatever it says, since CIB reads none there", async () => {
+  const cycle = (text: string): string => `<camunda:failedJobRetryTimeCycle>${text}</camunda:failedJobRetryTimeCycle>`;
+  const kept = (...cycles: string[]): string => cycles.length === 0 ? "" : `<bpmn:extensionElements>${cycles.map(cycle).join("")}</bpmn:extensionElements>`;
+  const task = (kind: string, own: string, ofLoop: string | null = null): string => model(`<bpmn:${kind} id="T" camunda:asyncBefore="true" camunda:asyncAfter="true">${own}${ofLoop === null ? ""
+    : `<bpmn:multiInstanceLoopCharacteristics camunda:asyncBefore="true">${ofLoop}<bpmn:loopCardinality>2</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>`}</bpmn:${kind}>`);
+  const accepted = async (xml: string) => {
+    const result = await read(xml);
+    assert.equal(result.kind, "read", JSON.stringify(result));
+    const { program: { identity: _, ...rest }, notices } = result as Omit<Extract<KernelRead, { kind: "read" }>, "program"> & { readonly program: Readonly<Record<string, unknown>> };
+    return { rest, notices };
+  };
+  const ignored = (detail: string) => [{ code: "reader.retryCycleIgnored", element: "T", detail }];
+  const [plain, looping] = [await accepted(task("manualTask", "")), await accepted(task("manualTask", "", ""))];
+  assert.deepEqual([plain.notices, looping.notices], [[], []]);
+  // CIB's listener has no method for a Manual Task, so nothing there reads a second cycle, an expression or a text that is no cycle.
+  for (const cycles of [["R1/PT1M"], ["${cycle}"], ["soon"], ["R1/PT1M", "R2/PT2M"], [" \n R1/PT1M "]]) {
+    assert.deepEqual(await accepted(task("manualTask", kept(...cycles))), { ...plain, notices: ignored(cycles[0]!.trim()) });
+  }
+  assert.deepEqual(await accepted(task("manualTask", "", kept("PT1M,PT5M"))), { ...looping, notices: ignored("PT1M,PT5M") });
+  // One notice for a task: its own cycle stands for its loop's too.
+  assert.deepEqual(await accepted(task("manualTask", kept("R1/PT1M"), kept("R2/PT2M"))), { ...looping, notices: ignored("R1/PT1M") });
+  // An empty element states no cycle, so nothing the author meant is lost.
+  assert.deepEqual(await accepted(task("manualTask", kept(" "))), plain);
+  assert.deepEqual(await accepted(task("manualTask", kept(" "), kept("R2/PT2M"))), { ...looping, notices: ignored("R2/PT2M") });
+  const long = (await accepted(task("manualTask", kept("PT1M,".repeat(200))))).notices[0]?.detail;
+  assert.ok(long !== undefined && long.length <= 80 && long.startsWith("PT1M,PT1M,"), "a long list is shortened");
+
+  const other = await read(task("task", kept("R1/PT1M"), kept("R2/PT2M")));
+  assert.ok(other.kind === "read" && other.notices.length === 0, "a task of another kind keeps its cycles");
+  const { envelope } = element(other.program as Json, "T").activity.payload;
+  assert.deepEqual([envelope.retryCycles, envelope.multiInstance.retryCycles], [[{ literal: { value: "R1/PT1M" } }], [{ literal: { value: "R2/PT2M" } }]]);
+});
+
 test("a User Task's documentation reads as CIB joins it: each text trimmed, a blank line once the text is non-empty", async () => {
   const description = async (documentation: string): Promise<unknown> =>
     element(await program(model(`<bpmn:userTask id="U">${documentation}</bpmn:userTask>`)), "U").activity.payload.work.user.payload.description;

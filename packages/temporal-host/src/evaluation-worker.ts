@@ -15,6 +15,7 @@ import type { NativeConnection } from "@temporalio/worker";
 import { configuredEffectHandlers } from "./configured-effects.js";
 import { loadEvaluationWorkerConfig, type EvaluationWorkerConfig } from "./evaluation-worker-config.js";
 import { setUpEnginePopulation, setUpFreshEnginePopulation } from "./population-setup.js";
+import { scriptProcesses } from "./script-processes.js";
 import { connectWorker as connectTemporal } from "./worker-connection.js";
 import { combined } from "./worker-group.js";
 import { createHostWorker } from "./worker.js";
@@ -33,6 +34,8 @@ export interface EvaluationWorkerRuntime {
   assertHealthy(): void;
   /** Rejects unless the configured Namespace answers. */
   assertNamespace(): Promise<void>;
+  /** Throws while no process for Scripts can be started. */
+  assertScripts(): void;
   /** Stops polling, waits until the Worker has drained and closes its connection; idempotent. */
   shutdown(): Promise<void>;
 }
@@ -102,17 +105,21 @@ async function runEvaluationWorker(config: EvaluationWorkerConfig, dependencies:
 
 /**
  * The status of one health request. Liveness is a polling Worker; readiness adds the configured Namespace, which a
- * Worker polling a deleted one would otherwise hide until its next poll failed.
+ * Worker polling a deleted one would otherwise hide until its next poll failed, and that a process for Scripts can be started,
+ * without which the Worker still does all else.
  */
 export async function evaluationHealthStatus(
   method: string | undefined,
   url: string | undefined,
-  runtime: Pick<EvaluationWorkerRuntime, "assertHealthy" | "assertNamespace">,
+  runtime: Pick<EvaluationWorkerRuntime, "assertHealthy" | "assertNamespace" | "assertScripts">,
 ): Promise<204 | 404 | 503> {
   if (method !== "GET" || (url !== "/healthz" && url !== "/readyz")) return 404;
   try {
     runtime.assertHealthy();
-    if (url === "/readyz") await runtime.assertNamespace();
+    if (url === "/readyz") {
+      await runtime.assertNamespace();
+      runtime.assertScripts();
+    }
     runtime.assertHealthy();
     return 204;
   } catch {
@@ -181,6 +188,7 @@ async function connectWorker(config: EvaluationWorkerConfig): Promise<Evaluation
         if (state !== "RUNNING") throw new Error(`the Worker is ${state}`);
       },
       assertNamespace: () => describeNamespace(connection, config.namespace),
+      assertScripts: () => { scriptProcesses.assertStarts(); },
       shutdown: () => (closing ??= (async () => {
         if (worker.getState() === "RUNNING") worker.shutdown();
         await finished.catch(() => undefined);

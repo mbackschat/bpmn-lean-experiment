@@ -50,9 +50,22 @@ test("a step of a called Process is told with that Process, so that nobody looks
 test("one step is a minimum too, a later attempt has its own words, and Scripts wait for no handler", () => {
   const html = render({ handlers: [line({ handler: null, reason: "nextAttemptNotTaken" })], moreHandlers: 2 });
   assert.match(html, /At least 1 step in at least 1 Process instance</u);
-  assert.match(html, /No Worker has taken the next attempt of this step/u);
+  assert.match(html, /No Worker has taken the next attempt of this Script/u);
   assert.match(html, />Scripts</u);
   assert.match(html, /And (?:<!-- -->)?2 more lines/u);
+});
+
+test("a Script that waits is told what can be the cause, which no missing Worker is, since one just answered for its instance", () => {
+  const [script, handled] = [null, { protocol: "urn:p", operation: "ship" }].map((handler) => render({ handlers: [line({ handler })] }));
+  assert.ok(script!.includes("No Worker has taken this Script since it became due. All Workers of the engine are busy with other Scripts, or one has only just started. Another engine Worker evaluates four more at a time."), script);
+  assert.doesNotMatch(handled!, /Script/u);
+});
+
+test("a Script that Workers take without a process for it is told as that, under words that are true of it too", () => {
+  const html = render({ handlers: [line({ handler: null, reason: "notBegun" })] }).replaceAll("&#x27;", "'");
+  assert.ok(html.includes("This Script is taken again and again, but gets no process to evaluate it in. The Worker that took it may lack memory, or may not be allowed to start processes. The Worker's log names the reason."), html);
+  assert.ok(html.includes("Steps waiting for a Worker"), html);
+  assert.doesNotMatch(html, /no Worker has taken/iu);
 });
 
 test("what is not known is said, and claims neither that a step waits nor that none does", () => {

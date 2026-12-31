@@ -21,11 +21,13 @@ export const UntakenStepReason = {
   NotTaken: "notTaken",
   /** An attempt ended without a result, as where its Worker died, and no Worker took the next one. */
   NextAttemptNotTaken: "nextAttemptNotTaken",
+  /** Workers took a Script again and again, the last time without a process to evaluate it in. */
+  NotBegun: "notBegun",
 } as const;
 
 export type UntakenStepReason = typeof UntakenStepReason[keyof typeof UntakenStepReason];
 
-/** Which Worker a step waits for: the one that serves this protocol and operation, or `null` for Scripts, which the engine's own evaluates. */
+/** Which Worker a step waits for: the one that serves this protocol and operation, or `null` for Scripts, which every Worker of the engine evaluates. */
 export type UntakenStepHandler = DeepReadonly<{ protocol: string; operation: string }> | null;
 
 /** A step of a model. `calledProcessId` is the called Process it belongs to, `null` for one of the hosting instance's own Process. */
