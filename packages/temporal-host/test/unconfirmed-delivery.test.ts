@@ -85,6 +85,48 @@ test("an instance that does not confirm its start is named with the Message that
   assert.deepEqual(await stands(temporal), []);
 });
 
+test("an instance that is asked for the first time is not named, however long the call waited for a Worker before", async () => {
+  const { temporal, population, settled, deploying, calling, before, ends } = await hosted();
+  ends("startPopulation");
+  assert.ok("deploymentId" in await settled(deploying("started", await startedBy("message", "N")), true));
+  // The second look for who takes the Message is the step before the start, which then finds no Worker.
+  before("askReceivers", () => { before("askReceivers", () => { temporal.stopPolling("q"); }); });
+  let asked = false;
+  before("startPopulation", (request) => {
+    asked = true;
+    temporal.breaks(processInstanceWorkflowId("P", (request as { readonly instanceId: string }).instanceId));
+  });
+  calling(() => population.command("publish", { commandId: "m1", address: toVersion("N", 1) as never, criteria: [], variables: [], mode: "any" }));
+  await passes(temporal, 3);
+  assert.deepEqual([asked, await stands(temporal)], [false, []]);
+  temporal.startPolling("q");
+  await passes(temporal, 0.5);
+  assert.deepEqual([asked, await stands(temporal)], [true, []], "a healthy instance may still answer the first time");
+  await passes(temporal, 1);
+  assert.deepEqual(named(await stands(temporal)).length, 1);
+});
+
+test("a start that never got through its first step is given up by terminating its instance: its sender reads so, and the next Message starts one", async () => {
+  const { temporal, population, settled, deploying, calling, before, ends } = await hosted();
+  ends("startPopulation");
+  assert.ok("deploymentId" in await settled(deploying("started", await startedBy("message", "N")), true));
+  let started = "";
+  before("startPopulation", (request) => {
+    started = processInstanceWorkflowId("P", (request as { readonly instanceId: string }).instanceId);
+    temporal.breaks(started);
+  });
+  const publish = (commandId: string) => calling(() => population.command("publish", { commandId, address: toVersion("N", 1) as never, criteria: [], variables: [], mode: "any" }));
+  const [first, behind] = [publish("m1"), publish("m2")];
+  await passes(temporal, 3);
+  assert.deepEqual([named(await stands(temporal)).length, first.settled, behind.settled], [1, false, false]);
+  temporal.terminate(started);
+  assert.ok(await temporal.settle(() => first.settled && behind.settled, { limit: 20_000 }));
+  const entries = [first, behind].map(({ answer }) => (answer as unknown as { readonly resolution: { readonly entries: readonly Readonly<Record<string, unknown>>[] } }).resolution.entries
+    .map(({ kind, code, deploymentId }) => [kind, code ?? deploymentId]));
+  assert.deepEqual(entries, [[["failed", "workflow-closed"]], [["started", 1]]]);
+  assert.deepEqual(await stands(temporal), []);
+});
+
 test("a delivery that nobody went on with for more than three minutes says nothing of its instance any more", () => {
   for (const activity of ["deliverInOrder", "startPopulation"] as const) {
     assert.deepEqual([silentIn(activity, { workflowId: "One", seenMs: 1 }, 3 * minute)?.workflowId, silentIn(activity, { workflowId: "One", seenMs: 1 }, 3 * minute + 2)], ["One", null]);

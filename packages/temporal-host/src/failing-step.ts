@@ -80,7 +80,7 @@ export type InstanceAsk = "look" | "delivery" | "start";
 /**
  * `sinceMs` is `null` where the ingress keeps no time: it tells that of a step or a deployment alone, and that of a silent
  * instance is its step's. `chain` is the instance, `others` how many more the ingress knows by now to be silent, and `message`
- * the Message that waits for it, `null` where it is a Signal or a Timer.
+ * the Message that waits for it, `null` where a Signal, a Timer or a Condition is the cause.
  */
 export type PopulationStand =
   | Readonly<{ cause: Exclude<PopulationStandCause, PopulationStandCause.InstanceSilent>; sinceMs: number | null }>

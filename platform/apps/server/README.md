@@ -298,10 +298,12 @@ The Incidents page names an instance in one of three cases. **Terminate one last
 
 - **The engine asked it whether it waits for a Message, and it did not answer.** While it stays silent, every such Message to its version is refused, also those for other instances.
 - **The engine handed it a Message or a Signal, and it does not confirm it.** Nobody can tell whether it took it, so do not send it again. All other Messages, Signals and new starts wait behind it, and the engine does not give it up by itself.
-- **The engine began it, and it does not confirm its start.** Everything waits behind this too. Begin no other in its place, wait, and look for the cause as in step 2. If it lasts, ask whoever maintains the engine, and do nothing else of what follows.
+- **The engine began it, and it does not confirm its start.** Everything waits behind this too. Begin no other in its place. The page mostly cannot name this instance, since the platform has no record of it before the start is confirmed. Temporal tells which one it is: open the Workflow of the type `runPopulationIngress`, and there the pending Activity `startPopulation`. Its last heartbeat holds the Workflow ID. Follow steps 1 and 2 with it. Unless one of them says to wait, give the ID and the log to whoever maintains the engine, for whom [the specification says](../../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#a-start-that-is-not-confirmed) what to do. Do nothing of steps 3 and 4 yourself.
 
-1. **Did a release just change?** Then go on with step 2 at once. Otherwise wait first: after a start of the engine Workers a healthy instance can take an hour or longer to answer. It answers again once its own page shows its status. The line on the Incidents page changes only when the engine asks it the next time, as with the next such Message.
-2. **Look for the cause.** The same page may name the instance under "Steps the engine fails to carry out", with the reason. If not, read the log of the engine Worker since its last start. An older line may come from a release that runs no more, and only instances that were asked have one.
+1. **Look first, and wait only with a reason.** There are two: the engine Workers were just started, or their log says that others are being rebuilt (step 2). A healthy instance can then take an hour or longer to answer. If a release just changed, do not wait.
+   - **In the first case** waiting costs little. The instance answers again once its own page shows its status. The line on the Incidents page changes only when the engine asks it the next time, as with the next such Message.
+   - **In the second and the third** everything stands while you wait. The engine asks again by itself, a minute or two apart, and the line goes once the instance confirms.
+2. **Look for the cause.** The same page may name the instance under "Steps the engine fails to carry out", with the reason. Unless this is that an engine Worker did not finish in time, waiting does not help. If the page tells no reason, read the log of the engine Worker since its last start. An older line may come from a release that runs no more, and only instances that were asked have one.
 
    | The line says | What it means | What to do |
    |---|---|---|
@@ -310,7 +312,7 @@ The Incidents page names an instance in one of three cases. **Terminate one last
    | `An instance takes longer to be rebuilt from its history than its Workflow Task may last` | It can still answer [after some minutes](../../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#one-rebuild-at-a-time). The line has the Workflow ID. | Wait. Only if the log names the same instance again and again for hours, terminate it as in step 4. |
    | `an instance does not say which Signals it threw` | The engine reads them from its history instead. | Nothing for this line alone. If the page still says after an hour that the engine waits for this instance and no other, terminating does not help: do what [the guide](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#if-the-engine-waits-for-one-instance-without-an-end) says. |
    | another error | | Terminate nothing. Ask whoever maintains the engine. |
-   | nothing of the instance | It probably waits for its turn. | Terminate nothing, and wait. |
+   | nothing of the instance | It probably waits for its turn. | Terminate nothing, and wait. If it lasts longer than an hour, ask whoever maintains the engine. |
 
 3. **Was the release changed at any time since the instance began?** Then terminate none, however many there are, and go back to the release before. If the change also changed the database of the platform, its servers need [the copy from before](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#putting-back-product-2s-database).
    1. Stop all engine Workers of the present release.

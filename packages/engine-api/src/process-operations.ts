@@ -163,8 +163,8 @@ export type EngineUnansweredMessage = EngineToldMessage & Readonly<{
 
 /**
  * One cause. An instance that does not answer the engine is named, `null` for one that the engine did not start, with what the
- * engine wants of it, how many more it knows by now not to answer, and the Message that waits for it, `null` where it is a
- * Signal or a Timer.
+ * engine wants of it, how many more it knows by now not to answer, and the Message that waits for it, `null` where a
+ * Signal, a Timer or a Condition is the cause.
  */
 export type EngineStand =
   | Readonly<{ cause: Exclude<PopulationStand["cause"], PopulationStandCause.InstanceSilent>; sinceEpochMs: number | null }>

@@ -168,17 +168,28 @@ function Stand({ stand, openInstance }: Readonly<{ stand: PublicEngineStand; ope
 
 type SilentStand = Extract<PublicEngineStand, { cause: typeof EngineStandCause.InstanceSilent }>;
 
-/** An instance that did not confirm an input or its start. Nobody can tell whether it took it, so nothing here says to send or begin anything again. */
+/**
+ * An instance that did not confirm an input or its start. Nobody can tell whether it took it, so nothing here says to send or begin anything again.
+ * One that is to confirm its start mostly has no name here: the platform records it once it began, and holds a record before only where
+ * the engine lost what it knew since, as when Temporal was put back from a backup.
+ */
 function Unconfirmed({ stand: { asked, instance, message }, began, openInstance }: Readonly<{ stand: SilentStand; began: ReactNode; openInstance?: OpenInstance }>) {
   const named = <NamedInstance instance={instance} {...(openInstance === undefined ? {} : { openInstance })} />;
   if (asked === InstanceAsk.Start) {
     return (
       <>
-        <p><strong>The engine began an instance that does not confirm its start:</strong> {named}.{began}{message === null ? null : <> <ToldMessage message={message} /> starts it.</>}</p>
         <p>
-          First wait: a start can take longer while the engine Workers have much to do. Nobody can tell yet whether the instance began, so do not start another in its
-          place. The engine does not give this up by itself, and everything behind it waits. If it lasts, look whether “{failingStepsHeading}” names the instance with
-          a reason, and ask whoever maintains the engine. Do not terminate it.
+          <strong>The engine began an instance that does not confirm its start{instance === null ? "." : ":"}</strong>{instance === null ? null : <> {named}.</>}{began}{" "}
+          {message === null ? "A Signal, a Timer or a Condition starts it." : <><ToldMessage message={message} /> starts it.</>}
+          {instance === null ? " The platform has no record of it yet, so it cannot name it." : null}
+        </p>
+        <p>
+          Look at once: everything behind it waits, and the engine does not give it up by itself.{" "}
+          {instance === null
+            ? <>In Temporal the pending Activity <code>startPopulation</code> of the Workflow <code>runPopulationIngress</code> tells which one it is: its last heartbeat holds the Workflow ID.</>
+            : <>“{failingStepsHeading}” may name it with a reason.</>}{" "}
+          Give its ID and the log of the engine Worker, which may tell the cause, to whoever maintains the engine. Wait only if the engine Workers were just started, or if their
+          log says that others are being rebuilt. Nobody can tell yet whether the instance began, so do not start another in its place, and do not terminate it.
         </p>
       </>
     );
@@ -187,10 +198,11 @@ function Unconfirmed({ stand: { asked, instance, message }, began, openInstance 
     <>
       <p><strong>The engine handed something to an instance that does not confirm it:</strong> {named}.{began} It is {message === null ? "a Signal" : <ToldMessage message={message} />}.</p>
       <p>
-        First wait: after a start of the engine Workers a healthy instance can take an hour or longer to answer. Nobody can tell yet whether it took
-        the {message === null ? "Signal" : "Message"}, so do not send it again. The engine does not give this up by itself, and everything behind it waits. If it lasts,
-        look whether “{failingStepsHeading}” names the instance with a reason, and go on as the README of the server says under “An instance that does not answer”.
-        Until the instance answers, Cancel Process on its page gets no answer either.
+        Look at once: everything behind it waits, and the engine does not give it up by itself. “{failingStepsHeading}” may name it with a reason.
+        Wait only if the engine Workers were just started, or if their log says that others are being rebuilt: a healthy instance can then take an hour or longer.
+        This line goes once it confirms. Nobody can tell yet whether it took
+        the {message === null ? "Signal" : "Message"}, so do not send it again. Go on as the README of the server says under “An instance that does not answer”. Until
+        it answers, Cancel Process on its page gets no answer either.
       </p>
     </>
   );

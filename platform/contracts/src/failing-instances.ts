@@ -92,7 +92,7 @@ export const unansweredMessagesShown = 16;
 /**
  * `since` is `null` where the engine keeps no time of it. An instance that does not answer is named, `null` where the platform
  * has no record of it, `others` counts those more that the engine knows by now not to answer, and `message` is the Message that
- * waits for it, `null` where it is a Signal or a Timer.
+ * waits for it, `null` where a Signal, a Timer or a Condition is the cause.
  */
 export type PublicEngineStand = DeepReadonly<
   | { cause: Exclude<EngineStandCause, typeof EngineStandCause.InstanceSilent>; since: string | null }

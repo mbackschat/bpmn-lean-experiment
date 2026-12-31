@@ -2,7 +2,8 @@
  * Which instance the ingress waits for, as its pending Activity tells whoever describes the ingress
  * ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)): a look leaves in its heartbeats who did
  * not answer yet, for its next attempt (`population-attempt.ts`), as does the question which Signals an instance threw. A
- * delivery or a start leaves the instance that did not confirm it (`confirming`). The server shows them. So asking for the name takes no Worker and leaves no Event, and the ingress carries nothing for it.
+ * delivery or a start leaves the instance that did not confirm it (`confirming`). The server shows them. So asking for the name
+ * takes no Worker and leaves no Event, and the ingress carries nothing for it.
  */
 import { isCount, isRecord } from "./population-attempt.js";
 import type { InstanceAsk } from "./failing-step.js";

@@ -95,16 +95,23 @@ test("an instance that does not confirm what it was handed, or its start, is nam
   const message = { process: { processId: "Payment", version: 2 }, messageId: "Message_Paid" };
   const read = (over: Partial<typeof silent>) => render(saying({ ...silent, ...over }), () => undefined).replaceAll(/\s+/gu, " ");
   const paid = "Message <code>Message_Paid</code> of <code>Payment</code> version 2";
+  const unnamed = ["The platform has no record of it yet, so it cannot name it.", "<code>startPopulation</code> of the Workflow <code>runPopulationIngress</code>", "its last heartbeat holds the Workflow ID"];
+  const untouched = ["do not start another in its place, and do not terminate it", "to whoever maintains the engine"];
   for (const [over, texts] of [
     [{ asked: "delivery", message }, ["The engine handed something to an instance that does not confirm it:", `It is ${paid}.`, "whether it took the Message, so do not send it again", "Cancel Process on its page gets no answer"]],
     [{ asked: "delivery" }, ["The engine handed something to an instance that does not confirm it:", "It is a Signal.", "whether it took the Signal, so do not send it again"]],
-    [{ asked: "start", message }, ["The engine began an instance that does not confirm its start:", `${paid} starts it.`, "Do not terminate it", "ask whoever maintains the engine"]],
-    [{ asked: "start" }, ["The engine began an instance that does not confirm its start:", "Do not terminate it"]],
+    // The platform has no record of an instance that the engine starts before it began, except where the engine lost what it knew.
+    [{ asked: "start", message, instance: null }, ["The engine began an instance that does not confirm its start.", `${paid} starts it.`, ...unnamed, ...untouched]],
+    [{ asked: "start", instance: null }, ["The engine began an instance that does not confirm its start.", "A Signal, a Timer or a Condition starts it.", ...unnamed, ...untouched]],
+    [{ asked: "start", message }, ["The engine began an instance that does not confirm its start:", `${paid} starts it.`, "may name it with a reason", ...untouched]],
   ] as const) {
     const html = read(over);
-    for (const text of ["<code>Order</code> version 3", "Open Process instance order-1", '<time dateTime="2026-12-28T00:00:00.000Z">', "First wait", "does not give this up by itself", "Steps the engine fails to carry out", ...texts]) assert.ok(html.includes(text), text);
-    assert.doesNotMatch(html, /gives it up|send it again as a new one|somebody who runs Temporal can terminate|15 minutes|To change the release/u);
-    const advice = /<p>(First wait.*?)<\/p>/u.exec(html)?.[1] ?? assert.fail("no advice");
+    const known = "instance" in over ? [] : ["<code>Order</code> version 3", "Open Process instance order-1", "Steps the engine fails to carry out"];
+    for (const text of [...known, '<time dateTime="2026-12-28T00:00:00.000Z">', "Look at once: everything behind it waits, and the engine does not give it up by itself.",
+      "Wait only if the engine Workers were just started, or if their log says that others are being rebuilt", ...texts]) assert.ok(html.includes(text), text);
+    if ("instance" in over) assert.doesNotMatch(html, /Steps the engine fails|cannot name\.|Open Process instance|undefined/u, "nothing sends the reader to a name that no part of the page has");
+    assert.doesNotMatch(html, /First wait|gives it up|send it again as a new one|somebody who runs Temporal can terminate|15 minutes|To change the release/u);
+    const advice = /<p>(Look at once.*?)<\/p>/u.exec(html)?.[1] ?? assert.fail("no advice");
     assert.ok(advice.split(" ").length <= 120, String(advice.split(" ").length));
   }
   assert.doesNotMatch(read({ asked: "start" }), /Message_Paid|Message starts it/u, "a Timer or a Signal starts it");
