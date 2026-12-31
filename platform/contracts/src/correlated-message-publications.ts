@@ -61,7 +61,7 @@ export const DefinitionCorrelatedMessageSemanticOutcomeKind = {
   RejectedKeyUnreadable: "rejectedKeyUnreadable",
   /** The one matching instance went on or ended before the Message reached it. */
   RejectedNoLongerWaiting: "rejectedNoLongerWaiting",
-  /** The one matching instance still waits for the Message, but had taken as much as it may at one stretch. It takes the next once a service it waits for too has answered, or a moment later where it waits for none. */
+  /** The one matching instance still waits for the Message, but had done as much as it may at one stretch. It takes the next once a service it waits for too has answered, or a moment later where it waits for none. */
   RejectedInstanceFull: "rejectedInstanceFull",
   /** The engine refused what the Message would have led to, so that `target` still waits, or refused the command before it chose an instance. */
   Refused: "refused",
