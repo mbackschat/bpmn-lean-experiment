@@ -251,6 +251,15 @@ test("a repeated delivery to a closed chain answers what the delivery did, which
   assert.deepEqual(await repeated(null), alone({ kind: "gone" }), "its history is no longer retained");
 });
 
+test("a delivery that paused for a Run about to go on tells how long, though the chain closed meanwhile and its record answers", async () => {
+  const goesOn = failedUpdate(ApplicationFailure.create({ message: "run-goes-on", type: "rejected", nonRetryable: true, details: [{ kind: "failed" }] }));
+  const answers: unknown[] = [goesOn];
+  const lastRun = { get: () => answers.shift() } as unknown as ReadonlyMap<string, unknown>;
+  const committed = { kind: "committed", instanceId: "I", intents: [] };
+  assert.deepEqual(await new MockActivityEnvironment(undefined, { client: closedChain({ lastRun, ledger: new Map([["delivery", committed]]) }) })
+    .run(createPopulationActivities().deliverInOrder, requests.deliverInOrder), { ...alone(committed), paused: 250 });
+});
+
 const failedUpdate = (cause: Error) => new WorkflowUpdateFailedError("Workflow Update failed", cause);
 const unfinished = failedUpdate(ApplicationFailure.create({ message: "closed", type: "AcceptedUpdateCompletedWorkflow", nonRetryable: true }));
 const cancelled = failedUpdate(new CancelledFailure("Workflow cancelled"));

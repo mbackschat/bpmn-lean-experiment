@@ -772,7 +772,8 @@ export function createPopulationActivities(clock: () => number = () => performan
           }
         }
       }));
-      if (told !== null && told !== OnceSpent.Recorded) return { ...handed<ReachOutcome | OwesEarlier>(told, request.reach), ...(paused === 0 ? {} : { paused }) };
+      const pauses = paused === 0 ? {} : { paused };
+      if (told !== null && told !== OnceSpent.Recorded) return { ...handed<ReachOutcome | OwesEarlier>(told, request.reach), ...pauses };
       // Temporal answers a repeated Update of a closed chain only from the Run that took it (Server 1.31.2,
       // `service/history/api/updateworkflow/api.go` 118-125; Verify 52050907871); a chain that continued as new since
       // holds the outcome in the ledger it carried, and one that closed before it answered in its last
@@ -780,7 +781,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       const recorded = await unlessAbsent(client, request.workflowId, () => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null,
         (run) => deliveryRecorded(run, request.deliveryId), queryReplaced(request.workflowId)));
-      return ofClosed(recorded ?? (told === OnceSpent.Recorded ? { kind: "failed", failure: populationPort.capacityFailure(capacityCode(CapacityBound.Updates)) } : { kind: "gone" }));
+      return { ...ofClosed(recorded ?? (told === OnceSpent.Recorded ? { kind: "failed", failure: populationPort.capacityFailure(capacityCode(CapacityBound.Updates)) } : { kind: "gone" })), ...pauses };
     },
     startPopulation: async (request) => {
       const { client } = Context.current();
