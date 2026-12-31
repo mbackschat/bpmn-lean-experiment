@@ -210,6 +210,15 @@ test("a version overtaken by other deployments is told as saved", async () => {
   assert.equal(await state("Order", 1), null);
 });
 
+test("a version that a standing engine does not take asks for whoever operates the platform", async () => {
+  const { deploy, engine } = platform();
+  for (const [index, code] of ["host.population.actionFailed", "host.population.shardLost"].entries()) {
+    engine.registerDefinitionVersion = async () => ({ status: DefinitionRegistrationStatus.NotTaken, code });
+    assert.deepEqual(await deploy(file({ id: `Order${String(index)}` })), [409, `versionPending: Version 1 of \`Order${String(index)}\` is saved. The engine has not taken it yet, and ` +
+      "waiting alone does not change that: whoever operates this platform has to look at its log. Do not send the file again."]);
+  }
+});
+
 /** A pending caller whose called process then came with other profile options, which the engine refuses for that alone. */
 async function unfitCaller() {
   const made = platform();

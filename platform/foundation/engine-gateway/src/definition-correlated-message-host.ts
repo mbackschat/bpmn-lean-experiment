@@ -30,6 +30,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 
 import { calledProcessOf } from "./entry-facts.js";
+import { needsOperator } from "./diagnosed-population.js";
 import type { GatewayContext } from "./gateway-context.js";
 import { codeWord, engineRefusal } from "./refusal-reason.js";
 import { recompileStoredDefinition, type StoredDefinitionVersion } from "./stored-definition.js";
@@ -170,7 +171,10 @@ function publicationResult(commandId: string, published: EnginePopulationCommand
       return published.failure.code === unserved.code ? { status: DefinitionCorrelatedMessagePublicationStatus.Unavailable, ...published.failure }
         : resolved({ kind: DefinitionCorrelatedMessageResolutionKind.NotAccepted, commandId, code: codeWord(published.failure.code) });
     case EnginePopulationCommandStatus.NotTaken:
-      return resolved({ kind: DefinitionCorrelatedMessageResolutionKind.NotTaken, commandId, code: codeWord(published.code) });
+      return resolved({
+        kind: needsOperator(published.code) ? DefinitionCorrelatedMessageResolutionKind.NotAccepted : DefinitionCorrelatedMessageResolutionKind.NotTaken,
+        commandId, code: codeWord(published.code),
+      });
     case EnginePopulationCommandStatus.Resolved:
       break;
   }

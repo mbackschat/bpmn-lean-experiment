@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { NotTakenError, engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
+import { NotTakenError, enginePopulationStandsCode, engineShardLostCode, engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
 import { BpmnDefinitionCorrelatedMessageGateway, BpmnEngineGateway, DefinitionCompilationStatus, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
 
 import { correlationProfile, limits, profileRelations, register, scenarioBytes, sha256, testContext, testHost } from "./support.ts";
@@ -105,6 +105,9 @@ test("a full queue is told as for the moment, a refused sending as not accepted,
   const { publish } = await waiting(unedited);
   assert.deepEqual(await publish("first", () => Promise.reject(new NotTakenError("host.population.queueFull"))),
     { kind: "notTaken", commandId: "first", code: "host.population.queueFull" });
+  for (const code of [enginePopulationStandsCode, engineShardLostCode]) {
+    assert.deepEqual(await publish("first", () => Promise.reject(new NotTakenError(code))), { kind: "notAccepted", commandId: "first", code }, "waiting does not end it");
+  }
   assert.deepEqual(await publish("first", async () => ({ refused: "malformed-command: secret" })), { kind: "notAccepted", commandId: "first", code: "malformed-command…" });
   const cause = new Error("connection lost");
   assert.deepEqual(await publish("first", () => Promise.reject(cause)), { kind: "indeterminate", commandId: "first", cause });
