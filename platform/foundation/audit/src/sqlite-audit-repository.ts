@@ -377,7 +377,7 @@ function requireString(value: SQLOutputValue | undefined, label: string): string
 }
 
 function requireDatabaseInteger(value: SQLOutputValue | undefined, label: string): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new TypeError(`${label} must be a nonnegative safe integer`);
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new AuditStoredValueError(new TypeError(`${label} must be a nonnegative safe integer`));
   return value;
 }
 

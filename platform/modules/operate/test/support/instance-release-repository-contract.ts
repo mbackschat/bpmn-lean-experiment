@@ -4,6 +4,7 @@ import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { InstanceReleaseRequest } from "@bpmn-lean/platform-contracts";
 import type { InstanceReleaseRepository, InstanceReleaseWrite, KnownEnginePopulation } from "@bpmn-lean/platform-operate";
 
+import { printedStatements } from "../../../../../scripts/backup-guide-commands.ts";
 import { registration } from "../execution-publication-fixture.ts";
 import { mistake, withMistakeAt } from "../../../../contracts/test/support/mistaken-decoder.ts";
 import { knownEngine } from "./engine-population-repository-contract.ts";
@@ -36,6 +37,8 @@ export type InstanceReleaseStore = Readonly<{
   damageRelease(releaseId: string): Promise<void>;
   /** What the search tells of its release. */
   found(processInstanceId: string): Promise<Readonly<{ recordedAtEpochMs: number; lastReadAtEpochMs: number | null }> | null>;
+  /** The rows of one statement in the words of PostgreSQL. */
+  ask(statement: string): Promise<readonly Readonly<Record<string, unknown>>[]>;
   /** What is stored of the instance: its registration, the execution with its head, and the occurrences with theirs. */
   stored(processInstanceId: string): Promise<readonly unknown[]>;
 }>;
@@ -87,6 +90,20 @@ export async function exerciseUnknownInstances(store: InstanceReleaseStore): Pro
   const { unknown, instances, unreadable } = await repository.read(day);
   assert.deepEqual([unknown, instances.map(({ instance }) => instance.processInstanceId)], [3, ["border", "late"]], "one damaged row leaves the others to be released");
   assert.deepEqual(unreadable.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId]), [[FailureDiagnosis.InstanceIdentityUnreadable, "searched"]]);
+}
+
+/** The guide's query for who released an instance, which names nobody for another one. */
+export async function exerciseWhoReleased(store: InstanceReleaseStore): Promise<void> {
+  const since = await store.now() - 2 * hour;
+  await store.engine({ ...knownEngine, sameSinceEpochMs: since });
+  for (const id of ["a", "ab"]) {
+    await store.register(id);
+    await store.unknown(id, since, null);
+  }
+  assert.equal((await store.repository.release(write(["a"], { actorId: "operator-a" }))).kind, "released");
+  const [, released] = await printedStatements("Who acted on an instance");
+  const asked = async (id: string) => (await store.ask(released!.replace("the ID of the instance", id))).map(({ actor, recorded_at_epoch_ms }) => [actor, Number(recorded_at_epoch_ms) > since]);
+  assert.deepEqual([await asked("a"), await asked("ab")], [[["operator-a", true]], []]);
 }
 
 /** What the list offers can be released: an instance whose record a release could not read is counted and told, refuses a release that names it, and the others go. */

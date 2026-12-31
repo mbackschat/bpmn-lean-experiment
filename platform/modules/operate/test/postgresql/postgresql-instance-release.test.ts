@@ -11,7 +11,7 @@ import type { InstanceReleaseWritten } from "@bpmn-lean/platform-operate";
 import { completedPage, firstPage, pageOf, registration } from "../execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "../flow-node-occurrence-fixture.ts";
 import { knownEngine } from "../support/engine-population-repository-contract.ts";
-import { day, exerciseContradictedInstance, exerciseDamagedCounts, exerciseDamagedInFront, exerciseMistakenDecoder, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId, write } from "../support/instance-release-repository-contract.ts";
+import { day, exerciseContradictedInstance, exerciseDamagedCounts, exerciseDamagedInFront, exerciseMistakenDecoder, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, exerciseWhoReleased, hour, releaseId, write } from "../support/instance-release-repository-contract.ts";
 import type { InstanceReleaseStore } from "../support/instance-release-repository-contract.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
 import { assertListsAreWhole, candidateKey, confirmedLongAgo, observeExecution, observeOccurrence, prepareExecution, prepareOccurrence, readExecution, readOccurrences, unsettledHistories } from "./postgresql-projection-fixture.ts";
@@ -76,6 +76,7 @@ if (baseUrl === undefined) {
     },
     damageRelease: async (id) => { await ask("UPDATE bpmn_platform.operate_instance_releases SET recorded_at_epoch_ms = 9007199254740991 WHERE release_id = $1", id); },
     found: async (processInstanceId) => (await instances.search({ processInstanceId, limit: 1 }))[0]!.released,
+    ask,
     stored: async (id) => {
       const execution = await readExecution(runtime, id);
       const steps = await readOccurrences(runtime, id);
@@ -95,6 +96,7 @@ if (baseUrl === undefined) {
   const answers = (written: readonly InstanceReleaseWritten[]) => written.map((one) => one.kind === "refused" && one.refused.reason === "unknownInstancesChanged" ? one.refused.changed : one.kind);
 
   test("PostgreSQL tells which instances are unknown, and which of them too early", async () => { await exerciseUnknownInstances(store); });
+  test("PostgreSQL tells by the guide's query who released an instance", async () => { await exerciseWhoReleased(store); });
   test("PostgreSQL offers for release what a release can read", async () => { await exerciseContradictedInstance(store); });
   test("PostgreSQL offers the sound instances behind 200 damaged ones", async () => { await exerciseDamagedInFront(store); });
   test("PostgreSQL hides one instance alone at a mistake in the program", async () => { await exerciseMistakenDecoder(store); });

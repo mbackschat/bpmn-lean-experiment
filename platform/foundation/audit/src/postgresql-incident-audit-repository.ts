@@ -9,6 +9,7 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { historyDisagrees } from "./audit-contracts.js";
 import { AuditSnapshotLimitError } from "./bounded-audit-snapshot.js";
 import type {
   AuditSnapshotLimits,
@@ -85,7 +86,7 @@ export class PostgresqlIncidentAuditRepository implements IncidentAuditRepositor
     });
     if (headResult.rows.length !== 1) {
       throw new IncidentAuditStreamUnavailableError(
-        new TypeError("incident audit sink head is absent"),
+        historyDisagrees(new TypeError("incident audit sink head is absent")),
       );
     }
     const head = decodeAuditInteger(headResult.rows[0]?.head, "incident audit sink head");
@@ -245,7 +246,7 @@ async function requireExactSource(session: PostgresqlSession, exact: ExactItem):
     values: [exact.ordinal],
   });
   const row = source.rows[0];
-  if (row === undefined) throw new IncidentAuditStreamUnavailableError();
+  if (row === undefined) throw new IncidentAuditStreamUnavailableError(historyDisagrees());
   if (
     source.rows.length !== 1 ||
     !equalAuditBytes(row.event_id, exact.eventId) ||

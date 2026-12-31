@@ -58,8 +58,6 @@ export class PostgresqlWorkCompletionRecoveryStep {
         readWorkDetail: (request) => answerWithinAttempt(() => gateway.readWorkDetail(request), context),
       },
       auditEvents,
-      // The `work.audit` family delivers what the transitions leave in the outbox.
-      outbox: { reconcileAll: async () => undefined },
       reportFailure: (error) => { cause ??= { error }; },
     });
     try {

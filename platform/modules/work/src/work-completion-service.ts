@@ -51,6 +51,7 @@ export type WorkCompletionRepository = WorkCompletionRecoveryRepository & Readon
 }>;
 
 export type WorkCompletionServiceOptions = WorkCompletionSubmissionOptions & Readonly<{
+  outbox: Readonly<{ reconcileAll(): Promise<void> }>;
   work: WorkStructuredTaskReader;
   details: Pick<WorkTaskDetailService, "findVisibleTaskDetail">;
   actors: ActorResolver;
@@ -77,12 +78,11 @@ export class WorkCompletionService {
     const actorId = this.options.actors.resolveActor().id;
     const retained = await this.options.repository.getCompletionAction(actionId);
     if (retained !== null) {
-      await deliverBesideAction(this.options.outbox, this.options.reportFailure);
       if (retained.binding.actorId !== actorId) return { kind: "notFound" };
       if (!await this.#requestMatches(retained.binding, actionId, request)) {
         return { kind: "conflict" };
       }
-      return submissionResult(await this.#submission.advanceRetained(retained));
+      return submissionResult(await this.#thenDelivered(this.#submission.advanceRetained(retained)));
     }
 
     const visible = await this.options.details.findVisibleTaskDetail(
@@ -149,7 +149,6 @@ export class WorkCompletionService {
     if (claim.actorId !== actorId || claim.generation !== request.expectedClaimGeneration) {
       return { kind: "conflict" };
     }
-    await deliverBesideAction(this.options.outbox, this.options.reportFailure);
     const reservation = await this.options.repository.reserveCompletion({
       binding,
       audit: this.#audit(binding.actorId, binding.task, {
@@ -164,10 +163,18 @@ export class WorkCompletionService {
         return { kind: "conflict" };
       case "reserved":
       case "retained":
-        await deliverBesideAction(this.options.outbox, this.options.reportFailure);
         return submissionResult(
-          await this.#submission.advance(reservation.action, visible.registration.locator),
+          await this.#thenDelivered(this.#submission.advance(reservation.action, visible.registration.locator)),
         );
+    }
+  }
+
+  /** What `submission` comes to, after one delivery of all its events: while the history's file is locked, each delivery holds up the whole local server. */
+  async #thenDelivered<Result>(submission: Promise<Result>): Promise<Result> {
+    try {
+      return await submission;
+    } finally {
+      await deliverBesideAction(this.options.outbox, this.options.reportFailure);
     }
   }
 

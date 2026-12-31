@@ -8,14 +8,16 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
+import { SqliteAuditRepository } from "@bpmn-lean/platform-audit";
 import {
   AuditDeliveryStandsStillMessage, DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, incidentActionPath, incidentAuditPath, incidentsPath, isUnreadableAuditEvent, processInstancesPath,
   workAuditPath, workTaskClaimPath, workTaskCompletionPath, workTasksPath,
 } from "@bpmn-lean/platform-contracts";
+import { FakeActorResolver } from "@bpmn-lean/platform-identity-policy";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import { IncidentActionAuditOutboxService, SqliteIncidentActionRepository } from "@bpmn-lean/platform-operate";
 import { createPlatformServer } from "@bpmn-lean/platform-server";
-import { SqliteWorkRepository, WorkAuditOutboxService } from "@bpmn-lean/platform-work";
+import { SqliteWorkRepository, WorkAuditOutboxService, WorkCompletionReconciliationService, WorkMutationService } from "@bpmn-lean/platform-work";
 
 import { mistake } from "../../../contracts/test/support/mistaken-decoder.ts";
 
@@ -108,6 +110,67 @@ for (const one of stores) test(`${one.table} is delivered up to an event that ca
   }
 });
 
+test("while another program holds the history's file, a task action waits for one delivery and a start for one, however many completions are open", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "bpmn-held-history-"));
+  const repository = new SqliteWorkRepository(join(directory, "work.sqlite"));
+  const history = new SqliteAuditRepository(join(directory, "audit.sqlite"), 1);
+  const held = new DatabaseSync(join(directory, "audit.sqlite"));
+  let [deliveries, answers, events] = [0, false, 0];
+  const registration = {
+    instance: {
+      processInstanceId: "host-1",
+      definition: {
+        processId: "Order", version: 1, semanticProfile: "cibseven-2.2.0", startCapabilities: { messageStarts: [], timerStarts: [] }, sourceOverlay: null,
+        source: { kind: "bpmnSource" as const, id: "order", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" as const },
+      },
+    },
+    locator: "private:host-1",
+  };
+  const visible = async (id: { activation: number }) => ({
+    registration, task: { id }, detail: { form: null }, claim: await repository.getClaim({ hostingProcessInstanceId: "host-1", taskId: { ...taskId, ...id } }),
+  });
+  const mutations = new WorkMutationService({
+    work: { findVisibleTask: visible }, details: { findVisibleTaskDetail: visible }, repository, reportFailure: () => undefined,
+    actors: new FakeActorResolver({ id: "demo-user", groups: [] }),
+    gateway: {
+      completeWork: async ({ stimulus: { commandId } }: { stimulus: { commandId: string } }) => {
+        if (!answers) throw new Error("the answer was lost");
+        return { kind: "semantic", commandId, outcome: "committed" };
+      },
+    },
+    outbox: new WorkAuditOutboxService(repository, { record: async (item) => { deliveries += 1; return await history.record(item); } }),
+    auditEvents: { create: (seed: object) => ({ ...structuredClone(seed), eventId: `held-${String(events += 1)}`, recordedAt }) },
+  } as unknown as ConstructorParameters<typeof WorkMutationService>[0]);
+  const start = async () => { await new WorkCompletionReconciliationService({ repository, mutations, reportFailure: (error) => assert.fail(error as Error) }).reconcileAll(); };
+  const tried = async (step: Promise<unknown>) => {
+    deliveries = 0;
+    await step;
+    return deliveries;
+  };
+  try {
+    await repository.recordConfirmedProcessInstance(registration);
+    held.exec("BEGIN IMMEDIATE");
+    const ids = [1, 2, 3].map((activation) => ({ ...taskId, activation }));
+    for (const id of ids) {
+      const name = String(id.activation);
+      assert.equal(await tried(mutations.claimTask(id, { actionId: `claim-${name}`, expectedGeneration: 0 })), 1);
+      assert.equal(await tried(mutations.completeTask(`complete-${name}`, { taskId: id, expectedClaimGeneration: 1, submittedValues: [] })), 1);
+    }
+    assert.equal(await tried(start()), 1);
+
+    held.exec("ROLLBACK");
+    answers = true;
+    await start();
+    for (const { activation } of ids) assert.equal((await repository.getCompletionAction(`complete-${String(activation)}`))?.state, "committed");
+    assert.deepEqual(await repository.listUndeliveredAuditEvents(), []);
+  } finally {
+    held.close();
+    history.close();
+    await repository.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("the local server starts and shows its lists beside an audit event that cannot be read, takes every action, and refuses a look at the history in words until it can", async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-undelivered-server-"));
   const port = await freePort();
@@ -162,6 +225,22 @@ test("the local server starts and shows its lists beside an audit event that can
     for (const [path, body, status] of actions) assert.equal((await ask(path, body))[0], status, path);
     for (const path of [workAuditPath(), incidentAuditPath()]) assert.equal((await ask(path))[0], 200, path);
     assert.deepEqual(stores.map((one, index) => undelivered(files[index]!, one)), [[], []]);
+
+    // The history keeps another text of an event than the platform stored, so it never takes it over again.
+    for (const [file, table] of [["audit.sqlite", "work_audit_events"], ["incident-audit.sqlite", "incident_audit_events"]] as const) {
+      const database = new DatabaseSync(join(dataDirectory, file));
+      database.exec(`UPDATE ${table} SET event_json = replace(event_json, '10:00', '11:00')`);
+      database.close();
+    }
+    for (const [index, { table }] of stores.entries()) {
+      const database = new DatabaseSync(files[index]!);
+      database.exec(`UPDATE ${table} SET delivered = 0`);
+      database.close();
+    }
+    told.length = 0;
+    for (const [path, body, status] of actions) assert.equal((await ask(path, body))[0], status, path);
+    for (const path of [workAuditPath(), incidentAuditPath()]) assert.deepEqual(await ask(path), refused, path);
+    assert.deepEqual(told.map((error) => ((error as Error).cause as DiagnosedFailure).diagnosis), Array(2).fill(FailureDiagnosis.ActionHistoryDisagrees));
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });

@@ -88,7 +88,7 @@ test("a release is stored and audited before it is sent, and names its hold whol
     const events: IncidentAuditEvent[] = [];
     const gateway = gatewayFor([held], async ({ commandId }) => {
       assert.equal((await stores.actions.get(commandId))?.state, "submitting");
-      assert.deepEqual(events.map(({ outcome }) => outcome), ["reserved"]);
+      assert.deepEqual((await stores.actions.listUndeliveredAuditEvents()).map(({ event }) => event.outcome), ["reserved"]);
       return { kind: "released", commandId, revision: 7 };
     });
     const answered = await service(stores, gateway, (event) => { events.push(event); }).submitAuthorized(actor, "release", releaseOf(held));

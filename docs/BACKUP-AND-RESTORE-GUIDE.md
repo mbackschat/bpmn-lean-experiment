@@ -72,6 +72,7 @@ The links lead to the commands. With Compose, take [the ones that have “with C
 2. **Keep the database that is there now, damaged or not:** [rename it](#keeping-the-database-that-is-there). It can hold what no backup has: the operator history, the claims, and the files of the versions deployed since. Never start a server on it. If it cannot be renamed, or you no longer trust the disk, [copy the files of PostgreSQL](#copying-postgresqls-files) while it is stopped.
 3. **Put the database back** with [these commands](#putting-the-backup-back), after creating [the two roles](#the-two-roles) on a new server. [Look that it is back](#seeing-that-it-is-back) before you go on. Use the release that the backup belongs to. Going on with a later one is [not supported](../platform/apps/postgresql-migrate/README.md#what-an-update-replaces); whoever does it all the same [runs its migrations](../platform/apps/postgresql-migrate/README.md#before-a-migration) first.
 4. **Check the address, the Namespace and the Task Queue** in the settings of Product 2. They have to be the ones from before. Step 6 shows whether they are. Then [look once more that nobody is connected](#seeing-that-nobody-is-connected): whoever is by now is a server or Worker that was forgotten in step 1.
+   - **Look which actions of operators were still open** at the time of the backup, with [this query](../platform/apps/postgresql-migrate/README.md#if-you-go-on-all-the-same). Step 5 sends each of them without a question, and an open cancellation ends its instance, however far that has gone on since. Nothing takes one back. If one must not be sent, do not go on: put back a backup from before somebody asked for it.
 5. **Start the recovery Workers and the servers, and let only operators in until step 9 is done.** Product 2 has no setting for that: open its address to the operators alone, in the proxy or firewall before it. If you cannot, tell the others to start and deploy nothing until then. An instance that is still missing looks like one that was never started, and whoever starts it again gets a second one. Leave the programs of step 1 stopped.
    - **If a version waited for the engine at the time of the backup, start only the servers for now,** [with Compose like this](#starting-only-the-servers-with-compose). [This query](#seeing-which-versions-waited-for-the-engine) names such versions. The recovery Workers bring them into use, and one can then replace a process that a lost file has in a newer version. So do step 8 first, choose there the number of every version, also of the one with the highest, and then start the recovery Workers and go on with step 6.
 6. **Open Operations, Incidents, and look at “The engine of this environment”.** It has to name no fault. If it does, [its table](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment) says what to do, and nothing else comes before that.
@@ -98,6 +99,7 @@ The search goes on from the time in the backup, in a round every ten minutes. Wi
 4. **Put back Temporal and its Workflow list,** then [Product 2's database](#putting-the-backup-back), each with the backups that the order above gives, and look that [it is back](#seeing-that-it-is-back). For a Temporal that keeps its state in PostgreSQL there are [commands of its own](#temporal-in-postgresql), and [with Compose](#putting-back-temporal-with-compose) others. What else Temporal needs stands in [its own guide](https://docs.temporal.io/self-hosted-guide).
 5. **Choose the releases.** The engine Workers get the release that ran when Temporal's backup was made: another one may be unable to [carry on the instances](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#steps-the-engine-fails-to-carry-out). They must [never be older than the server](../platform/apps/server/README.md) of Product 2, which else accepts starts that they refuse for good. Product 2's database gets the release its backup belongs to. Going on with a later one, after its migrations, is [not supported](../platform/apps/postgresql-migrate/README.md#what-an-update-replaces).
 6. **Check the address, the Namespace and the Task Queue** in the settings of Product 2.
+   - **Look which actions of operators were still open** at the time of Product 2's backup, with [this query](../platform/apps/postgresql-migrate/README.md#if-you-go-on-all-the-same). Step 7 sends each of them without a question, and an open cancellation ends its instance, however far that has gone on since. Nothing takes one back. If one must not be sent, do not go on: put back a backup from before somebody asked for it.
 7. **Start Temporal, then the engine Workers, then the Workers of the services that can bear it, then Product 2,** and go on with step 6 of [the list above](#putting-back-product-2s-database), again with operators alone. Start the Workers left out in step 2 as soon as their case is settled: until then every step that needs one of them waits.
 
 “The engine of this environment” must not speak of an older state here. If it does, the backup of Product 2 is newer than that of Temporal: stop, and put back an older one. A start that was planned for a time between the backup and now is told as missed and does not happen any more.
@@ -159,7 +161,8 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 | `processInstanceId` or `instanceRelease`, and the line says that the program could not read a record that may be sound | Nothing changes for the instance in the engine, and a release that is named took place. Each list that would name the instance or the release counts it without its name, and an unknown instance cannot be released. An instance that the search found is not taken up. The page of the instance, or a search for exactly this one, may fail. In local mode an instance named at the start of the server stays out of the lists until a later start can read its record. | Repair nothing in the database and put nothing back. Report the line with the class of the error, which stands under `cause`. If Product 2 was updated shortly before, going back to the former release helps too, as step 1 says. |
 | `processInstanceId`, and the line speaks of step counts | Nothing. The instance was released, and the step metrics of its version are right. | Nothing is left to repair. Only step 2 above matters: something damaged the database. |
 | `instanceRelease` | Nothing. The release took place and its instances stay released. The Incidents page counts it among the last releases without telling who released them and when. The export of the operator history of these instances may not be available. | Nothing here repairs it. Report the line. |
-| `workAuditEvent`, `incidentAuditEvent` | Only the action history cannot be shown, with the operator history of each instance and its export. Everything else goes on, and whatever people do reaches the engine. If the event tells that the outcome of an action was not known, that action stays undecided until the engine answers it, for which nobody has to do anything. Nothing of the history is lost: the event and all behind it wait in their order. | Repair nothing in the database: the platform never passes an event over, since the action history would then lack it without a word. Go on working and report the line. [Who acted on an instance](#who-acted-on-an-instance) can be asked meanwhile. A backup from before the damage, of [Product 2's database](#putting-back-product-2s-database) or in local mode of [the whole data directory](#local-mode), brings the history back, but not the actions since: the engine has carried them out, and Product 2 has no record of them any more. **Then keep the database that you put aside for as long as somebody may have to prove who did what.** Going back to the former release after an update loses the same, and that release holds actions back again when it cannot read an event. |
+| `workAuditEvent`, `incidentAuditEvent` | Only the action history cannot be shown, with the operator history of each instance and its export. Everything else goes on, and whatever people do reaches the engine. If the event tells that the outcome of an action was not known, that action stays undecided until the engine answers it, for which nobody has to do anything. Nothing of the history is lost: the event and all behind it wait in their order. | Repair nothing in the database: the platform never passes an event over, since the action history would then lack it without a word. Go on working and report the line. [Who acted on an instance](#who-acted-on-an-instance) can be asked meanwhile. A backup from before the damage brings the history back, but not the actions since. With [Product 2's database](#putting-back-product-2s-database) the engine has carried them out, and Product 2 has no record of them any more. In local mode [the whole data directory](#local-mode) goes back, and the engine with it: a task completed since is open again, and an instance cancelled since runs again. **Keep what you put aside for as long as somebody may have to prove who did what.** Going back to the former release after an update loses the same, and that release holds actions back again when it cannot read an event. |
+| no record, and the line says that the action history does not agree with the stored actions | Only the action history cannot be shown, with the operator history of each instance and its export. That does not pass by itself. Everything else goes on. Each action is stored twice, and one of the two copies is damaged or older. The line does not say which, so neither is sure to be whole. | Repair nothing in the database, go on working and report the line. [Who acted on an instance](#who-acted-on-an-instance) can be asked meanwhile, with a shared database of [the second copy](#the-second-copy-of-who-acted) too. A backup from before brings the history back, with the losses that the row above names. |
 | `processInstanceId`, and the line speaks of the search | An instance found without a record is not taken up. The lists go on saying that instances are missing. | [Begin the search anew](#beginning-the-search-for-instances-anew). |
 
 In local mode, stop the server first and copy the data directory. The statements run in the root directory of the checkout with `node scripts/local-database.ts .data/platform/definitions.sqlite`: paste them, then press Enter and Ctrl-D. The tables have no `bpmn_platform.` before their names there, and that of the search is `instance_search` in `process-instances.sqlite`. Write `0` for `false`, and for whatever stands in place of `x` here: `x` for `convert_to(x, 'UTF8')`, `convert_from(x, 'UTF8')`, `encode(x, 'escape')` and `decode(x, 'escape')`, and `lower(hex(x))` for `encode(x, 'hex')`.
@@ -282,23 +285,58 @@ WHERE process_id = convert_to('Order', 'UTF8') AND version = 3 AND schedule_id =
 
 ### Who acted on an instance
 
-These statements only read, so nothing has to be stopped. They name who retried, cancelled or released something in one instance, also where the action history cannot be shown. The time is `recordedAt` in `event_json`, unless that event is the damaged one. Ask a database that you put aside in the same way. With a shared database:
+These statements only read, so nothing has to be stopped, and they answer also where the action history cannot be shown. The first names who retried, cancelled or released something in one instance, the second who [released the instance itself](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#releasing-them), the third who claimed, gave back or completed its tasks. Ask a database that you put aside in the same way. With a shared database:
 
 ```sql
-SELECT convert_from(actor_id, 'UTF8') AS actor, action_kind, state, event_json
+SELECT encode(action_id, 'escape') AS action, encode(actor_id, 'escape') AS actor, action_kind, state, event_json
 FROM bpmn_platform.operate_incident_actions AS asked LEFT JOIN bpmn_platform.operate_incident_action_audit_outbox USING (action_id)
 WHERE asked.hosting_process_instance_id = convert_to('the ID of the instance', 'UTF8') ORDER BY ordinal;
+
+SELECT encode(actor_id, 'escape') AS actor, recorded_at_epoch_ms
+FROM bpmn_platform.operate_released_instances JOIN bpmn_platform.operate_instance_releases USING (release_id)
+WHERE process_instance_id = convert_to('the ID of the instance', 'UTF8');
+
+SELECT ordinal, action_outcome, event_json
+FROM bpmn_platform.work_audit_outbox WHERE strpos(event_json, '"the ID of the instance"') > 0 ORDER BY ordinal;
 ```
 
-In local mode, with `node scripts/local-database.ts .data/platform/process-instances.sqlite`:
+In local mode, the first two with `node scripts/local-database.ts .data/platform/process-instances.sqlite`:
 
 ```sql
-SELECT actor_id AS actor, action_kind, state, event_json
+SELECT action_id AS action, actor_id AS actor, action_kind, state, event_json
 FROM incident_actions AS asked LEFT JOIN incident_action_audit_outbox USING (action_id)
 WHERE asked.hosting_process_instance_id = 'the ID of the instance' ORDER BY ordinal;
+
+SELECT actor_id AS actor, recorded_at_epoch_ms
+FROM released_instances JOIN instance_releases USING (release_id)
+WHERE process_instance_id = 'the ID of the instance';
 ```
 
-`cancelInstance` cancelled the whole instance, `cancelIncidentProcess` a step with an incident. What became of it is in `state`: only `committed` was certainly carried out.
+The third with `node scripts/local-database.ts .data/platform/work.sqlite`. If the answer is `database is locked`, repeat it:
+
+```sql
+SELECT ordinal, action_outcome, event_json
+FROM work_audit_outbox WHERE instr(event_json, '"the ID of the instance"') > 0 ORDER BY ordinal;
+```
+
+- **The first gives one action several rows,** one for each of its events, all with the same `action` and the same `state`. The state is what became of the action: only `committed` was certainly carried out. `cancelInstance` cancelled the whole instance, `cancelIncidentProcess` a step with an incident.
+- **The third names the person in `event_json`,** as `actorId`. Only `claimed`, `released` and `committed` were certainly carried out. An event that is so damaged that it lost the ID of the instance is missing there.
+- **The time** is `recordedAt` in `event_json`, unless that event is the damaged one. The second statement tells it in milliseconds since the beginning of 1970.
+- With a shared database a letter such as `ü` stands in `action` and `actor` as `\303\274`.
+
+### The second copy of who acted
+
+With a shared database the action history holds each event a second time. The first statement is for what people did with tasks, the second for what operators did to steps and instances, but not for a release of the instance itself:
+
+```sql
+SELECT ordinal, event_json
+FROM bpmn_platform.audit_work_events WHERE strpos(event_json, '"the ID of the instance"') > 0 ORDER BY ordinal;
+
+SELECT ordinal, event_json
+FROM bpmn_platform.audit_incident_events WHERE strpos(event_json, '"the ID of the instance"') > 0 ORDER BY ordinal;
+```
+
+Compare them with the third and the first answer [above](#who-acted-on-an-instance), event by event. What both say alike is certain. An event that only one of them has was lost in the other, or it is so new that the history has not taken it over.
 
 ### Beginning the search for instances anew
 
@@ -1125,11 +1163,13 @@ If there is no `.data` any more, leave that block out. Then put the copy in its 
 
 If this one stops halfway, repeat both.
 
-**Never replace a single file of it:** the files belong together, and with one that is older or missing the server may refuse to start or refuse every claim of a task. Make such a copy before every update too, although an update [replaces everything that is stored](../platform/apps/postgresql-migrate/README.md#what-an-update-replaces): a new version may change the files when it opens them, and the version before then refuses them. The steps above hold with the server in the place of the recovery Workers: it searches at its start and then every ten minutes. For [the query of the timers](#what-the-copy-tells-of-the-timers) take a second copy of the directory. In the file `definitions.sqlite` both tables have no `bpmn_platform.` before their names, `process_id` is plain text, and `datetime(timer.set_at_epoch_ms / 1000, 'unixepoch')` gives the time. The history of a long instance is [not guaranteed to be complete](../platform/apps/server/README.md#what-local-mode-does-not-promise) there, with or without a restore.
+**Before you start the server, look which actions of operators were still open** in the copy, with [this query](../platform/apps/postgresql-migrate/README.md#if-you-go-on-all-the-same). The server sends each of them at its start without a question, and an open cancellation ends its instance.
+
+**Never replace a single file of it:** the files belong together, and with one that is older or missing the server may refuse to start, or can never show the action history again. Make such a copy before every update too, although an update [replaces everything that is stored](../platform/apps/postgresql-migrate/README.md#what-an-update-replaces): a new version may change the files when it opens them, and the version before then refuses them. The steps above hold with the server in the place of the recovery Workers: it searches at its start and then every ten minutes. For [the query of the timers](#what-the-copy-tells-of-the-timers) take a second copy of the directory. In the file `definitions.sqlite` both tables have no `bpmn_platform.` before their names, `process_id` is plain text, and `datetime(timer.set_at_epoch_ms / 1000, 'unixepoch')` gives the time. The history of a long instance is [not guaranteed to be complete](../platform/apps/server/README.md#what-local-mode-does-not-promise) there, with or without a restore.
 
 ### If a file of the local mode is damaged or missing
 
-The server names the file in its log, in `file`. If one is missing or empty while others hold data, it does not start, since a new one does not fit the others: it would refuse what people do with tasks or incidents.
+The server names the file in its log, in `file`. If one is missing or empty while others hold data, it does not start, since a new one does not fit the others: beside a new history, for one, the action history could never be shown again.
 
 1. **Stop the server, the Worker and Temporal, and check the disk.** Replace or delete no single file.
 2. **Copy `.data` as it is now,** with the first block [above](#local-mode).

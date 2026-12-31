@@ -126,7 +126,7 @@ test("a cancellation is stored and audited before it is sent, about the instance
     const sending = gateway.cancelInstance.bind(gateway);
     const checked: Engine = Object.assign(gateway, { cancelInstance: async (request: InstanceCancellation) => {
       assert.equal((await stores.actions.get(request.commandId))?.state, "submitting");
-      assert.deepEqual(events.map(({ outcome }) => outcome), ["reserved"]);
+      assert.deepEqual((await stores.actions.listUndeliveredAuditEvents()).map(({ event }) => event.outcome), ["reserved"]);
       return await sending(request);
     } });
     const answered = await service(stores, checked, (event) => { events.push(event); }).submitAuthorized(actor, "cancel", cancel);

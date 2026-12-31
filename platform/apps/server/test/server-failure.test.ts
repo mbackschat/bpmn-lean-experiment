@@ -200,6 +200,7 @@ test("a history that disagrees with what was done keeps no start, and the log na
       for (const line of lines) assert.equal(line.includes(marker), false, line);
       const told = lines.map((line) => (JSON.parse(line) as Readonly<{ error: Told }>).error);
       assert.equal(told.filter((error) => (error.cause ?? error).stack?.some((site) => site.includes(thrownIn)) === true).length, 1, lines.join("\n"));
+      assert.ok(told.some((error) => error.cause?.message === FailureDiagnosis.ActionHistoryDisagrees), lines.join("\n"));
       const outboxStore = new DatabaseSync(join(dataDirectory, file));
       assert.deepEqual(outboxStore.prepare(`SELECT delivered FROM ${outbox}`).all().map(({ delivered }) => delivered), [0]);
       outboxStore.close();

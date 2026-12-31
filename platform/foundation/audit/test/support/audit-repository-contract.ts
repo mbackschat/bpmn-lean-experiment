@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { InvalidAuditCursorError } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type {
   IncidentAuditEvent,
   PublicEffectIncidentId,
@@ -16,11 +17,15 @@ import type {
   StoredIncidentAuditEvent,
 } from "@bpmn-lean/platform-audit";
 
+import { printedStatements } from "../../../../../scripts/backup-guide-commands.ts";
+
 export type AuditRepositoryHarness = Readonly<{
   work: AuditRepository;
   incident: IncidentAuditRepository;
   publishWork: (item: StoredAuditEvent) => Promise<void>;
   publishIncident: (item: StoredIncidentAuditEvent) => Promise<void>;
+  /** The rows of one statement in the words of PostgreSQL. */
+  ask: (statement: string) => Promise<readonly Readonly<Record<string, unknown>>[]>;
   dispose: () => Promise<void>;
 }>;
 
@@ -30,6 +35,41 @@ export function registerAuditRepositoryContract(
 ): void {
   registerDeceptiveNames(name, createHarness);
   registerNewestFirst(name, createHarness);
+
+  test(`${name}: a history without its head says that it does not agree with the actions`, async () => {
+    await withHarness(createHarness, async ({ work, publishWork, incident, publishIncident, ask }) => {
+      await publishWork(workItem(1));
+      await publishIncident(incidentItem(1));
+      const heads = ["audit_work_sink_head", "audit_incident_sink_head"] as const;
+      for (const head of heads) await ask(`DELETE FROM bpmn_platform.${head}`);
+      try {
+        for (const step of [
+          () => work.record(workItem(1)), () => incident.record(incidentItem(1)), () => work.search({ actorId: "actor", limit: 1 }), () => incident.search({ limit: 1 }),
+        ]) await assert.rejects(step, ({ cause }: Error) => cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.ActionHistoryDisagrees);
+      } finally {
+        for (const head of heads) await ask(`INSERT INTO bpmn_platform.${head} (singleton, head) VALUES (true, 0)`);
+      }
+    });
+  });
+
+  test(`${name}: the guide's queries read the second copy of who acted on one instance`, async () => {
+    await withHarness(createHarness, async ({ work, publishWork, incident, publishIncident, ask }) => {
+      const items = ["order-1", "order-10", "order-1"].map((hostingProcessInstanceId, index) =>
+        [workItem(index + 1, { hostingProcessInstanceId }), incidentItem(index + 1, { hostingProcessInstanceId })] as const);
+      for (const [task, step] of items) {
+        await publishWork(task);
+        await work.record(task);
+        await publishIncident(step);
+        await incident.record(step);
+      }
+      const printed = await printedStatements("The second copy of who acted");
+      assert.equal(printed.length, 2);
+      for (const [index, statement] of printed.entries()) {
+        const rows = await ask(statement.replace("the ID of the instance", "order-1"));
+        assert.deepEqual(rows.map(({ ordinal, event_json }) => [Number(ordinal), JSON.parse(String(event_json))]), [items[0]!, items[2]!].map((item) => [item[index]!.ordinal, item[index]!.event]));
+      }
+    });
+  });
 
   test(`${name} applies exact Work audit source ordinals and rejects divergence`, async () => {
     await withHarness(createHarness, async ({ work, publishWork }) => {

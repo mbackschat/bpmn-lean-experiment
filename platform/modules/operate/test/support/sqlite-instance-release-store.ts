@@ -9,6 +9,7 @@ import {
   ExecutionPublicationProjectionStatus, SqliteEnginePopulationRepository, SqliteExecutionPublicationRepository, SqliteFlowNodeOccurrenceRepository, SqliteInstanceReleaseRepository, SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 
+import { inLocalMode } from "../../../../../scripts/backup-guide-commands.ts";
 import { completedPage, firstPage, pageOf, registration } from "../execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "../flow-node-occurrence-fixture.ts";
 import type { InstanceReleaseStore } from "./instance-release-repository-contract.ts";
@@ -69,6 +70,7 @@ export function sqliteInstanceReleaseStore() {
     damageCounted: async (id) => { ask("INSERT INTO step_contributions VALUES (?, '{}')", id); },
     damageRelease: async (id) => { ask("UPDATE instance_releases SET recorded_at_epoch_ms = 9007199254740991 WHERE release_id = ?", id); },
     found: async (processInstanceId) => (await instances.search({ processInstanceId, limit: 1 }))[0]!.released,
+    ask: async (statement) => ask(inLocalMode(statement)),
     stored: async (id) => {
       const execution = await executions.get(id);
       const steps = await occurrences.get(id);

@@ -519,7 +519,7 @@ function requireDatabaseInteger(
   label: string,
 ): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw new TypeError(`${label} must be a nonnegative safe integer`);
+    throw new IncidentAuditStoredValueError(new TypeError(`${label} must be a nonnegative safe integer`));
   }
   return value;
 }

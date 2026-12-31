@@ -58,12 +58,17 @@ export async function printedBlocks(file: URL, heading: string, language = "sh")
   return blocks.map(({ text }) => text);
 }
 
+/** The statements that the guide prints under `heading` in the words of PostgreSQL, one by one. */
+export async function printedStatements(heading: string): Promise<readonly string[]> {
+  return (await printedBlocks(guide, heading, "sql"))[0]!.split(/(?<=;)\n+/u);
+}
+
 /** A statement of the guide for one damaged record, written for the files of the local mode as the guide's text says below its table; also a statement that stands in another one. */
 export function inLocalMode(statement: string): string {
   return statement.replaceAll("bpmn_platform.operate_", "").replaceAll("bpmn_platform.", "")
     .replace(/convert_(?:to|from)\(('[^']*'|[\w.]+), 'UTF8'\)/gu, "$1")
     .replace(/encode\(([\w.]+), ('{1,2})hex\2\)/gu, "lower(hex($1))").replace(/(?:en|de)code\(([\w.]+|'[^']*'|''' \|\| \w+ \|\| '''), ('{1,2})escape\2\)/gu, "$1")
-    .replaceAll("current_database()", "(SELECT file FROM pragma_database_list WHERE name = 'main')").replaceAll("REINDEX TABLE ", "REINDEX ").replace(/\bfalse\b/gu, "0");
+    .replaceAll("current_database()", "(SELECT file FROM pragma_database_list WHERE name = 'main')").replaceAll("REINDEX TABLE ", "REINDEX ").replace(/\bfalse\b/gu, "0").replaceAll("strpos(", "instr(");
 }
 
 /** The blocks that `file` prints under `headings` and that stand in none of `scripts`; a block that only sets values is a reader's own. */

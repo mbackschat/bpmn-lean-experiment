@@ -34,17 +34,17 @@ export type WorkCompletionReconciliationOptions = StartRecoveryOptions & Readonl
   mutations: Readonly<{ deliverEvents(): Promise<void>; recoverCompletion(actionId: string): Promise<WorkCompletionResult | null> }>;
 }>;
 
-/** Recovers every open completion action of a local platform once, at its start, after the pending audit. */
+/** Recovers every open completion action of a local platform once, at its start, and delivers the events of all of them once. */
 export class WorkCompletionReconciliationService {
   constructor(private readonly options: WorkCompletionReconciliationOptions) {}
 
   async reconcileAll(): Promise<void> {
     const { repository, mutations } = this.options;
-    await mutations.deliverEvents();
     await recoverAtStart(
       await repository.listOpenCompletionActionIds(this.options.reportFailure),
       (actionId) => mutations.recoverCompletion(actionId),
       this.options,
     );
+    await mutations.deliverEvents();
   }
 }

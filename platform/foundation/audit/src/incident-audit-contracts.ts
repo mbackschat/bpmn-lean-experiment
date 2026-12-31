@@ -11,6 +11,7 @@ import type {
   AuditSnapshotLimits,
   AuditStreamSnapshot,
 } from "./bounded-audit-snapshot.js";
+import { historyDisagrees } from "./audit-contracts.js";
 
 export type IncidentAuditRepositoryQuery = Readonly<{
   actorId?: string;
@@ -47,14 +48,14 @@ export type NormalizedIncidentAuditSearchRequest = IncidentAuditRequest &
 
 export class IncidentAuditEventIntegrityError extends Error {
   constructor(eventId: string) {
-    super(`incident audit event ${eventId} conflicts`);
+    super(`incident audit event ${eventId} conflicts`, { cause: historyDisagrees() });
     this.name = "IncidentAuditEventIntegrityError";
   }
 }
 
 export class IncidentAuditStoredValueError extends Error {
   constructor(cause: unknown) {
-    super("stored incident audit event is invalid", { cause });
+    super("stored incident audit event is invalid", { cause: historyDisagrees(cause) });
     this.name = "IncidentAuditStoredValueError";
   }
 }

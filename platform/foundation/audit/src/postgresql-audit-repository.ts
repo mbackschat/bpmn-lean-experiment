@@ -11,6 +11,7 @@ import {
   AuditEventIntegrityError,
   AuditStoredValueError,
   AuditStreamUnavailableError,
+  historyDisagrees,
 } from "./audit-contracts.js";
 import { AuditSnapshotLimitError } from "./bounded-audit-snapshot.js";
 import type {
@@ -79,7 +80,7 @@ export class PostgresqlAuditRepository implements AuditRepository {
         `,
     });
     if (headResult.rows.length !== 1) {
-      throw new AuditStreamUnavailableError(new TypeError("Work audit sink head is absent"));
+      throw new AuditStreamUnavailableError(historyDisagrees(new TypeError("Work audit sink head is absent")));
     }
     const head = decodeAuditInteger(headResult.rows[0]?.head, "Work audit sink head");
     await requireExactSource(session, exact);
@@ -222,7 +223,7 @@ async function requireExactSource(session: PostgresqlSession, exact: ExactItem):
     values: [exact.ordinal],
   });
   const row = source.rows[0];
-  if (row === undefined) throw new AuditStreamUnavailableError();
+  if (row === undefined) throw new AuditStreamUnavailableError(historyDisagrees());
   if (
     source.rows.length !== 1 ||
     !equalAuditBytes(row.event_id, exact.eventId) ||
