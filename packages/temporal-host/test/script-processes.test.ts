@@ -147,7 +147,7 @@ test("a Script that gets no process in time, or is given up while it waits, neve
 });
 
 test("a Script whose process cannot begin says nothing about the Script, and each one that waits is told", async () => {
-  const processes = own({ places: 1 }, new URL("./fixtures/script-processes/missing.ts", import.meta.url));
+  const processes = own({ places: 1, startAgainMs: 50, giveUpMs: 100 }, new URL("./fixtures/script-processes/missing.ts", import.meta.url));
   for (const error of await Promise.all([failing(processes.evaluate(scripted("1"), patient)), failing(processes.evaluate(scripted("2"), patient))])) {
     assert.ok(error instanceof ScriptNotBegun, String(error));
   }
@@ -167,7 +167,7 @@ test("where no process can be started, the Worker is told why and says so until 
   const folder = await mkdtemp(join(tmpdir(), "script-processes-"));
   t.after(() => rm(folder, { recursive: true }));
   const entry = join(folder, "entry.mjs");
-  const processes = own({ places: 1 }, pathToFileURL(entry));
+  const processes = own({ places: 1, startAgainMs: 50, giveUpMs: 100 }, pathToFileURL(entry));
   const { message } = await failing(processes.begin());
   assert.equal(message, "no process for Scripts can be started here: it ended with code 1 before it was ready");
   assert.throws(() => { processes.assertStarts(); }, { message });
@@ -187,17 +187,13 @@ test("where no process can be started, the Worker is told why and says so until 
 });
 
 test("a further process that cannot be started is told while another one goes on, and is tried again without a Script that waits", async () => {
-  const processes = own({ places: 2 }, standIn);
-  const { execPath } = process;
+  const processes = own({ places: 2, startAgainMs: 50 }, standIn);
   await processes.begin();
   const busy = processes.evaluate(scripted("silent"), { ...patient, timeoutMs: 1_500, overrunMs: 0 });
-  process.execPath = "/nowhere/node";
-  try {
-    assert.ok(await failing(processes.evaluate(scripted("tell"), patient)) instanceof ScriptNotBegun);
+  await withoutStarts(async () => {
+    assert.ok(await failing(processes.evaluate(scripted("tell"), { ...patient, beginWithinMs: 100 })) instanceof ScriptNotBegun);
     assert.throws(() => { processes.assertStarts(); }, /ENOENT/u);
-  } finally {
-    process.execPath = execPath;
-  }
+  });
   for (const until = performance.now() + 1_000; ; await new Promise((resolve) => setTimeout(resolve, 20))) {
     try {
       processes.assertStarts();
@@ -209,14 +205,60 @@ test("a further process that cannot be started is told while another one goes on
   assert.ok(await failing(busy) instanceof ScriptBroken);
 });
 
-test("a machine that starts no process at all is told by the system's code, without a path", async () => {
-  const { execPath } = process;
+const { execPath } = process;
+/** Has every process that is started while `work` goes on fail to begin. */
+async function withoutStarts<T>(work: () => Promise<T>): Promise<T> {
   process.execPath = "/nowhere/node";
   try {
-    assert.equal((await failing(own({}, standIn).begin())).message, "no process for Scripts can be started here: ENOENT");
+    return await work();
   } finally {
     process.execPath = execPath;
   }
+}
+
+test("Scripts wait on for the one process there is while no further one can be started, and none is refused", async () => {
+  const processes = own({ startAgainMs: 50 });
+  await processes.begin();
+  await withoutStarts(async () => {
+    const busy = processes.evaluate(scripted("Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); 0"), patient);
+    const waiting = [1, 2, 3].map((value) => processes.evaluate(scripted(String(value)), patient));
+    assert.deepEqual(await Promise.all([busy, ...waiting]), [0, 1, 2, 3].map(written));
+  });
+});
+
+test("a Script that waits gets the first process that can be started again", async () => {
+  const processes = own({ startAgainMs: 50 }, standIn);
+  let waiting: Promise<EffectResult> | undefined;
+  await withoutStarts(async () => {
+    waiting = processes.evaluate(scripted("tell"), patient) as Promise<EffectResult>;
+    waiting.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.throws(() => { processes.assertStarts(); }, /ENOENT/u);
+  });
+  assert.ok(told(await waiting!).pid > 0);
+  processes.assertStarts();
+});
+
+test("a Script is refused once no process could be started for as long as it waits for one, or earlier where its attempt ends", async () => {
+  await withoutStarts(async () => {
+    const processes = own({ startAgainMs: 50, giveUpMs: 400 }, standIn);
+    const waited = async (beginWithinMs: number): Promise<number> => {
+      const begun = performance.now();
+      const error = await failing(processes.evaluate(scripted("tell"), { ...patient, beginWithinMs }));
+      assert.ok(error instanceof ScriptNotBegun && error.message.endsWith("ENOENT"), String(error));
+      return performance.now() - begun;
+    };
+    const [long, short] = await Promise.all([waited(30_000), waited(150)]);
+    assert.ok(long >= 400 && long < 5_000, String(long));
+    assert.ok(short >= 149 && short < 400, String(short));
+  });
+  assert.deepEqual([scriptProcessLimits.startAgainMs, scriptProcessLimits.giveUpMs], [1_000, 10_000]);
+});
+
+test("a machine that starts no process at all is told by the system's code, without a path", async () => {
+  await withoutStarts(async () => {
+    assert.equal((await failing(own({ startAgainMs: 50, giveUpMs: 100 }, standIn).begin())).message, "no process for Scripts can be started here: ENOENT");
+  });
 });
 
 test("a process that ends itself or gives no answer is the Script's own fault, one that is ended from outside is not", async () => {
