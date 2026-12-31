@@ -1,3 +1,4 @@
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { definitionCalledOvertakenCode } from "@bpmn-lean/platform-engine-gateway";
 
 import {
@@ -23,7 +24,8 @@ export function pendingVersionWords({ definition, cause }: DefinitionVersionPend
     const reason = cause.code === definitionCalledOvertakenCode ? "because other files were deployed at the same time" : "because it has no room for it at the moment";
     return `${saved} The engine has not taken ${which} yet, ${reason}. ${again}`;
   }
-  if (cause instanceof DefinitionRegistrationUndecidedError || cause instanceof DefinitionArtifactIntegrityError || cause instanceof PendingVersionUnreadableError) {
+  const isPopulationGone = cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.EnginePopulationGone;
+  if (isPopulationGone || cause instanceof DefinitionRegistrationUndecidedError || cause instanceof DefinitionArtifactIntegrityError || cause instanceof PendingVersionUnreadableError) {
     return `${saved} The engine has not taken ${which} yet, and waiting alone does not change that: whoever operates this platform has to look at its log. Do not send the file again.`;
   }
   return `${saved} Whether the engine has taken it is not known yet. ${again}`;

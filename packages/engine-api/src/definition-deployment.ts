@@ -167,8 +167,9 @@ export type EngineDeploymentResult =
  * with the called processes it was given then. Only another version of the document takes newer ones.
  */
 export async function registerEngineDeployment(request: EngineDeploymentRequest): Promise<EngineDeploymentResult> {
+  const { host } = request;
   const { answer, callsOthers: calls } = await registration(request);
-  return answer.status !== EngineDeploymentStatus.Registered ? answer : { ...answer, calls: calls ? await callsOf(request.host, answer) : [] };
+  return answer.status !== EngineDeploymentStatus.Registered ? answer : { ...answer, calls: calls ? await callsOf(host, answer) : [] };
 }
 
 /** What a registered deployment calls in others. An answer that does not come is thrown, since the registration can be asked for again. */

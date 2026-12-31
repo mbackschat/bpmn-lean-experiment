@@ -501,13 +501,17 @@ test("a server whose population another version made starts, tells its operator 
       body: await readFile(timerStartSourcePath),
       signal: AbortSignal.timeout(2_000),
     });
-    assert.equal(deploy.status, 500);
+    const { error } = await deploy.json() as Readonly<{ error: Readonly<{ code: string; message: string }> }>;
+    assert.deepEqual([deploy.status, error.code], [409, "versionPending"]);
+    assert.match(error.message, /^Version 1 of `\w+` is saved\. The engine has not taken it yet, and waiting alone does not change that: whoever operates this platform has to look at its log\. Do not send the file again\.$/u);
     assert.equal(await versions(), 1);
     await runtime.close();
     runtime = await createPlatformServer(platformConfig(origin, port, dataDirectory), overrides);
     await runtime.listen();
     assert.equal(await versions(), 1);
-    assert.deepEqual(reports.map(({ route, error }) => [route, error instanceof DiagnosedFailure && error.diagnosis]),
+    // The log names a failure with its causes: a deployment's is that its version stays pending, and why.
+    const causes = (error: unknown): unknown[] => error instanceof Error ? [error, ...causes(error.cause)] : [];
+    assert.deepEqual(reports.map(({ route, error }) => [route, causes(error).find((cause) => cause instanceof DiagnosedFailure)?.diagnosis]),
       [["DefinitionHttpRoutes", FailureDiagnosis.EnginePopulationOtherVersion], ["definitionRegistrationRecovery", FailureDiagnosis.EnginePopulationOtherVersion]]);
     await runtime.close();
     assert.equal((await population.deployments()).length, 0);
@@ -656,7 +660,7 @@ test("stored starts and a pending version that cannot be read are reported once 
       assert.deepEqual(reports.map(({ route, error }) => [route, (error as Error).name]),
         [
           ["confirmedInstanceBootstrap", "ConfirmedProcessInstanceStoredValueError"],
-          ["definitionRegistrationRecovery", "TypeError"],
+          ["definitionRegistrationRecovery", "PendingVersionUnreadableError"],
           ["directStartRecovery", "ConfirmedProcessInstanceStoredValueError"],
         ]);
       assert.deepEqual(

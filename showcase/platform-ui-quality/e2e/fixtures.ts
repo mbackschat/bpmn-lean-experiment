@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import type { Page, Route } from "@playwright/test";
 
+import type { DefinitionCallsResponse } from "../../../platform/contracts/src/definition-calls.ts";
+
 export enum FixtureWorkState {
   Normal = "normal",
   Empty = "empty",
@@ -85,6 +87,15 @@ const tasks = [
   }),
   workTask(4, "Approve customer activation", "occurrence-eu-central-000004", "activation-reviewers", null),
 ] as const;
+
+/** The answer of a version that calls no process of another file and is called by none, which its page shows as nothing. */
+export function noDefinitionCalls(processId: string, version: number): DefinitionCallsResponse {
+  const none = { listed: [], more: 0 };
+  return {
+    processId, version, state: "registered", waitsFor: null, numbers: [{ processId, version, newest: version }],
+    calls: { ...none, changes: none, steps: none }, callersInForce: none, olderCallers: none,
+  };
+}
 
 export async function installPublicApiFixtures(
   page: Page,
@@ -207,6 +218,10 @@ async function fulfillPublicRequest(
   const notices = /^\/api\/v1\/definitions\/([^/]+)\/versions\/(\d+)\/notices$/u.exec(path);
   if (request.method() === "GET" && notices !== null) {
     return json(route, { processId: decodeURIComponent(notices[1]!), version: Number(notices[2]), notices: [] });
+  }
+  const calls = /^\/api\/v1\/definitions\/([^/]+)\/versions\/(\d+)\/calls$/u.exec(path);
+  if (request.method() === "GET" && calls !== null) {
+    return json(route, noDefinitionCalls(decodeURIComponent(calls[1]!), Number(calls[2])));
   }
   if (request.method() === "GET" && path.endsWith("/presentation")) {
     switch (options.presentation ?? FixturePresentationState.Generated) {

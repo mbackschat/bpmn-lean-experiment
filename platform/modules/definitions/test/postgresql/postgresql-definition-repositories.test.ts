@@ -234,6 +234,10 @@ if (baseUrl === undefined) {
     repository.allocateNext = async (...given) => {
       const definition = await allocate(...given);
       allocated.push(`${definition.processId}/${definition.version}`);
+      // Its names refer to the number, which PostgreSQL then lets nobody change.
+      await runtime.query({
+        text: "DELETE FROM bpmn_platform.definition_processes WHERE process_id = $1 AND version = 1", values: [Buffer.from("Damaged_Process", "utf8")],
+      });
       await runtime.query({
         text: `
           UPDATE bpmn_platform.definition_versions SET version = 9007199254740993

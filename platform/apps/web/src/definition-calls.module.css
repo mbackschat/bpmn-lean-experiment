@@ -47,10 +47,3 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-
-.error {
-  border-radius: var(--ui-radius-control);
-  padding: var(--ui-space-3) var(--ui-space-4);
-  background: var(--ui-color-error-surface);
-  color: var(--ui-color-error);
-}

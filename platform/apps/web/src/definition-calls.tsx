@@ -16,22 +16,31 @@ import type { ReactNode } from "react";
 import styles from "./definition-calls.module.css";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { usePagePart } from "./page-part.ts";
+import { readAgainAfterMs, useReadAgain } from "./read-again.ts";
 
 /** Which versions of other files' processes a version calls, and who calls its own. A version with neither shows nothing, as do its first moments. */
 export function DefinitionCalls({ api, definition }: Readonly<{ api: Pick<DefinitionApiClient, "getCalls">; definition: DeployedDefinitionVersion }>) {
-  const { view, load } = usePagePart(useCallback(async () => await api.getCalls(definition), [api, definition]));
-  useEffect(() => { void load(); }, [load]);
+  const { view, load } = useCallsOfVersion(api, definition);
   if (view === null) return null;
   const again = <Button variant={ButtonVariant.Secondary} onPress={() => { void load(); }}>Read the calls again</Button>;
   if (view === "unknown") {
     return (
       <section className={styles.panel} aria-label="Calls between processes">
-        <p className={styles.error} role="alert">What this version calls and which processes call it could not be read.</p>
+        <p role="status">What this version calls and which processes call it could not be read.</p>
         {again}
       </section>
     );
   }
   return <CallsOfVersion answer={view} again={view.state === DefinitionEngineState.Pending ? again : null} />;
+}
+
+/** The calls, read again while the page stands open: sooner while the engine has not taken the version, which ends by itself. */
+export function useCallsOfVersion(api: Pick<DefinitionApiClient, "getCalls">, definition: DeployedDefinitionVersion) {
+  const { view, load, loadAgain } = usePagePart(useCallback(async () => await api.getCalls(definition), [api, definition]));
+  useEffect(() => { void load(); }, [load]);
+  const isAwaited = view !== null && view !== "unknown" && view.state === DefinitionEngineState.Pending;
+  useReadAgain({ isOn: true, readAtMs: null, afterMs: isAwaited ? readAgainAfterMs.waiting : readAgainAfterMs.quiet, read: loadAgain });
+  return { view, load };
 }
 
 export function CallsOfVersion({ answer, again }: Readonly<{ answer: DefinitionCallsResponse; again: ReactNode }>) {

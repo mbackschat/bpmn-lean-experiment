@@ -10,7 +10,7 @@ import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DefinitionApiClient, DefinitionDeploymentInput } from "../src/definitions-api.ts";
 import type { DefinitionWorkspaceProps, VersionNoticesReading } from "../src/definition-workspace.tsx";
-import { pageOf } from "./hook-page.ts";
+import { pageOf, visibleBrowser } from "./hook-page.ts";
 import { build } from "vite";
 
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-ui-kit", "@bpmn-lean/platform-contracts", "@tanstack/react-router"] as const;
@@ -41,7 +41,8 @@ const module = await bundled("../src/deferred-definition-workspace.tsx") as Read
 const { DecisionFileList } = await bundled("../src/definition-decision-files.tsx") as Readonly<{
   DecisionFileList: ComponentType<Readonly<{ answer: DefinitionDecisionFilesResponse }>>;
 }>;
-const { CallsOfVersion } = await bundled("../src/definition-calls.tsx") as Readonly<{
+const { CallsOfVersion, useCallsOfVersion } = await bundled("../src/definition-calls.tsx") as Readonly<{
+  useCallsOfVersion: (api: Pick<DefinitionApiClient, "getCalls">, definition: DeployedDefinitionVersion) => Readonly<{ view: DefinitionCallsResponse | "unknown" | null }>;
   CallsOfVersion: ComponentType<Readonly<{ answer: DefinitionCallsResponse; again: null }>>;
 }>;
 const { LostVersions } = await bundled("../src/lost-versions.tsx") as Readonly<{
@@ -407,6 +408,27 @@ function callsText(answer: Partial<DefinitionCallsResponse>): string {
   assert.doesNotMatch(html, /<button/u, "a person deploys each caller, none is offered for all");
   return html.replaceAll(/<\/(?:p|li|h2|h3)>/gu, "\n").replaceAll(/<[^>]*>/gu, "").replaceAll(/ +/gu, " ");
 }
+
+test("an open page reads the calls again by itself, sooner while the engine has not taken the version, and one failure changes nothing", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  visibleBrowser(t);
+  let [asked, isAway, answer] = [0, false, { ...noCalls, state: "pending" } as DefinitionCallsResponse];
+  const api = { getCalls: async () => { asked += 1; if (isAway) throw new Error("away"); return answer; } };
+  const page = pageOf(() => useCallsOfVersion(api, review));
+  const pass = async (ms: number): Promise<number> => { t.mock.timers.tick(ms); await page.settle(); return asked; };
+  await page.settle();
+  assert.deepEqual([await pass(4_999), await pass(1)], [1, 2]);
+  answer = noCalls;
+  assert.equal(await pass(5_000), 3);
+  assert.equal(page.result.view, noCalls);
+  isAway = true;
+  assert.deepEqual([await pass(29_999), await pass(1), page.result.view], [3, 4, noCalls]);
+  await pass(30_000);
+  assert.equal(page.result.view, "unknown", "a second failure in a row is told");
+  page.leave();
+  t.mock.timers.tick(120_000);
+  assert.equal(asked, 5);
+});
 
 test("a process says first how many still use an older version and what that means, then what deploying again changes", () => {
   assert.equal(callsText({}), "", "one that calls nothing and is not called shows nothing");
