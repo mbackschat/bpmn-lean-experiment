@@ -23,3 +23,11 @@ export function NamedInstance({ instance, openInstance }: Readonly<{ instance: P
     </>
   );
 }
+
+export function ProcessVersion({ process: { processId, version } }: Readonly<{ process: Readonly<{ processId: string; version: number }> }>) {
+  return <><code>{processId}</code> version {version}</>;
+}
+
+export function Instant({ at }: Readonly<{ at: string }>) {
+  return <time dateTime={at}>{new Date(at).toLocaleString()}</time>;
+}

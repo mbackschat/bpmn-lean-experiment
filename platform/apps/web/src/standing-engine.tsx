@@ -7,6 +7,7 @@ import styles from "./failing-instances.module.css";
 import { failingReasonText } from "./failing-instances.tsx";
 import type { FailingInstancesView } from "./failing-instances.tsx";
 import { NamedInstance } from "./named-instance.tsx";
+import { ToldMessage } from "./unanswered-messages.tsx";
 
 const heading = "Messages and new starts stand still";
 
@@ -133,12 +134,12 @@ function Stand({ stand, openInstance }: Readonly<{ stand: PublicEngineStand; ope
     const { what, then } = standText[stand.cause];
     return <p><strong>{what}</strong>{began} {then}</p>;
   }
-  const { instance, others } = stand;
+  const { instance, others, message } = stand;
   return (
     <>
       <p>
         <strong>The engine waits for an instance that does not answer:</strong> <NamedInstance instance={instance} {...(openInstance === undefined ? {} : { openInstance })} />
-        {others === 0 ? null : `, and at least ${others.toLocaleString("en")} more that ${others === 1 ? "does" : "do"} not answer`}.{began}
+        {others === 0 ? null : `, and at least ${others.toLocaleString("en")} more that ${others === 1 ? "does" : "do"} not answer`}.{began}{message === null ? null : <> <ToldMessage message={message} /> waits for this.</>}
       </p>
       <p>
         First wait: an instance also answers late after a new start of the engine Workers, or while they have much to do. The engine goes on by itself once the instance

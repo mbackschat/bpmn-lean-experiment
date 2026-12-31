@@ -12,6 +12,7 @@ import type {
   IngressState,
 } from "./population.js";
 import type { SignalNotices } from "./signal-notices.js";
+import type { ToldMessage, UnansweredMessages } from "./unanswered-messages.js";
 import type { AssembledFor, ChainRegistration, DeploymentAnswer, WaitingRoom } from "./population-registration.js";
 import type { JsonValue, ReachOutcome, TimerVerdict, Wire } from "./port.js";
 import type { DeploymentRequestRecord, KeyShardState, KeyWrites, NewestVersion, RegistryAsk, RegistryRecords } from "./population-keys.js";
@@ -182,6 +183,9 @@ export interface IngressStanding {
   readonly deploymentSinceMs: number | null;
   readonly waiting: WaitingRoom;
   readonly notices: SignalNotices;
+  /** The Message whose receivers it looks for now, `null` while it does something else. */
+  readonly looksFor: ToldMessage | null;
+  readonly unanswered: UnansweredMessages;
 }
 
 /**

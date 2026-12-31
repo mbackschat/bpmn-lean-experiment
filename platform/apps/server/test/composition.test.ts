@@ -163,7 +163,7 @@ test("composes the definition route and closes its HTTP and SQLite owners idempo
     assert.deepEqual(await publication.json(), {
       error: {
         code: "notFound",
-        message: "The Message Start publication was not found.",
+        message: "The Message Start publication was not found. If its request was sent, it may still be under way, also at another server. Send the same PUT again, with the same publication ID: that tells what became of it, whereas another ID can start a second instance.",
       },
     });
     const correlatedMessages = await fetch(

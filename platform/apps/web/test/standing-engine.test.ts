@@ -17,14 +17,14 @@ const { StandingEngineSection, tellsStandingEngine } = await loadSection();
 const part = (over: Partial<PublicStandingEnginePart> = {}): PublicStandingEnginePart =>
   ({ part: "ingress", reason: "failed", count: 1, since: "2026-12-28T00:00:00.000Z", ...over });
 type Ingress = PublicFailingInstances["engine"]["ingress"];
-const standing = (parts: readonly PublicStandingEnginePart[], more = false, ingress: Ingress = { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [] }): View =>
+const standing = (parts: readonly PublicStandingEnginePart[], more = false, ingress: Ingress = { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSince: null }): View =>
   ({ instances: [], unnamed: 0, more: false, engine: { parts, more, ingress } });
-const saying = (...stands: readonly PublicEngineStand[]): View => standing([], false, { known: true, stands, waiting: null, cutSignals: [], failedSignals: [] });
+const saying = (...stands: readonly PublicEngineStand[]): View => standing([], false, { known: true, stands, waiting: null, cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSince: null });
 const render = (view: View, openInstance?: (processInstanceId: string) => void): string =>
   renderToStaticMarkup(createElement(StandingEngineSection, { view, ...(openInstance === undefined ? {} : { openInstance }) })).replaceAll("<!-- -->", "");
 const instance = { processInstanceId: "order-1", definition: { processId: "Order", version: 3, sourceDigest: "a".repeat(64), deploymentId: "d" } } as unknown as NonNullable<Extract<PublicEngineStand, { cause: "instanceSilent" }>["instance"]>;
 /** One stand of each cause, without a time where the engine may keep none. */
-const standOf = (cause: EngineStandCause): PublicEngineStand => cause === EngineStandCause.InstanceSilent ? { cause, since: "2026-12-28T00:00:00.000Z", instance, others: 0 } : { cause, since: null };
+const standOf = (cause: EngineStandCause): PublicEngineStand => cause === EngineStandCause.InstanceSilent ? { cause, since: "2026-12-28T00:00:00.000Z", instance, others: 0, message: null } : { cause, since: null };
 
 test("a standing ingress is told in plain words, with the reason, since when, and what an operator can and must not do", () => {
   const html = render(standing([part()]));
@@ -83,6 +83,10 @@ test("an instance that the engine waits for is named with the way to its page, h
   assert.match(read({ ...silent, others: 1 }), /and at least 1 more that does not answer/u);
   assert.match(read({ ...silent, others: 1_200 }), /and at least 1,200 more that do not answer/u);
   assert.match(read({ ...silent, instance: null }, false), /An instance that the platform cannot name/u);
+  assert.doesNotMatch(one, /waits for this/u, "a Signal waits");
+  const process = { processId: "Payment", version: 2 };
+  for (const [message, text] of [[{ process, messageId: "Message_Paid" }, "Message <code>Message_Paid</code> of <code>Payment</code> version 2 waits for this."],
+    [{ process, messageId: null }, "A Message of <code>Payment</code> version 2 waits for this."], [{ process: null, messageId: null }, "A Message waits for this."]] as const) assert.ok(read({ ...silent, message }).includes(text), text);
   assert.equal(tellsStandingEngine(saying(silent)), true, "the page is not empty");
 });
 
@@ -93,7 +97,7 @@ test("an engine that stands tells by what a completion without an answer is know
 });
 
 test("an engine that did not answer is not said to go on, unless its failing entrance says why it cannot", () => {
-  const silent = { known: false, stands: [], waiting: null, cutSignals: [], failedSignals: [] };
+  const silent = { known: false, stands: [], waiting: null, cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSince: null };
   const html = render(standing([], false, silent));
   assert.match(html, /Whether Messages and new starts go on is not known.*none of its Workers runs.*release cannot continue what an earlier one began.*log of the engine Worker/su);
   assert.doesNotMatch(html, /stand still/u);

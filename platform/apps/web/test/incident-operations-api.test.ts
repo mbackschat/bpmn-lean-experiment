@@ -52,7 +52,7 @@ test("uses exact public routes and accepts only route-specific success statuses"
     incident,
     { state: "indeterminate", actionId: "action-1", interaction: retry },
     { events: [], nextCursor: null },
-    { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [] } } },
+    { instances: [], unnamed: 1, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSince: null } } },
     { withGap: { count: 0, first: [] }, recovery: null, retentionMs: null },
     { count: 4, named: [], nextCursor: "v1.W10", everyInstance: true },
     { count: 4, named: [], nextCursor: null, everyInstance: true },

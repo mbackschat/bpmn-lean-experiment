@@ -177,7 +177,7 @@ test("the instances whose step the engine fails to carry out are told by their o
   const host = await begun();
   const { memo } = (await host.processes.describe(workflowId))!;
   const asked: string[] = [];
-  const ingress = { known: true, stands: [], cutSignals: [], failedSignals: [], waiting: { instances: { held: 0, limit: 8_192 }, addresses: { held: 0, limit: 65_536 } } };
+  const ingress = { known: true, stands: [], cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSinceEpochMs: null, waiting: { instances: { held: 0, limit: 8_192 }, addresses: { held: 0, limit: 65_536 } } };
   const failing: EngineHost["processes"]["failing"] = async (taskQueue) => {
     asked.push(taskQueue);
     return { more: true, chains: [
@@ -210,18 +210,23 @@ test("what the ingress says of itself is told beside the instances, and its sile
     ["host.population.deploymentLost", EngineSignalFailureReason.VersionLost], ["workflow-closed", EngineSignalFailureReason.EndedFromOutside], ["host.population.receiverUnanswered", EngineSignalFailureReason.NoAnswer], ["a code of a later release", EngineSignalFailureReason.StepFailed]] as const;
   assert.deepEqual((await asking(async () => ({ stands: [{ cause: EngineStandCause.StepWaits, sinceMs: 7_000 }], waiting,
     notices: { cut: [{ ...cut, processInstanceId: "ended long ago" }, { ...cut, processInstanceId: null, reached: 890 }],
-      failed: reasons.map(([code]) => ({ ...failed, code })) } }))).ingress, {
+      failed: reasons.map(([code]) => ({ ...failed, code })) }, unanswered: { sinceMs: null, messages: [] } }))).ingress, {
     known: true, stands: [{ cause: EngineStandCause.StepWaits, sinceEpochMs: 7_000 }], waiting, cutSignals: [
       { atEpochMs: 5_000, processInstanceId: "ended long ago", reached: 1_000 },
       { atEpochMs: 5_000, processInstanceId: null, reached: 890 },
-    ], failedSignals: reasons.map(([, reason]) => ({ ...line, reason })) });
+    ], failedSignals: reasons.map(([, reason]) => ({ ...line, reason })), unansweredMessages: [], unansweredSinceEpochMs: null });
   const { memo } = (await host.processes.describe(workflowId))!;
-  const waits = async (named: typeof memo) => (await asking(async () => ({ stands: [{ cause: EngineStandCause.InstanceSilent, sinceMs: 7_000, chain: { workflowId, memo: named }, others: 2 }],
-    waiting, notices: { cut: [], failed: [] } }))).ingress.stands;
-  assert.deepEqual(await waits(memo), [{ cause: EngineStandCause.InstanceSilent, sinceEpochMs: 7_000, processInstanceId: "incident-instance", others: 2 }]);
-  assert.deepEqual(await waits(null), [{ cause: EngineStandCause.InstanceSilent, sinceEpochMs: 7_000, processInstanceId: null, others: 2 }]);
+  const waits = async (named: typeof memo) => (await asking(async () => ({ stands: [{ cause: EngineStandCause.InstanceSilent, sinceMs: 7_000, chain: { workflowId, memo: named }, others: 2, message: { deploymentId: 4, messageId: "M" } }],
+    waiting, notices: { cut: [], failed: [] }, unanswered: { sinceMs: null, messages: [] } }))).ingress.stands;
+  assert.deepEqual(await waits(memo), [{ cause: EngineStandCause.InstanceSilent, sinceEpochMs: 7_000, processInstanceId: "incident-instance", others: 2, message: { deploymentId: 4, messageId: "M" } }]);
+  assert.deepEqual(await waits(null), [{ cause: EngineStandCause.InstanceSilent, sinceEpochMs: 7_000, processInstanceId: null, others: 2, message: { deploymentId: 4, messageId: "M" } }]);
+  const refused = { deploymentId: 4, messageId: "M", refused: 2, firstMs: 1_000, lastMs: 5_000, answeredMs: null };
+  const { unansweredMessages, unansweredSinceEpochMs } = (await asking(async () => ({ stands: [], waiting, notices: { cut: [], failed: [] }, unanswered: { sinceMs: 500, messages: [
+    { ...refused, chain: { workflowId, memo } }, { ...refused, messageId: null, answeredMs: 6_000, chain: { workflowId, memo: null } }] } }))).ingress;
+  const told = { processInstanceId: "incident-instance", deploymentId: 4, messageId: "M", refused: 2, firstEpochMs: 1_000, lastEpochMs: 5_000, answeredEpochMs: null };
+  assert.deepEqual([unansweredSinceEpochMs, unansweredMessages], [500, [told, { ...told, processInstanceId: null, messageId: null, answeredEpochMs: 6_000 }]]);
   const silent = new Error("no Worker answers");
-  assert.deepEqual(await asking(() => Promise.reject(silent)), { parts: [], more: false, ingress: { known: false, stands: [], waiting: null, cutSignals: [], failedSignals: [] } });
+  assert.deepEqual(await asking(() => Promise.reject(silent)), { parts: [], more: false, ingress: { known: false, stands: [], waiting: null, cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSinceEpochMs: null } });
   assert.deepEqual(reported, [silent]);
 });
 
@@ -443,7 +448,7 @@ test("a release's lost answer is thrown, a chain without room is not taken, and 
 test("no code that the host refuses a start or a step with is told as a step that failed by chance", async () => {
   const host = await begun();
   const reasonOf = async (code: string) => {
-    const standing: EngineHost["population"]["standing"] = async () => ({ stands: [], waiting: null, notices: { cut: [], failed: [
+    const standing: EngineHost["population"]["standing"] = async () => ({ stands: [], waiting: null, unanswered: { sinceMs: null, messages: [] }, notices: { cut: [], failed: [
       { deploymentId: 1, elementId: "Begin", code, count: 1, firstMs: 1, lastMs: 1, senderId: "S", receiver: { kind: "start", processId: "Order" } }] } });
     const { engine } = await failingEngineInstances({ ...host, population: Object.assign(Object.create(host.population) as EngineHost["population"], { standing }) });
     return engine.ingress.failedSignals[0]?.reason;

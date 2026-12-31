@@ -23,6 +23,7 @@ import {
   MessageStartPublicationRefusedError,
   MessageStartPublicationState,
   MessageStartPublicationProgramChangedError,
+  MessageStartPublicationUnderWayError,
   MessageStartPublicationUnregisteredError,
   MessageStartPublicationValidationError,
 } from "./message-start-publication-contracts.js";
@@ -74,6 +75,8 @@ type FreshReading = Readonly<{
 export class MessageStartPublicationService {
   readonly #dependencies: MessageStartPublicationServiceDependencies;
   readonly #reportFailure: FailureReport;
+  /** How many requests of each publication this process has under way, those included whose caller got no answer in time. No other server knows of them. */
+  readonly #underWay = new Map<string, number>();
 
   constructor(dependencies: MessageStartPublicationServiceDependencies) {
     this.#dependencies = dependencies;
@@ -86,6 +89,17 @@ export class MessageStartPublicationService {
   ): Promise<PutMessageStartPublicationResult> {
     requirePublicationId(publicationId);
     const request = clonePutMessageStartPublicationRequest(input);
+    this.#underWay.set(publicationId, (this.#underWay.get(publicationId) ?? 0) + 1);
+    try {
+      return await this.#put(publicationId, request);
+    } finally {
+      const others = this.#underWay.get(publicationId)! - 1;
+      if (others === 0) this.#underWay.delete(publicationId);
+      else this.#underWay.set(publicationId, others);
+    }
+  }
+
+  async #put(publicationId: string, request: PutMessageStartPublicationRequest): Promise<PutMessageStartPublicationResult> {
     const previous = await this.#dependencies.publications.get(publicationId);
     if (previous !== null) {
       return { created: false, publication: await this.#answer(previous, request) };
@@ -136,10 +150,15 @@ export class MessageStartPublicationService {
     return { start: { publicationId, ...target, intent: prepared.intent }, request: prepared.request };
   }
 
-  /** The publication as far as it can be told now; one whose address another start holds is none. */
+  /**
+   * The publication as far as it can be told now; one whose address another start holds is none. Throws where nothing is
+   * stored and a request for it had not ended as the look began, or has not now: it asks the engine before it stores the publication.
+   */
   async get(publicationId: string): Promise<MessageStartPublication | null> {
     requirePublicationId(publicationId);
+    const wasUnderWay = this.#underWay.has(publicationId);
     const record = await this.#dependencies.publications.get(publicationId);
+    if (record === null && (wasUnderWay || this.#underWay.has(publicationId))) throw new MessageStartPublicationUnderWayError();
     if (record === null || record.state === MessageStartPublicationState.AddressTaken) return null;
     try {
       return projectMessageStartPublication(await this.#settle(record));

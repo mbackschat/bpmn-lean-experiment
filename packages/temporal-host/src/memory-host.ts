@@ -76,6 +76,7 @@ import type { DeploymentRequestRecord } from "./population-keys.js";
 import type { RegistrationRefusalCode } from "./population-registry.js";
 import { MemoryPopulation, type PopulationChain, type PopulationChains } from "./population-memory.js";
 import { noNotices } from "./signal-notices.js";
+import { noUnanswered } from "./unanswered-messages.js";
 import { MemoryTimers, type MemoryTimerHost } from "./timer-memory.js";
 import { populationPort } from "./population-port.js";
 import { configurationConflict, populationCapacity } from "./population.js";
@@ -361,7 +362,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       // It waits for nothing: a step that fails here throws to its caller. Asking creates no population.
       standing: async () => {
         const ingress = this.#populations.get(name)?.driver.ingress ?? null;
-        return { stands: [], waiting: ingress === null ? null : waitingRoom(ingress), notices: ingress?.notices ?? noNotices };
+        return { stands: [], waiting: ingress === null ? null : waitingRoom(ingress), notices: ingress?.notices ?? noNotices, unanswered: noUnanswered };
       },
       // Its population lives and ends with the process, so one name is enough, and nothing it could lose is told.
       sighting: async () => this.#populations.has(name)
