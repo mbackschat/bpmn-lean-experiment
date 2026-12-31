@@ -5,7 +5,7 @@ import { undecidedStartRetrySeconds } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion, ProcessInstanceStartResult } from "@bpmn-lean/platform-contracts";
 
 import { DefinitionStartAttempts, keepFailingStart, repeatStartHere, undecidedStart, undecidedStartRepeats } from "../src/definition-start-attempt.ts";
-import { rememberedRequests } from "../src/open-requests.ts";
+import { OpenRequestKind, OpenRequests, rememberedRequests } from "../src/open-requests.ts";
 import { DefinitionApiClient, DefinitionApiError } from "../src/definitions-api.ts";
 import { adviseUnlessRefused, lookBeforeDeployingAgain } from "../src/definition-submission-advice.ts";
 
@@ -206,4 +206,20 @@ test("a rejection does not end a start whose first sending may still be on its w
 test("a start that the server could not read as a command says only why, as nothing was started", async () => {
   const attempts = new DefinitionStartAttempts(() => "start-1");
   assert.equal(await attempts.start(answering(422, "invalidRequest"), definition, valued("a")).then(() => null, messageOf), "The server's message.");
+});
+
+test("an undecided start whose repeat by the page is rejected keeps its identity, also over a reload", async () => {
+  let kept: string | null = null;
+  const storage = { getItem: () => kept, setItem: (_key: string, value: string) => { kept = value; } };
+  let sendings = 0;
+  let isEarlierOpen = false;
+  const api = {
+    start: async (): Promise<ProcessInstanceStartResult> => {
+      if ((sendings += 1) === 1) throw new DefinitionApiError(503, "startUndecided", "It cannot be confirmed yet.");
+      return rejected;
+    },
+  };
+  const attempts = new DefinitionStartAttempts(() => "start-1", async () => undefined, new OpenRequests(storage));
+  await attempts.start(api, definition, valued("a"), undefined, () => { isEarlierOpen = true; });
+  assert.deepEqual([new OpenRequests(storage).open(OpenRequestKind.Start, definition).map(({ id }) => id), isEarlierOpen], [["start-1"], true]);
 });

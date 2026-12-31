@@ -96,6 +96,7 @@ type Drawn = Readonly<{
   children?: ReactNode;
   onChange?: (event: object) => void;
   onPress?: () => void;
+  onClick?: (event: Readonly<{ detail: number }>) => void;
   type?: string;
   ref?: unknown;
   afterwards?: unknown;
@@ -107,23 +108,30 @@ function elementsOf(node: ReactNode): readonly Drawn[] {
 }
 
 /** The panel on a page that draws nothing, with a server that answers every start at once, and the identities that it was sent. */
-function startPage() {
+function startPage(answered: (startId: string) => Promise<ProcessInstanceStartResult> = async (startId) =>
+  ({ status: "started", contentCompared: true, instance: { processInstanceId: `instance-of-${startId}`, definition } })) {
   const sent: string[] = [];
   let made = 0;
   const attempts = new DefinitionStartAttempts(() => `start-${made += 1}`);
   const api = {
     start: async (_definition: DeployedDefinitionVersion, startId: string): Promise<ProcessInstanceStartResult> => {
       sent.push(startId);
-      return { status: "started", contentCompared: true, instance: { processInstanceId: `instance-of-${startId}`, definition } };
+      return await answered(startId);
     },
   };
   const page = pageOf(() => (module.DefinitionStartPanel as (props: object) => ReactElement)({ api, attempts, definition }));
-  const button = (label: string): Drawn | undefined => elementsOf(page.result).find(({ children, onPress }) => onPress !== undefined && children === label);
+  const button = (label: string): Drawn | undefined => elementsOf(page.result).find(({ children, onPress, onClick }) => (onPress ?? onClick) !== undefined && children === label);
   const press = async (label: string): Promise<void> => {
-    button(label)!.onPress!();
+    const { onPress, onClick } = button(label)!;
+    if (onPress !== undefined) onPress();
+    else onClick!({ detail: 1 });
     await page.settle();
   };
-  return { page, sent, button, press };
+  const enterKey = async (value: string): Promise<void> => {
+    elementsOf(page.result).find(({ type, onChange }) => type === "text" && onChange !== undefined)!.onChange!({ currentTarget: { value } });
+    await page.settle();
+  };
+  return { page, sent, button, press, enterKey, markup: () => renderToStaticMarkup(page.result), attempts };
 }
 
 test("a press after the answer, as the second click of a double click or a held key gives, starts no second instance", async () => {
@@ -140,20 +148,128 @@ test("a press after the answer, as the second click of a double click or a held 
   page.leave();
 });
 
-test("another instance is started after “Start another”, or with a changed value", async () => {
-  const { page, sent, button, press } = startPage();
+test("“Start another” starts one more at once, and a changed value starts on the first press", async () => {
+  const { page, sent, button, press, enterKey } = startPage();
   assert.equal(button("Start another"), undefined);
   await press("Start version 1");
   await press("Start another");
-  assert.equal(button("Start version 1")!["aria-disabled"], undefined);
-  assert.equal(button("Start another"), undefined);
-  await press("Start version 1");
   assert.deepEqual(sent, ["start-1", "start-2"]);
-  elementsOf(page.result).find(({ type, onChange }) => type === "text" && onChange !== undefined)!.onChange!({ currentTarget: { value: "4711" } });
-  await page.settle();
+  assert.equal(button("Start version 1")!["aria-disabled"], true);
+  await enterKey("4711");
+  assert.equal(button("Start another"), undefined);
   await press("Start version 1");
   await press("Start version 1");
   assert.deepEqual(sent, ["start-1", "start-2", "start-3"]);
+  page.leave();
+});
+
+/** A server that answers when the test says so. */
+function held() {
+  const waiting: ((result: ProcessInstanceStartResult) => void)[] = [];
+  return {
+    answered: (): Promise<ProcessInstanceStartResult> => new Promise((resolve) => { waiting.push(resolve); }),
+    answer: () => { waiting.shift()!({ status: "started", contentCompared: true, instance: { processInstanceId: "I", definition } }); },
+  };
+}
+
+/** A start goes only after the digest of its values was computed, which takes longer than a turn of the page. */
+const sending = async (page: Readonly<{ settle: () => Promise<void> }>): Promise<void> => {
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  await page.settle();
+};
+
+test("“Start another” takes neither the second click of a pair nor a press while a start is under way", async () => {
+  const server = held();
+  const { page, sent, button } = startPage(server.answered);
+  button("Start version 1")!.onPress!();
+  await sending(page);
+  server.answer();
+  await sending(page);
+  const another = button("Start another")!.onClick!;
+  another({ detail: 2 });
+  await sending(page);
+  assert.equal(sent.length, 1);
+  another({ detail: 1 });
+  another({ detail: 1 });
+  await sending(page);
+  button("Start another")!.onClick!({ detail: 1 });
+  await sending(page);
+  assert.equal(sent.length, 2);
+  server.answer();
+  await sending(page);
+  // A key on the button has no count of clicks.
+  button("Start another")!.onClick!({ detail: 0 });
+  await sending(page);
+  assert.equal(sent.length, 3);
+  page.leave();
+});
+
+test("the explanation of a waiting button stands in a region that was there before it, and so is announced", async () => {
+  const { page, press, markup } = startPage();
+  assert.match(markup(), /role="status"><\/div>/u);
+  await press("Start version 1");
+  assert.match(markup(), /role="status"><p [^>]*>So that a double click starts nothing twice/u);
+  page.leave();
+});
+
+test("a failed start of other values leaves no button waiting without a way on", async () => {
+  let isAway = false;
+  const { page, sent, button, press, enterKey } = startPage(async () => {
+    if (isAway) throw new Error("Failed to fetch");
+    return { status: "started", contentCompared: true, instance: { processInstanceId: "I", definition } };
+  });
+  await press("Start version 1");
+  await enterKey("4711");
+  isAway = true;
+  await press("Start version 1");
+  await enterKey("");
+  isAway = false;
+  assert.ok(button("Start version 1")!["aria-disabled"] === undefined || button("Start another") !== undefined, "a waiting button comes with its way on");
+  assert.equal(sent.length, 2);
+  page.leave();
+});
+
+test("where “Start another” gets no instance, the Start button takes its press again", async () => {
+  let isAway = false;
+  const { page, sent, button, press } = startPage(async () => {
+    if (isAway) throw new Error("Failed to fetch");
+    return { status: "started", contentCompared: true, instance: { processInstanceId: "I", definition } };
+  });
+  await press("Start version 1");
+  isAway = true;
+  await press("Start another");
+  assert.deepEqual([button("Start another"), button("Start version 1")!["aria-disabled"]], [undefined, undefined]);
+  await press("Start version 1");
+  assert.deepEqual(sent, ["start-1", "start-2", "start-2"], "the same values ask after the same start");
+  page.leave();
+});
+
+test("a start that is answered after another version was shown leaves its request for the panel that is mounted then", async () => {
+  const server = held();
+  const { page, button, attempts } = startPage(server.answered);
+  await page.settle();
+  button("Start version 1")!.onPress!();
+  await sending(page);
+  page.leave();
+  const other = pageOf(() => (module.DefinitionStartPanel as (props: object) => ReactElement)({ api: {}, attempts, definition: { ...definition, version: 2 } }));
+  await other.settle();
+  other.leave();
+  server.answer();
+  await sending(other);
+  assert.equal(attempts.requests.open("start", definition).length, 1);
+});
+
+test("a rejected repeat says of itself that it started nothing", async () => {
+  let isAway = true;
+  const { page, press, markup } = startPage(async () => {
+    if (isAway) throw new Error("Failed to fetch");
+    return { status: "rejected", definition, failure: { code: "definition-not-deployed", evidence: "not registered" } };
+  });
+  await press("Start version 1");
+  isAway = false;
+  await press("Start version 1");
+  assert.match(markup(), /This repeat started nothing/u);
+  assert.doesNotMatch(markup(), /Process instance not started/u);
   page.leave();
 });
 

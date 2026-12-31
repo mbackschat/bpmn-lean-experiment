@@ -41,6 +41,7 @@ export function DefinitionStartPanel({
   const [result, setResult] = useState<ProcessInstanceStartResult | null>(null);
   const [starting, setStarting] = useState(false);
   const [undecided, setUndecided] = useState(false);
+  const [isRepeat, setRepeat] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [inputs, setInputs] = useState<readonly (DefinitionStartInput & Readonly<{ id: number }>)[]>([]);
   const [businessKey, setBusinessKey] = useState("");
@@ -50,6 +51,7 @@ export function DefinitionStartPanel({
   const isTimed = definition.startCapabilities.timerStarts.length > 0;
   const addInputButton = useRef<HTMLButtonElement>(null);
   const startButton = useRef<HTMLButtonElement>(null);
+  const anotherButton = useRef<HTMLButtonElement>(null);
   const businessKeyField = useRef<HTMLInputElement>(null);
   const startPending = useRef(false);
   const automaticNavigation = useRef(new LatestRequest());
@@ -58,21 +60,28 @@ export function DefinitionStartPanel({
   const typed = JSON.stringify([businessKey, inputs.map(({ name, value }) => [name, value])]);
   const isSpent = spent.isSpentOn(typed);
   useEffect(() => () => { automaticNavigation.current.invalidate(); }, []);
+  /** This mounting of the panel, which stays the same while the panel is only hidden. */
+  const [panel] = useState(() => ({}));
+  useEffect(() => { attempts.requests.show(OpenRequestKind.Start, panel); }, [attempts, panel]);
   const alphaStart = resolveMuePreviewAlphaStart(definition);
   const showcase = findProcessShowcase(definition);
   const preset = showcase?.showcase?.start ?? alphaStart?.command ?? null;
 
-  async function start(): Promise<void> {
-    if (startPending.current || spent.refuses(typed)) return;
+  async function start(isAnother = false): Promise<void> {
+    // “Start another” sends the values once more, which the Start button refuses.
+    if (startPending.current || (!isAnother && spent.refuses(typed))) return;
     startPending.current = true;
     const navigationGeneration = automaticNavigation.current.begin();
     setStarting(true);
     setError(null);
     setResult(null);
+    setRepeat(false);
+    let isStarted = false;
     try {
-      const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset, businessKey), () => { setUndecided(true); });
+      const started = await attempts.start(api, definition, prepareDefinitionStartCommand(inputs, preset, businessKey), () => { setUndecided(true); }, () => { setRepeat(true); });
       setResult(started);
-      if (started.status === ProcessInstanceStartStatus.Started) spent.spend(typed);
+      isStarted = started.status === ProcessInstanceStartStatus.Started;
+      if (isStarted) spent.spend(typed);
       // An instance whose start data could not be verified is not opened by itself: its warning stands here.
       if (started.status === ProcessInstanceStartStatus.Started && started.contentCompared && showcase?.showcase?.mode === "guided"
         && automaticNavigation.current.isCurrent(navigationGeneration)) {
@@ -81,6 +90,11 @@ export function DefinitionStartPanel({
     } catch (cause: unknown) {
       setError(cause instanceof Error ? cause.message : "Unknown platform failure");
     } finally {
+      if (!isStarted) {
+        // Without an instance the Start button takes its press again, and “Start another” goes with its reason.
+        spent.again();
+        if (isAnother && anotherButton.current !== null && anotherButton.current === globalThis.document?.activeElement) startButton.current?.focus();
+      }
       startPending.current = false;
       setStarting(false);
       setUndecided(false);
@@ -99,6 +113,15 @@ export function DefinitionStartPanel({
         <Button ref={startButton} variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} {...(isTimed || isSpent ? { "aria-describedby": `${isTimed ? besideTimer : ""} ${isSpent ? startAnother : ""}`.trim() } : {})} {...(isSpent ? { "aria-disabled": true } : {})} onPress={() => { void start(); }}>
           {starting ? "Starting…" : `Start version ${definition.version}`}
         </Button>
+      </div>
+      <div className={styles.waiting} role="status">
+        {isSpent ? <>
+          <p id={startAnother}>So that a double click starts nothing twice, the Start button now waits. “Start another” starts one more instance with the same business key and values.</p>
+          {/* A click and not a press, since only a click says which of a quick series it is; a key has no count. */}
+          <Button ref={anotherButton} variant={ButtonVariant.Secondary} {...(starting ? { "aria-disabled": true } : {})} onClick={(event) => {
+            if (event.detail <= 1) void start(true);
+          }}>Start another</Button>
+        </> : null}
       </div>
       <OpenRequestNotice requests={attempts.requests} kind={OpenRequestKind.Start} definition={definition} afterwards={businessKeyField} />
       {undecided ? <p role="status">{stillAsking}</p> : null}
@@ -163,7 +186,7 @@ export function DefinitionStartPanel({
         </div>
       )}
       {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
-      <StartResult result={result} />
+      <StartResult result={result} isRepeat={isRepeat} />
       {result?.status === ProcessInstanceStartStatus.Started ? (
         <div className={styles.nextSteps}>
           <h3>What happens next</h3>
@@ -173,14 +196,6 @@ export function DefinitionStartPanel({
             <p>{showcase?.showcase?.mode === "guided" ? "The showcase host supplies simulated participants and services. " : ""}Open this instance to see its current state, diagram and History.</p>
           )}
           {onOpenInstance === undefined ? null : <Button onPress={() => onOpenInstance(result.instance, !result.contentCompared)}>View instance in Operations</Button>}
-          {isSpent ? <>
-            <p id={startAnother}>So that a double click starts nothing twice, the Start button now waits: for another instance with the same business key and values, select “Start another” first.</p>
-            <Button variant={ButtonVariant.Secondary} onPress={() => {
-              spent.again();
-              // This button goes away, so the focus moves to the one it armed.
-              startButton.current?.focus();
-            }}>Start another</Button>
-          </> : null}
         </div>
       ) : null}
     </section>
@@ -188,7 +203,7 @@ export function DefinitionStartPanel({
 }
 
 /** What became of the start; an instance whose own start data the platform does not know is told as such. */
-export function StartResult({ result }: Readonly<{ result: ProcessInstanceStartResult | null }>) {
+export function StartResult({ result, isRepeat = false }: Readonly<{ result: ProcessInstanceStartResult | null; isRepeat?: boolean }>) {
   if (result === null) {
     return null;
   }
@@ -207,7 +222,7 @@ export function StartResult({ result }: Readonly<{ result: ProcessInstanceStartR
     case ProcessInstanceStartStatus.Rejected:
       return (
         <div className={`${styles.result} ${styles.rejected}`} aria-live="polite">
-          <strong>Process instance not started</strong>
+          <strong>{isRepeat ? "This repeat started nothing" : "Process instance not started"}</strong>
           <span>{result.definition.processId}, version {result.definition.version}</span>
           <code>{result.failure.code}</code>
           <p>{result.failure.evidence}</p>

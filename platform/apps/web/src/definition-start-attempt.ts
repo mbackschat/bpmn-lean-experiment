@@ -65,13 +65,14 @@ export class DefinitionStartAttempts {
 
   /**
    * Starts one instance, and repeats the start a few times by itself while the server does not know its outcome yet, which it tells
-   * `onUndecided` before each repeat.
+   * `onUndecided` before each repeat. `onEarlierOpen` tells that a rejection leaves an earlier sending of the start open.
    */
   async start(
     api: Pick<DefinitionApiClient, "start">,
     definition: DeployedDefinitionVersion,
     command: DefinitionVersionStartCommand,
     onUndecided: () => void = () => undefined,
+    onEarlierOpen: () => void = () => undefined,
   ): Promise<ProcessInstanceStartResult> {
     const sending = await this.requests.send({ kind: OpenRequestKind.Start, definition, values: JSON.stringify(command) }, this.#createStartId);
     const { id: startId, sentBefore } = sending;
@@ -92,8 +93,10 @@ export class DefinitionStartAttempts {
     }
     if (result.status !== ProcessInstanceStartStatus.Rejected) sending.decided();
     // An earlier sending of this start may still be on its way, and the rejection of a later one says nothing of it.
-    else if (sentBefore) sending.unanswered();
-    else sending.answered();
+    else if (sentBefore || sendings > 1) {
+      sending.unanswered();
+      onEarlierOpen();
+    } else sending.answered();
     return result;
   }
 
