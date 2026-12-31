@@ -108,6 +108,23 @@ export function runIsClosing(error: unknown): boolean {
   return false;
 }
 
+/** The gRPC status FAILED_PRECONDITION, which the SDK does not repeat. */
+const failedPrecondition = 9;
+/** How the message begins with which the server refuses the first Update beyond `history.maxTotalUpdates` (Server 1.31.2, `temporal-premises.temporal-test.ts`). */
+const updatesSpentMessage = "The limit on the total number of distinct updates in this workflow has been reached";
+
+/**
+ * Whether the server refused an Update since its Run accepted all the 2,000 one takes. It says so before it hands the Update to
+ * the Run, which so knows nothing of it; the next Run takes Updates again. Over a Worker's connection the SDK leaves `details`
+ * empty (`runIsClosing`), so the message is read there.
+ */
+export function updatesSpent(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (isGrpcServiceError(cause)) return cause.code === failedPrecondition && (cause.details || cause.message).includes(updatesSpentMessage);
+  }
+  return false;
+}
+
 /**
  * The SDK's default interceptor, which repeats a request, telling the call's record of each transmission it repeats. A
  * request of a call or of work (`send-limit.ts`) that has a time ends with it: it is not begun later, no repeat is waited

@@ -130,6 +130,7 @@ import {
   fullRun,
   historyFence,
   placeFence,
+  populationFence,
   textPage,
   updateFence,
   type RunUsage,
@@ -515,9 +516,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   setHandler(emitSettledUpdate, counted((revision: number) => {
     held = { ...held, emits: held.emits.filter((emit) => emit.revision !== revision) };
   }));
+  // A wake that is refused is not missed: the chain's own Timer offers again.
   setHandler(emitWakeUpdate, counted((wake: EmitWake) => {
     offers = handedBack(offers, wake);
-  }));
+  }), { validator: (_wake: EmitWake) => { refuseBeyond(populationFence(accepted)); } });
   setHandler(publicationQuery, (afterRevision, limit) => readPage(log, afterRevision, limit));
   /** Whether the Run's start committed nothing, so a `settle` waiting for it answers that it did not. */
   let notStarted = false;
@@ -567,6 +569,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     commitJudged(judged);
     return judged.answer;
   };
+  /** `outcome` with the deployment whose step failed. */
+  const named = <O extends { readonly kind: string }>(outcome: O): O => outcome.kind === "failed" && scope !== null ? { ...outcome, deploymentId: scope.deploymentId } : outcome;
   setHandler(populationDeliverUpdate, counted(async ({ reach, deliveryId, delivery }: PopulationDelivery) => {
     // One that is there before the start's verdict waits for it; a start that committed nothing leaves nobody to reach.
     if (instance === null && !notStarted) await condition(() => instance !== null || notStarted);
@@ -578,18 +582,24 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       const step = populationPort.populationReach(program, instance.state, delivery, instant());
       return step.kind === "skipped" ? step : reached(deliveryId, step, origin);
     })();
-    const outcome = judged.kind === "failed" && scope !== null ? { ...judged, deploymentId: scope.deploymentId } : judged;
+    const outcome = named(judged);
     if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
     return told(outcome, reach);
   }), {
     // The ingress performs what a delivery throws at once, before a hand-off of an earlier step that stands in its queue
     // or is still on its way there. So a step that throws waits for those: the ingress performs them and delivers again.
     validator: ({ deliveryId, delivery, performing }: PopulationDelivery) => {
+      const full = populationFence(accepted);
       const owed = held.emits.find(({ revision }) => performing === null || revision > performing);
-      if (owed === undefined || instance === null || over() || delivered(deliveryId) !== undefined) return;
-      if (derivedRefusal(frame, { kind: InputOrigin.Delivery, deliveryId }, delivery) !== null) return;
-      const step = populationPort.populationReach(program, instance.state, delivery, instant());
-      if (step.kind !== "committed" || populationPort.intentsOf(program, step.state).length === 0) return;
+      if ((full === null && owed === undefined) || instance === null || over() || delivered(deliveryId) !== undefined) return;
+      const step = derivedRefusal(frame, { kind: InputOrigin.Delivery, deliveryId }, delivery) ??
+        populationPort.populationReach(program, instance.state, delivery, instant());
+      // A full Run gives the answer with its refusal, which keeps none: nothing changed, and only the ingress remembers it.
+      if (full !== null) {
+        const code = capacityCode(full);
+        throw rejection(code, step.kind === "committed" ? named({ kind: "failed", failure: populationPort.capacityFailure(code) }) : named(step));
+      }
+      if (owed === undefined || step.kind !== "committed" || populationPort.intentsOf(program, step.state).length === 0) return;
       throw rejection(earlierEmitOwed, { revision: owed.revision, commandId: owed.commandId, count: owed.held.intents.length } satisfies OwedEmit);
     },
   });
@@ -669,9 +679,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    * full Run takes only an input that ends its instance, whatever its kind, since that withdraws the Activity the Run
    * waits for. The state cannot change between this and the handler: the SDK runs the handler up to its first `await` in
    * the job that ran the validator (1.27.0, `internals.ts`, `doUpdate`). So a chain takes one input past the marks. It
-   * adds one Update to a Run in which callers otherwise use 1,500 of the 2,000 Temporal takes (`history.maxTotalUpdates`),
-   * and one Event for each Activity and Timer it withdraws, at most 32 and 96, and a few more to one past 16,000, which
-   * Temporal ends at 51,200 (`limit.historyCount.error`; Server 1.31.2, `common/dynamicconfig/constants.go`).
+   * adds one Update to a Run in which callers otherwise use 1,500, and the population 1,900, of the 2,000 Temporal takes
+   * (`history.maxTotalUpdates`), and one Event for each Activity and Timer it withdraws, at most 32 and 96, and a few more
+   * to one past 16,000, which Temporal ends at 51,200 (`limit.historyCount.error`; Server 1.31.2, `common/dynamicconfig/constants.go`).
    */
   const takes = (route: Route, stimulus: JsonValue): void => {
     const full = fullRun(taken, usage());

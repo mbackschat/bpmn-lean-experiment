@@ -30,6 +30,11 @@ export const chainCapacity = {
   /** Canonical bytes of the publication batches one Run retains. */
   retainedPublicationBytes: 2 * MiB,
   updatesPerRun: 1_500,
+  /**
+   * The Updates at which a Run takes nothing new from its population either (`populationFence`). The 100 that are left of the
+   * 2,000 Temporal takes (`history.maxTotalUpdates`) are for the input that ends the instance and for a refused registration.
+   */
+  populationUpdatesPerRun: 1_900,
   updatesInFlight: 8,
   /** Service steps with an Activity at a time; the further ones wait in a line (`effect-slots.ts`). */
   pendingActivities: 32,
@@ -266,6 +271,14 @@ export function eventBudget(derived: number, override: number | null): number {
  */
 export function updateFence(accepted: number, inFlight: number): CapacityBound | null {
   return accepted >= chainCapacity.updatesPerRun ? CapacityBound.Updates : placeFence(inFlight);
+}
+
+/**
+ * The refusal of a new delivery and of a wake before Temporal accepts it, which so costs the Run no Update. A Run comes this far
+ * only while something it waits for keeps it from continuing as new, and the whole population would wait with it for an answer.
+ */
+export function populationFence(accepted: number): CapacityBound | null {
+  return accepted >= chainCapacity.populationUpdatesPerRun ? CapacityBound.Updates : null;
 }
 
 /** At most `updatesInFlight` caller Updates, a `settle` included, run at once. */

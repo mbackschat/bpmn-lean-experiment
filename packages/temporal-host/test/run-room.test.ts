@@ -118,8 +118,8 @@ const beside = (): Promise<JsonValue> => model(user("B"), user("U"), service("S"
 const alone = (): Promise<JsonValue> => model(user("U"), flows(["Start", "U"], ["U", "End"]));
 
 /** An instance in its second Run, which `B`'s completion led to, and whose Activity for `S` does not answer. */
-async function hanging(program = beside()): Promise<Chain & { readonly first: CommandResult | Error | null }> {
-  const chain = await open(await program);
+async function hanging(program = beside(), population = false): Promise<Chain & { readonly first: CommandResult | Error | null }> {
+  const chain = await open(await program, population);
   chain.settings.suggests = true;
   const first = await chain.send(completing("B"));
   assert.equal(outcome(first), "committed");
@@ -240,6 +240,35 @@ for (const [mark, reach] of marks) {
     assert.deepEqual([chain.snapshot().revision, chain.asked.length], [revision, 1], "the late answer is dropped");
   });
 }
+
+test("past the Updates its population may send it a Run refuses a delivery and a wake without taking them, and still takes a cancellation", async (context) => {
+  const chain = await hanging(beside(), true);
+  const table = chainCapacity as { updatesPerRun: number; populationUpdatesPerRun: number };
+  const { updatesPerRun, populationUpdatesPerRun } = table;
+  context.after(() => { Object.assign(table, { updatesPerRun, populationUpdatesPerRun }); });
+  assert.equal(outcome(await chain.send(small(0))), "unsupported");
+  Object.assign(table, { updatesPerRun: chain.run().updates.size, populationUpdatesPerRun: chain.run().updates.size + 3 });
+  const sent = async (name: string, given: unknown): Promise<unknown> => {
+    let told: unknown = null;
+    void chain.temporal.as("the ingress", () => chain.temporal.client().workflow.getHandle("W").executeUpdate(name, { args: [given] }))
+      .then((answer) => { told = answer; }, (error: { readonly cause?: { readonly message?: string; readonly details?: readonly unknown[] } }) => { told = [error.cause?.message, error.cause?.details]; });
+    await chain.quiet();
+    return told;
+  };
+  const delivery = (deliveryId: string) => sent("populationDeliver", { reach: "a reach", deliveryId, performing: null,
+    delivery: { signal: { address: { tag: "named", name: "Z" }, variables: [], issuer: { tag: "command", commandId: deliveryId }, target: occurrence("nobody") } } });
+  const skipped = { outcome: { kind: "skipped" }, handOver: null };
+  for (const id of ["one", "two"]) assert.deepEqual(await delivery(id), skipped);
+  assert.equal(refusedWith(await chain.send(completing("U"))), "host.capacity.updates", "callers are turned away before");
+  assert.equal(await sent("emitWake", { run: "X", revisions: [] }), undefined);
+  const taken = [...chain.run().updates.keys()];
+  assert.deepEqual(await delivery("three"), ["host.capacity.updates", [{ kind: "skipped" }]], "the refusal says what the delivery would have come to");
+  assert.deepEqual((await sent("emitWake", { run: "X", revisions: [] }) as readonly unknown[])[0], "host.capacity.updates");
+  assert.deepEqual(await delivery("one"), skipped, "one it knows is answered");
+  assert.deepEqual([[...chain.run().updates.keys()].slice(0, taken.length), chain.run().updates.size], [taken, taken.length + 1], "neither refusal took a place");
+  assert.equal(outcome(await chain.send(cancelling)), "committed");
+  assert.equal(chain.snapshot().view?.status, "cancelled");
+});
 
 test("past the cut any input that ends its instance is taken, a completion too, since it withdraws what the Run waits for", async () => {
   const chain = await hanging(model(user("B"), user("U"), service("S"),

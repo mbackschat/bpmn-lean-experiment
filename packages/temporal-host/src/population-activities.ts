@@ -86,7 +86,7 @@ import { registryCapacity, type RegistryLookup, type WaitAddress } from "./popul
 import { expandStrings } from "./wire-codec.js";
 import { PageFill, type Gathered, type PackedChainSignals, type ScanCursor, type ScanPage } from "./population-scan.js";
 import { isSnapshotPlace, snapshotPage, type SnapshotPage, type SnapshotPlace } from "./population-snapshot.js";
-import { instanceTaskTimeout, readPages } from "./capacity.js";
+import { CapacityBound, capacityCode, instanceTaskTimeout, readPages } from "./capacity.js";
 import { answerIn } from "./chain-candidate.js";
 import { populationPort } from "./population-port.js";
 import { TimerVerdictKind, type JsonValue, type ReachOutcome } from "./port.js";
@@ -94,6 +94,7 @@ import { populationStartMemo } from "./process-port.js";
 import type { ReadPlaces } from "./run-history.js";
 import { judgedDeployment } from "./run-verdict.js";
 import { timerDates } from "./timer-dates.js";
+import { updatesSpent } from "./transmissions.js";
 import {
   deploymentConditionalStartsQuery,
   deploymentMessageStartsQuery,
@@ -724,6 +725,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       const { client } = Context.current();
       const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery, performing: request.performing };
       const handle = client.workflow.getHandle(request.workflowId);
+      let spent = false;
       const told = await unlessGone(client, request.workflowId, async () => {
         try {
           return await handle.executeUpdate(populationDeliverUpdate, { args: [delivery], updateId: deliveryUpdateId(request.deliveryId) });
@@ -731,6 +733,12 @@ export function createPopulationActivities(clock: () => number = () => performan
           if (isRejection(error) && error.cause.message === earlierEmitOwed) {
             return { outcome: { kind: "owes", emit: error.cause.details![0] as OwedEmit } as const, handOver: null };
           }
+          if (isRejection(error) && error.cause.message === capacityCode(CapacityBound.Updates)) {
+            return { outcome: error.cause.details![0] as ReachOutcome, handOver: null };
+          }
+          // The server never handed this one to the Run, which may remember that it took it in an earlier one.
+          spent = updatesSpent(error);
+          if (spent) return null;
           if (await closedUnfinished(handle, error)) return null;
           throw error;
         }
@@ -743,7 +751,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       const recorded = await unlessAbsent(client, request.workflowId, () => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null,
         (run) => deliveryRecorded(run, request.deliveryId), queryReplaced(request.workflowId)));
-      return ofClosed(recorded ?? { kind: "gone" });
+      return ofClosed(recorded ?? (spent ? { kind: "failed", failure: populationPort.capacityFailure(capacityCode(CapacityBound.Updates)) } : { kind: "gone" }));
     },
     startPopulation: async (request) => {
       const { client } = Context.current();

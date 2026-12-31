@@ -22,7 +22,7 @@ import {
   type WorkflowUpdateHandle,
 } from "@temporalio/client";
 
-import { Refuser, instanceTaskTimeout, readPages } from "./capacity.js";
+import { CapacityBound, Refuser, capacityCode, instanceTaskTimeout, readPages } from "./capacity.js";
 import { askChain, closedForGood, committedBy, missedBy, runClosed } from "./closed-chain.js";
 import { answeredInput, inputIdPrefix } from "./input-ledger.js";
 import { rememberedReceipt } from "./held-steps.js";
@@ -38,7 +38,7 @@ import { PageKind } from "./publication.js";
 import type { JsonValue, OccurrenceId } from "./port.js";
 import { ChainState, changeMark, type ListedChains, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest, type TaskObservation } from "./process-port.js";
 import { ServerWatch } from "./server-watch.js";
-import { Transmissions, runIsClosing } from "./transmissions.js";
+import { Transmissions, runIsClosing, updatesSpent } from "./transmissions.js";
 import {
   ResultKind,
   RunKind,
@@ -272,6 +272,11 @@ async function toldByRun<Told, Answer>(client: Client, workflowId: string, { run
       transmissions.requireWholeAnswer(error.cause.message);
       if (endsByItself(Refuser.Chain, error.cause.message)) return await notTaken(client, workflowId, firstRunId, submission, name, error.cause.message);
       return submission.refused(error.cause.message);
+    }
+    if (updatesSpent(error)) {
+      const code = capacityCode(CapacityBound.Updates);
+      transmissions.requireWholeAnswer(code);
+      return await notTaken(client, workflowId, firstRunId, submission, name, code);
     }
     if (!(error instanceof WorkflowNotFoundError)) throw error;
     if (accepted) throw new Error(`the Run ${runId} of ${workflowId} accepted the input, and its answer cannot be read`, { cause: error });

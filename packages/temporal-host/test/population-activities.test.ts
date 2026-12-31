@@ -278,6 +278,17 @@ test("a delivery whose handler fails in a receiver that runs on is no verdict", 
   }
 });
 
+// The server refuses the Update before the Run hears of it, and tells an Activity's connection so in the message alone.
+test("a delivery to a Run that takes no Update any more is refused for that, unless an earlier Run took it", async () => {
+  const message = "The limit on the total number of distinct updates in this workflow has been reached (2000).";
+  for (const details of [message, ""]) {
+    const spent = new ServiceError("Workflow Update failed", { cause: Object.assign(new Error(message), { code: 9, details, metadata: { get: () => [] } }) });
+    const delivered = (ledger: ReadonlyMap<string, unknown>) => deliveredAfter(spent as never, ledger, "RUNNING");
+    assert.deepEqual(await delivered(new Map()), alone({ kind: "failed", failure: { tag: "unsupported", code: "host.capacity.updates" } }));
+    assert.deepEqual(await delivered(new Map([["delivery", committed]])), alone(committed));
+  }
+});
+
 test("a delivery whose closed receiver cannot be read is no verdict", async () => {
   const unread = new Error("no Worker answers the Query");
   await assert.rejects(deliveredAfter(unfinished, { get: () => { throw unread; } } as unknown as ReadonlyMap<string, unknown>, "TERMINATED"), unread);
