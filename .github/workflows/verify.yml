@@ -1,5 +1,5 @@
 name: Verify
-# A branch that is never merged: it measures how long many instances take that one Worker rebuilds at once, by which polls they came, and what two cures save.
+# A branch that is never merged: it measures how long many instances take that one Worker rebuilds at once, by which polls they came, what two cures save, and how one rebuild at a time does.
 on:
   workflow_dispatch:
 permissions:
@@ -13,7 +13,7 @@ jobs:
       matrix:
         # Each replica has a machine of its own, so they do not disturb one another; GitHub's machines differ in speed.
         replica: [1, 2]
-        part: [cures]
+        part: [gate-twelve, gate-slow, gate-beside, gate-never, gate-opens]
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

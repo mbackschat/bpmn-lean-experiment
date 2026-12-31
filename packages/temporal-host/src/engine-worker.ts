@@ -1,4 +1,5 @@
 /** The Worker that runs the engine's Workflows: `sdk-worker.ts`'s, which has the program of a Run judged before it builds the Workflow (`run-verdict.ts`). */
+import type { Client } from "@temporalio/client";
 import type { NativeConnection, WorkerOptions } from "@temporalio/worker";
 import type { Workflow } from "@temporalio/worker/lib/workflow/interface";
 import type { WorkflowCodecRunner } from "@temporalio/worker/lib/workflow-codec-runner";
@@ -6,6 +7,7 @@ import type { WorkflowCodecRunner } from "@temporalio/worker/lib/workflow-codec-
 import { programAdmission } from "./admission-service.js";
 import { runEnd } from "./closed-chain.js";
 import { workflowType, type ProgramVerdict } from "./host-contract.js";
+import { RebuildGate, type GateEvent } from "./rebuild-gate.js";
 import { programVerdict } from "./run-verdict.js";
 import { DiscardableWorker } from "./sdk-worker.js";
 import type { OpenedWorker } from "./worker-group.js";
@@ -19,6 +21,9 @@ const readyMs = 20_000;
 
 class JudgingWorker extends DiscardableWorker {
   readonly #stopping = new AbortController();
+  /** For the measurement alone: hears what the gate does, and takes it away as `null`. */
+  onGate: ((event: GateEvent, runId: string, waiting: number) => void) | null = () => undefined;
+  readonly #gate = new RebuildGate(this.#stopping.signal, (...told) => { this.onGate?.(...told); });
 
   /**
    * The SDK builds each Workflow here, in the Worker's own thread, asynchronously and outside the 5 s it gives a Workflow's
@@ -45,7 +50,21 @@ class JudgingWorker extends DiscardableWorker {
       // The Run's own argument and the verdict, and nothing else that a caller may have sent.
       init.arguments = [...(first === undefined ? [] : [first]), payloadOf(verdict)] as NonNullable<Init["arguments"]>;
     }
-    return super.createWorkflow(activation as never, init as never, codec);
+    const { client } = this;
+    const { runId } = activation;
+    // A replay Worker has no server and rebuilds one Run after the other. Whoever is not a process has little to rebuild.
+    if (this.onGate === null || client === undefined || init.workflowType !== workflowType || activation.isReplaying !== true || runId == null) {
+      return super.createWorkflow(activation as never, init as never, codec);
+    }
+    const leave = await this.#gate.enter({ runId, turnMs: Number(init.workflowTaskTimeout?.seconds ?? 0) * 1_000,
+      attempt: () => attemptOf(client, init.workflowId ?? "", runId) });
+    try {
+      const built = await super.createWorkflow(activation as never, init as never, codec);
+      return { ...built, workflow: leaving(built.workflow, leave) };
+    } catch (error) {
+      leave();
+      throw error;
+    }
   }
 
   override shutdown(): void {
@@ -53,6 +72,33 @@ class JudgingWorker extends DiscardableWorker {
     this.#stopping.abort();
   }
 }
+
+/** The attempt at the Workflow Task of the Run that the server has under way: its number begins anew with each Event that came meanwhile, so the start tells too. */
+async function attemptOf(client: Client, workflowId: string, runId: string): Promise<string | null> {
+  const { pendingWorkflowTask: task } = await client.workflowService.describeWorkflowExecution({ namespace: client.options.namespace, execution: { workflowId, runId } });
+  return task == null ? null : `${String(task.attempt)} ${String(task.startedTime?.seconds)}.${String(task.startedTime?.nanos)}`;
+}
+
+/** `workflow`, which calls `leave` once it is rebuilt: it answered what its history does not hold, a Query included, or it failed, or the core drops it. */
+const leaving = (workflow: Workflow, leave: () => void): Workflow => ({
+  activate: async (activation) => {
+    // The core marks an activation of Queries alone as a replay (1.27.0, `workflow_machines.rs`).
+    const live = activation.isReplaying !== true || (activation.jobs ?? []).some((job) => job.queryWorkflow != null);
+    let ends = true;
+    try {
+      const completion = await workflow.activate(activation);
+      ends = live || completion.failed != null;
+      return completion;
+    } finally {
+      if (ends) leave();
+    }
+  },
+  getAndResetSinkCalls: () => workflow.getAndResetSinkCalls(),
+  dispose: async () => {
+    leave();
+    await workflow.dispose();
+  },
+});
 
 /** `JudgingWorker`, whose declaration would name a type that the SDK keeps to itself. */
 export const EngineWorker: typeof DiscardableWorker = JudgingWorker;

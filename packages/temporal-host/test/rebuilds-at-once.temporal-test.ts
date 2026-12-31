@@ -15,6 +15,10 @@
  * - `cures`: one cold Run beside a state of four sizes, rebuilt with the bundle before the two cures, with the first, with both and
  *   once more with the one before, so that a process which grows faster by itself is not taken for a cure.
  *
+ * - `gate-twelve`, `gate-slow`, `gate-beside`, `gate-never`, `gate-opens`: the same with one rebuild at a time, held where the Worker
+ *   creates the Workflow (`src/rebuild-gate.ts`): twelve cold Runs; the same braked to 5.6 s each (`probe/brake.ts`); three beside sixty
+ *   starts; eleven beside one that no Task's time suffices for; and what else must open the gate, which alone ends red when it does not.
+ *
  * Every figure ends green, a Run that was not rebuilt in time included. Red is only a fault of the measurement. The Service Task
  * `Hold` keeps each Run from continuing as new, but none is longer than an ordinary one at its end. A Run is woken by a Signal
  * that its Workflow does not know, the only Events it gets, so its attempts are not set back meanwhile.
@@ -34,8 +38,9 @@ import { ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
 import { createCachedLocalEnvironment, type RunHistoryEvent } from "@bpmn-lean/temporal-host/testing";
 import { EffectResultKind, createHostActivities, loadWorkflowBundle, workflowPolls, type EffectResult } from "@bpmn-lean/temporal-host/worker";
 
+import { brakedBundle } from "../probe/brake-bundle.ts";
 import { Places, tunerOf } from "../probe/places.ts";
-import { account, momentAt, placesOf, Watch } from "../probe/watch.ts";
+import { account, givenBack, momentAt, mostReplayed, placesOf, Watch } from "../probe/watch.ts";
 import type { JsonValue } from "../src/port.ts";
 import { instanceId } from "./fixtures/capacity-journey.ts";
 import { quiet, quietVariables, shortCommand, shortInstance, smallStepsBeside } from "./fixtures/rebuild-models.ts";
@@ -67,6 +72,8 @@ const suppliers = {
   "rule from two": () => new Places(2),
   "always two": () => new Places(2, 2),
   "today's forty, watched": () => new Places(40, 40),
+  "gate": () => null,
+  "gate, watched": () => new Places(40, 40),
 } as const;
 type Variant = keyof typeof suppliers;
 const others = ["rule from one", "rule from two", "always two"] as const;
@@ -82,21 +89,21 @@ const spread = (values: readonly number[]): string => {
 let environment: TestWorkflowEnvironment;
 let client: ProcessClient;
 let beside: Readonly<{ stop: () => Promise<void> }>;
-let engine: Readonly<{ stop: () => Promise<void> }> | undefined;
+let engine: Readonly<{ stop: (withinMs?: number) => Promise<void> }> | undefined;
 let places: Places | null = null;
 let watch = new Watch();
 type Bundle = Awaited<ReturnType<typeof loadWorkflowBundle>>;
 const never = Promise.withResolvers<EffectResult>();
 const faults: string[] = [];
 
-const serve = (worker: { run(): Promise<void>; shutdown(): void }, name: string): Readonly<{ stop: () => Promise<void> }> => {
+const serve = (worker: { run(): Promise<void>; shutdown(): void }, name: string): Readonly<{ stop: (withinMs?: number) => Promise<void> }> => {
   let stopping = false;
   const over = worker.run().then(() => { if (!stopping) faults.push(`${name} ended by itself`); }, (error: unknown) => { faults.push(`${name} failed: ${String(error)}`); });
-  return { stop: async () => {
+  return { stop: async (withinMs = 20_000) => {
     if (!stopping) { stopping = true; try { worker.shutdown(); } catch (error) { faults.push(`${name} did not stop: ${String(error)}`); } }
     // A Worker that failed may never end its run.
-    const ended = await Promise.race([over.then(() => true), sleep(20_000, false, { ref: false })]);
-    if (!ended) say(`note: ${name} still ran 20 s after it was stopped`);
+    const ended = await Promise.race([over.then(() => true), sleep(withinMs, false, { ref: false })]);
+    if (!ended) say(`note: ${name} still ran ${inSeconds(withinMs)} s after it was stopped`);
   } };
 };
 const activities = () => createHostActivities({ scriptTimeoutMs: 1_000, handlerTimeoutMs: 1_800_000, effects: () => never.promise });
@@ -109,6 +116,7 @@ async function begin(variant: Variant, bundle?: Bundle): Promise<void> {
     activities: activities(), ...workflowPolls, ...(places === null ? {} : { tuner: tunerOf(places) }) });
   watch = new Watch();
   watch.attach(worker);
+  watch.hear(worker, variant.startsWith("gate"));
   engine = serve(worker, "the engine's Worker");
 }
 async function end(): Promise<void> {
@@ -236,6 +244,14 @@ const words = (rebuilt: readonly Rebuilt[], untilMs: number): string => {
     `Task ${spread(rebuilt.flatMap(({ taskMs }) => taskMs === null ? [] : [taskMs]))}; attempts up to ${String(Math.max(...rebuilt.map(({ attempt }) => attempt)))}, ` +
     `timed out in the history ${String(rebuilt.reduce((total, { timedOut }) => total + timedOut, 0))}`;
 };
+/** What the gate did since the Worker began: how many histories were replayed at a time, and what became of those it gave back. */
+const passage = (): string => {
+  const count = (event: string): number => watch.gate.filter((one) => one.event === event).length;
+  const back = givenBack(watch.stretches);
+  const next = back.flatMap(({ at, next: after }) => after === null ? [] : [after.beganAt - at]);
+  return `; at most ${String(mostReplayed(watch.stretches))} histories replayed at a time; gate: ${String(count("passed"))} passed, ${String(count("waits"))} waited, at most ${String(Math.max(0, ...watch.gate.map(({ waiting }) => waiting)))} in line, ` +
+    `${String(count("given back"))} given back, whose next Task the core brought ${String(next.length)} times: ${spread(next)}, ${String(count("opened over it"))} times opened over a turn too long, ${String(count("turned away"))} turned away`;
+};
 const seen = (): string => places === null ? "" : `; places: ${places.summary()}`;
 
 const queueKinds: Readonly<Record<string, string>> = { "1": "shared", "2": "own", TASK_QUEUE_KIND_NORMAL: "shared", TASK_QUEUE_KIND_STICKY: "own" };
@@ -252,10 +268,10 @@ async function table(label: string, chains: readonly Chain[], stands: readonly {
   const stretches = watch.stretches.filter(({ endedAt }) => endedAt === null || endedAt > zero);
   const placed = placesOf(stretches, record);
   const at = (time: number | null | undefined): string => time == null ? "-" : ((time - zero) / 1_000).toFixed(2);
-  const rows: string[][] = [["Run", "poll", "of", "history", "Events", "given", "used", "begun", "in thread", "till", "ended", "released", "thread s", "activations", "cold then", "places then", "server", "attempt", "ended how"]];
+  const rows: string[][] = [["Run", "poll", "of", "history", "Events", "given", "used", "begun", "passed", "in thread", "till", "ended", "released", "thread s", "activations", "cold then", "places then", "server", "attempt", "ended how"]];
   const mine = new Map(chains.map(({ runId }, index) => [runId, index] as const));
   const histories = await Promise.all(chains.map((chain, index) => eventsAfter(chain, stands[index]!.events)));
-  for (const stretch of stretches.filter(({ runId }) => mine.has(runId)).slice(0, 40)) {
+  for (const stretch of stretches.filter(({ runId }) => mine.has(runId)).slice(0, 80)) {
     const index = mine.get(stretch.runId)!;
     const history = histories[index]!;
     const started = history.find(({ eventId }) => Number(eventId) === stretch.toEvent);
@@ -266,7 +282,7 @@ async function table(label: string, chains: readonly Chain[], stands: readonly {
     const then = momentAt(stretch.beganAt, stretches, record);
     rows.push([String(index + 1), found === undefined ? "none" : found.place.shared ? "shared" : "own", String(found?.among ?? 0),
       found === undefined ? "-" : found.place.partial === true ? "part" : "full", `${String(stretch.fromEvent)}-${String(stretch.toEvent)}`,
-      at(found?.place.givenAt), at(found?.place.usedAt), at(stretch.beganAt), at(stretch.threadFrom), at(stretch.threadTo), at(stretch.endedAt), at(found?.place.releasedAt),
+      at(found?.place.givenAt), at(found?.place.usedAt), at(stretch.beganAt), at(stretch.passedAt), at(stretch.threadFrom), at(stretch.threadTo), at(stretch.endedAt), at(found?.place.releasedAt),
       (stretch.threadMs / 1_000).toFixed(2), String(stretch.activations), String(then.cold), `${String(then.shared)}+${String(then.own)}`,
       queueKinds[String(task?.taskQueue?.kind)] ?? "-", String(task?.attempt ?? "-"),
       stretch.failed ?? (answered === undefined ? "no answer in the history" : answered.workflowTaskCompletedEventAttributes == null ? "timed out" : "completed")]);
@@ -281,18 +297,35 @@ async function table(label: string, chains: readonly Chain[], stands: readonly {
   process.stdout.write(`${rows.map((row) => `TABLE ${row.map((cell, column) => cell.padStart(widths[column]!)).join(" | ")}`).join("\n")}\n`);
 }
 
+interface Special {
+  /** How the Runs are braked, by their Workflow ID. */
+  readonly bundle?: Bundle;
+  /** One of `chains` that wakes first, the others once it is being rebuilt; it is told by itself. */
+  readonly ahead?: Chain;
+}
+
 /** `chains` wake while no Worker runs, and a new one finds them all. */
-async function restart(label: string, variant: Variant, chains: readonly Chain[], withinMs: number, tabled = false): Promise<void> {
+async function restart(label: string, variant: Variant, chains: readonly Chain[], withinMs: number, tabled = false, { bundle, ahead }: Special = {}): Promise<readonly Rebuilt[]> {
   await end();
   await sleep(leftAloneMs);
   const stands = await Promise.all(chains.map(describe));
-  await wake(chains);
-  await begin(variant);
+  await wake(ahead === undefined ? chains : [ahead]);
+  await begin(variant, bundle);
   const [from, zero] = [Date.now(), performance.now()];
+  if (ahead !== undefined) {
+    while (!watch.stretches.some(({ runId, threadFrom }) => runId === ahead.runId && threadFrom !== null)) {
+      if (Date.now() - from > 30_000) throw new Error("the first Run did not begin");
+      await sleep(20);
+    }
+    await wake(chains.filter((chain) => chain !== ahead));
+  }
   const until = Math.min(from + withinMs, from + lastWordMs - process.uptime() * 1_000);
   const rebuilt = await watched(chains, stands, from, until);
-  say(`restart: ${label}, ${variant}: ${words(rebuilt, until - from)}${seen()}`);
+  const others = rebuilt.filter((_, index) => chains[index] !== ahead);
+  say(`restart: ${label}, ${variant}: ${words(others, until - from)}${passage()}${seen()}`);
+  if (ahead !== undefined) say(`restart: ${label}, ${variant}: the first one itself: ${words([rebuilt[chains.indexOf(ahead)]!], until - from)}`);
   if (tabled) await table(`${label}, ${variant}`, chains, stands, zero);
+  return rebuilt;
 }
 
 /** `chains` wake at a Worker that has none of them in memory and as many polls open as it lets itself have. */
@@ -337,8 +370,8 @@ async function starts(program: JsonValue, count: number): Promise<Readonly<{ ids
 const failures = (failed: readonly string[]): string => failed.length === 0 ? "" : `, ${String(failed.length)} FAILED, the first with ${failed[0]!.slice(0, 200)}`;
 
 /** A Worker that served short instances for a while; the answer names some that it has in memory. */
-async function warm(variant: Variant, program: JsonValue): Promise<readonly string[]> {
-  await begin(variant);
+async function warm(variant: Variant, program: JsonValue, bundle?: Bundle): Promise<readonly string[]> {
+  await begin(variant, bundle);
   const ids: string[] = [];
   for (let turn = 0; turn < 8; turn += 1) {
     const { ids: more, failed } = await starts(program, 8);
@@ -350,10 +383,10 @@ async function warm(variant: Variant, program: JsonValue): Promise<readonly stri
 }
 
 /** At a warm Worker `cold` wake, and a moment later sixty instances start and one in memory after the other gets its command. */
-async function besides(variant: Variant, cold: readonly Chain[], program: JsonValue, tabled = false): Promise<void> {
+async function besides(variant: Variant, cold: readonly Chain[], program: JsonValue, tabled = false, bundle?: Bundle, label: string = variant): Promise<void> {
   await end();
   await sleep(leftAloneMs);
-  const inMemory = await warm(variant, program);
+  const inMemory = await warm(variant, program, bundle);
   const stands = await Promise.all(cold.map(describe));
   const [from, zero] = [Date.now(), performance.now()];
   await wake(cold);
@@ -373,9 +406,9 @@ async function besides(variant: Variant, cold: readonly Chain[], program: JsonVa
   const [rebuilt, begun] = await Promise.all([watched(cold, stands, from, from + 240_000), starts(program, 60)]);
   over = true;
   await commands;
-  say(`beside ${String(cold.length)} cold, ${variant}: 60 starts ${spread(begun.tookMs)}${failures(begun.failed)}; the first command ${inSeconds(commandsMs[0] ?? 0)} s, all ${String(commandsMs.length)} ${spread(commandsMs)}; ` +
-    `${words(rebuilt, 240_000)}${seen()}`);
-  if (tabled) await table(`${String(cold.length)} cold beside 60 starts, ${variant}`, cold, stands, zero);
+  say(`beside ${String(cold.length)} cold, ${label}: 60 starts ${spread(begun.tookMs)}${failures(begun.failed)}; the first command ${inSeconds(commandsMs[0] ?? 0)} s, all ${String(commandsMs.length)} ${spread(commandsMs)}; ` +
+    `${words(rebuilt, 240_000)}${passage()}${seen()}`);
+  if (tabled) await table(`${String(cold.length)} cold beside 60 starts, ${label}`, cold, stands, zero);
 }
 
 const bundleNames = ["before", "sorting left out", "both cures"] as const;
@@ -416,6 +449,34 @@ async function cured(groups: number, perGroup: number): Promise<void> {
   }
   assert.deepEqual(wrong, []);
 }
+
+/** The loops for each replayed activation that make `chain` take each of `targets` in the Workflow thread on this machine, by two rebuilds. */
+async function brakesFor(chain: Chain, targets: readonly number[]): Promise<readonly number[]> {
+  const trial = 20;
+  const threadMs: number[] = [];
+  for (const loops of [0, trial]) {
+    await restart(`one Run alone, ${String(loops)} loops`, "gate", [chain], 120_000, false, { bundle: await brakedBundle({ "*": loops }) });
+    threadMs.push(watch.stretches.find(({ replays }) => replays)?.threadMs ?? assert.fail("the Run was not rebuilt"));
+  }
+  const [bare, braked] = threadMs as [number, number];
+  if (braked - bare < 100) throw new Error(`the brake does not hold: ${inSeconds(bare)} and ${inSeconds(braked)} s`);
+  const loops = targets.map((target) => Math.max(0, Math.round((target - bare) / (braked - bare) * trial)));
+  say(`brake: a Run alone takes ${inSeconds(bare)} s in the thread, ${inSeconds(braked)} s with ${String(trial)} loops; for ${targets.map(inSeconds).join(" and ")} s: ${loops.join(" and ")} loops`);
+  return loops;
+}
+/** What a Run costs on the slow machine of 31 December 2026, and one that no attempt of 30 s suffices for. */
+const [slowMs, neverMs] = [5_600, 40_000];
+
+/** Waits until `holds`, and says how long that took. */
+async function until(what: string, holds: () => boolean, withinMs: number): Promise<number> {
+  const from = performance.now();
+  while (!holds()) {
+    if (performance.now() - from > withinMs) assert.fail(`${what}: not within ${inSeconds(withinMs)} s; the gate: ${watch.gate.map(({ event, runId }) => `${runId.slice(-4)} ${event}`).join(", ")}`);
+    await sleep(10);
+  }
+  return performance.now() - from;
+}
+const gateAt = (event: string, { runId }: Chain): number | undefined => watch.gate.find((one) => one.event === event && one.runId === runId)?.at;
 
 const run = (name: string, work: () => Promise<void>): void => {
   test(name, { timeout: 950_000 }, async () => {
@@ -473,6 +534,158 @@ if (["twelve-today", "twelve-new", "twelve-warm", "six"].includes(part)) {
   });
 } else if (part === "cures") {
   for (const [groups, perGroup] of [[0, 0], [2, 35], [4, 50], [4, 58]] as const) run(`the cures beside ${String(groups * perGroup)} open tasks`, () => cured(groups, perGroup));
+} else if (part === "gate-twelve") {
+  run("twelve cold Runs at the gate", async () => {
+    await begin("today");
+    const chains = await filled(12, await ordinary(), ordinaryEvents, 300_000);
+    for (const variant of ["gate, watched", "gate"] as const) await restart("12 at once", variant, chains, 200_000, true);
+    // Last, since its Worker still works on what nobody waits for.
+    await restart("12 at once", "today's forty, watched", chains, 150_000, true);
+  });
+} else if (part === "gate-slow") {
+  run("twelve cold Runs at the gate of a slow machine", async () => {
+    await begin("today");
+    const chains = await filled(12, await ordinary(), ordinaryEvents, 300_000);
+    const [loops] = await brakesFor(chains[0]!, [slowMs]);
+    const bundle = await brakedBundle({ "*": loops! });
+    for (const variant of ["gate, watched", "gate"] as const) await restart("12 at once, each braked to 5.6 s", variant, chains, 200_000, true, { bundle });
+  });
+} else if (part === "gate-beside") {
+  run("three cold Runs at the gate beside starts", async () => {
+    await begin("today");
+    const [cold, short] = [await filled(3, await ordinary(), ordinaryEvents, 300_000), await shortInstance()];
+    for (const variant of ["gate", "gate, watched", "today"] as const) await besides(variant, cold, short, true);
+    const [loops] = await brakesFor(cold[0]!, [slowMs]);
+    const bundle = await brakedBundle({ "*": loops! });
+    for (const variant of ["gate", "today"] as const) await besides(variant, cold, short, true, bundle, `${variant}, each cold one braked to 5.6 s`);
+  });
+} else if (part === "gate-never") {
+  run("eleven cold Runs at the gate beside one that cannot be rebuilt in time", async () => {
+    await begin("today");
+    const chains = await filled(12, await ordinary(), ordinaryEvents, 300_000);
+    const [endless, ...good] = chains;
+    const [loops] = await brakesFor(endless!, [neverMs]);
+    await restart("the 11 good ones alone", "gate", good, 150_000);
+    const bundle = await brakedBundle({ [endless!.id]: loops! });
+    const label = "11 good ones and first one of 40 s";
+    const rebuilt = await restart(label, "gate, watched", chains, 330_000, true, { bundle, ahead: endless! });
+    assert.ok(rebuilt.slice(1).every(({ doneMs }) => doneMs !== null), "every good one got home");
+  });
+} else if (part === "gate-opens") {
+  let chains: readonly Chain[] = [];
+  let misfit: Chain;
+  let slow = 0;
+  /** A new Worker with its gate, every Run out of memory for so long that all may ask for it. */
+  const fresh = async (plan: Readonly<Record<string, number | "fails">>, variant: Variant = "gate"): Promise<void> => {
+    await end();
+    await sleep(leftAloneMs);
+    await begin(variant, await brakedBundle(plan));
+  };
+  /** `next` passes after `chain` left, and nobody opened over a turn. */
+  const opened = async (what: string, chain: Chain, next: Chain): Promise<void> => {
+    await until(`${what}: the next one passes`, () => gateAt("passed", next) !== undefined, 60_000);
+    const [passed, left, then] = [gateAt("passed", chain), gateAt("left", chain), gateAt("passed", next)!];
+    say(`opens: ${what}: passed, left after ${left === undefined || passed === undefined ? "-" : inSeconds(left - passed)} s, the next one passed ${left === undefined ? "?" : inSeconds(then - left)} s later${passage()}`);
+    assert.ok(left !== undefined && then >= left && then - left < 3_000, what);
+    assert.equal(gateAt("opened over it", chain), undefined, what);
+  };
+  const home = async (what: string, of: readonly Chain[], stands: readonly { readonly events: number }[], withinMs: number): Promise<void> => {
+    const from = Date.now();
+    const rebuilt = await watched(of, stands, from, from + withinMs);
+    say(`opens: ${what}: ${words(rebuilt, withinMs)}`);
+    assert.ok(rebuilt.every(({ doneMs }) => doneMs !== null), what);
+  };
+  run("Runs to open the gate with", async () => {
+    await begin("today");
+    chains = await filled(8, await ordinary(), ordinaryEvents, 300_000);
+    [misfit] = await filled(1, await smallStepsBeside(1, 1), 200, 100_000) as readonly [Chain];
+    [slow] = await brakesFor(chains[0]!, [slowMs]) as [number];
+  });
+  run("a Query alone opens the gate again", async () => {
+    const [asked, next] = chains as readonly [Chain, Chain];
+    await fresh({});
+    const at = performance.now();
+    await client.hostView(asked.id);
+    say(`opens: a Query of a cold instance was answered after ${inSeconds(performance.now() - at)} s`);
+    await wake([next]);
+    await opened("a Query alone", asked, next);
+  });
+  run("a Query behind another rebuild is answered", async () => {
+    const [first, asked, next] = chains as readonly [Chain, Chain, Chain];
+    await fresh({ [first.id]: slow });
+    await wake([first]);
+    await until("the first one passes", () => gateAt("passed", first) !== undefined, 30_000);
+    const at = performance.now();
+    const answered = await client.hostView(asked.id).then(() => "answered", (error: unknown) => `NOT answered (${String(error).slice(0, 120)})`);
+    say(`opens: a Query of a cold instance behind one of 5.6 s: ${answered} after ${inSeconds(performance.now() - at)} s`);
+    await until("the asked one passes", () => gateAt("left", asked) !== undefined, 60_000);
+    await wake([next]);
+    await opened("a Query that waited", asked, next);
+  });
+  run("a Run whose program is refused never stands at the gate", async () => {
+    const [next] = chains as readonly [Chain];
+    const { programAdmission } = await load<typeof import("../src/admission-service.ts")>("admission-service");
+    const admit = programAdmission.admit.bind(programAdmission);
+    // The one program that has a multi-instance task; no other Run of these does.
+    programAdmission.admit = (program, waitMs, report) => JSON.stringify(program).includes("Approve0")
+      ? Promise.resolve({ refusals: [{ code: "work.call.calledProcessMissing" }], skipped: [] } as unknown as Awaited<ReturnType<typeof admit>>) : admit(program, waitMs, report);
+    try {
+      await fresh({});
+      const stands = await Promise.all([misfit!, next].map(describe));
+      await wake([misfit!]);
+      await until("the refused one fails", () => watch.stretches.some(({ runId, failed }) => runId === misfit!.runId && failed !== null), 30_000);
+      await wake([next]);
+      await home("one that the check of its program refuses, and the next one", [next], [stands[1]!], 60_000);
+      say(`opens: the refused one: ${watch.stretches.find(({ runId }) => runId === misfit!.runId)?.failed ?? "?"}`);
+      assert.deepEqual(watch.gate.filter(({ runId }) => runId === misfit!.runId), []);
+    } finally { programAdmission.admit = admit; }
+    const stand = await describe(misfit!);
+    await fresh({});
+    await home("the refused one, once its program is admitted again", [misfit!], [stand], 120_000);
+  });
+  run("a Run whose replay fails opens the gate again", async () => {
+    const [failing, next] = chains as readonly [Chain, Chain];
+    await fresh({ [failing.id]: "fails" });
+    const [stand, stand2] = await Promise.all([failing, next].map(describe)) as [Awaited<ReturnType<typeof describe>>, Awaited<ReturnType<typeof describe>>];
+    await wake([failing]);
+    await until("the failing one passes", () => gateAt("passed", failing) !== undefined, 30_000);
+    await wake([next]);
+    await opened("one that fails its Workflow Task", failing, next);
+    await home("the next one", [next], [stand2], 60_000);
+    await fresh({});
+    await home("the failing one, with a Worker that replays it", [failing], [stand], 120_000);
+  });
+  run("a Run that Temporal deletes while it holds the gate opens it again", async () => {
+    const [deleted, next] = [chains.at(-1)!, chains[0]!];
+    await fresh({ [deleted.id]: slow * 2 });
+    const stand = await describe(next);
+    await wake([deleted]);
+    await until("the one to be deleted passes", () => gateAt("passed", deleted) !== undefined, 30_000);
+    await environment.client.workflowService.deleteWorkflowExecution({ namespace: environment.client.options.namespace, workflowExecution: { workflowId: deleted.id, runId: deleted.runId } });
+    await wake([next]);
+    await opened("one that is deleted meanwhile", deleted, next);
+    say(`opens: the deleted one: ${watch.stretches.find(({ runId }) => runId === deleted.runId)?.failed ?? "rebuilt to its end"}`);
+    await home("the next one", [next], [stand], 60_000);
+  });
+  run("a Worker that is told to stop ends as soon as today, and the line gets home elsewhere", async () => {
+    const line = chains.slice(0, 6);
+    const tookMs: Record<string, number> = {};
+    for (const variant of ["gate", "today"] as const) {
+      await fresh({ "*": slow }, variant);
+      const stands = await Promise.all(line.map(describe));
+      await wake(line);
+      await until("all came", () => new Set(watch.stretches.filter(({ replays }) => replays).map(({ runId }) => runId)).size === line.length, 30_000);
+      await sleep(1_000);
+      const at = performance.now();
+      await engine!.stop(120_000);
+      tookMs[variant] = performance.now() - at;
+      say(`opens: six Runs of 5.6 s under way, ${variant}: the Worker ended ${inSeconds(tookMs[variant]!)} s after it was told to stop${passage()}`);
+      engine = undefined;
+      await begin(variant, await brakedBundle({}));
+      await home(`the six, with the next Worker, ${variant}`, line, stands, 200_000);
+    }
+    assert.ok(tookMs["gate"]! <= tookMs["today"]! + 1_000, "not later than today");
+  });
 } else if (part === "single") {
   run("small cold instances one after the other", async () => {
     await begin("today");
