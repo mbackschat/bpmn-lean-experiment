@@ -1,0 +1,138 @@
+/**
+ * A Signal that an instance threw passes over the instances that do not answer
+ * ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress), CIB-INT-0033): its step committed, so
+ * nobody can refuse it, and everything behind it waits. Whether they waited for it nobody knows, so the population tells of
+ * them among the Signals that failed. The compiled Workflows, Activities and clients run on the stand-in for Temporal, whose
+ * Queries of a broken chain fail at once.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { FailedSignal } from "../src/signal-notices.ts";
+import { listener, quiet } from "./fixtures/closed-receiver.ts";
+import { hosted, ingressId } from "./fixtures/standing-host.ts";
+
+const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
+const { Rounds, silenceGapMs, silenceLimit } = await load("population-silent") as typeof import("../src/population-silent.ts");
+const { registryShardWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
+
+const code = "host.population.receiverUnanswered";
+const minute = 60_000;
+
+/** The instances `listening`, each waiting for the Signal that every instance throws which the Message `N` starts. */
+async function listened(...listening: readonly string[]) {
+  const host = await hosted();
+  const { temporal, settled, calling, population, publishing } = host;
+  for (const [name, program] of [["throws", await quiet("message")], ["listens", listener]] as const) {
+    assert.ok("deploymentId" in await settled(host.deploying(name, program), true));
+  }
+  for (const name of listening) assert.equal((await settled(host.starting(name, listener, 2), true)).outcome, "committed");
+  /** The Signal that the Message `commandId` causes: whom it reached, after how many minutes, and what the population then tells of failed ones. */
+  const thrown = async (commandId: string): Promise<readonly [readonly unknown[], number]> => {
+    const [began, told] = [temporal.now, publishing(commandId, "N")];
+    assert.ok(await temporal.settle(() => told.settled, { limit: 20_000 }), "no answer");
+    if (told.error !== undefined) throw told.error;
+    const answer = told.answer!;
+    if ("refused" in answer) return assert.fail(answer.refused);
+    const { entries } = answer.resolution as unknown as { readonly entries: readonly { readonly kind: string; readonly target?: { readonly processInstanceId: string } }[] };
+    return [entries.flatMap(({ kind, target }) => kind === "delivered" ? [target?.processInstanceId] : []), (temporal.now - began) / minute];
+  };
+  const failed = async (): Promise<readonly FailedSignal[]> => (await settled(calling(() => population.standing()))).notices.failed;
+  const waitsAt = (name: string): readonly string[] => (JSON.parse((temporal.peek(name, "hostView", 0) as { readonly text: string }).text) as
+    { readonly view: { readonly openWaits: readonly { readonly id: { readonly elementId: string } }[] } }).view.openWaits.map(({ id }) => id.elementId);
+  const passes = async (minutes: number): Promise<void> => {
+    const until = temporal.now + minutes * minute;
+    await temporal.settle(() => temporal.now >= until, { limit: 50_000 });
+  };
+  return { ...host, thrown, failed, waitsAt, passes };
+}
+
+test("a thrown Signal reaches everybody else after ten minutes, tells of the silent one, and is not sent to it later", async () => {
+  const { temporal, thrown, failed, waitsAt } = await listened("A", "B", "C");
+  temporal.breaks("B");
+  const [reached, minutes] = await thrown("first");
+  assert.deepEqual(reached, ["A", "C"]);
+  assert.ok(minutes >= 10 && minutes < 13, String(minutes));
+  const [line, ...more] = await failed();
+  assert.deepEqual([line?.deploymentId, line?.elementId, line?.code, line?.count, line?.receiver, more], [null, null, code, 1, { kind: "mayWait", processInstanceId: "B" }, []]);
+  assert.equal(typeof line?.senderId, "string");
+
+  temporal.mends("B");
+  await temporal.settle();
+  assert.deepEqual([waitsAt("A"), waitsAt("B")], [["Last"], ["Heard"]], "it waits on, for the next one");
+  const [later, atOnce] = await thrown("second");
+  assert.deepEqual([later, atOnce < 0.1, waitsAt("B")], [["B"], true, ["Last"]]);
+  assert.equal((await failed())[0]?.count, 1);
+});
+
+test("once an instance was passed over, others are after two failed attempts, one failure alone passes nobody over, and the count goes on", async () => {
+  const { temporal, publishing, thrown, failed, waitsAt } = await listened("A", "B", "C", "D");
+  temporal.breaks("A");
+  temporal.breaks("B");
+  temporal.breaks("C");
+  assert.deepEqual((await thrown("first"))[0], ["D"]);
+  assert.deepEqual((await failed()).map(({ count, receiver }) => [count, receiver]), [[3, { kind: "mayWait", processInstanceId: "C" }]]);
+  const [reached, minutes] = await thrown("second");
+  assert.deepEqual([reached, minutes < 0.1], [[], true]);
+  assert.equal((await failed())[0]?.count, 6);
+
+  // Of those passed over the last alone was named, and that there were others is remembered as well.
+  temporal.mends("C");
+  temporal.mends("B");
+  const told = publishing("third", "N");
+  await temporal.settle(undefined, { patient: false });
+  temporal.mends("A");
+  assert.ok(await temporal.settle(() => told.settled, { limit: 5_000 }));
+  assert.deepEqual([waitsAt("A"), (await failed())[0]?.count], [["Last"], 6], "it failed once");
+});
+
+test("time in which the registry shard did not answer either passes nobody over", async () => {
+  const { temporal, publishing, waitsAt, passes, failed } = await listened("A");
+  const shard = registryShardWorkflowId("P", 0);
+  temporal.breaks("A");
+  const told = publishing("first", "N");
+  await passes(5);
+  temporal.breaks(shard);
+  await passes(30);
+  assert.ok(!told.settled || told.error !== undefined);
+  temporal.mends(shard);
+  await passes(8);
+  assert.deepEqual(await failed(), [], "the ten minutes began anew");
+  temporal.mends("A");
+  await temporal.settle(() => waitsAt("A")[0] === "Last", { limit: 5_000 });
+  assert.deepEqual(waitsAt("A"), ["Last"]);
+  assert.equal(temporal.run(ingressId)!.status, "RUNNING");
+});
+
+test("a silence counts from the second round, over any number of attempts, and begins anew once nobody asked for too long", () => {
+  const nobody = { silent: [] };
+  const first = new Rounds(nobody, 1_000, null);
+  first.asks(0);
+  assert.deepEqual([first.left, first.over(true)], [{ sinceMs: null, seenMs: 1_000, heard: [] }, false], "one round alone passes nobody over");
+  const second = new Rounds(nobody, 5_000, first.left);
+  second.asks(1);
+  assert.deepEqual([second.left.sinceMs, second.over(false), second.over(true)], [5_000, false, true]);
+  // A round of a hundred that never answer takes several attempts, and more time than the gap.
+  let last = second;
+  for (let at = 5_000 + 2 * minute; at < 5_000 + silenceLimit.ms; at += 2 * minute) {
+    last = new Rounds(nobody, at, last.left);
+    assert.equal(last.interrupted, false);
+    last.asks(2);
+    assert.deepEqual([last.left.sinceMs, last.over(false)], [5_000, false]);
+  }
+  const over = new Rounds(nobody, 5_000 + silenceLimit.ms, last.left);
+  over.asks(3);
+  assert.equal(over.over(false), true);
+  assert.equal(new Rounds(nobody, last.left.seenMs + silenceGapMs + 1, last.left).interrupted, true);
+
+  const told = new Rounds({ silent: ["X", "Y"] }, 5_000, first.left);
+  told.asks(1);
+  assert.deepEqual([told.isKnown("X"), told.isKnown("Z"), told.over(false)], [true, false, true]);
+  told.answered("X");
+  assert.deepEqual([told.left.heard, told.over(false)], [[0], true]);
+  told.answered("Y");
+  assert.deepEqual([told.left.heard, told.over(false)], [[0, 1], false], "all of them run again");
+  const others = new Rounds({ silent: [], lately: true }, 5_000, first.left);
+  others.asks(1);
+  assert.equal(others.over(false), true);
+});

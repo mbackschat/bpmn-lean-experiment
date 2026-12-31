@@ -85,4 +85,4 @@ export function populationClient(chains: number, deployments: number, starting: 
 
 /** The part of a scan's Run that holds its pages' room, for a Run that takes nothing beside the scan. */
 export const nothingBeside: Pick<import("../../src/population-history.ts").ScanRun, "holding" | "silent"> =
-  { holding: (_bytes, _events, read) => read(), silent: () => [] };
+  { holding: (_bytes, _events, read) => read(), silent: () => ({ silent: [] }) };

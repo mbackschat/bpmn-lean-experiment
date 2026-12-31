@@ -2,31 +2,35 @@
  * When an instance that is asked for its receivers counts as one that does not answer
  * ([population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)). Whether it waits for a Message or a
  * Signal only its Workflow tells, so a command cannot go on past one whose Worker cannot run it: the command that asks is
- * refused, as long as it reached nobody, and those behind it go on.
+ * refused, as long as it reached nobody, and those behind it go on. A Signal that an instance threw nobody can refuse, so its
+ * look asks everybody and passes over those that stay silent (`Rounds`), which the ingress remembers (`signal-notices.ts`).
  *
  * The first one costs `silenceLimit`. A release that breaks one instance mostly breaks many, so from then on, and until each
- * instance refused for has answered, shown otherwise that it runs or lapsed (`silenceKeptMs`), the ingress's Run refuses a
- * command for any instance that fails twice in a row within it. One failure alone never refuses.
+ * instance it ended a wait for has answered, shown otherwise that it runs or lapsed (`silenceKeptMs`), the ingress's Run ends
+ * the wait for any instance that fails twice in a row within it. One failure alone never does. An instance that runs, but whose
+ * Worker had too much to do both times, is taken for a silent one then: nothing tells the two apart.
  *
  * Only attempts of the asking Activity count in which the instance's registry shard answered, and no time in which nobody
- * could ask (`silenceGapMs`), so that a Worker or a server that is away refuses nobody. Time is the server's, the instant it
+ * could ask (`silenceGapMs`), so that a Worker or a server that is away ends no wait. Time is the server's, the instant it
  * scheduled an attempt (`currentAttemptScheduledTimestampMs`): a silence begins with the attempt after the first that found
  * it, since that one may have waited for a Worker before it asked, and never counts more than has passed.
  */
+import { canonicalBytes } from "./capacity.js";
 
-/** A command whose scan met an instance that did not answer; the instance stays registered. */
+/** A command whose scan met an instance that did not answer, and a thrown Signal that passed one over; the instance stays registered. */
 export const receiverUnansweredCode = "host.population.receiverUnanswered";
 
-/** How long an instance is silent before a command is refused for it, while the ingress's Run knows of no other. */
+/** How long an instance is silent before the wait for it ends, while the ingress's Run knows of no other. */
 export const silenceLimit = { ms: 600_000 };
 
 /**
- * How far apart two attempts that found a silence may be scheduled for it to go on: an attempt and the pause behind it take
- * at most a minute each, so in a longer time nobody asked.
+ * How far apart two attempts of a look may be scheduled for its silences to go on: an attempt and the pause behind it take
+ * at most a minute each, so in a longer time nobody asked. It says nothing of how often one instance is asked: a look with
+ * many silent ones asks each of them once a round, and a round of a hundred that never answer takes longer than this.
  */
 export const silenceGapMs = 180_000;
 
-/** How many instances it refused commands for an ingress Run remembers, the newest. */
+/** How many instances it ended a wait for an ingress Run remembers, the newest. */
 export const silencesKept = 16;
 
 /** An instance that did not answer one command: since when, `null` after a first attempt, and the last attempt that found it so. */
@@ -37,41 +41,102 @@ export interface Silence {
 }
 
 /**
- * How long after the last refusal for it an instance is remembered: one that was repaired or ended is not asked again, and
- * would have others refused for as long as the ingress's Run lasts.
+ * How long after the last wait that ended for it an instance is remembered: one that was repaired or ended is not asked again,
+ * and would end the waits for others for as long as the ingress's Run lasts.
  */
 export const silenceKeptMs = 3_600_000;
 
-/** An instance a command was refused for at `atMs`, by the ingress's clock. */
-export interface RefusedFor {
-  readonly workflowId: string;
+/** An instance for which a wait ended at `atMs`, by the ingress's clock; `null` for others of which nobody tells the name. */
+export interface EndedFor {
+  readonly workflowId: string | null;
   readonly atMs: number;
 }
 
-/** `kept` with `refused` as its newest. */
-export const remembered = (kept: readonly RefusedFor[], refused: RefusedFor): readonly RefusedFor[] =>
-  [refused, ...kept.filter(({ workflowId }) => workflowId !== refused.workflowId)].slice(0, silencesKept);
+/** `kept` with `ended` as its newest. */
+export const remembered = (kept: readonly EndedFor[], ended: EndedFor): readonly EndedFor[] =>
+  [ended, ...kept.filter(({ workflowId }) => workflowId !== ended.workflowId)].slice(0, silencesKept);
 
-/** The Workflow IDs of `kept` that have not lapsed at `nowMs`. */
-export const stillSilent = (kept: readonly RefusedFor[], nowMs: number): readonly string[] =>
-  kept.filter(({ atMs }) => nowMs - atMs < silenceKeptMs).map(({ workflowId }) => workflowId);
+/** What a look is told of the instances for which a wait ended. */
+export interface Silent {
+  /** Their Workflow IDs. */
+  readonly silent: readonly string[];
+  /** That there were others besides, which nobody named. */
+  readonly lately?: true;
+}
 
-/**
- * What one attempt, scheduled at `nowMs`, knows of silent instances: those the Run refused commands for, `silent`, without
- * the ones this command `heard` from, by their places, and the one the last attempt ended at, `left`.
- */
-export class Silences {
+/** What `kept` tells a look at `nowMs`, without what has lapsed by then. */
+export function stillSilent(kept: readonly EndedFor[], nowMs: number): Silent {
+  const held = kept.filter(({ atMs }) => nowMs - atMs < silenceKeptMs);
+  const silent = held.flatMap(({ workflowId }) => workflowId === null ? [] : [workflowId]);
+  return silent.length === held.length ? { silent } : { silent, lately: true };
+}
+
+/** The instances that a thrown Signal's look passed over: how many, and the last of them, by its chain and the instance the chain was started as. */
+export interface PassedOver {
+  readonly count: number;
+  readonly workflowId: string;
+  readonly instanceId: string;
+}
+
+/** What a look's answer holds of them; without the member everybody answered. */
+export interface AskedInstances {
+  readonly passedOver?: PassedOver;
+}
+
+/** What two parts of one look hold together, `other` the later. */
+export function bothPassed({ passedOver: one }: AskedInstances, { passedOver: other }: AskedInstances): AskedInstances {
+  if (other === undefined) return one === undefined ? {} : { passedOver: one };
+  return { passedOver: { ...other, count: (one?.count ?? 0) + other.count } };
+}
+
+/** The most bytes of that member beside its two names. */
+export const passedOverBytes = canonicalBytes({ passedOver: { count: Number.MAX_SAFE_INTEGER, workflowId: "", instanceId: "" } satisfies PassedOver });
+
+/** Whether the wait ends for an instance that is silent since `sinceMs` and still at `nowMs`; `lately` once it did for another one. */
+const isOver = (sinceMs: number | null, nowMs: number, lately: boolean): boolean => sinceMs !== null && (lately || nowMs - sinceMs >= silenceLimit.ms);
+
+/** What a look was told of silent instances, without the ones that it `heard` from since, by their places in `silent`. */
+class Known {
   private readonly known: Set<string>;
   private readonly answers: Set<number>;
 
-  constructor(private readonly silent: readonly string[], heard: readonly number[], private left: Silence | null, private readonly nowMs: number) {
+  constructor(private readonly told: Silent, heard: readonly number[]) {
     this.answers = new Set(heard);
-    this.known = new Set(silent.filter((_workflowId, place) => !this.answers.has(place)));
+    this.known = new Set(told.silent.filter((_workflowId, place) => !this.answers.has(place)));
   }
 
-  /** The places in `silent` of those that answered this command. */
+  /** The places in `silent` of those that answered this look. */
   get heard(): readonly number[] {
     return [...this.answers];
+  }
+
+  /** Whether the wait for any instance ended lately, as far as the look knows. */
+  get any(): boolean {
+    return this.known.size > 0 || this.told.lately === true;
+  }
+
+  has(workflowId: string): boolean {
+    return this.known.has(workflowId);
+  }
+
+  answered(workflowId: string): void {
+    if (this.known.delete(workflowId)) this.answers.add(this.told.silent.indexOf(workflowId));
+  }
+}
+
+/**
+ * What one attempt of a command's look, scheduled at `nowMs`, knows of silent instances: those it was `told` of, without
+ * the ones this command `heard` from, and the one the last attempt ended at, `left`.
+ */
+export class Silences {
+  private readonly known: Known;
+
+  constructor(told: Silent, heard: readonly number[], private left: Silence | null, private readonly nowMs: number) {
+    this.known = new Known(told, heard);
+  }
+
+  get heard(): readonly number[] {
+    return this.known.heard;
   }
 
   /** The first of `workflows` to ask side by side: a silent one alone, since it may take the time that the others need. */
@@ -90,11 +155,65 @@ export class Silences {
 
   /** Whether the command is refused for `silence`. */
   refuses({ sinceMs, seenMs }: Silence): boolean {
-    return sinceMs !== null && (this.known.size > 0 || seenMs - sinceMs >= silenceLimit.ms);
+    return isOver(sinceMs, seenMs, this.known.any);
   }
 
   answered(workflowId: string): void {
     if (this.left?.workflowId === workflowId) this.left = null;
-    if (this.known.delete(workflowId)) this.answers.add(this.silent.indexOf(workflowId));
+    this.known.answered(workflowId);
+  }
+}
+
+/** What a thrown Signal's look leaves of its rounds for its next attempt. */
+export interface RoundsLeft {
+  /** When the second round of those that gave no answer yet began, `null` before. */
+  readonly sinceMs: number | null;
+  /** The last attempt that asked anybody. */
+  readonly seenMs: number;
+  /** The places in `Silent.silent` of those that answered. */
+  readonly heard: readonly number[];
+}
+
+/**
+ * The rounds in which a thrown Signal's look asks the instances that gave no answer yet, all of them once in each. Each round
+ * has an attempt of its own, with the server's pause before it. The first finds the silent ones and may have waited for a
+ * Worker itself, so a silence counts from the attempt that begins the second, and the wait ends for all at a round's end.
+ */
+export class Rounds {
+  private readonly known: Known;
+  private sinceMs: number | null;
+  private seenMs: number;
+
+  constructor(told: Silent, private readonly nowMs: number, left: RoundsLeft | null) {
+    this.known = new Known(told, left?.heard ?? []);
+    [this.sinceMs, this.seenMs] = [left?.sinceMs ?? null, left?.seenMs ?? nowMs];
+  }
+
+  get left(): RoundsLeft {
+    return { sinceMs: this.sinceMs, seenMs: this.seenMs, heard: this.known.heard };
+  }
+
+  /** Whether nobody asked for so long before this attempt that the first round has to be made again. */
+  get interrupted(): boolean {
+    return this.nowMs - this.seenMs > silenceGapMs;
+  }
+
+  isKnown(workflowId: string): boolean {
+    return this.known.has(workflowId);
+  }
+
+  answered(workflowId: string): void {
+    this.known.answered(workflowId);
+  }
+
+  /** That this attempt asks in the round `round`, counted from 0. */
+  asks(round: number): void {
+    this.seenMs = this.nowMs;
+    this.sinceMs = round === 0 ? null : this.sinceMs ?? this.nowMs;
+  }
+
+  /** Whether the wait ends for those that gave no answer in the round that is over; `passed` once this look passed others over. */
+  over(passed: boolean): boolean {
+    return isOver(this.sinceMs, this.nowMs, passed || this.known.any);
   }
 }

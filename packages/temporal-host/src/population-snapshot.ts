@@ -10,14 +10,20 @@
  * Equal identities keep the whole read's order, by shard and then by Workflow ID (`linearizeReceivers` sorts stably what
  * the shards answer in that order), so the read is a prefix of the whole read's linearization, ending at a chain's or a
  * deployment's last receiver.
+ *
+ * An instance that does not answer keeps nobody waiting for good, since nobody can refuse the Signal of a step that
+ * committed. Everybody else is asked first and their answers are held beside the page, then the silent ones again in rounds
+ * (`Rounds`), until the wait for them ends and the page passes over them and says so. The order stays the kernel's all the
+ * same: an answer joins the page only once every chain before it answered or was passed over.
  */
 import { compareStrings } from "@bpmn-lean/kernel";
 
 import { canonicalBytes } from "./capacity.js";
-import { answeredFirst, areRecords, askedTogether, isCount, isRecord, unhurried, type Attempt } from "./population-attempt.js";
+import { answeredFirst, areRecords, askedTogether, isCount, isRecord, unhurried, type NotingAttempt } from "./population-attempt.js";
 import { withLost, type AskedDeployments } from "./population-lost.js";
 import type { IdentityAfter, IdentityEntry } from "./population-registry.js";
-import { PageFill, type PackedChainSignals, type PackedScanAnswer } from "./population-scan.js";
+import { PageFill, type PackedChainSignals, type PackedScanAnswer, type ScanPage } from "./population-scan.js";
+import { Rounds, bothPassed, type AskedInstances, type RoundsLeft, type Silent } from "./population-silent.js";
 
 /** Where a snapshot's next page starts: past the chain `workflowId` of `instanceId` in `shard`, or at the `index`th start. */
 export type SnapshotCursor =
@@ -26,7 +32,7 @@ export type SnapshotCursor =
 
 export type SnapshotStarts = Extract<PackedScanAnswer, { readonly kind: "signalScan" }>["starts"];
 
-export interface SnapshotPage {
+export interface SnapshotPage extends Pick<ScanPage, "heard"> {
   readonly answer: Extract<PackedScanAnswer, { readonly kind: "signalScan" }>;
   readonly next: SnapshotCursor | null;
 }
@@ -51,10 +57,15 @@ export const snapshotLookahead = askedTogether;
  */
 const mergeBytes = 524_288;
 
-/** A chain the merge holds, of `shard`. */
+/** A chain the merge holds, of `shard`, and how far it was asked. */
 interface Merged {
   readonly shard: number;
   readonly entry: IdentityEntry;
+  /** Its answer, while a chain before it gave none; `null` where the page takes nothing of it, as when it was passed over. */
+  readonly chain?: PackedChainSignals | null;
+  /** The rounds in which it did not answer, and how often it was asked in vain; left out for none. */
+  readonly rounds?: number;
+  readonly tries?: number;
 }
 
 /**
@@ -73,6 +84,8 @@ interface Merge {
   readonly open: readonly number[];
   readonly least: readonly Merged[];
   readonly cut: boolean;
+  /** Set once the answers held beside the page fill it, so that it ends behind them. */
+  readonly full?: true;
 }
 
 const unmerged: Merge = { shards: 0, open: [], least: [], cut: false };
@@ -83,6 +96,7 @@ export interface SnapshotPlace {
   readonly asked: number;
   readonly answer: SnapshotPage["answer"];
   readonly merge: Merge;
+  readonly silence?: RoundsLeft;
 }
 
 /** Whether `left` has the shape of such a place, which one that another version of the Worker left may lack. Its content is trusted, as the Event History is. */
@@ -92,8 +106,11 @@ export function isSnapshotPlace(left: unknown): left is SnapshotPlace {
   return (at === null || (isRecord(at) && (at["kind"] === "chains" ? isCount(at["shard"]) : at["kind"] === "starts" && isCount(at["index"])))) &&
     isRecord(answer) && answer["kind"] === "signalScan" && areRecords(answer["chains"]) && areRecords(answer["starts"]) &&
     isRecord(merge) && isCount(merge["shards"]) && Array.isArray(merge["open"]) && merge["open"].every(isCount) && areRecords(merge["least"]) &&
-    typeof merge["cut"] === "boolean";
+    typeof merge["cut"] === "boolean" && (left["silence"] === undefined || isRoundsLeft(left["silence"]));
 }
+
+const isRoundsLeft = (left: unknown): boolean =>
+  isRecord(left) && (left["sinceMs"] === null || isCount(left["sinceMs"])) && isCount(left["seenMs"]) && Array.isArray(left["heard"]) && left["heard"].every(isCount);
 
 /** The position of `shard`'s entries past the merged read's `from`: equal identities follow by shard, then Workflow ID. */
 function shardAfter(from: Extract<SnapshotCursor, { kind: "chains" }> | null, shard: number): IdentityAfter | null {
@@ -140,24 +157,84 @@ async function mergedOn(read: SnapshotReaders, at: Extract<SnapshotCursor, { kin
   return { shards: merge.shards + found.length - answeredAgain, open, least: chains.slice(0, held), cut: merge.cut || past.size > 0 };
 }
 
+const isAsked = ({ chain }: Merged): boolean => chain !== undefined;
+const roundsOf = ({ rounds = 0 }: Merged): number => rounds;
+
+/**
+ * The chains of `least` to ask side by side in the round `round`: those not asked in vain in it yet go first, and in the first
+ * round one that is known to be silent goes last. Every other round asks from the other end, since a Worker that spends all
+ * the time a call has on one chain fails those behind it as well.
+ */
+function toAsk(least: readonly Merged[], round: number, silences: Rounds): readonly Merged[] {
+  const waiting = least.filter((chain) => !isAsked(chain) && roundsOf(chain) === round);
+  const unsuspected = round > 0 ? [] : waiting.filter(({ entry: [workflowId] }) => !silences.isKnown(workflowId));
+  const group = unsuspected.length > 0 ? unsuspected : waiting;
+  return (round % 2 === 0 ? [...group] : [...group].reverse()).sort((one, other) => (one.tries ?? 0) - (other.tries ?? 0)).slice(0, askedTogether);
+}
+
+/** `least` once the chains of `toAsk` answered or not, and the failures of these by Workflow ID. */
+async function askedOn(read: SnapshotReaders, least: readonly Merged[], round: number, silences: Rounds): Promise<readonly [readonly Merged[], ReadonlyMap<string, unknown>]> {
+  const group = toAsk(least, round, silences);
+  const outcomes = await Promise.allSettled(group.map(({ entry: [workflowId] }) => read.chain(workflowId)));
+  // Beside one that answered, a failure tells nothing in a later round: that one may have taken the time it had.
+  const counts = round === 0 || outcomes.every(({ status }) => status === "rejected");
+  const told = new Map(group.map((chain, index) => [chain, outcomes[index]!] as const));
+  const failures = new Map<string, unknown>();
+  const asked = least.map((chain): Merged => {
+    const outcome = told.get(chain);
+    if (outcome === undefined) return chain;
+    const { shard, entry, tries = 0 } = chain;
+    if (outcome.status === "fulfilled") {
+      silences.answered(entry[0]);
+      return { shard, entry, chain: outcome.value };
+    }
+    failures.set(entry[0], outcome.reason);
+    return { shard, entry, rounds: counts ? round + 1 : round, tries: tries + 1 };
+  });
+  return [asked, failures];
+}
+
+/** `merge` without the chains behind the one that fills the page or brings the last of the `wanted` receivers, whatever those before it still answer. */
+function neededOf(fill: PageFill, merge: Merge, wanted: number): Merge {
+  const { least } = merge;
+  const joining = fill.joining(least.map(({ chain }) => chain ?? null));
+  let receivers = 0;
+  const last = least.slice(0, joining).findIndex(({ chain }) => (receivers += chain?.receivers.count ?? 0) >= wanted);
+  if (last >= 0) return { ...merge, least: least.slice(0, last + 1) };
+  return joining === least.length ? merge : { ...merge, least: least.slice(0, joining), cut: true, full: true };
+}
+
+/** What a snapshot's look is told of silent instances, and when its attempt was scheduled. */
+export interface SnapshotLook extends Silent {
+  readonly nowMs: number;
+}
+
 /**
  * The page of the snapshot from `from` on, in the kernel's order, holding the chains and then the starts of `deployments`
  * (ascending, as `linearizeReceivers` orders them) until it holds `want` receivers, or its page is full or asked its
  * count of Workflows; `next` is `null` once it holds them or nothing is left. However many
  * attempts it took, it is the page one attempt would have read, as far as the registrations and the answers stayed the same
- * meanwhile: a later attempt looks up anew what follows its place, as a further page does.
+ * meanwhile: a later attempt looks up anew what follows its place, as a further page does. The failure that ends an attempt
+ * after a round names one that gave no answer, for whoever looks at the Activity.
  */
 export async function snapshotPage(read: SnapshotReaders, deployments: readonly number[], from: SnapshotCursor | null,
-  want: number, { left, leave }: Attempt<SnapshotPlace> = unhurried()): Promise<SnapshotPage> {
+  want: number, { left, leave, note }: NotingAttempt<SnapshotPlace> = unhurried(), { nowMs, ...told }: SnapshotLook = { silent: [], nowMs: 0 }): Promise<SnapshotPage> {
   const [chains, starts] = [[...left?.answer.chains ?? []], [...left?.answer.starts ?? []]];
   const fill = new PageFill(left === null ? null : { asked: left.asked, chains, starts });
   let at = left === null ? from : left.at;
   let merge = left?.merge ?? unmerged;
   let lost: AskedDeployments = left?.answer.lost === undefined ? {} : { lost: left.answer.lost };
+  let passed: AskedInstances = left?.answer.passedOver === undefined ? {} : { passedOver: left.answer.passedOver };
+  const silences = new Rounds(told, nowMs, left?.silence ?? null);
+  let registryAnswered = false;
   let receivers = chains.reduce((total, chain) => total + chain.receivers.count, 0) + starts.reduce((total, start) => total + start.receivers.length, 0);
-  const answer = (): SnapshotPage["answer"] => ({ kind: "signalScan", chains: [...chains], starts: [...starts], ...lost });
-  const page = (next: SnapshotCursor | null): SnapshotPage => ({ answer: answer(), next });
-  const stand = (): void => { leave({ at, asked: fill.asked, answer: answer(), merge }); };
+  const answer = (): SnapshotPage["answer"] => ({ kind: "signalScan", chains: [...chains], starts: [...starts], ...lost, ...passed });
+  const page = (next: SnapshotCursor | null): SnapshotPage => {
+    const { heard } = silences.left;
+    return { answer: answer(), next, ...(heard.length === 0 ? {} : { heard }) };
+  };
+  const place = (): SnapshotPlace => ({ at, asked: fill.asked, answer: answer(), merge, silence: silences.left });
+  const stand = (): void => { leave(place()); };
   while (at?.kind !== "starts") {
     if (fill.spent) return page(at);
     if (merge.shards < read.shards || merge.open.length > 0) {
@@ -165,23 +242,45 @@ export async function snapshotPage(read: SnapshotReaders, deployments: readonly 
       stand();
       continue;
     }
-    if (merge.least.length === 0) {
+    const [first] = merge.least;
+    if (first === undefined) {
+      if (merge.full === true) return page(at);
       // What follows a cut is merged anew from the last chain on.
       if (merge.cut) merge = unmerged;
       else at = { kind: "starts", index: 0 };
       continue;
     }
-    const batch = await fill.ask(merge.least, ({ entry: [workflowId] }) => read.chain(workflowId));
-    for (const [{ shard, entry: [workflowId, instanceId] }, chain] of batch) {
+    if (first.chain !== undefined) {
+      const { shard, entry: [workflowId, instanceId], chain } = first;
       if (chain !== null) {
         if (!fill.take(chain)) return page(at);
         chains.push(chain);
         receivers += chain.receivers.count;
       }
+      fill.asked += 1;
       at = { kind: "chains", instanceId, shard, workflowId };
       if (receivers >= want) return page(null);
+      merge = { ...merge, least: merge.least.slice(1) };
+      continue;
     }
-    merge = { ...merge, least: merge.least.slice(batch.length) };
+    if (silences.interrupted) merge = { ...merge, least: merge.least.map(({ rounds: _rounds, tries: _tries, ...chain }) => chain) };
+    const round = Math.min(...merge.least.filter((chain) => !isAsked(chain)).map(roundsOf));
+    // A silence is told from a Worker or a server that is away by a registry shard that answers in the same attempt.
+    if (round > 0 && !registryAnswered) await read.lookup(first.shard, null, 1);
+    registryAnswered = true;
+    silences.asks(round);
+    const [asked, failures] = await askedOn(read, merge.least, round, silences);
+    merge = neededOf(fill, { ...merge, least: asked }, want - receivers);
+    const silent = merge.least.filter((chain) => !isAsked(chain));
+    if (silent.length > 0 && silent.every((chain) => roundsOf(chain) > round)) {
+      if (!silences.over(passed.passedOver !== undefined)) {
+        const [unanswered] = silent[0]!.entry;
+        note(place());
+        throw failures.get(unanswered) ?? new Error(`${unanswered} did not answer: an attempt before this one asked it`);
+      }
+      passed = silent.reduce<AskedInstances>((held, { entry: [workflowId, instanceId] }) => bothPassed(held, { passedOver: { count: 1, workflowId, instanceId } }), passed);
+      merge = { ...merge, least: merge.least.map((chain) => isAsked(chain) ? chain : { shard: chain.shard, entry: chain.entry, chain: null }) };
+    }
     stand();
   }
   const ordered = [...deployments].sort((one, other) => one - other);

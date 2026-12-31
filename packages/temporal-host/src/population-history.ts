@@ -15,6 +15,7 @@ import {
   scanPageBytes, scanPageEnvelopeBytes, scanPageWorkflows, scanPages, scanReceivers, unpackScanAnswer, type ScanCursor, type ScanPage,
 } from "./population-scan.js";
 import { openShardsBytes } from "./population-shards.js";
+import type { Silent } from "./population-silent.js";
 import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
 
 const MiB = 1_048_576;
@@ -93,8 +94,8 @@ export interface ScanRun {
   readonly holding: <R>(bytes: number, events: number, read: () => Promise<R>) => Promise<R>;
   /** Whether a rollover first gives the scan more room: the Run acted already and can carry the item in flight. */
   readonly mayRoll: () => boolean;
-  /** The instances commands were refused for (`population-silent.ts`), which each page is told. */
-  readonly silent: () => readonly string[];
+  /** What each page is told of the instances for which waits ended (`population-silent.ts`). */
+  readonly silent: () => Silent;
   /** The Signals the cascade in flight has still to look up before a receiver it already holds (`thrownAhead`). */
   readonly ahead: () => readonly ThrownSignal[];
 }
@@ -122,7 +123,7 @@ export interface ScanReaders {
  */
 export async function budgetedScan(population: string, action: ScanAction, run: ScanRun, readers: ScanReaders): Promise<Answer | null> {
   if (!run.room(historyBudget.scanHeadroomBytes, scanHeadroomEvents()) && run.mayRoll()) return null;
-  const cost = <C>(from: C | null, want: number | null) => scanPageCost(want === null ? { population, action, from, silent: run.silent() } : { population, action, from, want });
+  const cost = <C>(from: C | null, want: number | null) => scanPageCost({ population, action, from, ...want === null ? {} : { want }, ...run.silent() });
   const room = <C>(from: C | null, want: number | null) => run.room(cost(from, want), historyBudget.pageEvents);
   const scanned = action.kind === "scanSnapshot"
     ? await snapshotPages({ ...readers, snapshot: (scan, from, want) => run.holding(cost(from, want), historyBudget.pageEvents, () => readers.snapshot(scan, from, want)) },
@@ -132,7 +133,8 @@ export async function budgetedScan(population: string, action: ScanAction, run: 
   if (scanned !== null) return scanned.answer;
   if (run.mayRoll()) return null;
   if (action.kind !== "scanSnapshot") return { kind: "historyBudget" };
-  return { kind: "closed", ...await closed(population, action.deployments, run.ahead(),
+  const { silent, lately = silent.length > 0 } = run.silent();
+  return { kind: "closed", ...await closed(population, action.deployments, run.ahead(), lately,
     (request) => run.holding(scanPageCost(request), historyBudget.pageEvents, () => readers.closing(request))) };
 }
 

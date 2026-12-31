@@ -206,7 +206,7 @@ test("what the ingress says of itself is told beside the instances, and its sile
     ["closure-bound", EngineSignalFailureReason.TooManySteps], ["host.capacity.pendingTimers", EngineSignalFailureReason.TooManyTimers],
     ["correlation-key-unbound", EngineSignalFailureReason.KeyMissing], ["correlation-key-empty", EngineSignalFailureReason.KeyEmpty], ["correlation-key-type", EngineSignalFailureReason.KeyNotText],
     ["host.capacity.updates", EngineSignalFailureReason.InstanceFull], ["host.population.instanceIdentityBound", EngineSignalFailureReason.NoIdentity], ["host.population.instanceIdentityInUse", EngineSignalFailureReason.NoIdentity],
-    ["host.population.deploymentLost", EngineSignalFailureReason.VersionLost], ["workflow-closed", EngineSignalFailureReason.EndedFromOutside], ["a code of a later release", EngineSignalFailureReason.StepFailed]] as const;
+    ["host.population.deploymentLost", EngineSignalFailureReason.VersionLost], ["workflow-closed", EngineSignalFailureReason.EndedFromOutside], ["host.population.receiverUnanswered", EngineSignalFailureReason.NoAnswer], ["a code of a later release", EngineSignalFailureReason.StepFailed]] as const;
   assert.deepEqual((await asking(async () => ({ stands: [{ cause: EngineStandCause.StepWaits, sinceMs: 7_000 }], waiting,
     notices: { cut: [{ ...cut, processInstanceId: "ended long ago" }, { ...cut, processInstanceId: null, reached: 890 }],
       failed: reasons.map(([code]) => ({ ...failed, code })) } }))).ingress, {

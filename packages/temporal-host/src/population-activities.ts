@@ -75,9 +75,9 @@ import {
   type TimerFiringRequest,
 } from "./population-contract.js";
 import { askByShard, keyShardOf, type NewestVersion } from "./population-keys.js";
-import { Silences, type Silence } from "./population-silent.js";
+import { Silences, type Silence, type Silent } from "./population-silent.js";
 import { isLost, isOpen, type AtShard, type LostShard, type ShardName } from "./population-shards.js";
-import { areRecords, isCount, isRecord, type Attempt, type NotingAttempt } from "./population-attempt.js";
+import { areRecords, isCount, isRecord, type NotingAttempt } from "./population-attempt.js";
 import { firstReceiver, isClosingPlace } from "./population-closing.js";
 import { PopulationGoneError } from "./population-gone.js";
 import { deploymentLostCode, withLost, type AskedDeployments } from "./population-lost.js";
@@ -347,7 +347,7 @@ interface OpenPage {
   readonly unheard: (at: ScanCursor, workflowId: string) => void;
 }
 
-function openPage({ left, leave, note }: NotingAttempt<ScanPlace>, silent: readonly string[]): OpenPage {
+function openPage({ left, leave, note }: NotingAttempt<ScanPlace>, silent: Silent): OpenPage {
   const [chains, starts] = [[...left?.chains ?? []], [...left?.starts ?? []]];
   const page: OpenPage = {
     fill: new PageFill(left), chains, starts, lost: left?.lost === undefined ? {} : { lost: left.lost },
@@ -446,8 +446,8 @@ async function deploymentSignals(client: Client, population: string, action: Sig
 }
 
 /** A page of a cascade's snapshot, read in the kernel's order through the registry shards' identity-ordered lookups. */
-function snapshot(client: Client, request: SnapshotRequest, attempt: Attempt<SnapshotPlace>): Promise<SnapshotPage> {
-  const { population, action, openShards } = request;
+function snapshot(client: Client, request: SnapshotRequest, attempt: NotingAttempt<SnapshotPlace>): Promise<SnapshotPage> {
+  const { population, action, openShards, silent = [], lately } = request;
   const keyed = keyedLookup(action.lookup);
   return snapshotPage({
     shards: registryCapacity.shards,
@@ -465,14 +465,15 @@ function snapshot(client: Client, request: SnapshotRequest, attempt: Attempt<Sna
       unlessCancelled();
       return deploymentSignals(client, population, action, deploymentId);
     },
-  }, action.deployments, request.from, request.want, attempt);
+  }, action.deployments, request.from, request.want, attempt,
+  { silent, ...lately === undefined ? {} : { lately }, nowMs: Context.current().info.currentAttemptScheduledTimestampMs });
 }
 
 /** The page of `action`'s answer from `from` on, the first page when `null`: the chains first, then the deployments. */
 async function scan(client: Client, request: ScanRequest, attempt: NotingAttempt<ScanPlace>): Promise<ScanPage> {
   const { population, action, from } = request;
   const at = attempt.left?.at ?? from ?? { shard: 0, after: null, deployment: 0 };
-  const page = openPage(attempt, request.silent);
+  const page = openPage(attempt, request);
   /** What `read` tells of a deployment, with its summary, which a start reads; `null` when it is lost. */
   const starts = async <E extends object>(deploymentId: number, read: (deployment: WorkflowHandle) => Promise<E>) => {
     // One after the other, so that a step puts no more Queries side by side than it asks Workflows (`askedTogether`).
@@ -745,7 +746,7 @@ export function createPopulationActivities(clock: () => number = () => performan
     askReceivers: (request) => unansweredOr(() => lostOr(() => continued(clock, isScanPlace, (attempt) => scan(Context.current().client, request, attempt)))),
     readSnapshot: (request) => lostOr(() => continued(clock, isSnapshotPlace, (attempt) => snapshot(Context.current().client, request, attempt))),
     findFirstReceiver: (request) => lostOr(() => continued(clock, isClosingPlace(request), (attempt) => firstReceiver(request,
-      (action, from, page) => snapshot(Context.current().client, { population: request.population, action, from, want: 1, openShards: request.openShards }, page), attempt))),
+      (action, from, lately, page) => snapshot(Context.current().client, { population: request.population, action, from, want: 1, openShards: request.openShards, ...lately ? { lately } : {} }, page), attempt))),
     deliverInOrder: async (request) => {
       const { client } = Context.current();
       const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery, performing: request.performing };

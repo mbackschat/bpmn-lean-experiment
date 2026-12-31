@@ -20,11 +20,12 @@ export function InstanceSignalFailures({ api, isActive, processInstanceId }: Rea
 export function SignalFailureNotes({ view, processInstanceId }: Readonly<{ view: FailingInstancesView; processInstanceId: string }>) {
   if (view === null || view === "unknown") return null;
   const own = view.engine.ingress.failedSignals.filter(({ last, receiver }) =>
-    receiver.kind === "waits" && receiver.instance?.processInstanceId === processInstanceId && isSignalShown(last));
-  return own.map(({ elementId, last, reason, sender }, index) => (
+    "instance" in receiver && receiver.instance?.processInstanceId === processInstanceId && isSignalShown(last));
+  return own.map(({ elementId, last, reason, receiver, sender }, index) => (
     <p data-ui="signal-failure" key={index}>
-      At <time dateTime={last}>{new Date(last).toLocaleString()}</time>, a Signal{sender === null ? "" : <> from <code>{sender.processInstanceId}</code></>} came
-      for this instance at <code>{elementId}</code> and changed nothing. {signalFailureText(reason)} The Incidents page tells what can be done.
+      At <time dateTime={last}>{new Date(last).toLocaleString()}</time>, a Signal{sender === null ? "" : <> from <code>{sender.processInstanceId}</code></>}{" "}
+      {receiver.kind === "mayWait" ? "may have been for this instance and changed nothing."
+        : <>came for this instance at <code>{elementId}</code> and changed nothing.</>} {signalFailureText(reason)} The Incidents page tells what can be done.
     </p>
   ));
 }

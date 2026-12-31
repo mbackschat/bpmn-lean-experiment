@@ -176,7 +176,7 @@ import { populationResult, takeAnswer } from "./population-record.js";
 import {
   emptyShard, registryCapacity, registryShardOf, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration, type RegistrationVerdict,
 } from "./population-registry.js";
-import { receiverUnansweredCode, remembered, stillSilent, type RefusedFor } from "./population-silent.js";
+import { receiverUnansweredCode, remembered, stillSilent, type EndedFor, type PassedOver } from "./population-silent.js";
 import { isLost, isOpen, shardLostCode, withOpen, type AtShard, type ShardName } from "./population-shards.js";
 import { RunFence, loads, noLoad, updateBudget, type Load, type Sender } from "./population-fence.js";
 import { budgetedScan, historyBound, loweredHistory, type ScanRun } from "./population-history.js";
@@ -315,8 +315,8 @@ class ScanUnanswered extends Error {
   }
 }
 
-/** What an instance reached answers, once `collected` made the registration it handed over; `stepped` is told of every page, `heard` of the instances that ran, and `pauses` is kept for all deliveries of an item. */
-async function perform(calls: Calls, shards: Shards, population: PopulationIngressArgs, action: Action, run: ScanRun, stepped: () => void, heard: (workflowId: string) => void,
+/** What an instance reached answers, once `collected` made the registration it handed over; `stepped` is told of every page, `heard` of the instances that ran, `passed` of those passed over, and `pauses` is kept for all deliveries of an item. */
+async function perform(calls: Calls, shards: Shards, population: PopulationIngressArgs, action: Action, run: ScanRun, stepped: () => void, heard: (workflowId: string) => void, passed: (over: PassedOver | undefined) => void,
   reach: string, collected: <O>(handed: Handed<O>) => Promise<O>, pauses: { paused?: number }): Promise<Answer | null> {
   switch (action.kind) {
     case "readRecord":
@@ -339,18 +339,24 @@ async function perform(calls: Calls, shards: Shards, population: PopulationIngre
         page: async (scan, from) => {
           stepped();
           const silent = run.silent();
-          const page = await shards.at(() => calls.askReceivers({ population: population.population, action: scan, from, openShards: shards.registry(), silent }));
-          for (const place of page.heard ?? []) heard(silent[place]!);
+          const page = await shards.at(() => calls.askReceivers({ population: population.population, action: scan, from, openShards: shards.registry(), ...silent }));
+          for (const place of page.heard ?? []) heard(silent.silent[place]!);
           if ("unanswered" in page) throw new ScanUnanswered(page.unanswered);
           return page;
         },
         snapshot: async (scan, from, want) => {
           stepped();
-          const page = await shards.at(() => calls.readSnapshot({ population: population.population, action: scan, from, want, openShards: shards.registry() }));
-          for (const { workflowId } of page.answer.chains) heard(workflowId);
+          const silent = run.silent();
+          const page = await shards.at(() => calls.readSnapshot({ population: population.population, action: scan, from, want, openShards: shards.registry(), ...silent }));
+          for (const place of page.heard ?? []) heard(silent.silent[place]!);
+          passed(page.answer.passedOver);
           return page;
         },
-        closing: (request) => shards.at(() => calls.findFirstReceiver({ ...request, openShards: shards.registry() })),
+        closing: async (request) => {
+          const answer = await shards.at(() => calls.findFirstReceiver({ ...request, openShards: shards.registry() }));
+          passed(answer.passedOver);
+          return answer;
+        },
       });
     case "readDeployment":
       return { kind: "deployment", summary: await calls.readDeployment({ population: population.population, deploymentId: action.deploymentId }) };
@@ -495,8 +501,14 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
   /** When the main loop began what it does now, which `populationResult` tells: its caller judges whether that takes too long. */
   let steppedMs = Date.now();
   const stepped = (): void => { steppedMs = Date.now(); };
-  /** The instances that did not answer and for which this Run refused commands; the next one learns of them anew. */
-  let silences: readonly RefusedFor[] = [];
+  /** The instances that did not answer and for which this Run ended a wait; the next one learns of them anew. */
+  let silences: readonly EndedFor[] = [];
+  /** That a thrown Signal passed instances over, of which only the last is named. */
+  const passedOver = (over: PassedOver | undefined): void => {
+    if (over === undefined) return;
+    if (over.count > 1) silences = remembered(silences, { workflowId: null, atMs: Date.now() });
+    silences = remembered(silences, { workflowId: over.workflowId, atMs: Date.now() });
+  };
   /** That `workflowId` runs: it answered, or it came by itself. */
   const heard = (workflowId: string): void => { silences = silences.filter((silent) => silent.workflowId !== workflowId); };
   /** This Run's deferred hand-offs, in arrival order; never carried (see the module comment). */
@@ -943,7 +955,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     // the records read agree with the current deployments the ingress holds when it applies them.
     const work = async (): Promise<Answer | null | "failed" | "failed again"> => {
       try {
-        return await perform(stands ? unending : activities, shards, args, action, scanRun, stepped, heard, reach(), collected, pausing.pauses);
+        return await perform(stands ? unending : activities, shards, args, action, scanRun, stepped, heard, passedOver, reach(), collected, pausing.pauses);
       } catch (error) {
         if (error instanceof ScanUnanswered) {
           silences = remembered(silences, { workflowId: error.workflowId, atMs: Date.now() });

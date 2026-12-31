@@ -11,6 +11,7 @@ import { canonicalBytes } from "./capacity.js";
 import { answeredFirst, askedTogether } from "./population-attempt.js";
 import type { Answer, ChainSignals } from "./population.js";
 import { bothLost, type AskedDeployments } from "./population-lost.js";
+import { bothPassed, passedOverBytes, type AskedInstances } from "./population-silent.js";
 import type { JsonValue, MessageScan, Wire } from "./port.js";
 import { expandStrings, internStrings } from "./wire-codec.js";
 
@@ -32,12 +33,18 @@ export const scanPageWorkflows = 256;
 /** The most canonical JSON writes for a string of `bytes` UTF-8 bytes: six for a control character, and its quotes. */
 const widestString = (bytes: number): number => 6 * bytes + 2;
 
+/** An instance identity and a Workflow ID, each at its bound. */
+const widestName = widestString(defaultBounds.instanceIdentityBytes) + widestString(1_000);
+
+/** The most an answer adds that names an instance it passed over. */
+export const widestPassedOver = passedOverBytes + widestName;
+
 /**
  * The most a page adds around its entries: the answer's kind, lists and lost deployments, the silent instances heard, and the cursor. The wider cursor is a snapshot's,
  * an instance identity at the kernel's bound and a Workflow ID at Temporal's (`limit.maxIDLength`, 1,000 bytes); a whole
- * read's (`ScanCursor`) names the Workflow ID alone.
+ * read's (`ScanCursor`) names the Workflow ID alone. A snapshot also names the last instance it passed over.
  */
-export const scanPageEnvelopeBytes = 320 + widestString(defaultBounds.instanceIdentityBytes) + widestString(1_000);
+export const scanPageEnvelopeBytes = 320 + widestName + widestPassedOver;
 
 /**
  * Where a scan's next page starts: the chains of registry shard `shard` past the Workflow ID `after`, or from its first
@@ -83,7 +90,7 @@ export type PackedMessageScan = Exclude<MessageScan, { readonly kind: "receivers
 /** A scan page's answer as it travels: each chain's receivers packed. */
 export type PackedScanAnswer =
   | Exclude<ScanAnswer, { readonly kind: "signalScan" | "messageScan" }>
-  | AskedDeployments & { readonly kind: "signalScan"; readonly chains: readonly PackedChainSignals[]; readonly starts: Extract<ScanAnswer, { kind: "signalScan" }>["starts"] }
+  | AskedDeployments & AskedInstances & { readonly kind: "signalScan"; readonly chains: readonly PackedChainSignals[]; readonly starts: Extract<ScanAnswer, { kind: "signalScan" }>["starts"] }
   | { readonly kind: "messageScan"; readonly chains: readonly { readonly workflowId: string; readonly scan: PackedMessageScan }[] };
 
 export function packMessageScan(scan: MessageScan): PackedMessageScan {
@@ -107,7 +114,7 @@ export function unpackScanAnswer(answer: PackedScanAnswer): ScanAnswer {
 export interface ScanPage {
   readonly answer: PackedScanAnswer;
   readonly next: ScanCursor | null;
-  /** The places in `ScanRequest.silent` of the instances that answered after all; left out for none. */
+  /** The places in the request's `silent` of the instances that answered after all; left out for none. */
   readonly heard?: readonly number[];
 }
 
@@ -140,6 +147,18 @@ export class PageFill {
   /** Whether the page asks no further Workflow. */
   get spent(): boolean {
     return this.asked >= scanPageWorkflows;
+  }
+
+  /** How many of `entries`, `null` for one that adds nothing, would join the page one after the other. */
+  joining(entries: readonly unknown[]): number {
+    let [held, bytes] = [this.entries, this.bytes];
+    const refused = entries.findIndex((entry) => {
+      if (entry === null) return false;
+      bytes += canonicalBytes(entry) + (held > 0 ? 1 : 0);
+      held += 1;
+      return held > 1 && bytes > scanPageBytes;
+    });
+    return refused < 0 ? entries.length : refused;
   }
 
   /** The first of `workflows` with what `question` answers for each, one step's and no more than the page may still ask; only those answered count as asked. */
@@ -217,7 +236,7 @@ function joinedPair(left: ScanAnswer, right: ScanAnswer): ScanAnswer {
   const mismatch = (): never => { throw new TypeError(`a ${left.kind} scan answered a ${right.kind} page`); };
   switch (left.kind) {
     case "signalScan":
-      return right.kind === "signalScan" ? { kind: left.kind, chains: [...left.chains, ...right.chains], starts: [...left.starts, ...right.starts], ...bothLost(left, right) } : mismatch();
+      return right.kind === "signalScan" ? { kind: left.kind, chains: [...left.chains, ...right.chains], starts: [...left.starts, ...right.starts], ...bothLost(left, right), ...bothPassed(left, right) } : mismatch();
     case "messageScan":
       return right.kind === "messageScan" ? { kind: left.kind, chains: [...left.chains, ...right.chains] } : mismatch();
     case "messageStarts":

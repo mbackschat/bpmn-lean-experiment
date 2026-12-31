@@ -12,7 +12,8 @@ import { tooMuchForScriptText } from "./script-end-texts.ts";
 type OpenInstance = (processInstanceId: string) => void;
 
 /** Why a receiver failed although nothing in its model is wrong. */
-const outsideTheModel: ReadonlySet<SignalFailureReason> = new Set([SignalFailureReason.InstanceFull, SignalFailureReason.NoIdentity, SignalFailureReason.VersionLost, SignalFailureReason.EndedFromOutside]);
+const outsideTheModel: ReadonlySet<SignalFailureReason> = new Set([SignalFailureReason.InstanceFull, SignalFailureReason.NoIdentity, SignalFailureReason.VersionLost, SignalFailureReason.EndedFromOutside,
+  SignalFailureReason.NoAnswer]);
 
 /** Whether the view shows a Signal that did not do what it was sent for, so that the page is not empty. */
 export function tellsSignal(view: FailingInstancesView): boolean {
@@ -77,6 +78,14 @@ export function FailedSignalsSection({ view, openInstance }: Readonly<{ view: Fa
           start it yourself. Deploy it again, so that later Signals start it. “Add BPMN definition” names the lost version if the platform still knows it.
         </p>
       ) : null}
+      {kinds.has("mayWait") ? (
+        <p>
+          An instance that did not answer the engine may have missed the Signal, and nobody knows whether it waited for it. The engine asks such an instance for about ten
+          minutes. Once it gave one up, it gives up others after two failed attempts for an hour, so an instance with nothing wrong can be among them if the engine
+          had too much to do. A line names the last one and counts the others. Open it to see whether it goes on: if it still waits for the Signal, it needs
+          the Signal once more.
+        </p>
+      ) : null}
       <p>
         Nothing sends the Signal again, and these pages cannot: only an instance that comes to the sending step does. Starting the Process of such an
         instance again therefore helps only where all its steps may happen twice. The Signal then reaches those who wait for it, about 1,000 at most, and a
@@ -125,6 +134,8 @@ function FailedReceiver({ line: { elementId, process, receiver }, openInstance }
             : receiver.processId === null ? "A Process that the platform cannot name" : <><code>{receiver.processId}</code>, of a version that nobody can tell,</>} was not started at <code>{elementId}</code>
         </>
       );
+    case "mayWait":
+      return <><NamedInstance instance={receiver.instance} {...(openInstance === undefined ? {} : { openInstance })} /> did not answer and may have missed it</>;
     case "mayStart":
       return "A Process whose version the engine lost may not have been started";
   }
@@ -164,6 +175,8 @@ export function signalFailureText(reason: SignalFailureReason): string {
       return "The engine no longer has this version of the Process. Deploy the Process again.";
     case SignalFailureReason.EndedFromOutside:
       return "Somebody ended the new instance in the engine before it did anything.";
+    case SignalFailureReason.NoAnswer:
+      return "The instance did not answer the engine in time, so the engine went on without it.";
     case SignalFailureReason.StepFailed:
       return "A step after it failed, or is one that the engine cannot carry out. Whoever maintains the process model can find it from the step named here on.";
   }

@@ -1,5 +1,5 @@
 /** Why a Signal that an instance threw failed at a receiver, in words that hold no engine code. */
-import { chainGoneCode, deploymentLostCode, instanceIdentityBoundCode, instanceIdentityInUseCode, type FailedSignal } from "@bpmn-lean/temporal-host/host";
+import { chainGoneCode, deploymentLostCode, instanceIdentityBoundCode, instanceIdentityInUseCode, receiverUnansweredCode, type FailedSignal } from "@bpmn-lean/temporal-host/host";
 
 import {
   engineComputedValueCodes, engineInstanceFullCode, engineKeyEmptyCode, engineKeyMissingCode, engineKeyNotTextCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes,
@@ -29,6 +29,8 @@ export enum EngineSignalFailureReason {
   VersionLost = "versionLost",
   /** The new instance was ended from outside before it took a step. */
   EndedFromOutside = "endedFromOutside",
+  /** The instance gave the engine no answer in time, so nobody knows whether it waited for the Signal. */
+  NoAnswer = "noAnswer",
   /** Anything else that a step after the Event failed with. */
   StepFailed = "stepFailed",
 }
@@ -50,12 +52,13 @@ const reasons: ReadonlyMap<string, EngineSignalFailureReason> = new Map([
   [instanceIdentityInUseCode, EngineSignalFailureReason.NoIdentity],
   [deploymentLostCode, EngineSignalFailureReason.VersionLost],
   [chainGoneCode, EngineSignalFailureReason.EndedFromOutside],
+  [receiverUnansweredCode, EngineSignalFailureReason.NoAnswer],
 ]);
 
 /**
  * A cause for which Signals that instances threw failed at a receiver: the instance that waited at `elementId` still waits,
  * or the Process that the start Event `elementId` begins was not started, or, without an `elementId`, one may have had to
- * start whose lost version could not be asked. The throwers were told nothing and went on. The receiver and the sender are
+ * start whose lost version could not be asked, or an instance may have waited that gave no answer. The throwers were told nothing and went on. The receiver and the sender are
  * the newest of `count`; a name is `null` where it was too long to remember.
  */
 export type EngineFailedSignal = Readonly<{
@@ -66,7 +69,7 @@ export type EngineFailedSignal = Readonly<{
   count: number;
   firstEpochMs: number;
   lastEpochMs: number;
-  receiver: Readonly<{ kind: "waits"; processInstanceId: string | null }> | Readonly<{ kind: "start"; processId: string | null }> | Readonly<{ kind: "mayStart" }>;
+  receiver: Readonly<{ kind: "waits" | "mayWait"; processInstanceId: string | null }> | Readonly<{ kind: "start"; processId: string | null }> | Readonly<{ kind: "mayStart" }>;
   senderId: string | null;
 }>;
 

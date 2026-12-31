@@ -8,11 +8,11 @@ import { test } from "node:test";
 
 import { compareStrings } from "@bpmn-lean/kernel";
 import { ApplicationFailure } from "@temporalio/activity";
-import { ServiceError, type Client } from "@temporalio/client";
+import { QueryNotRegisteredError, ServiceError, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import { queryClient } from "./fixtures/query-service.ts";
-import { chainId, openShards, population, populationClient, signal } from "./fixtures/scanned-population.ts";
+import { chainId, identity, openShards, population, populationClient, signal } from "./fixtures/scanned-population.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { createPopulationActivities } = await load("population-activities") as typeof import("../src/population-activities.ts");
@@ -40,16 +40,22 @@ interface Slow {
   readonly endsEverywhere?: boolean;
   /** Whether the Worker takes the last of the Queries it has first. */
   readonly backwards?: boolean;
+  /** The Workflows that give no answer of any kind until the call ends, while the Worker goes on with the others. */
+  readonly hangs?: (workflowId: string) => boolean;
   /** The failure of a Query, by its number from 1 over all attempts. */
   readonly fails?: (workflowId: string, number: number) => Error | null;
-  /** What the server waits before the attempt after one that failed or ran out of time. */
+  /** What the server waits before the attempt after one that failed or ran out of time; one that handed its page on names its own pause. */
   readonly pauseMs?: number;
+  /** The rest of the request. */
+  readonly silent?: import("../src/population-silent.ts").Silent;
 }
+
+const deadline = (): Error => new ServiceError("Failed to query Workflow", { cause: Object.assign(new Error("deadline"), { code: 4, details: "Timeout expired", metadata: { get: () => [] } }) });
 
 const encoded = (details: unknown): unknown => details === undefined ? undefined : JSON.parse(JSON.stringify(details));
 
 /** The answer of the Activity `name` to `request` once an attempt has it, and what the attempts did. */
-async function answered(name: Name, request: unknown, { client, takes, lost = {}, left, most = 40, endsEverywhere = false, backwards = false, fails = () => null, pauseMs = 0 }: Slow) {
+async function answered(name: Name, request: unknown, { client, takes, lost = {}, left, most = 40, endsEverywhere = false, backwards = false, hangs = () => false, fails = () => null, pauseMs = 0, silent = { silent: [] } }: Slow) {
   let now = 0;
   const asked: string[] = [];
   const ends: string[] = [];
@@ -65,6 +71,12 @@ async function answered(name: Name, request: unknown, { client, takes, lost = {}
     const slow = queryClient(async (workflowId, query, args) => {
       const from = now;
       const number = numbered += 1;
+      if (hangs(workflowId)) {
+        asked.push(workflowId);
+        await new Promise(setImmediate);
+        now = Math.max(now, from + callMs);
+        throw deadline();
+      }
       if (backwards) {
         await new Promise<void>((answer) => {
           stack.push(() => { now += takes(workflowId, query); answer(); });
@@ -78,7 +90,7 @@ async function answered(name: Name, request: unknown, { client, takes, lost = {}
       }
       const failure = fails(workflowId, number);
       if (failure !== null) throw failure;
-      if (now - from > callMs) throw new ServiceError("Failed to query Workflow", { cause: Object.assign(new Error("deadline"), { code: 4, details: "Timeout expired", metadata: {} }) });
+      if (now - from > callMs) throw deadline();
       asked.push(workflowId);
       return client.workflow.getHandle(workflowId).query({ name: query } as never, ...args as []);
     });
@@ -91,7 +103,7 @@ async function answered(name: Name, request: unknown, { client, takes, lost = {}
     });
     let looks = 0;
     const clock = endsEverywhere ? () => looks++ === 0 ? 0 : attemptMs : () => now;
-    const result = await environment.run(createPopulationActivities(clock)[name] as (given: unknown) => Promise<unknown>, { ...request as object, openShards, silent: [] }).then(
+    const result = await environment.run(createPopulationActivities(clock)[name] as (given: unknown) => Promise<unknown>, { ...request as object, openShards, ...silent }).then(
       (value) => ({ value }), (error: unknown) => ({ error }));
     [held, last] = [encoded(held), encoded(last)];
     if (now > limit) {
@@ -106,7 +118,7 @@ async function answered(name: Name, request: unknown, { client, takes, lost = {}
     ends.push(error instanceof ApplicationFailure ? error.type ?? "" : String((error as Error).message));
     // A failure carries the last details whatever was sent of them (Core of SDK 1.27.0, `fail_activity_task`).
     held = last;
-    now += pauseMs;
+    now += error instanceof ApplicationFailure && error.type === "PageContinues" ? 100 : pauseMs;
   }
   return assert.fail(`no answer in ${String(most)} attempts: ${[...new Set(ends)].join(", ")}`);
 }
@@ -234,6 +246,8 @@ for (const [name, chainCount, deploymentCount] of [["chains", 200, 0], ["deploym
 }
 
 const queryFailed = "Failed to query Workflow";
+/** What ends a round of a look in which nobody failed whom this attempt asked itself. */
+const askedBefore = " did not answer: an attempt before this one asked it";
 const failure = (code: number, details: string): Error => new ServiceError(queryFailed, { cause: Object.assign(new Error(details), { code, details, metadata: { get: () => [] } }) });
 const slowLookups = (_workflowId: string, query: string): number => query === "registryIdentityLookup" || query === "registryLookup" ? 2_000 : 1;
 
@@ -285,7 +299,7 @@ test("a Query that fails now and then costs a page nothing that was answered bef
     same(answer, whole);
     // The rest of a group is asked again behind the one that failed.
     assert.ok(asked.length <= 2.2 * needed.length, `${name}: ${String(asked.length)} Queries of ${String(needed.length)}`);
-    assert.ok(ends.length < 30 && ends.every((end) => end === queryFailed || end === "NoAnswer"), `${name}: ${String(ends)}`);
+    assert.ok(ends.length < 30 && ends.every((end) => end === queryFailed || end === "NoAnswer" || end.endsWith(askedBefore)), `${name}: ${String(ends)}`);
   }
 });
 
@@ -303,6 +317,31 @@ test("a Query its Workflow refuses is asked again without end, and those before 
   assert.ok(before.length > 0 && before.every((workflowId) => asked.filter((each) => each === workflowId).length === 1), "all but the refused one's own group");
 });
 
+/** How the message begins that a client hears of an instance whose replay fails (Server 1.31.2, `failing/silent-query.temporal-test.ts` on GitHub, 2026-12-31). */
+const noReplay = "[TMPRL1100] Nondeterminism error: ";
+
+test("an instance whose replay fails did not answer, by that very error, which the look keeps and an operator reads", async () => {
+  const notes: unknown[] = [];
+  const client = queryClient(async (workflowId, query, args) => {
+    if (workflowId === chainId(100)) throw failure(3, noReplay);
+    return world().workflow.getHandle(workflowId).query({ name: query } as never, ...args as []);
+  });
+  const environment = new MockActivityEnvironment({ startToCloseTimeoutMs: attemptMs }, { client });
+  environment.on("heartbeat", (details: unknown) => { notes.push(details); });
+  await assert.rejects(environment.run(createPopulationActivities(() => 0).askReceivers as (given: unknown) => Promise<unknown>, { ...requests[0]![1] as object, openShards, silent: [] }),
+    (error: unknown) => error instanceof ApplicationFailure && error.type === "NoAnswer" && error.nonRetryable !== true &&
+      error.cause instanceof QueryNotRegisteredError && error.cause.message.includes(noReplay) && error.message.startsWith(chainId(100)) && error.message.includes(noReplay));
+  assert.equal((notes.at(-1) as { readonly silence?: { readonly workflowId: string } }).silence?.workflowId, chainId(100));
+});
+
+/** A snapshot of all that wait, and the chains of the whole one in its order, by number. */
+const everybody = { ...requests[1]![1] as object, want: 1_000 };
+const inOrder = Array.from({ length: chains }, (_, index) => index).filter(waiting).sort((one, other) => compareStrings(identity(one), identity(other)));
+const snapshotOf = (answer: unknown) => {
+  const { chains: found, passedOver } = (answer as import("../src/population-snapshot.ts").SnapshotPage).answer;
+  return { found: found.map(({ instanceId }) => Number.parseInt(instanceId!, 10)), passedOver };
+};
+
 /** How an instance does not answer: at once, or only by the end of the call. */
 const silences: readonly (readonly [string, Pick<Slow, "takes" | "fails">])[] = [
   ["fails at once", { takes: quick, fails: (workflowId) => workflowId === chainId(100) ? failure(3, "the Workflow Task failed") : null }],
@@ -316,9 +355,36 @@ for (const [how, silent] of silences) {
     assert.ok(took >= 10 * 60_000 && took <= 15 * 60_000, `${String(took)} ms, ${String(attempts)} attempts`);
     const instances = asked.filter((workflowId) => !workflowId.startsWith("bpmn-registry-"));
     assert.ok(instances.filter((workflowId, index) => instances.indexOf(workflowId) !== index).length <= 2 * 16, "only the group it stood in is asked again");
-    await assert.rejects(answered("readSnapshot", requests[1]![1], { client: world(), ...silent, pauseMs: 60_000 }), /no answer in 40 attempts/u);
+    const { answer: snapshot, took: waited } = await answered("readSnapshot", everybody, { client: world(), ...silent, pauseMs: 60_000 });
+    assert.deepEqual(snapshotOf(snapshot), { found: inOrder.filter((index) => index !== 100), passedOver: { count: 1, workflowId: chainId(100), instanceId: identity(100) } });
+    assert.ok(waited >= 10 * 60_000 && waited <= 15 * 60_000, `${String(waited)} ms`);
+    const { action: { address, lookup, variables, emitter }, ...rest } = requests[0]![1] as { readonly action: typeof sent };
+    const { answer: closing } = await answered("findFirstReceiver", { ...rest, deployments: [], signals: [nobody, { address, lookup, variables, emitter }] },
+      { client: world(), pauseMs: 60_000, ...inOrder[0] === 100 ? silent : { takes: quick, fails: (workflowId) => workflowId === chainId(inOrder[0]!) ? failure(3, "the Workflow Task failed") : null } });
+    const { passed, first, passedOver } = closing as import("../src/population-closing.ts").ClosingAnswer;
+    assert.deepEqual([passed, snapshotOf({ answer: first }).found, passedOver], [1, [inOrder[1]], { count: 1, workflowId: chainId(inOrder[0]!), instanceId: identity(inOrder[0]!) }]);
   });
 }
+
+// More than eighty of them take a round of the look longer than three minutes, half a minute for each sixteen.
+for (const [silentOnes, lately, atLeast, atMost] of [[1, false, 10, 13], [100, false, 10, 25], [1, true, 1, 3], [100, true, 10, 12]] as const) {
+  test(`a thrown Signal passes over ${String(silentOnes)} instances that never answer${lately ? " once another one was silent" : ""}, and reaches everybody else in the kernel's order`, async () => {
+    const broken = new Set([...inOrder].sort((one, other) => one - other).slice(0, silentOnes));
+    const hanging = new Set([...broken].map(chainId));
+    const { answer, took } = await answered("readSnapshot", everybody, { client: world(), takes: quick, hangs: (workflowId) => hanging.has(workflowId), pauseMs: 60_000, most: 300,
+      silent: { silent: [], ...lately ? { lately } : {} } });
+    const { found, passedOver } = snapshotOf(answer);
+    assert.deepEqual(found, inOrder.filter((index) => !broken.has(index)));
+    assert.equal(passedOver?.count, silentOnes);
+    assert.ok(took >= atLeast * 60_000 && took <= atMost * 60_000, `${String(took / 60_000)} minutes`);
+  });
+}
+
+test("a command's page ends in time at an instance that never answers, also where a hundred do not", async () => {
+  const { answer, took } = await answered("askReceivers", requests[0]![1], { client: world(), takes: quick, hangs: (workflowId) => !workflowId.startsWith("bpmn-registry-"), pauseMs: 60_000 });
+  assert.equal(typeof (answer as import("../src/population-contract.ts").ReceiverUnanswered).unanswered, "string");
+  assert.ok(took >= 10 * 60_000 && took <= 15 * 60_000, String(took));
+});
 
 test("an attempt that a failure ends leaves the place after the answers before it", async () => {
   const [name, request] = requests[0]!;
@@ -368,7 +434,7 @@ async function inPages(shards: readonly (readonly Entry[])[], answers: (workflow
       const stopped = new Error("the attempt ends");
       let taken = 0;
       try {
-        const page: import("../src/population-snapshot.ts").SnapshotPage = await snapshotPage(read, [1, 2, 3], from, 9_999, { left, leave: (place) => {
+        const page: import("../src/population-snapshot.ts").SnapshotPage = await snapshotPage(read, [1, 2, 3], from, 9_999, { left, note: (place) => { left = place; }, leave: (place) => {
           count.widest = Math.max(count.widest, canonicalBytes(place));
           left = place;
           taken += 1;
@@ -378,7 +444,7 @@ async function inPages(shards: readonly (readonly Entry[])[], answers: (workflow
         from = page.next;
         break;
       } catch (error) {
-        if (error !== stopped && error !== fault) throw error;
+        if (error !== stopped && error !== fault && !(error as Error).message.endsWith(askedBefore)) throw error;
         left = JSON.parse(JSON.stringify(left)) as Place;
       }
     }

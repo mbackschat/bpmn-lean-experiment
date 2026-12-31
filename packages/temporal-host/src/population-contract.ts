@@ -20,6 +20,7 @@ import type { KeyedRegistration, RegistrationRefusalCode, RegistrationVerdict, R
 import type { PackedReceivers, ScanCursor, ScanPage } from "./population-scan.js";
 import type { AtShard, ShardName } from "./population-shards.js";
 import type { ClosingAnswer, ClosingRequest } from "./population-closing.js";
+import type { Silent } from "./population-silent.js";
 import type { SnapshotCursor, SnapshotPage } from "./population-snapshot.js";
 import type { TimerDates, TimerDriver, TimerLook, TimerName } from "./timer-driver.js";
 
@@ -300,15 +301,13 @@ export interface PopulationStartArgs {
   readonly request: Wire;
 }
 
-/** A scan's page from `from` on, the first when `null` (`population-scan.ts`). */
-export interface ScanRequest {
+/** A scan's page from `from` on, the first when `null` (`population-scan.ts`), with the instances for which the Run ended waits since they did not answer. */
+export interface ScanRequest extends Silent {
   readonly population: string;
   readonly action: Extract<Action, { readonly kind: "scanSignal" | "scanMessage" | "scanMessageStarts" | "scanConditionalStarts" }>;
   readonly from: ScanCursor | null;
   /** The registry shards' bits (`OpenShards`), without which a shard is not asked. */
   readonly openShards: string;
-  /** The instances the Run refused commands for since they did not answer (`population-silent.ts`). */
-  readonly silent: readonly string[];
 }
 
 /** That a command's scan ended at the instance `unanswered`, which does not answer; `heard` as a page tells it. */
@@ -317,7 +316,7 @@ export interface ReceiverUnanswered extends Pick<ScanPage, "heard"> {
 }
 
 /** A page of a cascade's snapshot from `from` on, its chains and starts in the kernel's order until they hold `want` receivers. */
-export interface SnapshotRequest {
+export interface SnapshotRequest extends Partial<Silent> {
   readonly population: string;
   readonly action: Extract<Action, { readonly kind: "scanSnapshot" }>;
   readonly from: SnapshotCursor | null;

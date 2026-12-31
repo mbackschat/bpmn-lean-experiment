@@ -44,7 +44,7 @@ export type FailingInstancesReading = Readonly<{
         count: number;
         firstEpochMs: number;
         lastEpochMs: number;
-        receiver: Readonly<{ kind: "waits"; processInstanceId: string | null }> | Readonly<{ kind: "start"; processId: string | null }> | Readonly<{ kind: "mayStart" }>;
+        receiver: Readonly<{ kind: "waits" | "mayWait"; processInstanceId: string | null }> | Readonly<{ kind: "start"; processId: string | null }> | Readonly<{ kind: "mayStart" }>;
         senderId: string | null;
       }>[];
     }> }>;
@@ -147,7 +147,7 @@ export class FailingInstancesHttpRoutes {
       elementId, reason, count, first: new Date(firstEpochMs).toISOString(), last: new Date(lastEpochMs).toISOString(),
       // A lost version can no longer be asked for its number.
       process: receiver.kind === "mayStart" ? null : await versionOf(deploymentId),
-      receiver: receiver.kind === "waits" ? { kind: receiver.kind, instance: await named(receiver.processInstanceId) } : receiver,
+      receiver: "processInstanceId" in receiver ? { kind: receiver.kind, instance: await named(receiver.processInstanceId) } : receiver,
       sender: await named(senderId),
     })));
     return { known, waiting, stands: stands.map(({ cause, sinceEpochMs }) => ({ cause, since: instant(sinceEpochMs) })),
