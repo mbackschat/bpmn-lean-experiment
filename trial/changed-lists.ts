@@ -129,7 +129,7 @@ async function metrics(): Promise<Metrics> {
   return all;
 }
 /** The times of everything of which something happened in between, in milliseconds, the ones that took most in all first. */
-function timesBetween(before: Metrics, after: Metrics): readonly object[] {
+function timesBetween(before: Metrics, after: Metrics): readonly Readonly<{ key: string }>[] {
   return [...after.timers].map(([key, timer]) => {
     const earlier = before.timers.get(key);
     const [count, sum] = [timer.count - (earlier?.count ?? 0), timer.sum - (earlier?.sum ?? 0)];
@@ -236,7 +236,9 @@ async function part(name: string, ms: number, during: () => Promise<object | voi
   const metricsAfter = await metrics();
   told(`${name}: the disk`, diskBetween(diskBefore, await disk(), tookMs));
   told(`${name}: requests to Temporal a second`, Object.fromEntries(difference(metricsBefore.requests, metricsAfter.requests).map(([kind, count]) => [kind, Number((count * 1_000 / tookMs).toFixed(2))]).filter(([, rate]) => Number(rate) >= 0.05)));
-  for (const time of timesBetween(metricsBefore, metricsAfter).slice(0, 22)) told(`${name}: time of Temporal in ms`, time);
+  const times = timesBetween(metricsBefore, metricsAfter).filter(({ key }) => !key.includes("Poll"));
+  const ofTheList = ({ key }: Readonly<{ key: string }>) => /List|isibility|of all/u.test(key);
+  for (const time of [...times.filter(ofTheList), ...times.filter((each) => !ofTheList(each)).slice(0, 14)]) told(`${name}: time of Temporal in ms`, time);
   told(`${name}: errors of Temporal`, Object.fromEntries(difference(metricsBefore.errors, metricsAfter.errors).slice(0, 20)));
   if (isChanged) {
     told(`${name}: every 3 s: at s, the last look began s ago, rests for s, the list lacks a step since s, instances behind`, JSON.stringify(looks));
