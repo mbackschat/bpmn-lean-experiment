@@ -1,0 +1,105 @@
+import type { DatabaseSync } from "node:sqlite";
+
+import type { FlowNodeOccurrenceBatch, PublicationIdentity } from "@bpmn-lean/platform-contracts";
+import type { PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
+
+import { encodePostgresqlByteText, requirePostgresqlByteText } from "./process-instance-values.js";
+
+/** One of the instances that a started one hosts: itself, or one that a Call Activity in it began at any depth. */
+export type HostedInstance = Readonly<{ hostingProcessInstanceId: string; processInstanceId: string }>;
+
+/** The business key of one instance, and the process it runs. Several instances may have the same key. */
+export type StoredBusinessKey = HostedInstance & Readonly<{ processId: string; businessKey: string }>;
+
+/** `damaged` counts the rows that could not be read. They keep nobody from the other keys. */
+export type BusinessKeyReading = Readonly<{ keys: readonly StoredBusinessKey[]; damaged: number }>;
+
+/**
+ * The keys of the instances that began in `batches`. A called instance has the key its Call Activity gave it, or none, and never
+ * inherits one. The engine admits an empty key, which names nothing.
+ */
+export function businessKeysOf({ processInstanceId, definition }: PublicationIdentity, batches: readonly FlowNodeOccurrenceBatch[]): readonly StoredBusinessKey[] {
+  return batches.flatMap(({ transitions }) => transitions).flatMap(({ instances }) => instances ?? []).flatMap((record) =>
+    record.businessKey === null || record.businessKey === "" || !record.businessKey.isWellFormed() ? [] : [{
+      hostingProcessInstanceId: processInstanceId,
+      processInstanceId: record.processInstanceId,
+      processId: record.definition?.key ?? definition.ref.definitionKey,
+      businessKey: record.businessKey,
+    }]);
+}
+
+const table = "bpmn_platform.operate_business_keys";
+
+/** Keeps `keys` in one statement, and none where there are none. The caller holds the registration of their hosting instance. */
+export async function storePostgresqlBusinessKeys(session: PostgresqlSession, keys: readonly StoredBusinessKey[]): Promise<void> {
+  if (keys.length === 0) return;
+  await session.query({
+    text: `
+      INSERT INTO ${table} (hosting_process_instance_id, process_instance_id, process_id, business_key)
+      SELECT * FROM unnest($1::bytea[], $2::bytea[], $3::bytea[], $4::bytea[])
+      ON CONFLICT DO NOTHING
+    `,
+    values: [
+      keys.map((key) => encodePostgresqlByteText(key.hostingProcessInstanceId)),
+      keys.map((key) => encodePostgresqlByteText(key.processInstanceId)),
+      keys.map((key) => encodePostgresqlByteText(key.processId)),
+      keys.map((key) => encodePostgresqlByteText(key.businessKey)),
+    ],
+  });
+}
+
+export async function readPostgresqlBusinessKeys(runtime: PostgresqlRuntime, instances: readonly HostedInstance[]): Promise<BusinessKeyReading> {
+  const { rows } = await runtime.query({
+    text: `
+      SELECT hosting_process_instance_id, process_instance_id, process_id, business_key FROM ${table}
+      WHERE (hosting_process_instance_id, process_instance_id) IN (SELECT * FROM unnest($1::bytea[], $2::bytea[]))
+    `,
+    values: [
+      instances.map((instance) => encodePostgresqlByteText(instance.hostingProcessInstanceId)),
+      instances.map((instance) => encodePostgresqlByteText(instance.processInstanceId)),
+    ],
+  });
+  const keys = rows.flatMap((row) => {
+    try {
+      return [{
+        hostingProcessInstanceId: requirePostgresqlByteText(row, "hosting_process_instance_id"),
+        processInstanceId: requirePostgresqlByteText(row, "process_instance_id"),
+        processId: requirePostgresqlByteText(row, "process_id"),
+        businessKey: requirePostgresqlByteText(row, "business_key"),
+      }];
+    } catch {
+      return [];
+    }
+  });
+  return { keys, damaged: rows.length - keys.length };
+}
+
+export const businessKeysTableSql = `
+  CREATE TABLE business_keys (
+    hosting_process_instance_id TEXT NOT NULL,
+    process_instance_id TEXT NOT NULL,
+    process_id TEXT NOT NULL CHECK (length(process_id) > 0),
+    business_key TEXT NOT NULL CHECK (length(CAST(business_key AS BLOB)) > 0),
+    PRIMARY KEY (hosting_process_instance_id, process_instance_id)
+  ) STRICT
+`;
+
+export function storeSqliteBusinessKeys(database: DatabaseSync, keys: readonly StoredBusinessKey[]): void {
+  if (keys.length === 0) return;
+  const insert = database.prepare("INSERT INTO business_keys VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING");
+  for (const key of keys) insert.run(key.hostingProcessInstanceId, key.processInstanceId, key.processId, key.businessKey);
+}
+
+export function readSqliteBusinessKeys(database: DatabaseSync, instances: readonly HostedInstance[]): BusinessKeyReading {
+  const select = database.prepare(`
+    SELECT process_id, business_key FROM business_keys WHERE hosting_process_instance_id = ? AND process_instance_id = ?
+  `);
+  return {
+    keys: instances.flatMap(({ hostingProcessInstanceId, processInstanceId }) => {
+      const row = select.get(hostingProcessInstanceId, processInstanceId);
+      return row === undefined ? [] :
+        [{ hostingProcessInstanceId, processInstanceId, processId: String(row.process_id), businessKey: String(row.business_key) }];
+    }),
+    damaged: 0,
+  };
+}

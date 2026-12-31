@@ -6,6 +6,8 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { readPostgresqlBusinessKeys, storePostgresqlBusinessKeys } from "./business-keys.js";
+import type { BusinessKeyReading, HostedInstance } from "./business-keys.js";
 import {
   ProcessInstanceIdentityIntegrityError,
   ProcessInstanceStoredValueError,
@@ -18,6 +20,7 @@ import type {
 } from "./contracts.js";
 import type {
   ConfirmedProcessOperationsPublication,
+  ConfirmedProcessStart,
   OperateProcessObservation,
   OperateProcessRegistration,
 } from "./incident-contracts.js";
@@ -28,6 +31,7 @@ import {
   requirePositiveSafeInteger,
   sameJson,
   snapshotConfirmedPublication,
+  startedBusinessKey,
 } from "./incident-values.js";
 import {
   decodeStoredProcessInstanceIdentity,
@@ -61,27 +65,33 @@ export class PostgresqlProcessInstanceRepository
   }
 
   async recordConfirmed(
-    publication: ConfirmedProcessOperationsPublication,
+    publication: ConfirmedProcessStart,
   ): Promise<number>;
   async recordConfirmed(
     session: PostgresqlSession,
-    publication: ConfirmedProcessOperationsPublication,
+    publication: ConfirmedProcessStart,
   ): Promise<number>;
   async recordConfirmed(
-    publicationOrSession: ConfirmedProcessOperationsPublication | PostgresqlSession,
-    publicationValue?: ConfirmedProcessOperationsPublication,
+    publicationOrSession: ConfirmedProcessStart | PostgresqlSession,
+    publicationValue?: ConfirmedProcessStart,
   ): Promise<number> {
     if (publicationValue !== undefined) {
-      return await this.#recordConfirmed(
-        publicationOrSession as PostgresqlSession,
-        snapshotConfirmedPublication(publicationValue),
-      );
+      return await this.#recordStart(publicationOrSession as PostgresqlSession, publicationValue);
     }
-    const exact = snapshotConfirmedPublication(
-      publicationOrSession as ConfirmedProcessOperationsPublication,
-    );
     return await this.#runtime.transaction(async (session) =>
-      await this.#recordConfirmed(session, exact));
+      await this.#recordStart(session, publicationOrSession as ConfirmedProcessStart));
+  }
+
+  /** An instance that was found in the engine before its start was delivered has a registration and no key, so the key is kept then too. */
+  async #recordStart(session: PostgresqlSession, { businessKey, ...publication }: ConfirmedProcessStart): Promise<number> {
+    const exact = snapshotConfirmedPublication(publication);
+    const ordinal = await this.#recordConfirmed(session, exact);
+    await storePostgresqlBusinessKeys(session, startedBusinessKey(exact.instance, businessKey));
+    return ordinal;
+  }
+
+  async readBusinessKeys(instances: readonly HostedInstance[]): Promise<BusinessKeyReading> {
+    return await readPostgresqlBusinessKeys(this.#runtime, instances);
   }
 
   async #recordConfirmed(

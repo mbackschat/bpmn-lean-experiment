@@ -3,6 +3,7 @@ import type {
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
 
+import { businessKeysOf, storePostgresqlBusinessKeys } from "./business-keys.js";
 import {
   canonicalBatchText,
   canonicalOccurrenceText,
@@ -156,6 +157,7 @@ async function writeAppliedPostgresqlOccurrences(
   const { processInstanceId } = head.identity;
   await writePostgresqlOccurrenceHeader(session, head, seen);
   await insertBatches(session, processInstanceId, batches);
+  await storePostgresqlBusinessKeys(session, businessKeysOf(head.identity, batches));
   for (const { before, after } of ended) await endOccurrence(session, processInstanceId, before, after);
   await insertOccurrences(session, processInstanceId, started);
 }
