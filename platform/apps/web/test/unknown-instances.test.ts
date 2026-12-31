@@ -81,6 +81,8 @@ test("past releases and released instances that run again are told, and nothing 
   assert.match(plain(html), /2 Process instances that were released ran in Temporal after all when the platform last asked\. Their tasks and incidents are not shown here\. End them in Temporal, or ask who is working on them\./u);
   assert.match(plain(html), /37 Process instances released at [^<]+ by A\. Example\. It was confirmed that Temporal had been put back on purpose\./u);
   assert.match(html, /Show the last releases/u);
+  const damaged = plain(render({ ...none, runningAgain: { count: 1, first: [], unnamed: 1 } }));
+  assert.match(damaged, /1 Process instance that was released ran in Temporal after all[\s\S]*1 Process instance is missing here, because the platform cannot read its record\./u);
 });
 
 test("each answer to a release has its own sentence, and only one that never came asks to send the same release again", async () => {

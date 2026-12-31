@@ -1,6 +1,6 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
-import { readOwn, requireExactKeys, requireNonnegativeSafeInteger, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
+import { readOwn, requireExactKeys, requireListKeys, requireNonnegativeSafeInteger, requireObject, requirePositiveSafeInteger } from "./decoder-primitives.js";
 import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
@@ -20,6 +20,8 @@ export const assumedRetentionMs = 86_400_000;
 export type PublicHistoryInstances = DeepReadonly<{
   count: number;
   first: PublicProcessInstanceIdentity[];
+  /** How many would stand among `first` and cannot be named because their record is damaged; absent without any. */
+  unnamed?: number;
 }>;
 
 /** The histories that lack steps, those that may come to lack some, and those that are not read on. */
@@ -69,7 +71,7 @@ export function decodePublicHistoryLosses(value: unknown): PublicHistoryLosses {
   requireExactKeys(value, label, ["recovery", "retentionMs", "withGap"]);
   const retentionMs = readOwn(value, "retentionMs");
   return {
-    withGap: decodeInstances(readOwn(value, "withGap"), `${label}.withGap`),
+    withGap: decodePublicHistoryInstances(readOwn(value, "withGap"), `${label}.withGap`),
     recovery: decodeRecovery(readOwn(value, "recovery"), `${label}.recovery`),
     retentionMs: retentionMs === null ? null : requirePositiveSafeInteger(retentionMs, `${label}.retentionMs`),
   };
@@ -83,13 +85,13 @@ export function decodeHistoryLossesApiResponse(
     : decodePublicHistoryLosses(value);
 }
 
-function decodeInstances(value: unknown, label: string): PublicHistoryInstances {
+export function decodePublicHistoryInstances(value: unknown, label: string): PublicHistoryInstances {
   requireObject(value, label);
-  requireExactKeys(value, label, ["count", "first"]);
+  const unnamed = requireListKeys(value, label, ["count", "first"]);
   const count = requireCount(readOwn(value, "count"), `${label}.count`);
   const first = readOwn(value, "first");
-  if (!Array.isArray(first) || first.length !== Math.min(count, maximumNamedHistories)) throw new TypeError(`${label}.first does not name the instances it counts`);
-  return { count, first: first.map((instance: unknown, index) => decodePublicProcessInstanceIdentity(instance, `${label}.first[${index}]`)) };
+  if (!Array.isArray(first) || first.length + (unnamed.unnamed ?? 0) !== Math.min(count, maximumNamedHistories)) throw new TypeError(`${label}.first does not name the instances it counts`);
+  return { count, first: first.map((instance: unknown, index) => decodePublicProcessInstanceIdentity(instance, `${label}.first[${index}]`)), ...unnamed };
 }
 
 function decodeRecovery(value: unknown, label: string): PublicHistoryLosses["recovery"] {
@@ -98,7 +100,7 @@ function decodeRecovery(value: unknown, label: string): PublicHistoryLosses["rec
   requireExactKeys(value, label, ["atRisk", "givenUp"]);
   return {
     atRisk: decodeAtRisk(readOwn(value, "atRisk"), `${label}.atRisk`),
-    givenUp: decodeInstances(readOwn(value, "givenUp"), `${label}.givenUp`),
+    givenUp: decodePublicHistoryInstances(readOwn(value, "givenUp"), `${label}.givenUp`),
   };
 }
 

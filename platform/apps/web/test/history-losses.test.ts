@@ -63,6 +63,23 @@ test("each number names its first fifty instances, opens them, and says how many
   assert.match(render(losses({}, { withGap: listed(10_000) })), /The history of 10,000 Process instances or more lacks steps[\s\S]*And at least 9,950 more\./u);
 });
 
+test("an instance whose record cannot be read is counted and told as missing, and the others stay", () => {
+  const damaged = (count: number, unnamed: number): PublicHistoryInstances => ({ count, first: listed(Math.min(count, 50) - unnamed).first, unnamed });
+  const missing = /1 Process instance is missing here, because the platform cannot read its record\. Tell whoever runs the platform: the log of the platform server names what is missing\./u;
+  for (const view of [losses({ givenUp: damaged(3, 1) }), losses({}, { withGap: damaged(3, 1) })]) {
+    const html = render(view, () => undefined);
+    assert.match(html, missing);
+    assert.match(html, /3 Process instances/u);
+    assert.equal(html.match(/Open Process instance order-/gu)?.length, 2);
+    assert.doesNotMatch(html, /more\.</u, "the missing one is told once");
+  }
+  const alone = render(losses({}, { withGap: damaged(1, 1) }));
+  assert.match(alone, /The history of 1 Process instance lacks steps/u);
+  assert.match(alone, missing);
+  assert.doesNotMatch(alone, /Show the instances|<table/u, "no list without an entry");
+  assert.match(render(losses({}, { withGap: damaged(60, 50) })), /And 10 more\.<[\s\S]*50 Process instances are missing here/u);
+});
+
 test("local mode says that it does not warn", () => {
   assert.match(render(losses({}, { withGap: listed(1), recovery: null })), /can no longer reach[\s\S]*Local mode does not tell in advance/u);
 });

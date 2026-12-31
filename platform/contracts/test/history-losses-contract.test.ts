@@ -30,6 +30,15 @@ test("an answer that says something else is refused", () => {
   ]) assert.throws(() => decodePublicHistoryLosses(wrong), TypeError);
 });
 
+test("a list says how many of the instances it counts it cannot name, exactly when there are any", () => {
+  const [some, all] = [{ count: 60, first: listed(47).first, unnamed: 3 }, { count: 1, first: [], unnamed: 1 }];
+  const answer = { ...losses, withGap: some, recovery: { ...recovery, givenUp: all } };
+  assert.deepEqual(decodePublicHistoryLosses(answer), answer);
+  for (const withGap of [{ ...some, unnamed: 2 }, { ...some, unnamed: 4 }, ...[0, -1, 1.5, "3", null, undefined].map((unnamed) => ({ ...listed(2), unnamed }))]) {
+    assert.throws(() => decodePublicHistoryLosses({ ...losses, withGap }), TypeError);
+  }
+});
+
 test("the path takes no query", () => {
   assert.equal(matchHistoryLossesPath(historyLossesPath()), true);
   assert.equal(matchHistoryLossesPath("/api/v1/incidents"), false);

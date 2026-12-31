@@ -5,7 +5,7 @@ import { decodePublicApiErrorResponse } from "./definition-decoders.js";
 import { decodeCanonicalUtcInstant } from "./canonical-instant.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
 import { EnginePopulationLook } from "./engine-population.js";
-import { maximumCountedHistories, maximumNamedHistories, type PublicHistoryInstances } from "./history-losses.js";
+import { decodePublicHistoryInstances, maximumCountedHistories, type PublicHistoryInstances } from "./history-losses.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { requireBoolean } from "./work-task-snapshot-decoders.js";
@@ -222,7 +222,7 @@ export function decodePublicUnknownInstances(value: unknown): PublicUnknownInsta
   const olderSince = readOwn(value, "olderSince");
   return {
     population, olderSince: olderSince === null ? null : decodeCanonicalUtcInstant(olderSince, `${label}.olderSince`),
-    withoutEnd, unknown, tooEarly, instances, unreadable, releases, runningAgain: decodeRunningAgain(readOwn(value, "runningAgain"), `${label}.runningAgain`),
+    withoutEnd, unknown, tooEarly, instances, unreadable, releases, runningAgain: decodePublicHistoryInstances(readOwn(value, "runningAgain"), `${label}.runningAgain`),
   };
 }
 
@@ -266,15 +266,6 @@ function decodeRelease(value: unknown, label: string): PublicInstanceRelease {
     instances: requireReleasedCount(readOwn(value, "instances"), `${label}.instances`),
     temporalPutBack: requireBoolean(readOwn(value, "temporalPutBack"), `${label}.temporalPutBack`),
   };
-}
-
-function decodeRunningAgain(value: unknown, label: string): PublicHistoryInstances {
-  requireObject(value, label);
-  requireExactKeys(value, label, ["count", "first"]);
-  const count = requireNonnegativeSafeInteger(readOwn(value, "count"), `${label}.count`);
-  const first = requireList(readOwn(value, "first"), `${label}.first`);
-  if (count > maximumCountedHistories || first.length !== Math.min(count, maximumNamedHistories)) throw new TypeError(`${label}.first does not name the instances it counts`);
-  return { count, first: first.map((instance, index) => decodePublicProcessInstanceIdentity(instance, `${label}.first[${index}]`)) };
 }
 
 function decodeChanged(value: unknown, label: string): ChangedUnknownInstance {

@@ -9,6 +9,7 @@ import styles from "./history-losses.module.css";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import { usePagePart } from "./page-part.ts";
 import type { PartView } from "./page-part.ts";
+import { UnnamedEntries } from "./unnamed-entries.tsx";
 
 const heading = "Incomplete histories";
 
@@ -96,24 +97,31 @@ function AtRisk({ atRisk: { instances: count, oldestReadAt }, retentionMs }: AtR
   );
 }
 
-/** The named ones of `listed`, which open their pages, and how many more there are. */
-export function InstanceList({ title, listed: { count, first }, openInstance }: Readonly<{
+/** The named ones of `listed`, which open their pages, how many more there are, and that some are missing where their record cannot be read. */
+export function InstanceList({ title, listed: { count, first, unnamed = 0 }, openInstance }: Readonly<{
   title: string;
   listed: PublicHistoryInstances;
   openInstance: ((processInstanceId: string) => void) | undefined;
 }>) {
-  const more = count - first.length;
+  const more = count - first.length - unnamed;
   return (
-    <InlineDisclosure title={title}>
-      <DataTable
-        aria-label={`List of ${title}`}
-        columns={columnsFor(openInstance)}
-        responsiveMode={DataTableResponsiveMode.Cards}
-        rowId={({ processInstanceId }) => processInstanceId}
-        rows={first}
-      />
-      {more === 0 ? null : <p>And {count >= maximumCountedHistories ? "at least " : ""}{more.toLocaleString("en")} more.</p>}
-    </InlineDisclosure>
+    <>
+      {first.length + more === 0 ? null : (
+        <InlineDisclosure title={title}>
+          {first.length === 0 ? null : (
+            <DataTable
+              aria-label={`List of ${title}`}
+              columns={columnsFor(openInstance)}
+              responsiveMode={DataTableResponsiveMode.Cards}
+              rowId={({ processInstanceId }) => processInstanceId}
+              rows={first}
+            />
+          )}
+          {more === 0 ? null : <p>And {count >= maximumCountedHistories ? "at least " : ""}{more.toLocaleString("en")} more.</p>}
+        </InlineDisclosure>
+      )}
+      <UnnamedEntries count={unnamed === 0 ? undefined : unnamed} one="Process instance" many="Process instances" />
+    </>
   );
 }
 
