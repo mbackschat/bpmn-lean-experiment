@@ -40,6 +40,8 @@ const retained = {
     callerHistoryBytes: [16 * MiB, laterOnly],
     retainedPublicationBytes: [2 * MiB, laterOnly],
     runWeightBytes: [7 * MiB, laterOnly],
+    callerWeightBytes: [17 * MiB, laterOnly],
+    populationWeightBytes: [21 * MiB, laterOnly],
     updatesPerRun: [1_500, laterOnly],
     populationUpdatesPerRun: [1_900, laterOnly],
     populationHistoryBytes: [32 * MiB, laterOnly],

@@ -140,6 +140,20 @@ test("a caller's input is fenced by the Run's history once the Run took somethin
   }
 });
 
+test("by its weight, that of its Events included, a Run turns callers and later Timers away first, then Messages and its earlier Timers", () => {
+  const { runWeightBytes: rolls, callerWeightBytes: first, populationWeightBytes: second } = chainCapacity;
+  assert.ok(rolls < first && first < second, "a Run that nothing holds goes on long before");
+  for (const [mark, fences] of [[first, [capacity.fullRun, (taken: number, usage: typeof quiet) => capacity.timerFence(taken, usage, true)]],
+    [second, [capacity.deliveryFence, (taken: number, usage: typeof quiet) => capacity.timerFence(taken, usage, false)]]] as const) {
+    for (const fence of fences) {
+      const spent = { ...quiet, historyEvents: 2_048, stepWeightBytes: mark - 1_048_576 };
+      assert.equal(fence(1, { ...spent, historyEvents: 2_047 }), null);
+      assert.equal(fence(1, spent), CapacityBound.History);
+      assert.equal(fence(0, spent), null, "a Run's first input is taken");
+    }
+  }
+});
+
 test("a Run is full for a caller's new input at its accepted count or at its history, not at the places its Updates take", () => {
   const { callerHistoryEvents: events, updatesPerRun: updates } = chainCapacity;
   assert.equal(capacity.fullRun(1, { ...quiet, updates: updates - 1, historyEvents: events - 1 }), null);

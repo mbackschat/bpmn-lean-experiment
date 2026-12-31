@@ -1,10 +1,10 @@
 /**
  * What a nearly full Run of a process chain answers to each way in: the one place that says so. The marks and why each stands
  * where it does are in `capacity.ts`; what a Run past one still takes, an input that frees it, is judged in `workflow-host.ts`
- * (`freesRun`). What the Run waits for itself, an Activity's answer or a Timer, and the Signal `emitSettled`, which the server
- * records without asking, have no line, since nothing refuses them.
+ * (`freesRun`). An Activity's answer, which the Run waits for itself, and the Signal `emitSettled`, which the server records
+ * without asking, have no line, since nothing refuses them.
  */
-import { CapacityBound, deliveryFence, fullRun, historyFence, historySpent, placeFence, populationFence, updateFence, type RunUsage } from "./capacity.js";
+import { CapacityBound, deliveryFence, fullRun, historyFence, historySpent, placeFence, populationFence, timerFence, updateFence, type RunUsage } from "./capacity.js";
 
 /** The ways into a Run that it may refuse, and the one that it holds back itself. */
 export enum WayIn {
@@ -24,13 +24,17 @@ export enum WayIn {
   RefusedRegistration = "refusedRegistration",
   /** The ingress hands deferred emits back. */
   Wake = "wake",
+  /** The firing of a model's Timer or automatic step that the Run set before it passed its first mark. */
+  EarlyTimer = "earlyTimer",
+  /** The firing of one that it set later. */
+  LateTimer = "lateTimer",
   /** The Run's own Timer, which offers a deferred emit again. */
   OwnOffer = "ownOffer",
 }
 
 export enum Room {
   Take = "take",
-  /** Taken only if that ends the instance or withdraws an Activity under way. */
+  /** Taken only if that ends the instance or withdraws an Activity under way. Else a sender is refused, and a Timer waits for the next Run (`waiting-timers.ts`). */
   TakeIfItFrees = "takeIfItFrees",
   /** Whoever sent it may send the same again once the Run went on. The Run does the same as at `RefuseForGood`; only the sender's part differs. */
   RefuseForNow = "refuseForNow",
@@ -92,5 +96,7 @@ export const runRoom = {
   // At the number of Updates alone. The Run offers again by itself, but in a spent history only once a day (`offerPauseMs`),
   // so a wake refused at the history's mark would delay the Signals of the instance by up to a day.
   [WayIn.Wake]: ({ updates }: RoomUse) => past(populationFence(updates), Room.RefuseForGood),
+  [WayIn.EarlyTimer]: (use: RoomUse) => past(timerFence(use.taken, use, false), Room.TakeIfItFrees),
+  [WayIn.LateTimer]: (use: RoomUse) => past(timerFence(use.taken, use, true), Room.TakeIfItFrees),
   [WayIn.OwnOffer]: (use: RoomUse) => past(historySpent(use) ? CapacityBound.History : null, Room.Wait),
 } satisfies Readonly<Record<WayIn, (use: RoomUse) => RoomAnswer>>;

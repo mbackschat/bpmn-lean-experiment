@@ -12,7 +12,7 @@
  * exactly once; under a lowered Event History budget, a broadcast rolling over before its scan and a publication
  * refused uncommitted before it; an ingress that stands, whose Event History stays as it is while Temporal repeats its call, one that stands until a terminated registry shard is back, and one that goes on past an instance its Worker cannot replay; a scan's page that goes on over several attempts, which end themselves or time out; an ingress Run that ends under deployers who never pause; a burst of commands past
  * the server's limit on one execution's unfinished Updates, each answered; large Messages to an instance whose service is silent,
- * which stop at 32 MiB of its Run's history and pass again once the service is withdrawn; and a population command sent again once the
+ * which stop at 32 MiB of its Run's history, are refused alike by a Worker that has to rebuild the Run, and pass again once the service is withdrawn; and a population command sent again once the
  * ingress forgot it, answered from its record while Temporal retains that, at the widest and terminated. The memory host finds each exact knob (`memory-host-capacity.test.ts`), since it judges candidates
  * with the Workflow's own measure.
  */
@@ -957,11 +957,18 @@ test("Messages of about 60 KB to an instance whose service is silent are refused
     caught("intermediateCatchEvent", "Beside", "", "Note"), '<bpmn:parallelGateway id="Split"/><bpmn:exclusiveGateway id="Again"/>',
     flows(["Start", "Split"], ["Split", "S"], ["Split", "Again"], ["Again", "Beside"], ["Beside", "Again"], ["S", "End"], ["Late", "End"])].join(""), null, { key: "Large" });
   const answered = Promise.withResolvers<EffectResult>();
-  await servedBy(environment.nativeConnection, queue, [{ ...probe, timeoutMs: 600_000, handler: () => answered.promise }], async () => {
-    const processes = new ProcessClient(environment.client, queue);
-    const ingress = await createdPopulation(environment.client, queue, population, config);
-    const [full, other] = [workflowId("large"), workflowId("large-other")];
-    try {
+  // It lets go of a Worker that stops, so that the next one can take the call.
+  const silent = (_request: unknown, { cancellationSignal }: { readonly cancellationSignal: AbortSignal }): Promise<EffectResult> => Promise.race([answered.promise,
+    new Promise<never>((_resolve, reject) => { cancellationSignal.addEventListener("abort", () => { reject(new Error("the Worker stops")); }, { once: true }); })]);
+  const sending = (ingress: PopulationClient) => async (commandId: string, name: string, given: readonly JsonValue[]) =>
+    resolutionOf(await ingress.command("publish", { commandId, address: { name }, criteria: [], variables: given, mode: "executionsOnly" })) as unknown as Readonly<{ kind: string; code?: string }>;
+  const served = (work: () => Promise<void>) => servedBy(environment.nativeConnection, queue, [{ ...probe, timeoutMs: 600_000, handler: silent }], work);
+  const processes = new ProcessClient(environment.client, queue);
+  const [full, other] = [workflowId("large"), workflowId("large-other")];
+  const variables = Array.from({ length: 15 }, (_, index) => ({ name: `text${String(index + 10)}`, value: { kind: "string", value: "x".repeat(4_000) } }));
+  try {
+    await served(async () => {
+      const ingress = await createdPopulation(environment.client, queue, population, config);
       for (const [id, deployed] of [[full, program], [other, listener]] as const) {
         const answer = await ingress.registerDeployment({ deploymentRequestId: id, label: null, digest: id, program: deployed });
         assert.ok("deploymentId" in answer, JSON.stringify(answer));
@@ -969,9 +976,7 @@ test("Messages of about 60 KB to an instance whose service is silent are refused
           start: { kind: "start", commandId: `start-${id}`, instanceId: id, variables: [] } });
         assert.equal(started.outcome, "committed");
       }
-      const variables = Array.from({ length: 15 }, (_, index) => ({ name: `text${String(index + 10)}`, value: { kind: "string", value: "x".repeat(4_000) } }));
-      const send = async (commandId: string, name: string, given: readonly JsonValue[]) =>
-        resolutionOf(await ingress.command("publish", { commandId, address: { name }, criteria: [], variables: given, mode: "executionsOnly" })) as unknown as Readonly<{ kind: string; code?: string }>;
+      const send = sending(ingress);
       const began = performance.now();
       const most = Math.ceil(chainCapacity.populationHistoryBytes / 60_000);
       const answers: Awaited<ReturnType<typeof send>>[] = [];
@@ -988,15 +993,23 @@ test("Messages of about 60 KB to an instance whose service is silent are refused
       for (const { kind, code } of refused) assert.deepEqual([kind, code], ["failed", "host.capacity.history"]);
       assert.ok(historySize >= chainCapacity.populationHistoryBytes && historySize < chainCapacity.populationHistoryBytes + 1_048_576, String(historySize));
       assert.deepEqual(reachedBy(await ingress.command("broadcast", { commandId: "to the other", address: { name: "S" }, variables: [] })), ["delivered"]);
+    });
+    // The next Worker holds no Run, so its first question has the full one rebuilt from its history.
+    await served(async () => {
+      const send = sending(new PopulationClient(environment.client, population, config));
+      const began = performance.now();
+      const { kind, code } = await send("to the next Worker", "Note", variables);
+      context.diagnostic(`the next Worker's refusal took ${String(Math.round(performance.now() - began))} ms, with the rebuild of the Run and of the ingress`);
+      assert.deepEqual([kind, code], ["failed", "host.capacity.history"], "refused as full, not as one that does not answer");
       assert.equal((await send("cancel", "Cancel", [])).kind, "committed", "the Message that withdraws the service");
       assert.equal((await send("as a new one", "Note", variables)).kind, "committed", "the next Run takes it");
-    } finally {
-      answered.resolve({ kind: EffectResultKind.Success, outputs: [] });
-      for (const id of [populationIngressWorkflowId(population), full, other]) {
-        await environment.client.workflow.getHandle(id).terminate("the instance is no longer needed").catch(() => undefined);
-      }
+    });
+  } finally {
+    answered.resolve({ kind: EffectResultKind.Success, outputs: [] });
+    for (const id of [populationIngressWorkflowId(population), full, other]) {
+      await environment.client.workflow.getHandle(id).terminate("the instance is no longer needed").catch(() => undefined);
     }
-  });
+  }
 });
 
 /** A population `label` with the orders that go on once their Message arrives deployed, whose ingress has `ledger` bytes for settled commands. */

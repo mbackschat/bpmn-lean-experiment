@@ -1,5 +1,5 @@
 /**
- * Which Timers of a Run wait though their date has passed, and in what order they go. The two rules:
+ * Which Timers of a Run wait though their date has passed, and in what order they go. The three rules:
  *
  * A Timer that was overdue when it was set, and whose firing throws a Signal, waits until the Signals its instance threw
  * before are settled. After an outage an instance fires every date its Timers missed, and it hands Signals on faster than
@@ -12,7 +12,14 @@
  * reminders of its task that are still being made up. What takes nothing away waits for no other date.
  *
  * Only an earlier Timer is waited for, and of two due at the same instant the one whose wait was opened first, so no two
- * wait for each other. The next Run finds all of it again from the open waits, so nothing crosses into it.
+ * wait for each other.
+ *
+ * A Timer that a nearly full Run has no room for (`run-room.ts`) waits for the next Run and holds nobody up, and one that ends
+ * the wait for an Activity goes at once in such a Run, whatever is due before it. Else the deadline that withdraws a silent
+ * service would wait for the reminders before it, and they for the service. The price: the reminders left are lost with
+ * their step. Each is judged once in the Run, since a judgement weighs too.
+ *
+ * The next Run finds all of it again from the open waits, so nothing crosses into it.
  */
 import { WorkKind, awaited, hostWork, type Arrival, type ArrivalKind, type TimerArm } from "./host-machine.js";
 import type { Holds } from "./held-steps.js";
@@ -21,18 +28,23 @@ import type { HostView } from "./port.js";
 export type TimerArrival = Extract<Arrival, { readonly kind: ArrivalKind.Timer }>;
 
 /**
- * What a Timer waits for: that the instance owes no Signal, and that the Timers of `behind`, by their keys, are over. The
- * next date of a repeating Timer is a further one, so a deadline is judged again for each date that it comes after.
+ * What a Timer waits for: `room`, which only the next Run has, that the instance owes no Signal, and that the Timers of `behind`,
+ * by their keys, are over. The next date of a repeating Timer is a further one, so a deadline is judged again for each date
+ * that it comes after.
  */
 export interface WaitsFor {
+  readonly room: boolean;
   readonly settlement: boolean;
   readonly behind: readonly string[];
 }
 
 export interface WaitingTimers {
-  /** For each Timer as it is set. */
-  readonly set: (arm: TimerArm, nowMs: number) => void;
+  /** For each Timer as it is set, `late` where the Run has passed its first mark. */
+  readonly set: (arm: TimerArm, nowMs: number, late: boolean) => void;
   readonly isOverdue: (key: string) => boolean;
+  readonly isLate: (key: string) => boolean;
+  /** The Timers `view` waits for that are to fire before that of `key`. */
+  readonly before: (view: HostView, holds: Holds, key: string) => readonly string[];
   readonly waits: (arrival: TimerArrival, waitsFor: WaitsFor) => void;
   /** The one due first of those that wait for nothing any more, `null` for none. The caller judges it anew. */
   readonly ready: (view: HostView, holds: Holds, owes: boolean) => TimerArrival | null;
@@ -44,21 +56,14 @@ export interface WaitingTimers {
 
 /**
  * The Timers that `view` waits for, by the order they are to fire in: by date, and of one instant as their waits were
- * opened, which is the order of `openWaits`. A held step is left out: it fires only once a person releases it, and a
- * deadline must not wait for that. So must be whatever comes to wait for room in a full Run (`run-room.ts`): the deadline
- * that withdraws the call which holds the Run up would wait for it, and it for the call.
+ * opened, which is the order of `openWaits`. Those that `rest` are left out, a held step, which fires only once a person
+ * releases it, and one that waits for the next Run: no deadline must wait for either.
  */
-function inTurn(view: HostView, holds: Holds): readonly string[] {
+function inTurn(view: HostView, rest: ReadonlySet<string>): readonly string[] {
   return view.openWaits.flatMap((wait) => {
     const work = hostWork(wait);
-    return work?.kind === WorkKind.Timer && !holds.open.some((hold) => hold.work.key === work.key) ? [work] : [];
+    return work?.kind === WorkKind.Timer && !rest.has(work.key) ? [work] : [];
   }).sort((left, right) => left.dueMs - right.dueMs).map(({ key }) => key);
-}
-
-/** The Timers `view` waits for that are to fire before that of `key`. */
-export function timersBefore(view: HostView, holds: Holds, key: string): readonly string[] {
-  const turns = inTurn(view, holds);
-  return turns.slice(0, Math.max(0, turns.indexOf(key)));
 }
 
 /** Those of `timers` that `after` waits for no more. */
@@ -68,14 +73,26 @@ export function takenAway(timers: readonly string[], after: HostView): readonly 
 
 export function waitingTimers(): WaitingTimers {
   let overdue: ReadonlySet<string> = new Set();
+  let late: ReadonlySet<string> = new Set();
   let waiting: readonly { readonly arrival: TimerArrival; readonly waitsFor: WaitsFor }[] = [];
+  const turnsOf = (view: HostView, holds: Holds): readonly string[] =>
+    inTurn(view, new Set([...holds.open.map(({ work }) => work.key), ...waiting.flatMap(({ arrival, waitsFor }) => waitsFor.room ? [arrival.key] : [])]));
   return {
-    set: ({ key, deadlineMs }, nowMs) => { if (deadlineMs < nowMs) overdue = new Set([...overdue, key]); },
+    set: ({ key, deadlineMs }, nowMs, isLate) => {
+      if (deadlineMs < nowMs) overdue = new Set([...overdue, key]);
+      if (isLate) late = new Set([...late, key]);
+    },
     isOverdue: (key) => overdue.has(key),
+    isLate: (key) => late.has(key),
+    before: (view, holds, key) => {
+      const turns = turnsOf(view, holds);
+      return turns.slice(0, Math.max(0, turns.indexOf(key)));
+    },
     waits: (arrival, waitsFor) => { waiting = [...waiting, { arrival, waitsFor }]; },
     ready: (view, holds, owes) => {
       if (waiting.length === 0) return null;
-      const turns = inTurn(view, holds);
+      // Without those that wait for room.
+      const turns = turnsOf(view, holds);
       const free = waiting.filter(({ waitsFor }) => !(waitsFor.settlement && owes) && !waitsFor.behind.some((key) => turns.includes(key)));
       const first = turns.find((key) => free.some(({ arrival }) => arrival.key === key));
       return free.find(({ arrival }) => arrival.key === first)?.arrival ?? null;
@@ -83,6 +100,7 @@ export function waitingTimers(): WaitingTimers {
     goes: ({ key }) => { waiting = waiting.filter(({ arrival }) => arrival.key !== key); },
     keep: (live) => {
       overdue = new Set([...overdue].filter((key) => live.has(key)));
+      late = new Set([...late].filter((key) => live.has(key)));
       waiting = waiting.filter(({ arrival }) => live.has(arrival.key));
     },
   };

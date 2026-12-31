@@ -219,7 +219,7 @@ import { distinctAddresses, registrationSupersededCode, type RegistrationRefusal
 import { packMessageScan, packReceivers } from "./population-scan.js";
 import type { TaskObservation } from "./process-port.js";
 import { initialCursor, openLog, readPage } from "./publication.js";
-import { takenAway, timersBefore, waitingTimers, type TimerArrival } from "./waiting-timers.js";
+import { takenAway, waitingTimers, type TimerArrival } from "./waiting-timers.js";
 import { internStrings } from "./wire-codec.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
@@ -929,7 +929,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     madeUp.keep(timers);
     for (const arm of plan.armTimers) {
       const { key, timer, deadlineMs } = arm;
-      madeUp.set(arm, Date.now());
+      madeUp.set(arm, Date.now(), runRoom[WayIn.LateTimer](used()).room !== Room.Take);
       own(timers, key, () => sleep(timerDelayMs(deadlineMs, Date.now())),
         () => { arrivals.push({ kind: ArrivalKind.Timer, key, timer, deadlineMs }); });
     }
@@ -1120,15 +1120,17 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       const wait = awaited(instance.view, arrival);
       let judged: Judged<S> | null = null;
       if (wait !== null && arrival.kind === ArrivalKind.Timer) {
-        const before = timersBefore(instance.view, holds, arrival.key);
+        const before = madeUp.before(instance.view, holds, arrival.key);
         const makesUp = held.emits.length > 0 && madeUp.isOverdue(arrival.key);
-        if (makesUp || before.length > 0) judged = judgeArrival(arrival, wait);
-        if (judged?.committed === true) {
+        const spent = freeingMark(runRoom[WayIn.LateTimer](used())) !== null;
+        const room = freeingMark(runRoom[madeUp.isLate(arrival.key) ? WayIn.LateTimer : WayIn.EarlyTimer](used())) !== null;
+        if (makesUp || before.length > 0 || room) judged = judgeArrival(arrival, wait);
+        if (judged?.committed === true && !(spent && freesRun(judged.view))) {
           const settlement = makesUp && judged.carry.emits.length > held.emits.length;
           const behind = takenAway(before, judged.view);
           // It stays among the host's Timers, so it is not set again, and goes with its wait. A Run that may end does not wait for it.
-          if (settlement || behind.length > 0) {
-            madeUp.waits(arrival, { settlement, behind });
+          if (room || settlement || behind.length > 0) {
+            madeUp.waits(arrival, { room, settlement, behind });
             continue;
           }
         }

@@ -19,7 +19,7 @@ export const chainCapacity = {
   historyEvents: 8_000,
   historyBytes: 8 * MiB,
   /**
-   * The Event History at which a Run takes no new input of a caller but one that frees it (`fullRun`), below
+   * The Event History at which a Run takes no new input of a caller but one that frees it (`historySpent`), below
    * the 50 MiB and 51,200 Events at which Temporal ends it (`limit.historySize.error`, `limit.historyCount.error`).
    * Twice the triggers above, so that the main loop usually meets a trigger first, on an input still taken: a refused
    * Update wakes no condition (SDK 1.27.0, `worker-interface.ts`). No bound of what a Run writes between two looks of
@@ -35,6 +35,16 @@ export const chainCapacity = {
    * (calculated from Runs measured 2026-12-31). A sixteenth of the state is more than it costs, which was about a 24th.
    */
   runWeightBytes: 7 * MiB,
+  /**
+   * The weights at which a Run that cannot go on, since it waits for Activities, takes only what frees it: from the first on what
+   * callers send and the Timers it set later, from the second on Messages, Signals and all its Timers too. The 4 MiB between them
+   * are for the Timers set before the first, at most `pendingTimers`, so that they fire on their dates. On a development computer
+   * 1,900 steps beside 241 KiB of state, 35 MiB, replayed in 13.6 s, 0.39 s for each MiB (2026-12-31, the SDK's own replay without
+   * a server); a slow machine takes about 1.6 times as long, so the second mark and what may follow it, some 30 MiB, stay below
+   * 20 s of the 30 s of a Task (`instanceTaskTimeout`).
+   */
+  callerWeightBytes: 17 * MiB,
+  populationWeightBytes: 21 * MiB,
   updatesPerRun: 1_500,
   /**
    * The Updates at which a Run turns its population away too (`populationFence`). The 100 that are left of the 2,000 Temporal
@@ -257,12 +267,21 @@ export function stepWeightBytes(stateBytes: number, batchBytes: number): number 
 /** What an Event weighs. */
 const eventWeightBytes = 512;
 
+/** What a replay of the Run does again. */
+function weightOf({ stepWeightBytes, historyEvents }: Pick<RunUsage, "stepWeightBytes" | "historyEvents">): number {
+  return stepWeightBytes + historyEvents * eventWeightBytes;
+}
+
+/** What the marks of a Run's history are read of. The Run's weight belongs to it, as what a replay of the history costs. */
+type HistoryUsage = Pick<RunUsage, "historyEvents" | "historyBytes" | "stepWeightBytes">;
+
 /**
  * Whether the Run's Event History leaves no more room for a caller's input. Who is refused at this mark and at those of the
  * fences below stands in `run-room.ts`, and only that module asks a fence.
  */
-export function historySpent(usage: Pick<RunUsage, "historyEvents" | "historyBytes">): boolean {
-  return usage.historyEvents >= chainCapacity.callerHistoryEvents || usage.historyBytes >= chainCapacity.callerHistoryBytes;
+export function historySpent(usage: HistoryUsage): boolean {
+  return usage.historyEvents >= chainCapacity.callerHistoryEvents || usage.historyBytes >= chainCapacity.callerHistoryBytes ||
+    weightOf(usage) >= chainCapacity.callerWeightBytes;
 }
 
 /**
@@ -277,7 +296,7 @@ export function rolloverDue(usage: RunUsage, eventBudget: number): boolean {
     usage.historyEvents >= eventBudget ||
     usage.historyBytes >= chainCapacity.historyBytes ||
     historySpent(usage) ||
-    usage.stepWeightBytes + usage.historyEvents * eventWeightBytes >= chainCapacity.runWeightBytes ||
+    weightOf(usage) >= chainCapacity.runWeightBytes ||
     usage.updates >= chainCapacity.updatesPerRun ||
     usage.retainedPublicationBytes + chainCapacity.publicationBatchBytes > chainCapacity.retainedPublicationBytes;
 }
@@ -315,9 +334,20 @@ export function populationFence(accepted: number): CapacityBound.Updates | null 
   return accepted >= chainCapacity.populationUpdatesPerRun ? CapacityBound.Updates : null;
 }
 
-/** The mark at which a Run turns a new Message or Signal away: `populationFence` or, once it took something (`historyFence`), the bytes of its history. */
+/** The mark at which a Run turns a new Message or Signal away: `populationFence` or, once it took something (`historyFence`), the bytes or the weight of its history. */
 export function deliveryFence(taken: number, usage: RunUsage): CapacityBound.Updates | CapacityBound.History | null {
-  return populationFence(usage.updates) ?? (taken > 0 && usage.historyBytes >= chainCapacity.populationHistoryBytes ? CapacityBound.History : null);
+  return populationFence(usage.updates) ?? timerFence(taken, usage, false);
+}
+
+/**
+ * The mark at which a Timer of the Run waits that does not free it, the first for one set `late`, after the Run had passed that,
+ * else the second. By bytes and weight alone: a firing takes no Update, and 21 MiB are at most 43,008 of the 51,200 Events at
+ * which Temporal ends a Run.
+ */
+export function timerFence(taken: number, usage: HistoryUsage, late: boolean): CapacityBound.History | null {
+  const [bytes, weight] = late ? [chainCapacity.callerHistoryBytes, chainCapacity.callerWeightBytes]
+    : [chainCapacity.populationHistoryBytes, chainCapacity.populationWeightBytes];
+  return taken > 0 && (usage.historyBytes >= bytes || weightOf(usage) >= weight) ? CapacityBound.History : null;
 }
 
 /** At most `updatesInFlight` caller Updates, a `settle` included, run at once. */
@@ -332,7 +362,7 @@ export function placeFence(inFlight: number): CapacityBound | null {
  * The Run is due to continue as new wherever this refuses (`chainRolloverDue`), but a refusal does not wake its main loop,
  * so a Run that jumped past the mark stands there until something it accepts, or an arrival, does.
  */
-export function historyFence(taken: number, usage: Pick<RunUsage, "historyEvents" | "historyBytes">): CapacityBound | null {
+export function historyFence(taken: number, usage: HistoryUsage): CapacityBound | null {
   return taken > 0 && historySpent(usage) ? CapacityBound.History : null;
 }
 
