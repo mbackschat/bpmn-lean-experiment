@@ -2,8 +2,9 @@
 -- instance that is not behind is as fresh as this look, so a look writes this one row and those of the instances it tells something new of.
 CREATE TABLE bpmn_platform.instance_look (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-  began_at_epoch_ms bigint NOT NULL CHECK (began_at_epoch_ms BETWEEN 0 AND 9007199254740991),
-  rests_until_epoch_ms bigint NOT NULL CHECK (rests_until_epoch_ms BETWEEN began_at_epoch_ms AND 9007199254740991),
+  -- When the last whole look began and how long the list is left alone after it, NULL while Temporal has never given its list.
+  began_at_epoch_ms bigint CHECK (began_at_epoch_ms BETWEEN 0 AND 9007199254740991),
+  rests_until_epoch_ms bigint CHECK (rests_until_epoch_ms BETWEEN began_at_epoch_ms AND 9007199254740991),
   -- Since when the list lacks a step that the engine told of, NULL while nothing shows that it does. No instance counts as unchanged since.
   -- Only the same instance can show that the list has caught up: Temporal writes the list in no order, not even within one of its shards.
   unshown_since_epoch_ms bigint CHECK (unshown_since_epoch_ms BETWEEN 0 AND 9007199254740991),
@@ -12,7 +13,8 @@ CREATE TABLE bpmn_platform.instance_look (
   -- Until when the turn through all instances has gone, which all recovery Workers share. NULL before the first.
   turn_at_epoch_ms bigint CHECK (turn_at_epoch_ms BETWEEN 0 AND 9007199254740991),
   -- How many readings of ended instances the looks have deleted. Whoever holds a copy of the readings sees by it that some are gone.
-  deleted_readings bigint NOT NULL DEFAULT 0 CHECK (deleted_readings BETWEEN 0 AND 9007199254740991)
+  deleted_readings bigint NOT NULL DEFAULT 0 CHECK (deleted_readings BETWEEN 0 AND 9007199254740991),
+  CHECK ((began_at_epoch_ms IS NULL) = (rests_until_epoch_ms IS NULL))
 );
 
 -- Since when the engine has answered no question that takes one of its Workers. No row while it answers. The list of running instances

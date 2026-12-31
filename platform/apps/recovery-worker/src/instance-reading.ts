@@ -202,12 +202,12 @@ export class InstanceReading {
       kind: RecoveryHandlerOutcomeKind.Complete,
       cause,
       apply: async (session) => {
+        // Temporal tells of an end and of an unknown instance by itself.
+        if (byWorker) await endSilence(session, family);
         const isStored = await storeReading(session, {
           processInstanceId, readAtEpochMs: before.nowEpochMs, mark: answer.mark === null || answer.running ? answer.mark : endedMark, listedMark: before.listedMark,
           lookAgainAtEpochMs, actionHeads: before.actionHeads,
         }, parts, isWhole);
-        // Temporal tells of an end and of an unknown instance by itself.
-        if (byWorker) await endSilence(session, family);
         if (!isStored || stored === null) return;
         const { progress, givenUp } = await advance?.(session) ?? { progress: "whole", givenUp: null };
         await recordHistory(session, processInstanceId, before, progress);

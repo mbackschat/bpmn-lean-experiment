@@ -102,7 +102,7 @@ export async function recordLook(session: Pick<PostgresqlSession, "query">, afte
       INSERT INTO ${lookTable} AS stored (began_at_epoch_ms, rests_until_epoch_ms)
       VALUES (CAST($1 AS bigint), CAST($2 AS bigint))
       ON CONFLICT (singleton) DO UPDATE SET began_at_epoch_ms = excluded.began_at_epoch_ms, rests_until_epoch_ms = excluded.rests_until_epoch_ms
-      WHERE stored.began_at_epoch_ms = CAST($3 AS bigint)
+      WHERE stored.began_at_epoch_ms IS NOT DISTINCT FROM CAST($3 AS bigint)
     `,
     values: [look.beganAtEpochMs, look.restsUntilEpochMs, after],
   });
@@ -292,11 +292,21 @@ export async function recordReading(session: Pick<PostgresqlSession, "query">, r
  * told as one without an answer. `asked` is what `foundInstance` told before the question.
  *
  * Where the answer took a Worker of the engine, the engine itself counts as silent since the question, unless another instance was read
- * meanwhile. The first answer ends the silence (`endSilence`).
+ * meanwhile. The first answer ends the silence (`endSilence`). Both take its row before that of any reading, or two of them could wait for each other.
  */
 export async function recordUnanswered(
   session: Pick<PostgresqlSession, "query">, processInstanceId: string, { nowEpochMs, actionHeads }: Pick<InstanceBeforeReading, "nowEpochMs" | "actionHeads">,
 ): Promise<void> {
+  await session.query({
+    text: `
+      INSERT INTO ${silenceTable} (since_epoch_ms)
+      SELECT CAST($1 AS bigint) WHERE NOT EXISTS (
+        SELECT 1 FROM ${readingsTable} WHERE read_at_epoch_ms >= CAST($1 AS bigint) AND read_at_epoch_ms <= ${latestTimeSql(nowSql)}
+      )
+      ON CONFLICT (singleton) DO NOTHING
+    `,
+    values: [nowEpochMs],
+  });
   await session.query({
     text: `
       INSERT INTO ${readingsTable} AS stored (process_instance_id, unanswered_since_epoch_ms, work_action_head, operate_action_head, schema_epoch)
@@ -307,16 +317,6 @@ export async function recordUnanswered(
       WHERE stored.unsettled_attempts > 0
     `,
     values: [Buffer.from(processInstanceId, "utf8"), nowEpochMs, actionHeads.work, actionHeads.operate],
-  });
-  await session.query({
-    text: `
-      INSERT INTO ${silenceTable} (since_epoch_ms)
-      SELECT CAST($1 AS bigint) WHERE NOT EXISTS (
-        SELECT 1 FROM ${readingsTable} WHERE read_at_epoch_ms >= CAST($1 AS bigint) AND read_at_epoch_ms <= ${latestTimeSql(nowSql)}
-      )
-      ON CONFLICT (singleton) DO NOTHING
-    `,
-    values: [nowEpochMs],
   });
 }
 
@@ -435,17 +435,19 @@ export function longestUnreadSql(family: string, now: string = nowSql): string {
 
 /**
  * Takes the readings that the turn through all instances has open by now, one for each `pauseMs` since it last went on and `atMost` at
- * once, for this Worker alone.
+ * once, for this Worker alone. It goes on without any look, as while Temporal refuses its list.
  */
 export async function takeTurns(session: Pick<PostgresqlSession, "query">, { pauseMs, atMost }: Readonly<{ pauseMs: number; atMost: number }>, now: string = nowSql): Promise<number> {
-  const { rows: [row] } = await session.query({ text: `SELECT ${now} AS now_epoch_ms, turn_at_epoch_ms FROM ${lookTable}` });
-  if (row === undefined) return 0;
-  const [nowEpochMs, before] = [time(row.now_epoch_ms), timeOrNull(row.turn_at_epoch_ms)];
+  const { rows: [row] } = await session.query({ text: `SELECT ${now} AS now_epoch_ms, (SELECT turn_at_epoch_ms FROM ${lookTable}) AS turn_at_epoch_ms` });
+  const [nowEpochMs, before] = [time(row?.now_epoch_ms), timeOrNull(row?.turn_at_epoch_ms)];
   // One of a time to come is from before the clock was put back.
   const open = before === null || before > nowEpochMs ? atMost : Math.min(atMost, Math.floor((nowEpochMs - before) / pauseMs));
   if (open === 0) return 0;
   const { rowCount } = await session.query({
-    text: `UPDATE ${lookTable} SET turn_at_epoch_ms = CAST($1 AS bigint) WHERE turn_at_epoch_ms IS NOT DISTINCT FROM CAST($2 AS bigint)`,
+    text: `
+      INSERT INTO ${lookTable} AS stored (turn_at_epoch_ms) VALUES (CAST($1 AS bigint))
+      ON CONFLICT (singleton) DO UPDATE SET turn_at_epoch_ms = excluded.turn_at_epoch_ms WHERE stored.turn_at_epoch_ms IS NOT DISTINCT FROM CAST($2 AS bigint)
+    `,
     values: [open === atMost || before === null ? nowEpochMs : before + open * pauseMs, before],
   });
   return rowCount === 1 ? open : 0;

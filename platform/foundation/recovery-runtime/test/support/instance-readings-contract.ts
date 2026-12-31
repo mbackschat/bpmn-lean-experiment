@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { endedMark, foundInstance, recordLook, recordReading, recordUnanswered, takeTurns } from "@bpmn-lean/platform-recovery-runtime";
+import { endedMark, foundInstance, instanceLookDueSql, recordLook, recordReading, recordUnanswered, takeTurns } from "@bpmn-lean/platform-recovery-runtime";
 
 export type InstanceReadingsStore = Readonly<{
   session: Pick<PostgresqlSession, "query">;
@@ -72,6 +72,7 @@ function driver({ session, register, due, unread }: InstanceReadingsStore) {
     answered: async () => { await session.query({ text: "DELETE FROM bpmn_platform.engine_silence" }); },
     unreadAt: async (atSeconds: number) => await unread(atSeconds * second),
     turnsAt: async (atSeconds: number, pauseMs = 250) => await takeTurns(session, { pauseMs, atMost: 4 }, `${String(atSeconds * second)}`),
+    dueLook: async () => (await session.query({ text: instanceLookDueSql })).rows.length === 1,
     readings: async () => (await session.query({ text: "SELECT process_instance_id FROM bpmn_platform.instance_readings ORDER BY process_instance_id" })).rows
       .map(({ process_instance_id: id }) => Buffer.from(id as Uint8Array).toString()),
     /** Since when the list is known to lack a step, in seconds. */
@@ -433,8 +434,9 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
   },
 
   "all recovery Workers together take as many turns as the pace allows, and no more at once after a rest": async (store) => {
-    const { look, turnsAt } = driver(store);
-    assert.equal(await turnsAt(9), 0, "before the first look nothing was read");
+    const { look, turnsAt, dueLook } = driver(store);
+    assert.deepEqual([await turnsAt(9), await turnsAt(9), await turnsAt(9.25)], [4, 0, 1], "also while Temporal has never given its list");
+    assert.equal(await dueLook(), true, "the turns make no look");
     await look(10, {});
     assert.deepEqual([await turnsAt(20), await turnsAt(20)], [4, 0]);
     assert.deepEqual([await turnsAt(20.24), await turnsAt(20.6), await turnsAt(20.74), await turnsAt(20.75)], [0, 2, 0, 1], "what is left of a pause counts for the next");

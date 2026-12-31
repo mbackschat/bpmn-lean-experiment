@@ -466,6 +466,27 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     assert.deepEqual(await overdue(), ["a", "b"], "the next ones too, as the first may be under way elsewhere");
   },
 
+  "an answer and a missing one take the row of the engine's silence before that of any reading, so that no two of them wait for each other": async (runtime) => {
+    const order: string[] = [];
+    const watched: PostgresqlRuntime = Object.assign(Object.create(runtime) as PostgresqlRuntime, {
+      transaction: async (run: Parameters<PostgresqlRuntime["transaction"]>[0]) => await runtime.transaction(async (session) => await run({
+        query: async (query) => {
+          const [, table] = /(?:DELETE FROM|INSERT INTO|UPDATE) bpmn_platform\.(engine_silence|instance_readings)\b/u.exec(query.text) ?? [];
+          if (table !== undefined) order.push(table);
+          return await session.query(query);
+        },
+      })),
+    });
+    const p = openLists(watched);
+    await p.start("one");
+    for (const state of ["silent", "running"] as const) {
+      p.engine.states.set("one", state);
+      order.length = 0;
+      await p.store(await p.prepare(Buffer.from("one")));
+      assert.deepEqual([order[0], order.lastIndexOf("engine_silence")], ["engine_silence", 0], state);
+    }
+  },
+
   "after the clock of the database was put back, newer answers are stored all the same, and a reading of a time to come is never told as fresh": async (runtime) => {
     const p = openLists(runtime);
     const lists = p.lists();
