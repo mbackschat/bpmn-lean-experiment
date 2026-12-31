@@ -526,6 +526,20 @@ test("a Query's failure is logged when the server's records answer in its place"
   assert.deepEqual(told, [["a closed chain answered no Query; the server's records of its last Run answer in its place", requests.deliverInOrder.workflowId, failure]]);
 });
 
+test("the log says which mark an instance had passed that refused a delivery, and nothing where the delivery came to nothing or failed by itself", async () => {
+  const told: unknown[] = [];
+  const silent = () => undefined;
+  const refusedWith = (code: string, detail: unknown) => new MockActivityEnvironment(undefined, {
+    client: { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow: { getHandle: () => ({ executeUpdate: () => Promise.reject(failedUpdate(ApplicationFailure.create({ message: code, type: "rejected", nonRetryable: true, details: [detail] }))) }) } } as unknown as Client,
+    logger: { log: silent, trace: silent, debug: silent, info: silent, warn: (message: string, { workflowId, code: mark }: Readonly<Record<string, unknown>>) => { told.push([message, workflowId, mark]); }, error: silent } as never,
+  }).run(createPopulationActivities().deliverInOrder, requests.deliverInOrder);
+  const failed = (code: string) => ({ kind: "failed", failure: { tag: "unsupported", code } });
+  const marks = ["host.capacity.updates", "host.capacity.history"];
+  for (const code of marks) assert.deepEqual(await refusedWith(code, failed(code)), alone(failed(code)));
+  for (const outcome of [{ kind: "skipped" }, failed("host.capacity.state")]) assert.deepEqual(await refusedWith(marks[1]!, outcome), alone(outcome));
+  assert.deepEqual(told, marks.map((code) => ["a full instance refused a Message or a Signal", requests.deliverInOrder.workflowId, code]));
+});
+
 const lookup = { kind: "signal", address: {} };
 const signalScan = { population: "p", action: { kind: "scanSignal", lookup, deployments: [], address: {}, variables: [], emitter: null }, from: null, openShards, silent: [] } as never;
 const messageScan = { population: "p", action: { kind: "scanMessage", lookup, publication: {} }, from: null, openShards, silent: [] } as never;

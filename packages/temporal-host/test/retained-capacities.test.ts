@@ -41,6 +41,7 @@ const retained = {
     retainedPublicationBytes: [2 * MiB, laterOnly],
     updatesPerRun: [1_500, laterOnly],
     populationUpdatesPerRun: [1_900, laterOnly],
+    populationHistoryBytes: [32 * MiB, laterOnly],
     updatesInFlight: [8, laterOnly],
     pendingActivities: [32, laterOnly],
     commandIdentifierBytes: [1_024, laterOnly],

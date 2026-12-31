@@ -105,8 +105,10 @@ test("an instance that went on, ended or changed its key before the Message reac
 test("an instance that took as much as it may while it waits for a service is told as full, and as one that still waits", async () => {
   const { publish, answering } = await waiting(unedited);
   const target = { processInstanceId: "I", elementId: "MessageCatch_CorrelatedSettlement", activation: 1 };
-  assert.deepEqual(await publish("first", answering({ kind: "failed", target, outcome: "unsupported", code: "host.capacity.updates" }, "W")),
-    { kind: "semantic", commandId: "first", ingressOrdinal: 4, outcome: { kind: "rejectedInstanceFull", target: { processInstanceId: "I" } } });
+  for (const code of ["host.capacity.updates", "host.capacity.history"]) {
+    assert.deepEqual(await publish("first", answering({ kind: "failed", target, outcome: "unsupported", code }, "W")),
+      { kind: "semantic", commandId: "first", ingressOrdinal: 4, outcome: { kind: "rejectedInstanceFull", target: { processInstanceId: "I" } } }, code);
+  }
 });
 
 test("a refusal before any instance names none", async () => {

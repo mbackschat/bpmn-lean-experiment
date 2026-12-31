@@ -210,12 +210,13 @@ export enum DeliveryRefusal {
   Unknown = "unknown",
 }
 /** A code that this version's chain refuses a delivery with. */
-export type DeliveryRefusalCode = typeof earlierEmitOwed | typeof runGoesOn | "host.capacity.updates";
+export type DeliveryRefusalCode = typeof earlierEmitOwed | typeof runGoesOn | "host.capacity.updates" | "host.capacity.history";
 /** Each of them with its meaning; a further one does not compile without a line. */
 const deliveryRefusals: Readonly<Record<DeliveryRefusalCode, DeliveryRefusal>> = {
   "earlier-emit-owed": DeliveryRefusal.OwesEarlier,
   "run-goes-on": DeliveryRefusal.GoesOn,
   "host.capacity.updates": DeliveryRefusal.Full,
+  "host.capacity.history": DeliveryRefusal.Full,
 };
 const refusalsByCode: ReadonlyMap<string, DeliveryRefusal> = new Map(Object.entries(deliveryRefusals));
 export const deliveryRefusal = (code: string): DeliveryRefusal => refusalsByCode.get(code) ?? DeliveryRefusal.Unknown;

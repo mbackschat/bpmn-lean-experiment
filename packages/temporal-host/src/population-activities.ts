@@ -171,6 +171,13 @@ const refusedOutcome = ({ message, details }: ApplicationFailure): ReachOutcome 
   return { kind: "failed", failure, ...isCount(deploymentId) ? { deploymentId } : {} };
 };
 
+/** `outcome`, told to the Worker's log where a full instance is its cause. The code there says which mark was passed; a person is told the same of each. */
+const logged = (workflowId: string, outcome: ReachOutcome): ReachOutcome => {
+  const code = outcome.kind === "failed" ? populationPort.failureCode(outcome.failure) : null;
+  if (code !== null && deliveryRefusal(code) === DeliveryRefusal.Full) Context.current().log.warn("a full instance refused a Message or a Signal", { workflowId, code });
+  return outcome;
+};
+
 /** The hand-off that a refusal names (`DeliveryRefusal.OwesEarlier`), `null` where this version cannot read it. */
 const owedEmit = ({ details }: ApplicationFailure): OwedEmit | null => {
   const named = details?.[0];
@@ -830,12 +837,12 @@ export function createPopulationActivities(clock: () => number = () => performan
               }
               case DeliveryRefusal.GoesOn: {
                 const pauseMs = goingOnPausesMs[asked];
-                if (pauseMs === undefined || paused + pauseMs > goingOnPausedMs) return { outcome: refusedOutcome(error.cause), handOver: null };
+                if (pauseMs === undefined || paused + pauseMs > goingOnPausedMs) return { outcome: logged(request.workflowId, refusedOutcome(error.cause)), handOver: null };
                 paused += pauseMs;
                 await Context.current().sleep(pauseMs);
                 break;
               }
-              case DeliveryRefusal.Full: return { outcome: refusedOutcome(error.cause), handOver: null };
+              case DeliveryRefusal.Full: return { outcome: logged(request.workflowId, refusedOutcome(error.cause)), handOver: null };
               case DeliveryRefusal.Unknown:
                 unrecorded = refusedOutcome(error.cause);
                 return OnceSpent.Recorded;
@@ -853,7 +860,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       const recorded = await unlessAbsent(client, request.workflowId, () => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null,
         (run) => deliveryRecorded(run, request.deliveryId), queryReplaced(request.workflowId)));
-      return { ...ofClosed(recorded ?? (told === OnceSpent.Recorded ? unrecorded : { kind: "gone" })), ...pauses };
+      return { ...ofClosed(recorded ?? (told === OnceSpent.Recorded ? logged(request.workflowId, unrecorded) : { kind: "gone" })), ...pauses };
     },
     startPopulation: async (request) => {
       const { client } = Context.current();

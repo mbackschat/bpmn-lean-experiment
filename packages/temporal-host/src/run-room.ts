@@ -4,7 +4,7 @@
  * (`freesRun`). What the Run waits for itself, an Activity's answer or a Timer, and the Signal `emitSettled`, which the server
  * records without asking, have no line, since nothing refuses them.
  */
-import { CapacityBound, fullRun, historyFence, historySpent, placeFence, populationFence, updateFence, type RunUsage } from "./capacity.js";
+import { CapacityBound, deliveryFence, fullRun, historyFence, historySpent, placeFence, populationFence, updateFence, type RunUsage } from "./capacity.js";
 
 /** The ways into a Run that it may refuse, and the one that it holds back itself. */
 export enum WayIn {
@@ -84,7 +84,7 @@ export const runRoom = {
   [WayIn.Settle]: ({ updates, inFlight }: RoomUse) => past(updateFence(updates, inFlight), Room.RefuseForNow),
   // Not judged for whether it frees the Run: a service step let go on is one more Activity that the Run waits for.
   [WayIn.HoldRelease]: (use: RoomUse) => past(updateFence(use.updates, use.inFlight) ?? historyFence(use.taken, use), Room.RefuseForNow),
-  [WayIn.Delivery]: ({ updates }: RoomUse) => past(populationFence(updates), Room.TakeIfItFrees),
+  [WayIn.Delivery]: (use: RoomUse) => past(deliveryFence(use.taken, use), Room.TakeIfItFrees),
   // Both take the places that are left past the population's mark: the one is asked once by an identifier of its own, the
   // other comes once at most for each delivery that the Run took.
   [WayIn.StartQuestion]: (_use: RoomUse) => taken,

@@ -17,7 +17,7 @@ import {
   engineHostRefusalCodes,
   engineInstanceIdAt,
   engineKeyUnreadableCodes,
-  engineInstanceFullCode,
+  engineInstanceFullCodes,
   engineNoLongerWaitingCodes,
   publishEngineMessage,
   registeredCorrelatedChannels,
@@ -209,7 +209,7 @@ function outcomeOf(resolution: EnginePopulationResolution, keyless: string | nul
     case EnginePopulationResolutionKind.Failed: {
       // The engine asks the sole match once more when it delivers, and looks for no other.
       const { outcome, code, target: { processInstanceId } } = resolution;
-      if (code === engineInstanceFullCode) return { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedInstanceFull, target: { processInstanceId } };
+      if (engineInstanceFullCodes.includes(code)) return { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedInstanceFull, target: { processInstanceId } };
       return engineNoLongerWaitingCodes.includes(code)
         ? { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoLongerWaiting, target: { processInstanceId } }
         : { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target: { processInstanceId }, refusal: engineRefusal(outcome, code) };

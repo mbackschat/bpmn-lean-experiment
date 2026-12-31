@@ -95,6 +95,18 @@ test("a delivery and a wake are fenced a hundred Updates before the server takes
   assert.ok(chainCapacity.updatesPerRun < chainCapacity.populationUpdatesPerRun, "callers are turned away first");
 });
 
+test("a delivery is fenced at the population's Updates and, once the Run took something, at the bytes of its history, a wake at the Updates alone", () => {
+  const { populationHistoryBytes: bytes, populationUpdatesPerRun: updates } = chainCapacity;
+  assert.equal(capacity.deliveryFence(1, { ...quiet, updates: updates - 1, historyBytes: bytes - 1 }), null);
+  assert.equal(capacity.deliveryFence(1, { ...quiet, updates, historyBytes: bytes }), CapacityBound.Updates);
+  const spent = { ...quiet, historyBytes: bytes };
+  assert.equal(capacity.deliveryFence(1, spent), CapacityBound.History);
+  assert.equal(capacity.deliveryFence(0, spent), null, "a Run's first input is taken");
+  assert.equal(capacity.chainRolloverDue(1, spent, Number.MAX_SAFE_INTEGER), true, "such a Run is due to go on in the next one");
+  assert.ok(chainCapacity.callerHistoryBytes < bytes, "callers are turned away first");
+  assert.ok(bytes < 50 * 1_048_576, "limit.historySize.error");
+});
+
 test("a caller's input is fenced by the Run's history once the Run took something, and such a Run is due to continue as new", () => {
   const { callerHistoryBytes: bytes, callerHistoryEvents: events } = chainCapacity;
   const below = { ...quiet, historyBytes: bytes - 1, historyEvents: events - 1 };

@@ -37,6 +37,13 @@ export const chainCapacity = {
    * each few in a Run. A caller's repeat takes none of them, since it is turned away from `updatesPerRun` on.
    */
   populationUpdatesPerRun: 1_900,
+  /**
+   * The bytes of Event History at which a Run turns a Message or a Signal away too (`deliveryFence`), each of which may leave
+   * 64 KiB there. The rest up to the 50 MiB is for what frees the Run and for what nothing refuses, whose sum no bound
+   * covers. The Events have no mark of their own for them: `populationUpdatesPerRun` stands for it, at about 15 Events for
+   * a Message whose step throws a Signal (calculated 2026-12-31).
+   */
+  populationHistoryBytes: 32 * MiB,
   updatesInFlight: 8,
   /** Service steps with an Activity at a time; the further ones wait in a line (`effect-slots.ts`). */
   pendingActivities: 32,
@@ -284,6 +291,11 @@ export function updateFence(accepted: number, inFlight: number): CapacityBound |
  */
 export function populationFence(accepted: number): CapacityBound.Updates | null {
   return accepted >= chainCapacity.populationUpdatesPerRun ? CapacityBound.Updates : null;
+}
+
+/** The mark at which a Run turns a new Message or Signal away: `populationFence` or, once it took something (`historyFence`), the bytes of its history. */
+export function deliveryFence(taken: number, usage: RunUsage): CapacityBound.Updates | CapacityBound.History | null {
+  return populationFence(usage.updates) ?? (taken > 0 && usage.historyBytes >= chainCapacity.populationHistoryBytes ? CapacityBound.History : null);
 }
 
 /** At most `updatesInFlight` caller Updates, a `settle` included, run at once. */

@@ -21,6 +21,9 @@ const uses = {
   "16 MiB of history": { historyBytes: 16 * 1_048_576 },
   "16,000 Events before it took anything": { historyEvents: 16_000, taken: 0 },
   "1,900 Updates and 16,000 Events": { updates: 1_900, historyEvents: 16_000 },
+  "a byte below 32 MiB of history": { historyBytes: 32 * 1_048_576 - 1 },
+  "32 MiB of history": { historyBytes: 32 * 1_048_576 },
+  "32 MiB of history before it took anything": { historyBytes: 32 * 1_048_576, taken: 0 },
 } as const satisfies Readonly<Record<string, Partial<RoomUse>>>;
 type Use = keyof typeof uses;
 
@@ -36,6 +39,8 @@ const table: Readonly<Record<keyof typeof runRoom, Partial<Readonly<Record<Use, 
     "16,000 Events": "takeIfItFrees history",
     "16 MiB of history": "takeIfItFrees history",
     "1,900 Updates and 16,000 Events": "takeIfItFrees updates",
+    "a byte below 32 MiB of history": "takeIfItFrees history",
+    "32 MiB of history": "takeIfItFrees history",
   },
   repeated: {
     "eight Updates of callers under way": "refuseForNow updatesInFlight",
@@ -62,8 +67,10 @@ const table: Readonly<Record<keyof typeof runRoom, Partial<Readonly<Record<Use, 
     "16,000 Events": "refuseForNow history",
     "16 MiB of history": "refuseForNow history",
     "1,900 Updates and 16,000 Events": "refuseForNow updates",
+    "a byte below 32 MiB of history": "refuseForNow history",
+    "32 MiB of history": "refuseForNow history",
   },
-  delivery: { "1,900 Updates": "takeIfItFrees updates", "1,900 Updates and 16,000 Events": "takeIfItFrees updates" },
+  delivery: { "1,900 Updates": "takeIfItFrees updates", "1,900 Updates and 16,000 Events": "takeIfItFrees updates", "32 MiB of history": "takeIfItFrees history" },
   startQuestion: {},
   refusedRegistration: {},
   wake: { "1,900 Updates": "refuseForGood updates", "1,900 Updates and 16,000 Events": "refuseForGood updates" },
@@ -72,6 +79,9 @@ const table: Readonly<Record<keyof typeof runRoom, Partial<Readonly<Record<Use, 
     "16 MiB of history": "wait history",
     "16,000 Events before it took anything": "wait history",
     "1,900 Updates and 16,000 Events": "wait history",
+    "a byte below 32 MiB of history": "wait history",
+    "32 MiB of history": "wait history",
+    "32 MiB of history before it took anything": "wait history",
   },
 };
 
@@ -108,8 +118,9 @@ test("a mark is read at each call", (context) => {
 });
 
 test("a refusal of a delivery means what its code says, and any code that no chain of this version refuses one with is unknown", () => {
-  assert.deepEqual(["earlier-emit-owed", "run-goes-on", "host.capacity.updates"].map(deliveryRefusal), [DeliveryRefusal.OwesEarlier, DeliveryRefusal.GoesOn, DeliveryRefusal.Full]);
-  for (const code of ["host.capacity.history", "host.capacity.ofALaterRelease", "a code of a later release", "toString", ""]) {
+  assert.deepEqual(["earlier-emit-owed", "run-goes-on", "host.capacity.updates", "host.capacity.history"].map(deliveryRefusal),
+    [DeliveryRefusal.OwesEarlier, DeliveryRefusal.GoesOn, DeliveryRefusal.Full, DeliveryRefusal.Full]);
+  for (const code of ["host.capacity.ofALaterRelease", "a code of a later release", "toString", ""]) {
     assert.equal(deliveryRefusal(code), DeliveryRefusal.Unknown, code);
   }
 });

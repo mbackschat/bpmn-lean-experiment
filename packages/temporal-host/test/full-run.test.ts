@@ -113,7 +113,7 @@ function refusing({ temporal }: World, instanceId: string, code: string, ...deta
     validator: () => { throw ApplicationFailure.create({ message: code, type: "rejected", nonRetryable: true, details: [...details] }); } });
 }
 const unknownRefusals: readonly (readonly [code: string, ...details: readonly unknown[]])[] = [
-  ["host.capacity.history", { kind: "failed", failure: { tag: "unsupported", code: "host.capacity.history" }, deploymentId: 2 }],
+  ["host.capacity.ofALaterRelease", { kind: "failed", failure: { tag: "unsupported", code: "host.capacity.ofALaterRelease" }, deploymentId: 2 }],
   ["a code of a later release"],
   ["another code of a later release", { kind: "of a later release" }],
   ["a code without its failure", { kind: "failed" }],
@@ -249,6 +249,43 @@ test("a Message that leaves a full instance waiting for its service is refused, 
   assert.equal(temporal.history.filter((line) => line.startsWith(`populationDeliver ${chainOf("R")}`)).length, 1, "nobody waits for it by asking again");
   assert.equal(updatesOf(world, "R").size, taken);
   assert.deepEqual(reached(await answer(publish("cancel", "Cancel"))), ["committed", "R", undefined], "though another step still waits");
+});
+
+/** `R` waits beside its silent service for `event` again and again, and its Run has `left` bytes of history below the population's mark. */
+async function nearTheBytes(left: number, event: string, thrown: string | null = null): Promise<World> {
+  const again = `<bpmn:intermediateCatchEvent id="Beside">${event}</bpmn:intermediateCatchEvent>`;
+  const world = await hanging(await wireProgram("message", ["Cancel", "Q"], [service("S"), catching("Late", "Cancel", "S"), '<bpmn:parallelGateway id="Split"/><bpmn:exclusiveGateway id="Again"/>', again,
+    flows(["Start", "Split"], ["Split", "S"], ["Split", "Again"], ["Again", "Beside"], ["Beside", "Again"], ["S", "End"], ["Late", "End"])].join(""), thrown, { key: "Cancellable" }));
+  world.temporal.run(chainOf("R"))!.info.historySize = populationHistoryBytes - left;
+  return world;
+}
+const historyCode = "host.capacity.history";
+const populationHistoryBytes = 32 * 1_048_576;
+
+test("large Messages stop at 32 MiB of a Run's history while its service is silent, one that withdraws the service is taken, and the next Run takes them again", async () => {
+  const world = await nearTheBytes(150_000, '<bpmn:messageEventDefinition id="BesideD" messageRef="Q"/>');
+  const { temporal, publish, broadcast, answer } = world;
+  const large = Array.from({ length: 15 }, (_, index) => ({ name: `text${String(index + 10)}`, value: { kind: "string", value: "x".repeat(4_000) } }));
+  const sent = (command: string) => answer(publish(command, "Q", undefined, large));
+  for (const command of ["one", "two", "three"]) assert.deepEqual(reached(await sent(command)), ["committed", "R", undefined], command);
+  const run = temporal.run(chainOf("R"))!;
+  assert.ok(run.info.historySize >= populationHistoryBytes);
+  const taken = run.updates.size;
+  assert.deepEqual(failure(await sent("four")), ["failed", "R", historyCode]);
+  assert.deepEqual([run.updates.size, waitsAt(temporal, "R", "Beside")], [taken, true], "the refusal took nothing, and it still waits");
+  const { entries } = resolutionOf(await answer(broadcast("to another", "S"))) as unknown as { readonly entries: readonly Entry[] };
+  assert.deepEqual(receivers(entries), [["delivered", "L"]]);
+  assert.deepEqual(reached(await answer(publish("cancel", "Cancel"))), ["committed", "R", undefined]);
+  assert.ok(await temporal.settle(() => temporal.run(chainOf("R"))?.ordinal === 2 && temporal.run(chainOf("R"))?.tasked === true, { limit: 2_000 }));
+  assert.deepEqual(reached(await sent("four, as a new one")), ["committed", "R", undefined]);
+});
+
+test("a Signal that meets an instance at 32 MiB of its Run's history reaches everybody else", async () => {
+  const { broadcast, answer, start } = await nearTheBytes(0, '<bpmn:signalEventDefinition id="BesideD" signalRef="G"/>', "G");
+  await start("R2", "R");
+  const { entries } = resolutionOf(await answer(broadcast("first", "G"))) as unknown as { readonly entries: readonly (Entry & { readonly code?: string })[] };
+  assert.deepEqual(receivers(entries), [["delivered", "R2"], ["failed", "R"]]);
+  assert.deepEqual(entries.flatMap(({ code }) => code ?? []), [historyCode]);
 });
 
 /** `R` of `program` waits for `Q` after `Cancel` withdrew its service, in a full Run that only its own registration under way, `registered`, still holds. */
