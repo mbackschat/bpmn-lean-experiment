@@ -68,6 +68,11 @@ for (const [name, look, rows] of looks) {
     assert.deepEqual(asked, [null]);
   });
 
+  test(`${name} says that the two do not agree where a head is missing, for which the statement returns no row`, async () => {
+    const database = { query: async () => ({ rows: [], rowCount: 0 }) } as unknown as PostgresqlRuntime;
+    await assert.rejects(look(database), standsAtOdds);
+  });
+
   test(`${name} is unavailable where it did not get the very events that it asked for, or where an event stands twice for a missing one`, async () => {
     for (const damage of [...[[1], [1, 2, 3], [1, 3], [2, 1]].map((asked) => ({ page_ordinals: digest(asked) })), { source_sum: "2" }, { sink_sum: "4" }]) {
       const { database, asked } = databaseWith(rows, [{ source: 2, sink: 2 }], undefined, damage);

@@ -68,6 +68,7 @@ export async function createHarness(runtime: PostgresqlRuntime, wait?: AuditDeli
     incident: new PostgresqlIncidentAuditRepository(runtime, wait),
     publishWork: async (item) => await publishWork(runtime, item),
     publishIncident: async (item) => await publishIncident(runtime, item),
+    ask: async (text) => (await runtime.query({ text })).rows,
     dispose: async () => undefined,
   };
 }

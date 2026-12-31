@@ -77,7 +77,7 @@ export async function readPostgresqlAuditStream<Row extends PostgresqlRow>(
   for (;;) {
     const { rows } = await database.query<Row & Status & Readonly<{ ordinal: unknown }>>({ text, values: [...values, throughHead] });
     const status = rows[0];
-    if (status === undefined) throw stream.unavailable();
+    if (status === undefined) throw stream.unavailable(historyDisagrees(new TypeError(`a head of the ${stream.name} is absent`)));
     const heads = decodeHeads(stream, status);
     throughHead ??= heads.source;
     if (heads.sink >= throughHead) {

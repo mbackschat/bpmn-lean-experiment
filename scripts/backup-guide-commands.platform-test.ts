@@ -29,6 +29,7 @@ const guideRunners: readonly Runner[] = [
   { file: "platform/modules/operate/test/support/incident-action-repository-contract.ts", headings: ["Who acted on an instance"] },
   { file: "platform/modules/operate/test/support/instance-release-repository-contract.ts", headings: ["Who acted on an instance"] },
   { file: "platform/modules/work/test/support/work-repository-contract.ts", headings: ["Who acted on an instance"] },
+  { file: "platform/foundation/audit/test/support/audit-repository-contract.ts", headings: ["The second copy of who acted"] },
   { file: "scripts/evaluation-distribution-restart.ts", headings: headingsRunWithCompose },
   { file: "scripts/backup-guide-commands.platform-test.ts", headings: ["Local mode", "If a file of the local mode is damaged or missing"] },
 ];
