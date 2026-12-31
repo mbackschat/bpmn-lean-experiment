@@ -126,7 +126,7 @@ A version holds the processes of other files that it calls, as they were when th
 
 ## If a stored history is damaged
 
-A failing disk, or rows deleted by hand, can damage the stored history of an instance. Nothing searches for that. The page of the instance and its export say that the history is not available as soon as somebody reads the damaged part, and never show it as right. They say the same for a short time where the history was not read yet, so look again after some minutes. A failing disk mostly shows itself as an error in the log of the PostgreSQL server, and a backup with `pg_dump` can then fail at the same place.
+A failing disk, or rows deleted by hand, can damage the stored history of an instance. Nothing searches for that. The page of the instance and its export say that the history is not available as soon as somebody reads the damaged part, and never show it as right. With the shared database the export is sent in parts: where only a later part is damaged, the download breaks off instead, and the reason is in the server's log. They say the same for a short time where the history was not read yet, so look again after some minutes. A failing disk mostly shows itself as an error in the log of the PostgreSQL server, and a backup with `pg_dump` can then fail at the same place.
 
 The instance itself runs on, with its tasks and incidents, since the engine does not need this history. You have two choices:
 
