@@ -398,6 +398,13 @@ test("every effect descriptor an advertised model binds has a declared handler w
   }
 });
 
+test("PostgreSQL's health check leaves no process behind that could restart the server", async () => {
+  const service = serviceBlock(await readFile(composePath, "utf8"), "postgresql");
+  const [, own] = /^ {6}test: \["CMD", "pg_isready", "--timeout=(\d+)", "--username=bpmn_admin", "--dbname=postgres"\]$/mu.exec(service) ?? [];
+  const [, allowed] = /^ {6}timeout: (\d+)s$/mu.exec(service) ?? [];
+  assert.ok(Number(own) < Number(allowed), "it runs without a shell, not on the database that a restore renames, and ends by itself");
+});
+
 test("the BPMN Worker's health check allows for the Workflow bundle it builds first", async () => {
   const healthcheck = /healthcheck:\n(?<body>(?: {6}.*\n)+)/u.exec(serviceBlock(await readFile(composePath, "utf8"), "bpmn-worker"))?.groups?.["body"];
   assert.ok(healthcheck !== undefined);
