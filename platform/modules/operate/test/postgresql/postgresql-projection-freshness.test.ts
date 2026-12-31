@@ -119,8 +119,12 @@ if (baseUrl === undefined) {
     assert.notEqual(JSON.stringify(reordered), JSON.stringify(definition));
     const reader = new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 });
     const baseline = await reader.read(definition);
-    assert.equal(baseline.kind, PostgresqlProjectionReadKind.Available);
-    assert.deepEqual(await reader.read(reordered), baseline);
+    assert.ok(baseline.kind === PostgresqlProjectionReadKind.Available && baseline.read.freshness !== null);
+    const again = await reader.read(reordered);
+    assert.ok(again.kind === PostgresqlProjectionReadKind.Available && again.read.freshness !== null);
+    // Each reading has its own time.
+    const { nowEpochMs } = baseline.read.freshness;
+    assert.deepEqual({ ...again.read, freshness: { ...again.read.freshness, nowEpochMs } }, baseline.read);
   });
 
   test("metrics refuses full definition metadata drift despite matching indexed identity", async () => {

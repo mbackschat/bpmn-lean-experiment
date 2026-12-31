@@ -119,9 +119,10 @@ if (baseUrl === undefined) {
     assert.equal(await recordLook(counting, null, { beganAtEpochMs: 5_000, endedAtEpochMs: 6_000, restsUntilEpochMs: 11_000, listed }), true);
     assert.deepEqual(changed, [1, 1, 50, 0]);
 
-    // The first page of the next look: while the last whole one is young only what moved is written, and else every instance of the page.
+    // The first page of the next look: only what moved is written until the last whole one, of 5,000, is older than 17 seconds
+    // (`confirmedAnewAfterMs`), and then every instance of the page, once.
     const page = (at: number) => ({ beganAtEpochMs: at, endedAtEpochMs: at, listed: listed.slice(0, 500).map((instance, index) => ({ ...instance, mark: index === 1 ? "run:3" : instance.mark, listedAtEpochMs: at })) });
-    for (const [at, rows] of [[19_000, 1], [21_000, 494], [22_000, 0]] as const) {
+    for (const [at, rows] of [[19_000, 1], [22_000, 0], [22_001, 494], [23_000, 0]] as const) {
       changed.length = 0;
       await recordPage(counting, 5_000, page(at));
       assert.deepEqual(changed, [1, 0, rows], String(at));
