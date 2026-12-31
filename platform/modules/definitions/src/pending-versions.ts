@@ -38,16 +38,19 @@ export class PendingVersions {
     return this.#find(processId, version)?.unreadable ?? null;
   }
 
-  /** Whether a pending version stays so because a record cannot be read: its own, that of an earlier one, or such a one of a version that it waits for. */
-  isBehindUnreadable(reference: PendingDefinitionReference): boolean {
-    const passed = new Set<string>();
-    for (let one: PendingDefinitionReference | undefined = reference; one !== undefined && !passed.has(one.processId);) {
-      const { processId, version } = one;
-      if (this.#versions.some((each) => each.processId === processId && (each.version === null || (each.unreadable !== undefined && each.version <= (version ?? Infinity))))) return true;
-      passed.add(processId);
-      one = version === null ? undefined : this.waitsFor(processId, version)?.by;
+  /** `from` and each version that the one before it here waits for. */
+  wayOf(from: PendingDefinitionReference): readonly PendingDefinitionReference[] {
+    const way = [from];
+    for (const { processId, version } of way) {
+      const by = version === null ? undefined : this.waitsFor(processId, version)?.by;
+      if (by !== undefined && way.every((one) => one.processId !== by.processId)) way.push(by);
     }
-    return false;
+    return way;
+  }
+
+  /** Whether the names of the processes or the number of a pending version, or of one before it of its process, cannot be read. */
+  isBehindUnreadable({ processId, version }: PendingDefinitionReference): boolean {
+    return this.#versions.some((each) => each.processId === processId && (each.version === null || (each.unreadable !== undefined && each.version <= (version ?? Infinity))));
   }
 
   /** The processes of the file of a pending version. */
@@ -95,13 +98,7 @@ export class PendingVersions {
 
   /** The pending version at the end of the way on which `by` waits, `by` itself where it waits for none. */
   lastWaitedFor(by: PendingDefinitionReference): PendingDefinitionReference {
-    const passed = new Set<string>();
-    for (let last = by; ;) {
-      const next = last.version === null || passed.has(last.processId) ? null : this.waitsFor(last.processId, last.version);
-      if (next === null) return last;
-      passed.add(last.processId);
-      last = next.by;
-    }
+    return this.wayOf(by).at(-1) ?? by;
   }
 
   #find(processId: string, version: number): PendingProcesses | undefined {

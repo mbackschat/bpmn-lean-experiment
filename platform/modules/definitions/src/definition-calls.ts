@@ -63,7 +63,7 @@ export async function readDefinitionCalls(owners: DefinitionCallOwners, referenc
     state: registration === null ? DefinitionEngineState.Pending : registration.state === "registered" ? DefinitionEngineState.Registered : DefinitionEngineState.Refused,
     refusal: registration?.state === "refused" ? { code: registration.code, evidence: registration.evidence ?? null } : waits === null ? pending?.refusal(processId, version) ?? null : null,
     waitsFor: waits === null ? null : { processId: waits.called, file: waits.by.processId, version: waits.by.version },
-    ...pending !== null && (hidesProcess || pending.isBehindUnreadable(reference) || await isBehindUnreadableRow(owners, pending, reference, passOver)) ? { needsOperator: true } as const : {},
+    ...pending !== null && (hidesProcess || await isHeldByDamage(owners, pending, reference, passOver)) ? { needsOperator: true } as const : {},
     pendingCallers: part(waiting.flatMap((one) => one.version === null ? [] : [{ processId: one.processId, version: one.version }]), listed),
     areProcessesKnown: declared !== null,
     numbers: own?.numbers.map((number) => ({ ...number, newest: Math.max(number.version, newest.newest(number.processId)?.version ?? 0) })) ?? [],
@@ -80,15 +80,18 @@ export async function readDefinitionCalls(owners: DefinitionCallOwners, referenc
   };
 }
 
-/** Whether an earlier version of the process waits whose own row cannot be read, of which the list of the waiting ones tells nothing. */
-async function isBehindUnreadableRow(owners: DefinitionCallOwners, pending: PendingVersions, { processId, version }: DefinitionReference, passOver: PassOver): Promise<boolean> {
-  let isBehind = false;
-  await owners.listVersions(processId, (damaged) => {
-    const earlier = damaged.entry?.version;
-    isBehind ||= earlier !== undefined && earlier < version && pending.has(processId, earlier);
-    passOver(damaged);
-  });
-  return isBehind;
+/** Whether a version waits behind one that cannot be read, of its own process or of one that it waits for. The list of the waiting ones tells nothing of a version's own row. */
+async function isHeldByDamage(owners: DefinitionCallOwners, pending: PendingVersions, reference: DefinitionReference, passOver: PassOver): Promise<boolean> {
+  const way = pending.wayOf(reference);
+  let isHeld = way.some((one) => pending.isBehindUnreadable(one));
+  for (const { processId, version } of isHeld ? [] : way) {
+    await owners.listVersions(processId, (damaged) => {
+      const unreadable = damaged.entry?.version;
+      isHeld ||= unreadable !== undefined && unreadable <= (version ?? Infinity) && pending.has(processId, unreadable);
+      passOver(damaged);
+    });
+  }
+  return isHeld;
 }
 
 /** The callers in force after `cursor`, in the order of `readDefinitionCalls`, whose first part it goes on with; `null` for a version not stored. */

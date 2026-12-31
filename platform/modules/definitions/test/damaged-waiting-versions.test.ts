@@ -114,6 +114,25 @@ test("a waiting version whose own row cannot be read is named to the operator, a
   assert.deepEqual([await needsOperator("Check", 1), await needsOperator("Check", 3)], [true, true], "the one of no usable number may be the earlier version of any");
 });
 
+test("a caller of a waiting version whose own row cannot be read is told on its page what its sender was told, also one step further", async (context) => {
+  const { away, deploy, send, deployment, damage, round } = await platform(context);
+  for (const processId of ["Check", "Other"]) {
+    away.add(processId);
+    assert.equal(await deploy({ id: processId }), "saved");
+  }
+  damage(`UPDATE definition_versions SET start_capabilities_json = '{"timerStarts": []}' WHERE process_id = 'Check'`);
+  const needsOperator = async (processId: string) => (await deployment.getCalls({ processId, version: 1 }))?.needsOperator;
+  for (const [processId, called, isHeld] of [["Order", "Check", true], ["Shop", "Order", true], ["Return", "Other", undefined]] as const) {
+    const [status, words] = await send({ id: processId, calls: [called] });
+    assert.deepEqual([status, words.includes("whoever operates this platform has to look at its log")], [409, isHeld === true], words);
+    assert.equal(await needsOperator(processId), isHeld, processId);
+  }
+  damage(`UPDATE definition_versions SET start_capabilities_json = (SELECT start_capabilities_json FROM definition_versions WHERE process_id = 'Other') WHERE process_id = 'Check'`);
+  away.clear();
+  await round();
+  assert.deepEqual([await needsOperator("Order"), await needsOperator("Shop")], [undefined, undefined]);
+});
+
 test("a waiting version that does not even tell its process lets none come into use, and closes neither the page of another nor a deployment", async (context) => {
   const { away, asked, deploy, send, deployment, damage, round, named, states } = await platform(context);
   assert.equal(await deploy({ id: "Check" }), "deployed");
