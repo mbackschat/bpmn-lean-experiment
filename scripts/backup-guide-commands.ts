@@ -19,7 +19,7 @@ export const headingsRunWithCompose: readonly string[] = [
 ];
 
 /** The headings whose statements repair one record of the definitions, which a contract runs on both stores. */
-export const headingsOfDefinitionRepairs: readonly string[] = ["Bringing a waiting version on", "Giving a waiting version its process back", "Having a timer read anew", "Taking a planned start away"];
+export const headingsOfDefinitionRepairs: readonly string[] = ["Before every repair", "Bringing a waiting version on", "Having a timer read anew", "Taking a planned start away"];
 
 export type PrintedBlock = Readonly<{ heading: string; language: string; text: string }>;
 

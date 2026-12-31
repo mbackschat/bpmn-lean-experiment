@@ -23,8 +23,10 @@ import { callingFile } from "./calling-files.ts";
 import { profile } from "./decision-file-platform.ts";
 import { hourMs, nightly } from "./timer-start-platform.ts";
 
-/** Where a store keeps the process of a version: in the row and once more in the index of the table, of which a failing disk can hit one alone. */
+/** Where a store keeps a part of a record's key: in the row and once more in an index of the table, of which a failing disk can hit one alone. */
 export type DamagedPlace = "index" | "table" | "index and table";
+type DefinitionTable = "definition_versions" | "definition_processes" | "definition_engine_registrations" | "definition_timer_starts" | "definition_schedules";
+export type DamagedPart = Readonly<{ table: DefinitionTable; column: "process_id" | "version" | "process_instance_id" | "host_schedule_id"; processId: string; version: number }>;
 
 export type RepairedStore = Readonly<{
   artifacts: ExactArtifactStore;
@@ -33,8 +35,8 @@ export type RepairedStore = Readonly<{
   schedules: DefinitionScheduleRepository;
   /** The SQL of a value for a stored name that is no text. */
   unreadableText: string;
-  /** Changes the first byte of the process of version 1 to one of no text. The records beside the version keep the name. */
-  hideProcess(processId: string, place: DamagedPlace): Promise<void>;
+  /** Changes the first byte of one part of a record: of a text to one of no text, and of a small number so that it is -1. The records beside it keep theirs. */
+  damage(part: DamagedPart, place: DamagedPlace): Promise<void>;
   /** Runs one statement in the words of the guide, which are those of PostgreSQL, and returns its rows. */
   run(statement: string): Promise<readonly Readonly<Record<string, unknown>>[]>;
   /** What goes on by itself in this mode, once: the open versions and the timers that are due. */
@@ -47,6 +49,25 @@ async function statements(heading: string, names: Readonly<Record<string, string
   const blocks = await printedBlocks(guide, heading, "sql");
   for (const own of Object.keys(names)) assert.ok(blocks.some((block) => block.includes(own)), `no statement of the guide has ${own}`);
   return blocks.map((block) => Object.entries(names).reduce((statement, [own, other]) => statement.replaceAll(own, other), block));
+}
+
+/** What the guide has done before every repair, done as it says there; returns what the query showed, and what the statements before it said that failed. */
+async function begin(store: RepairedStore): Promise<Readonly<{ shown: readonly unknown[]; failed: readonly string[] }>> {
+  const [anew, find, giveBack, ...others] = await statements("Before every repair");
+  assert.equal(others.length, 0);
+  const failed: string[] = [];
+  for (const statement of anew!.split("\n")) await store.run(statement).catch((error: unknown) => failed.push(`${statement} ${String(error)}`));
+  const rows = await store.run(find!);
+  const shown = rows.map(({ record, stored, version, process, number, file }) => [record, stored, Number(version), process, Number(number), file]);
+  for (const [record, stored, version, process, number] of shown) {
+    const names = { "bpmn_platform.definition_versions": `bpmn_platform.${String(record)}`, "'Score'": `'${String(process)}'`, "version = 2\nWHERE": `version = ${String(number)}\nWHERE`, "'ff636f7265' AND version = 2": `'${String(stored)}' AND version = ${String(version)}` };
+    await store.run(Object.entries(names).reduce((statement, [own, other]) => {
+      assert.ok(statement.includes(own), own);
+      return statement.replace(own, other);
+    }, giveBack!));
+  }
+  assert.deepEqual(await store.run(find!), []);
+  return { shown, failed };
 }
 
 function platform(store: RepairedStore) {
@@ -118,8 +139,10 @@ function platform(store: RepairedStore) {
   };
 }
 
-/** `places` are those that `hideProcess` of this store can damage. */
-export function registerSingleRecordRepairContract(name: string, places: readonly DamagedPlace[], open: () => Promise<RepairedStore>): void {
+/** `places` and `columns` are those that `damage` of this store can change. */
+export function registerSingleRecordRepairContract(
+  name: string, places: readonly DamagedPlace[], columns: readonly ("process_id" | "version")[], open: () => Promise<RepairedStore>,
+): void {
   const scenario = (title: string, run: (store: RepairedStore, at: ReturnType<typeof platform>) => Promise<void>) => {
     test(`${name}: ${title}`, async () => {
       const store = await open();
@@ -210,36 +233,84 @@ export function registerSingleRecordRepairContract(name: string, places: readonl
     });
   }
 
-  for (const place of places) for (const hasTaken of [false, true]) {
-    scenario(`a waiting version that does not tell its process, damaged in its ${place}, gets it back from its other records, and all that waited come into use, where the engine ${hasTaken ? "took it without an answer" : "never had it"}`, async (store, { at, deploy, deployment, rounds, named, listed, state }) => {
-      assert.equal(await deploy(callingFile({ id: "Check" })), "deployed");
+  const damages = columns.flatMap((column) => places.map((place) => ({ column, place })));
+  /** What the query shows of version 2 of `processId` in `table`, whose row has lost `column`. Without a damaged row it shows nothing. */
+  const shownOf = (table: DefinitionTable, processId: string, { column, place }: (typeof damages)[number]) => place === "index" ? [] : [[
+    table, `${column === "process_id" ? "ff" : ""}${Buffer.from(processId).subarray(column === "process_id" ? 1 : 0).toString("hex")}`, column === "version" ? -1 : 2, processId, 2, "s",
+  ]];
+
+  for (const { column, place } of damages) for (const hasTaken of [false, true]) {
+    scenario(`a waiting version whose ${column} is damaged in its ${place} gets it back from its other records, and all that waited come into use, where the engine ${hasTaken ? "took it without an answer" : "never had it"}`, async (store, { at, deploy, deployment, rounds, named, listed, state }) => {
+      for (const id of ["Check", "Score"]) assert.equal(await deploy(callingFile({ id })), "deployed");
       [at.isAway, at.losesAnswers] = [!hasTaken, hasTaken];
       assert.equal(await deploy(callingFile({ id: "Score" })), "saved");
       [at.isAway, at.losesAnswers] = [true, false];
-      assert.equal(await deploy(callingFile({ id: "Order", calls: ["Check"] })), "saved");
-      await store.hideProcess("Score", place);
+      assert.equal(await deploy(callingFile({ id: "Order", calls: ["Score"] })), "saved");
+      await store.damage({ table: "definition_versions", column, processId: "Score", version: 2 }, place);
       at.isAway = false;
       at.asked.length = 0;
       await rounds();
-      // Nothing reads the name from the row where the index has it, so nobody notices this damage and nothing waits for it.
+      // Nothing reads the key from the row where the index has it, so nobody notices this damage and nothing waits for it.
       const isNoticed = place !== "table";
-      if (isNoticed) assert.deepEqual([at.asked, named()], [[], [{ kind: "definitionVersion", version: 1 }]]);
+      const entry = { kind: "definitionVersion", ...column === "version" ? { processId: "Score" } : { version: 2 } };
+      if (isNoticed) assert.deepEqual([at.asked, named()], [[], [entry]]);
       assert.equal((await deployment.getCalls({ processId: "Order", version: 1 }))?.needsOperator, isNoticed ? true : undefined);
-      named();
 
-      const [renewIndex, find, giveBack, ...others] = await statements("Giving a waiting version its process back");
-      assert.equal(others.length, 0);
-      await store.run(renewIndex!);
-      const found = await store.run(find!);
-      assert.deepEqual(found.map(({ stored, version, process, file }) => [stored, Number(version), process, file]), place === "index" ? [] : [["ff636f7265", 1, "Score", "s"]]);
-      if (place !== "index") await store.run(giveBack!);
-      assert.deepEqual(await store.run(find!), []);
+      assert.deepEqual(await begin(store), { shown: shownOf("definition_versions", "Score", { column, place }), failed: [] });
+      named();
       await rounds();
-      assert.deepEqual([at.asked.toSorted(), await state("Score", 1), await state("Order", 1)], [["Order/1", "Score/1"], "registered", "registered"]);
+      assert.deepEqual([at.asked, await state("Score", 2), await state("Order", 1)], [["Score/2", "Order/1"], "registered", "registered"]);
       assert.equal(await deploy(callingFile({ id: "Score" })), "deployed");
-      assert.deepEqual([await listed("Score"), await listed("Order"), named()], [[[1, 2], 0], [[1], 0], []]);
+      assert.deepEqual([await listed("Score"), await listed("Order"), named()], [[[1, 2, 3], 0], [[1], 0], []]);
     });
   }
+
+  for (const { column, place } of damages) {
+    scenario(`a version in use whose ${column} is damaged in its ${place} is the newest one again without its file`, async (store, { deploy, deployment, rounds, named, listed }) => {
+      for (const id of ["Check", "Other", "Check"]) assert.equal(await deploy(callingFile({ id })), "deployed");
+      await store.damage({ table: "definition_versions", column, processId: "Check", version: 2 }, place);
+      assert.deepEqual(await begin(store), { shown: shownOf("definition_versions", "Check", { column, place }), failed: [] });
+      await rounds();
+      const { definitions, unnamed } = await deployment.listLatestDefinitions();
+      assert.deepEqual([definitions.map(({ processId, version }) => [processId, version]), unnamed, await listed("Check"), named()], [[["Check", 2], ["Other", 1]], 0, [[1, 2], 0], []]);
+      assert.equal(await deploy(callingFile({ id: "Check" })), "deployed");
+    });
+
+    for (const table of ["definition_processes", "definition_engine_registrations"] as const) {
+      scenario(`a version of which ${table} has the ${column} damaged in its ${place} is in use as before, and the repair of a timer beside it goes on`, async (store, { at, deploy, rounds, named, listed, state, timers }) => {
+        assert.equal(await deploy(nightly("one")), "deployed");
+        const timer = await timers.list();
+        for (const _ of [1, 2]) assert.equal(await deploy(callingFile({ id: "Check" })), "deployed");
+        at.isAway = true;
+        assert.equal(await deploy(callingFile({ id: "Check" })), "saved");
+        at.isAway = false;
+        await store.damage({ table, column, processId: "Check", version: 2 }, place);
+        await rounds();
+        assert.deepEqual([await state("Check", 2), await state("Check", 3), await listed("Check"), named()], ["registered", "registered", [[1, 2, 3], 0], []]);
+
+        await store.run("UPDATE bpmn_platform.definition_timer_starts SET engine_timer_json = 'no timer'");
+        const { shown, failed } = await begin(store);
+        // What the platform missed there and wrote once more stands there twice, so the page shows a timer twice.
+        assert.deepEqual([shown, failed.filter((one) => !one.startsWith(`REINDEX TABLE bpmn_platform.${table}; Error: UNIQUE constraint failed: ${table}.`))], [[], []]);
+        await store.run((await statements("Having a timer read anew"))[0]!);
+        await rounds();
+        const { timerStarts, ...others } = await timers.list();
+        const once = failed.length === 0 ? timerStarts : timerStarts.filter(({ processId }, at) => timerStarts.findIndex((one) => one.processId === processId) === at);
+        assert.deepEqual([{ timerStarts: once, ...others }, await state("Check", 2), await listed("Check"), named()], [timer, "registered", [[1, 2, 3], 0], []]);
+        assert.equal(await deploy(callingFile({ id: "Check" })), "deployed");
+      });
+    }
+  }
+
+  const lost = { column: "process_id", place: "index and table" } as const;
+  scenario("a newer version does not know that a timer without its process was held, as the guide warns", async (store, { deploy, timers }) => {
+    const reference = { processId: "Nightly", version: 2 };
+    for (const one of [1, 2]) assert.equal(await deploy(nightly(String(one))), "deployed");
+    assert.equal((await timers.change({ reference, state: TimerStartWish.Held, revision: (await timers.get(reference))!.revision, actorId: "olga" })).kind, "changed");
+    await store.damage({ table: "definition_timer_starts", ...reference, column: lost.column }, lost.place);
+    assert.equal(await deploy(nightly("3")), "deployed");
+    assert.equal((await timers.get({ processId: "Nightly", version: 3 }))?.state, TimerStartWish.Active);
+  });
 
   scenario("a version given up that the engine had taken does not come back with its own file, although the answer says so, and does with a changed one", async (store, platform) => {
     const { deploy, listed, state } = platform;
@@ -411,6 +482,23 @@ export function registerSingleRecordRepairContract(name: string, places: readonl
     assert.equal(await change(Active), "changed");
     assert.deepEqual([(await timers.get(reference))?.state, (await timers.get(reference))?.pending], [Active, false]);
   });
+
+  for (const column of ["process_id", "version", "process_instance_id", "host_schedule_id"] as const) for (const place of places.filter((one) => one === "index")) {
+    scenario(`a planned start that cannot be read, and whose ${column} is damaged in its ${place} as well, is found and taken away`, async (store, { deploy, schedules }) => {
+      for (const one of [1, 2]) assert.equal(await deploy(nightly(String(one), undefined, "Order"), TimerStartWish.Held), "deployed");
+      const version = { processId: "Order", version: 2 };
+      const [first] = (await schedules.occurrences(version, null, 1)).occurrences;
+      await schedules.put({ ...version, scheduleId: "evening", dueAt: first!.dueAt });
+      await store.run("UPDATE bpmn_platform.definition_schedules SET due_at = 'never'");
+      await store.damage({ table: "definition_schedules", column, ...version }, place);
+      assert.deepEqual(await begin(store), { shown: [], failed: [] });
+      const [ask, remove] = await statements("Taking a planned start away", { "version = 3": "version = 2" });
+      assert.deepEqual(Object.values((await store.run(ask!))[0]!).slice(1), ["scheduled", "never"]);
+      await store.run(remove!);
+      await schedules.put({ ...version, scheduleId: "evening again", dueAt: first!.dueAt });
+      assert.deepEqual((await schedules.list(version)).schedules.map(({ scheduleId }) => scheduleId), ["evening again"]);
+    });
+  }
 
   scenario("the query tells of a planned start that never reached the engine, which starts nothing until it is planned again", async (store, { at, host, deploy, schedules }) => {
     const [ask, remove] = await statements("Taking a planned start away");

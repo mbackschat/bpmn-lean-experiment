@@ -54,6 +54,13 @@ test("every printed block of the guide and the quick start is run by a test or e
   }
 });
 
+test("every local file that the guide names is one that the server opens", async () => {
+  const named = new Set((await readFile(guide, "utf8")).match(/[\w-]+\.sqlite\b/gu));
+  const server = await read("platform/apps/server/src/composition.ts");
+  assert.ok(named.size > 0);
+  assert.deepEqual([...named].filter((file) => !server.includes(`"${file}"`)), []);
+});
+
 test("no block of the guide deletes a database", async () => {
   const deleting = (await everyPrintedBlock(guide)).filter(({ text }) => /\bdropdb\b|\bDROP\b|--volumes|\bprune\b|(?<![-\w])rm +/iu.test(text));
   assert.deepEqual(deleting.map(({ heading }) => heading), []);

@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { SqliteInstanceSearchRepository, SqliteProcessInstanceRepository } from "@bpmn-lean/platform-operate";
 
 import { inLocalMode } from "../../../../scripts/backup-guide-commands.ts";
+import { changeFirstByte } from "../../../foundation/recovery-runtime/test/support/changed-byte.ts";
 import { registerSearchAnewContract } from "./support/instance-search-anew-contract.ts";
 
 registerSearchAnewContract("the local store", async () => {
@@ -23,10 +24,13 @@ registerSearchAnewContract("the local store", async () => {
         database.close();
       }
     },
+    damage: async (processInstanceId, place) => {
+      changeFirstByte(file, { table: "unrecorded_instances", column: "process_instance_id", where: `process_instance_id = '${processInstanceId}'` }, (["index", "table"] as const).filter((one) => place.includes(one)));
+    },
     close: async () => {
       repository.close();
       instances.close();
       await rm(root, { recursive: true, force: true });
     },
   };
-});
+}, ["index", "table", "index and table"]);

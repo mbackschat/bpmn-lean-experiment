@@ -139,14 +139,15 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 
 1. **Was Product 2 updated shortly before?** Then the records are probably whole, above all when many are named at once. Repair nothing and put nothing back. Report the line, or go back to the former release. That one reads the database only as it was before the update, so it needs [the copy from then](#taking-a-backup), and what happened since is lost.
 2. **Otherwise check the disk, and [copy the database](#taking-a-backup) as it is now.** A failing disk mostly shows itself in the log of the PostgreSQL server too.
-3. **Repair the one record,** as the table says. The statements run in `psql -X --dbname="$DATABASE"`. Write the names from the log line in place of those here.
+3. **Repair the one record,** as the table says. Begin with [what comes before every repair](#before-every-repair), also where the table only says to deploy a file again: it can be all that is needed. The statements run in `psql -X --dbname="$DATABASE"`. Write the names from the log line in place of those here.
 4. **[Put back Product 2's database](#putting-back-product-2s-database)** only where many records are damaged. This is for the whole database and loses what the backup lacks.
 
 | The log line names | What does not go on meanwhile | What to do |
 |---|---|---|
 | `definitionVersion`, and the version was in use | The version cannot be opened here. If it is the newest one, its process is missing from the list, and an older version is opened by its address only. Its instances run on. | Deploy its file again. It becomes the next version, and the process is in the list again. Its timer goes on as the engine had it. Where the engine cannot be asked about the damaged version, the new timer is held: release it under Operations, Timers, if it should run. |
-| `definitionVersion`, and the engine had not taken the version yet | Neither this version nor a later one of the process comes into use, nor a version of another process that calls it. A caller of another process in the same file can be told that this process is not deployed. Where the entry does not name the process, no waiting version of any process comes into use, nor does a file deployed meanwhile, which is stored and waits. That lasts until the version has its process back. In local mode a new file of that process is refused with an internal error until then. | With the process in the entry, [bring the version on](#bringing-a-waiting-version-on). Without it, [give the version its process back](#giving-a-waiting-version-its-process-back). |
-| `timerStart` | The timer goes on in the engine as it was. Nobody can hold or release it here. A newer version takes over from the engine whether it was active or held, and is held where the engine cannot tell. | [Have the timer read anew](#having-a-timer-read-anew). |
+| `definitionVersion`, and the engine had not taken the version yet | Neither this version nor a later one of the process comes into use, nor a version of another process that calls it. A caller of another process in the same file can be told that this process is not deployed. | [Bring the version on](#bringing-a-waiting-version-on). |
+| `definitionVersion` without its process or without its version | The version is missing from the lists or stands there under a name that is not its own, and an older one can stand there as the newest. Its instances run on. If the engine had not taken it yet, neither it nor a later version of its process comes into use. Where the process is missing, then no waiting version of any process does, nor a file deployed meanwhile, which is stored and waits. In local mode a new file of its process can be refused with an internal error. | What comes [before every repair](#before-every-repair) gives it both back. |
+| `timerStart` | The timer goes on in the engine as it was. Nobody can hold or release it here. A newer version takes over from the engine whether it was active or held, and is held where the engine cannot tell. **Where the entry lacks the process or the version, a newer version does not know that the timer was held, and can start instances.** Then deploy no file of a process with a timer before the record has both back. | [Have the timer read anew](#having-a-timer-read-anew), if the record is not whole after what comes [before every repair](#before-every-repair). |
 | `plannedStart` | The start can still start its instance on its date. Nobody can see or cancel it here. | [Take it away](#taking-a-planned-start-away), and plan it again under another ID if it is still needed. |
 | `callsOfVersion` | Nothing. The page of a called process counts this caller without its name, or cannot say what to deploy. | Deploy the file of the caller again. Its older version stays counted among the older ones. |
 | `processInstanceId`, and the line speaks of the record for the operations or for the tasks, or of the stored record | Nothing changes for the instance in the engine, whether it runs or has ended. Tasks or incidents of a running one can be missing here, and its history and the step metrics of its version may not be available. Each list that would name it counts it without its name, and an unknown one cannot be released. | Nothing here repairs such a record alone. Report the line, which names the instance. |
@@ -158,9 +159,46 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 | `incidentAuditEvent` or `workAuditEvent`, with a shared database | The recovery Worker cannot read an audit event. It delivers every event before it, and none after it. The action history cannot be shown. Tasks are claimed, released and completed as before. With `incidentAuditEvent` the pages also take what an operator does with incidents and held steps, and the cancellation of an instance, and answer that the outcome is not known yet. **But the platform sends none of it to the engine** when its request stands behind the event. It sends all of it once the event can be read, however late that is: a cancellation then ends its instance, also when somebody has repaired it meanwhile, and nobody can withdraw it. | Ask the operators to act on no incident or held step and to cancel no instance until this is over. Repair nothing in the database, for the reason in the row above. After an update, report the line, or go back to the former release. Otherwise [put back Product 2's database](#putting-back-product-2s-database) from a backup from before the damage, which also loses the actions recorded since, or report the line. |
 | `processInstanceId`, and the line speaks of the search | An instance found without a record is not taken up. The lists go on saying that instances are missing. | [Begin the search anew](#beginning-the-search-for-instances-anew). |
 
-In local mode, stop the server first and copy the data directory. The tables are in `definitions.sqlite`, without `bpmn_platform.` before their names, and that of the search is `instance_search` in `operate.sqlite`. Write `'Check'` for `convert_to('Check', 'UTF8')`, `host_schedule_id` for `convert_from(host_schedule_id, 'UTF8')`, `kept.process_id` for `convert_from(kept.process_id, 'UTF8')`, `REINDEX` for `REINDEX TABLE`, `lower(hex(process_id))` for `encode(process_id, 'hex')`, `source_id` for `encode(source_id, 'escape')` and `0` for `false`.
+In local mode, stop the server first and copy the data directory. The tables are in `definitions.sqlite`, without `bpmn_platform.` before their names, and that of the search is `instance_search` in `process-instances.sqlite`. Write `REINDEX` for `REINDEX TABLE`, `0` for `false`, and for whatever stands in place of `x` here: `x` for `convert_to(x, 'UTF8')`, for `convert_from(x, 'UTF8')` and for `encode(x, 'escape')`, and `lower(hex(x))` for `encode(x, 'hex')`.
 
-If the log still names the record after you started the server and the recovery Workers again, repair nothing more by hand and report the line.
+If the log still names the record after its repair, when you started the server and the recovery Workers again, repair nothing more by hand and report the line.
+
+### Before every repair
+
+A failing disk can hide a record that is whole, or take its process or its version from it. No statement finds it by its name then, and the log may name less of it than a repair needs. So first have the database note anew where each record stands. This changes no record. PostgreSQL has [a statement for it](https://www.postgresql.org/docs/18/sql-reindex.html), and nothing is stored in these tables while it runs:
+
+```sql
+REINDEX TABLE bpmn_platform.definition_versions;
+REINDEX TABLE bpmn_platform.definition_processes;
+REINDEX TABLE bpmn_platform.definition_engine_registrations;
+REINDEX TABLE bpmn_platform.definition_timer_starts;
+REINDEX TABLE bpmn_platform.definition_schedules;
+```
+
+If one of them fails, it has changed nothing. Go on with the others and with what follows, and report what it said. Until that is solved, a list can show an entry twice.
+
+Then look for records without their process or version. This query only reads, and mostly shows nothing. Otherwise it shows the table under `record`, what stands there now as `stored` and `version`, what the other records have as `process` and `number`, and the name of the file that was sent:
+
+```sql
+SELECT 'definition_versions' AS record, encode(damaged.process_id, 'hex') AS stored, damaged.version,
+  convert_from(kept.process_id, 'UTF8') AS process, kept.version AS number, encode(damaged.source_id, 'escape') AS file
+FROM bpmn_platform.definition_versions AS damaged
+LEFT JOIN bpmn_platform.definition_processes AS kept ON (kept.version = damaged.version OR kept.process_id = damaged.process_id)
+  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_versions AS known WHERE known.process_id = kept.process_id AND known.version = kept.version)
+WHERE NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_processes AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version)
+  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_engine_registrations AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version);
+```
+
+Write `process` and `number` back into the table that it names, with `stored` and `version` of the same line behind `WHERE`:
+
+```sql
+UPDATE bpmn_platform.definition_versions SET process_id = convert_to('Score', 'UTF8'), version = 2
+WHERE encode(process_id, 'hex') = 'ff636f7265' AND version = 2;
+```
+
+If the query shows a record several times, the right line is the one with the ID of a process in the file that it names. If it shows a record without a `process`, or if the query or the `UPDATE` fails, nothing here repairs that record. Then report the line. If it is a version that holds up others, only [putting back Product 2's database](#putting-back-product-2s-database), in local mode [the whole data directory](#local-mode), from a copy from before the damage ends the wait until that is solved, and loses what happened since.
+
+Then start the servers and the recovery Workers again. What waited comes into use by itself, which can take five minutes. Go on with the repair in the table only if the log names the record again.
 
 ### Bringing a waiting version on
 
@@ -179,35 +217,6 @@ VALUES (convert_to('Check', 'UTF8'), 2, 'refused', 'platform.version.unreadable'
 ```
 
 It is in no list any more, its number is not given out again, and the later versions go on. If there is no later version, change something in its file, if only a comment, and deploy it as a new version. Do not deploy the very same file. The engine may have taken it before the damage, and then the file counts as the version that was given up: the page answers “deployed” or with an error, but the process never gets the version.
-
-### Giving a waiting version its process back
-
-The database keeps the name of the process in the row of the version and once more in the index of the table, and only one of the two may be damaged. The other records of the version still have the name. First have the index made anew from the rows, which changes no row. PostgreSQL has [this statement for a damaged index](https://www.postgresql.org/docs/18/sql-reindex.html), and no version is stored while it runs:
-
-```sql
-REINDEX TABLE bpmn_platform.definition_versions;
-```
-
-Always go on with this query, which only reads, since a damaged row may show itself only now. If it shows nothing, the index alone was damaged, and nothing more is to do. Otherwise the row is damaged too: the query shows what stands there in the place of the name, the name that the other records have, and the name of the file that was sent:
-
-```sql
-SELECT encode(damaged.process_id, 'hex') AS stored, damaged.version, convert_from(kept.process_id, 'UTF8') AS process, encode(damaged.source_id, 'escape') AS file
-FROM bpmn_platform.definition_versions AS damaged
-LEFT JOIN bpmn_platform.definition_processes AS kept ON kept.version = damaged.version AND NOT EXISTS (
-  SELECT 1 FROM bpmn_platform.definition_versions AS known WHERE known.process_id = kept.process_id AND known.version = kept.version
-)
-WHERE NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_processes AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version)
-  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_engine_registrations AS answered WHERE answered.process_id = damaged.process_id AND answered.version = damaged.version);
-```
-
-Write that name back, with `stored` and the version from the same line:
-
-```sql
-UPDATE bpmn_platform.definition_versions SET process_id = convert_to('Score', 'UTF8')
-WHERE encode(process_id, 'hex') = 'ff636f7265' AND version = 1;
-```
-
-The version and all that waited then come into use by themselves, which can take five minutes. If the query shows several names for one version, the right one is the ID of a process in the file that it names. If it shows a version without a name, or one of the statements fails, nothing here repairs the version. Then report the line. Until that is solved, only [putting back Product 2's database](#putting-back-product-2s-database), in local mode [the whole data directory](#local-mode), from a copy from before the damage ends the wait, which loses what happened since.
 
 ### Having a timer read anew
 

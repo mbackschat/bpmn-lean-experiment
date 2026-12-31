@@ -23,7 +23,7 @@ if (baseUrl === undefined) {
   });
   after(async () => { await database.drop(); });
 
-  registerSingleRecordRepairContract("PostgreSQL", ["index and table"], async () => {
+  registerSingleRecordRepairContract("PostgreSQL", ["index and table"], ["process_id"], async () => {
     await runtime.query({ text: "TRUNCATE bpmn_platform.definition_versions, bpmn_platform.definition_version_heads, bpmn_platform.exact_artifacts CASCADE" });
     const artifacts = new PostgresqlExactArtifactStore(runtime);
     const candidates = new PostgresqlDefinitionsRecoveryCandidateSource(runtime);
@@ -32,10 +32,10 @@ if (baseUrl === undefined) {
       definitions: new PostgresqlDefinitionRepository(runtime),
       timers: new PostgresqlDefinitionTimerStartRepository(runtime),
       schedules: new PostgresqlDefinitionScheduleRepository(runtime),
-      hideProcess: async (processId) => {
+      damage: async ({ table, column, processId, version }) => {
         await runtime.transaction(async (session) => {
           await session.query({ text: "SET LOCAL session_replication_role = replica" });
-          await session.query({ text: "UPDATE bpmn_platform.definition_versions SET process_id = decode('ff636f7265', 'hex') WHERE process_id = $1 AND version = 1", values: [Buffer.from(processId)] });
+          await session.query({ text: `UPDATE bpmn_platform.${table} SET ${column} = set_byte(${column}, 0, 255) WHERE process_id = $1 AND version = $2`, values: [Buffer.from(processId), version] });
         });
       },
       run: async (statement) => (await runtime.query({ text: statement })).rows,
