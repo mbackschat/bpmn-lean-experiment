@@ -33,10 +33,9 @@ test("without the engine's population no answer asks for a repeat that cannot he
       JSON.stringify({ definition: { processId: shipping.processId, version: shipping.version }, messageStart: shipping.startCapabilities.messageStarts[0] }));
     const date = await send("PUT", definitionSchedulePath(planned.processId, planned.version, "first"), JSON.stringify({ dueAt: "2100-01-01T00:00:00.000Z" }));
     for (const { status, body } of [start, messageStart, date]) {
-      assert.equal(status, 500);
-      const { code, message: text } = (body as PublicApiErrorResponse).error;
-      assert.equal(code, "internalFailure");
-      assert.match(text, /no population.*tell whoever runs the platform/u);
+      const { code, message: text } = (body as PublicApiErrorResponse<string>).error;
+      assert.deepEqual([status, code], [503, "operatorNeeded"]);
+      assert.match(text, /^Nothing was stored or started\. .*no population.*tell whoever runs the platform/u);
       assert.doesNotMatch(text, /again|wait, then/iu);
     }
     assert.equal((await send("GET", messageStartPublicationPath("first"))).status, 404, "nothing was stored that a recovery would send");

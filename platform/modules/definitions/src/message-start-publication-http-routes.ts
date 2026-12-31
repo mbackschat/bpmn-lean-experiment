@@ -16,7 +16,8 @@ import type {
 
 import { definitionProgramChangedCode } from "@bpmn-lean/platform-engine-gateway";
 
-import { withPopulationWords } from "./engine-population-words.js";
+import { StartKeptBackError } from "./contracts.js";
+import { keptBackWords, withPopulationWords } from "./engine-population-words.js";
 import { heldStartMessage } from "./held-start-message.js";
 import {
   MessageStartPublicationConflictError,
@@ -134,8 +135,9 @@ export class MessageStartPublicationHttpRoutes {
       this.#reportInternalFailure,
       "MessageStartPublicationHttpRoutes",
       request,
-      error,
+      error instanceof StartKeptBackError ? error.cause : error,
     );
+    if (error instanceof StartKeptBackError) return errorResponse(503, PublicApiErrorCode.OperatorNeeded, keptBackWords(error));
     // The engine told nothing of a start that may have been sent, as of a direct start.
     if (error instanceof MessageStartPublicationDeliveryUnavailableError) {
       return errorResponse(

@@ -1,9 +1,13 @@
+import { LegacyPublicApiErrorCodes, PublicApiErrorCode } from "./definitions.js";
 import type {
   DeployedDefinitionVersion,
   PublicTimerStartCapability,
 } from "./definitions.js";
 import type { EngineRefusalReason } from "./engine-refusals.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+
+/** The error codes of the schedule routes: `operatorNeeded` (503) where nothing was stored, because the engine cannot be asked before an operator acts. */
+export const DefinitionScheduleApiErrorCodes = [...LegacyPublicApiErrorCodes, PublicApiErrorCode.OperatorNeeded] as const;
 
 /** Public terminal and pending states of one immutable definition schedule. */
 export const DefinitionScheduleStatus = {

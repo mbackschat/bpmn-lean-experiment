@@ -121,6 +121,16 @@ test("no advice after an open outcome leads to a second instance, and each names
   }
 });
 
+test("a start that waits for an operator is told in the server's words alone, also after another answer, and keeps its identity", async () => {
+  const waiting = new DefinitionApiError(503, "operatorNeeded", "The start is stored and was not sent to the engine.");
+  const { sent, waits, start } = page(waiting, unanswered, waiting, started);
+  assert.equal(await start("a"), waiting.message);
+  assert.equal(await start("a"), `No answer in time. ${repeatStartHere("start-1")}`);
+  assert.equal(await start("a"), waiting.message);
+  assert.equal(await start("a"), "started");
+  assert.deepEqual([new Set(sent).size, waits], [1, []]);
+});
+
 test("another answer to a repeat of an open start is told as after any repeat", async () => {
   const { sent, start } = page(undecided, new DefinitionApiError(404, "notFound", "Not found."), undecided, new DefinitionApiError(503, "startFailing", "It fails."));
   assert.equal(await start("a"), `Not found. ${repeatStartHere("start-1")}`);

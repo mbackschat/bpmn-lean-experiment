@@ -13,6 +13,8 @@ import type {
 } from "@bpmn-lean/platform-engine-gateway";
 import type { StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 import {
+  DiagnosedFailure,
+  FailureDiagnosis,
   decodeCanonicalDefinitionVersionStartCommand,
   serializeDefinitionVersionStartCommand,
 } from "@bpmn-lean/platform-contracts";
@@ -26,10 +28,10 @@ import {
   DefinitionStartFailingError,
   DefinitionStartIntegrityError,
   DefinitionStartUndecidedError,
-  DefinitionStartUnsentError,
   DefinitionArtifactIntegrityError,
   DefinitionVersionStartStatus,
   HeldStartAddress,
+  StartKeptBackError,
 } from "./contracts.js";
 import type {
   ConflictingDefinitionVersionStart,
@@ -63,6 +65,7 @@ import type {
 import type { DefinitionTimerStartService } from "./definition-timer-start-service.js";
 import { lacksStartCommand, sameIntent, sameStartCommandBytes } from "./confirmed-process-instance-values.js";
 import { toPublicDefinition } from "./definition-public-values.js";
+import { unlessKeptBack } from "./engine-population-words.js";
 
 /** One start of one definition version, under the identity its caller chose. */
 export type DefinitionStartReference = DefinitionReference & Readonly<{ startId: string }>;
@@ -146,7 +149,9 @@ export class DefinitionStartService {
       ...(sourceOverlay === null ? {} : { sourceOverlay }),
       resources,
     } satisfies DefinitionVersionStartRequest;
-    const prepared = await this.#starter.prepareDefinitionVersion(request);
+    // Nothing is stored of a start without a row, whatever keeps the engine from it.
+    const asking = async <Answer>(asked: Promise<Answer>): Promise<Answer> => held === null ? await unlessKeptBack(false, asked) : await asked;
+    const prepared = await asking(this.#starter.prepareDefinitionVersion(request));
     requireExactDefinitionBinding(
       prepared,
       processInstanceId,
@@ -164,12 +169,12 @@ export class DefinitionStartService {
         } satisfies DirectProcessInstanceReservation;
         if (held !== null && !uncompared) return await this.#contest(held, reservation, definition, selectedReference);
         // A stored start may be sent once only, so one that cannot be sent now is not stored.
-        const readiness = await this.#starter.readyDefinitionVersionStart({
+        const readiness = await asking(this.#starter.readyDefinitionVersionStart({
           ...request,
           ...decodeCanonicalDefinitionVersionStartCommand(startCommandBytes),
           expectedIntent: prepared.intent,
           deployment: prepared.deployment,
-        });
+        }));
         if (uncompared) return await this.#repeatFound(held, reservation, readiness.status === DefinitionStartReadinessStatus.Ready, selectedReference);
         switch (readiness.status) {
           case DefinitionStartReadinessStatus.Ready:
@@ -354,7 +359,7 @@ export class DefinitionStartService {
       throw error;
     }
     if (record.state !== ConfirmedProcessInstanceState.Confirmed) {
-      if (record.state === ConfirmedProcessInstanceState.Reserved && populationTrouble(unready) !== null) throw new DefinitionStartUnsentError(reference, unready);
+      if (record.state === ConfirmedProcessInstanceState.Reserved && isKeptBack(unready)) throw new StartKeptBackError(true, unready);
       const options = dispatchFailure === undefined ? undefined : { cause: dispatchFailure };
       if (failing) throw new DefinitionStartFailingError(reference, options);
       // Why a start could not be sent, or got no answer, was told where it happened.
@@ -598,6 +603,11 @@ function assertNever(value: never): never {
 }
 
 /** The host telling when it sends the start, and with which failure that or the preparation ended, which still propagates unchanged. */
+/** Whether only an operator ends what kept a stored start from being sent, unlike a reading that failed for the moment. */
+function isKeptBack(unready: unknown): boolean {
+  return populationTrouble(unready) !== null || (unready instanceof DiagnosedFailure && unready.diagnosis === FailureDiagnosis.EngineStartUndecided);
+}
+
 function observedDispatch(
   host: DirectProcessInstanceHost,
   observe: Readonly<{
@@ -613,6 +623,7 @@ function observedDispatch(
         observe.unready(error);
         throw error;
       });
+      if (readiness.status === "undecided") observe.unready(new DiagnosedFailure(FailureDiagnosis.EngineStartUndecided));
       if (readiness.status !== "ready") return readiness;
       return {
         status: "ready",

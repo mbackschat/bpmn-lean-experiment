@@ -120,7 +120,7 @@ Reusing a `publicationId` with any changed public definition version, Start Even
 
 There is no `DELETE`, collection route, replacement, retry-reset, or operator override. Accepted and indeterminate rows are durable tombstones. A caller who wants another legitimate Process instance uses another publication ID and creates another resource.
 
-A start that the engine tells nothing of, after it may have been sent, is answered with `503/startUndecided` and `Retry-After`, by `PUT` and `GET`, as a [direct start](BPM-PLATFORM-HUMAN-WORK-SPEC.md) in that state is. The same request again cannot start a second instance.
+A start that the engine tells nothing of, after it may have been sent, is answered with `503/startUndecided` and `Retry-After`, by `PUT` and `GET`, as a [direct start](BPM-PLATFORM-HUMAN-WORK-SPEC.md) in that state is. The same request again cannot start a second instance. `503/operatorNeeded`, without `Retry-After`, tells by `PUT` and `GET` that the engine cannot take the start before whoever runs the platform acts, as of a direct start. The message says whether the publication is stored, so that it is sent once the engine takes it and another `publicationId` would start a second instance, or whether nothing was stored.
 
 ## Correlated Messages of a version
 
@@ -195,8 +195,9 @@ This state machine is intentionally at-most-once after the dispatch boundary. It
 | The engine prepares or compiles the version differently after `starting` | judged by the stored intent alone | no | the applicable describe result below, or the `accepted` receipt |
 | The catalog cannot be read or does not answer the exact version, before acceptance, or the address belongs to another engine population, in any state | row unchanged | no by this attempt | `500/internalFailure` |
 | Reservation or `reserved -> starting` commit fails | no row or prior `reserved` row | only a later successful `reserved -> starting` CAS | `500/internalFailure` |
-| The version's registered deployment of a `reserved` row cannot be read | prior `reserved` row | yes, by a later attempt | `500/internalFailure` |
-| Only the deployment keeps a `reserved` row back: the version is not registered, what it needs is not served or waits for engine support, or its source is over the byte limit or the parser deadline | prior `reserved` row | yes, by a later attempt | `PUT` `202`; `GET` `200` |
+| The version's registered deployment of a `reserved` row cannot be read for the moment | prior `reserved` row | yes, by a later attempt | `500/internalFailure` |
+| The engine has no population or stands still, before reservation | no row | no | `503/operatorNeeded` |
+| The engine has no population or stands still, or only the deployment keeps a `reserved` row back: the version is not registered, what it needs is not served or waits for engine support, or its source is over the byte limit or the parser deadline | prior `reserved` row | yes, by a later attempt | `503/operatorNeeded` |
 | Start returns success after a reader left the row `indeterminate` | `accepted` | no | first resource `201`, identical retry `200` |
 | Production constructor fails before SDK invocation | `integrityFailure` | no | `500/internalFailure` |
 | The engine answers that the one start did not commit, whether or not a reader left the row `indeterminate` meanwhile | `integrityFailure` | no | `PUT` `422`, `GET` `200`, both `refused` |

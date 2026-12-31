@@ -233,6 +233,13 @@ Migration 0051 adds three empty tables: what a version declares and calls, with 
 - The operator log has the new line `EngineCallsUnfit` for a version that the engine does not take with the processes it calls, once for each reason.
 - A recovery Worker makes two more reads for a process with pending versions, however many those are: the pending versions of all processes with what they declare and call, and the numbers stored for its own. For each version that it is about to ask for it makes one more, which reads by key whether a file stored later has one of its processes in force; one that has ends the version, with one statement more for the reason. An answer is recorded in one statement as before, which now writes one row for the version, one for each process of its file, one for each version in another file that it reaches and, for each file from before the update that it calls, one for that file and one for each called process of it. A reason that keeps a version back is one statement more, when it changes.
 
+### Starts that wait for an operator
+
+Starts, Message starts and planned dates have the new error code `operatorNeeded`, with the status 503 and without `Retry-After`. It means that the engine cannot take the start before whoever runs the platform acts, so a program that repeats requests by itself should stop and tell somebody. The message says whether the start is stored, and is then sent once the engine takes it, or whether nothing was stored. No migration belongs to it.
+
+- Without a population, or while the engine stands still, `PUT` of a start, of a Message start and of a planned date was 500 `internalFailure`, and so was `GET` of a Message start.
+- A stored start that the settings of the server keep back, or whose version the engine has not registered, was 503 `startUndecided` with `Retry-After`. A stored Message start in that state was told as `pending`, by `PUT` with 202 and by `GET` with 200.
+
 ### Correlated Messages of a version
 
 A version offers each Message once, for its channel and correlation key, however many elements wait for it. This concerns every program that publishes one through Product 2, also after an update that replaced everything. No migration belongs to it.

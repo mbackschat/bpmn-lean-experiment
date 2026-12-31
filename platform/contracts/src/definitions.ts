@@ -155,6 +155,7 @@ export const PublicApiErrorCode = {
   VersionPending: "versionPending",
   EngineUnanswered: "engineUnanswered",
   StartUndecided: "startUndecided",
+  OperatorNeeded: "operatorNeeded",
   NoDiagram: "noDiagram",
 } as const;
 
@@ -186,9 +187,13 @@ export const LegacyPublicApiErrorCodes = [
  *
  * `startUndecided` is a 503 and no 202, because every 2xx answer of this route carries an instance, and there is no resource to ask
  * for the result but the same PUT.
+ *
+ * `operatorNeeded`: no instance was started, and none will be before whoever runs the platform acts. It is a 503 without `Retry-After`,
+ * because waiting ends nothing. The message says whether the start is stored, so that the platform sends it later by itself and another
+ * `startId` would give a second instance, or whether nothing was stored.
  */
 export const DefinitionStartApiErrorCodes = [
-  ...LegacyPublicApiErrorCodes, PublicApiErrorCode.StartFailing, PublicApiErrorCode.StartUndecided,
+  ...LegacyPublicApiErrorCodes, PublicApiErrorCode.StartFailing, PublicApiErrorCode.StartUndecided, PublicApiErrorCode.OperatorNeeded,
 ] as const;
 
 /** The pause before a start answered with `startUndecided` is repeated, in seconds: the `Retry-After` of that answer. */

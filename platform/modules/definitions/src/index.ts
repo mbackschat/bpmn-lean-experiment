@@ -13,9 +13,9 @@ export {
   DefinitionStartFailingError,
   DefinitionStartIntegrityError,
   DefinitionStartUndecidedError,
-  DefinitionStartUnsentError,
   DefinitionVersionStartStatus,
   HeldStartAddress,
+  StartKeptBackError,
 } from "./contracts.js";
 export type {
   DeployedDefinitionDeployment,

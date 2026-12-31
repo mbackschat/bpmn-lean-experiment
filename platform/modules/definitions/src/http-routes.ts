@@ -34,7 +34,7 @@ import {
   DefinitionNotRestorableError,
   DefinitionStartFailingError,
   DefinitionStartUndecidedError,
-  DefinitionStartUnsentError,
+  StartKeptBackError,
   DefinitionVersionPendingError,
   DefinitionVersionStartStatus,
   versionReplacedCode,
@@ -48,7 +48,7 @@ import type {
 } from "./contracts.js";
 import { DefinitionCallersCursorError } from "./definition-calls.js";
 import type { DefinitionDeploymentService } from "./definition-deployment-service.js";
-import { populationWords, withPopulationWords } from "./engine-population-words.js";
+import { keptBackWords, populationWords, withPopulationWords } from "./engine-population-words.js";
 import { pendingVersionWords } from "./pending-version-words.js";
 import { readDefinitionDeploymentBody } from "./http-deployment-request.js";
 import { readDefinitionVersionStartCommand } from "./definition-start-http-request.js";
@@ -210,9 +210,10 @@ export class DefinitionHttpRoutes {
           { "retry-after": String(undecidedStartRetrySeconds) },
         );
       }
-      // Why it could not be sent was told there. No `startUndecided`, which asks for a repeat after a pause.
-      if (error instanceof DefinitionStartUnsentError) {
-        return errorResponse(500, PublicApiErrorCode.InternalFailure, withPopulationWords("The start is stored and was not sent to the engine.", error.cause));
+      if (error instanceof StartKeptBackError) {
+        // Why a stored one could not be sent was told there.
+        if (!error.isStored) reportInternalFailure(this.#reportInternalFailure, "DefinitionHttpRoutes", request, error.cause);
+        return errorResponse(503, PublicApiErrorCode.OperatorNeeded, keptBackWords(error));
       }
       // Nor is this one's for the operator: its sender alone can end it, or time does.
       if (error instanceof DefinitionVersionPendingError && error.cause instanceof DefinitionCallsUnfitError) {

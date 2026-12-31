@@ -15,7 +15,8 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 import { engineRefusalReason } from "@bpmn-lean/platform-engine-gateway";
 
-import { withPopulationWords } from "./engine-population-words.js";
+import { StartKeptBackError } from "./contracts.js";
+import { keptBackWords, withPopulationWords } from "./engine-population-words.js";
 import {
   DefinitionScheduleConflictError,
   DefinitionScheduleState,
@@ -136,9 +137,11 @@ export class DefinitionScheduleHttpRoutes {
       this.#reportInternalFailure,
       "DefinitionScheduleHttpRoutes",
       request,
-      error,
+      error instanceof StartKeptBackError ? error.cause : error,
     );
-    return internalFailure(error);
+    return error instanceof StartKeptBackError
+      ? errorResponse(503, PublicApiErrorCode.OperatorNeeded, keptBackWords(error))
+      : internalFailure(error);
   }
 
   async #handleRoute(
