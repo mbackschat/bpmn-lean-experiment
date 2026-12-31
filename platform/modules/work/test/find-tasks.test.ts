@@ -1,0 +1,132 @@
+/** The search in the list of tasks: by what a task is found, who finds it, and what an answer that may lack matches says of itself. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { decodeWorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
+import { FakeActorResolver, OperationsAuthorizationPolicy, TaskAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
+import { PostgresqlWorkSnapshotService, TaskBusinessKeys } from "@bpmn-lean/platform-work";
+import type { PostgresqlWorkSnapshotReader, SystemWorkTask } from "@bpmn-lean/platform-work";
+
+type SystemWorkSnapshot = Awaited<ReturnType<PostgresqlWorkSnapshotReader["read"]>>["value"];
+
+const instance = (processInstanceId: string, processId = "Order") => ({
+  processInstanceId,
+  definition: {
+    processId, version: 1, source: { kind: "bpmnSource", id: "order.bpmn", sha256: "a".repeat(64), byteLength: 1, declaredEncoding: null, decodedAs: "UTF-8" },
+    semanticProfile: "profile", startCapabilities: { messageStarts: [], timerStarts: [] }, sourceOverlay: null,
+  },
+} as SystemWorkTask["registration"]["instance"]);
+
+type Made = Readonly<{ host?: string; own?: string; name?: string | null; elementId?: string; group?: string; claimedBy?: string; processId?: string }>;
+const task = ({ host = "host", own = host, name = null, elementId = "Step", group = "reviewers", claimedBy, processId }: Made): SystemWorkTask => ({
+  registration: { instance: instance(host, processId), locator: "private", observation: "active" },
+  task: { id: { processInstanceId: own, elementId, activation: 1 }, name, state: "active", metadata: { assignment: { candidates: [{ kind: "group", id: group }] } } },
+  claim: claimedBy === undefined ? { claimGeneration: 0, claim: null } : { claimGeneration: 1, claim: { actorId: claimedBy, generation: 1 } },
+  structuredTask: null,
+} as SystemWorkTask);
+
+/** `keys` has the business key of an instance by `host/own`, and `callers` the instances that a called one was reached through. */
+function listOf(tasks: readonly SystemWorkTask[], { keys = {}, callers = {}, damaged = 0, groups = ["reviewers"], shownTasks = 500, ...more }: Partial<SystemWorkSnapshot> & Readonly<{
+  keys?: Readonly<Record<string, string>>; callers?: Readonly<Record<string, readonly string[]>>; damaged?: number; groups?: readonly string[]; shownTasks?: number;
+}> = {}) {
+  const state = { damaged, isAway: false, asked: [] as string[], reported: 0 };
+  const taskKeys = new TaskBusinessKeys({
+    reader: { readBusinessKeys: async (instances) => {
+      const ids = instances.map(({ hostingProcessInstanceId, processInstanceId }) => `${hostingProcessInstanceId}/${processInstanceId}`);
+      state.asked.push(...ids);
+      if (state.isAway) throw new Error("the store is away");
+      return { damaged: state.damaged, keys: ids.flatMap((id, index) => keys[id] === undefined ? [] : [{ ...instances[index]!, processId: "Credit", businessKey: keys[id] }]) };
+    } },
+    callersWithin: (_, own) => callers[own] ?? [],
+    reportFailure: () => { state.reported += 1; },
+  });
+  const refuse = async () => assert.fail("a list asks for no single task");
+  const service = new PostgresqlWorkSnapshotService({
+    shownTasks, reader: { read: async () => ({ value: { tasks, unsupportedTasks: [], unread: [], ...more }, freshness: null }) },
+    lookup: { find: refuse, isKnownAbsent: refuse }, registrations: { getProcessRegistration: refuse, getClaim: refuse },
+    hasUnrecordedInstances: async () => false, actors: new FakeActorResolver({ id: "ada", groups: [...groups] }),
+    authorization: new TaskAuthorizationPolicy(), operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
+  });
+  const answer = async (find: string) => {
+    const { value } = await service.listTasks(taskKeys.searchFor(find));
+    return decodeWorkTaskSnapshot(JSON.parse(JSON.stringify(value)));
+  };
+  return { state, answer, found: async (find: string) => (await answer(find)).tasks.map(({ task: { id } }) => id.elementId) };
+}
+
+test("a task is found by what its row shows, each word in any of it", async () => {
+  const { found } = listOf([
+    task({ elementId: "Review_1", name: "Review the order", host: "order-0815", group: "clerks" }),
+    task({ elementId: "Check_1", name: null, host: "order-0815", own: "credit-0816", processId: "Purchase" }),
+  ], { groups: ["reviewers", "clerks"] });
+  for (const find of ["the REVIEW", "review_1", "0815 clerks", "order review clerks"]) assert.deepEqual(await found(find), ["Review_1"], find);
+  for (const find of ["check", "purch 0815", "0816", "reviewers"]) assert.deepEqual(await found(find), ["Check_1"], find);
+  assert.deepEqual((await found("0815")).toSorted(), ["Check_1", "Review_1"]);
+  assert.deepEqual(await found("0815 absent"), []);
+});
+
+test("a task is found by its own process's business key and the original one's, also in the part that its row cuts away", async () => {
+  const long = `${"x".repeat(300)}-END`;
+  const { found, answer } = listOf([
+    task({ elementId: "Pack", host: "order" }), task({ elementId: "Check", host: "order", own: "credit" }), task({ elementId: "Other", host: "other" }),
+  ], { keys: { "order/order": "Order 4711", "order/credit": long } });
+  assert.deepEqual([await found("471"), await found("pack 4711"), await found("x-end check")], [["Check", "Pack"], ["Pack"], ["Check"]]);
+  assert.equal("unsearchedBusinessKeys" in await answer("other"), false);
+});
+
+test("a task is found by the key of every process that it was reached through, and of no other one", async () => {
+  const { state, found } = listOf([
+    task({ elementId: "Check", host: "order", own: "credit" }), task({ elementId: "Book", host: "order", own: "payment" }), task({ elementId: "Ship", host: "order", own: "delivery" }),
+  ], {
+    keys: { "order/order": "ORDER-1", "order/payment": "PAY-22", "order/credit": "CREDIT-333", "order/delivery": "SHIP-4" },
+    callers: { credit: ["payment", "order"], payment: ["order"], delivery: ["order"] },
+  });
+  assert.deepEqual(await found("pay-22"), ["Check", "Book"]);
+  assert.equal(new Set(state.asked).size, state.asked.length, "each instance once");
+  assert.deepEqual([await found("order-1 pay-22 credit-333"), await found("ship-4"), await found("ship-4 pay-22")], [["Check"], ["Ship"], []]);
+});
+
+test("keys that cannot be read are said to be unsearched, and keep nobody from the matches by anything else", async () => {
+  const { state, answer } = listOf([task({ elementId: "Pack" }), task({ elementId: "Check" })], { keys: { "host/host": "4711" } });
+  state.isAway = true;
+  const { tasks, unsearchedBusinessKeys } = await answer("pack");
+  assert.deepEqual([tasks.length, unsearchedBusinessKeys, state.reported], [1, true, 1]);
+  await answer("4711");
+  assert.equal(state.reported, 1, "one outage is told once");
+  Object.assign(state, { isAway: false, damaged: 1 });
+  assert.equal((await answer("4711")).unsearchedBusinessKeys, true);
+});
+
+test("what the reader may not see is neither found nor counted nor asked for", async () => {
+  const { state, answer } = listOf([
+    task({ elementId: "Mine", host: "a" }), task({ elementId: "Theirs", host: "b", group: "accountants" }), task({ elementId: "Taken", host: "c", claimedBy: "bob" }),
+  ], {
+    keys: { "a/a": "4711", "b/b": "4711", "c/c": "4711" },
+    unsupportedTasks: [{ hostingInstance: instance("d"), entry: { processInstanceId: "d", elementId: "Assigned", reason: "assignee" } }],
+  });
+  assert.deepEqual(await answer("4711"), { ...await answer("mine") });
+  for (const find of ["theirs", "accountants", "taken", "bob", "assigned"]) assert.deepEqual(await answer(find), { tasks: [] }, find);
+  assert.deepEqual([...new Set(state.asked)], ["a/a"]);
+});
+
+test("an operator also finds the tasks that the list cannot show, and a hint that matches nothing is left out", async () => {
+  const { answer } = listOf([], {
+    groups: ["operators"], keys: { "d/d": "4711" },
+    unsupportedTasks: [{ hostingInstance: instance("d"), entry: { processInstanceId: "d", elementId: "Assigned", reason: "assignee" } }],
+  });
+  for (const find of ["assigned", "4711"]) assert.equal((await answer(find)).unsupportedTasks?.length, 1, find);
+  assert.deepEqual(await answer("review"), { tasks: [] });
+});
+
+test("a task behind the 500 shown ones is found, and of 501 matches the last is counted", async () => {
+  const tasks = Array.from({ length: 502 }, (_, index) => task({ elementId: `Step_${String(index + 1)}`, host: `host-${String(index + 1)}`, name: index < 501 ? "Approve" : "Pay" }));
+  const { found, answer } = listOf(tasks);
+  assert.deepEqual(await found("pay"), ["Step_502"]);
+  const { tasks: shown, omittedTasks } = await answer("approve");
+  assert.deepEqual([shown.length, omittedTasks], [500, 1]);
+});
+
+test("a search says of the list what the list says of itself", async () => {
+  const { answer } = listOf([], { unread: [{ hostingInstance: instance("silent"), cause: "unanswered", sinceEpochMs: 1 }], lostRecords: 2 });
+  assert.deepEqual(await answer("review"), { tasks: [], lostRecords: 2, unread: { causes: [{ cause: "unanswered", processInstances: 1, sinceEpochMs: 1 }] } });
+});

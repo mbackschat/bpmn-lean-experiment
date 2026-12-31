@@ -6,9 +6,10 @@ import type {
 import type { PostgresqlWorkRepository } from "./postgresql-work-repository.js";
 import type { PostgresqlWorkSnapshotReader } from "./postgresql-work-snapshot-reader.js";
 import type { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
+import type { EntrySearch } from "./task-business-keys.js";
 import type { WorkTaskCandidate } from "./work-service.js";
 import { WorkTaskNotFoundError } from "./work-service.js";
-import { projectWorkTaskSnapshot } from "./work-task-projection.js";
+import { findWorkTasks } from "./work-task-projection.js";
 import type { WorkTaskPolicies } from "./work-task-projection.js";
 
 export type PostgresqlWorkSnapshotServiceOptions = WorkTaskPolicies & Readonly<{
@@ -29,10 +30,11 @@ export class PostgresqlWorkSnapshotService {
     this.#options = options;
   }
 
-  async listTasks(): Promise<ProjectionRead<WorkTaskSnapshot>> {
+  /** With `search` the tasks that it finds among all that the actor may see. */
+  async listTasks(search?: EntrySearch): Promise<ProjectionRead<WorkTaskSnapshot>> {
     const read = await this.#options.reader.read();
     return {
-      value: projectWorkTaskSnapshot(read.value, this.#options, this.#options.shownTasks),
+      value: await findWorkTasks(read.value, this.#options, this.#options.shownTasks, search),
       freshness: read.freshness === null ? null : { ...read.freshness },
     };
   }

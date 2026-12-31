@@ -2,8 +2,8 @@ import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
 import { executionListeners } from "./binding.js";
 import { javaTrim, valueSource, type ParameterMappings } from "./data.js";
-import type { Built, ModelNode, ReadContext } from "./model.js";
-import { optionalId, requireId } from "./model.js";
+import type { Built, ModelNode, ReadContext, ReaderNotice } from "./model.js";
+import { optionalId, requireId, shortened } from "./model.js";
 import { literalSource, type KernelJson } from "./wire.js";
 
 /** A read element's identifier is the one its author wrote, so its origin names that identifier in the root process. */
@@ -27,12 +27,33 @@ export function asyncContinuations(ctx: ReadContext, element: ElementRecord): Re
 /**
  * The settings of the jobs an element's asynchronous continuations create, each as written: `camunda:exclusive`, read as
  * CIB's `BpmnParse#isExclusive` reads it, exactly `true` is true, and the texts of `camunda:failedJobRetryTimeCycle`,
- * which CIB reads from the element's extensions (`DefaultFailedJobParseListener.java:181-205`).
+ * which CIB reads from the element's extensions (`DefaultFailedJobParseListener.java:181-205`). `activity` is the element
+ * itself or, for loop characteristics, the Activity they stand in, whose kind decides whether CIB reads a cycle.
  */
-export function jobSettings(ctx: ReadContext, element: ElementRecord): Readonly<{ exclusive: boolean | null; retryCycles: KernelJson[] }> {
+export function jobSettings(ctx: ReadContext, element: ElementRecord, activity = element): Readonly<{ exclusive: boolean | null; retryCycles: KernelJson[] }> {
   const exclusive = ctx.attribute(element, "exclusive");
-  return { exclusive: exclusive === null ? null : exclusive === "true", retryCycles: retryCycles(ctx, element) };
+  // Read in any case, so that an ignored cycle is not refused as an extension nobody knows.
+  const cycles = retryCycles(ctx, element);
+  return { exclusive: exclusive === null ? null : exclusive === "true", retryCycles: retryCycleIgnored(activity) ? [] : cycles };
 }
+
+/**
+ * CIB's `DefaultFailedJobParseListener` has a method for every flow node of CIB that can have a job except the Manual Task,
+ * so it reads no cycle there, neither the task's nor its loop's, and any text deploys (CIB-LIM-0219).
+ */
+const retryCycleIgnored = (activity: ElementRecord): boolean => activity.$type === "bpmn:ManualTask";
+
+/** A notice for each Manual Task that states a retry cycle, or whose loop does: the first one that says anything. */
+export const retryCycleNotices = (ctx: ReadContext): ReaderNotice[] =>
+  [...ctx.nodes.values()].flatMap(({ element }) => {
+    if (!retryCycleIgnored(element)) return [];
+    const loop = asElement(element.loopCharacteristics);
+    const stated = [element, ...loop === undefined ? [] : [loop]]
+      .flatMap((holder) => ctx.extensions(holder, "failedJobRetryTimeCycle").map((cycle) => cycleText(cycle).trim())).find((text) => text !== "");
+    return stated === undefined ? [] : [{ code: "reader.retryCycleIgnored" as const, element: requireId(element), detail: shortened(stated) }];
+  });
+
+const cycleText = (cycle: ElementRecord): string => typeof cycle.$body === "string" ? cycle.$body : "";
 
 /**
  * The texts of an element's `camunda:failedJobRetryTimeCycle` elements in document order; a second, which CIB's
@@ -42,7 +63,7 @@ export function jobSettings(ctx: ReadContext, element: ElementRecord): Readonly<
  */
 function retryCycles(ctx: ReadContext, element: ElementRecord): KernelJson[] {
   return ctx.extensions(element, "failedJobRetryTimeCycle").map((cycle) => {
-    const text = typeof cycle.$body === "string" ? cycle.$body : "";
+    const text = cycleText(cycle);
     return /^[#$]\{/u.test(javaTrim(text)) ? valueSource(text) : literalSource(text);
   });
 }

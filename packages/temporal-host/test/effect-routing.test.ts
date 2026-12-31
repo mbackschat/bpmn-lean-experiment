@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { scriptProtocol } from "@bpmn-lean/kernel";
 
 import type { HostConfig, HostSnapshot } from "../src/host-contract.ts";
+import type { ScriptRequest } from "../src/host-machine.ts";
 import type { EffectResult, JsonValue } from "../src/port.ts";
 import { flows, model, retried, service, user } from "./fixtures/service-tasks.ts";
 import { TemporalStandIn, inOrder } from "./temporal-stand-in.ts";
@@ -20,6 +21,7 @@ const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
 const { ProcessClient } = await load("client") as typeof import("../src/client.ts");
 const { handlerQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
+const { evaluateScript } = await load("script-handler") as typeof import("../src/script-handler.ts");
 
 const minute = 60_000;
 /** The engine's Task Queue. */
@@ -42,7 +44,9 @@ async function instance(program: JsonValue, unserved: readonly string[] = [], ha
     activities: { ...createHostActivities({ scriptTimeoutMs: 1_000, handlerTimeoutMs: 24 * 60 * minute, effects: async (request) => {
       began.push(request.occurrence.elementId);
       return handle();
-    } }) },
+    } }),
+      // Without its process, whose answer comes in real time and not in the stand-in's.
+      evaluateScript: async (request: ScriptRequest) => evaluateScript(request, { timeoutMs: 1_000 }) },
     scheduler: { ...inOrder, suggests: () => held.rolls },
   });
   for (const queue of unserved) temporal.stopPolling(queue);

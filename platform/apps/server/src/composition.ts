@@ -61,6 +61,7 @@ import {
   definitionScheduleHostId,
   messageStartPublicationCommandId,
   definitionStartProcessInstanceId,
+  instanceCallersWithin,
   messageStartPublicationProcessInstanceId,
   messageStartPublicationWorkflowId,
 } from "@bpmn-lean/platform-engine-gateway";
@@ -619,8 +620,8 @@ async function createLocalPlatformServer(
       actors,
       authorization: operationsAuthorization,
       aggregation: {
-        currentSnapshot: async () => ({
-          value: await incidents.currentSnapshot(),
+        currentSnapshot: async (find) => ({
+          value: await incidents.currentSnapshot(find),
           freshness: null,
         }),
         findIncident: async (incidentId) => {
@@ -722,12 +723,13 @@ async function createLocalPlatformServer(
     });
     const taskKeys = new TaskBusinessKeys({
       reader: processInstanceRepository,
+      callersWithin: instanceCallersWithin,
       reportFailure: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
     });
     const workRoutes = new WorkHttpRoutes({
       tasks: {
-        listTasks: async () => ({
-          value: await taskKeys.addTo(await workService.listTasks()),
+        listTasks: async (find) => ({
+          value: await taskKeys.addTo(await workService.listTasks(find === undefined ? undefined : taskKeys.searchFor(find))),
           freshness: null,
         }),
         getTaskDetail: (taskId) => workDetails.getTaskDetail(taskId),

@@ -12,6 +12,7 @@ import type {
 } from "./incident-errors.js";
 import type { LaterActionMark } from "./later-action-mark.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import type { ScriptFailure } from "./script-failures.js";
 import type { PublicUnreadInstances } from "./unread-instances.js";
 import type { PublicUnsupportedIncident } from "./unsupported-entries.js";
 import type { PublicUntakenSteps } from "./untaken-steps.js";
@@ -29,15 +30,22 @@ export type PublicEffectIncidentId = DeepReadonly<{
   generation: number;
 }>;
 
-/** Exact payload-free failed effect published by the engine. */
+/**
+ * Exact failed effect published by the engine, without a value. `withheldInputs` counts the input values its step was given,
+ * a Script's variables in sight included, of which neither value nor name is told; a Retry gives the step the same ones.
+ * `script` is present exactly when the step is a Script, so that a Retry calls no handler, and `scriptFailure` when the
+ * engine told besides how it failed: an engine before the reasons kept none.
+ */
 export type PublicEffectIncident = DeepReadonly<{
   kind: "effectExecutionFailed";
   id: PublicEffectIncidentId;
   effect: {
     id: PublicEffectOccurrenceId;
     descriptor: { protocol: string; operation: string };
-    arguments: [];
+    withheldInputs: number;
   };
+  script?: true;
+  scriptFailure?: ScriptFailure;
 }>;
 
 export type PublicRetryIncidentInteraction = DeepReadonly<{
@@ -85,6 +93,8 @@ export type PublicIncident = DeepReadonly<{
  * `aged` is present exactly when an instance was read longer ago than the permitted age.
  * `omittedIncidents` and `omittedHeldSteps` count those not shown, and are present exactly when there are any. Shown are those
  * of the instances registered first.
+ * In the answer to a search the incidents, `unsupportedIncidents` and held steps are the matches, `omittedIncidents` and
+ * `omittedHeldSteps` count further ones, and the rest is as without it.
  */
 export type PublicIncidentSnapshot = DeepReadonly<{
   incidents: (PublicIncident & LaterActionMark)[];

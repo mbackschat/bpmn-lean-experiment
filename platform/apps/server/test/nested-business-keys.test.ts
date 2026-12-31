@@ -55,6 +55,8 @@ test("of three nested processes with three keys a task shows its own and the out
       const { instances } = decodeProcessInstanceSearchPage((await send("GET", `/api/v1/process-instances?businessKey=${businessKey}`)).body);
       assert.deepEqual(instances.map((instance) => instance.processInstanceId), found === 1 ? [processInstanceId] : [], businessKey);
     }
+    const found = async (find: string) => decodeWorkTaskSnapshot((await send("GET", workTasksPath(find))).body).tasks.map(({ task: { id } }) => id.elementId).toSorted();
+    assert.deepEqual([await found("credit-33"), await found("order-1 pay-22"), await found("order-1"), await found("order-1 absent")], [["Check"], ["Book", "Check"], ["Book", "Check", "Pack"], []]);
     assert.deepEqual(failures.reports, []);
   });
 });

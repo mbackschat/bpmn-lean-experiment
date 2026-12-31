@@ -72,6 +72,25 @@ test("a timer firing carries its deadline and the host's time; an effect result 
   assert.equal(effect.input.payload.atMs, 1500);
 });
 
+test("only a Script's answer names how a Script failed, by the host's own code alone, which is the failure's message then", () => {
+  const messageOf = (result: Parameters<typeof kernelPort.effectInput>[1]) =>
+    (kernelPort.effectInput(occurrence, result, 1).input.payload as unknown as { outcome: { message: string | null } }).outcome.message;
+  const failed = { kind: "technicalFailure" };
+  const read = kernelPort.readEffectResult({ ...failed, scriptFailure: "script-time-exceeded" }, true);
+  assert.ok("result" in read);
+  assert.equal(messageOf(read.result), "script-time-exceeded");
+  for (const ofScript of [true, false]) {
+    const plain = kernelPort.readEffectResult({ ...failed, message: "a handler's text" }, ofScript);
+    assert.ok("result" in plain);
+    assert.equal(messageOf(plain.result), null);
+  }
+  const refusal = { refusal: "it names no known failure of a Script" };
+  for (const [answer, ofScript] of [[{ ...failed, scriptFailure: "script-time-exceeded" }, false], [{ ...failed, scriptFailure: "any text" }, true], [{ ...failed, scriptFailure: "Script-Time-Exceeded" }, true],
+    [{ ...failed, scriptFailure: "script-host-object" }, true], [{ ...failed, scriptFailure: null }, true], [{ kind: "success", outputs: [], scriptFailure: "script-time-exceeded" }, true]] as const) {
+    assert.deepEqual(kernelPort.readEffectResult(answer, ofScript), refusal, JSON.stringify([answer, ofScript]));
+  }
+});
+
 const projectRoot = new URL("../../../", import.meta.url);
 
 // PC-TERMINATE-02 (TEND-REFUSE-01, docs/kernel/semantics/SCOPES-SEMANTICS-SPEC.md): a command or result addressed to

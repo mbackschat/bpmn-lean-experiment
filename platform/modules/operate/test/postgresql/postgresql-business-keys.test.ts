@@ -62,15 +62,28 @@ if (baseUrl === undefined) {
     ]);
   });
 
-  test("among 50,000 instances with a key each the whole search goes by the key's index and reads neither table through", async () => {
+  /** A repository, and the statement that it sent last. */
+  const observing = () => {
+    let sent: PostgresqlQuery | undefined;
+    const observed = new PostgresqlProcessInstanceRepository({
+      query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent = query; return await runtime.query<Row>(query); },
+    } as PostgresqlRuntime);
+    return { observed, asked: () => sent! };
+  };
+
+  /** What the identities begin with, about as long as those of the engine. */
+  const [later, called] = [`later-${"0".repeat(60)}-`, `called-${"0".repeat(80)}-`];
+
+  /** 50,000 started instances, the first with the key 4711 and each other one with a key of its own and a called instance that has one. */
+  const seedKeys = async (): Promise<void> => {
     await instances.recordConfirmed({ ...publication("first"), businessKey: "4711" });
-    await seedInPortions({ first: 2, last: 50_000, rowsEach: 2 }, async (from, to) => {
+    await seedInPortions({ first: 2, last: 50_000, rowsEach: 3 }, async (from, to) => {
       const values = ["first", from, to];
       await runtime.query({
         text: `
           INSERT INTO bpmn_platform.operate_process_instances (
             process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, population_ordinal
-          ) SELECT convert_to('later-' || number, 'UTF8'), process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, number
+          ) SELECT convert_to('${later}' || number, 'UTF8'), process_id, definition_version, source_sha256, public_identity_json, process_locator, observation, number
             FROM bpmn_platform.operate_process_instances CROSS JOIN generate_series($2::bigint, $3::bigint) AS number
             WHERE process_instance_id = convert_to($1, 'UTF8')
         `,
@@ -79,7 +92,16 @@ if (baseUrl === undefined) {
       await runtime.query({
         text: `
           INSERT INTO bpmn_platform.operate_business_keys (hosting_process_instance_id, process_instance_id, process_id, business_key)
-          SELECT convert_to('later-' || number, 'UTF8'), convert_to('later-' || number, 'UTF8'), process_id, convert_to('order-' || number, 'UTF8')
+          SELECT convert_to('${later}' || number, 'UTF8'), convert_to('${later}' || number, 'UTF8'), process_id, convert_to('order-' || number, 'UTF8')
+          FROM bpmn_platform.operate_business_keys CROSS JOIN generate_series($2::bigint, $3::bigint) AS number
+          WHERE hosting_process_instance_id = convert_to($1, 'UTF8')
+        `,
+        values,
+      });
+      await runtime.query({
+        text: `
+          INSERT INTO bpmn_platform.operate_business_keys (hosting_process_instance_id, process_instance_id, process_id, business_key)
+          SELECT convert_to('${later}' || number, 'UTF8'), convert_to('${called}' || number, 'UTF8'), process_id, convert_to('payment-' || number, 'UTF8')
           FROM bpmn_platform.operate_business_keys CROSS JOIN generate_series($2::bigint, $3::bigint) AS number
           WHERE hosting_process_instance_id = convert_to($1, 'UTF8')
         `,
@@ -87,14 +109,35 @@ if (baseUrl === undefined) {
       });
     });
     for (const table of ["process_instances", "business_keys"]) await runtime.query({ text: `ANALYZE bpmn_platform.operate_${table}` });
-    let asked: PostgresqlQuery | undefined;
-    const observed = new PostgresqlProcessInstanceRepository({
-      query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { asked = query; return await runtime.query<Row>(query); },
-    } as PostgresqlRuntime);
+  };
+
+  test("among 50,000 instances with a key each the whole search goes by the key's index and reads neither table through", async () => {
+    await seedKeys();
+    const { observed, asked } = observing();
     assert.deepEqual((await observed.search({ businessKey: "4711", limit: 50 })).map(({ instance }) => instance.processInstanceId), ["first"]);
-    const plan = (await runtime.query({ text: `EXPLAIN ${asked!.text}`, values: asked!.values ?? [] })).rows.map((row) => String(row["QUERY PLAN"]));
+    const plan = (await runtime.query({ text: `EXPLAIN ${asked().text}`, values: asked().values ?? [] })).rows.map((row) => String(row["QUERY PLAN"]));
     assert.ok(plan.some((line) => line.includes("operate_business_keys_digest_idx")), JSON.stringify(plan));
     assert.deepEqual(plan.filter((line) => /Seq Scan on operate_(?:business_keys|process_instances)/u.test(line)), []);
+  });
+
+  test("the keys of 20,000 instances, as a search among 10,000 tasks asks for them, are read by the primary key and never by the whole table", async (context) => {
+    await seedKeys();
+    const { observed, asked } = observing();
+    const instancesAsked = Array.from({ length: 10_000 }, (_, index) => String(index * 5 + 2)).flatMap((number) =>
+      [later, called].map((own) => ({ hostingProcessInstanceId: `${later}${number}`, processInstanceId: `${own}${number}` })));
+    const readMs: number[] = [];
+    for (let turn = 0; turn < 5; turn += 1) {
+      const from = performance.now();
+      const { keys, damaged } = await observed.readBusinessKeys(instancesAsked);
+      readMs.push(Math.round(performance.now() - from));
+      assert.deepEqual([keys.length, damaged], [20_000, 0]);
+    }
+    const [{ Plan: plan, "Execution Time": executionMs }] = (await runtime.query({ text: `EXPLAIN (ANALYZE, FORMAT JSON) ${asked().text}`, values: asked().values ?? [] }))
+      .rows[0]!["QUERY PLAN"] as [Readonly<Record<string, unknown>>];
+    const inAll = JSON.stringify(plan);
+    context.diagnostic(JSON.stringify({ evidence: "business-keys-of-a-search", asked: 20_000, stored: 99_999, readMs, executionMs }));
+    assert.match(inAll, /"Index Name":"operate_business_keys_pkey"/u);
+    assert.doesNotMatch(inAll, /"Seq Scan"/u);
   });
 
   test("a called instance has the key its call gave it, and a damaged row keeps nobody from the others", async () => {

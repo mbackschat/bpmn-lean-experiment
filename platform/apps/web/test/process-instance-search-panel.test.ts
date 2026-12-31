@@ -50,6 +50,7 @@ const runnablePanel = transformedPanel.code
   .replaceAll('"react"', JSON.stringify(import.meta.resolve("react")))
   .replaceAll('"./process-showcase-catalog.ts"', JSON.stringify(new URL("../src/process-showcase-catalog.ts", import.meta.url).href))
   .replaceAll('"./business-key-search.ts"', JSON.stringify(new URL("../src/business-key-search.ts", import.meta.url).href))
+  .replaceAll('"./why-missing.ts"', JSON.stringify(new URL("../src/why-missing.ts", import.meta.url).href))
   .replaceAll('"./definitions-api.ts"', JSON.stringify(new URL("../src/definitions-api.ts", import.meta.url).href))
   .replaceAll('"@bpmn-lean/platform-contracts"', JSON.stringify(import.meta.resolve("@bpmn-lean/platform-contracts")))
   .replaceAll('"./process-stop-label.ts"', JSON.stringify(new URL("../src/process-stop-label.ts", import.meta.url).href))
@@ -228,7 +229,7 @@ test("shows the business keys of an instance beneath its ID, and none for one wi
 test("an empty answer to a search by a key gives the reasons below a heading, and one to other filters none", () => {
   const shown = (request: Readonly<{ processId?: string; businessKey?: string }>) => renderToStaticMarkup(createElement(NothingFound, { request }));
   assert.match(shown({ businessKey: "4711", processId: "Items" }),
-    /<p>No matches found for this business key and the other filters\.<\/p><p>Process ID applies [^<]*<\/p><h3>Why a match might be missing<\/h3><ul><li>/u);
+    /<p>No matches found for this business key and the other filters\.<\/p><p>Process ID applies [^<]*<\/p><div><h3>Why a match might be missing<\/h3><ul><li>/u);
   assert.doesNotMatch(shown({ processId: "Items" }), /<h3>|<li>/u);
 });
 

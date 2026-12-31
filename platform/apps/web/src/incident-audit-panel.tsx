@@ -165,7 +165,7 @@ function AuditFilters({
       <label>Actor ID<input disabled={disabled} name="actorId" /></label>
       <label>Hosting Process instance<input disabled={disabled} name="hostingProcessInstanceId" /></label>
       <label>Incident Process instance<input disabled={disabled} name="incidentProcessInstanceId" /></label>
-      <label>Service Task element<input disabled={disabled} name="incidentElementId" /></label>
+      <label>Step<input disabled={disabled} name="incidentElementId" /></label>
       <label>Activation<input disabled={disabled} min={1} name="incidentActivation" type="number" /></label>
       <label>Generation<input disabled={disabled} min={1} name="incidentGeneration" type="number" /></label>
       <label>

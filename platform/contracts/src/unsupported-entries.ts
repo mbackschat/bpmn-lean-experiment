@@ -7,6 +7,8 @@ import {
 } from "./decoder-primitives.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import { decodeScriptFailure } from "./script-failures.js";
+import type { ScriptFailure } from "./script-failures.js";
 
 /** Why the Work contract cannot present an open User Task the engine admits. */
 export const UnsupportedTaskReason = {
@@ -26,7 +28,6 @@ export type UnsupportedTaskReason = typeof UnsupportedTaskReason[keyof typeof Un
 /** Why the incident contract cannot present an open incident the engine admits. */
 export const UnsupportedIncidentReason = {
   CalledProcess: "calledProcess",
-  EffectArguments: "effectArguments",
   Job: "job",
   OccurrenceRole: "occurrenceRole",
   Timer: "timer",
@@ -46,46 +47,50 @@ export type UnsupportedEntry<Reason extends string> = Readonly<{
 }>;
 
 export type UnsupportedTask = UnsupportedEntry<UnsupportedTaskReason>;
-export type UnsupportedIncident = UnsupportedEntry<UnsupportedIncidentReason>;
+/** `scriptFailure` is present exactly when the step is a Script and the engine told how it failed. */
+export type UnsupportedIncident = UnsupportedEntry<UnsupportedIncidentReason> & Readonly<{ scriptFailure?: ScriptFailure }>;
 
-export type PublicUnsupportedEntry<Reason extends string> = Readonly<{
+export type PublicUnsupportedEntry<Entry extends UnsupportedEntry<string>> = Readonly<{
   hostingInstance: PublicProcessInstanceIdentity;
-  entry: UnsupportedEntry<Reason>;
+  entry: Entry;
 }>;
 
-export type PublicUnsupportedTask = PublicUnsupportedEntry<UnsupportedTaskReason>;
-export type PublicUnsupportedIncident = PublicUnsupportedEntry<UnsupportedIncidentReason>;
+export type PublicUnsupportedTask = PublicUnsupportedEntry<UnsupportedTask>;
+export type PublicUnsupportedIncident = PublicUnsupportedEntry<UnsupportedIncident>;
 
 export function decodeUnsupportedTask(value: unknown, label = "unsupported task"): UnsupportedTask {
   return decodeEntry(value, label, UnsupportedTaskReason);
 }
 
 export function decodeUnsupportedIncident(value: unknown, label = "unsupported incident"): UnsupportedIncident {
-  return decodeEntry(value, label, UnsupportedIncidentReason);
+  requireObject(value, label);
+  if (!Object.hasOwn(value, "scriptFailure")) return decodeEntry(value, label, UnsupportedIncidentReason);
+  const { scriptFailure, ...entry } = value as Readonly<Record<string, unknown>>;
+  return { ...decodeEntry(entry, label, UnsupportedIncidentReason), scriptFailure: decodeScriptFailure(scriptFailure, `${label}.scriptFailure`) };
 }
 
 /** Decodes the entries of one instance as its engine observation and its stored image carry them, in any order. */
-export function decodeUnsupportedEntries<Reason extends string>(
+export function decodeUnsupportedEntries<Entry extends UnsupportedEntry<string>>(
   value: unknown,
   label: string,
-  decode: (value: unknown, label: string) => UnsupportedEntry<Reason>,
-): readonly UnsupportedEntry<Reason>[] {
+  decode: (value: unknown, label: string) => Entry,
+): readonly Entry[] {
   if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
   return Array.from(value, (entry: unknown, index) => decode(entry, `${label}[${index}]`));
 }
 
 /** The notices of a public snapshot in canonical order, `null` where the snapshot carries none. */
-export function publicUnsupportedEntries<Reason extends string>(
-  entries: readonly PublicUnsupportedEntry<Reason>[],
-): readonly [PublicUnsupportedEntry<Reason>, ...PublicUnsupportedEntry<Reason>[]] | null {
+export function publicUnsupportedEntries<Entry extends UnsupportedEntry<string>>(
+  entries: readonly PublicUnsupportedEntry<Entry>[],
+): readonly [PublicUnsupportedEntry<Entry>, ...PublicUnsupportedEntry<Entry>[]] | null {
   const [first, ...rest] = entries.toSorted(comparePublicUnsupportedEntries);
   return first === undefined ? null : [first, ...rest];
 }
 
 /** Two equal entries are two open occurrences of one step, so the order is canonical but not strict. */
 export function comparePublicUnsupportedEntries(
-  left: PublicUnsupportedEntry<string>,
-  right: PublicUnsupportedEntry<string>,
+  left: PublicUnsupportedEntry<UnsupportedEntry<string>>,
+  right: PublicUnsupportedEntry<UnsupportedEntry<string>>,
 ): number {
   return compareStrings(left.hostingInstance.processInstanceId, right.hostingInstance.processInstanceId) ||
     compareStrings(left.entry.processInstanceId, right.entry.processInstanceId) ||
@@ -94,11 +99,11 @@ export function comparePublicUnsupportedEntries(
 }
 
 /** Decodes a snapshot's notices, which the snapshot carries only when it has some. */
-export function decodePublicUnsupportedEntries<Reason extends string>(
+export function decodePublicUnsupportedEntries<Entry extends UnsupportedEntry<string>>(
   value: unknown,
   label: string,
-  decode: (value: unknown, label: string) => UnsupportedEntry<Reason>,
-): readonly [PublicUnsupportedEntry<Reason>, ...PublicUnsupportedEntry<Reason>[]] {
+  decode: (value: unknown, label: string) => Entry,
+): readonly [PublicUnsupportedEntry<Entry>, ...PublicUnsupportedEntry<Entry>[]] {
   if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
   const [first, ...rest] = value.map((item, index) => {
     const itemLabel = `${label}[${index}]`;

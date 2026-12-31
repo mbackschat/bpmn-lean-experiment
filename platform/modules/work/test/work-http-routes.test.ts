@@ -49,6 +49,23 @@ test("serves the strict task snapshot and refuses a GET body before service entr
   assert.equal(reconciliations, 2);
 });
 
+test("a search reaches the list as it was typed, and one that is none or too long is refused with a reason", async () => {
+  const asked: (string | undefined)[] = [];
+  const routes = createRoutes({ listTasks: async (find?: string) => { asked.push(find); return { value: { tasks: [] }, freshness: null }; } });
+  const answer = async (query: string) => await routes.handle(new Request(`http://platform.test/api/v1/work-tasks${query}`));
+  assert.equal((await answer(`?find=${encodeURIComponent(" Prüfung 4711 ")}`))?.status, 200);
+  assert.equal((await answer(`?find=${"x".repeat(200)}`))?.status, 200);
+  assert.deepEqual(asked, [" Prüfung 4711 ", "x".repeat(200)]);
+  for (const [query, message] of [
+    [`?find=${"x".repeat(201)}`, "A search takes at most 200 characters, and this one has 201. Use fewer words."],
+    ["?find=%20", "A search needs at least one word."], ["?other=x", "The Work request is invalid."],
+  ] as const) {
+    const refused = await answer(query);
+    assert.deepEqual([refused?.status, await refused?.json()], [400, { error: { code: "invalidRequest", message } }]);
+  }
+  assert.equal(asked.length, 2);
+});
+
 test("the task list says that instances without a record exist, asks for them before it is read, and is not given where nobody knows", async () => {
   const order: string[] = [];
   const list = async (hasUnrecordedInstances: () => Promise<boolean>, reporter = unexpectedInternalFailure) => {

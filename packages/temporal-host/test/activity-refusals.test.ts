@@ -85,6 +85,7 @@ test("an answer the kernel cannot read fails the Activity for good with the reas
     [{ kind: "success", outputs: [{ name: "a", value: nestedLists(1_500) }] }, "effect outputs: codec.depth: more than 200 levels of arrays and objects"],
     [{ kind: "success" }, "effect outputs: expected JSON array"],
     [{ ...failure, code: 7 }, "code is not text"], [{ ...failure, message: 7 }, "message is not text"], [{ kind: "unsupported" }, "code is not text"],
+    [{ kind: "technicalFailure", scriptFailure: "script-time-exceeded" }, "it names no known failure of a Script"],
   ];
   for (const [answer, reason] of malformed) {
     await assert.rejects(answering(answer as JsonValue).executeEffect(request), (error: unknown) => {
@@ -119,6 +120,18 @@ test("every other failure of an Activity for good says whether an answer, a fail
   ]);
   assert.deepEqual([delivered(new Error("no refusal of the Activity's own")), new Error("none at all")].map(effectFailureCause),
     [{ reason: "unknown", received: "unknown" }, { reason: "unknown", received: "unknown" }]);
+});
+
+// An evaluation depends on its request alone, so a second attempt would end as the first, and Temporal repeats a Script's Activity without end.
+test("a Script that could not be evaluated at all fails its Activity for good, so its step is held and seen", async () => {
+  const { evaluateScript } = createHostActivities({ effects: async () => assert.fail("no effect"), scriptTimeoutMs: 1_000 });
+  const script = { key: "k", occurrence: request.occurrence, script: { format: "javascript", source: "1", resultVariable: null, resultBounds: { textBytes: 8_192, canonicalBytes: 16_384 } }, context: [{ name: "broken", value: "no value" }] };
+  await assert.rejects(new MockActivityEnvironment().run(evaluateScript, script as never), (error: unknown) => {
+    assert.ok(error instanceof ApplicationFailure && error.nonRetryable === true, String(error));
+    assert.match(error.message, /malformed script argument/u);
+    assert.deepEqual(effectFailureCause(delivered(error)), { reason: "stepFailed", received: "failure" });
+    return true;
+  });
 });
 
 /** An effect Activity whose first handler never returns before `release`, and what became of its attempts. */
@@ -162,8 +175,8 @@ test("an effect a stopping Worker has under way ends with its handler's answer",
   assert.equal(await soon(outcome), "success");
 });
 
-// A Script holds the Worker's thread until its limit, so nothing can end it sooner, and a result that comes after its
-// attempt's time is dropped: every attempt would run the Script again to the same end.
+// A result that comes after its attempt's time is dropped: every attempt would run the Script again to the same end. The tests
+// above left a process ready, whose start would count toward the attempt's time.
 for (const [startToCloseTimeoutMs, scriptTimeoutMs, below] of [[600, 1_500, 600], [60_000, 200, 1_000]] as const) {
   test(`a Script of a ${String(scriptTimeoutMs)} ms limit fails within its attempt's ${String(startToCloseTimeoutMs)} ms`, async () => {
     const { evaluateScript } = createHostActivities({ effects: () => assert.fail("no effect runs"), scriptTimeoutMs });
@@ -171,7 +184,7 @@ for (const [startToCloseTimeoutMs, scriptTimeoutMs, below] of [[600, 1_500, 600]
     const answer = await new MockActivityEnvironment({ startToCloseTimeoutMs }).run(evaluateScript, {
       key: "effect-key", occurrence: request.occurrence, script: { format: "javascript", source: "while (true) {}", resultVariable: null, resultBounds: { textBytes: 8_192, canonicalBytes: 16_384 } }, context: [] });
     const tookMs = performance.now() - begun;
-    assert.deepEqual(answer, { kind: "technicalFailure" });
+    assert.deepEqual(answer, { kind: "technicalFailure", scriptFailure: "script-time-exceeded" });
     assert.ok(tookMs < below, `it took ${String(Math.round(tookMs))} ms`);
   });
 }

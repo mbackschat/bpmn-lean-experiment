@@ -22,7 +22,7 @@ const engine = { parts: [], more: false, ingress: { known: true, stands: [], wai
 const failing = { instances: [{ instance, start: false, reason: "failed", since: null }], unnamed: 0, more: false, engine };
 
 const render = (over: object): string => renderToStaticMarkup(createElement(IncidentsOverview, {
-  incidents: [], unsupported: [], held: [], untaken: null, unread: null, aged: null, lostRecords: null, lostTaskRecords: null, omitted: {}, notReadSinceMs: null, failing: { ...failing, instances: [] }, losses: whole, stopped: null, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
+  find: undefined, onFind: () => undefined, result: null, incidents: [], unsupported: [], held: [], untaken: null, unread: null, aged: null, lostRecords: null, lostTaskRecords: null, omitted: {}, notReadSinceMs: null, failing: { ...failing, instances: [] }, losses: whole, stopped: null, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
   heading: { current: null }, releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined },
   onSelect: () => undefined, rowRef: () => ({ current: null }), ...over,
 })).replaceAll("<!-- -->", "");
@@ -108,10 +108,34 @@ test("instances whose reading is to come keep the page from calling itself empty
   assert.doesNotMatch(render({ unread: completed }), /No current incidents\.|incomplete/u);
 });
 
+test("the list of incidents names the failed step without saying what kind it is", () => {
+  const html = render({ incidents: [incident] });
+  assert.ok(html.includes(">Step<") && html.includes("Charge"));
+  assert.doesNotMatch(html, /Service Task/u);
+});
+
 test("an incident says that it may be over only where something was done in its instance since", () => {
   const line = "This incident may no longer be open.";
   assert.ok(render({ incidents: [{ ...incident, mayBeOver: true }] }).includes(line));
   assert.doesNotMatch(render({ incidents: [incident] }), /may no longer/u);
+});
+
+test("the list tells why a Script stopped, and of one in a called process what is left instead of where it is", () => {
+  const script = { ...incident, incident: { ...incident.incident, script: true, scriptFailure: "scriptMemory" } };
+  const why = "The script needed more memory than a script may use.";
+  assert.doesNotMatch(render({ incidents: [incident] }), /Reason/u);
+  const listed = render({ incidents: [incident, script] });
+  assert.ok(listed.includes("The handler of the step failed") && listed.includes(why));
+  const unknown = render({ incidents: [{ ...incident, incident: { ...incident.incident, script: true } }] });
+  assert.ok(unknown.includes("The script failed, and the reason is not known"));
+  assert.doesNotMatch(unknown, /handler/u);
+  const entry = { processInstanceId: "order-1", elementId: "Sum", reason: "calledProcess" };
+  const notice = (rest: object) => render({ unsupported: [{ hostingInstance: instance, entry: { ...entry, ...rest } }] });
+  assert.match(notice({}), /It is in a called Process/u);
+  const told = notice({ scriptFailure: "scriptMemory" });
+  assert.ok(told.includes(why));
+  assert.match(told, /changing a variable now does not help\. To go on, cancel the Process instance under Operations, Process instances, correct the model, deploy it and start again\./u);
+  assert.doesNotMatch(told, /called Process|Retry/u);
 });
 
 test("a list that could not be read again says since when, and shows what it had", () => {
@@ -165,4 +189,13 @@ test("a list says how old it is and how much of it is shown, and an old empty on
   assert.match(silent, /role="status">Nothing has been read from the engine since <time/u);
   assert.match(silent, /There were no incidents then\./u);
   assert.doesNotMatch(silent, /No current incidents/u);
+});
+
+test("a search tells its result above everything else and never calls the page empty", () => {
+  const found = render({ find: "charge", result: { sentence: "Found: 2 incidents.", reasons: [] }, incidents: [incident], omitted: { incidents: 1 } });
+  assert.match(found, /Find an incident or held step<input[^>]*value="charge".*role="status">Found: 2 incidents\..*1 of 2 matching incidents are shown\..*Add a word to see fewer\..*aria-label="Matching incidents"/su);
+  const none = render({ find: "ship", result: { sentence: "No matches found so far.", reasons: ["Some Process instances could not be searched yet."] } });
+  assert.match(none, /No matches found so far\..*Why a match might be missing.*could not be searched yet/su);
+  assert.doesNotMatch(none, /No current incidents/u);
+  assert.match(render({ find: "ship", loading: true, shown: false }), /role="status">Searching…</u);
 });

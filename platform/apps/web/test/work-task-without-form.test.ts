@@ -176,7 +176,7 @@ test("an open task with a form key says why it is not here and what can be done 
   assert.match(html, /It uses a form key, so its form and the entries it needs belong to another application/u);
   assert.match(html, /Nobody can claim or complete them here\. A program that knows the task can complete it, or you can cancel its Process instance under Operations, Process instances\./u);
   const incidents = renderToStaticMarkup(createElement(UnsupportedIncidents, { entries: [{ hostingInstance, entry: { processInstanceId: "called-1", elementId: "Send", reason: "calledProcess" } }] }));
-  assert.match(incidents, /cannot retry them\. You can cancel the Process instance under Operations.*<code>Send<\/code> in called instance <code>called-1<\/code>.*It is in a called Process/u);
+  assert.match(incidents, /no action here for one of them alone\. You can cancel the Process instance under Operations.*<code>Send<\/code> in called instance <code>called-1<\/code>.*It is in a called Process/u);
   assert.doesNotMatch(incidents, /claim|complete/u);
 });
 

@@ -13,6 +13,8 @@ import type { IncidentAggregationServiceOptions } from "@bpmn-lean/platform-oper
 import { decodePublicIncidentSnapshot, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
+import { keptIncident } from "./support/incident-action-repository-contract.ts";
+
 function aggregation(
   options: Omit<IncidentAggregationServiceOptions, "reportUnread" | "hasUnrecordedInstances"> & Readonly<{ unrecorded?: boolean }>,
   reported: DiagnosedFailure[] = [],
@@ -239,18 +241,20 @@ test("keeps the readable incidents beside the ones it cannot present", async () 
     await repository.recordConfirmed(publication("second"));
     await repository.recordConfirmed(publication("first"));
     const notice = { processInstanceId: "called", elementId: "Timer", reason: "timer" };
+    const script = { ...notice, elementId: "Job", reason: "occurrenceRole", scriptFailure: "scriptTime" };
     const gateway = {
       observeIncidents: async ({ hostingProcessInstanceId }: { hostingProcessInstanceId: string }) => ({
         status: "observed",
-        incidents: [operationsIncident(hostingProcessInstanceId, "Task")],
-        heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: hostingProcessInstanceId === "second" ? [notice, { ...notice, elementId: "Job", reason: "job" }] : [notice],
+        incidents: [operationsIncident(hostingProcessInstanceId, "Task")].map((own) => ({ ...own, incident: { ...own.incident, script: true, scriptFailure: "scriptThrew" } })),
+        heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: hostingProcessInstanceId === "second" ? [notice, script] : [notice],
       }),
     };
     const snapshot = await aggregation({ repository, gateway }).currentSnapshot();
     assert.deepEqual(snapshot.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), ["first", "second"]);
     assert.deepEqual(snapshot.unsupportedIncidents?.map(({ hostingInstance, entry }) => [
-      hostingInstance.processInstanceId, entry.elementId, entry.reason,
-    ]), [["first", "Timer", "timer"], ["second", "Job", "job"], ["second", "Timer", "timer"]]);
+      hostingInstance.processInstanceId, entry.elementId, entry.reason, entry.scriptFailure,
+    ]), [["first", "Timer", "timer", undefined], ["second", "Job", "occurrenceRole", "scriptTime"], ["second", "Timer", "timer", undefined]]);
+    assert.deepEqual(snapshot.incidents.map(({ incident }) => incident.scriptFailure), ["scriptThrew", "scriptThrew"]);
     assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
   });
 });
@@ -307,6 +311,33 @@ test("tells the steps no Worker has taken by handler, outside what the list show
   });
 });
 
+test("a search finds incidents and held steps behind the shown ones by step, process and instance, and counts one above the limit", async () => {
+  await withRepository(async (repository) => {
+    for (const id of ["first", "second", "third"]) await repository.recordConfirmed(publication(id));
+    const untakenSteps = { known: true, untaken: [{ handler: null, reason: "notTaken", steps: 1, since: "2026-12-28T00:00:00.000Z", elements: [{ elementId: "Task", calledProcessId: null }], among: false }] };
+    const gateway = {
+      observeIncidents: async ({ hostingProcessInstanceId: id }: { hostingProcessInstanceId: string }) => ({
+        status: "observed", untakenSteps, incidents: [operationsIncident(id, "Charge")],
+        unsupportedIncidents: [{ processInstanceId: "called", elementId: "Pay", reason: "calledProcess" }],
+        heldSteps: [{ id: { life: "life-1", number: 1, occurrence: { processInstanceId: "called", elementId: "Ship", activation: 1 } }, heldAt: "2026-12-28T00:00:00.000Z", reason: "answerTooLarge", received: "answer" }],
+      }),
+    };
+    const list = aggregation({ repository, gateway, shownEntries: 2 });
+    const found = async (find: string) => {
+      const snapshot = await list.currentSnapshot(find);
+      assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
+      assert.equal(snapshot.untakenSteps?.handlers.length, 1, "what is no entry of the search stays");
+      const { incidents, omittedIncidents, heldSteps, omittedHeldSteps, unsupportedIncidents } = snapshot;
+      return [incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), omittedIncidents, heldSteps?.length, omittedHeldSteps, unsupportedIncidents?.length];
+    };
+    assert.deepEqual(await found("THIRD charge"), [["third"], undefined, undefined, undefined, undefined]);
+    assert.deepEqual(await found("charge process_inc"), [["first", "second"], 1, undefined, undefined, undefined]);
+    assert.deepEqual(await found("called ship"), [[], undefined, 2, 1, undefined]);
+    assert.deepEqual(await found("called third"), [[], undefined, 1, undefined, 1]);
+    assert.deepEqual(await found("absent"), [[], undefined, undefined, undefined, undefined]);
+  });
+});
+
 test("an incident and a held step are found by their own instance at one hundred and one open ones, and nobody else is asked", async (t) => {
   await withRepository(async (repository) => {
     const ids = Array.from({ length: 101 }, (_, index) => `instance-${String(index).padStart(3, "0")}`);
@@ -328,7 +359,7 @@ test("an incident and a held step are found by their own instance at one hundred
     for (const interaction of [retry, cancel, release]) {
       const found = await service.publishedSubject(interaction);
       assert.deepEqual([found?.registration.instance.processInstanceId, found?.subject],
-        [id, interaction === release ? { interaction } : { incident: published.incident, interaction }]);
+        [id, interaction === release ? { interaction } : { incident: keptIncident(published.incident), interaction }]);
     }
     assert.deepEqual((await service.findIncident(retry.incidentId))?.availableInteractions, [retry, cancel]);
     const later = { ...retry, incidentId: { ...retry.incidentId, generation: 2 } };
@@ -428,7 +459,7 @@ function operationsIncident(processInstanceId: string, elementId: string, genera
       effect: {
         id: effectId,
         descriptor: { protocol: "demo", operation: "invoke" },
-        arguments: [],
+        withheldInputs: 0,
       },
     },
     interactions: [{ kind: "retryIncident", incidentId }],

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_NameUndefined" targetNamespace="urn:bpmn-lean:scenarios:script-task-javascript:script-name-undefined">
+  <process id="Process_NameUndefined" name="A Script Task in a job beside a variable named undefined" isExecutable="true">
+    <startEvent id="OrderReceived" name="Order received" />
+    <manualTask id="Prepare" name="Prepare order" camunda:asyncAfter="true">
+      <extensionElements>
+        <camunda:failedJobRetryTimeCycle>R1/PT1M</camunda:failedJobRetryTimeCycle>
+      </extensionElements>
+    </manualTask>
+    <scriptTask id="Unmentioned" name="Compute without the name" scriptFormat="javascript" camunda:resultVariable="total">
+      <script>parseInt(price, 10) * 2</script>
+    </scriptTask>
+    <userTask id="Inspect" name="Inspect results" />
+    <endEvent id="OrderClosed" name="Order closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="OrderReceived" targetRef="Prepare" />
+    <sequenceFlow id="Flow_Prepared" sourceRef="Prepare" targetRef="Unmentioned" />
+    <sequenceFlow id="Flow_Computed" sourceRef="Unmentioned" targetRef="Inspect" />
+    <sequenceFlow id="Flow_Inspected" sourceRef="Inspect" targetRef="OrderClosed" />
+  </process>
+</definitions>

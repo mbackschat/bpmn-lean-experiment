@@ -63,13 +63,15 @@ export const incidentFacts: FactRules<EngineIncidentDetail, UnsupportedIncidentR
   timer: ({ timer }) => timer === undefined ? null : UnsupportedIncidentReason.Timer,
   generation: FactUse.Presented,
   cancellable: FactUse.Presented,
+  // A text of any origin. Of a Script's the engine tells a fixed word instead (`engineScriptFailure`), which both forms carry.
   cause: FactUse.LeftOut,
 };
 
 export const incidentEffectFacts: FactRules<IncidentEffect, UnsupportedIncidentReason> = {
   protocol: FactUse.Presented,
   operation: FactUse.Presented,
-  arguments: ({ arguments: values }) => values.length === 0 ? null : UnsupportedIncidentReason.EffectArguments,
+  /** By their number alone: values and names can be anything of the instance, and Retry and Cancel need neither. */
+  arguments: FactUse.Presented,
   failures: FactUse.LeftOut,
   send: FactUse.LeftOut,
 };

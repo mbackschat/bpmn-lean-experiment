@@ -13,16 +13,29 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import { EntryMark } from "./entry-mark.tsx";
 import { incidentKey } from "./incident-key.ts";
+import { scriptFailureText } from "./script-end-texts.ts";
 import styles from "./incident-collection.module.css";
 
 export type IncidentCollectionProps = Readonly<{
+  /** What the table holds, as its name. */
+  label?: string;
   incidents: readonly (PublicIncident & LaterActionMark)[];
   onSelect: (incident: PublicIncident) => void;
   rowRef: (incident: PublicIncident) => Ref<HTMLButtonElement>;
 }>;
 
+/** Shown only where there is a Script among the incidents: of any other step the engine tells no reason. */
+const scriptReasonColumn: DataTableColumn<PublicIncident & LaterActionMark> = {
+  id: "reason",
+  header: "Reason",
+  responsiveLabel: "Reason",
+  cardWidth: DataTableCardWidth.Full,
+  cell: ({ incident: { script, scriptFailure } }) => script === true ? scriptFailureText(scriptFailure) : "The handler of the step failed",
+};
+
 /** The current incidents that could be read, with navigation-only row affordances. */
 export function IncidentCollection({
+  label = "Current incidents",
   incidents,
   onSelect,
   rowRef,
@@ -48,8 +61,8 @@ export function IncidentCollection({
     cell: (row) => <code>{row.hostingInstance.processInstanceId}</code>,
   }, {
     id: "element",
-    header: "Service Task element",
-    responsiveLabel: "Service Task element",
+    header: "Step",
+    responsiveLabel: "Step",
     cell: (row) => <><code>{row.incident.id.effectId.elementId}</code><EntryMark mayBeOver={row.mayBeOver}>This incident may no longer be open.</EntryMark></>,
   }, {
     id: "activation",
@@ -61,7 +74,7 @@ export function IncidentCollection({
     header: "Generation",
     responsiveLabel: "Generation",
     cell: (row) => row.incident.id.generation,
-  }, {
+  }, ...(incidents.some(({ incident }) => incident.script === true) ? [scriptReasonColumn] : []), {
     id: "available",
     header: "Available",
     responsiveLabel: "Available",
@@ -72,7 +85,7 @@ export function IncidentCollection({
   }];
   return (
     <DataTable
-      aria-label="Current incidents"
+      aria-label={label}
       columns={columns}
       responsiveMode={DataTableResponsiveMode.Cards}
       rowId={incidentKey}

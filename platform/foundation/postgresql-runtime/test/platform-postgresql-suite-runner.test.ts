@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  platformPostgresqlSuiteBudgetMs,
   platformPostgresqlSuites,
   platformPostgresqlSuiteTimeoutMs,
   runEverySuite,
+  suiteBudgetWarning,
 } from "./run-platform-postgresql-suites.ts";
 
 test("isolates all ten reuse-only PostgreSQL package suites behind one bounded driver", () => {
-  assert.equal(platformPostgresqlSuiteTimeoutMs, 60_000);
   assert.deepEqual(
     platformPostgresqlSuites.map(({ packageName }) => packageName),
     [
@@ -25,6 +26,12 @@ test("isolates all ten reuse-only PostgreSQL package suites behind one bounded d
     ],
   );
   assert.equal(new Set(platformPostgresqlSuites.map(({ label }) => label)).size, 10);
+});
+
+test("a suite past its 60 seconds is told as a missed time budget, and one past half again as much is ended", () => {
+  assert.deepEqual([platformPostgresqlSuiteBudgetMs, platformPostgresqlSuiteTimeoutMs], [60_000, 90_000]);
+  assert.equal(suiteBudgetWarning("operate", 60_000), null);
+  assert.equal(suiteBudgetWarning("operate", 61_234), "::warning title=time budget::PostgreSQL suite operate took 61.2 s of its 60 s");
 });
 
 test("runs every suite behind a failed one and then fails with all of their reasons", async () => {

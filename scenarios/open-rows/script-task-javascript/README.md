@@ -54,6 +54,19 @@ Three models hand a Script Task a `java.util.Date`, 1,500 ms after the clock's s
 | [date-unchanged](date-unchanged.scenario.json) | [script-date-unchanged.bpmn](script-date-unchanged.bpmn): the Date returned unchanged. Predicted CIB answer: the same Date is stored. |
 | [date-made](date-made.scenario.json) | [script-date-made.bpmn](script-date-made.bpmn): a JavaScript `Date` as the result. Predicted CIB answer: the start is rolled back, since the value reaches CIB as a script object that no serializer takes; no source settles it. |
 
+Two models start with `price = "6"` and a variable that has the name of something JavaScript has already, whose value is `held`.
+
+| Schedule | Case it separates |
+|---|---|
+| [name-undefined](name-undefined.scenario.json) | [script-name-undefined.bpmn](script-name-undefined.bpmn): a variable named `undefined`, which the global object of JavaScript refuses to redefine, beside a script that never mentions the name. The manual task before it has `asyncAfter`, so that the script runs in a job. The script fails before it runs. CIB's answer (Verify run 52898491977): the job's run fails and the job stays at the manual task with two of its three retries. The model asks for one attempt, but CIB reads a `camunda:failedJobRetryTimeCycle` at no Manual Task (`DefaultFailedJobParseListener`). The kernel runs the script as an effect of its own, which fails three times before the incident stands at the script (CIB-EXT-0049). Run in the starting command, the script answers nothing in CIB: GraalJS throws an exception of its own there, which the runner reports as a harness failure (Verify run 52896419425). |
+| [name-object](name-object.scenario.json) | [script-name-object.bpmn](script-name-object.bpmn): a variable named `Object`, which a script may redefine. The first script never mentions the name and doubles the price into `total`; the second answers in `named` what the name stands for, its kind and its text. The kernel's host answers `string held`, and so does CIB (Verify run 52898491977). |
+
+One model asks what a rejected promise means that no part of the script handles. It starts without a variable, and each script goes on after the rejection to a text of its own.
+
+| Schedule | Case it separates |
+|---|---|
+| [unhandled-rejection](unhandled-rejection.scenario.json) | [script-unhandled-rejection.bpmn](script-unhandled-rejection.bpmn): `Promise.reject(…)` and a call of an async function that reads a missing name. The kernel's host answers `after the rejection` and `after the call`. CIB answers the same (Verify run 52898491977), since GraalJS does not track such rejections unless its option `js.unhandled-rejections` says so, and CIB does not set it. |
+
 Notes for the target runners:
 
 - The CIB runner evaluates JavaScript through GraalJS `21.3.12` and JUEL natively, and reports each completed Script Task as an execution of the command that reached it; no schedule supplies a Script's result, which the differential records once with the host evaluator and folds into that command.

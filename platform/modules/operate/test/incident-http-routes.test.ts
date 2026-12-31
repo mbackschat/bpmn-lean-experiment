@@ -71,7 +71,7 @@ const incident = {
     effect: {
       id: occurrence,
       descriptor: { protocol: "cibDelegate", operation: "fail" },
-      arguments: [],
+      withheldInputs: 0,
     },
   },
   availableInteractions: [retry, cancel],
@@ -114,6 +114,24 @@ test("serves strict list, exact detail, and normalized audit filters after outbo
     limit: 25,
   }]);
   assert.equal(calls.outbox, 4);
+});
+
+test("a search reaches the list as it was typed, and one that is none or too long is refused before anything is read", async () => {
+  const calls = counters();
+  const sought: (string | undefined)[] = [];
+  const routes = createRoutes({ calls, sought });
+  assert.equal((await routes.handle(request(`/api/v1/incidents?find=${encodeURIComponent(" Charge order-1 ")}`)))?.status, 200);
+  assert.deepEqual(sought, [" Charge order-1 "]);
+  for (const [query, message] of [
+    [`find=${"x".repeat(201)}`, "A search takes at most 200 characters, and this one has 201. Use fewer words."],
+    ["find=", "A search needs at least one word."], ["other=x", "The incident request is invalid."],
+  ] as const) {
+    const refused = await routes.handle(request(`/api/v1/incidents?${query}`));
+    assert.deepEqual([refused?.status, await refused?.json()], [400, { error: { code: "invalidRequest", message } }]);
+  }
+  assert.equal(calls.aggregations, 1);
+  assert.equal((await createRoutes({ calls, permitted: false }).handle(request("/api/v1/incidents?find=charge")))?.status, 403);
+  assert.equal(calls.aggregations, 1);
 });
 
 test("adds shared freshness only to successful projected list and detail responses", async () => {
@@ -504,6 +522,7 @@ function counters() {
 
 function createRoutes(options: Readonly<{
   calls: Calls;
+  sought?: (string | undefined)[];
   permitted?: boolean;
   outboxFailure?: Error;
   actorFailure?: Error;
@@ -540,8 +559,9 @@ function createRoutes(options: Readonly<{
         : OperationsAuthorizationDecision.Permitted,
     },
     aggregation: {
-      currentSnapshot: async () => {
+      currentSnapshot: async (find) => {
         options.calls.aggregations += 1;
+        options.sought?.push(find);
         if (options.aggregateFailure !== undefined) throw options.aggregateFailure;
         return {
           value: structuredClone(snapshot),

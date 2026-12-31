@@ -113,5 +113,5 @@ export {
   WorkAuditService,
 } from "./work-audit-service.js";
 export { TaskBusinessKeys } from "./task-business-keys.js";
-export type { BusinessKeyReader } from "./task-business-keys.js";
+export type { BusinessKeyReader, EntrySearch } from "./task-business-keys.js";
 export { WorkHttpRoutes } from "./work-http-routes.js";

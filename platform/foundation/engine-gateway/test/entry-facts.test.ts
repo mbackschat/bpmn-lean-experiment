@@ -57,7 +57,6 @@ const taskExamples: Readonly<Record<UnsupportedTaskReason, readonly object[]>> =
 
 const { effect: _, ...withoutEffect } = incident;
 const incidentExamples: Readonly<Record<UnsupportedIncidentReason, Readonly<{ id: object; detail: object }>>> = {
-  effectArguments: { id, detail: { ...incident, effect: { ...effect, arguments: [{ name: "a", value: { kind: "null" } }] } } },
   job: { id: { ...id, role: "job" }, detail: { ...withoutEffect, job: { phase: "before", flow: null, dueMs: 0 } } },
   timer: { id, detail: { ...withoutEffect, timer: { deadlineMs: 1, recurrence: null } } },
   occurrenceRole: { id: { ...id, role: "multiInstanceBody" }, detail: incident },
@@ -111,6 +110,18 @@ test("an entry with none but presented and left-out facts is presented in its st
   assert.deepEqual(decodePublicEffectIncident(shown.incident), shown.incident);
 });
 
+test("an incident of a step with input values is told with its actions and the number of them, and with neither a value nor a name", () => {
+  const values = [{ name: "secretName", value: { kind: "string", value: "secret value" } }, { name: "b", value: { kind: "null" } }, { name: "c", value: { kind: "boolean", value: true } }];
+  for (const cancellable of [true, false]) {
+    const told = processIncident(read({ ...incident, cancellable, effect: { ...effect, arguments: values } }).incident, hosting);
+    assert.ok("incident" in told);
+    assert.equal(told.incident.effect.withheldInputs, 3);
+    assert.deepEqual(decodePublicEffectIncident(told.incident), told.incident);
+    assert.deepEqual(told.interactions.map(({ kind }) => kind), cancellable ? ["retryIncident", "cancelIncidentProcess"] : ["retryIncident"]);
+    assert.doesNotMatch(JSON.stringify(told), /secret/u);
+  }
+});
+
 test("each fact Product 2 cannot present is told as the step and its fixed reason, never as a value", () => {
   for (const [reason, details] of Object.entries(taskExamples)) {
     for (const detail of details) {
@@ -126,6 +137,34 @@ test("each fact Product 2 cannot present is told as the step and its fixed reaso
     });
     assert.deepEqual(decodeUnsupportedIncident(entry), entry);
   }
+});
+
+test("how a Script failed is told on its incident, with variables or without, and on the notice of one in a called process, but no other text of a cause", () => {
+  const script = { ...effect, protocol: "urn:bpmn-lean:effect-protocol:script-v1" };
+  const told = (given: object, cause: string, instance = hosting) => {
+    const entry = processIncident(read({ ...incident, effect: given, cause }, { ...id, processInstanceId: instance }).incident, hosting);
+    return "reason" in entry ? decodeUnsupportedIncident(entry).scriptFailure : decodePublicEffectIncident(entry.incident).scriptFailure;
+  };
+  const withVariables = { ...script, arguments: [{ name: "a", value: { kind: "null" } }] };
+  for (const given of [script, withVariables]) {
+    for (const instance of [hosting, "called-instance"]) assert.equal(told(given, "script-memory-exceeded", instance), "scriptMemory");
+    assert.equal(told(given, "connection refused"), undefined);
+  }
+  assert.equal(told(effect, "script-memory-exceeded"), undefined);
+});
+
+test("the incident of a Script is told as one, also where the engine kept no reason", () => {
+  const told = (given: object, more: object = {}) => {
+    const entry = processIncident(read({ ...incident, effect: given, ...more }, id).incident, hosting);
+    assert.ok("incident" in entry);
+    const { script, scriptFailure } = decodePublicEffectIncident(entry.incident);
+    return [script, scriptFailure];
+  };
+  const script = { ...effect, protocol: "urn:bpmn-lean:effect-protocol:script-v1" };
+  assert.deepEqual(told(script), [true, undefined]);
+  assert.deepEqual(told(script, { cause: "connection refused" }), [true, undefined]);
+  assert.deepEqual(told(script, { cause: "script-time-exceeded" }), [true, "scriptTime"]);
+  assert.deepEqual(told(effect), [undefined, undefined]);
 });
 
 test("a group or field name is presented exactly where the Work contract decodes it", () => {

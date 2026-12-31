@@ -2,6 +2,7 @@ import {
   decodePublicEffectIncidentId,
 } from "./incident-decoders.js";
 import { withinIdentifierLimit } from "./caller-identifier.js";
+import { decodeListQuery, listPath } from "./find-query.js";
 import type { PublicEffectIncidentId } from "./incidents.js";
 
 const incidentsBasePath = "/api/v1/incidents";
@@ -10,9 +11,9 @@ const canonicalPositiveInteger = /^[1-9][0-9]*$/u;
 
 export const IncidentMutationBodyByteLimit = 4_096;
 
-/** Public complete current-incident collection route. */
-export function incidentsPath(): string {
-  return incidentsBasePath;
+/** Public current-incident collection route, with `find` only for the incidents and held steps that match it. */
+export function incidentsPath(find?: string): string {
+  return listPath(incidentsBasePath, find);
 }
 
 /** Public detail route for one complete incident identity, its generation included. */
@@ -26,11 +27,9 @@ export function incidentActionPath(actionId: string): string {
   return `${incidentActionsBasePath}/${encodeIdentifier(actionId, "actionId")}`;
 }
 
-export function matchIncidentsPath(pathAndQuery: string): boolean {
+export function matchIncidentsPath(pathAndQuery: string): Readonly<{ find?: string }> | null {
   const { pathname, query } = splitPathAndQuery(pathAndQuery, "incident collection");
-  if (pathname !== incidentsBasePath) return false;
-  requireNoQuery(query, "incident collection");
-  return true;
+  return pathname === incidentsBasePath ? decodeListQuery(query, "incident collection") : null;
 }
 
 export function matchIncidentDetailPath(

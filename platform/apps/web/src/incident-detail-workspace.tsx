@@ -32,6 +32,7 @@ import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import { DefinitionDiagram } from "./definition-diagram.tsx";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { BpmnDiagramMarkerKind } from "./bpmn-viewer-contract.ts";
+import { scriptAttemptText, scriptFailureText } from "./script-end-texts.ts";
 import styles from "./incident-detail-workspace.module.css";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 
@@ -361,9 +362,9 @@ function RepeatedRetryWarning() {
   );
 }
 
-/** Only a Retry reopens a failed step, so a later generation has had one, and its handler has run before. */
-function isReopened(incident: PublicIncident): boolean {
-  return incident.incident.id.generation > 1;
+/** Only a Retry reopens a failed step, so a later generation has had one, and its handler has run before. A Script has none and writes nothing outside. */
+function isReopened({ incident }: PublicIncident): boolean {
+  return incident.id.generation > 1 && incident.script !== true;
 }
 
 type IncidentOverviewProps = Readonly<{
@@ -379,6 +380,14 @@ type IncidentOverviewProps = Readonly<{
   onRetry: () => void;
 }>;
 
+/** How many input values the step had, which are never shown. What a Retry does with a Script's says `scriptAttemptText`. */
+function withheldInputsText(count: number, isScript: boolean): string {
+  const [given, retried] = count === 1
+    ? ["1 input value. It is", "value"]
+    : [`${String(count)} input values. They are`, "values"];
+  return `This step was given ${given} not shown here.${isScript ? "" : ` Retry sends the same ${retried} again.`}`;
+}
+
 function IncidentOverview({
   actionsOffered,
   busy,
@@ -390,7 +399,7 @@ function IncidentOverview({
   onOpenInstance,
   onRetry,
 }: IncidentOverviewProps) {
-  const { effectId, generation } = incident.incident.id;
+  const { id: { effectId, generation }, effect: { withheldInputs }, script, scriptFailure } = incident.incident;
   const offers = (kind: IncidentActionRequest["kind"]): boolean =>
     actionsOffered && !checking && incident.availableInteractions.some((interaction) => interaction.kind === kind);
   const repeatedRetry = isReopened(incident) && offers("retryIncident");
@@ -403,7 +412,7 @@ function IncidentOverview({
           <dl className={styles.facts}>
             <div><dt>Process instance</dt><dd><code>{effectId.processInstanceId}</code></dd></div>
             <div><dt>Hosting Process instance</dt><dd><code>{incident.hostingInstance.processInstanceId}</code></dd></div>
-            <div><dt>Service Task element</dt><dd><code>{effectId.elementId}</code></dd></div>
+            <div><dt>Step</dt><dd><code>{effectId.elementId}</code></dd></div>
             <div><dt>Activation</dt><dd>{effectId.activation}</dd></div>
             <div><dt>Generation</dt><dd>{generation}</dd></div>
             <div><dt>Effect protocol</dt><dd><code>{incident.incident.effect.descriptor.protocol}</code></dd></div>
@@ -413,6 +422,13 @@ function IncidentOverview({
               <dd>{checking ? "Being checked" : <InteractionLabels interactions={incident.availableInteractions} />}</dd>
             </div>
           </dl>
+          {withheldInputs === 0 ? null : <p className={styles.note}>{withheldInputsText(withheldInputs, script === true)}</p>}
+          {script !== true ? null : (
+            <>
+              <p className={styles.warning}>{scriptFailureText(scriptFailure)}</p>
+              <p className={styles.warning}>{scriptAttemptText("Retry")}</p>
+            </>
+          )}
           {repeatedRetry ? <RepeatedRetryWarning /> : null}
           <div className={styles.actions}>
             {offers("retryIncident") ? (

@@ -36,9 +36,11 @@ test("the note of a list counts each cause from its earliest failed reading and 
   assert.equal(publicUnreadInstances([]), null);
 });
 
-test("the task list says that it lacks instances without a record, or nothing of them", () => {
-  assert.deepEqual(decodeWorkTaskSnapshot({ tasks: [], unrecordedInstances: true }), { tasks: [], unrecordedInstances: true });
-  for (const unrecordedInstances of [false, undefined, null, 1]) assert.throws(() => decodeWorkTaskSnapshot({ tasks: [], unrecordedInstances }), TypeError);
+test("the task list says that it lacks instances without a record or could not search all business keys, or nothing of them", () => {
+  for (const mark of ["unrecordedInstances", "unsearchedBusinessKeys"]) {
+    assert.deepEqual(decodeWorkTaskSnapshot({ tasks: [], [mark]: true }), { tasks: [], [mark]: true });
+    for (const value of [false, undefined, null, 1]) assert.throws(() => decodeWorkTaskSnapshot({ tasks: [], [mark]: value }), TypeError);
+  }
 });
 
 const lists = [

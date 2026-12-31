@@ -51,6 +51,7 @@ const Environment = {
   MemoryHost: "memory-host",
   Admission: "admission",
   Worker: "worker",
+  Script: "script",
   HandlerContract: "handler-contract",
   HandlerWorker: "handler-worker",
 } as const;
@@ -111,6 +112,13 @@ const environmentPolicies: Readonly<Record<Environment, EnvironmentPolicy>> = {
     nodeBuiltins: true,
     workspacePackages: true,
     allowedSdk: new Set(["@temporalio/activity", "@temporalio/client", "@temporalio/worker", "@temporalio/workflow"]),
+  },
+  // A model's Script may end this process or fill it, so it holds no connection to Temporal and begins without the SDK's weight.
+  [Environment.Script]: {
+    entry: "src/script-process.ts",
+    nodeBuiltins: true,
+    workspacePackages: true,
+    allowedSdk: new Set(),
   },
   // What a handler's author reads and tests against, on whatever runs JavaScript.
   [Environment.HandlerContract]: {

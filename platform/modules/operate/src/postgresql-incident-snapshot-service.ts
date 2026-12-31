@@ -13,8 +13,8 @@ export class PostgresqlIncidentSnapshotService {
     private readonly reader: Pick<PostgresqlIncidentSnapshotReader, "read">,
   ) {}
 
-  async currentSnapshot(): Promise<ProjectionRead<PublicIncidentSnapshot>> {
-    const read = await this.reader.read();
+  async currentSnapshot(find?: string): Promise<ProjectionRead<PublicIncidentSnapshot>> {
+    const read = await this.reader.read(find);
     return {
       value: structuredClone(read.value),
       freshness: read.freshness === null ? null : { ...read.freshness },

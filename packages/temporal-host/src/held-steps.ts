@@ -10,11 +10,12 @@
  * a digest of the keys fails the Workflow Task if it ever does not, and nothing is lost.
  */
 import { canonicalBytes, chainCapacity, digestOf, utf8Bytes } from "./capacity.js";
-import { HoldReason, HoldReceived, type CarriedHolds, type CommandResult, type HeldStep, type HoldRelease, type ReleaseReceipt } from "./host-contract.js";
+import { HoldReason, HoldReceived, type CarriedHolds, type CommandResult, type HeldStep, type HoldRelease, type ReleaseReceipt, type ToldHeldStep } from "./host-contract.js";
 import type { Line } from "./effect-slots.js";
 import { ArrivalKind, assertNever, awaited, hostWork, type HostWork, type InputArrival, type WorkKind } from "./host-machine.js";
 import { canonicalJson, jsonText } from "./canonical-json.js";
-import { EffectResultKind, type EffectResult, type HostView, type JsonValue, type KernelPort, type WaitView } from "./port.js";
+import { EffectResultKind, type HostView, type JsonValue, type KernelPort, type ScriptResult, type WaitView } from "./port.js";
+import { scriptHoldCause } from "./script-ends.js";
 
 /** Why a step is held, and what its attempt had brought. */
 export type HoldCause = Pick<HeldStep, "reason" | "received">;
@@ -32,29 +33,41 @@ export interface Holds {
 
 export const noHolds: Holds = { issued: 0, open: [] };
 
-/** The cause that `arrival` leaves when it does not commit: a bound of the chain refused it (`capacity`), or the kernel did. */
-export function arrivalCause(arrival: InputArrival, capacity: boolean): HoldCause {
+/** The host's code of the way a Script ended without a result, `null` where `result` has none. */
+function scriptEnd(result: ScriptResult): string | null {
+  if (result.kind === EffectResultKind.Unsupported) return result.code;
+  return "scriptFailure" in result ? result.scriptFailure : null;
+}
+
+/**
+ * The cause that `arrival` leaves when it does not commit: a bound of the chain refused it (`capacity`), or the kernel did. A
+ * Script's (`ofScript`) is the way it ended, if it gave no result; a handler may write the same code and means nothing by it.
+ */
+export function arrivalCause(arrival: InputArrival, capacity: boolean, ofScript: boolean): HoldCause {
   switch (arrival.kind) {
     case ArrivalKind.Timer:
       return { reason: capacity ? HoldReason.LimitReached : HoldReason.StepFailed, received: HoldReceived.None };
-    case ArrivalKind.Effect:
-      return { reason: capacity ? HoldReason.LimitReached : HoldReason.AnswerRefused,
+    case ArrivalKind.Effect: {
+      const code = ofScript && !capacity ? scriptEnd(arrival.result) : null;
+      const ended = code === null ? null : scriptHoldCause(code);
+      return ended ?? { reason: capacity ? HoldReason.LimitReached : HoldReason.AnswerRefused,
         received: arrival.result.kind === EffectResultKind.TechnicalFailure ? HoldReceived.Failure : HoldReceived.Answer };
+    }
   }
   return assertNever(arrival);
 }
 
 /**
- * The effect result that `answer` is, or why its step is held. The Activity checked what a handler or a Script returned, but
+ * The effect result that `answer` is, a Script's if `ofScript`, or why its step is held. The Activity checked what a handler or a Script returned, but
  * whoever reaches the server may complete an Activity with anything, so the host asks again before the kernel reads it. The
  * size comes first, so that nothing beyond the bound is read; bytes are never written as JSON, which has no form for them.
  */
-export function usableAnswer<P, S, I>(port: KernelPort<P, S, I>, answer: unknown): { readonly result: EffectResult } | { readonly cause: HoldCause } {
+export function usableAnswer<P, S, I>(port: KernelPort<P, S, I>, answer: unknown, ofScript: boolean): { readonly result: ScriptResult } | { readonly cause: HoldCause } {
   const text = ArrayBuffer.isView(answer) ? null : jsonText(answer);
   if (text !== null && utf8Bytes(text) > chainCapacity.effectResultBytes) {
     return { cause: { reason: HoldReason.AnswerTooLarge, received: HoldReceived.Answer } };
   }
-  const read = text === null ? null : port.readEffectResult(answer);
+  const read = text === null ? null : port.readEffectResult(answer, ofScript);
   return read !== null && "result" in read ? read : { cause: { reason: HoldReason.AnswerUnreadable, received: HoldReceived.Answer } };
 }
 
@@ -115,9 +128,12 @@ export function releasedWork(holds: Holds, view: HostView, life: string, release
   return wait === null || work === null || release.life !== life || !sameOccurrence(wait.id, release.occurrence) ? null : { work, wait };
 }
 
-/** The holds as a caller sees them. */
-export function heldSteps(holds: Holds): readonly HeldStep[] {
-  return holds.open.map(({ work: _work, ...step }) => step);
+/** The holds as a caller sees them, whose attempts `view` asks for; `isScript` tells the waits of Scripts. */
+export function heldSteps(holds: Holds, view: HostView, isScript: (wait: WaitView) => boolean): readonly ToldHeldStep[] {
+  return holds.open.map(({ work, ...step }) => {
+    const wait = awaited(view, work);
+    return wait !== null && isScript(wait) ? { ...step, script: true } : step;
+  });
 }
 
 /** The waits of `view` that ask the host for work, by the keys of it in order. */

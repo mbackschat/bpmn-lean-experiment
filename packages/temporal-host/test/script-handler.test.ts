@@ -29,7 +29,7 @@ function run(source: string, resultVariable: string | null = "result", context: 
 
 const written = (value: unknown, name = "result") => ({ kind: EffectResultKind.Success, outputs: [{ name, value }] });
 const unsupported = (code: string) => ({ kind: EffectResultKind.Unsupported, code });
-const technicalFailure = { kind: EffectResultKind.TechnicalFailure };
+const technicalFailure = { kind: EffectResultKind.TechnicalFailure, scriptFailure: "script-error-thrown" };
 
 test("the completion value is written to the result variable", () => {
   assert.deepEqual(run("price * 2"), written({ kind: "integer", value: 6 }));
@@ -126,6 +126,46 @@ test("a reference to execution or Java is unsupported", () => {
   }
 });
 
+/** Global names the preparation of the context uses, or that a Script reads as built-ins, which an instance may give a variable. */
+const builtIns = ["Object", "Number", "globalThis", "Reflect", "JSON", "Symbol", "ReferenceError", "__proto__"];
+
+test("a variable named like a built-in is a variable, and a Script that does not read it runs as without it", () => {
+  // A Double, a collection, a left-out value and a later variable each need a built-in of their own while they are defined.
+  const others: Binding[] = [price, { name: "amount", value: double(2.5) }, { name: "items", value: { kind: "list", value: [double(1.5)] } },
+    { name: "order", value: { kind: "map", value: [{ name: "id", value: { kind: "integer", value: 7 } }] } }, { name: "rate", value: { kind: "decimal", coefficient: "125", scale: 2 } }];
+  for (const name of builtIns) {
+    const context: Binding[] = [{ name, value: { kind: "integer", value: 41 } }, ...others];
+    assert.deepEqual(run("price + amount + items[0] + order.id", "result", context), written({ kind: "integer", value: 14 }), name);
+    assert.deepEqual(run(`${name} + 1`, "result", context), written({ kind: "integer", value: 42 }), name);
+    assert.deepEqual(run(`${name} = price; ${name}`, "result", context), written({ kind: "integer", value: 3 }), name);
+    assert.deepEqual(run("try { rate } catch (e) {} price", "result", context), unsupported("script-value-unrepresentable"), name);
+    assert.deepEqual(run("execution = price; execution", "result", context), written({ kind: "integer", value: 3 }), name);
+    const leftOut: Binding[] = [{ name, value: { kind: "decimal", coefficient: "125", scale: 2 } }, ...others];
+    assert.deepEqual(run("price", "result", leftOut), written({ kind: "integer", value: 3 }), name);
+    assert.deepEqual(run(`${name} + 1`, "result", leftOut), unsupported("script-value-unrepresentable"), name);
+  }
+});
+
+test("a variable named execution or Java leaves the host object's refusal as it is", () => {
+  for (const name of ["execution", "Java"]) {
+    const context: Binding[] = [{ name, value: { kind: "integer", value: 41 } }, price];
+    assert.deepEqual(run("price", "result", context), written({ kind: "integer", value: 3 }), name);
+    assert.deepEqual(run(`${name} + 1`, "result", context), unsupported("script-host-object"), name);
+  }
+});
+
+test("every Script beside a variable whose name JavaScript keeps for itself fails, whatever its source holds, as GraalJS takes no such variable", () => {
+  for (const name of ["undefined", "NaN", "Infinity"]) {
+    for (const value of [{ kind: "integer", value: 41 }, { kind: "null" }, { kind: "decimal", coefficient: "125", scale: 2 }]) {
+      const context: Binding[] = [{ name, value }, price];
+      for (const source of ["price", "", name, "execution", "while (true) {}", "'use strict'; ("]) {
+        for (const result of ["result", null]) assert.deepEqual(run(source, result, context), { ...technicalFailure, scriptFailure: "script-name-unbindable" }, `${name}: ${source}`);
+      }
+      assert.deepEqual(run("price", "result", [{ name: `${name}s`, value: { kind: "null" } }, price]), written({ kind: "integer", value: 3 }), name);
+    }
+  }
+});
+
 test("the context offers no host object, and eval reaches only the context", () => {
   assert.deepEqual(run("[typeof process, typeof require, typeof setTimeout, typeof console, typeof WebAssembly, typeof Temporal].join()"),
     written({ kind: "string", value: "undefined,undefined,undefined,undefined,undefined,undefined" }));
@@ -133,6 +173,106 @@ test("the context offers no host object, and eval reaches only the context", () 
   const listed: Binding[] = [{ name: "items", value: { kind: "list", value: [{ kind: "integer", value: 1 }] } }];
   assert.deepEqual(run("Object.getPrototypeOf(items) === Array.prototype && items.constructor.constructor('return typeof process')() === 'undefined'",
     "result", listed), written({ kind: "boolean", value: true }));
+});
+
+/**
+ * Declares `reached`: every object that can be reached from its arguments, from an accessor of the global object, from the errors of the
+ * engine, from what a stack trace offers and from `import()`, each with the way to it.
+ */
+const reachable = `function reached(...from) {
+  const seen = new Map(), queue = [];
+  const add = (value, path) => {
+    if ((typeof value === "object" && value !== null || typeof value === "function") && !seen.has(value)) { seen.set(value, path); queue.push(value); }
+  };
+  from.forEach((value, at) => add(value, String(at)));
+  Object.defineProperty(globalThis, "receiver", { get() { return this; }, configurable: true });
+  add(receiver, "receiver");
+  for (const name of ["constructor", "toString", "valueOf", "hasOwnProperty"]) add(globalThis[name], "globalThis." + name);
+  add((function () { return this; })(), "this of a function");
+  const again = () => again();
+  for (const fails of [again, () => null.x, () => missing, () => eval("("), () => new Function("("), () => new Array(-1), () => decodeURIComponent("%"), () => 1n + 1, () => JSON.parse("{"),
+    () => Symbol() + "", () => { "use strict"; Object.freeze([]).push(1); }, () => { throw new Proxy({}, {}); }]) {
+    try { fails(); } catch (error) { add(error, "error of " + fails); }
+  }
+  for (const [name, load] of [["import", () => import("node:fs")], ["Function", new Function("return import('node:fs')")]]) {
+    const loading = load(); loading.catch(() => undefined); add(loading, name);
+  }
+  const before = Error.prepareStackTrace;
+  Error.prepareStackTrace = (error, sites) => {
+    add(error, "error of a stack"); add(sites, "sites");
+    for (const site of sites) for (const name of Reflect.ownKeys(Object.getPrototypeOf(site))) {
+      try { add(site[name](), "site." + String(name)); } catch (thrown) { add(thrown, "error of site." + String(name)); }
+    }
+    return "";
+  };
+  new Error().stack; const captured = {}; Error.captureStackTrace(captured); captured.stack;
+  Error.prepareStackTrace = before;
+  for (let at = 0; at < queue.length; at += 1) {
+    const value = queue[at], path = seen.get(value);
+    add(Object.getPrototypeOf(value), path + ".__proto__");
+    for (const key of Reflect.ownKeys(value)) {
+      const found = Object.getOwnPropertyDescriptor(value, key);
+      for (const part of ["value", "get", "set"]) add(found[part], path + "." + String(key));
+    }
+  }
+  return [...seen];
+}`;
+
+test("nothing a Script can reach belongs to the process around it", () => {
+  // Every object made outside the context inherits this name.
+  Object.defineProperty(Object.prototype, "ofTheProcess", { value: true, configurable: true });
+  try {
+    const listed: Binding[] = [{ name: "items", value: { kind: "list", value: [{ kind: "integer", value: 1 }] } }, { name: "rate", value: { kind: "decimal", coefficient: "1", scale: 0 } }];
+    assert.deepEqual(run(`${reachable} reached(this, items).filter(([value]) => "ofTheProcess" in value).map(([, path]) => path).join()`, "result", listed), written({ kind: "string", value: "" }));
+    assert.deepEqual(run(`${reachable} reached(this).length > 500`), written({ kind: "boolean", value: true }));
+    for (const name of ["constructor", "ofTheProcess", "toString", "valueOf"]) {
+      assert.deepEqual(run(`this.${name} === Object.prototype.${name} && globalThis.${name} === Object.prototype.${name}`), written({ kind: "boolean", value: true }), name);
+    }
+  } finally {
+    Reflect.deleteProperty(Object.prototype, "ofTheProcess");
+  }
+});
+
+test("what a Script leaves behind is gone for the next one, wherever it writes it", () => {
+  const context: Binding[] = [{ name: "items", value: { kind: "list", value: [] } }];
+  // `kept` stands for the place: the first Script writes to it, the second one reads it.
+  for (const place of ["this", "globalThis", "this.constructor", "this.constructor.prototype", "this.toString", "this.__proto__", "Object.getPrototypeOf(this)", "Object.getPrototypeOf(Object.getPrototypeOf(this)) || this",
+    "Object.prototype", "Function.prototype", "this.constructor.constructor.prototype", "items.constructor.prototype", "Array.prototype", "Error", "Error.prototype", "Promise.prototype", "(() => { const loading = import('x'); loading.catch(() => undefined); return loading; })().constructor.prototype",
+    "(async () => 0).constructor.prototype", "(function* () {}).constructor.prototype", "Math", "JSON", "Reflect", "Atomics", "Intl", "Intl.DateTimeFormat.prototype", "Symbol.for('kept').constructor.prototype", "RegExp.prototype",
+    "FinalizationRegistry", "FinalizationRegistry.prototype", "WeakRef.prototype", "eval", "(() => { try { null.x; } catch (error) { return error.constructor.prototype; } })()",
+    "(() => { try { undefined(); } catch (error) { return error.constructor.constructor.prototype; } })()"]) {
+    assert.deepEqual(run(`(${place}).leftBehind = 1; (${place}).leftBehind`, "result", context), written({ kind: "integer", value: 1 }), place);
+    assert.deepEqual(run(`typeof (${place}).leftBehind + typeof ({}).leftBehind + typeof (() => 0).leftBehind`, "result", context), written({ kind: "string", value: "undefinedundefinedundefined" }), place);
+  }
+  for (const [leaves, reads, value] of [
+    ["var a = 1; let b = 2; const c = 3; class D {} function e() {} f = 4", "[typeof a, typeof b, typeof c, typeof D, typeof e, typeof f].join()", "undefined,undefined,undefined,undefined,undefined,undefined"],
+    ["/(secret)/.exec('a secret'); RegExp.$1", "RegExp.$1 + RegExp.lastMatch + RegExp.input", ""],
+    ["Error.stackTraceLimit = 1; Error.prepareStackTrace = () => 'mine'", "[Error.stackTraceLimit, typeof Error.prepareStackTrace, new Error().stack === 'mine'].join()", "10,undefined,false"],
+    ["Math.max = () => 9; Array.prototype.map = 1; JSON.stringify = 1; delete Object.keys; Date.now = () => 1", "[Math.max(1, 2), typeof [].map, typeof JSON.stringify, typeof Object.keys, Date.now() > 1].join()", "2,function,function,function,true"],
+    ["Object.freeze(Object.prototype); Object.freeze(Array.prototype); Object.freeze(globalThis)", "[Object.isFrozen(Object.prototype), Object.isFrozen(Array.prototype), Object.isFrozen(this)].join()", "false,false,false"],
+  ] as const) {
+    run(leaves);
+    assert.deepEqual(run(reads), written({ kind: "string", value }), leaves);
+  }
+  assert.equal("leftBehind" in {}, false, "nor for the process around them");
+});
+
+test("nothing of a Script goes on after its evaluation, so what it began to import never answers it", async () => {
+  run("import('node:fs').catch(() => { for (;;); }); (async () => { try { await import('x'); } finally { for (;;); } })(); 1");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(run("price"), written({ kind: "integer", value: 3 }));
+});
+
+test("a FinalizationRegistry is there with everything it has but the calls of its callback, and leads to no other one", () => {
+  for (const [source, value] of [
+    ["typeof FinalizationRegistry + FinalizationRegistry.name + FinalizationRegistry.length", "functionFinalizationRegistry1"],
+    ["FinalizationRegistry.prototype.constructor === FinalizationRegistry && new FinalizationRegistry(() => 0).constructor === FinalizationRegistry", "true"],
+    ["Object.getOwnPropertyDescriptor(globalThis, 'FinalizationRegistry').enumerable || Object.keys(FinalizationRegistry.prototype).length > 0", "false"],
+    ["const registry = new FinalizationRegistry(() => 0), token = {}; registry.register({}, 1, token); [registry instanceof FinalizationRegistry, registry.unregister(token), registry.unregister(token), String(registry)].join()", "true,true,false,[object FinalizationRegistry]"],
+    ["class Mine extends FinalizationRegistry { hold(value) { return this.register(value, 1); } } const mine = new Mine(() => 0); [mine instanceof Mine, mine instanceof FinalizationRegistry, typeof mine.hold({})].join()", "true,true,undefined"],
+    ["[() => FinalizationRegistry(() => 0), () => new FinalizationRegistry(), () => new FinalizationRegistry({}), () => { const held = {}; new FinalizationRegistry(() => 0).register(held, held); }]" +
+      ".map((fails) => { try { fails(); return 'none'; } catch (error) { return error.constructor === TypeError; } }).join()", "true,true,true,true"],
+  ] as const) assert.deepEqual(run(`String(${/^(?:const|class)/u.test(source) ? `eval(${JSON.stringify(source)})` : source})`), written({ kind: "string", value }), source);
 });
 
 test("the built-ins of later editions are taken out, so calling one fails as on GraalJS 21.3.12", () => {
@@ -143,10 +283,25 @@ test("the built-ins of later editions are taken out, so calling one fails as on 
   }
 });
 
-test("an exception, a syntax error or the timeout is the effect's technical failure", () => {
-  for (const source of ["throw new Error('x')", "while (true) {}", "unknownName", "'use strict'; (", "throw 1"]) {
+test("an exception, a syntax error or the timeout is the effect's technical failure, by a code that holds no word of the Script's", () => {
+  for (const source of ["throw new Error('x')", "unknownName", "'use strict'; (", "throw 1", "throw null"]) {
     assert.deepEqual(run(source), technicalFailure, source);
   }
+  const late = { ...technicalFailure, scriptFailure: "script-time-exceeded" };
+  for (const source of ["while (true) {}", "try { while (true) {} } catch (e) { 1 }", "function again() { Promise.resolve().then(again); } again()"]) assert.deepEqual(run(source), late, source);
+});
+
+test("nothing a Script throws is read outside its time, which no accessor, Proxy or text of it can outlast", () => {
+  const forever = "{ for (;;); }";
+  const started = performance.now();
+  for (const source of [`throw { toString() ${forever} }`, `throw Object.defineProperty(new Error(), "code", { get() ${forever} })`,
+    `throw Object.defineProperty(new Error(), "stack", { get() ${forever} })`, `Error.prepareStackTrace = () => ${forever}; throw new Error()`,
+    `throw new (class extends Error { get name() ${forever} })()`, `throw new Proxy(new Error(), { get() ${forever}, getPrototypeOf() ${forever} })`,
+    `throw Object.setPrototypeOf(new Error(), new Proxy({}, { get() ${forever}, getPrototypeOf() ${forever} }))`,
+    "const { proxy, revoke } = Proxy.revocable({}, {}); revoke(); throw proxy", "throw 'x'.repeat(2 ** 28)"]) {
+    assert.deepEqual(run(source), technicalFailure, source);
+  }
+  assert.ok(performance.now() - started < 5_000);
 });
 
 test("the format is read ignoring ASCII case, and any other language is a host refusal", () => {

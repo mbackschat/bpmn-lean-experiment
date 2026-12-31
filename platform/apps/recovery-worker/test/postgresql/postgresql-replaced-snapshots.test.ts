@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, afterEach, before, beforeEach, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { unansweredGraceMs } from "@bpmn-lean/platform-operate";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
@@ -172,25 +173,35 @@ if (baseUrl === undefined) {
     }
   });
 
-  test("readers see a whole list while rounds are replaced and deleted under them", async () => {
+  test("readers see a whole list while rounds are replaced and deleted under them", async (context) => {
     await start(...Array.from({ length: 10 }, (_, index) => `host-${String(index)}`));
+    // Without a pause the five keep the database so busy that the rounds they are to meet hardly get their turn.
+    const breath = async () => await delay(5);
     for (const list of lists()) {
       await turn(list);
       let over = false;
       const readers = Array.from({ length: 3 }, async () => {
         let reads = 0;
-        for (; !over; reads += 1) assert.equal((await list.read()).told.length, 10, list.name);
+        for (; !over; reads += 1) {
+          assert.equal((await list.read()).told.length, 10, list.name);
+          await breath();
+        }
         return reads;
       });
       const cleaners = Array.from({ length: 2 }, async () => {
-        while (!over) await clean(list, 13);
+        while (!over) {
+          await clean(list, 13);
+          await breath();
+        }
       });
       try {
         for (let count = 0; count < 25; count += 1) await round(list);
       } finally {
         over = true;
       }
-      for (const reads of await Promise.all(readers)) assert.ok(reads > 0);
+      const reads = await Promise.all(readers);
+      for (const own of reads) assert.ok(own > 0);
+      context.diagnostic(`${list.name}: ${reads.join(", ")} reads`);
       await Promise.all(cleaners);
       await cleanUp(list);
       assert.equal((await rounds(list)).length, 1);

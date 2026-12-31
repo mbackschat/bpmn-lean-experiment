@@ -109,7 +109,12 @@ In local mode the server asks the engine every 30 seconds, for the first time 30
 - It asks for an open instance whose model has a Call Activity in every round, for any other only until its steps were read once, and for one that ended since the last round once more.
 - Without news that is one Query and one Describe an instance, so 100 of each in half a minute with 100 such instances. A round asks for 100 at most, and more take turns: with 1,000 a key comes within five minutes.
 - No list and no request waits for it. A look at a list asks the engine nothing more than before.
+- A Query costs more where no Worker has the instance in memory any more: one of them then replays its history first, and a long history takes correspondingly long.
 - A round ends early where Temporal gives no answer for ten instances at once, and the next one goes on. A key whose steps Temporal has deleted by then stays unknown.
+
+## What a proxy may log
+
+The platform's own logs name the path of a request without its query. A proxy in front of it may log the whole address, and a search or filter has there what a person typed, as in `GET /api/v1/work-tasks?find=…`, `GET /api/v1/incidents?find=…` and `GET /api/v1/process-instances?businessKey=…`. An open page repeats the first two by itself, the one of the tasks every five seconds. A search can hold a business key or the name of a task, so let the proxy leave out the query, or treat its log as you treat the platform's data.
 
 ## Limits of long use
 

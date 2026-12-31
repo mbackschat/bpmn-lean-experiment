@@ -1,13 +1,13 @@
 /** Repeated repairs of one failed step, through both local stores and the kernel, which opens a new incident generation at each failure. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { IncidentAuditEventFactory, SqliteIncidentAuditRepository } from "@bpmn-lean/platform-audit";
-import { incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
+import { decodePublicIncidentSnapshot, incidentAuditSubjectColumns } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import {
   BpmnEngineGateway,
@@ -26,6 +26,7 @@ import {
   SqliteProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 import type { IncidentActionRequest, IncidentOperationSubmission } from "@bpmn-lean/platform-operate";
+import { createStderrInternalFailureReporter } from "@bpmn-lean/platform-server";
 
 const operator = { actorId: "operator" };
 const processId = "Process_Repair";
@@ -33,18 +34,25 @@ const elementId = "ServiceTask_Record";
 const semanticProfile = "test-incident";
 /** A failed run opens an incident at once, which Retry or Cancel resolves, under the schedule admission needs beside it. */
 const relations = ["CIB-EXT-0013", "CIB-OP-0009", "CIB-OP-0016"];
-const source = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
+const model = (step: string) => new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
   id="Definitions_Repair" targetNamespace="https://bpmn-lean.local/platform/incident-generations">
   <bpmn:process id="${processId}" isExecutable="true">
     <bpmn:startEvent id="StartEvent_1"/>
     <bpmn:serviceTask id="${elementId}" implementation="urn:bpmn-lean:effect:probe-v1"
-      camunda:delegateExpression="\${bpmnLeanEffectHandler}"/>
+      camunda:delegateExpression="\${bpmnLeanEffectHandler}">${step}</bpmn:serviceTask>
     <bpmn:endEvent id="EndEvent_1"/>
     <bpmn:sequenceFlow id="Flow_StartToService" sourceRef="StartEvent_1" targetRef="${elementId}"/>
     <bpmn:sequenceFlow id="Flow_ServiceToEnd" sourceRef="${elementId}" targetRef="EndEvent_1"/>
   </bpmn:process>
 </bpmn:definitions>`);
+
+/** The step is given the variable, a text of the model and a number, by names and values that are easy to find again. */
+const inputs = `<bpmn:extensionElements><camunda:inputOutput>
+  <camunda:inputParameter name="secretCustomer">\${secretOrder}</camunda:inputParameter>
+  <camunda:inputParameter name="secretNote">secret-in-the-model</camunda:inputParameter>
+  <camunda:inputParameter name="secretThird">secret-third</camunda:inputParameter>
+</camunda:inputOutput></bpmn:extensionElements>`;
 
 type Submit = (request: IncidentOperationSubmission) => Promise<unknown>;
 
@@ -200,6 +208,35 @@ test("a repair that never reached the engine is not applied to the later failure
   });
 });
 
+test("a step with input values is repaired and cancelled as any other, and neither a value nor a name of one gets out of the engine", async () => {
+  for (const [last, interaction] of [["retry-2", retry(2)], ["cancel-2", cancel(2)]] as const) {
+    await withPlatform(async (platform) => {
+      const given = await platform.givenToStep();
+      assert.equal(JSON.stringify(given).split("secret-in-the-start").length, 2);
+      await platform.fail();
+      const { incidents, unsupportedIncidents } = await platform.list();
+      assert.deepEqual([incidents.map(({ incident }) => incident.effect.withheldInputs), unsupportedIncidents], [[3], undefined]);
+      assert.deepEqual(incidents[0]?.availableInteractions, [retry(1), cancel(1)]);
+      platform.intercept(async (request, submit) => {
+        await submit(request);
+        throw new Error("the answer was lost");
+      });
+      assert.equal(await platform.act("retry-1", retry(1)), "indeterminate");
+      platform.intercept((request, submit) => submit(request));
+      assert.deepEqual(await platform.givenToStep(), given, "a Retry sends the same values again");
+      await platform.fail();
+      assert.equal(await platform.act("retry-1", retry(1)), "committed");
+      assert.equal(await platform.act(last, interaction), "committed");
+      assert.deepEqual(await platform.openGenerations(), []);
+      const recorded = await platform.recorded();
+      assert.deepEqual(recorded.map(([, , , outcome]) => outcome), ["reserved", "indeterminate", "committed", "reserved", "committed"]);
+      const stored = await platform.storedBytes();
+      assert.ok(platform.lines.length > 0 && stored.filter((bytes) => bytes.includes(elementId)).length >= 2, "there is something to look through");
+      for (const text of [JSON.stringify([incidents, recorded, platform.submitted]), ...platform.lines, ...stored]) assert.doesNotMatch(text, /secret/iu);
+    }, inputs);
+  }
+});
+
 function retry(generation: number): IncidentActionRequest {
   return { kind: "retryIncident", incidentId: incidentId(generation) };
 }
@@ -212,10 +249,10 @@ function incidentId(generation: number) {
   return { effectId: { processInstanceId: "repaired", elementId, activation: 1 }, generation };
 }
 
-async function withPlatform(run: (platform: Awaited<ReturnType<typeof startPlatform>>) => Promise<void>): Promise<void> {
+async function withPlatform(run: (platform: Awaited<ReturnType<typeof startPlatform>>) => Promise<void>, step = ""): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), "bpmn-lean-incident-generations-"));
   try {
-    const platform = await startPlatform(directory);
+    const platform = await startPlatform(directory, model(step));
     try {
       await run(platform);
     } finally {
@@ -227,7 +264,7 @@ async function withPlatform(run: (platform: Awaited<ReturnType<typeof startPlatf
 }
 
 /** One started instance on the kernel in memory, and Product 2's incident services over their two database files. */
-async function startPlatform(directory: string) {
+async function startPlatform(directory: string, source: Uint8Array) {
   const { host } = createMemoryEngineHostRuntime({ taskQueue: "incident-generations", now: () => 1_000 });
   const sha256 = createHash("sha256").update(source).digest("hex");
   const definitions = new BpmnEngineGateway({
@@ -235,7 +272,7 @@ async function startPlatform(directory: string) {
   });
   const version = { bytes: source, resources: [], sourceId: "repair", expectedSha256: sha256, semanticProfile, expectedProcessId: processId, version: 1 };
   assert.equal((await definitions.registerDefinitionVersion(version)).status, DefinitionRegistrationStatus.Registered);
-  const started = await definitions.startDefinitionVersion({ ...version, processInstanceId: "repaired", initialVariables: [] });
+  const started = await definitions.startDefinitionVersion({ ...version, processInstanceId: "repaired", initialVariables: [{ name: "secretOrder", value: { kind: "string", value: "secret-in-the-start" } }] });
   assert.equal(started.status, DefinitionStartStatus.Started);
   const locator = new BpmnProcessWorkGateway(host).canonicalLocator("repaired");
 
@@ -254,6 +291,8 @@ async function startPlatform(directory: string) {
   };
   let events = 0;
   let failures = 0;
+  const lines: string[] = [];
+  const log = createStderrInternalFailureReporter((line) => { lines.push(line); });
   const open = () => {
     const processes = new SqliteProcessInstanceRepository(join(directory, "operate.sqlite"));
     const actions = new SqliteIncidentActionRepository(join(directory, "operate.sqlite"));
@@ -261,7 +300,7 @@ async function startPlatform(directory: string) {
     const outbox = new IncidentActionAuditOutboxService(actions, audit);
     const aggregation = new IncidentAggregationService({ repository: processes, gateway, hasUnrecordedInstances: async () => false, reportUnread: (failure) => assert.fail(failure) });
     const mutations = new IncidentMutationService({
-      reportFailure: () => undefined,
+      reportFailure: (error) => { log({ route: "Incidents", method: "POST", path: "/api/v1/incidents", error }); },
       aggregation, repository: actions, gateway, outbox,
       auditEvents: new IncidentAuditEventFactory({
         generateId: () => `event-${events += 1}`,
@@ -275,14 +314,27 @@ async function startPlatform(directory: string) {
     };
   };
   let services = open();
-  await services.processes.recordConfirmed({ instance: instance(sha256), locator });
+  await services.processes.recordConfirmed({ instance: instance(sha256, source.byteLength), locator });
 
+  const workflowId = decodeURIComponent(locator.slice("bpmn-process:".length));
   return {
     submitted,
+    /** What the platform's failure log was told. */
+    lines,
+    /** The arguments of the open step, as the engine hands them to its handler. */
+    givenToStep: async () => {
+      const { view } = await host.processes.hostView(workflowId);
+      const ends = view?.openWaits[0]?.ends;
+      assert.ok(ends?.by === "host" && ends.input === "effectResult");
+      return ends.effect.arguments;
+    },
+    list: async () => decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(await services.aggregation.currentSnapshot()))),
+    /** Every file of the two stores, by its bytes. */
+    storedBytes: async () => await Promise.all((await readdir(directory)).map(async (name) => (await readFile(join(directory, name))).toString("latin1"))),
     intercept: (next: typeof intercepted) => { intercepted = next; },
     /** The step's handler fails technically, which opens the next generation. */
     fail: async () => {
-      const failure = await host.processes.arrive(decodeURIComponent(locator.slice("bpmn-process:".length)), {
+      const failure = await host.processes.arrive(workflowId, {
         kind: "effectResult", commandId: `fail-${failures += 1}`, outcome: { kind: "technicalFailure" },
         occurrence: incidentId(1).effectId,
       });
@@ -320,13 +372,13 @@ async function startPlatform(directory: string) {
   };
 }
 
-function instance(sha256: string): PublicProcessInstanceIdentity {
+function instance(sha256: string, byteLength: number): PublicProcessInstanceIdentity {
   return {
     processInstanceId: "repaired",
     definition: {
       processId,
       version: 1,
-      source: { kind: "bpmnSource", id: "repair", sha256, byteLength: source.byteLength, declaredEncoding: "UTF-8", decodedAs: "UTF-8" },
+      source: { kind: "bpmnSource", id: "repair", sha256, byteLength, declaredEncoding: "UTF-8", decodedAs: "UTF-8" },
       semanticProfile,
       startCapabilities: { messageStarts: [], timerStarts: [] },
       sourceOverlay: null,

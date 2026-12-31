@@ -81,7 +81,7 @@ type EngineIncidentObservationResult =
 
 `observed` may contain zero incidents and exists only for semantic status `running`. `closed` requires a retained instance of the addressed Process identity that ended by BPMN, or that stopped without a BPMN end because the engine halted it or its execution was ended outside the engine (owner, 2026-12-27). It tells only that nothing more can happen to an incident of the instance, not which of the two it was; the execution publication names the reason of a stop ([host publication](kernel/semantics/PUBLICATION-AND-OBSERVATION-SEMANTICS-SPEC.md#host-publication)). Operate also records its own registration as closed, without this answer, once it retains the execution to that end or stop, because the retained end proves it. Host absence, past the retention period included, is `unknown`; transient not-started state, transport failure, or integrity uncertainty is `unavailable`. Product 1 interprets the stored opaque locator and validates the Query and existing content-bound Retry/Cancel results. It exposes no Workflow ID, Run ID, Task Queue, history field, Activity attempt, or locator.
 
-The Workflow Query is registered for every admitted profile so ordinary confirmed instances return an empty observed set. Product 2 accepts incidents only in the two graduated M4 profiles and requires their exact payload-free effect shape. An incident outside that shape is told as a notice, never narrowed; presenting one needs a change of this specification.
+The Workflow Query is registered for every admitted profile so ordinary confirmed instances return an empty observed set. Product 2 presents an incident of an effect with or without input values, of which it tells [the number alone](#input-values-of-a-step). An incident it cannot present is told as a notice; presenting one needs a change of this specification.
 
 ## Public incident contract
 
@@ -106,8 +106,13 @@ type PublicEffectIncident = DeepReadonly<{
   effect: {
     id: PublicEffectOccurrenceId;
     descriptor: { protocol: string; operation: string };
-    arguments: [];
+    /** How many input values the step was given; neither a value nor a name of one is told. */
+    withheldInputs: number;
   };
+  /** Present exactly when the step is a Script. */
+  script?: true;
+  /** Present exactly when the engine told besides how the Script failed. */
+  scriptFailure?: "scriptEnded" | "scriptLost" | "scriptMemory" | "scriptName" | "scriptThrew" | "scriptTime";
 }>;
 
 type PublicRetryIncidentInteraction = DeepReadonly<{
@@ -213,7 +218,7 @@ The work list and the incident list cover every registration that is not known t
 
 `PLATFORM_MAX_WORK_PROCESSES` changes the 100 of the local work list. An instance that ended is dropped from a shared list as soon as its registration says so, and from a local list when it is asked again.
 
-Each list shows at most 500 of each kind of its entries, that is of tasks, of incidents and of held steps, and counts the others in `omittedTasks`, `omittedIncidents` and `omittedHeldSteps`. The page says how many of how many it shows. `PLATFORM_MAX_WORK_TASKS` changes the number of tasks. An entry that is only counted appears when others before it are done. Until then nobody finds it here, because the lists have no search; whoever has its link can open it and act on it. Notices are shown without a limit. Of the instances that could not be read [at most 100](#instances-a-list-could-not-read) are named.
+Each list shows at most 500 of each kind of its entries, that is of tasks, of incidents and of held steps, and counts the others in `omittedTasks`, `omittedIncidents` and `omittedHeldSteps`. The page says how many of how many it shows. `PLATFORM_MAX_WORK_TASKS` changes the number of tasks. An entry that is only counted appears when others before it are done. Until then [the search above the list](#finding-an-incident-or-a-held-step) finds it, and whoever has its link can open it and act on it. Notices are shown without a limit. An incident of a step with input values is one of the 500 and no notice, so beyond them it is counted like any other. Of the instances that could not be read [at most 100](#instances-a-list-could-not-read) are named.
 
 Which entries are shown:
 
@@ -221,6 +226,16 @@ Which entries are shown:
 - **Incidents and held steps** are those of the instances registered first. Those shown stand in the order of their identities.
 
 So an instance registered later never takes the place of an entry that waits with the same priority. The age is that of the instance and not of the entry, because the engine does not publish since when a task is open: a new task of an older instance goes before. Only as many can do that as there are older instances, so nothing waits for ever behind them. A task with a higher priority always goes before.
+
+### Finding an incident or a held step
+
+Decided 2026-12-31. The field "Find an incident or held step" works as [the one above the tasks](BPM-PLATFORM-HUMAN-WORK-SPEC.md#finding-a-task) does, on the server, among all entries before the cut to 500, and in the address of the page. Every word must occur in the step's element ID, the process ID, or the ID of the started instance or the called one the step belongs to.
+
+- It finds incidents, held steps and the incidents that cannot be shown. The result counts the last apart: "Found: 1 incident. 1 more match stands under “Open incidents that cannot be shown here”." The other parts of the page, untaken steps included, stay as they are, and the field says that they are not searched.
+- The name of a step finds nothing here, because the engine publishes an incident with the step's ID alone. An answer without a match says so: "Names of steps are not searched here. Use the step ID from the BPMN model."
+- A business key finds nothing here, because this list shows none. An answer without a match says so and names the way: find the instance by its key under Process instances, then search here by its ID.
+- An incident is published without a message or any text of its failure, so there is none to search.
+- A release of a held step that was refused, or whose outcome is unknown, looks at the whole list afterwards. That the hold is not among the matches would not prove that it is over.
 
 ### One entry without the list
 
@@ -251,9 +266,27 @@ An old reading decides nothing. Every action and every opened entry goes [by its
 
 ### Incidents Product 2 cannot present
 
-The engine admits incidents this contract cannot carry: of an asynchronous job, of a Timer, of an effect with arguments, of a called Process, and of a Multi-Instance Activity as a whole. One such incident does not keep the others from the list (owner, 2026-12-27). The snapshot carries `unsupportedIncidents` exactly when there is one, and each entry holds only the hosting instance, the Process instance and element of the step, and one fixed reason: `job`, `timer`, `effectArguments`, `calledProcess` or `occurrenceRole`. It holds no value of the incident and offers no action. The page lists the entries below the incidents, each with its reason in words, and never calls the list empty while there is one. Two equal entries are two open incidents of one step.
+The engine admits incidents this contract cannot carry: of an asynchronous job, of a Timer, of a called Process, and of a Multi-Instance Activity as a whole. One such incident does not keep the others from the list (owner, 2026-12-27). The snapshot carries `unsupportedIncidents` exactly when there is one, and each entry holds only the hosting instance, the Process instance and element of the step, and one fixed reason: `job`, `timer`, `calledProcess` or `occurrenceRole`. The notice of a failed Script carries `scriptFailure` as an incident does, and the page then shows [why the Script stopped](#why-a-script-stopped) in place of the reason. A notice holds no value of the incident and offers no action. The page lists the entries below the incidents, each with its reason in words, and never calls the list empty while there is one. Two equal entries are two open incidents of one step.
 
 The gateway's [entry-facts.ts](../platform/foundation/engine-gateway/src/entry-facts.ts) alone decides what is presented, for incidents and for User Tasks. A test holds it to the engine's published schema, so a new kind of incident fails the test until it has a reason. A list shows all notices. In shared mode they count toward the number of entries that is stored for one instance, for the reader as for the writer. A notice is told only of an entry that follows the engine's published schema: the engine API reads each task and incident whole, and every other wait by its identity and form, before anything is decided about it ([open-waits.ts](../packages/engine-api/src/open-waits.ts)). A state that does not follow the schema is `unreadable`, for the work list as for the incident list, and never a notice, an empty list or a closed instance. The list goes on without that instance and [says so](#instances-a-list-could-not-read); the operator log of the server names the instance and the damaged place once, when the instance begins to be missing. An engine that does not answer is `unavailable` instead.
+
+### Input values of a step
+
+A Service Task can be given input values, and a Script is given every variable in sight. An incident of such a step has its Retry and its Cancel like any other. A Retry names the incident alone, and the engine calls the step again with the values that it was first given, which the platform neither needs nor asks for.
+
+`withheldInputs` says how many there are, and the page says beside the actions: "This step was given 3 input values. They are not shown here. Retry sends the same values again." Of a Script the last sentence is part of [what the page says about it](#why-a-script-stopped). Neither a value nor a name of one is in an answer, the stored list, an action, its audit or a log, since either can hold data of the instance that whoever repairs it may not see.
+
+A stored action holds the incident without that number, without `script` and with `arguments: []`, whether the step had input values or not. This is the form of every earlier release, so a repeat of an action from before the number was told is recognized, and a recovery Worker of either release can finish it.
+
+### Why a Script stopped
+
+An incident, a notice and a held step of a Script each say in one or two sentences what happened and what to change. The engine tells it in fixed words only, so the pages never show a text of the Script, of its error or of a value; the sentence for a thrown error says that the text is not shown and why.
+
+A Script that failed before the engine kept reasons has none. Its incident still says `script: true`, so the page speaks of no handler, and it reads: "The script failed, and the reason is not known, because the engine did not keep it at that time. If the script fails again after a Retry, the reason stands here."
+
+A Script is given the values that its step began with. So no sentence asks to correct a variable and try again: that does not help. The pages name what does: cancel the Process instance, correct the model, deploy it and start again. Only two causes say when another attempt can end differently: the time limit, if the computer was overloaded, and a process that was ended from outside, if the computer has more free memory by then. A Retry or one more attempt runs the same Script again and calls no handler, so the warning about a write that happens twice and about the handler's idempotency key is shown for a step alone whose handler had answered or failed. Where nothing had arrived, a Timer or an asynchronous step had come due and no handler was called, so the page says that one more attempt calls none again.
+
+The incident of a Script offers Retry and Cancel, with variables in sight or without. Only a Script in a called Process or one that belongs to a Multi-Instance Activity as a whole fails as [a notice](#incidents-product-2-cannot-present) without either; its way out is to cancel the whole instance under Process instances.
 
 ### Held steps
 
@@ -275,8 +308,11 @@ type PublicHeldStep = DeepReadonly<{
     heldAt: string;
     reason:
       | "answerRefused" | "answerTooLarge" | "answerUnreadable" | "limitReached"
-      | "scriptLanguage" | "stepFailed" | "unknown";
+      | "scriptEnded" | "scriptHostObject" | "scriptLanguage" | "scriptLost" | "scriptMemory" | "scriptName"
+      | "scriptResult" | "scriptThrew" | "scriptTime" | "scriptValue" | "stepFailed" | "unknown";
     received: "answer" | "failure" | "none" | "unknown";
+    /** Present exactly when the step is a Script. */
+    script?: true;
   };
 }>;
 
@@ -288,7 +324,7 @@ type PublicReleaseHeldStepInteraction = DeepReadonly<{
 
 The snapshot carries `heldSteps` exactly when a step is held, ordered by hosting Process-instance ID and number. Each entry tells the Process, the step, since when, the reason and what had arrived; it never holds a value or a text of the step's handler. Held steps count toward the ceilings of the incidents, in all and per instance. Whoever may not read the incidents may not read or release a held step either, and receives the same 403.
 
-The one operation is to allow the step one more attempt. It calls the handler again, so a write outside the Process can happen again; the button's text, the note beside it and the confirmation say so, in the words used for a [repeated repair](#repeated-repairs). The call has the same idempotency key, so the note also says that a handler which keeps its answers under that key brings the same unusable answer until the kept one is repaired too, and the confirmation repeats it. If the engine cannot use that attempt either, the step is held again under a new number.
+The one operation is to allow the step one more attempt. For a [Script](#why-a-script-stopped) it runs the Script again. For any other step it calls the handler again, so a write outside the Process can happen again; the button's text, the note beside it and the confirmation say so, in the words used for a [repeated repair](#repeated-repairs). The call has the same idempotency key, so the note also says that a handler which keeps its answers under that key brings the same unusable answer until the kept one is repaired too, and the confirmation repeats it. If the engine cannot use that attempt either, the step is held again under a new number.
 
 The release is an action like Retry and Cancel: it is stored and audited before it is sent, and an answer says only what it proves. That the hold is over proves that no such hold stands now, not that nothing was allowed: another release may have used it, or this one where the engine no longer remembers it.
 
@@ -916,7 +952,7 @@ Wall-clock insertion order is platform audit order, never semantic execution ord
 
 The public routes are:
 
-- `GET /api/v1/incidents` for one complete current authorized snapshot;
+- `GET /api/v1/incidents` for one complete current authorized snapshot, with `?find=` for [the incidents and held steps in it that match](#finding-an-incident-or-a-held-step);
 - `GET /api/v1/incidents/{processInstanceId}/{elementId}/{activation}/generations/{generation}` for one exact current incident;
 - `PUT /api/v1/incident-actions/{actionId}` with one strict `IncidentActionRequest`;
 - `GET /api/v1/incident-audit` with exact optional filters and cursor;
@@ -967,7 +1003,7 @@ Snapshot list accepts only its list union, detail adds only `notFound`, action a
 
 The primary navigation label `Process instances` becomes `Operations`. Its content owns three React Aria tabs: Process instances, Incidents, and Audit. The existing M2 search remains the Process instances tab without changing its API or semantics.
 
-The Incidents tab opens on the responsive collection. A row contains Process ID, Process-instance ID, Service Task element ID, activation, generation, and available action labels, but no mutation control. Selecting it replaces the collection with a full-width detail. Overview shows exact public identity, effect descriptor, and currently published actions. Diagram uses the existing definition presentation route and highlights the exact effect element. Audit shows retained platform action facts for that incident. Back returns focus to the exact row when present or the collection heading otherwise.
+The Incidents tab opens on the responsive collection. A row contains Process ID, Process-instance ID, step, activation, generation, and available action labels, but no mutation control. While the list holds an incident of a Script, a further column says why each step stopped. Selecting it replaces the collection with a full-width detail. Overview shows exact public identity, effect descriptor, how many input values the step was given, for a Script why it stopped and what a Retry does, and currently published actions. Diagram uses the existing definition presentation route and highlights the exact effect element. Audit shows retained platform action facts for that incident. Back returns focus to the exact row when present or the collection heading otherwise.
 
 The top-level Audit tab is a paged platform-event collection, not an incident-state view. It shows Recorded at, actor, hosting Process instance, complete incident occurrence, action kind, and outcome; it offers the exact audit request filters, loading, empty, error, and next-page states. Its copy states that rows record platform actions and do not prove that an incident is currently open. Applying filters moves focus to the results heading or empty/error status. Paging appends in insertion order and moves focus to the first newly appended row; if no row is added, focus moves to the collection status. It reuses the shared responsive collection/card contract with no horizontal scrolling at the two governed desktop widths.
 
@@ -990,7 +1026,7 @@ The smallest executable witness starts two Product 2-confirmed instances through
 ## Required evidence
 
 1. Direct, Timer Schedule, and Message Start registrations retain their exact locator and remain separately addressable; replacing a Schedule execution locator with its configured base fails. A fully acknowledged pre-M4 registration is bootstrapped, a partial bootstrap failure converges after restart, and identity or locator drift fails startup.
-2. The dedicated Query returns current incident and interaction bytes from one committed state; trace use, missing or duplicate interactions, reordered Cancel-before-Retry, cross-incident identity, and Stage 1 Cancel synthesis fail; an incident with effect arguments is told as a notice.
+2. The dedicated Query returns current incident and interaction bytes from one committed state; trace use, missing or duplicate interactions, reordered Cancel-before-Retry, cross-incident identity, and Stage 1 Cancel synthesis fail; an incident of a step with input values tells their number and none of them.
 3. The aggregate distinguishes active zero-incident, active incident, closed, unknown, unavailable, unreadable, recovered indeterminate, and both configured ceilings; an unresolved registration is told beside the incidents of the others.
 4. Unauthorized list, detail, action, and audit requests perform zero engine calls and zero writes; the exact configured group grants all four surfaces without changing M3 task authorization.
 5. Wrong generation, element-only matching, mismatched nested effect identity, generic cancellation without the published Cancel interaction, extra fields, and changed action content fail before an engine call.

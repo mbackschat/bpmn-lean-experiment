@@ -53,7 +53,8 @@ import type {
 import { browserFetch } from "./browser-fetch.ts";
 
 export type IncidentOperationsApi = Readonly<{
-  listIncidents(): Promise<PublicIncidentSnapshot>;
+  /** The list, or with `find` its matching incidents and held steps. */
+  listIncidents(find?: string): Promise<PublicIncidentSnapshot>;
   /** The instances the engine itself fails to carry on, which it is asked for with every call. */
   listFailingInstances(): Promise<PublicFailingInstances>;
   /** How many histories lack steps and how many may come to. */
@@ -111,8 +112,8 @@ export class IncidentOperationsApiClient implements IncidentOperationsApi {
     this.#fetch = fetcher ?? browserFetch;
   }
 
-  async listIncidents(): Promise<PublicIncidentSnapshot> {
-    const response = await this.#get(incidentsPath());
+  async listIncidents(find?: string): Promise<PublicIncidentSnapshot> {
+    const response = await this.#get(incidentsPath(find));
     const decoded = await decodeJson(
       response,
       decodeIncidentListApiResponse,

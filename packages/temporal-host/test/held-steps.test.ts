@@ -27,7 +27,7 @@ const heldIn = (view: HostView, from: Holds = held.noHolds): Holds => view.openW
 
 test("the next Run is handed each hold by the place of its work, and reads the same holds from the same state", () => {
   const holds = heldIn(effectUnderDeadline, { issued: 7, open: [] });
-  assert.deepEqual(held.heldSteps(holds).map(({ number, atMs, occurrence }) => [number, atMs, occurrence.elementId]), [[8, 5, "Task_Probe"], [9, 5, "Deadline"]]);
+  assert.deepEqual(held.heldSteps(holds, effectUnderDeadline, () => false).map(({ number, atMs, occurrence }) => [number, atMs, occurrence.elementId]), [[8, 5, "Task_Probe"], [9, 5, "Deadline"]]);
   const carried = held.carriedHolds(holds, new Map(), effectUnderDeadline);
   assert.deepEqual([carried.issued, carried.open], [9, [[0, 8, 5, "answerUnreadable", "answer"], [1, 9, 5, "answerUnreadable", "answer"]]]);
   assert.deepEqual(held.openedHolds(JSON.parse(JSON.stringify(carried)) as CarriedHolds, effectUnderDeadline), holds);

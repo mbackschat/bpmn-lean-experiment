@@ -1,8 +1,10 @@
 import { UnsupportedIncidentReason, UnsupportedTaskReason } from "@bpmn-lean/platform-contracts";
-import type { PublicUnsupportedEntry, PublicUnsupportedIncident, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
+import type { PublicUnsupportedEntry, PublicUnsupportedIncident, PublicUnsupportedTask, UnsupportedEntry, UnsupportedIncident } from "@bpmn-lean/platform-contracts";
 import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
+import { unshownHeadings } from "./list-search.ts";
+import { scriptEndText, scriptWithoutAttemptText } from "./script-end-texts.ts";
 import styles from "./unsupported-entries.module.css";
 
 const taskReasons: Readonly<Record<UnsupportedTaskReason, string>> = {
@@ -22,30 +24,33 @@ const taskRemedy = "Nobody can claim or complete them here. A program that knows
 
 const incidentReasons: Readonly<Record<UnsupportedIncidentReason, string>> = {
   [UnsupportedIncidentReason.CalledProcess]: "It is in a called Process",
-  [UnsupportedIncidentReason.EffectArguments]: "Its effect has input values",
   [UnsupportedIncidentReason.Job]: "An asynchronous step failed",
   [UnsupportedIncidentReason.OccurrenceRole]: "It belongs to a Multi-Instance Activity as a whole",
   [UnsupportedIncidentReason.Timer]: "A Timer failed",
 };
 
+/** Of a Script that failed the operator is told that instead, since it says what to change. */
+const incidentReason = ({ reason, scriptFailure }: UnsupportedIncident): string =>
+  scriptFailure === undefined ? incidentReasons[reason] : `${scriptEndText[scriptFailure]} ${scriptWithoutAttemptText}`;
+
 export function UnsupportedTasks({ entries }: Readonly<{ entries: readonly PublicUnsupportedTask[] }>) {
-  return <UnsupportedEntries entries={entries} reasons={taskReasons} heading="Open tasks that cannot be shown here" remedy={taskRemedy} />;
+  return <UnsupportedEntries entries={entries} reasonOf={({ reason }) => taskReasons[reason]} heading={unshownHeadings.tasks} remedy={taskRemedy} />;
 }
 
 export function UnsupportedIncidents({ entries }: Readonly<{ entries: readonly PublicUnsupportedIncident[] }>) {
-  return <UnsupportedEntries entries={entries} reasons={incidentReasons} heading="Open incidents that cannot be shown here" remedy="This application cannot retry them. You can cancel the Process instance under Operations, Process instances." />;
+  return <UnsupportedEntries entries={entries} reasonOf={incidentReason} heading={unshownHeadings.incidents} remedy="There is no action here for one of them alone. You can cancel the Process instance under Operations, Process instances." />;
 }
 
-type Row<Reason extends string> = Readonly<{ id: string; notice: PublicUnsupportedEntry<Reason> }>;
+type Row<Entry extends UnsupportedEntry<string>> = Readonly<{ id: string; notice: PublicUnsupportedEntry<Entry> }>;
 
 /** Two equal notices are two open entries of one step, so a row is named by its place. */
-function UnsupportedEntries<Reason extends string>({ entries, reasons, heading, remedy }: Readonly<{
-  entries: readonly PublicUnsupportedEntry<Reason>[];
-  reasons: Readonly<Record<Reason, string>>;
+function UnsupportedEntries<Entry extends UnsupportedEntry<string>>({ entries, reasonOf, heading, remedy }: Readonly<{
+  entries: readonly PublicUnsupportedEntry<Entry>[];
+  reasonOf: (entry: Entry) => string;
   heading: string;
   remedy: string;
 }>) {
-  const columns: readonly DataTableColumn<Row<Reason>>[] = [{
+  const columns: readonly DataTableColumn<Row<Entry>>[] = [{
     id: "processId", header: "Process ID", responsiveLabel: "Process ID",
     cell: ({ notice }) => <code>{notice.hostingInstance.definition.processId}</code>,
   }, {
@@ -61,7 +66,7 @@ function UnsupportedEntries<Reason extends string>({ entries, reasons, heading, 
     ),
   }, {
     id: "reason", header: "Reason", responsiveLabel: "Reason", cardWidth: DataTableCardWidth.Full,
-    cell: ({ notice }) => reasons[notice.entry.reason],
+    cell: ({ notice }) => reasonOf(notice.entry),
   }];
   return (
     <section className={styles.notices} aria-label={heading}>

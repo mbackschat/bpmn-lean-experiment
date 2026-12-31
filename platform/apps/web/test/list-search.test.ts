@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { PublicIncidentSnapshot, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
+
+import { validateOperationsSearch, validateWorkSearch } from "../src/navigation/route-search.ts";
+import { incidentSearchResult, taskSearchResult } from "../src/list-search.ts";
+
+const nothing: WorkTaskSnapshot = { tasks: [] };
+const unread = { causes: [{ cause: "unanswered", processInstances: 1, sinceEpochMs: 1 }] } as const;
+const aged = { processInstances: 1, ofProcessInstances: 2, oldestEpochMs: 1, nothingReadSinceEpochMs: null };
+
+test("an answer without a match is final only where everything was read, and never says that a task does not exist", () => {
+  const whole = taskSearchResult("4711", nothing);
+  assert.equal(whole.sentence, "No matches found in the open tasks that you can see.");
+  assert.equal(whole.reasons[0], "Tasks that somebody else has claimed are not shown.");
+  for (const [snapshot, reason] of [
+    [{ ...nothing, unread }, "Some Process instances could not be searched yet."],
+    [{ ...nothing, unrecordedInstances: true }, "Some Process instances could not be searched yet."],
+    [{ ...nothing, lostRecords: 1 }, "Some Process instances could not be searched yet."],
+    [{ ...nothing, aged }, "Some Process instances were read some time ago. Newer tasks may be missing."],
+    [{ ...nothing, unsearchedBusinessKeys: true }, "Business keys could not be searched just now."],
+  ] as const) {
+    const { sentence, reasons } = taskSearchResult("4711", snapshot);
+    assert.deepEqual([sentence, reasons[0]], ["No matches found so far.", reason]);
+  }
+  for (const { sentence, reasons } of [whole, taskSearchResult("4711", { ...nothing, unread })]) assert.doesNotMatch([sentence, ...reasons].join(" "), /exist|no such/iu);
+});
+
+test("a search among the incidents counts both kinds, and one without a match leads to the search by a business key", () => {
+  const [incident, held, hidden] = [[{}], [{}], [{}]] as unknown as [PublicIncidentSnapshot["incidents"], NonNullable<PublicIncidentSnapshot["heldSteps"]>, NonNullable<PublicIncidentSnapshot["unsupportedIncidents"]>];
+  assert.deepEqual(incidentSearchResult("a", { incidents: incident, omittedIncidents: 1, heldSteps: held }), { sentence: "Found: 2 incidents and 1 held step.", reasons: [] });
+  assert.equal(incidentSearchResult("a", { incidents: [], heldSteps: held }).sentence, "Found: 1 held step.");
+  assert.equal(incidentSearchResult("a", { incidents: [], unsupportedIncidents: hidden }).sentence, "Matches found only among the entries that cannot be shown.");
+  assert.equal(incidentSearchResult("a", { incidents: incident, unsupportedIncidents: hidden }).sentence, "Found: 1 incident. 1 more match stands under “Open incidents that cannot be shown here”.");
+  assert.equal(incidentSearchResult("a", { incidents: incident, heldSteps: held, unsupportedIncidents: [hidden[0], hidden[0]] }).sentence,
+    "Found: 1 incident and 1 held step. 2 more matches stand under “Open incidents that cannot be shown here”.");
+  assert.deepEqual(incidentSearchResult("4711", { incidents: [] }), {
+    sentence: "No matches found in the current incidents and held steps.",
+    reasons: ["Names of steps are not searched here. Use the step ID from the BPMN model.", "Business keys are not searched here. Find the instance by its key under Process instances, then search here by its ID."],
+  });
+  assert.equal(incidentSearchResult("4711", { incidents: [], unread }).sentence, "No matches found so far.");
+});
+
+test("only a search of several words is told that all of them must match", () => {
+  const told = (find: string) => taskSearchResult(find, nothing).reasons.includes("All words must match the same entry. Try fewer words.");
+  assert.deepEqual([told(" review "), told("review 4711")], [false, true]);
+});
+
+test("matches are counted with those behind the cut, and say where the keys were not searched", () => {
+  const tasks = [{}] as unknown as WorkTaskSnapshot["tasks"];
+  assert.deepEqual(taskSearchResult("a", { tasks }), { sentence: "1 task matches.", reasons: [] });
+  assert.equal(taskSearchResult("a", { tasks, omittedTasks: 1_499 }).sentence, "1,500 tasks match.");
+  const unsupportedTasks = [{}, {}] as unknown as NonNullable<WorkTaskSnapshot["unsupportedTasks"]>;
+  assert.equal(taskSearchResult("a", { tasks, unsupportedTasks }).sentence, "1 task matches. 2 more matches stand under “Open tasks that cannot be shown here”.");
+  assert.equal(taskSearchResult("a", { tasks, unsupportedTasks, unsearchedBusinessKeys: true }).sentence,
+    "1 task matches. 2 more matches stand under “Open tasks that cannot be shown here”. Business keys could not be searched just now.");
+  assert.equal(taskSearchResult("a", { tasks, unsearchedBusinessKeys: true }).sentence, "1 task matches. Business keys could not be searched just now.");
+});
+
+test("the address keeps a search beside the opened task", () => {
+  assert.deepEqual(validateWorkSearch({ find: "Prüfung 4711", task: "t", view: "form" }), { task: "t", view: "form", find: "Prüfung 4711" });
+  assert.deepEqual(validateWorkSearch({ find: "" }), {});
+  assert.deepEqual(validateOperationsSearch({ tab: "incidents", find: "Charge" }), { tab: "incidents", find: "Charge" });
+});

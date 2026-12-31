@@ -28,7 +28,7 @@ const taskId = {
 
 test("builds and matches every closed Work task route with percent-encoded identities", () => {
   assert.equal(workTasksPath(), "/api/v1/work-tasks");
-  assert.equal(matchWorkTasksPath(workTasksPath()), true);
+  assert.deepEqual(matchWorkTasksPath(workTasksPath()), {});
 
   const detail = workTaskPath(taskId);
   assert.equal(
@@ -79,7 +79,7 @@ test("rejects malformed paths, unsafe activations, fragments, and non-release qu
   );
   assert.throws(
     () => matchWorkTasksPath("/api/v1/work-tasks?private=value"),
-    /must not contain a query/u,
+    /must contain find alone/u,
   );
   assert.throws(
     () => matchWorkTaskCompletionPath(

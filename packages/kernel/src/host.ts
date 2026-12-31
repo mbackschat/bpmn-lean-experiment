@@ -103,10 +103,10 @@ import {
 } from "./state.js";
 import { messageTriggerChannel, resolve, type Resolved } from "./hooks.js";
 
-// The host records a step's failure and bounds the names it publishes as the kernel does; `Kernel/Host.lean` imports
+// The host records a step's failure, bounds the names it publishes and spells a called instance's identity as the kernel does; `Kernel/Host.lean` imports
 // `Hooks` and through it `State` publicly, so these are the host interface's in Lean too.
-export { nameWithinBound } from "./hooks.js";
-export { recorded } from "./state.js";
+export { nameWithinBound, publishedNameCharacters } from "./hooks.js";
+export { instanceText, recorded } from "./state.js";
 
 /**
  * What a program needs from its host. `maxConcurrentWaits` is `null` when the shape bounds nothing, which is every

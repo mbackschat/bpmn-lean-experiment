@@ -3951,6 +3951,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/script-task-javascript/name-undefined.cibseven-evidence.json",
+    "firstDifference": "trace[4].openWaits[0].detail.dueMs",
+    "owners": [
+      "CIB-EXT-0049"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/script-task-javascript/number-types.cibseven-evidence.json",
     "firstDifference": "trace[2].openWaits[0].detail.assignee",
     "owners": [

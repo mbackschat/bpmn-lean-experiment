@@ -239,7 +239,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     }
     if (chain.holds.open.some(({ work }) => work.key === key)) throw new TypeError("the work of a held step is not under way until its release");
     if (kind === ArrivalKind.Timer) return this.#settle(workflowId, chain, { kind, key, timer: wait.id, deadlineMs: hostWork(wait)!.dueMs! }, wait);
-    const usable = usableAnswer(this.port, outcome);
+    const usable = usableAnswer(this.port, outcome, this.port.scriptOf(chain.program, wait) !== null);
     return "cause" in usable ? this.#hold(chain, wait, usable.cause) : this.#settle(workflowId, chain, { kind, key, effect: wait.id, result: usable.result }, wait);
   }
 
@@ -381,7 +381,8 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const open = this.#open(workflowId, chain);
     // One start holds a Workflow ID here for good, so the ID names the life, and the population answers within the start.
     return pagedAnswer({ firstRunId: workflowId, startAnswered: chain.instance !== null, revision: chain.log.cursor.revision, view: chain.instance === null ? null : snapshotView(chain.instance.view), halt,
-      owed: chain.instance === null || open ? null : owedSignals(this.#held(workflowId, chain)), holds: open ? heldSteps(chain.holds) : [],
+      owed: chain.instance === null || open ? null : owedSignals(this.#held(workflowId, chain)),
+      holds: open && chain.instance !== null ? heldSteps(chain.holds, chain.instance.view, (wait) => this.port.scriptOf(chain.program, wait) !== null) : [],
       // It starts no Activity, so no step waits for one.
       slots: { waiting: 0, givenBack: [] } });
   }
@@ -554,7 +555,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const input = arrivalInput(this.port, arrival, wait, hostInstant(this.port, chain.instance?.state ?? null, this.now()));
     const judged = this.#take(workflowId, chain, { commandId: arrivalCommandId(arrival), input }, false);
     return judged.committed ? { outcome: "committed", code: null, revision: judged.log.cursor.revision }
-      : this.#hold(chain, wait, arrivalCause(arrival, judged.capacity));
+      : this.#hold(chain, wait, arrivalCause(arrival, judged.capacity, this.port.scriptOf(chain.program, wait) !== null));
   }
 
   /** Holds the step whose work `wait` asks for. */

@@ -2,6 +2,7 @@ import {
   readOwn,
   requireExactKeys,
   requireNonemptyString,
+  requireNonnegativeSafeInteger,
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
@@ -39,6 +40,7 @@ import type {
 } from "./incidents.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import { decodePublicUnreadInstances } from "./unread-instances.js";
+import { decodeScriptFailure } from "./script-failures.js";
 import { decodePublicUnsupportedEntries, decodeUnsupportedIncident } from "./unsupported-entries.js";
 import { decodePublicUntakenSteps } from "./untaken-steps.js";
 
@@ -81,20 +83,23 @@ export function decodePublicEffectIncidentId(
   };
 }
 
-/** Decodes one exact payload-free effect failure. */
+/** Decodes one exact effect failure, which has no member for a value. */
 export function decodePublicEffectIncident(
   value: unknown,
   label = "effect incident",
 ): PublicEffectIncident {
   requireObject(value, label);
-  requireExactKeys(value, label, ["effect", "id", "kind"]);
+  const failed = Object.hasOwn(value, "scriptFailure");
+  const isScript = failed || Object.hasOwn(value, "script");
+  requireExactKeys(value, label, ["effect", "id", "kind", ...(isScript ? ["script"] : []), ...(failed ? ["scriptFailure"] : [])]);
+  if (isScript && readOwn(value, "script") !== true) throw new TypeError(`${label}.script must be true where it is present`);
   if (readOwn(value, "kind") !== "effectExecutionFailed") {
     throw new TypeError(`${label}.kind must be effectExecutionFailed`);
   }
   const id = decodePublicEffectIncidentId(readOwn(value, "id"), `${label}.id`);
   const effect = readOwn(value, "effect");
   requireObject(effect, `${label}.effect`);
-  requireExactKeys(effect, `${label}.effect`, ["arguments", "descriptor", "id"]);
+  requireExactKeys(effect, `${label}.effect`, ["descriptor", "id", "withheldInputs"]);
   const effectId = decodePublicEffectOccurrenceId(
     readOwn(effect, "id"),
     `${label}.effect.id`,
@@ -105,10 +110,6 @@ export function decodePublicEffectIncident(
   const descriptor = readOwn(effect, "descriptor");
   requireObject(descriptor, `${label}.effect.descriptor`);
   requireExactKeys(descriptor, `${label}.effect.descriptor`, ["operation", "protocol"]);
-  const argumentsValue = readOwn(effect, "arguments");
-  if (!Array.isArray(argumentsValue) || argumentsValue.length !== 0) {
-    throw new TypeError(`${label}.effect.arguments must be empty`);
-  }
   return {
     kind: "effectExecutionFailed",
     id,
@@ -124,8 +125,10 @@ export function decodePublicEffectIncident(
           `${label}.effect.descriptor.operation`,
         ),
       },
-      arguments: [],
+      withheldInputs: requireNonnegativeSafeInteger(readOwn(effect, "withheldInputs"), `${label}.effect.withheldInputs`),
     },
+    ...(isScript ? { script: true } : {}),
+    ...(failed ? { scriptFailure: decodeScriptFailure(readOwn(value, "scriptFailure"), `${label}.scriptFailure`) } : {}),
   };
 }
 

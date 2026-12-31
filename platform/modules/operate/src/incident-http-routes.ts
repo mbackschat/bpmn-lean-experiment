@@ -1,5 +1,6 @@
 import {
   CallerIdentifierTooLongError,
+  FindTextError,
   IncidentMutationBodyByteLimit,
   IncidentSnapshotUnavailableMessage,
   InvalidAuditCursorError,
@@ -50,7 +51,8 @@ import type {
 import type { IncidentMutationService } from "./incident-mutation-service.js";
 
 type IncidentAggregationOperations = Readonly<{
-  currentSnapshot(): Promise<ProjectionRead<PublicIncidentSnapshot>>;
+  /** The list, or with `find` its matching incidents and held steps. */
+  currentSnapshot(find?: string): Promise<ProjectionRead<PublicIncidentSnapshot>>;
   /** One incident by its own identity, `null` only where it is certain that it stands no more. */
   findIncident(incidentId: PublicEffectIncidentId): Promise<ProjectionRead<PublicIncident> | null>;
 }>;
@@ -82,7 +84,7 @@ const RouteKind = {
 } as const;
 
 type MatchedRoute =
-  | Readonly<{ kind: typeof RouteKind.List }>
+  | Readonly<{ kind: typeof RouteKind.List; find?: string }>
   | Readonly<{
       kind: typeof RouteKind.Detail;
       incidentId: PublicEffectIncidentId;
@@ -170,7 +172,7 @@ export class IncidentHttpRoutes {
   ): Promise<Response> {
     switch (route.kind) {
       case RouteKind.List:
-        return await this.#list();
+        return await this.#list(route.find);
       case RouteKind.Detail:
         return await this.#detail(route.incidentId);
       case RouteKind.Action:
@@ -184,8 +186,8 @@ export class IncidentHttpRoutes {
     }
   }
 
-  async #list(): Promise<Response> {
-    const read = await this.options.aggregation.currentSnapshot();
+  async #list(find: string | undefined): Promise<Response> {
+    const read = await this.options.aggregation.currentSnapshot(find);
     const snapshot = decodePublicIncidentSnapshot(
       read.value,
     );
@@ -220,7 +222,8 @@ function matchRoute(requestUrl: string): MatchedRoute | null {
   if (audit !== null) return { kind: RouteKind.Audit, request: audit };
   const incidentId = matchIncidentDetailPath(target);
   if (incidentId !== null) return { kind: RouteKind.Detail, incidentId };
-  return matchIncidentsPath(target) ? { kind: RouteKind.List } : null;
+  const list = matchIncidentsPath(target);
+  return list === null ? null : { kind: RouteKind.List, ...list };
 }
 
 function authorizationSurface(
@@ -312,7 +315,7 @@ function invalidRequest(cause?: TypeError): Response {
   return errorResponse(
     400,
     PublicApiErrorCode.InvalidRequest,
-    cause instanceof CallerIdentifierTooLongError ? cause.message : "The incident request is invalid.",
+    cause instanceof CallerIdentifierTooLongError || cause instanceof FindTextError ? cause.message : "The incident request is invalid.",
   );
 }
 

@@ -33,6 +33,7 @@ import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
+import { WhyMissing } from "./why-missing.ts";
 
 export type ProcessInstanceSearchPanelProps = Readonly<{
   api: ProcessInstanceSearchApi;
@@ -466,10 +467,7 @@ export function NothingFound({ request }: Readonly<{ request: ProcessInstanceSea
   return (
     <div className={styles.empty}>
       {sentences.map((sentence) => <p key={sentence}>{sentence}</p>)}
-      {reasons.length === 0 ? null : <>
-        <h3>Why a match might be missing</h3>
-        <ul>{reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
-      </>}
+      <WhyMissing reasons={reasons} />
     </div>
   );
 }

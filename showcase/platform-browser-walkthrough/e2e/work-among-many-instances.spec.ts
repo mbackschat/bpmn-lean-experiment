@@ -117,7 +117,8 @@ async function deploy(request: APIRequestContext, source: string, processId: str
       headers: { "content-type": "application/json" },
       data: '{"initialVariables":[]}',
     });
-    expect(started.status(), await started.text()).toBe(201);
+    // 200 where the recovery Worker sent the start before this request did.
+    expect([200, 201], await started.text()).toContain(started.status());
     const { instance } = await started.json() as Readonly<{ instance: Readonly<{ processInstanceId: string }> }>;
     return instance.processInstanceId;
   };
