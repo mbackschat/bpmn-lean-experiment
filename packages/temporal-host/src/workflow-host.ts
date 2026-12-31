@@ -133,7 +133,7 @@ import {
   updateFence,
   type RunUsage,
 } from "./capacity.js";
-import { InputOrigin, answerIn, committedOutcome, derivedRefusal, heldOf, judgeCommitted, noCarry, startBound, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type PopulationOrigin } from "./chain-candidate.js";
+import { InputOrigin, answerIn, derivedRefusal, heldOf, judgeCommitted, noCarry, startBound, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type PopulationOrigin } from "./chain-candidate.js";
 import { givenBack, lend, linedUp, loanTerms, slotsOf, type Line, type Loan, type LoanTerms } from "./effect-slots.js";
 import { arrivalCause, carriedHolds, changesHeld, heldStepChanged, heldSteps, noHolds, openedHolds, openedLine, malformedRelease, readsAsRelease, releasedWork, rememberedReceipt, stillHeld, usableAnswer, withHold, withoutHold, type HoldCause, type Holds } from "./held-steps.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
@@ -545,7 +545,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const judged = judgeCommitted(frame, log, held, origin, commandId, step.state, port.hostView(program, step.state));
     if (!judged.committed) return { kind: "failed", failure: populationPort.capacityFailure(judged.code) };
     commitJudged(judged);
-    return committedOutcome(frame, judged.state);
+    return judged.answer;
   };
   setHandler(populationDeliverUpdate, counted(async ({ reach, deliveryId, delivery }: PopulationDelivery) => {
     // One that is there before the start's verdict waits for it; a start that committed nothing leaves nobody to reach.

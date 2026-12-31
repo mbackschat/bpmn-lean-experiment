@@ -26,11 +26,13 @@ const { createRunProcess } = await load("workflow-host") as typeof import("../sr
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
 const { inputUpdateId } = await load("population-address") as typeof import("../src/population-address.ts");
+const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 const { ProcessClient } = await load("client") as typeof import("../src/client.ts");
 const { distinctAddresses } = await load("population-registry") as typeof import("../src/population-registry.ts");
 const { unpackScanAnswer } = await load("population-scan") as typeof import("../src/population-scan.ts");
 const { canonicalBytes, chainCapacity } = await load("capacity") as typeof import("../src/capacity.ts");
-const { continuationBytes, haltReserveBytes, successorCarry } = await load("chain-candidate") as typeof import("../src/chain-candidate.ts");
+const { InputOrigin, continuationBytes, haltReserveBytes, judgeCommitted, noCarry, successorCarry } = await load("chain-candidate") as typeof import("../src/chain-candidate.ts");
+const { initialCursor, openLog } = await load("publication") as typeof import("../src/publication.ts");
 const { inputIdPrefix, inputLedgerReserve, inputLedgerReserveBytes } = await load("input-ledger") as typeof import("../src/input-ledger.ts");
 
 type Continued = Extract<RunProcessArgs, { readonly kind: "continue" }>;
@@ -497,6 +499,39 @@ test("a Message on its way to an instance that ended meanwhile finds it gone, wh
   assert.deepEqual((await run.update<Told<ReachOutcome>>("populationDeliver", delivery)).answered, { outcome: { kind: "skipped" }, handOver: null });
   assert.equal(scanned(), 0);
 });
+
+// The ingress repeats a delivery whose answer it never received, and goes on with the Signals that the answer names.
+for (const population of [{ population: "P", deploymentId: 1 }, null]) {
+  test(`a delivery sent again to a later Run is answered as at first, with the Signal it threw, in ${population === null ? "no" : "a"} population`, async () => {
+    const program = await wireProgram("message", ["M"], `<bpmn:intermediateCatchEvent id="Catch"><bpmn:messageEventDefinition id="CatchD" messageRef="M"/></bpmn:intermediateCatchEvent>
+      <bpmn:intermediateThrowEvent id="Throw"><bpmn:signalEventDefinition id="ThrowD" signalRef="Z"/></bpmn:intermediateThrowEvent>${user("B")}${flows(["Start", "Catch"], ["Catch", "Throw"], ["Throw", "B"], ["B", "End"])}`, "Z");
+    const run = await open({ ...startOf(program), population } as RunProcessArgs);
+    const { command } = populationPort.decodeCommand("publish", { kind: "publish", commandId: "m", address: { name: "M" }, criteria: [], variables: [], mode: "any" });
+    const decoded = kernelPort.decodeProgram(program);
+    const state = kernelPort.decodeState(decoded, JSON.parse((run.temporal.peek("W", "state", 0) as { readonly text: string }).text) as JsonValue);
+    const found = populationPort.messageReceivers(decoded, state, populationPort.publication(command));
+    assert.ok(found.kind === "receivers" && found.receivers.length === 1);
+    const [target, channel] = found.receivers[0]!;
+    const delivery = { deliveryId: "m#1", performing: null, delivery: populationPort.messageDelivery(command, target, channel) };
+    const deliver = async () => ((await run.update<Told<ReachOutcome>>("populationDeliver", delivery)).answered as Told<ReachOutcome>).outcome;
+    const first = await deliver();
+    assert.ok(first.kind === "committed" && first.intents.length === 1, JSON.stringify(first));
+    const step = populationPort.populationReach(decoded, state, delivery.delivery, 1);
+    assert.ok(step.kind === "committed");
+    const judged = (origin: Parameters<typeof judgeCommitted>[3]) => {
+      const candidate = judgeCommitted({ port: kernelPort, populationPort, program: decoded, programBytes: 1, config: { scheduling: Scheduling.External, historyEventBudget: null }, population },
+        openLog(initialCursor), noCarry, origin, "m#1", step.state, kernelPort.hostView(decoded, step.state));
+      return candidate.committed ? { answer: candidate.answer, start: candidate.carry.startOutcome, deliveries: candidate.carry.deliveries } : assert.fail(candidate.code);
+    };
+    assert.deepEqual(judged({ kind: InputOrigin.PopulationStart }), { answer: first, start: first, deliveries: [] });
+    assert.deepEqual(judged({ kind: InputOrigin.Delivery, deliveryId: "m#1" }), { answer: first, start: null, deliveries: [["m#1", first]] });
+    run.ingress.suggests = true;
+    await run.update("settle");
+    assert.equal(run.runs(), 2);
+    assert.deepEqual(run.args().carry.deliveries, [["m#1", first]]);
+    assert.deepEqual(await deliver(), first);
+  });
+}
 
 test("a halt's texts share the room there is: what one leaves the other takes, and a cut one says so", () => {
   const frame = { port: kernelPort, program: null as never, programBytes: 1_000, population: { population: "P", deploymentId: 1 },

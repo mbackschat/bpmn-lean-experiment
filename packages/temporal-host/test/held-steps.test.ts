@@ -75,7 +75,7 @@ test("an admission keeps 72 bytes for each step the host itself ends, none for a
   /** The largest program beside which a state whose view is `view` is admitted. */
   const room = (view: HostView, scheduling: string): number => {
     const admits = (programBytes: number): boolean => judgeCommitted({ port: { encodeState: () => null, scriptOf: () => null },
-      populationPort: {}, program: null, programBytes, config: { scheduling, historyEventBudget: null }, population: null } as unknown as Frame,
+      populationPort: { instanceIdOf: () => "I" }, program: null, programBytes, config: { scheduling, historyEventBudget: null }, population: null } as unknown as Frame,
     openLog(initialCursor), noCarry, { kind: InputOrigin.Chain }, "c", null, view).committed;
     let [low, high] = [0, chainCapacity.continuationBytes as number];
     while (high - low > 1) {
