@@ -98,7 +98,7 @@ async function censusPrograms(): Promise<Admitted[]> {
     const expectedSha256 = createHash("sha256").update(bytes).digest("hex");
     for (const profile of profiles) {
       const read = await readKernelProgram({
-        bytes, expectedSha256, overlay: null, profile, limits: { maxBytes: 4_000_000, parserDeadlineMs: 20_000 },
+        bytes, expectedSha256, overlay: null, profile, limits: { maxBytes: 4_000_000 },
       }, profileKernelOptions(profile));
       const admitted = kernelAdmittedProgram(read);
       if (admitted.status === "accepted") found.push({ name: `${path.relative(externalRoot, file)} (${profile})`, program: admitted.program });

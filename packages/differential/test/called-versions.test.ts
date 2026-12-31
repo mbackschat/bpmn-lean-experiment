@@ -82,7 +82,7 @@ async function registeredAlike(documents: readonly Document[], relations: readon
   for (const [index, { namespace = "urn:a", processes }] of documents.entries()) {
     const deploymentId = index + 1;
     const read = await readKernelProgram({ bytes: new TextEncoder().encode(definitions(namespace, relations.length === 0 ? processes : processes.map(living))), overlay: null, profile: "any-profile",
-      limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 } }, kernelProfileOptions([...relations]));
+      limits: { maxBytes: 1 << 20 } }, kernelProfileOptions([...relations]));
     assert.ok(read.kind === "read", JSON.stringify(read));
     own.push({ deploymentId, program: read.program });
     const [fullResult, full] = deploy(admit, every, [], deploymentId, "full", reference, decoded(assembleProgram(own, deploymentId)), 0);

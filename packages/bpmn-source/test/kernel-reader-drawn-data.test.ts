@@ -26,7 +26,7 @@ ${roots}<bpmn:process id="P" isExecutable="true">${body}<bpmn:dataObject id="O" 
 <bpmn:dataObjectReference id="R" name="request" dataObjectRef="O"/>${artifacts}</bpmn:process></bpmn:definitions>`;
 
 const read = (xml: string, relations: readonly string[] = [relation]): Promise<KernelRead> => readKernelProgram({
-  bytes: new TextEncoder().encode(xml), overlay: null, profile: "drawn-data", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+  bytes: new TextEncoder().encode(xml), overlay: null, profile: "drawn-data", limits: { maxBytes: 1 << 20 },
 }, kernelProfileOptions(relations));
 
 async function accepted(xml: string): Promise<Accepted> {

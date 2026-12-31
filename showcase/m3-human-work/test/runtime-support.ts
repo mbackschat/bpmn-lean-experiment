@@ -92,7 +92,6 @@ export async function startPlatform(
     publicOrigin: origin,
     dataDirectory,
     maxSourceBytes: 1024 * 1024,
-    parserDeadlineMs: 5_000,
     temporalAddress,
     temporalTls: null,
     temporalNamespace,

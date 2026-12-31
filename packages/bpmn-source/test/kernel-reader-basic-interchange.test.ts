@@ -26,7 +26,7 @@ const read = (xml: string, relations: readonly string[] = exceptions): Promise<K
   bytes: new TextEncoder().encode(xml),
   overlay: null,
   profile: "any-profile",
-  limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+  limits: { maxBytes: 1 << 20 },
 }, kernelProfileOptions(relations));
 
 async function refused(xml: string, code: string, evidence?: string): Promise<void> {

@@ -15,7 +15,7 @@ const read = await readKernelProgram(
     expectedSha256: undefined,
     overlay: null,
     profile: "bpmn-2.0.2",
-    limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
+    limits: { maxBytes: 1024 * 1024 },
   },
   kernelProfileOptions(["CIB-EXT-0005"]),
 );

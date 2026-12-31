@@ -36,7 +36,7 @@ async function factsOf(xml: string, relations: readonly string[] = []): Promise<
     bytes: new TextEncoder().encode(xml),
     overlay: null,
     profile: "deployment-facts",
-    limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    limits: { maxBytes: 1 << 20 },
   }, kernelProfileOptions(relations));
   assert.equal(read.kind, "read", JSON.stringify(read));
   return (read as unknown as { program: { deploymentFacts: unknown } }).program.deploymentFacts;
@@ -193,7 +193,7 @@ test("deployment facts: a Shape whose bpmnElement is empty is refused by the rea
       bytes: new TextEncoder().encode(model(plain, "", diagram(` bpmnElement="P"`, shape(` bpmnElement=""`)))),
       overlay: null,
       profile: "deployment-facts",
-      limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+      limits: { maxBytes: 1 << 20 },
     }, kernelProfileOptions(relations));
     assert.equal(read.kind === "refused" ? read.element : read.kind, "Sh");
   }

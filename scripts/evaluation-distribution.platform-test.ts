@@ -373,7 +373,7 @@ test("every effect descriptor an advertised model binds has a declared handler w
       { bpmn: { relationships: string[] } }).bpmn.relationships;
     const read = await reader.readKernelProgram({
       bytes: new Uint8Array(await readFile(path.join(projectRoot, source))), overlay: null, profile,
-      limits: { maxBytes: 1 << 20, parserDeadlineMs: 10_000 },
+      limits: { maxBytes: 1 << 20 },
     }, reader.kernelProfileOptions(relations));
     assert.equal(read.kind, "read", `${source} must be readable by the reader the platform uses`);
     if (read.kind !== "read") continue;

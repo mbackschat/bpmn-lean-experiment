@@ -20,7 +20,7 @@ const xml = `<?xml version="1.0" encoding="UTF-8"?>
 
 test("a Manual Task is read as manual work under its own source kind", async () => {
   const read: KernelRead = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20 },
   }, kernelProfileOptions([]));
   assert.equal(read.kind, "read", JSON.stringify(read));
   const elements = (read as Extract<KernelRead, { kind: "read" }>).program as Json;

@@ -22,7 +22,7 @@ async function program(body: string, relationships: readonly string[] = ["CIB-EX
   <bpmn:process id="P" isExecutable="true">${body}</bpmn:process>
 </bpmn:definitions>`;
   const read = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "cibseven-2.2.0", limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "cibseven-2.2.0", limits: { maxBytes: 1024 * 1024 },
   }, { ...kernelProfileOptions([...relationships]), scriptTask: "javascript" });
   assert.equal(read.kind, "read");
   return JSON.parse(JSON.stringify(read.kind === "read" ? read.program : null)) as never;
@@ -101,7 +101,7 @@ test("a Script Task runs its own source in the root and in each called version t
   <bpmn:process ${attributes} isExecutable="true" camunda:historyTimeToLive="P1D">${body}</bpmn:process>
 </bpmn:definitions>`;
     const read = await readKernelProgram({
-      bytes: new TextEncoder().encode(xml), overlay: null, profile: "cibseven-2.2.0", limits: { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 },
+      bytes: new TextEncoder().encode(xml), overlay: null, profile: "cibseven-2.2.0", limits: { maxBytes: 1024 * 1024 },
     }, kernelProfileOptions(bpmn.relationships));
     return read.kind === "read" ? JSON.parse(JSON.stringify(read.program)) as KernelJson : assert.fail(read.code);
   };

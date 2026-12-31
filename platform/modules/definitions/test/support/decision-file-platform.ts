@@ -19,7 +19,7 @@ export const text = (value: string): Uint8Array => new TextEncoder().encode(valu
 export const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 export const profile = JSON.parse(await readFile(new URL("../../../../../profiles/cibseven-2.2.0/profile.json", import.meta.url), "utf8")) as
   Readonly<{ id: string; bpmn: Readonly<{ relationships: readonly string[] }> }>;
-const limits = { maxSourceBytes: 1_048_576, parserDeadlineMs: 5_000 } as const;
+const limits = { maxSourceBytes: 1_048_576 } as const;
 
 export const ruleProcess = (id: string, trigger = "", root = ""): Uint8Array => text(`<?xml version="1.0" encoding="UTF-8"?>
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="D" targetNamespace="urn:t">${root}
@@ -69,7 +69,7 @@ export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ ta
   }(databaseFile);
   /** What the operator was told of. */
   const told: unknown[] = [];
-  const deployment = new DefinitionDeploymentService(engine, artifacts, definitions, null, async (delayMs) => { await sleep(delayMs / 10); }, null, (error) => { told.push(error); });
+  const deployment = new DefinitionDeploymentService(engine, artifacts, definitions, null, async (delayMs) => { await sleep(delayMs / 100); }, null, (error) => { told.push(error); });
   const deploy = async (bytes: Uint8Array, decisionFiles: readonly Readonly<{ name: string; bytes: Uint8Array }>[] = files) =>
     await deployment.deploy({ bytes, decisionFiles, sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined });
   const instances = new ReservedInstances();

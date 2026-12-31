@@ -12,7 +12,7 @@ import { projectRoot } from "./pipeline-target-support.ts";
 
 type ProfileDocument = Readonly<{ bpmn?: Readonly<{ relationships?: ReadonlyArray<string> }> }>;
 
-const readLimits = { maxBytes: 1024 * 1024, parserDeadlineMs: 1_000 };
+const readLimits = { maxBytes: 1024 * 1024 };
 
 export type CaseSource = Readonly<{
   relativePath: string;

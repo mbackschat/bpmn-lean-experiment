@@ -10,8 +10,7 @@
       "sha256": "9e2b8231e27b48e45b0f975842a37aaa5dcce6c53a0122b267260f309f0fd2ac"
     },
     "limits": {
-      "maxBytes": 1048576,
-      "parserDeadlineMs": 1000
+      "maxBytes": 1048576
     }
   },
   "process": {

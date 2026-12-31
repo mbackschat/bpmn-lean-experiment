@@ -66,7 +66,6 @@ test("uses bounded local defaults and snapshots the caller environment", () => {
   environment.PLATFORM_RECOVERY_WORKER_ID = "changed";
   assert.equal(config.workerId, "worker-a");
   assert.equal(config.maxSourceBytes, 1_048_576);
-  assert.equal(config.parserDeadlineMs, 1_000);
   assert.equal(config.temporalAddress, "127.0.0.1:7233");
   assert.equal(config.temporalTls, null);
   assert.equal(config.postgresqlMaxConnections, 16);

@@ -32,7 +32,7 @@ export async function wireProgram(event: "message" | "signal", names: Iterable<s
     ${[...names].map((name) => `<bpmn:${event} id="${name}" name="${name}"/>`).join("")}${thrown === null ? "" : `<bpmn:signal id="${thrown}" name="${thrown}"/>`}
     <bpmn:process id="${key}" isExecutable="true" camunda:historyTimeToLive="P1D"><bpmn:startEvent id="Start">${starting}</bpmn:startEvent>${body}<bpmn:endEvent id="End"/></bpmn:process>${beside}</bpmn:definitions>`;
   const read = await readKernelProgram({ bytes: new TextEncoder().encode(xml), overlay: null, profile,
-    limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 } }, await profileOptions(profile));
+    limits: { maxBytes: 1_048_576 } }, await profileOptions(profile));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   return JSON.parse(JSON.stringify(read.program)) as JsonValue;
 }

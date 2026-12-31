@@ -47,7 +47,7 @@ const leaf = definitions("urn:b", `<bpmn:process id="Leaf" isExecutable="true"><
 
 async function deployment(deploymentId: number, xml: string): Promise<AssemblyDeployment> {
   const read: KernelRead = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20 },
   }, kernelProfileOptions([]));
   assert.equal(read.kind, "read", JSON.stringify(read));
   return { deploymentId, program: (read as Extract<KernelRead, { kind: "read" }>).program };

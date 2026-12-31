@@ -14,7 +14,7 @@ import { ChainState, type ProcessHost } from "@bpmn-lean/temporal-host/host";
 
 export { pendingSchedule, servesEverything } from "@bpmn-lean/engine-api/testing";
 
-export const limits = { maxBytes: 1_048_576, parserDeadlineMs: 1_000 } as const;
+export const limits = { maxBytes: 1_048_576 } as const;
 
 /** The standards reading: no CIB relation selected. */
 export const standardProfile: EngineProfile = { id: "test-standard", relations: [] };

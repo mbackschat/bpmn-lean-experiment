@@ -8,7 +8,6 @@ import {
 
 const defaults = Object.freeze({
   maxSourceBytes: 1_048_576,
-  parserDeadlineMs: 1_000,
   temporalAddress: "127.0.0.1:7233",
   temporalNamespace: "default",
   temporalTaskQueue: "bpmn-semantic",
@@ -55,7 +54,6 @@ export type RecoveryWorkerConfig = Readonly<{
   /** The shortest pause between two looks at Temporal's list of running instances. */
   projectionRefreshAfterMs: number;
   maxSourceBytes: number;
-  parserDeadlineMs: number;
   temporalAddress: string;
   /** `null` for a connection in the clear. */
   temporalTls: TemporalTls | null;
@@ -107,12 +105,6 @@ export function readRecoveryWorkerConfig(
       "PLATFORM_MAX_SOURCE_BYTES",
       defaults.maxSourceBytes,
       limits.safe,
-    ),
-    parserDeadlineMs: readInteger(
-      environment,
-      "PLATFORM_PARSER_DEADLINE_MS",
-      defaults.parserDeadlineMs,
-      limits.durationMs,
     ),
     temporalAddress: readOptional(
       environment,
@@ -256,7 +248,6 @@ export function snapshotRecoveryWorkerConfig(
   for (const [name, maximum] of [
     ["projectionRefreshAfterMs", limits.durationMs],
     ["maxSourceBytes", limits.safe],
-    ["parserDeadlineMs", limits.durationMs],
     ["temporalConnectTimeoutMs", limits.durationMs],
     ["postgresqlMaxConnections", limits.connections],
     ["postgresqlConnectionTimeoutMs", limits.durationMs],

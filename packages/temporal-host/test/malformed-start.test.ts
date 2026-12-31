@@ -29,7 +29,7 @@ const { populationStartedUpdate, RunKind, Scheduling } = await load("protocol") 
 const config = { scheduling: Scheduling.Durable, historyEventBudget: null };
 
 async function programOf(bytes: Uint8Array): Promise<JsonValue> {
-  const read = await readKernelProgram({ bytes, overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 5_000 } },
+  const read = await readKernelProgram({ bytes, overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 } },
     kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   return JSON.parse(JSON.stringify(read.program)) as JsonValue;

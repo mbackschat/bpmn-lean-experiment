@@ -68,7 +68,7 @@ after(async () => {
 
 /** The document `bytes` holds, as the platform uploads it and as it registers the version it stored. */
 async function version(bytes: Uint8Array, processId: string, profile: typeof standardProfile) {
-  const document = { host: runtime.host, bytes, sourceId: processId, profile, limits: { ...limits, parserDeadlineMs: 5_000 } };
+  const document = { host: runtime.host, bytes, sourceId: processId, profile, limits };
   return { document, stored: { ...document, expectedSha256: await sha256(bytes), expectedProcessId: processId, version: 1 } };
 }
 

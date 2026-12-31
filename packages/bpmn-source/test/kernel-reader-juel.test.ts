@@ -28,7 +28,7 @@ async function program(xml: string): Promise<Record<string, unknown>> {
     bytes: new TextEncoder().encode(xml),
     overlay: null,
     profile: "juel-reader",
-    limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    limits: { maxBytes: 1 << 20 },
   }, kernelProfileOptions([]));
   assert.equal(read.kind, "read", JSON.stringify(read));
   return (read as unknown as { program: Record<string, unknown> }).program;
@@ -216,7 +216,7 @@ test("juel reader: a Sequence Flow's undeclared condition is trimmed as CIB trim
 test("juel reader: a condition's camunda:resource and a Call copy's local flag are carried for admission to refuse", async () => {
   const program = async (xml: string): Promise<Record<string, unknown>> => {
     const read = await readKernelProgram({
-      bytes: new TextEncoder().encode(xml), overlay: null, profile: "juel-reader", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+      bytes: new TextEncoder().encode(xml), overlay: null, profile: "juel-reader", limits: { maxBytes: 1 << 20 },
     }, kernelProfileOptions([]));
     assert.equal(read.kind, "read", JSON.stringify(read));
     return (read as Extract<typeof read, { kind: "read" }>).program as Record<string, unknown>;
@@ -246,7 +246,7 @@ async function loopRead(body: string, attributes = ""): Promise<unknown> {
   const read = await readKernelProgram({
     bytes: new TextEncoder().encode(model(`<bpmn:userTask id="T"><bpmn:multiInstanceLoopCharacteristics${attributes}>
 ${body}</bpmn:multiInstanceLoopCharacteristics></bpmn:userTask>`)),
-    overlay: null, profile: "juel-reader", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    overlay: null, profile: "juel-reader", limits: { maxBytes: 1 << 20 },
   }, kernelProfileOptions([]));
   if (read.kind === "refused") return [read.code, read.evidence];
   return (elementOf((read as unknown as { program: Record<string, unknown> }).program, "T").payload as
@@ -297,7 +297,7 @@ test("juel reader: a text nests at most 200 levels, each parenthesis, argument, 
     const xml = model(`<bpmn:userTask id="U"><bpmn:extensionElements><camunda:inputOutput>
 <camunda:inputParameter name="value">\${${text}}</camunda:inputParameter></camunda:inputOutput></bpmn:extensionElements></bpmn:userTask>`);
     const read = await readKernelProgram({ bytes: new TextEncoder().encode(xml), overlay: null, profile: "juel-reader",
-      limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 } }, kernelProfileOptions([]));
+      limits: { maxBytes: 1 << 20 } }, kernelProfileOptions([]));
     return read.kind === "refused" ? read.code : read.kind;
   };
   for (const [name, text] of Object.entries(nests)) {
@@ -315,7 +315,7 @@ test("juel reader: an explicit tExpression condition on a Sequence Flow is carri
     bytes: new TextEncoder().encode(model(`<bpmn:startEvent id="S"/><bpmn:exclusiveGateway id="G"/><bpmn:endEvent id="E"/>
 <bpmn:sequenceFlow id="F0" sourceRef="S" targetRef="G"/><bpmn:sequenceFlow id="F1" sourceRef="G" targetRef="E">
 <bpmn:conditionExpression xsi:type="bpmn:tExpression">\${a}</bpmn:conditionExpression></bpmn:sequenceFlow>`)),
-    overlay: null, profile: "juel-reader", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    overlay: null, profile: "juel-reader", limits: { maxBytes: 1 << 20 },
   }, kernelProfileOptions([]));
   assert.equal(read.kind, "read", JSON.stringify(read));
   const flows = ((read as Extract<typeof read, { kind: "read" }>).program as Record<string, unknown>).flows as Array<Record<string, unknown>>;

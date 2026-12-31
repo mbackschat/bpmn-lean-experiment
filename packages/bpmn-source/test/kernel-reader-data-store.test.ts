@@ -34,7 +34,7 @@ const read = (xml: string): Promise<KernelRead> => readKernelProgram({
   bytes: new TextEncoder().encode(xml),
   overlay: null,
   profile: "any-profile",
-  limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+  limits: { maxBytes: 1 << 20 },
 }, kernelProfileOptions([]));
 
 /** Every name the program's Data Associations end at, the Data Inputs and Outputs of the tasks excluded. */

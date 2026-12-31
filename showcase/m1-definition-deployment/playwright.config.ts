@@ -37,7 +37,6 @@ export default defineConfig({
       command: "./scripts/pnpm.sh run showcase:m1:host",
       cwd: projectRoot,
       env: {
-        PLATFORM_PARSER_DEADLINE_MS: "5000",
         PLATFORM_PORT: String(apiPort),
         PLATFORM_TEMPORAL_TASK_QUEUE: "bpmn-m1-showcase",
       },

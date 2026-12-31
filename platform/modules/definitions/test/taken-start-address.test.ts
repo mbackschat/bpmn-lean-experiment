@@ -32,7 +32,7 @@ const started = (created: boolean, contentCompared = true) => ({ status: "starte
 /** One engine and any number of platforms over it, each with the rows its database holds. */
 async function engine() {
   const host = createMemoryEngineHostRuntime({ taskQueue: "taken-start-address", now: () => 1_000 }).host;
-  const gateway = new BpmnEngineGateway({ host, maxSourceBytes: 1_048_576, parserDeadlineMs: 5_000, profileRelations: () => [] });
+  const gateway = new BpmnEngineGateway({ host, maxSourceBytes: 1_048_576, profileRelations: () => [] });
   const compiled = await gateway.compileDefinition({ bytes, resources: [], sourceId: "source", expectedSha256: undefined, semanticProfile: profile });
   if (compiled.status !== DefinitionCompilationStatus.Accepted) throw new Error(JSON.stringify(compiled.diagnostics));
   const definition: DefinitionMetadata = { processId, version: 1, source: compiled.source, semanticProfile: profile, startCapabilities: compiled.startCapabilities, sourceOverlay: null };

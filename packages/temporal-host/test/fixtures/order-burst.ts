@@ -42,7 +42,7 @@ export async function orderProgram(order: Order): Promise<JsonValue> {
   const { bpmn } = JSON.parse(await readFile(new URL(`profiles/${profile}/profile.json`, root), "utf8")) as
     Readonly<{ bpmn?: Readonly<{ relationships?: readonly string[] }> }>;
   const read = await readKernelProgram({ bytes: await sources[order](), overlay: null, profile,
-    limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 } }, kernelProfileOptions(bpmn?.relationships ?? []));
+    limits: { maxBytes: 1_048_576 } }, kernelProfileOptions(bpmn?.relationships ?? []));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   return JSON.parse(JSON.stringify(read.program)) as JsonValue;
 }

@@ -216,7 +216,6 @@ function createEngineGatewayRuntime(
 ): BpmnEngineGatewayRuntime {
   return createBpmnEngineGatewayRuntime({
     maxSourceBytes: config.maxSourceBytes,
-    parserDeadlineMs: config.parserDeadlineMs,
     temporalAddress: config.temporalAddress,
     temporalTls: config.temporalTls,
     temporalNamespace: config.temporalNamespace,

@@ -513,7 +513,6 @@ function createFixture(
       if (behavior === CompilerBehavior.Reject) {
         const runtime = createBpmnEngineGatewayRuntime({
           maxSourceBytes: 1_024,
-          parserDeadlineMs: 500,
           temporalAddress: "localhost:7233",
           temporalTls: null,
           temporalNamespace: "default",

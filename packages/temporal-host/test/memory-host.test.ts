@@ -34,7 +34,7 @@ async function userTaskProgram(): Promise<JsonValue> {
     bytes: await readFile(new URL("../../../scenarios/user-task-preserved-notation/process.bpmn", import.meta.url)),
     overlay: null,
     profile: "test-profile",
-    limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    limits: { maxBytes: 1_048_576 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   return JSON.parse(JSON.stringify(read.program)) as JsonValue;
@@ -364,7 +364,7 @@ test("an input whose Signal another instance answers before the caller resumes i
 test("two populations of one host that derive the same kernel instance identity start two chains", async () => {
   const read = await readKernelProgram({
     bytes: await readFile(new URL("../../../scenarios/timer-start-event/process.bpmn", import.meta.url)),
-    overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+    overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 },
   }, kernelProfileOptions([]));
   if (read.kind !== "read") throw new Error(`reader refused ${read.code}`);
   const program = JSON.parse(JSON.stringify(read.program)) as JsonValue;
@@ -398,7 +398,7 @@ test("a population lists its registered deployments in deploy order with their p
     const result = await readKernelProgram({
       bytes: new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?><bpmn:definitions
         xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t">${body}</bpmn:definitions>`),
-      overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576, parserDeadlineMs: 1_000 },
+      overlay: null, profile: "test-profile", limits: { maxBytes: 1_048_576 },
     }, kernelProfileOptions([]));
     if (result.kind !== "read") throw new Error(`reader refused ${result.code}`);
     return JSON.parse(JSON.stringify(result.program)) as JsonValue;

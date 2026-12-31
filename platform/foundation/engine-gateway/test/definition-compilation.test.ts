@@ -67,7 +67,7 @@ test("an accepted compilation carries the engine's notices, in order and unchang
     bytes: await scenarioBytes("user-task-preserved-notation/process.bpmn"),
     sourceId: "approval",
     profile: { id: standardProfile, relations: [] },
-    limits: { maxBytes: limits.maxSourceBytes, parserDeadlineMs: limits.parserDeadlineMs },
+    limits: { maxBytes: limits.maxSourceBytes },
   });
   assert.equal(compiled.status, EngineDefinitionCompilationStatus.Accepted);
   if (compiled.status !== EngineDefinitionCompilationStatus.Accepted) return;

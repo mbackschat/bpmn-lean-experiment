@@ -63,7 +63,6 @@ for (const modelName of modelNames) {
     profile: "miwg-interchange-observation-only",
     limits: {
       maxBytes: 10 * 1024 * 1024,
-      parserDeadlineMs: 2_000,
     },
   });
   const outcome = result.kind === "read" ? result.kind : result.code;

@@ -653,7 +653,7 @@ function snapshot(request: EngineDeploymentRequest): StoredVersion {
     profile: snapshotProfile(request.profile),
     expectedProcessId: requireWireString(request.expectedProcessId, "expectedProcessId"),
     version: request.version,
-    limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
+    limits: { maxBytes: request.limits.maxBytes },
   };
 }
 

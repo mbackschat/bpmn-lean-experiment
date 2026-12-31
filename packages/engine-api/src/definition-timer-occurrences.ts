@@ -159,7 +159,7 @@ export async function prepareTimerStart(request: EngineTimerStartDefinitionReque
     host,
     bytes: Uint8Array.from(request.bytes), sourceId, expectedSha256, profile, sourceOverlay: snapshotOverlay(request.sourceOverlay),
     resources: snapshotResources(request.resources),
-    limits: { maxBytes: request.limits.maxBytes, parserDeadlineMs: request.limits.parserDeadlineMs },
+    limits: { maxBytes: request.limits.maxBytes },
   });
   if (!("program" in read)) return integrityFailure(EngineDefinitionScheduleIntegrityCode.CompilationRejected, read.diagnostics[0].evidence);
   const compiled = atVersion(read, version);

@@ -26,7 +26,7 @@ const xml = `<?xml version="1.0" encoding="UTF-8"?>
 
 test("a host's Boundary Events are read in document order", async () => {
   const read: KernelRead = await readKernelProgram({
-    bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    bytes: new TextEncoder().encode(xml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20 },
   }, kernelProfileOptions([]));
   assert.equal(read.kind, "read", JSON.stringify(read));
   const program = (read as Extract<KernelRead, { kind: "read" }>).program as Json;
@@ -48,7 +48,7 @@ const eventSubProcessXml = `<?xml version="1.0" encoding="UTF-8"?>
 // order must be the document's too (CIB-INT-0010), not the identifiers'.
 test("a scope's Event Sub-Processes are read in document order", async () => {
   const read: KernelRead = await readKernelProgram({
-    bytes: new TextEncoder().encode(eventSubProcessXml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20, parserDeadlineMs: 2_000 },
+    bytes: new TextEncoder().encode(eventSubProcessXml), overlay: null, profile: "any-profile", limits: { maxBytes: 1 << 20 },
   }, kernelProfileOptions([]));
   assert.equal(read.kind, "read", JSON.stringify(read));
   const program = (read as Extract<KernelRead, { kind: "read" }>).program as Json;

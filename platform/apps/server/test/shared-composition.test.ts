@@ -266,7 +266,6 @@ function sharedConfig() {
     publicOrigin: "http://127.0.0.1:3000",
     dataDirectory: ".data/ignored-in-shared-mode",
     maxSourceBytes: 1_024,
-    parserDeadlineMs: 1_000,
     temporalAddress: "127.0.0.1:7233",
     temporalTls: null,
     temporalNamespace: "default",
