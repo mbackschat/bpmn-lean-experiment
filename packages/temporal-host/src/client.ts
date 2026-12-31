@@ -35,7 +35,7 @@ import { listChains } from "./listed-chains.js";
 import { pendingSteps } from "./pending-steps.js";
 import { PageKind } from "./publication.js";
 import type { JsonValue, OccurrenceId } from "./port.js";
-import { ChainState, type ListedChains, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest, type TaskObservation } from "./process-port.js";
+import { ChainState, changeMark, type ListedChains, type ProcessDescription, type ProcessHost, type PublicationReading, type ReleaseAnswer, type StartRequest, type TaskObservation } from "./process-port.js";
 import { Transmissions, runIsClosing } from "./transmissions.js";
 import {
   ResultKind,
@@ -444,13 +444,14 @@ export class ProcessClient implements ProcessHost {
       const description = await this.handle(workflowId).describe();
       const chain = !closedForGood[description.status.code] ? ChainState.Running
         : description.status.name === "TERMINATED" ? ChainState.EndedOutside : ChainState.Ended;
+      const memo = (description.memo ?? null) as Readonly<Record<string, JsonValue>> | null;
       return {
         workflowId: description.workflowId,
         firstRunId: description.raw.workflowExecutionInfo?.firstRunId || description.runId,
         workflowType: description.type,
         taskQueue: description.taskQueue,
         chain,
-        memo: (description.memo ?? null) as Readonly<Record<string, JsonValue>> | null,
+        memo, mark: changeMark(description.runId, memo),
         pending: pendingSteps(description.raw.pendingActivities),
         // Only a completed task removes the server's mark, so a chain that was ended keeps it.
         failing: chain === ChainState.Running ? failingReason(description.searchAttributes) : null,

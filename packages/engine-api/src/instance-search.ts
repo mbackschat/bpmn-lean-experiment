@@ -11,13 +11,15 @@ import { retainedInstanceId, retainedMemo } from "./start-dispatch.js";
 
 /**
  * One instance and when the last section of it began. A caller's start retains its `definition`. One the engine made itself, by a
- * Signal, a condition, a Message or a Timer, retains only the number its version was registered under, and `definition` is `null`.
+ * Signal, a condition, a Message or a Timer, retains only the number its version was registered under, and `definition` is `null`. `mark` changes with every step of the instance
+ * and with nothing else, and only whether two are equal means anything; the list shows a new one mostly within seconds. `null` where it shows none.
  */
 export type EngineListedInstance = Readonly<{
   processInstanceId: string;
   startedAtEpochMs: number;
   definition: EngineDefinitionIdentity | null;
   deploymentId: number | null;
+  mark: string | null;
 }>;
 
 /** One page of the list; `foreign` counts what stands in it at the engine's address and is none of its instances. */
@@ -36,13 +38,13 @@ export async function engineInstancesSince(
   return { instances, foreign: chains.length - instances.length, next };
 }
 
-function listedInstance(host: EngineHost, { workflowId, memo, startedMs }: ListedChain): EngineListedInstance | null {
+function listedInstance(host: EngineHost, { workflowId, memo, startedMs, mark }: ListedChain): EngineListedInstance | null {
   const processInstanceId = retainedInstanceId(memo);
   if (processInstanceId === null || !addresses(host, processInstanceId, workflowId)) return null;
   const definition = retainedMemo(memo)?.definition ?? null;
   return {
     processInstanceId, startedAtEpochMs: startedMs, definition,
-    deploymentId: definition === null ? populationStarted(memo)?.deploymentId ?? null : null,
+    deploymentId: definition === null ? populationStarted(memo)?.deploymentId ?? null : null, mark,
   };
 }
 

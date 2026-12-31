@@ -38,7 +38,7 @@ export function dueOffers(emits: readonly UnsettledEmit[], offers: Offers): read
  */
 export const offerPauseMs = { first: 60_000, longest: 300_000, spent: 86_400_000 } as const;
 /**
- * After how many of its own Timers a Run counts one as progress and may end (`chainRolloverDue`): each writes about eleven
+ * After how many of its own Timers a Run counts one as progress and may end (`chainRolloverDue`): each writes about thirteen
  * Events, so a Run beyond its budget as it begins still lasts more than half a day. A Timer in a spent history (`historySpent`)
  * counts at once, since a chain that offers many emits to one ingress Run after the other writes more; one round of
  * offers never spends it, however many emits the chain carries (`ended-debt.test.ts`).

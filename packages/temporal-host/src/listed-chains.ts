@@ -7,7 +7,7 @@ import type { Client } from "@temporalio/client";
 
 import { workflowType } from "./host-contract.js";
 import type { JsonValue } from "./port.js";
-import { listedChainsAtOnce, type ListedChain, type ListedChains } from "./process-port.js";
+import { changeMark, listedChainsAtOnce, type ListedChain, type ListedChains } from "./process-port.js";
 import { decodedPayload } from "./run-history.js";
 import { onTaskQueue } from "./task-queue-query.js";
 
@@ -23,12 +23,13 @@ export async function listChains(client: Client, taskQueue: string, sinceMs: num
     namespace, query, pageSize: listedChainsAtOnce, nextPageToken: page === null ? null : Buffer.from(page, "base64"),
   });
   const own = (executions ?? []).filter((listed) => listed.taskQueue === taskQueue);
-  const chains = await Promise.all(own.map(async ({ execution, startTime, memo }): Promise<ListedChain> => {
-    const workflowId = execution?.workflowId;
-    if (!workflowId || startTime?.seconds == null) throw new TypeError("the server lists a Workflow without its ID or start");
+  const chains = await Promise.all(own.map(async ({ execution, startTime, memo: listed }): Promise<ListedChain> => {
+    const { workflowId, runId } = execution ?? {};
+    if (!workflowId || !runId || startTime?.seconds == null) throw new TypeError("the server lists a Workflow without its IDs or start");
+    const memo = await decodedMemo(client, workflowId, listed?.fields ?? {});
     return {
       workflowId, startedMs: startTime.seconds.toNumber() * 1_000 + Math.floor((startTime.nanos ?? 0) / 1_000_000),
-      memo: await decodedMemo(client, workflowId, memo?.fields ?? {}),
+      memo, mark: changeMark(runId, memo),
     };
   }));
   return { chains, next: nextPageToken == null || nextPageToken.length === 0 ? null : Buffer.from(nextPageToken).toString("base64") };

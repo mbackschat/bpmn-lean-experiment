@@ -373,8 +373,8 @@ export function mayRoll({ activities, arrivals, over }: { readonly activities: n
 
 /** Temporal's default Event History warn limit (`limit.historyCount.warn`); the server suggests Continue-As-New earlier, at 4,096 Events or 4 MiB by default. */
 const historyWarningEvents = 10_240;
-/** One Workflow Task (scheduled, started, completed) per activation. */
-const workflowTaskEvents = 3;
+/** One Workflow Task (scheduled, started, completed) per activation, and the mark it leaves (`change-mark.ts`). */
+const workflowTaskEvents = 4;
 /** An Update's accepted and completed events. */
 const updateEvents = 2;
 /** A timer's started and fired or cancelled events. */

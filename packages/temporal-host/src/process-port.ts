@@ -97,6 +97,19 @@ export class EndedUnreadableError extends Error {
   }
 }
 
+/** The member of a chain's memo that holds the mark of its last step (`change-mark.ts`). */
+export const changeMarkMember = "changeMark";
+
+/**
+ * The mark that the Run `runId` with `memo` shows: another one than before tells that the chain made a step since, or continues in
+ * another Run, and the same one that it did not. Marks have no order. A Run that has made no step yet, as a new one for a moment,
+ * has a mark of its own too. `null` where the memo is none that a chain leaves.
+ */
+export function changeMark(runId: string, memo: Readonly<Record<string, JsonValue>> | null): string | null {
+  const step = memo === null ? null : memo[changeMarkMember] ?? 0;
+  return typeof step === "number" ? `${runId}:${String(step)}` : null;
+}
+
 /** A chain as Temporal retains it. */
 export interface ProcessDescription {
   readonly workflowId: string;
@@ -106,6 +119,8 @@ export interface ProcessDescription {
   readonly taskQueue: string;
   readonly chain: ChainState;
   readonly memo: Readonly<Record<string, JsonValue>> | null;
+  /** The mark of the chain's last step at this description (`changeMark`), which the server knows at once. */
+  readonly mark: string | null;
   /** The Activities of the chain's current Run that do a step's work, for `readUntakenSteps`; `null` where the server's answer lacked something of one. */
   readonly pending: readonly PendingStep[] | null;
   /** How the attempts of the chain's step end once five in a row have failed (`failing-chains.ts`), `null` for every other chain. */
@@ -133,9 +148,10 @@ export const listedChainsAtOnce = 500;
 /**
  * A chain as its last Run stands in the list. `startedMs` is the start of that Run, so a chain that began after some time is
  * always among those listed from that time on, while one listed there may have begun long before. `memo` is `null` where the
- * chain has none and where it does not decode, which another client's may not.
+ * chain has none and where it does not decode, which another client's may not. `mark` is as `ProcessDescription.mark` tells it, but
+ * the list is written after the Workflow, so it may still be an earlier one.
  */
-export type ListedChain = Readonly<{ workflowId: string; memo: Readonly<Record<string, JsonValue>> | null; startedMs: number }>;
+export type ListedChain = Readonly<{ workflowId: string; memo: Readonly<Record<string, JsonValue>> | null; startedMs: number; mark: string | null }>;
 
 /** `next` asks for the page behind this one and holds only for the same question; `null` on the last page. */
 export type ListedChains = Readonly<{ chains: readonly ListedChain[]; next: string | null }>;

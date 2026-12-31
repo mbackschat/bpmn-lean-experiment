@@ -106,6 +106,8 @@ interface Chain<P, S> {
   inputs: readonly RecordedInput[];
   /** What the chain's last commit left it to carry, whole; its population knows which of the emits are settled since (`#held`). */
   carry: HeldCarry;
+  /** How many steps the chain made, each of which moves its mark: what it took, whatever became of it. */
+  steps: number;
 }
 
 /** One population of the memory host: its chain configuration, its driver and each registered deployment's wire program, label and Run. */
@@ -203,10 +205,12 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       holds: noHolds,
       inputs: [],
       carry: noCarry,
+      steps: 0,
     };
     this.#chains.set(request.workflowId, chain);
     const oversized = startBound(this.#frame(chain), request.start);
     if (oversized !== null) return { outcome: "rejected", code: capacityCode(oversized), revision: null };
+    chain.steps += 1;
     const started = this.#apply(request.workflowId, chain, request.start, Route.Start);
     return started.outcome === "committed" ? started : { ...started, revision: null };
   }
@@ -232,6 +236,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     if (chain === undefined) return { outcome: "rejected", code: workflowUnknown, revision: null };
     if (chain.instance === null || !this.#open(workflowId, chain)) return { outcome: "rejected", code: workflowClosed, revision: null };
     if (chain.config.scheduling !== Scheduling.Durable) throw new TypeError("only a chain under durable scheduling has host arrivals");
+    chain.steps += 1;
     const { kind, key, wait, outcome } = arrivalOf(chain.instance.view, stimulus);
     // Told before the outcome is read, as the Workflow drops such an arrival unread; the kernel names it by the same codes.
     if (wait === null) {
@@ -253,6 +258,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     if (chain.instance === null || !this.#open(workflowId, chain)) return { kind: "refused", code: workflowClosed };
     if (canonicalBytes(release) > chainCapacity.stimulusBytes) return { kind: "refused", code: capacityCode(CapacityBound.Stimulus) };
     if (!readsAsRelease(release)) return { kind: "refused", code: malformedRelease };
+    chain.steps += 1;
     const permitted = releasedWork(chain.holds, chain.instance.view, workflowId, release);
     if (permitted === null) return { kind: "over", commandId };
     const { work, wait } = permitted;
@@ -404,7 +410,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     if (!this.#taken(workflowId)) return null;
     return { workflowId, firstRunId: workflowId, workflowType, taskQueue: this.taskQueue,
       chain: this.#runs(workflowId) ? ChainState.Running : ChainState.Ended,
-      memo: chain?.memo ?? this.#unstarted.get(workflowId) ?? null,
+      memo: chain?.memo ?? this.#unstarted.get(workflowId) ?? null, mark: this.#mark(workflowId),
       // No step waits for a Worker here: whoever drives this host submits the results.
       pending: [], failing: null };
   }
@@ -418,13 +424,23 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     const from = Number(page ?? 0);
     const begun = [...this.#startedMs].filter(([workflowId, startedMs]) => (sinceMs === null || startedMs >= sinceMs) && (!running || this.#runs(workflowId)));
     const chains = begun.slice(from, from + listedChainsAtOnce).map(([workflowId, startedMs]) =>
-      ({ workflowId, startedMs, memo: this.#chains.get(workflowId)?.memo ?? this.#unstarted.get(workflowId) ?? null }));
+      ({ workflowId, startedMs, memo: this.#chains.get(workflowId)?.memo ?? this.#unstarted.get(workflowId) ?? null, mark: this.#mark(workflowId) }));
     return { chains, next: from + chains.length < begun.length ? String(from + chains.length) : null };
   }
 
   /** Nothing is ever removed here. */
   async retentionMs(): Promise<null> {
     return null;
+  }
+
+  /**
+   * The mark of the chain's last step. The population tells a chain that it refused its registration and that it took a Signal it had
+   * held back, which are steps of the chain on Temporal; here it keeps both itself, so they stand beside the chain's own steps.
+   */
+  #mark(workflowId: string): string {
+    const chain = this.#chains.get(workflowId);
+    return chain === undefined ? `${workflowId}:0`
+      : `${workflowId}:${String(chain.steps)}:${this.#halt(workflowId, chain) ?? ""}:${String(this.#held(workflowId, chain).length)}`;
   }
 
   /** Whether a start used the Workflow ID, a refused one included: it names one instance for good. */
@@ -504,12 +520,13 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           memo: populationStartMemo({
             population: name, deploymentId: entry.deploymentId, processInstanceId: this.populationPort.instanceIdOf(entry.state),
           }),
-          instance: null, log: openLog(initialCursor), holds: noHolds, inputs: [], carry: noCarry,
+          instance: null, log: openLog(initialCursor), holds: noHolds, inputs: [], carry: noCarry, steps: 0,
         };
         const judged = this.#judge(workflowId, chain, origin, commandId, entry.state, this.port.hostView(chain.program, entry.state));
         if (!judged.committed) return { kind: "failed", failure: this.populationPort.capacityFailure(judged.code) };
         this.#chains.set(workflowId, chain);
         this.#startedMs.set(workflowId, this.now());
+        chain.steps += 1;
         this.#commit(chain, judged);
         return judged.answer;
       },
@@ -521,6 +538,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       },
       answered: (workflowId, deliveryId, outcome) => {
         const chain = this.#chain(workflowId);
+        chain.steps += 1;
         chain.carry = withDelivery(chain.carry, deliveryId, outcome);
       },
       instant: (state, atMs) => hostInstant(this.port, state, atMs),
@@ -537,6 +555,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
     if (canonicalBytes(stimulus) > chainCapacity.stimulusBytes) {
       return { outcome: "rejected", code: capacityCode(CapacityBound.Stimulus), revision: null };
     }
+    chain.steps += 1;
     const result = this.#apply(workflowId, chain, stimulus, route);
     // The answer's revision: what the input threw may have come back to the chain and committed more by now.
     if (result.revision !== null && result.outcome === "committed") chain.inputs = remembered(chain.inputs, updateId, result.revision);

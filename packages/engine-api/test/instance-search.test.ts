@@ -33,7 +33,7 @@ async function begun() {
 test("the engine lists a caller's start with its definition, one it made itself with its deployment, and counts what is no instance of it", async () => {
   const { host, at, definition } = await begun();
   const { memo } = (await host.processes.describe(workflowIdOf("direct")))!;
-  const chain = (workflowId: string, of: ListedChain["memo"]): ListedChain => ({ workflowId, memo: of, startedMs: 5_000 });
+  const chain = (workflowId: string, of: ListedChain["memo"]): ListedChain => ({ workflowId, memo: of, startedMs: 5_000, mark: `of ${workflowId}` });
   const asked: unknown[] = [];
   const answer = await engineInstancesSince(at({ instancesSince: async (...given) => {
     asked.push(given);
@@ -43,12 +43,13 @@ test("the engine lists a caller's start with its definition, one it made itself 
     ] };
   } }), 4_000, "page", Infinity);
   assert.deepEqual(answer, { foreign: 3, next: "more", instances: [
-    { processInstanceId: "direct", startedAtEpochMs: 5_000, definition, deploymentId: null },
-    { processInstanceId: "by signal", startedAtEpochMs: 5_000, definition: null, deploymentId: 7 },
+    { processInstanceId: "direct", startedAtEpochMs: 5_000, definition, deploymentId: null, mark: `of ${workflowIdOf("direct")}` },
+    { processInstanceId: "by signal", startedAtEpochMs: 5_000, definition: null, deploymentId: 7, mark: `of ${workflowIdOf("by signal")}` },
   ] });
   assert.deepEqual(asked, [[testPopulation, 4_000, "page", false]]);
   const { instances: [listed] } = await engineInstancesSince(host, null, null, Infinity);
   assert.deepEqual([listed?.processInstanceId, listed?.definition], ["direct", definition], "the memory host lists what it was given");
+  assert.equal(listed?.mark, (await host.processes.describe(workflowIdOf("direct")))!.mark, "and the mark that it describes");
 });
 
 test("only the running instances are listed where only those are asked for", async () => {

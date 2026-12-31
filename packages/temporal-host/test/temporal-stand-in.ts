@@ -230,6 +230,10 @@ export interface Run {
   readonly pending: Set<Readonly<{ name: string; fail: (cause: ApplicationFailure) => void; complete: (answer: unknown) => void }>>;
   /** Whether it completed a Workflow Task. */
   tasked: boolean;
+  /** Whether the Workflow Task under way is a step that leaves a mark (`change-mark.ts`), which this SDK's stand-in writes itself. */
+  stepped: boolean;
+  /** The mark of its last step, which the next Run of its chain does not begin with. */
+  mark: number | null;
   checks: boolean;
   now: number;
 }
@@ -500,7 +504,8 @@ export class TemporalStandIn {
       }),
       describe: () => this.exchange(`describe ${this.name(workflowId)}`, () => {
         const run = this.known(workflowId, runId);
-        return { outcome: { workflowId, type: run.type, taskQueue: run.info.taskQueue, status: { name: run.status, code: statusCodes[run.status] }, memo: run.memo, searchAttributes: {}, runId: run.info.runId,
+        return { outcome: { workflowId, type: run.type, taskQueue: run.info.taskQueue, status: { name: run.status, code: statusCodes[run.status] },
+          memo: run.mark === null ? run.memo : { ...run.memo as object, changeMark: run.mark }, searchAttributes: {}, runId: run.info.runId,
           raw: { workflowExecutionInfo: { firstRunId: run.info.firstExecutionRunId } } } };
       }),
       result: async () => {
@@ -813,7 +818,7 @@ export class TemporalStandIn {
       info: { workflowId, runId, firstExecutionRunId: first ?? runId, taskQueue, historyLength: 3, historySize: 1_000, continueAsNewSuggested: false },
       type, args: copy(args), memo, requestId, ordinal: runs.length + 1, startedMs: this.read(), continues: first === null ? "" : runs.at(-1)?.info.runId ?? "", status: "RUNNING", closed: null, taskFailure: null, unfinished: [], handlers: new Map(),
       conditions: new Set(), cancels: new Set(), updates: new Map(), jobs: [], buffered: [], signals: [], commands: [], finished: [], end: { continued: null }, running: 0, waits: 0,
-      begun: false, scheduled: [], pending: new Set(), tasked: false, checks: false, now: this.read(),
+      begun: false, scheduled: [], pending: new Set(), tasked: false, stepped: false, mark: null, checks: false, now: this.read(),
     };
     runs.push(run);
     this.schedule(run);
@@ -895,6 +900,7 @@ export class TemporalStandIn {
       return;
     }
     run.checks = true;
+    run.stepped = true;
     run.running += 1;
     run.finished.push(() => { update.accepted = true; });
     record(run, 2, sizeOf(update.args));
@@ -923,6 +929,7 @@ export class TemporalStandIn {
     run.info.continueAsNewSuggested ||= run.updates.size >= suggested.updates || run.info.historyLength >= suggested.events ||
       run.info.historySize >= suggested.bytes;
     run.checks = jobs.some(({ kind }) => kind !== "update");
+    run.stepped = !run.begun || run.checks;
     acting.run({ temporal: this, run, actor: run.info.workflowId, scope: null }, () => {
       for (const { apply } of [...jobs.filter(({ kind }) => kind !== "other"), ...jobs.filter(({ kind }) => kind === "other")]) {
         apply();
@@ -985,7 +992,12 @@ export class TemporalStandIn {
     }
     for (const finish of run.finished.splice(0)) finish();
     for (const command of run.commands.splice(0)) command();
-    if (run.closed === null && run.end.continued === null) return;
+    if (run.closed === null && run.end.continued === null) {
+      if (!run.stepped || run.type !== "runProcess") return;
+      run.mark = run.info.historyLength;
+      record(run, 1, sizeOf(run.mark));
+      return;
+    }
     this.endUpdates(run);
     // What came for this Run during its last task has no other one; the next Run's would else count as scheduled.
     const late = this.moves.findIndex(({ actor }) => actor === `task ${this.name(run.info.workflowId)}`);

@@ -23,9 +23,10 @@ test("the Workflow bundle binds the built-ins it reads once, around the whole bu
 
 test("the Workflow bundle hoists its modules into one scope, so the kernel calls its own functions directly", async () => {
   // Webpack's development bundle exports each module's bindings through getters (`__webpack_require__.d`), so every call
-  // across kernel modules first ran a getter (`concatenateModules`); hoisted, only the entry's exports to the SDK keep one.
+  // across kernel modules first ran a getter (`concatenateModules`); hoisted, only the exports of
+  // the two entries to the SDK keep one, the Workflows and the interceptor.
   const { code } = await loadWorkflowBundle();
-  assert.ok((code.match(/__webpack_require__\.d\(/gu) ?? []).length <= 1);
+  assert.ok((code.match(/__webpack_require__\.d\(/gu) ?? []).length <= 2);
 });
 
 test("no bound built-in is a global the SDK replaces per Workflow", () => {

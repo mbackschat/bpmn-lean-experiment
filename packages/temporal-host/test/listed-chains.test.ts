@@ -23,7 +23,7 @@ function server(executions: readonly Execution[]) {
       const from = nextPageToken?.[0] ?? 0;
       return {
         executions: executions.slice(from, from + 2).map(({ id, seconds, taskQueue, memo }) => ({
-          execution: { workflowId: id }, taskQueue, startTime: { seconds: { toNumber: () => seconds }, nanos: 7_000_000 },
+          execution: { workflowId: id, runId: `run of ${id}` }, taskQueue, startTime: { seconds: { toNumber: () => seconds }, nanos: 7_000_000 },
           memo: memo === undefined ? null : { fields: Object.fromEntries(Object.entries(memo).map(([name, text]) => [name, turned(text)])) },
         })),
         nextPageToken: from + 2 < executions.length ? Uint8Array.of(from + 2) : new Uint8Array(),
@@ -33,15 +33,16 @@ function server(executions: readonly Execution[]) {
   return { asked, client: client as unknown as Client };
 }
 
-test("the chains of a queue are listed page by page with their memos, one whose memo does not decode without it, and those of another queue not", async () => {
+test("the chains of a queue are listed page by page with their memos and marks, one whose memo does not decode without either, a Run that made no step with a mark of its own, and those of another queue not", async () => {
   const taskQueue = 'bpmn"\\';
   const { asked, client } = server([
-    { id: "a", seconds: 10, taskQueue, memo: { of: '"a"', nested: '{"n":1}' } }, { id: "b", seconds: 11, taskQueue },
+    { id: "a", seconds: 10, taskQueue, memo: { of: '"a"', nested: '{"n":1}', changeMark: "12" } }, { id: "b", seconds: 11, taskQueue, memo: { of: '"b"' } },
     { id: "of a queue that begins alike", seconds: 12, taskQueue: "bpmn-other" }, { id: "c", seconds: 12, taskQueue: "bpmn", memo: { of: "no JSON" } },
   ]);
   const first = await listChains(client, taskQueue, 1_000, null, false);
-  assert.deepEqual(first.chains, [{ workflowId: "a", startedMs: 10_007, memo: { of: "a", nested: { n: 1 } } }, { workflowId: "b", startedMs: 11_007, memo: null }]);
-  assert.deepEqual(await listChains(client, "bpmn", null, first.next, false), { chains: [{ workflowId: "c", startedMs: 12_007, memo: null }], next: null });
+  assert.deepEqual(first.chains, [{ workflowId: "a", startedMs: 10_007, memo: { of: "a", nested: { n: 1 }, changeMark: 12 }, mark: "run of a:12" },
+    { workflowId: "b", startedMs: 11_007, memo: { of: "b" }, mark: "run of b:0" }]);
+  assert.deepEqual(await listChains(client, "bpmn", null, first.next, false), { chains: [{ workflowId: "c", startedMs: 12_007, memo: null, mark: null }], next: null });
   await listChains(client, "bpmn", null, null, true);
   assert.deepEqual(asked, [
     { query: 'TaskQueue STARTS_WITH "bpmn" AND WorkflowType = "runProcess" AND ExecutionStatus != "ContinuedAsNew" AND StartTime >= "1970-01-01T00:00:01.000Z"', pageSize: 500, token: null },

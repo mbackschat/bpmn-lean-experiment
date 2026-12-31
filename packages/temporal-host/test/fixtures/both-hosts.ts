@@ -7,6 +7,7 @@ import type { EffectResult } from "../../src/port.ts";
 import type { PopulationHost, ProcessHost } from "../../src/process-port.ts";
 import { TemporalStandIn } from "../temporal-stand-in.ts";
 import { createdIngress } from "./created-ingress.ts";
+import { UnmovedMarks } from "./unmoved-marks.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../../dist/${module}.js`, import.meta.url).href);
 const workflows = { ...await load("workflows") as object } as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
@@ -25,9 +26,17 @@ export interface Hosts {
 /** The state holds the time of each input, so both hosts are read at times of one width: the stand-in's clock begins here. */
 const now = new TemporalStandIn({ workflows, activities: {} }).now;
 
+/** After each call every chain is looked at, those that the population reached for it included. */
 export function inMemory(config: HostConfig): Hosts & { readonly processes: MemoryProcessHost } {
   const processes = createMemoryProcessHost({ taskQueue: "q", now: () => now });
-  return { processes, population: processes.createPopulation("P", config), ask: (call) => call(), settled: () => Promise.resolve() };
+  const marks = new UnmovedMarks(processes);
+  return { processes, population: processes.createPopulation("P", config), ask: async (call) => {
+    try {
+      return await call();
+    } finally {
+      for (const { workflowId } of (await processes.instancesSince("q", null, null)).chains) await marks.look(workflowId);
+    }
+  }, settled: () => Promise.resolve() };
 }
 
 /** `effects` answers every Service Task. */
