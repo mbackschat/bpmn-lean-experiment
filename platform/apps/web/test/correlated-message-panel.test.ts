@@ -133,7 +133,7 @@ test("renders unique, zero, and ambiguous outcomes as distinct user-visible stat
       publication: semantic({
         kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoMatch,
       }),
-      expected: /No matching subscription/u,
+      expected: /No matching subscription.*Once an instance waits for it, send the Message with “New command”: the same command gets this answer again\./u,
     },
     {
       publication: semantic({
