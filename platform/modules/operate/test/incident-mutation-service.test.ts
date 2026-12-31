@@ -186,7 +186,7 @@ test("a local action goes to the engine once while the history's store fails, wh
 
     const carriedOut = await failing.submitAuthorized({ actorId: "operator" }, "action", published.interactions[0]);
     assert.equal(carriedOut.kind === "result" && carriedOut.result.state, "committed");
-    assert.ok(told.length > 0 && told.every((error) => (error as Error).message === "audit unavailable"));
+    assert.deepEqual(told.map((error) => (error as Error).message), ["audit unavailable"], "one delivery for each action");
     assert.equal(gateway.actionCalls.length, 1);
     assert.equal((await actionRepository.listUndeliveredAuditEvents()).length, 2);
 

@@ -527,8 +527,8 @@ async function createHarness(options: Readonly<{
       return audit.length;
     },
   });
-  const reconcileAll = outbox.reconcileAll.bind(outbox);
-  outbox.reconcileAll = async () => { await beforeReservation(); return await reconcileAll(); };
+  const reserveCompletion = repository.reserveCompletion.bind(repository);
+  repository.reserveCompletion = async (input) => { await beforeReservation(); return await reserveCompletion(input); };
   const gateway = {
     observeOpenWork: async () => ({
       status: "open" as const,

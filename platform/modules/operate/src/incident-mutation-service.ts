@@ -108,7 +108,6 @@ export class IncidentMutationService {
     const actorId = requireNonemptyString(actor.actorId, "actorId");
     const actionId = requireNonemptyString(actionIdValue, "actionId");
     const interaction = snapshotIncidentActionRequest(interactionValue);
-    await this.#deliverImmediately();
     const retained = await this.#options.repository.get(actionId);
     if (retained !== null) {
       if (retained.binding.actorId !== actorId) return { kind: "forbidden" };
@@ -134,7 +133,6 @@ export class IncidentMutationService {
         return { kind: reservation.kind };
       case "reserved":
       case "retained":
-        await this.#deliverImmediately();
         return this.#requestedResult(reservation.action);
     }
   }
@@ -163,7 +161,12 @@ export class IncidentMutationService {
   ): Promise<IncidentMutationSuccess> {
     switch (this.#options.deliveryMode ?? IncidentMutationDeliveryMode.Immediate) {
       case IncidentMutationDeliveryMode.Immediate:
-        return this.#advance(action.binding.actionId);
+        try {
+          return await this.#advance(action.binding.actionId);
+        } finally {
+          // Once, for all events of the action: while the history's file is locked, each delivery holds up the whole local server.
+          await this.deliverEvents();
+        }
       case IncidentMutationDeliveryMode.BackgroundRecovery:
         switch (action.state) {
           case "committed":
@@ -190,19 +193,11 @@ export class IncidentMutationService {
     await deliverBesideAction(this.#options.outbox, this.#reportFailure);
   }
 
-  async #deliverImmediately(): Promise<void> {
-    switch (this.#options.deliveryMode ?? IncidentMutationDeliveryMode.Immediate) {
-      case IncidentMutationDeliveryMode.Immediate:
-        await this.deliverEvents();
-        return;
-      case IncidentMutationDeliveryMode.BackgroundRecovery:
-        return;
-    }
-  }
-
-  /** Takes an open action further after a restart. One that was only reserved was never sent, though the page told its user that the platform would. */
+  /**
+   * Takes an open action further after a restart; its caller delivers the events. One that was only reserved was never sent, though the page told its
+   * user that the platform would.
+   */
   async reconcileRetained(actionId: string): Promise<IncidentMutationResult> {
-    await this.deliverEvents();
     return this.#advance(actionId);
   }
 
@@ -335,7 +330,6 @@ export class IncidentMutationService {
       result,
       this.#audit(binding, result.state),
     );
-    await this.deliverEvents();
     switch (recorded.kind) {
       case "conflict":
         throw new OperateIncidentIntegrityError("incident action outcome conflicted");

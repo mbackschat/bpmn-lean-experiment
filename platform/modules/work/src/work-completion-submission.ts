@@ -4,7 +4,7 @@ import type {
   WorkAuditEvent,
   WorkCompletionResult,
 } from "@bpmn-lean/platform-contracts";
-import { deliverBesideAction, guardedFailureReport } from "@bpmn-lean/platform-recovery-runtime";
+import { guardedFailureReport } from "@bpmn-lean/platform-recovery-runtime";
 import type { FailureReport } from "@bpmn-lean/platform-recovery-runtime";
 
 import { submissionOwnedMs } from "./work-contracts.js";
@@ -89,7 +89,6 @@ type EngineCompletionResult =
 export type WorkCompletionSubmissionOptions = Readonly<{
   repository: WorkCompletionSubmissionRepository;
   gateway: WorkCompletionGateway;
-  outbox: Readonly<{ reconcileAll(): Promise<void> }>;
   auditEvents: WorkAuditEventFactory;
   /** Whether an operator released the instance: then nothing is sent to it any more. */
   isReleased?: (processInstanceId: string) => Promise<boolean>;
@@ -205,7 +204,6 @@ export class WorkCompletionSubmission {
       const recorded = await this.options.repository.recordCompletionOutcome(
         await this.#outcomeInput(binding, outcome, lostBefore === null ? null : locator),
       );
-      await deliverBesideAction(this.options.outbox, this.#reportFailure);
       switch (recorded.kind) {
         case "conflict":
           throw new WorkCompletionIntegrityError("completion outcome conflicted with retained action");

@@ -166,10 +166,11 @@ test("a task is claimed and completed once while the history's store fails, whic
   try {
     harness.failHistory(true);
     await claim(harness);
+    assert.equal(harness.told.length, 1);
     const completed = await harness.service.completeTask("complete-1", completionRequest());
     assert.equal(completed.kind === "result" && completed.result.state, "committed");
     assert.equal(harness.completionCalls, 1);
-    assert.ok(harness.told.length > 0 && harness.told.every((error) => (error as Error).message === "the history's store fails"));
+    assert.deepEqual(harness.told.map((error) => (error as Error).message), Array(2).fill("the history's store fails"), "one delivery for each action");
     assert.equal(harness.audit.length, 0);
     harness.failHistory(false);
     await harness.service.completeTask("complete-1", completionRequest());

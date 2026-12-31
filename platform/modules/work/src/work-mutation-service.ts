@@ -86,7 +86,6 @@ export class WorkMutationService {
     taskId: PublicWorkTaskId,
     request: WorkClaimRequest,
   ): Promise<WorkClaimServiceResult> {
-    await this.deliverEvents();
     const actorId = this.options.actors.resolveActor().id;
     const retained = await this.options.repository.getClaimReleaseAction(request.actionId);
     if (retained !== null) {
@@ -102,7 +101,6 @@ export class WorkMutationService {
     taskId: PublicWorkTaskId,
     request: WorkReleaseRequest,
   ): Promise<WorkReleaseServiceResult> {
-    await this.deliverEvents();
     const actorId = this.options.actors.resolveActor().id;
     const retained = await this.options.repository.getClaimReleaseAction(request.actionId);
     if (retained !== null) {
