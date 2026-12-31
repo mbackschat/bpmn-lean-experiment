@@ -1,4 +1,8 @@
-/** The Worker that runs the engine's Workflows: `sdk-worker.ts`'s, which has the program of a Run judged before it builds the Workflow (`run-verdict.ts`). */
+/**
+ * The Worker that runs the engine's Workflows: `sdk-worker.ts`'s, which has the program of a Run judged before it builds the Workflow (`run-verdict.ts`)
+ * and lets the Runs that have to be rebuilt pass one at a time (`rebuild-gate.ts`).
+ */
+import type { Client } from "@temporalio/client";
 import type { NativeConnection, WorkerOptions } from "@temporalio/worker";
 import type { Workflow } from "@temporalio/worker/lib/workflow/interface";
 import type { WorkflowCodecRunner } from "@temporalio/worker/lib/workflow-codec-runner";
@@ -6,8 +10,10 @@ import type { WorkflowCodecRunner } from "@temporalio/worker/lib/workflow-codec-
 import { programAdmission } from "./admission-service.js";
 import { runEnd } from "./closed-chain.js";
 import { workflowType, type ProgramVerdict } from "./host-contract.js";
+import { GateEvent, RebuildGate, type Attempt, type Leave, type Rebuild } from "./rebuild-gate.js";
 import { programVerdict } from "./run-verdict.js";
 import { DiscardableWorker } from "./sdk-worker.js";
+import { isServersNotFound } from "./status-detail.js";
 import type { OpenedWorker } from "./worker-group.js";
 
 /** The parameters of `createWorkflow` as the SDK's declarations name them through its own modules: the protobuf classes are no dependency of this package. */
@@ -19,6 +25,7 @@ const readyMs = 20_000;
 
 class JudgingWorker extends DiscardableWorker {
   readonly #stopping = new AbortController();
+  readonly #gate = new RebuildGate(this.#stopping.signal, (event, rebuild, cause) => { this.#tell(event, rebuild, cause); });
 
   /**
    * The SDK builds each Workflow here, in the Worker's own thread, asynchronously and outside the 5 s it gives a Workflow's
@@ -45,7 +52,29 @@ class JudgingWorker extends DiscardableWorker {
       // The Run's own argument and the verdict, and nothing else that a caller may have sent.
       init.arguments = [...(first === undefined ? [] : [first]), payloadOf(verdict)] as NonNullable<Init["arguments"]>;
     }
-    return super.createWorkflow(activation as never, init as never, codec);
+    const build = () => super.createWorkflow(activation as never, init as never, codec);
+    const { client } = this;
+    const { runId } = activation;
+    // A replay Worker has no server and rebuilds one Run after the other. A Workflow of another type has little to rebuild.
+    if (client === undefined || runId == null || init.workflowType !== workflowType || activation.isReplaying !== true) return build();
+    const workflowId = init.workflowId ?? "";
+    const leave = await this.#gate.enter({ workflowId, runId, taskMs: Number(init.workflowTaskTimeout?.seconds ?? 0) * 1_000, attempt: () => attemptOf(client, workflowId, runId) });
+    try {
+      const built = await build();
+      return { ...built, workflow: leaving(built.workflow, leave) };
+    } catch (error) {
+      leave(false);
+      throw error;
+    }
+  }
+
+  #tell(event: GateEvent, { workflowId, runId, taskMs }: Rebuild, cause: unknown): void {
+    if (event === GateEvent.OpenedOverIt) {
+      this.logger.warn("An instance takes longer to be rebuilt from its history than its Workflow Task may last, and others are rebuilt beside it now", { workflowId, runId, taskMs });
+    }
+    if (event === GateEvent.Unanswered) {
+      this.logger.warn("Temporal does not say whether an instance that waits to be rebuilt still has time for it, so some may be rebuilt in vain; this is told once", { workflowId, runId, cause: String(cause) });
+    }
   }
 
   override shutdown(): void {
@@ -53,6 +82,39 @@ class JudgingWorker extends DiscardableWorker {
     this.#stopping.abort();
   }
 }
+
+/** The attempt at the Workflow Task of the Run that the server has under way, `null` for none and for a Run that it does not hold any more. */
+async function attemptOf(client: Client, workflowId: string, runId: string): Promise<Attempt | null> {
+  try {
+    const { pendingWorkflowTask: task } = await client.workflowService.describeWorkflowExecution({ namespace: client.options.namespace, execution: { workflowId, runId } });
+    return task?.startedTime == null ? null : { number: task.attempt ?? 0, startedMs: Number(task.startedTime.seconds ?? 0) * 1_000 + (task.startedTime.nanos ?? 0) / 1e6 };
+  } catch (error) {
+    if (isServersNotFound(error)) return null;
+    throw error;
+  }
+}
+
+/** `workflow`, which calls `leave` once it is rebuilt: it answered what its history does not hold, a Query included, or it failed, or the core drops it. */
+export const leaving = (workflow: Workflow, leave: Leave): Workflow => ({
+  activate: async (activation) => {
+    // The core marks an activation of Queries alone as a replay (1.27.0, `workflow_machines.rs`).
+    const live = activation.isReplaying !== true || (activation.jobs ?? []).some((job) => job.queryWorkflow != null);
+    let [ends, answered] = [true, false];
+    try {
+      const completion = await workflow.activate(activation);
+      answered = live && completion.failed == null;
+      ends = live || completion.failed != null;
+      return completion;
+    } finally {
+      if (ends) leave(answered);
+    }
+  },
+  getAndResetSinkCalls: () => workflow.getAndResetSinkCalls(),
+  dispose: async () => {
+    leave(false);
+    await workflow.dispose();
+  },
+});
 
 /** `JudgingWorker`, whose declaration would name a type that the SDK keeps to itself. */
 export const EngineWorker: typeof DiscardableWorker = JudgingWorker;

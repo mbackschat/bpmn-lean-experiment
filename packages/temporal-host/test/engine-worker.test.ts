@@ -8,11 +8,12 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { DefaultLogger, Worker, bundleWorkflowCode } from "@temporalio/worker";
+import { VMWorkflowThreadProxy } from "@temporalio/worker/lib/workflow/threaded-vm";
 
 import type { JsonValue } from "../src/port.ts";
 import { programOf } from "./fixtures/programs.ts";
 
-const { EngineWorker } = await import(new URL("../dist/engine-worker.js", import.meta.url).href) as typeof import("../src/engine-worker.ts");
+const { EngineWorker, leaving } = await import(new URL("../dist/engine-worker.js", import.meta.url).href) as typeof import("../src/engine-worker.ts");
 
 const inline = (body: string): Promise<JsonValue> => programOf(new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?><definitions
   xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><process id="P" isExecutable="true"><startEvent id="S"/>${body}<endEvent id="E"/>
@@ -47,6 +48,41 @@ test("the installed SDK gives a process Workflow the Run's argument and the verd
   await replayed("runProcess", [started, { refused: "sent by a caller" }, 3], [{ refused: null }]);
   await replayed("runProcess", [{ kind: "start", program: refused }], [{ refused: "work.call.calledProcessMissing" }]);
   await assert.rejects(replayed("runProcess", [started], []), "the Workflow's own look decides");
+});
+
+test("the installed SDK's Workflow has the three methods that the gate of the rebuilds wraps, and one thread runs them all", async (context) => {
+  assert.deepEqual(Object.getOwnPropertyNames(VMWorkflowThreadProxy.prototype).sort(), ["activate", "constructor", "dispose", "getAndResetSinkCalls"]);
+  const seen: unknown[] = [];
+  const sdk = Worker.prototype as unknown as { createWorkflow: (...given: unknown[]) => Promise<{ workflow: object }> };
+  const { createWorkflow } = sdk;
+  context.mock.method(sdk, "createWorkflow", async function (this: Worker, ...given: unknown[]) {
+    seen.push(this.options.workflowThreadPoolSize);
+    return createWorkflow.apply(this, given);
+  });
+  await replayed("other", [{}, 2], [2]);
+  assert.deepEqual(seen, [1]);
+});
+
+test("a Run is rebuilt once it answers what its history does not hold, and its turn is in vain where it fails or is dropped", async () => {
+  const activation = { isReplaying: true, jobs: [{ initializeWorkflow: {} }] };
+  const query = { isReplaying: true, jobs: [{ queryWorkflow: {} }] };
+  for (const [what, given, outcome, told] of [
+    ["a step of its history", activation, { successful: {} }, []],
+    ["a new step", { ...activation, isReplaying: false }, { successful: {} }, [true]],
+    ["a Query alone, which the core marks as a replay", query, { successful: {} }, [true]],
+    ["a history that it cannot replay", activation, { failed: {} }, [false]],
+    ["a new step that fails", { ...activation, isReplaying: false }, { failed: {} }, [false]],
+    ["a thread that ended", activation, null, [false]],
+  ] as const) {
+    const leaves: boolean[] = [];
+    const workflow = leaving({
+      activate: async () => outcome ?? Promise.reject(new Error("the thread ended")), getAndResetSinkCalls: async () => [], dispose: async () => undefined,
+    } as Parameters<typeof leaving>[0], (answered) => { leaves.push(answered); });
+    await workflow.activate(given).catch(() => undefined);
+    assert.deepEqual(leaves, told, what);
+    await workflow.dispose();
+    assert.deepEqual(leaves, [...told, false], `${what}, then dropped`);
+  }
 });
 
 test("any other Workflow keeps what it was sent", async () => {

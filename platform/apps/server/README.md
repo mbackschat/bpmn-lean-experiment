@@ -153,6 +153,8 @@ node platform/apps/server/dist/main.js
 
 It worked if **Operations → Process instances** shows the instances of the day before, and **Work** their open tasks. A timer inside an instance that fell due in the meantime fires now.
 
+After a restart of the Worker, instances that have done much come back one after the other, each after about 3 to 6 seconds, and until its turn an instance's page says that it does not answer. Twelve of the longest took one to one and a half minutes; with a second Worker it goes about twice as fast.
+
 **Keep the checkout at its version as long as you need what is stored.** A newer version [does not go on with it](../postgresql-migrate/README.md#what-an-update-replaces), so after a `git pull` build again as in step 1 and begin anew.
 
 ### Begin anew
