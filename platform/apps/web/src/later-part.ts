@@ -5,7 +5,7 @@ class PartNotLoadedError extends Error {
   /** The message is for the person: a caller that shows its errors itself shows it as it is. */
   constructor(cause: unknown) {
     super("This part of the page could not be loaded. The connection failed, or the platform was updated after this page was opened. " +
-      "The rest of the page still works, so submit or copy what you entered first. Then reload the page once the connection works.", { cause });
+      "The rest of the page is still there, so copy what you need first. Then reload the page once the connection works.", { cause });
     this.name = "PartNotLoadedError";
   }
 }

@@ -206,7 +206,7 @@ Set `PLATFORM_WEB_ASSET_DIRECTORY` to serve one built web application from the s
 
 ## A page that is older than the server
 
-A web page that was left open over an update says that the platform was updated, at the first answer it gets from the new server, and that reloading loses what was typed. It keeps saying so, and it never reloads by itself. A page loaded from a version without this cannot say it.
+A web page that was left open over an update says that the platform was updated, at the first answer it gets from the new server, and that reloading loses what was entered and what the page knows of actions whose outcome is open. It keeps saying so, and it never reloads by itself. A page loaded from a version without this cannot say it.
 
 With `PLATFORM_WEB_ASSET_DIRECTORY` the server reads `index.html` once, as it starts. The SHA-256 of that file names the web build: the served page carries it in `<meta name="bpmn-web-build">`, and every answer under `/api` in the `Bpmn-Web-Build` header. The page compares the two. It says nothing for an answer without the header, as through a proxy that drops it or for an error page of a proxy, and nothing where it has no tag itself, as from the Vite development server. A server that changed without a change of the web build says nothing either, since a reload would bring the same page.
 
