@@ -50,9 +50,15 @@ test("a step of a called Process is told with that Process, so that nobody looks
 test("one step is a minimum too, a later attempt has its own words, and Scripts wait for no handler", () => {
   const html = render({ handlers: [line({ handler: null, reason: "nextAttemptNotTaken" })], moreHandlers: 2 });
   assert.match(html, /At least 1 step in at least 1 Process instance</u);
-  assert.match(html, /No Worker has taken the next attempt of this step/u);
+  assert.match(html, /No Worker has taken the next attempt of this Script/u);
   assert.match(html, />Scripts</u);
   assert.match(html, /And (?:<!-- -->)?2 more lines/u);
+});
+
+test("a Script that waits is told so that it is true whether no Worker runs or all of them are busy", () => {
+  const [script, handled] = [null, { protocol: "urn:p", operation: "ship" }].map((handler) => render({ handlers: [line({ handler })] }));
+  assert.ok(script!.includes("No Worker has taken this Script since it became due. Either no Worker of the engine is running, or all are busy with other Scripts"), script);
+  assert.doesNotMatch(handled!, /Script/u);
 });
 
 test("what is not known is said, and claims neither that a step waits nor that none does", () => {

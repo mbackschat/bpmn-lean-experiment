@@ -13,7 +13,7 @@ import type { PendingStep } from "../src/untaken-steps.ts";
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs } = await load("untaken-steps") as typeof import("../src/untaken-steps.ts");
 const { pendingSteps } = await load("pending-steps") as typeof import("../src/pending-steps.ts");
-const { handlerQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
+const { handlerQueue, scriptQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
 
 const now = Date.parse("2026-12-28T12:00:00.000Z");
 const old = now - untakenAfterMs;
@@ -107,7 +107,7 @@ test("steps are told as certain where all that are open wait, and where one step
 test("one handler is one line with its longest wait, and Scripts are a line of their own", async () => {
   const script = { protocol: scriptProtocol, operation: "javascript" };
   assert.deepEqual(await read(
-    [pending("1"), pending("2", { scheduledAtMs: old - 5 }), pending("3", { taskQueue: handlerQueue("engine", bill), scheduledAtMs: old - 9 }), pending("4", { activity: "evaluateScript", taskQueue: "engine" })],
+    [pending("1"), pending("2", { scheduledAtMs: old - 5 }), pending("3", { taskQueue: handlerQueue("engine", bill), scheduledAtMs: old - 9 }), pending("4", { activity: "evaluateScript", taskQueue: scriptQueue("engine") })],
     [open("Ship"), open("Ship", ship, null, 2), open("Bill", bill), open("Sum", script)],
   ), { known: true, untaken: [
     { ...line, handler: bill, sinceMs: old - 9, elements: own("Bill") },
@@ -116,13 +116,13 @@ test("one handler is one line with its longest wait, and Scripts are a line of t
   ] });
 });
 
-test("a Service Task bound to the protocol of Scripts waits for its handler, and the Script beside it for the engine's Worker", async () => {
+test("a Service Task bound to the protocol of Scripts waits for its handler, and the Script beside it for one of the engine", async () => {
   const script = { protocol: scriptProtocol, operation: "javascript" };
   const waits = [open("Bound", script), open("Sum", script)];
   const bound = pending("1", { taskQueue: handlerQueue("engine", script) });
   const both = { ...line, elements: own("Bound", "Sum"), among: true };
   assert.deepEqual(await read([bound], waits), { known: true, untaken: [{ ...both, handler: script }] });
-  assert.deepEqual(await read([pending("2", { activity: "evaluateScript", taskQueue: "engine" })], waits), { known: true, untaken: [{ ...both, handler: null }] });
+  assert.deepEqual(await read([pending("2", { activity: "evaluateScript", taskQueue: scriptQueue("engine") })], waits), { known: true, untaken: [{ ...both, handler: null }] });
 });
 
 test("a step that is held or whose run is due later has no Activity, so it is not taken for the one that waits", async () => {
@@ -157,5 +157,5 @@ test("a step that a Worker had before it gave its slot back never reads as one t
   assert.deepEqual(await told([true, true], [pending("1")]), [[NextAttemptNotTaken, 2, old - 100]]);
   assert.deepEqual(await told([true, false], [pending("1", { stand: PendingStand.Taken })]), [[NextAttemptNotTaken, 1, old - 100]], "a Worker has either of them");
   assert.deepEqual(await told([true], [pending("1", { stand: PendingStand.Taken })], [open("Ship")]), []);
-  assert.deepEqual(await told([true], [pending("1", { activity: "evaluateScript", taskQueue: "engine" })], [open("Ship", { protocol: scriptProtocol, operation: "javascript" })]), [[NextAttemptNotTaken, 1, old - 100]]);
+  assert.deepEqual(await told([true], [pending("1", { activity: "evaluateScript", taskQueue: scriptQueue("engine") })], [open("Ship", { protocol: scriptProtocol, operation: "javascript" })]), [[NextAttemptNotTaken, 1, old - 100]]);
 });

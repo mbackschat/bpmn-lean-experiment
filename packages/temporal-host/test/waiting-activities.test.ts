@@ -88,7 +88,7 @@ test("the code tells of every Activity which Updates it sends, and only this mod
 test("an Activity that sends the ingress an Update has the waiting queue, and every other the engine's", () => {
   const parts = workerParts({ taskQueue: "q", effects: [], scriptTimeoutMs: 1_000 });
   assert.deepEqual(Object.keys(parts.waiting.activities).sort(), waiting);
-  assert.deepEqual(Object.keys(parts.engine.activities).sort(), [...names.filter((name) => !waiting.includes(name)), "evaluateScript"].sort());
+  assert.deepEqual(Object.keys(parts.engine.activities).sort(), names.filter((name) => !waiting.includes(name)).sort());
 });
 
 test("what the ingress needs to answer them has the engine's queue: it schedules no Activity that waits for it", () => {

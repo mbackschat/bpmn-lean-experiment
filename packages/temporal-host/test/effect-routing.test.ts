@@ -20,7 +20,7 @@ const { createHostActivities } = await load("activities") as typeof import("../s
 const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel-port.ts");
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
 const { ProcessClient } = await load("client") as typeof import("../src/client.ts");
-const { handlerQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
+const { handlerQueue, scriptQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
 const { evaluateScript } = await load("script-handler") as typeof import("../src/script-handler.ts");
 
 const minute = 60_000;
@@ -98,9 +98,13 @@ test("a later run of an effect goes to the same queue, in the next Run of the ch
   assert.equal(run.temporal.run("W")!.status, "COMPLETED");
 });
 
-test("a Script stays on the engine's queue", async () => {
-  const run = await instance(await model(`<bpmn:scriptTask id="S" scriptFormat="javascript"><bpmn:script>1</bpmn:script></bpmn:scriptTask>`, flows(["Start", "S"], ["S", "End"])));
-  assert.deepEqual(run.sent(), [[1, "evaluateScript", engine]]);
+test("a Script goes to the Scripts' queue, waits there while nobody serves it, and is evaluated once somebody does", async () => {
+  const scripts = scriptQueue(engine);
+  const run = await instance(await model(`<bpmn:scriptTask id="S" scriptFormat="javascript"><bpmn:script>1</bpmn:script></bpmn:scriptTask>`, flows(["Start", "S"], ["S", "End"])), [scripts]);
+  assert.deepEqual([run.sent(), run.waits()], [[[1, "evaluateScript", scripts]], ["S"]]);
+  run.temporal.startPolling(scripts);
+  await run.quiet();
+  assert.equal(run.temporal.run("W")!.status, "COMPLETED");
 });
 
 test("a Service Task whose binding names the protocol of Scripts goes to its handler as any other, and a Script beside it is evaluated", async () => {
@@ -109,7 +113,7 @@ test("a Service Task whose binding names the protocol of Scripts goes to its han
   const bound = text.replaceAll("urn:bpmn-lean:effect-protocol:activity-v1", scriptProtocol);
   assert.notEqual(bound, text, "the model's Service Task has the protocol that is replaced");
   const run = await instance(JSON.parse(bound) as JsonValue);
-  assert.deepEqual(run.sent(), [[1, "evaluateScript", engine],
+  assert.deepEqual(run.sent(), [[1, "evaluateScript", scriptQueue(engine)],
     [1, "executeEffect", handlerQueue(engine, { protocol: scriptProtocol, operation: "urn:bpmn-lean:effect-operation:probe-v1" })]]);
   assert.equal(run.temporal.run("W")!.status, "COMPLETED");
 });

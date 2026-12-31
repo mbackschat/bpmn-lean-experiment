@@ -116,7 +116,7 @@ import {
   type EffectRun,
   type ReadOrRefused,
 } from "./host-machine.js";
-import { handlerQueue, waitingQueue } from "./handler-queue.js";
+import { handlerQueue, scriptQueue, waitingQueue } from "./handler-queue.js";
 import { canonicalJson } from "./canonical-json.js";
 import {
   CapacityBound,
@@ -786,7 +786,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     // The Activity ID is the SDK's own: an effect's key embeds its instance identity, which a caller's start may make longer
     // than Temporal's identifier limit; the handler receives a digest of it as its idempotency key (`effect-activities.ts`).
     const options = activity === "executeEffect" ? { ...effectActivityOptions, taskQueue: handlerQueue(engineQueue, request) }
-      : { ...scriptActivityOptions, taskQueue: engineQueue };
+      : { ...scriptActivityOptions, taskQueue: scriptQueue(engineQueue) };
     own(effects, request.key, () => scheduleActivity<unknown>(activity satisfies keyof HostActivities, activity === "executeEffect" ? [request, handlerErrors] : [request],
       { ...options, scheduleToStartTimeout: loan.forMs }),
       (answer) => {

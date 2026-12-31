@@ -367,7 +367,7 @@ type PublicUntakenSteps = DeepReadonly<{
 }>;
 
 type PublicUntakenHandler = DeepReadonly<{
-  /** `null` for Scripts, which the engine's own Worker evaluates. */
+  /** `null` for Scripts, which every Worker of the engine evaluates. */
   handler: { protocol: string; operation: string } | null;
   reason: "notTaken" | "nextAttemptNotTaken";
   steps: number;

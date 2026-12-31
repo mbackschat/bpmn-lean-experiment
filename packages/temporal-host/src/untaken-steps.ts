@@ -56,7 +56,7 @@ export interface UntakenElement {
 
 /** The untaken steps of one instance that wait for one handler for one reason. */
 export interface UntakenSteps {
-  /** `null` for Scripts, which the engine's own Worker evaluates. */
+  /** `null` for Scripts, which every Worker of the engine evaluates. */
   readonly handler: HandlerKey | null;
   readonly reason: UntakenReason;
   /** At least one. A step without an Activity is not counted: a Run that drains starts none. */
@@ -80,7 +80,7 @@ export interface UntakenReading {
  */
 export const untakenAfterMs = 300_000;
 
-/** The queue on which the work of an effect waits, Scripts apart from the handlers. */
+/** What the work of an effect waits for: a handler's queue, or the evaluation of Scripts, which is one line whatever its queue. */
 const place = (activity: EffectRun["activity"], taskQueue: string): string => activity === "evaluateScript" ? activity : taskQueue;
 
 /** The key of the called definition `wait` belongs to, which a wait of the instance's own Process does not name. */

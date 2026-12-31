@@ -10,6 +10,12 @@ const reasonText: Readonly<Record<UntakenStepReason, string>> = {
   nextAttemptNotTaken: "No Worker has taken the next attempt of this step",
 };
 
+/** Scripts wait for a Worker of the engine, which evaluates only a few at a time, and the server does not tell which of the two it is. */
+const scriptReasonText: Readonly<Record<UntakenStepReason, string>> = {
+  notTaken: "No Worker has taken this Script since it became due. Either no Worker of the engine is running, or all are busy with other Scripts",
+  nextAttemptNotTaken: "No Worker has taken the next attempt of this Script. Either no Worker of the engine is running, or all are busy with other Scripts",
+};
+
 const heading = "Steps no Worker has taken";
 
 /**
@@ -53,7 +59,7 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
     cell: ({ handler }) => <Handler handler={handler} />,
   }, {
     id: "reason", header: "Reason", responsiveLabel: "Reason", cardWidth: DataTableCardWidth.Full,
-    cell: ({ reason }) => reasonText[reason],
+    cell: ({ handler, reason }) => (handler === null ? scriptReasonText : reasonText)[reason],
   }, {
     id: "steps", header: "Steps", responsiveLabel: "Steps",
     cell: (line) => (

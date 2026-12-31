@@ -12,7 +12,8 @@ const { createHostWorker, waitingPlaces, workerParts } = await load("worker") as
 const { EngineWorker } = await load("engine-worker") as typeof import("../src/engine-worker.ts");
 const { DiscardableWorker } = await load("sdk-worker") as typeof import("../src/sdk-worker.ts");
 const { populationCapacity } = await load("population") as typeof import("../src/population.ts");
-const { handlerQueue, waitingQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
+const { scriptProcessLimits } = await load("script-processes") as typeof import("../src/script-processes.ts");
+const { handlerQueue, scriptQueue, waitingQueue } = await load("handler-queue") as typeof import("../src/handler-queue.ts");
 const { EffectResultKind } = await load("port") as typeof import("../src/port.ts");
 
 const handler: EffectHandler = async () => ({ kind: EffectResultKind.Success, outputs: [] });
@@ -24,7 +25,7 @@ const parts = (change: Partial<Parameters<typeof workerParts>[0]> = {}) =>
 test("each handler has a Worker on its own queue that serves nothing but effects, with places of its own", () => {
   const { engine, handlers } = parts();
   assert.equal(engine.taskQueue, "q");
-  assert.ok("evaluateScript" in engine.activities && !("executeEffect" in engine.activities), "the engine's Worker takes no effect");
+  assert.ok(!("evaluateScript" in engine.activities) && !("executeEffect" in engine.activities), "the engine's Worker takes no effect and no Script");
   assert.deepEqual(handlers.map(({ activities, ...rest }) => ({ ...rest, serves: Object.keys(activities) })), [ship, bill].map((key) => ({
     taskQueue: handlerQueue("q", key), serves: ["executeEffect"], maxConcurrentActivityTaskExecutions: 100, maxConcurrentActivityTaskPolls: 2 })));
   assert.deepEqual(parts({ effects: [] }).handlers, [], "a process may serve no handler");
@@ -40,6 +41,12 @@ test("the Activities that wait for the population ingress have a Worker and plac
   assert.deepEqual(Object.keys(waiting.activities).filter((name) => name in engine.activities), []);
 });
 
+test("Scripts have a Worker of their own that takes no more than there are processes, so the others wait at Temporal and hold nothing", () => {
+  const { activities, ...scripts } = parts().scripts;
+  assert.deepEqual(Object.keys(activities), ["evaluateScript"]);
+  assert.deepEqual(scripts, { taskQueue: scriptQueue("q"), maxConcurrentActivityTaskExecutions: scriptProcessLimits.places, maxConcurrentActivityTaskPolls: 2 });
+});
+
 test("the Activities that wait for a fan-out leave a place that turns over, and all of them beside waiting clients fit the server's places", () => {
   // Timer firings as long as their commands wait, and the question of the one chain being reached (`registrationVerdict`).
   assert.ok(waitingPlaces > populationCapacity.commandsWaiting + 1);
@@ -52,7 +59,7 @@ test("the Worker that runs the Workflows polls every partition of the engine's q
   const create = async (options: WorkerOptions) => { opened.push(options); return idle; };
   for (const type of [EngineWorker, DiscardableWorker]) context.mock.method(type, "create", create as never);
   await createHostWorker({ connection: {} as NativeConnection, taskQueue: "q", effects: [ship], scriptTimeoutMs: 1_000 });
-  assert.equal(opened.length, 3, "the engine's Worker, that of the waiting Activities and the handler's");
+  assert.equal(opened.length, 4, "the engine's Worker, that of the waiting Activities, that of the Scripts and the handler's");
   const [runs, ...others] = opened.filter(({ workflowBundle }) => workflowBundle !== undefined);
   assert.ok(runs !== undefined && others.length === 0);
   // The defaults and the split of the SDK's core 1.27.0 (`worker/mod.rs`, `resolve_effective_behavior`; `pollers/sticky.rs`, `sticky_poller_behavior`).
@@ -73,6 +80,7 @@ test("a list no process can serve is refused before a Worker exists", () => {
   assert.throws(() => parts({ effects: [{ ...ship, operation: "" }] }), /nonempty/u);
   assert.throws(() => parts({ taskQueue: handlerQueue("q", ship) }), /handler's own/u);
   assert.throws(() => parts({ taskQueue: waitingQueue("q") }), /waiting Activities/u);
+  assert.throws(() => parts({ taskQueue: scriptQueue("q") }), /Scripts/u);
   for (const callsPerHandler of [0, -1, 1.5, Number.NaN]) assert.throws(() => parts({ callsPerHandler }), /positive integer/u);
 });
 

@@ -33,7 +33,7 @@ export const effectActivityOptions = {
   retry: transportRetry,
 } satisfies ActivityOptions;
 
-/** A Script's Activity, the wait for a process included (`script-activity.ts`). Without a heartbeat timeout a Worker that was lost is noticed only by this time. */
+/** A Script's Activity (`script-activity.ts`), which waits for a process before it is taken (`scriptQueue`) and seldom after. Without a heartbeat timeout a Worker that was lost is noticed only by this time. */
 export const scriptActivityOptions = { startToCloseTimeout: 60_000, retry: transportRetry } satisfies ActivityOptions;
 
 /** What an attempt of a Script keeps of that time to begin it, to end one that overruns its limit and to report the result. */
