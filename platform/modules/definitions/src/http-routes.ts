@@ -621,8 +621,8 @@ function noMoreDeployments({ processId, version }: DefinitionReference): string 
 }
 
 function replacedVersion({ processId, version }: DefinitionReference): string {
-  return `A later version of ${processId} was deployed before the engine took version ${version}, which can therefore not come into use any more and is not listed. ` +
-    "Look at the later version first; if yours is to be the current one, send the file again.";
+  return `Another file of ${processId} was deployed before the engine took version ${version}, which can therefore not come into use any more and is not listed. ` +
+    "Look at the current version first; if yours is to be the current one, send the file again.";
 }
 
 function notRestorable({ processId, version }: DefinitionReference): string {

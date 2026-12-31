@@ -90,6 +90,22 @@ test("a version that a later one of its process passed registers no more, also w
   assert.deepEqual(await other.population.deploymentIds(), [1, 2]);
 });
 
+test("a version whose number the engine gave another file is passed by that one, and a repetition of that one is not", async () => {
+  const host = testHost();
+  await deployed(await check(host, 1));
+  const theirs = await version(host, "Order", 2, document("Order", { target: "t:Check" }, "Other"));
+  await deployed(theirs);
+  assert.deepEqual(await registerEngineDeployment(await order(host, 2)), { status: EngineDeploymentStatus.Passed, by: 2 });
+  assert.deepEqual(await host.population.deploymentIds(), [1, 2]);
+  assert.equal(deploymentId(await registerEngineDeployment(theirs)), 2);
+  // Another server registers the very same version while this one reads.
+  const other = testHost();
+  await deployed(await check(other, 1));
+  const busy = overtaking(other, 1, async () => deployed(await order(other, 2)));
+  assert.equal(deploymentId(await registerEngineDeployment(await order(busy, 2))), 2);
+  assert.deepEqual(await other.population.deploymentIds(), [1, 2]);
+});
+
 test("a caller of a caller carries what that one was deployed with, and a refused deployment does not mislead the numbers", async () => {
   const host = testHost();
   await deployed(await check(host, 1));

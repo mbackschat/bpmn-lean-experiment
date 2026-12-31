@@ -113,7 +113,10 @@ export enum EngineDeploymentStatus {
    * and others were registered between each of its tries (`calledOvertakenCode`); the same registration may be made again.
    */
   NotTaken = "notTaken",
-  /** The population holds a later version of the same process, so this one, which was kept back when that one was deployed, registers no more. */
+  /**
+   * The population holds a later version of the same process, or another file under this number, as two platforms or a store put back
+   * twice can give it. So this one, which was kept back when that one was deployed, registers no more.
+   */
   Passed = "passed",
   /** The bytes of the source, of its overlay or of a DMN file are not those the version was stored or registered with. */
   IntegrityFailure = "integrityFailure",
@@ -232,7 +235,7 @@ async function registerCaller(own: Registration, read: ReadDefinition): Promise<
   for (let tries = 1; ; tries += 1) {
     const caller = await callerProgram(host, read.program, read.decoded);
     // Read from the same moment as the versions this one would take, which the population compares in its turn: no later version slips in between.
-    const by = await laterVersion(own, caller.follows);
+    const by = await passedBy(own, caller.follows);
     if (by !== null) return { status: EngineDeploymentStatus.Passed, by };
     if ("unbound" in caller) {
       const defects = ownDefects(caller);
@@ -256,11 +259,15 @@ const ownDefects = ({ unbound }: UnboundCaller): readonly EngineUnboundCall[] =>
 /** Several failures as one, under the code of the first. */
 const together = (failures: readonly EngineFailure[]): EngineFailure => failures.reduce(({ code, evidence }, next) => ({ code, evidence: `${evidence} ${next.evidence}` }));
 
-/** The version of the same process that the deployment `follows` was made as, where it is a later one than `own`; `null` for any other. */
-async function laterVersion({ host, compiled }: Registration, follows: number | null): Promise<number | null> {
-  const newest = follows === null ? null : (await engineDeployedVersion(host, follows, Infinity))?.registered?.definition.ref;
-  const { definitionKey, version } = compiled.compilation.definition.ref;
-  return newest?.definitionKey === definitionKey && newest.version! > version! ? newest.version! : null;
+/**
+ * The number that the deployment `follows` was made under, where it is a later version of the same process than `own`, or another
+ * file under the number of `own`; `null` for any other, and for `own` itself, which another sending of it may just have registered.
+ */
+async function passedBy({ host, compiled }: Registration, follows: number | null): Promise<number | null> {
+  const newest = follows === null ? undefined : (await engineDeployedVersion(host, follows, Infinity))?.registered?.definition;
+  const { definition } = compiled.compilation;
+  if (newest === undefined || newest.ref.definitionKey !== definition.ref.definitionKey || newest.ref.version! < definition.ref.version!) return null;
+  return engineDeploymentRequestId(newest) === engineDeploymentRequestId(definition) ? null : newest.ref.version!;
 }
 
 /** Why a document assembled with the processes it calls is no program to register, told by the names of those processes; `null` admits it. */
