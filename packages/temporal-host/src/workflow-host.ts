@@ -133,6 +133,7 @@ import { InputOrigin, answerIn, derivedRefusal, heldOf, judgeCommitted, noCarry,
 import { LoanEnd, givenBack, lend, linedUp, loanTerms, slotsOf, type EndedLoan, type Line, type Loan, type LoanTerms } from "./effect-slots.js";
 import { arrivalCause, carriedHolds, changesHeld, heldStepChanged, heldSteps, noHolds, openedHolds, openedLine, malformedRelease, readsAsRelease, releasedWork, rememberedReceipt, stillHeld, usableAnswer, withHold, withoutHold, type HoldCause, type Holds } from "./held-steps.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
+import { judgedOnce } from "./judged-once.js";
 import { allAnswered, awaitsRoom, dueOffers, firstAgain, handedBack, noOffers, offerPauseMs, offered, timersPerRun, waitingAt } from "./emit-offers.js";
 import type {
   EmitVerdict,
@@ -553,6 +554,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     });
   }), { validator: () => { refuseWithoutRoom(runRoom[WayIn.Settle](used())); } });
 
+  /** What a judgement of an Update depends on (`judgedOnce`). */
+  const judgementStandsOn = (): readonly unknown[] => [currentUpdateInfo()?.id, instant(), instance, log, held, holds];
   /** One input through the kernel, judged against the chain's bounds; nothing is committed. */
   const judge = (commandId: string, input: I): Judged<S> => {
     const applied = applyInput(port, program, instance?.state ?? null, input);
@@ -582,9 +585,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    * A population step's committed state, its intents returned to the fan-out; a candidate over a bound fails with the
    * bound's code and commits nothing.
    */
-  const reached = (commandId: string, step: PopulationStartStep<S>, origin: PopulationOrigin): ReachOutcome => {
+  const reached = (commandId: string, step: PopulationStartStep<S>, origin: PopulationOrigin, before: Judged<S> | null = null): ReachOutcome => {
     if (step.kind !== "committed") return step;
-    const judged = judgeStep(commandId, step, origin);
+    const judged = before ?? judgeStep(commandId, step, origin);
     if (!judged.committed) return { kind: "failed", failure: populationPort.capacityFailure(judged.code) };
     commitJudged(judged);
     return judged.answer;
@@ -605,45 +608,47 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const wanted = underWay(view);
     return hasEnded(view) || instance !== null && [...underWay(instance.view)].some((key) => !wanted.has(key));
   };
+  /** What a delivery came to through the kernel and, where that was asked, its commit's judgement against the chain's bounds; nothing is committed. */
+  type JudgedDelivery = { readonly step: PopulationStep<S> | { readonly kind: "skipped" }; readonly judged: Judged<S> | null };
   /**
    * What a full Run refuses the delivery with that comes to `step`, `null` for one it takes, which frees it (`freesRun`). Else
    * the way out that a model gives, a Message that cancels a service, would be shut for as long as the service does not answer.
    */
-  const refusedByFull = (bound: CapacityBound, deliveryId: string, step: PopulationStep<S> | { readonly kind: "skipped" }, origin: PopulationOrigin): ReachOutcome | null => {
+  const refusedByFull = (bound: CapacityBound, { step, judged }: JudgedDelivery): ReachOutcome | null => {
     if (step.kind !== "committed") return step;
-    const judged = judgeStep(deliveryId, step, origin);
-    if (judged.committed && freesRun(judged.view)) return null;
-    return { kind: "failed", failure: populationPort.capacityFailure(judged.committed ? capacityCode(bound) : judged.code) };
+    if (judged?.committed === true && freesRun(judged.view)) return null;
+    return { kind: "failed", failure: populationPort.capacityFailure(judged?.committed === false ? judged.code : capacityCode(bound)) };
   };
+  const stepOf = ({ deliveryId, delivery }: PopulationDelivery, { state }: { readonly state: S }): JudgedDelivery["step"] =>
+    derivedRefusal(frame, { kind: InputOrigin.Delivery, deliveryId }, delivery) ?? populationPort.populationReach(program, state, delivery, instant());
+  const judgedDelivery = judgedOnce<JudgedDelivery>(judgementStandsOn);
   /**
    * Refuses a delivery that a full Run does not take (`refusedByFull`), and one whose step throws while the chain owes an
    * earlier hand-off. The ingress performs what a delivery throws at once, before a hand-off of an earlier step that stands
    * in its queue or is still on its way there, so such a step waits for those: the ingress performs them and delivers again.
    */
-  const judgeDelivery = ({ deliveryId, delivery, performing }: PopulationDelivery): void => {
+  const judgeDelivery = (sent: PopulationDelivery): void => {
+    const { deliveryId, performing } = sent;
     const full = freeingMark(runRoom[WayIn.Delivery](used()));
     const owed = held.emits.find(({ revision }) => performing === null || revision > performing);
     if ((full === null && owed === undefined) || instance === null || over() || delivered(deliveryId) !== undefined) return;
-    const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
-    const step = derivedRefusal(frame, origin, delivery) ?? populationPort.populationReach(program, instance.state, delivery, instant());
+    const step = stepOf(sent, instance);
+    const judged = full === null || step.kind !== "committed" ? null : judgeStep(deliveryId, step, { kind: InputOrigin.Delivery, deliveryId });
     // A full Run gives the answer with its refusal, which keeps none: nothing changed, and only the ingress remembers it.
-    const refused = full === null ? null : refusedByFull(full, deliveryId, step, origin);
+    const refused = full === null ? null : refusedByFull(full, { step, judged });
     if (full !== null && refused !== null) throw deliveryRefused(step.kind === "committed" && effects.size === 0 ? runGoesOn : capacityCode(full), named(refused));
-    if (owed === undefined || step.kind !== "committed" || populationPort.intentsOf(program, step.state).length === 0) return;
+    if (owed === undefined || step.kind !== "committed" || populationPort.intentsOf(program, step.state).length === 0) return judgedDelivery.keep({ step, judged });
     throw deliveryRefused(earlierEmitOwed, { revision: owed.revision, commandId: owed.commandId, count: owed.held.intents.length } satisfies OwedEmit);
   };
-  setHandler(populationDeliverUpdate, counted(async ({ reach, deliveryId, delivery }: PopulationDelivery) => {
+  setHandler(populationDeliverUpdate, counted(async (sent: PopulationDelivery) => {
+    const { reach, deliveryId } = sent;
     // One that is there before the start's verdict waits for it; a start that committed nothing leaves nobody to reach.
     if (instance === null && !notStarted) await condition(() => instance !== null || notStarted);
     const known = delivered(deliveryId);
     if (known !== undefined) return told(known, reach);
     if (instance === null || over()) return alone({ kind: "skipped" });
-    const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
-    const judged = derivedRefusal(frame, origin, delivery) ?? (() => {
-      const step = populationPort.populationReach(program, instance.state, delivery, instant());
-      return step.kind === "skipped" ? step : reached(deliveryId, step, origin);
-    })();
-    const outcome = named(judged);
+    const { step, judged } = judgedDelivery.take() ?? { step: stepOf(sent, instance), judged: null };
+    const outcome = named(step.kind === "skipped" ? step : reached(deliveryId, step, { kind: InputOrigin.Delivery, deliveryId }, judged));
     if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
     return told(outcome, reach);
   }), { validator: populationValidators.populationDeliver });
@@ -719,22 +724,23 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return judged.committed && changesHeld(holds, judged.view) ? heldStepChanged : judged;
   };
   /**
-   * Refuses a caller's new input as its handler would, which judges it by the same `judgeCallers`, and changes nothing. A
-   * full Run takes only an input that frees it, whatever its kind (`freesRun`). The state cannot change between this and the
-   * handler: the SDK runs the handler up to its first `await` in the job that ran the validator (1.27.0, `internals.ts`,
-   * `doUpdate`). So a Run takes at most 33 inputs past the marks, whoever sends them, beside those that withdraw a step a
-   * person released before: one sent again under another name frees nothing any more. They add 33 Updates to a Run in which
-   * callers otherwise use 1,500, and the population 1,900 (`refusedByFull`), of the 2,000 Temporal takes
-   * (`history.maxTotalUpdates`), at most 64 KiB each, and one Event for each Activity and Timer they withdraw and a few more
-   * to a history past 16,000, which Temporal ends at 51,200 (`limit.historyCount.error`; Server 1.31.2, `common/dynamicconfig/constants.go`).
+   * Refuses a caller's new input by what `judgeCallers` says of it, which its handler goes by too (`judgedOnce`), and changes
+   * nothing. A full Run takes only an input that frees it, whatever its kind (`freesRun`). So a Run takes at most 33 inputs
+   * past the marks, whoever sends them, beside those that withdraw a step a person released before: one sent again under
+   * another name frees nothing any more. They add 33 Updates to a Run in which callers otherwise use 1,500, and the population
+   * 1,900 (`refusedByFull`), of the 2,000 Temporal takes (`history.maxTotalUpdates`), at most 64 KiB each, and one Event for
+   * each Activity and Timer they withdraw and a few more to a history past 16,000, which Temporal ends at 51,200
+   * (`limit.historyCount.error`; Server 1.31.2, `common/dynamicconfig/constants.go`).
    */
   const takes = (route: Route, stimulus: JsonValue, full: CapacityBound | null): void => {
     const verdict = judgeCallers(admitted(route, stimulus));
     if (!verdict.committed && (verdict.capacity || (verdict.rejected && full === null))) throw rejection(verdict.code);
     if (full !== null && (!verdict.committed || !freesRun(verdict.view))) throw rejection(capacityCode(full));
+    judgedInput.keep(verdict);
   };
+  const judgedInput = judgedOnce<Judged<S>>(judgementStandsOn);
   const submitted = (route: Route, stimulus: JsonValue): CommandResult => {
-    const judged = judgeCallers(admitted(route, stimulus));
+    const judged = judgedInput.take() ?? judgeCallers(admitted(route, stimulus));
     if (judged.committed) commitJudged(judged);
     if (judged.committed) inputs = remembered(inputs, currentUpdateInfo()?.id, log.cursor.revision);
     return commandResult(judged, log.cursor.revision);
