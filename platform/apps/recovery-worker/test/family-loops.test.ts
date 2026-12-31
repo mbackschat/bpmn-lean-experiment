@@ -375,6 +375,34 @@ test("a family's items never read, and those asked for, reach the claims of its 
     "the first claim is for the item never read, or for the one asked for");
 });
 
+test("an item that fails again and again waits five minutes at most, and less where a whole list or family waits for it", async () => {
+  const options = loopOptions();
+  const pauses = new Map<string, number>();
+  for (const family of recoveryWorkerFamilies) {
+    const [loop] = createRecoveryLoops({
+      ...options,
+      store: {
+        ...options.store,
+        enqueueCandidates: async ({ candidateKeys }) => candidateKeys.map((itemKey) => ({ itemKey, dueInMs: 0, attempts: 39 })),
+        claimFirst: async ({ itemKeys: [itemKey], ...input }) => ({ ...input, itemKey: itemKey!, leaseExpiresAtEpochMs: 1, attempt: 40 }),
+        retry: async (_lease, { retryDelayMs }) => { pauses.set(family, retryDelayMs); return LeaseMutationResult.Applied; },
+      },
+      bindings: recoveryWorkerFamilies.map((each) => ({
+        ...binding(each), listCandidateKeys: async () => [encoder.encode("one")] as never, handle: async () => { throw new Error("no answer"); },
+      })),
+    }).filter((each) => each.family === family);
+    const controller = new AbortController();
+    await loop!.runUntilAborted(controller.signal, async () => { controller.abort(); });
+  }
+  const shorter = [...pauses].filter(([, pauseMs]) => pauseMs !== 300_000);
+  assert.equal(pauses.size, recoveryWorkerFamilies.length);
+  assert.deepEqual(new Map(shorter), new Map<string, number>([
+    [RecoveryWorkerFamily.OperateIncidentAudit, 5_000], [RecoveryWorkerFamily.WorkAudit, 5_000],
+    [RecoveryWorkerFamily.OperateEnginePopulation, 5_000], [RecoveryWorkerFamily.OperateInstanceSearch, 5_000],
+    [RecoveryWorkerFamily.OperateIncidentSnapshot, 30_000], [RecoveryWorkerFamily.WorkSnapshot, 30_000],
+  ]));
+});
+
 test("each list asks about four instances at once and takes its whole round as one batch, and every other family keeps the settings", async () => {
   const keys = Array.from({ length: 40 }, (_, index) => encoder.encode(`instance ${String(index)}`));
   const options = loopOptions();

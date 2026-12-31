@@ -19,6 +19,7 @@ import {
 import {
   deleteReplacedSnapshots,
   LeaseMutationResult,
+  longestFamilyPauseMs,
   RecoveryHandlerOutcomeKind,
   RecoveryLoop,
 } from "@bpmn-lean/platform-recovery-runtime";
@@ -120,6 +121,21 @@ function pace(
     : { batchSize, concurrency };
 }
 
+/**
+ * The longest pause of an item in the families where more than the item waits for it. The five minutes of the others would let the
+ * action history fall behind, hide the instances that the engine began, or make a list old for its one instance that is not read.
+ */
+const longestItemPauseMs: Partial<Record<RecoveryWorkerFamily, number>> = {
+  // One item is all that the family has.
+  [RecoveryWorkerFamily.OperateIncidentAudit]: longestFamilyPauseMs,
+  [RecoveryWorkerFamily.WorkAudit]: longestFamilyPauseMs,
+  [RecoveryWorkerFamily.OperateEnginePopulation]: longestFamilyPauseMs,
+  [RecoveryWorkerFamily.OperateInstanceSearch]: longestFamilyPauseMs,
+  // A list is as old as the reading of its instance that waits longest.
+  [RecoveryWorkerFamily.OperateIncidentSnapshot]: 30_000,
+  [RecoveryWorkerFamily.WorkSnapshot]: 30_000,
+};
+
 export type RecoveryFamilyBinding = Readonly<{
   family: string;
   listCandidateKeys: RecoveryLoopOptions["listCandidateKeys"];
@@ -168,6 +184,7 @@ export function createRecoveryLoops(
   const bindings = exactBindings(options.bindings);
   return recoveryWorkerFamilies.map((family) => {
     const binding = bindings.get(family)!;
+    const { [family]: longestPauseMs } = longestItemPauseMs;
     const loop = new RecoveryLoop(options.store, {
       family,
       workerId: Uint8Array.from(options.workerId),
@@ -175,6 +192,7 @@ export function createRecoveryLoops(
       leaseDurationMs: options.leaseDurationMs,
       itemDeadlineMs: options.itemDeadlineMs,
       retryDelayMs: options.retryDelayMs,
+      ...(longestPauseMs === undefined ? {} : { longestItemPauseMs: longestPauseMs }),
       pollingDelayMs: options.pollingDelayMs,
       createLeaseToken: options.createLeaseToken,
       listCandidateKeys: binding.listCandidateKeys,
@@ -277,7 +295,7 @@ export async function handleStepStatistics(
 }
 
 /** Looks whether Temporal shows the engine the store belongs to. Any answer rests until the next look is due. Without one the
- * item waits longer each time, since a connection that lacks the right to read may never get one. */
+ * item waits longer each time, up to the family's longest pause, since a connection that lacks the right to read may never get one. */
 export async function handleEnginePopulation(population: Pick<EnginePopulationService, "look">): Promise<RecoveryHandlerOutcome> {
   const { failure: unanswered } = await population.look();
   return unanswered === null ? completeWithoutChange() : { kind: RecoveryHandlerOutcomeKind.Undecided, cause: unanswered };

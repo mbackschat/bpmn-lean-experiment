@@ -98,8 +98,9 @@ export interface RecoveryLeaseStore {
 /**
  * What an attempt makes of its item. `Complete` ends the lease and with it the count of attempts, so an item that is still
  * a candidate afterwards is asked for again at the next poll, without end. An item the attempt could not decide is
- * therefore `Undecided`: it keeps its lease row, and the loop lets it wait longer after every attempt. `Retry` is for an
- * attempt that could not do its work, at the family's own delay.
+ * therefore `Undecided`: it keeps its lease row, and the loop lets it wait longer after every attempt, up to the family's
+ * `longestItemPauseMs`. So does an item whose attempt threw. `Retry` asks again at the family's own delay, without end. It is
+ * only for a family that waits as a whole for its one item: with others, what lasts would keep the engine and the database busy.
  *
  * The count is of leases taken since the item last completed, not of questions the engine was asked: a `Retry`, a handler
  * that threw and a lease that expired raise it as well. An item that turns out undecided only after many of those, as
@@ -161,6 +162,8 @@ export type RecoveryLoopOptions = Readonly<{
   leaseDurationMs: number;
   itemDeadlineMs: number;
   retryDelayMs: number;
+  /** The longest pause of an item that was not settled, five minutes when absent; shorter where many wait for the one item. */
+  longestItemPauseMs?: number;
   concurrency: number;
   pollingDelayMs: number;
   createLeaseToken: () => string;

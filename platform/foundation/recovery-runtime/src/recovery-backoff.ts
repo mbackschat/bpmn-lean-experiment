@@ -1,6 +1,7 @@
 /**
  * What blocks an item may be repaired, and a user may wait for it: an engine that was away for an hour is asked again
- * this soon after its return. Shorter, a few items a silent engine never answers would fill a family's one slot.
+ * this soon after its return. Shorter, a few items a silent engine never answers would fill a family's one slot. A family can
+ * set a shorter one (`longestItemPauseMs`).
  */
 const longestBackoffMs = 300_000;
 
@@ -12,7 +13,7 @@ const longestBackoffMs = 300_000;
 export const longestFamilyPauseMs = 5_000;
 
 /**
- * The delay before the next attempt of an undecided item: the family's retry delay, doubled with every earlier lease the
+ * The delay before the next attempt of an item that was not settled: the family's retry delay, doubled with every earlier lease the
  * item counts (`RecoveryHandlerOutcomeKind`).
  */
 export function recoveryBackoffMs(retryDelayMs: number, attempt: number, longestMs: number = longestBackoffMs): number {

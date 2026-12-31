@@ -406,16 +406,36 @@ test("the wait of an undecided item never falls below the family's own delay", a
   }
 });
 
-test("an item that merely could not be worked on waits the family's own delay", async () => {
-  const store = new FakeLeaseStore([{ ...lease(1), attempt: 9 }, { ...lease(2), attempt: 9 }]);
-  const loop = new RecoveryLoop(store, loopOptions({
-    handle: async ({ itemKey }) => {
-      if (itemKey[0] === 1) return { kind: RecoveryHandlerOutcomeKind.Retry, cause: null };
-      throw new Error("infrastructure");
-    },
-  }));
-  assert.equal((await loop.runOnce()).retried, 2);
-  assert.deepEqual(store.retryDelaysMs, [50, 50]);
+test("an item whose attempts throw or run out of time waits longer after each, and one lost to another transaction does not", async () => {
+  const failing: ReadonlyArray<readonly [string, RecoveryLoopOptions["handle"], number]> = [
+    ["thrown", async () => { throw new Error("infrastructure"); }, 4_000],
+    ["out of time", async () => await new Promise<never>(() => undefined), 4_000],
+    ["lost race", async () => { throw new RecoveryRaceLostError("another writer came first"); }, 1_000],
+    ["lock wait", async () => { throw Object.assign(new Error("lock timeout"), { code: "55P03" }); }, 1_000],
+    ["asked for at the family's delay", async () => ({ kind: RecoveryHandlerOutcomeKind.Retry, cause: null }), 1_000],
+  ];
+  for (const [name, handle, expected] of failing) {
+    const store = new FakeLeaseStore([{ ...lease(1), attempt: 3 }]);
+    assert.equal((await new RecoveryLoop(store, loopOptions({ retryDelayMs: 1_000, itemDeadlineMs: 10, handle })).runOnce()).retried, 1);
+    assert.deepEqual(store.retryDelaysMs, [expected], name);
+  }
+});
+
+test("a family can keep the pauses of its items short, whatever kept them from being settled", async () => {
+  const undecided = { kind: RecoveryHandlerOutcomeKind.Undecided, cause: null } as const;
+  const failing: ReadonlyArray<readonly [string, RecoveryLoopOptions["handle"]]> = [
+    ["undecided", async () => undecided],
+    ["thrown", async () => { throw new Error("infrastructure"); }],
+    ["not written", async () => ({ ...undecided, apply: async () => { throw new Error("refused"); } })],
+  ];
+  for (const [name, handle] of failing) {
+    for (const [longestItemPauseMs, expected] of [[5_000, 5_000], [undefined, 300_000]] as const) {
+      const store = new FakeLeaseStore([{ ...lease(1), attempt: 40 }]);
+      await new RecoveryLoop(store, loopOptions({ retryDelayMs: 1_000, handle, ...(longestItemPauseMs === undefined ? {} : { longestItemPauseMs }) })).runOnce();
+      assert.equal(store.retryDelaysMs.at(-1), expected, name);
+    }
+  }
+  assert.throws(() => new RecoveryLoop(new FakeLeaseStore([]), loopOptions({ longestItemPauseMs: -1 })), /longestItemPauseMs/u);
 });
 
 test("an answer is awaited for a share of the attempt, which leaves time to write down its absence", async (context) => {
