@@ -157,14 +157,21 @@ An engine Worker runs the Scripts of the models in up to four processes beside i
 
 ### An engine Worker that hangs
 
-An engine Worker can hang: its process lives, but does nothing any more. It may go on taking work from Temporal then, and what it took is given to another Worker only once the time for it is over. So everything can be slow until it is restarted, also with a second Worker, and with one Worker alone everything stands.
+An engine Worker can hang: its process lives, but does nothing any more. It goes on taking work from Temporal then, and what it took is given to another Worker only once the time for it is over. With one Worker alone everything stands.
+
+**A second Worker does not make up for it.** Messages, Signals and starts can wait for minutes as long as the one that hangs is not restarted. That was measured three times on 2026-12-31, with two Workers of which one hung for two and a half minutes. The Message sent five seconds after it began to hang reached its instance after 149 and 158 seconds, and in the third round not within three minutes: each time only once the hang was over. The Signal thrown at the beginning took as long or longer. Starts were not measured; they need the same Workers. A longer hang holds them up for longer, and more so the more instances wait for something, since each Message and Signal asks for its receivers in up to 256 places and goes on only once each has answered (read from the code, not measured).
 
 **How to see it.** The evaluation distribution's `bpmn-worker` answers no request on its health port any more, and `docker compose ps` shows it as `unhealthy` after about two and a half minutes (30 failed checks, calculated from [compose.yaml](../compose.yaml)). That word alone does not say that it hangs, since the check asks `/readyz`, which also fails while Temporal is away and while no process for Scripts can be started:
 
 - `GET /healthz` tells whether the Worker itself runs: 204 if so, 503 if not, and no answer if it hangs.
 - `GET /readyz` tells besides whether it reaches its namespace at Temporal and can start a process for Scripts.
 
-**What to do.** If it is `unhealthy` for more than a few minutes while `temporal` is `healthy`, and its log names no other cause, run `docker compose restart bpmn-worker`. Nothing is lost by that: Temporal repeats what was under way. Docker's restart policy [acts when a container stops](https://docs.docker.com/engine/containers/start-containers-automatically/); its documentation names no restart for `unhealthy`, so restart it yourself.
+**What to do.** If it is `unhealthy` for more than a few minutes while `temporal` is `healthy`, and its log names no other cause, run `docker compose restart bpmn-worker`. Temporal then repeats what was under way, so a step that the Worker had taken can be carried out twice:
+
+- **A Script** is evaluated again, up to a minute after it was first taken. It is handed nothing by which it could act outside its instance, and only one result counts.
+- **A service** may be called again about a minute after the Worker's last sign of life, also if the first call reached it. So the service must be able to tell the repeat, as after every lost Worker ([writing a handler](../packages/effect-handlers/README.md#writing-a-handler)).
+
+Docker's restart policy [acts when a container stops](https://docs.docker.com/engine/containers/start-containers-automatically/); its documentation names no restart for `unhealthy`, so restart it yourself.
 
 **With Kubernetes** a liveness probe decides when a container is restarted, and a failed readiness probe only marks it as not ready ([Kubernetes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/)). Two things matter here:
 
