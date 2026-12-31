@@ -311,12 +311,15 @@ test("gets one exact publication and reuses canonical public API failures", asyn
   );
 });
 
-test("a start of which nothing is known yet is told in the server's words, for a publication and for a reading", async () => {
-  const error = { code: "startUndecided", message: "It cannot be confirmed yet." };
+test("a start of which nothing is known yet is told to a person in the page's words, for a publication and for a reading", async () => {
+  const error = { code: "startUndecided", message: "Wait, then send exactly the same PUT again." };
   const client = new MessageStartPublicationApiClient("https://platform.test/", async () => jsonResponse(503, { error }));
   const [messageStart] = definition.startCapabilities.messageStarts;
-  await assert.rejects(client.publish(publicationId, definition, messageStart), { name: "DefinitionApiError", status: 503, ...error });
-  await assert.rejects(client.get(publicationId, definition, messageStart), { name: "DefinitionApiError", status: 503, ...error });
+  const told = (words: RegExp) => (thrown: unknown) => thrown instanceof DefinitionApiError &&
+    thrown.status === 503 && thrown.code === error.code && words.test(thrown.message) && !thrown.message.includes("PUT");
+  await assert.rejects(client.publish(publicationId, definition, messageStart),
+    told(/not known yet whether this publication started an instance.+publish again under the same publication ID/u));
+  await assert.rejects(client.get(publicationId, definition, messageStart), told(/not known yet what became of this publication.+refresh it again/u));
 });
 
 test("accepts the documented public lifecycle and HTTP status combinations", async () => {
