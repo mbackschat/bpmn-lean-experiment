@@ -31,6 +31,8 @@ It is a whole number of milliseconds from a second to a day. A changed one holds
 
 **A handler may be called again beside itself.** The Worker cannot end your code, so a call whose time is over may still be running when the next one begins. The same happens to a handler that holds its thread for more than about a minute, whatever its `timeoutMs`, and to every call under way when the connection to Temporal breaks for that long: the Worker seems lost then.
 
+**Run a long calculation in a `worker_threads` thread or in a process of its own.** One thread serves all handlers of your program. While one of them calculates without a pause, none of the others goes on, and nobody tells Temporal that the program still lives. After about 60 seconds Temporal takes all its calls for lost and makes them again. The calculation then begins anew each time, for ever, and its answer no longer counts.
+
 **Do not let one call last for hours.** A busy instance may have to wait for it before it starts any other step, and its callers may be refused meanwhile. Start the long work with a short call, and let a Message tell the process that it is done.
 
 ### What it answers
