@@ -207,7 +207,8 @@ theorem orderJournal_shaped {formedProgram : Program} (formed : WellFormed forme
         (∀ slot ∈ ended, ∃ how : InstanceEnd, slot = how.slot) ∧ current.length ≤ 1 ∧
         (∀ slot ∈ current, ∃ scope, slot = .active scope) ∧ ∀ slot ∈ waiting, slot = .waiting) ∧
       (loop.mode = .parallel → ∀ slot ∈ run.instances, slot ≠ .waiting) ∧
-      ∀ output, Iteration.completed output ∈ run.instances → (loop.outputDataItem.isSome → output.isSome) ∧
+      ∀ output, Iteration.completed output ∈ run.instances →
+        (program.options.multiInstanceOutputs = .aggregates → loop.outputDataItem.isSome → output.isSome) ∧
         ∀ value, output = some value → run.strings = true → ∃ text, value = .string text)
     (made : orderJournal schedule start (.ok (state, log)) = .ok after) :
     ∀ run ∈ after.slots.multiInstances, ∀ loop : MultiInstance,
@@ -216,7 +217,8 @@ theorem orderJournal_shaped {formedProgram : Program} (formed : WellFormed forme
         (∀ slot ∈ ended, ∃ how : InstanceEnd, slot = how.slot) ∧ current.length ≤ 1 ∧
         (∀ slot ∈ current, ∃ scope, slot = .active scope) ∧ ∀ slot ∈ waiting, slot = .waiting) ∧
       (loop.mode = .parallel → ∀ slot ∈ run.instances, slot ≠ .waiting) ∧
-      ∀ output, Iteration.completed output ∈ run.instances → (loop.outputDataItem.isSome → output.isSome) ∧
+      ∀ output, Iteration.completed output ∈ run.instances →
+        (program.options.multiInstanceOutputs = .aggregates → loop.outputDataItem.isSome → output.isSome) ∧
         ∀ value, output = some value → run.strings = true → ∃ text, value = .string text := by
   have ran := orderJournal_spec formed counted batches made
   intro run member loop looped
@@ -358,13 +360,13 @@ open Kernel.Proofs.Frame (OccursAlongside FrameAlongside StoresAlongside StepAlo
 
 /-- `Shaped` but the numbering: a running body's slots shaped by its loop's mode, its filled slots holding what its
 instances submitted. -/
-def SlotsShaped (run : MultiInstanceRun) (loop : MultiInstance) : Prop :=
-  (loop.mode = .sequential → SequentialSlots run) ∧ (loop.mode = .parallel → ParallelSlots run) ∧ OutputsFit run loop
+def SlotsShaped (outputs : MultiInstanceOutputs) (run : MultiInstanceRun) (loop : MultiInstance) : Prop :=
+  (loop.mode = .sequential → SequentialSlots run) ∧ (loop.mode = .parallel → ParallelSlots run) ∧ OutputsFit outputs run loop
 
 /-- `RunFormed` but the numbering and `Apart`, which every well-formed state gives of `Owned` (`owned_apart`). -/
 structure RunFramed (program : Program) (s : State) (run : MultiInstanceRun) : Prop where
   owned : Owned s run
-  shaped : ∀ loop, LoopOf program run.element loop → SlotsShaped run loop
+  shaped : ∀ loop, LoopOf program run.element loop → SlotsShaped program.options.multiInstanceOutputs run loop
   bodyOwns : BodyOwns s run
   unowned : InstancesUnowned s run
   uncalled : InstancesUncalled s run

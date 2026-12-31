@@ -1,6 +1,7 @@
 import {
   InvalidAuditCursorError,
   PublicApiErrorCode,
+  LegacyWorkCompletionRequestBodyByteLimit,
   StructuredWorkCompletionRequestBodyByteLimit,
   WorkMutationBodyByteLimit,
   decodePublicTaskDetail,
@@ -41,6 +42,7 @@ import type {
 
 import {
   WorkSnapshotUnavailableError,
+  WorkTaskNeedsNotKnownError,
   WorkTaskNotFoundError,
   WorkTaskNotKnownError,
 } from "./work-service.js";
@@ -296,8 +298,8 @@ async function readCompletionJson(request: Request): Promise<WorkCompletionReque
   } catch {
     throw invalidTransport();
   }
-  if (!("schemaVersion" in decoded) && bytes.byteLength > WorkMutationBodyByteLimit) {
-    throw payloadTooLarge(WorkMutationBodyByteLimit);
+  if (!("schemaVersion" in decoded) && bytes.byteLength > LegacyWorkCompletionRequestBodyByteLimit) {
+    throw payloadTooLarge(LegacyWorkCompletionRequestBodyByteLimit);
   }
   return decoded;
 }
@@ -377,7 +379,7 @@ function conflict(): Response {
 }
 
 function formValueIncompatible(): Response {
-  return errorResponse(422, PublicApiErrorCode.FormValueIncompatible, "The current form value is incompatible with its declared type.");
+  return errorResponse(422, PublicApiErrorCode.FormValueIncompatible, "What was submitted does not fit what the task asks for now.");
 }
 
 function formValidationFailed(
@@ -403,6 +405,9 @@ function snapshotUnavailable(message: string): Response {
 function unavailableMessage(error: WorkSnapshotUnavailableError): string {
   if (error instanceof WorkTaskNotFoundError) {
     return "This task was not found. It is probably done already, but not every open Process instance was read recently, so that is not certain. A claim on it stays as it is.";
+  }
+  if (error instanceof WorkTaskNeedsNotKnownError) {
+    return "What this task asks for cannot be read at the moment. Open it again in a moment; if that does not help, tell whoever runs the platform.";
   }
   return error instanceof WorkTaskNotKnownError
     ? "This task cannot be read at the moment. Try again in a moment. A claim on it stays as it is."

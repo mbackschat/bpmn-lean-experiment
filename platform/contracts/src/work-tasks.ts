@@ -18,7 +18,10 @@ import type {
   LegacyWorkCompletionRequest,
   StructuredWorkCompletionRequestV1,
 } from "./work-completion-contracts.js";
+import type { PublicEmptyCompletion, WorkCompletionRequestWithoutEntries } from "./work-completion-without-form.js";
 
+export { completesWithoutEntries } from "./work-completion-contracts.js";
+export type { PublicEmptyCompletion, PublicTakenOverValue, WorkCompletionRequestWithoutEntries } from "./work-completion-without-form.js";
 export type {
   FormValidationIssue,
   FormValidationIssueTarget,
@@ -33,6 +36,7 @@ export type {
   StructuredWorkCompletionRequestV1,
 } from "./work-completion-contracts.js";
 export {
+  LegacyWorkCompletionRequestBodyByteLimit,
   StructuredWorkCompletionRequestBodyByteLimit,
   structuredWorkCompletionRequestSchemaVersion,
 } from "./work-completion-contracts.js";
@@ -147,6 +151,8 @@ export type PublicFormField =
 export type PublicTaskDetail = DeepReadonly<{
   workTask: PublicWorkTask;
   form: PublicTaskForm;
+  /** There only beside `form: null`, where completing the task does not simply mean that nothing was asked and nothing is written. */
+  emptyCompletion?: PublicEmptyCompletion;
 }>;
 
 export type WorkClaimRequest = DeepReadonly<{
@@ -172,6 +178,7 @@ export type WorkReleaseResult = DeepReadonly<{
 
 export type WorkCompletionRequest =
   | LegacyWorkCompletionRequest
+  | WorkCompletionRequestWithoutEntries
   | StructuredWorkCompletionRequestV1;
 
 /**
@@ -194,6 +201,8 @@ export enum CompletionRefusalReason {
   TooManySteps = "tooManySteps",
   /** After the completion the instance would wait for more Timers at once than the engine keeps. */
   TooManyTimers = "tooManyTimers",
+  /** The process model expects a value of this task that the completion did not have. */
+  EntriesExpected = "entriesExpected",
 }
 
 export type WorkCompletionResult =

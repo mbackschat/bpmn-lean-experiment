@@ -82,6 +82,7 @@ class AcceptedCompiler implements DefinitionCompiler, DefinitionVersionRegistrar
   readonly registerDefinitionVersion = this.#engine.registerDefinitionVersion;
   readonly registeredVersions = this.#engine.registeredVersions;
   readonly recordedVersion = this.#engine.recordedVersion;
+  readonly readDefinitionNotices = this.#engine.readDefinitionNotices;
   readonly #processId: string;
   readonly #gate: Promise<void>;
   readonly #timerStarts: ReadonlyArray<Readonly<{
@@ -122,6 +123,7 @@ class AcceptedCompiler implements DefinitionCompiler, DefinitionVersionRegistrar
       diagnostics: [],
       notices: [ignoredArrow],
       timerStartSchedule: null,
+      userTasks: [],
       resources: [],
       definition: {
       sourceOverlay: null,

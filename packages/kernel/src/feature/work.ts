@@ -19,6 +19,7 @@ import {
   MessageCorrelation,
   MessageNames,
   MultiInstanceCounters,
+  MultiInstanceOutputs,
   LocalValues,
   SubmissionRule,
   TechnicalFailure,
@@ -35,6 +36,7 @@ import {
   type Mapping,
   MappingDialect,
   type MultiInstance,
+  type ProfileOptions,
   type Program,
   type RuleWork,
   type CallerRef,
@@ -228,7 +230,7 @@ function enterLocal(program: Program, header: Header, payload: ActivityPayload, 
 export interface WorkHooks {
   readonly runDecision: (program: Program, caller: CallerRef, work: RuleWork, variables: readonly Binding[]) =>
     Result<readonly [readonly Binding[], DecisionEvaluation]>;
-  readonly criteriaHold: (state: State, scope: ScopeOccurrenceId, criteria: readonly CorrelationMatch[]) => Result<boolean>;
+  readonly criteriaHold: (state: State, item: OpenItem, criteria: readonly CorrelationMatch[]) => Result<boolean>;
   /** `feature/subscriptions/delivery.ts#payloadBindings`: what a Message payload writes through the outputs that read it. */
   readonly payloadBindings: (ctx: Ctx, nowMs: number, outputs: readonly Mapping[], payload: Value) => Result<readonly Binding[]>;
   /**
@@ -467,13 +469,14 @@ function instanceOutput(loop: MultiInstance, values: readonly Binding[]): Result
 }
 
 /**
- * The loop whose instance submits exactly its output data item: a Multi-Instance Activity's, unless the loop declares
- * none and the submission installs variables (CIB-EXT-0005), where CIB's `TaskService.complete` sets the instance's
- * submission through its task execution as for any task.
+ * The loop whose instance submits exactly its output data item: a Multi-Instance Activity's, unless the submission
+ * installs variables (CIB-EXT-0005) and the loop declares none or `MultiInstanceOutputs.None` reads none (CIB-LIM-0001).
+ * There CIB's `TaskService.complete` sets the instance's submission through its task execution as for any task.
  */
-function submittedItem(submission: SubmissionRule, envelope: Envelope): MultiInstance | null {
+function submittedItem(options: ProfileOptions, envelope: Envelope): MultiInstance | null {
   const loop = envelope.multiInstance;
-  return loop !== null && (loop.outputDataItem !== null || submission === SubmissionRule.OutputSet) ? loop : null;
+  return loop !== null && (options.submission === SubmissionRule.OutputSet ||
+    (options.multiInstanceOutputs === MultiInstanceOutputs.Aggregates && loop.outputDataItem !== null)) ? loop : null;
 }
 
 /**
@@ -497,8 +500,8 @@ function shadowsCounter(ctx: Ctx, envelope: Envelope, values: readonly Binding[]
  * reaches its nearest owner or the root. The write is its own signal ahead of the completion, so the outgoing conditions
  * read it even when they precede the outputs (CIB-INT-0011). The outputs then read the submitted values where that
  * write left them (`ctxOutputReads`), a value no mapping reads being no error. Otherwise the submission is the task's OutputSet (`completionOutputs`), which for a task without
- * outputs admits only the empty submission. A Multi-Instance instance submits its output data item instead
- * (`submittedItem`); a name its loop's counters own is `unsupported` (`shadowsCounter`). A loop instance's write applies
+ * outputs admits only the empty submission. A Multi-Instance instance submits its output data item instead where the
+ * profile reads one (`submittedItem`); a name its loop's counters own is `unsupported` (`shadowsCounter`). A loop instance's write applies
  * at once through `write` (`Data.writeOutputs`), so the instance's completion offers it before the loop goes on
  * (`continueAfter` in `step.ts`). The scope-chain rule, when the profile selects it, applies first, from the task's own frame, so the
  * task's own locals are names it may submit (UTL-TASK-01; `user-task.ts`).
@@ -526,12 +529,12 @@ export function completeUserTask(
     const checked = Submission.check(ctx, state, ownScope(state, item.id.occurrence, item.scope), limit, values);
     if (!checked.ok) return failedWith(checked.failure);
   }
-  const loop = submittedItem(ctx.program.options.submission, payload.envelope);
+  const loop = submittedItem(ctx.program.options, payload.envelope);
   if (loop !== null) {
     const submitted = instanceOutput(loop, values);
     if (!submitted.ok) return failedWith(submitted.failure);
-    // CIB reads no `outputDataItem` (CIB-LIM-0001) and sets the submission through the instance's task execution
-    // (CIB-EXT-0005), so it also reaches its nearest owner or the root; the slot keeps BPMN 2.0.2 §13.3.7.
+    // A submission that installs variables also reaches the name's nearest owner or the root (CIB-EXT-0005); the slot
+    // keeps BPMN 2.0.2 §13.3.7.
     const installed = ctx.program.options.submission === SubmissionRule.InstallsVariables
       ? write(ctx, item.scope, values, { rule: WriteRule.Outward, source: occurrenceSource(state, item.id.occurrence) }, state)
       : committed(state);
@@ -1113,8 +1116,8 @@ export function cancelIncidentProcess(_ctx: Ctx, state: State): Outcome {
  * and writes it through its outputs (`WorkHooks.payloadBindings`); a task without one rejects a payload
  * (`message-payload-not-accepted`), where BPMN lets it "not flow" (§10.4.1), account P1's restriction. The wait models
  * no key, since admission refuses a Receive Task correlation (`work.receive.correlation`), so a criterion is an API
- * criterion: `unsupported` under `ModeledKey`, which does not select one, and checked in the task's own scope under
- * `ApiCriteria` (`WorkHooks.criteriaHold`), as a Message subscription checks it. The delivery's own variables follow
+ * criterion: `unsupported` under `ModeledKey`, which does not select one, and checked under `ApiCriteria`
+ * (`WorkHooks.criteriaHold`) as a Message subscription checks it. The delivery's own variables follow
  * the mapped outputs among the completion's writes, as on a catch (CIB-EXT-0025); `Hooks.delivered` admits them only
  * under `DeliveryVariables.Installs`. Its local ones land in the task's frame first (`deliveryLocals`): a Receive Task
  * with a Message is its own CIB scope and event scope (`BpmnParse.java:2753-2756`). CIB keeps its triggered-scope ones
@@ -1155,7 +1158,7 @@ export function triggerActivity(
         ? (delivery.correlation.length === 0
           ? committed(true)
           : failed<boolean>(FailureTag.Unsupported, "profile-message-correlation-api-criteria")) // dynamic-only(capacity): a delivery's criteria are its caller's
-        : hooks.criteriaHold(state, ownScope(state, item.id.occurrence, item.scope), delivery.correlation);
+        : hooks.criteriaHold(state, item, delivery.correlation);
       if (!accepted.ok) return failedWith(accepted.failure);
       if (!accepted.value) return failed(FailureTag.Rejected, "message-correlation-mismatch");
       let mapped: readonly Binding[] = [];

@@ -21,13 +21,13 @@ import {
 } from "./work-contracts.js";
 import type {
   ConfirmedProcessWorkPublication,
-  LegacyWorkCompletionBinding,
   StoredWorkClaimReleaseAction,
   StoredWorkCompletionAction,
   WorkCompletionBinding,
   WorkCompletionOutcome,
   WorkKeptValue,
   WorkProcessObservation,
+  WorkSubmittedField,
   WorkTaskReference,
 } from "./work-contracts.js";
 
@@ -90,7 +90,7 @@ export function snapshotCompletionBinding(
       "submittedField",
       "task",
     ]);
-    return { ...common, submittedField: snapshotSubmittedField(binding.submittedField) };
+    return { ...common, submittedField: binding.submittedField === null ? null : snapshotSubmittedField(binding.submittedField) };
   }
   requireExactKeys(binding, "Work completion binding", [
     "actionId",
@@ -200,10 +200,15 @@ function requireCanonicalOrder(keys: readonly string[], name: string): void {
 }
 
 function snapshotSubmittedField(
-  field: LegacyWorkCompletionBinding["submittedField"],
-): LegacyWorkCompletionBinding["submittedField"] {
+  field: WorkSubmittedField,
+): WorkSubmittedField {
   requireExactKeys(field, "submitted field", ["declaredType", "key", "value"]);
   const key = requireString(field.key, "submitted field key");
+  const { value } = field;
+  if ((value.kind === "null" || value.kind === "kept") && (field.declaredType === "string" || field.declaredType === "boolean")) {
+    requireExactKeys(value, "submitted decision", ["kind"]);
+    return { key, declaredType: field.declaredType, value: { kind: value.kind } };
+  }
   if (field.declaredType === "string") {
     requireExactKeys(field.value, "submitted string value", ["kind", "value"]);
     if (field.value.kind !== "string") {

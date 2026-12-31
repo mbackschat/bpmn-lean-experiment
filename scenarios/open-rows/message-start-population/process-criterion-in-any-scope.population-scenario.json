@@ -1,0 +1,211 @@
+{
+  "kind": "populationScenario",
+  "id": "message-start-population-process-criterion-in-any-scope",
+  "profile": "cibseven-2.2.0",
+  "definitions": [
+    {
+      "definitionRef": "waiting-places",
+      "bpmn": {
+        "id": "message-correlation-criteria-waiting-places",
+        "relativePath": "scenarios/open-rows/message-correlation-criteria/waiting-places.bpmn",
+        "sha256": "d827c45a608902cb270805d53c564a28f8dbb3264044f361c18b4a7a2b7e8206",
+        "sourceOverlay": null
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "instance",
+      "definitionRef": "waiting-places",
+      "instanceId": "Order_1",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s01-start-Order_1",
+        "instanceId": "Order_1",
+        "variables": [
+          {
+            "name": "orderId",
+            "value": {
+              "kind": "string",
+              "value": "A-1"
+            }
+          },
+          {
+            "name": "printer",
+            "value": {
+              "kind": "string",
+              "value": "P-0"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "publish",
+      "commandId": "s02-publish-note-by-user-task-input",
+      "address": {
+        "name": "note-added"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "station"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "S-1"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 10
+    },
+    {
+      "kind": "publish",
+      "commandId": "s03-publish-note-by-process-value",
+      "address": {
+        "name": "note-added"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "printer"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "P-0"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 20
+    },
+    {
+      "kind": "publish",
+      "commandId": "s04-publish-note-by-sub-process-value",
+      "address": {
+        "name": "note-added"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "printer"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "P-1"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 30
+    },
+    {
+      "kind": "publish",
+      "commandId": "s05-publish-note-by-three-scopes",
+      "address": {
+        "name": "note-added"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "orderId"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "A-1"
+          }
+        },
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "printer"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "P-1"
+          }
+        },
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "station"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "S-1"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 40
+    },
+    {
+      "kind": "publish",
+      "commandId": "s06-publish-label-by-sibling-input",
+      "address": {
+        "name": "label-printed"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "station"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "S-1"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 50
+    },
+    {
+      "kind": "publish",
+      "commandId": "s07-publish-note-after-sub-process-ended",
+      "address": {
+        "name": "note-added"
+      },
+      "criteria": [
+        {
+          "target": {
+            "kind": "processVariable",
+            "name": "printer"
+          },
+          "expected": {
+            "kind": "string",
+            "value": "P-1"
+          }
+        }
+      ],
+      "variables": [],
+      "mode": "executionsOnly",
+      "at": 60
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 8.4.2",
+      "BPMN 2.0.2 Clause 8.4.11",
+      "BPMN 2.0.2 Clause 10.4.1",
+      "BPMN 2.0.2 Clause 10.5.4"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/runtime/DefaultCorrelationHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/MessageCorrelationBuilderImpl.java",
+      "engine/src/main/resources/org/cibseven/bpm/engine/impl/mapping/entity/Execution.xml"
+    ]
+  }
+}

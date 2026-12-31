@@ -29,6 +29,7 @@ import {
   DefinitionStartService,
   DefinitionTimerStartHttpRoutes,
   DefinitionTimerStartService,
+  DefinitionUserTaskService,
   MessageStartPublicationHttpRoutes,
   MessageStartPublicationService,
   PostgresqlConfirmedProcessInstanceRepository,
@@ -111,6 +112,7 @@ import {
   WorkHttpRoutes,
   WorkMutationService,
   WorkTaskDetailService,
+  emptyCompletion,
 } from "@bpmn-lean/platform-work";
 
 import type {
@@ -411,9 +413,17 @@ function composeSharedPlatformServer(
         await definitions.getHumanTaskCatalog(reference),
     },
   });
+  const definitionTasks = new DefinitionUserTaskService({
+    repository: definitions, artifacts, host: engine.userTasks,
+    reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.WorkCompletion, error),
+  });
   const workDetails = new WorkTaskDetailService({
     work: exactWork,
     gateway: engine.processWork,
+    emptyCompletion: emptyCompletion({
+      userTask: async (definition, elementId) => await definitionTasks.userTask(definition, elementId),
+      gateway: engine.processWork,
+    }),
   });
   const workMutations = new WorkMutationService({
     work: exactWork,

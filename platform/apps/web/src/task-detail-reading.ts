@@ -41,6 +41,7 @@ export function workTaskIdOfRow(rowId: string): PublicWorkTaskId | null {
 export function taskDetailQuery(api: Pick<WorkApiClient, "getTask">, task: PublicWorkTask | null): Readonly<{
   queryKey: TaskDetailQueryKey;
   queryFn: QueryFunction<TaskDetailReading, TaskDetailQueryKey> | SkipToken;
+  refetchInterval: (query: Readonly<{ state: Readonly<{ data: TaskDetailReading | undefined }> }>) => number | false;
 }> {
   const queryKey: TaskDetailQueryKey = ["work", "task", task === null ? "none" : workTaskRowId(task), task?.claimGeneration ?? null];
   return {
@@ -51,6 +52,8 @@ export function taskDetailQuery(api: Pick<WorkApiClient, "getTask">, task: Publi
         const refusalsBefore = refusalsOf(client, task);
         return { detail: await api.getTask(task.task.id), refusalsBefore };
       },
+    // Only what a task still misses comes without the person doing anything.
+    refetchInterval: ({ state }) => state.data?.detail.emptyCompletion?.kind === "missing" ? 5_000 : false,
   };
 }
 

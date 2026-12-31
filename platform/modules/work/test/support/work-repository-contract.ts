@@ -123,6 +123,34 @@ export function registerWorkRepositoryContract(
     }
   });
 
+  test(`${label}: a completion without entries keeps none, through a lost answer to its end`, async () => {
+    const harness = await create();
+    try {
+      await harness.first.recordConfirmedProcessInstance(publication);
+      assert.equal((await harness.first.claimTask(claimInput("claim-one", "actor\u0000a", 0, "c1"))).kind, "claimed");
+      const oneValue = completionBinding("completion-without-entries");
+      const binding: WorkCompletionBinding = { ...oneValue, submittedField: null };
+      const audit = completionAudit(binding, "reserved");
+      assert.equal((await harness.first.reserveCompletion({ binding, audit })).kind, "reserved");
+      assert.equal((await harness.second.reserveCompletion({ binding: oneValue, audit })).kind, "conflict");
+      const sent = await harness.second.beginCompletionSubmission(binding.actionId, binding);
+      assert.ok(sent.kind === "acquired");
+      assert.deepEqual(sent.action.binding, binding);
+      const lost = await harness.first.recordCompletionOutcome({
+        binding, outcome: { kind: "indeterminate" }, audit: completionAudit(binding, "indeterminate"),
+      });
+      assert.equal(lost.kind, "recorded");
+      assert.deepEqual((await harness.second.getCompletionAction(binding.actionId))?.binding, binding);
+      assert.equal((await harness.second.beginCompletionSubmission(binding.actionId, binding)).kind, "acquired");
+      const ended = await harness.second.recordCompletionOutcome({
+        binding, outcome: { kind: "committed" }, audit: completionAudit(binding, "committed"),
+      });
+      assert.ok(ended.kind === "recorded" && ended.action.result?.state === "committed");
+    } finally {
+      await harness.dispose();
+    }
+  });
+
   test(`${label}: claim generations reject stale ABA transitions`, async () => {
     const harness = await create();
     try {

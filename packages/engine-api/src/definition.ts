@@ -35,6 +35,7 @@ import {
   type JsonValue,
 } from "./common.js";
 import { engineDefinitionCapabilitiesFromJson, type EngineDefinitionCapabilities } from "./definition-capabilities.js";
+import { definitionUserTasks, type EngineDefinitionUserTask } from "./definition-user-tasks.js";
 import { decisionRefusals, firstPlaces, resourcesRefusal, taskRemedy, type RefusedPlaces } from "./definition-resources.js";
 
 /** `Kernel.Host.Requirements`: what a program needs from its host. */
@@ -81,6 +82,7 @@ export type EngineAcceptedDefinitionCompilation = Readonly<{
   resources: readonly EngineDecisionFile[];
   hostRequirements: EngineHostRequirements;
   capabilities: EngineDefinitionCapabilities;
+  userTasks: readonly EngineDefinitionUserTask[];
   /** Empty when the engine executes everything it accepted. */
   notices: readonly EngineDefinitionNotice[];
 }>;
@@ -270,9 +272,22 @@ export function compiledDefinition({ source, profile, overlay, resources, progra
         .sort((left, right) => ordinal(left.name, right.name)),
       hostRequirements: hostRequirements(decoded),
       capabilities: engineDefinitionCapabilitiesFromJson(capabilitiesJson(definitionCapabilities(decoded))),
+      userTasks: definitionUserTasks(decoded),
       notices,
     },
   };
+}
+
+/** What the reading of a source tells its author: the notices, and the User Tasks they are about. */
+export type EngineDefinitionReading = Readonly<{ notices: readonly EngineDefinitionNotice[]; userTasks: readonly EngineDefinitionUserTask[] }>;
+
+/**
+ * The notices of a source, from its reading alone, or the reader's refusal. Admission is not asked, because it adds none and
+ * a busy or slow one would keep them back; so what is told here says nothing about whether the source is admitted.
+ */
+export async function readDefinitionNotices(request: EngineDefinitionCompilationRequest): Promise<EngineDefinitionReading | EngineRejectedDefinitionCompilation> {
+  const read = await readDefinition(request);
+  return "decoded" in read ? { notices: read.notices, userTasks: definitionUserTasks(read.decoded) } : read;
 }
 
 /** `read` with `program` in place of its document's own, assembled with processes of other deployments, for its admission. */

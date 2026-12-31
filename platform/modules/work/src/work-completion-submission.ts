@@ -275,9 +275,9 @@ export class WorkCompletionSubmission {
 }
 
 function submittedValuesFor(binding: WorkCompletionBinding) {
-  return "submittedField" in binding
-    ? [{ key: binding.submittedField.key, value: binding.submittedField.value }]
-    : binding.structuredCompletion.submittedValues;
+  if ("structuredCompletion" in binding) return binding.structuredCompletion.submittedValues;
+  const field = binding.submittedField;
+  return field === null ? [] : [{ key: field.key, value: field.value }];
 }
 
 function retainedSubmissionResult(action: StoredWorkCompletionAction): WorkCompletionResult {

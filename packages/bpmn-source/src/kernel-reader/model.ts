@@ -75,11 +75,13 @@ export function shortened(text: string, length = 80): string {
  * Something an accepted source holds that the program does not carry and its author must be told. `element` is the id of
  * the BPMN element concerned and `detail` the id of what the notice is about: for an ignored data arrow the item at its far
  * end, the source of one into the element and the target of one out of it, since BPMN lets the association itself have no
- * id (`drawn-data.ts`), and for a decision's unchecked lists of allowed values the first input or output with one. A notice
- * refuses nothing.
+ * id (`drawn-data.ts`), for a decision's unchecked lists of allowed values the first input or output with one, and for a
+ * loop's output collection that no repetition fills that list, at the loop and at each step that names it
+ * (`output-collection.ts`). A notice refuses nothing.
  */
 export type ReaderNotice = Readonly<{
-  code: "reader.dataArrowIgnored" | "reader.inputArrowIgnored" | "reader.outputArrowIgnored" | "reader.valueListIgnored";
+  code: "reader.dataArrowIgnored" | "reader.inputArrowIgnored" | "reader.outputArrowIgnored" | "reader.valueListIgnored"
+    | "reader.outputCollectionIgnored" | "reader.ignoredCollectionNamed";
   element: string;
   detail: string;
 }>;

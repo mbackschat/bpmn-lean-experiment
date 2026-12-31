@@ -1,9 +1,8 @@
 /**
  * Under `SubmissionRule.installsVariables` and `UndeclaredWrite.atInstanceRoot` (CIB-EXT-0005) a Multi-Instance User
- * Task instance's submission is set through the instance's task execution, as for any task: CIB reads no `outputDataItem` (CIB-LIM-0001, `BpmnParse.java:1841-1873`), so `TaskService.complete` sets the submitted
- * name where `AbstractVariableScope#setVariable` finds it, here the root. The kernel still fills the instance's slot from
- * it (BPMN 2.0.2 §13.3.7). The oracle is the instance root's variables after the first completion, which the retained
- * `multi-instance-completion-failures/user-*-final` CIB results show.
+ * Task instance's submission is set through the instance's task execution, as for any task: CIB reads no `outputDataItem` (CIB-LIM-0001, `BpmnParse.java:1797-1890`), so `TaskService.complete` sets the submitted
+ * name where `AbstractVariableScope#setVariable` finds it, here the root. The oracle is the instance root's variables
+ * after the first completion, which the retained `multi-instance-completion-failures/user-*-final` CIB results show.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -19,7 +18,7 @@ const header = (id: string, sourceType: string): Json => ({ id, origin: { defini
 function program(submission: string, mode: string): Json {
   return {
     ...slice,
-    options: { ...(slice["options"] as Json), submission, undeclaredWrite: "atInstanceRoot", evaluator: "juel", multiInstanceBinding: "loopReferences",
+    options: { ...(slice["options"] as Json), submission, multiInstanceOutputs: submission === "installsVariables" ? "none" : "aggregates", undeclaredWrite: "atInstanceRoot", evaluator: "juel", multiInstanceBinding: "loopReferences",
       multiInstanceCounters: "cibLocals", branchSchedule: "declarationDepthFirst", multiInstanceInputFailure: "rollback", multiInstanceCount: "javaInt" },
     elements: [
       { start: { header: header("Start", "startEvent"), payload: { subscription: null, outgoing: ["To_T"], initiator: null, form: { key: null, fields: [], ref: null }, envelope: { asyncBefore: false, asyncAfter: false, exclusive: null, retryCycles: [], inputs: [], outputs: [], priorities: { job: null, task: null }, listeners: [] } } } },

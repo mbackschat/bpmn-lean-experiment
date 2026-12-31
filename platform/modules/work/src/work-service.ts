@@ -28,7 +28,7 @@ import type {
   HumanTaskCatalogReader,
 } from "./human-task-catalog-reader.js";
 import {
-  readBoundHumanTaskDefinition,
+  readListedHumanTaskDefinition,
   readBoundHumanTaskDefinitionByIdentity,
 } from "./human-task-catalog-reader.js";
 import type {
@@ -56,6 +56,14 @@ export class WorkTaskNotKnownError extends WorkSnapshotUnavailableError {
   constructor(cause?: unknown) {
     super(cause);
     this.name = "WorkTaskNotKnownError";
+  }
+}
+
+/** The task is open, and nobody can tell now what it asks for or what its completion does. */
+export class WorkTaskNeedsNotKnownError extends WorkTaskNotKnownError {
+  constructor(cause?: unknown) {
+    super(cause);
+    this.name = "WorkTaskNeedsNotKnownError";
   }
 }
 
@@ -246,7 +254,7 @@ export class WorkService {
         hostingProcessInstanceId: registration.instance.processInstanceId,
         taskId: task.id,
       }),
-      structuredTask: await readBoundHumanTaskDefinition(this.#options.catalogs, registration.instance, task.id),
+      structuredTask: await readListedHumanTaskDefinition(this.#options.catalogs, registration.instance, task.id),
     };
   }
 
@@ -309,12 +317,13 @@ export class WorkService {
     identity: HumanTaskCatalogBindingIdentityV1,
     elementId: string,
   ): Promise<BoundHumanTaskDefinitionV1 | null> {
-    return readBoundHumanTaskDefinitionByIdentity(
-      this.#options.catalogs,
-      identity,
-      elementId,
-    );
+    return await formOrFailure(readBoundHumanTaskDefinitionByIdentity(this.#options.catalogs, identity, elementId));
   }
+}
+
+/** A catalog that cannot be read tells neither that a task has a form nor that it has none. */
+export async function formOrFailure(reading: Promise<BoundHumanTaskDefinitionV1 | null>): Promise<BoundHumanTaskDefinitionV1 | null> {
+  return await reading.catch((cause: unknown) => { throw new WorkTaskNeedsNotKnownError(cause); });
 }
 
 /** Names the instance, because the list goes on without it. */

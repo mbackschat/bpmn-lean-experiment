@@ -249,7 +249,7 @@ async function working(processes: string, initialVariables: readonly Name[]) {
     assert.ok(detail.status === EngineWorkDetailStatus.Found, detail.status);
     return detail.detail.inputVariables;
   };
-  const complete = async (taskId: EngineOccurrenceId, values: readonly Name[]) => {
+  const complete = async (taskId: EngineOccurrenceId, values: readonly Readonly<{ name: string; value: EngineCompletionValue }>[]) => {
     const commandId = `complete-${taskId.processInstanceId}-${taskId.elementId}-${String(taskId.activation)}`;
     const completed = await completeWork({ ...at, completion: { commandId, taskId, values } }, Infinity);
     assert.ok(completed.kind === "semantic" && completed.outcome === "committed", JSON.stringify(completed));
@@ -418,6 +418,25 @@ test("a kept value may be one that the form's field cannot show", async () => {
   const { requestChanges, amount } = await reviewing([{ name: "Property_ApprovedAmount", value: several }]);
   await requestChanges({ kind: "kept" });
   assert.deepEqual(await amount(), several);
+});
+
+test("under cibseven-2.2.0 a kept value stays as the task sees it, null removes it and an entry replaces it", async () => {
+  const several: EngineValue = { kind: "stringList", value: ["one", "two"] };
+  for (const [value, after] of [[{ kind: "kept" }, several], [{ kind: "null" }, { kind: "null" }], [text("typed"), text("typed")]] as const) {
+    const { open, complete, values } = await working(processOf("Main", sequence("m", confirm(), last)), amounts(several));
+    const [task] = await open("Confirm");
+    await complete(task!, [{ name: "amount", value }]);
+    assert.equal((await open("Last")).length, 1, "the instance still stands");
+    assert.deepEqual(await values(), [after]);
+  }
+});
+
+test("under cibseven-2.2.0 the variable nearest to the task is kept, and an outer one of the same name is untouched", async () => {
+  const { open, complete, values } = await working(processOf("Main", sequence("m", inner(sequence("i", confirm(), last), own("the Sub-Process's")))), top);
+  const before = await values();
+  const [task] = await open("Confirm");
+  await complete(task!, [{ name: "amount", value: { kind: "kept" } }]);
+  assert.deepEqual(await values(), before);
 });
 
 test("keeping a value of a task that is no longer open is the kernel's own rejection", async () => {

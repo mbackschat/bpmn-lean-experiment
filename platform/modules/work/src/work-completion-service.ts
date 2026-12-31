@@ -1,6 +1,8 @@
-import { FormValidationIssueCode, textFieldRoom } from "@bpmn-lean/platform-contracts";
+import { completesWithoutEntries, FormValidationIssueCode, textFieldRoom } from "@bpmn-lean/platform-contracts";
 import type {
   FormValidationIssue,
+  LegacyWorkCompletionRequest,
+  PublicEmptyCompletion,
   PublicFormField,
   PublicWorkTaskId,
   WorkAuditAction,
@@ -27,8 +29,10 @@ import type {
   WorkTaskDetailService,
 } from "./work-task-detail-service.js";
 import {
+  changedSinceShown,
   computeStructuredFormCompletion,
   projectStructuredCurrentFieldValues,
+  rejected,
 } from "./structured-form-computation.js";
 
 export type WorkCompletionServiceResult =
@@ -88,6 +92,8 @@ export class WorkCompletionService {
     if (isStructuredRequest(request)) {
       const form = visible.detail.form;
       if (form === null || !("schemaVersion" in form)) return { kind: "notFound" };
+      const changed = changedSinceShown(form.taskDefinition, form.valueVersions, request);
+      if (changed.length > 0) return rejected(changed);
       const computation = computeStructuredFormCompletion(
         form.taskDefinition,
         form.fields,
@@ -106,17 +112,26 @@ export class WorkCompletionService {
           submittedValues: computation.submittedValues,
         },
       };
+    } else if (completesWithoutEntries(request)) {
+      if (visible.detail.form !== null || !mayCompleteEmpty(visible.detail.emptyCompletion, request.shownVersion)) return { kind: "formValueIncompatible" };
+      binding = {
+        actionId,
+        actorId,
+        task: referenceForVisible(visible),
+        claimGeneration: request.expectedClaimGeneration,
+        submittedField: null,
+      };
     } else {
       const form = visible.detail.form;
       if (form === null || "schemaVersion" in form) return { kind: "notFound" };
       const field = form.fields[0];
-      if (field.compatibility === "incompatible") {
-        return { kind: "formValueIncompatible" };
+      if (request.shownVersions !== undefined && request.shownVersions[0] !== form.valueVersions[0]) {
+        return rejected([{ code: FormValidationIssueCode.CurrentValueChanged, target: { kind: "field", key: field.key } }]);
       }
       const submittedField = projectSubmittedField(field, request.submittedValues[0]);
       if (submittedField === null) return { kind: "formValueIncompatible" };
-      if (submittedField.declaredType === "string" && textFieldRoom(submittedField.value.value) < 0) {
-        return { kind: "formValidationFailed", issues: [{ code: FormValidationIssueCode.ValueTooLarge, target: { kind: "field", key: field.key } }] };
+      if (submittedField.value.kind === "string" && textFieldRoom(submittedField.value.value) < 0) {
+        return rejected([{ code: FormValidationIssueCode.ValueTooLarge, target: { kind: "field", key: field.key } }]);
       }
       binding = {
         actionId,
@@ -165,6 +180,9 @@ export class WorkCompletionService {
     ) return false;
     if ("submittedField" in binding) {
       if (isStructuredRequest(request)) return false;
+      if (completesWithoutEntries(request) || binding.submittedField === null) {
+        return completesWithoutEntries(request) && binding.submittedField === null;
+      }
       const submitted = request.submittedValues[0];
       return binding.submittedField.key === submitted.key &&
         sameJson(binding.submittedField.value, submitted.value);
@@ -182,15 +200,19 @@ export class WorkCompletionService {
       binding.structuredCompletion.catalogIdentity,
     )) return false;
     const fieldKeys = new Set(bound.taskDefinition.form.fields.map(({ key }) => key));
-    const current = projectStructuredCurrentFieldValues(
+    const { submittedKeys, submittedValues } = binding.structuredCompletion;
+    const sent = projectStructuredCurrentFieldValues(
       bound.taskDefinition,
-      binding.structuredCompletion.submittedValues
+      submittedValues
         .filter(({ key, value }) => fieldKeys.has(key) && value.kind !== "kept")
         .map(({ key, value }) => ({ name: key, value })),
     );
-    if (current === null) return false;
+    if (sent === null) return false;
+    // What was kept did not fit its field or was hidden, and what it was is not stored.
+    const kept = new Set(submittedValues.filter(({ value }) => value.kind === "kept").map(({ key }) => key));
+    const current = sent.map((field) => kept.has(field.key)
+      ? { key: field.key, currentValue: { kind: "unsupported" as const }, compatibility: "incompatible" as const } : field);
     const computation = computeStructuredFormCompletion(bound.taskDefinition, current, request);
-    const { submittedKeys, submittedValues } = binding.structuredCompletion;
     // The stored values stand in for the fields the repeat leaves out, so the values alone cannot tell that it does.
     return computation.kind === "accepted" && sameJson(computation.submittedValues, submittedValues) &&
       sameJson(computation.submittedKeys, submittedKeys);
@@ -210,6 +232,12 @@ export class WorkCompletionService {
   }
 }
 
+/** Where nobody can tell what the completion does, the engine decides. A caller that was shown nothing compares nothing. */
+function mayCompleteEmpty(means: PublicEmptyCompletion | undefined, shownVersion: string | undefined): boolean {
+  if (means?.kind === "refused" || means?.kind === "missing") return false;
+  return shownVersion === undefined || (means?.kind === "takesOver" && means.version === shownVersion);
+}
+
 /** An action whose claim has passed on is refused like a request that names a claim the actor no longer holds. */
 function submissionResult(result: WorkCompletionResult | null): WorkCompletionServiceResult {
   return result === null ? { kind: "conflict" } : { kind: "result", result };
@@ -226,7 +254,7 @@ function referenceForVisible(
 
 function projectSubmittedField(
   field: PublicFormField,
-  submitted: Extract<WorkCompletionRequest, { submittedValues: unknown }>["submittedValues"][0],
+  submitted: LegacyWorkCompletionRequest["submittedValues"][0],
 ): WorkSubmittedField | null {
   if (submitted.key !== field.key) return null;
   switch (submitted.value.kind) {
@@ -237,6 +265,11 @@ function projectSubmittedField(
     case "boolean":
       return field.type === "boolean"
         ? { key: field.key, declaredType: "boolean", value: submitted.value }
+        : null;
+    case "null":
+    case "kept":
+      return field.compatibility === "incompatible"
+        ? { key: field.key, declaredType: field.type, value: submitted.value }
         : null;
   }
 }

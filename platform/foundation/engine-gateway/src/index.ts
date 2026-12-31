@@ -11,10 +11,12 @@ import {
   engineProcessWorkflowId,
   describeBpmnDefinitionVersionStart,
   prepareBpmnDefinitionVersionStart,
+  readDefinitionNotices,
   readyBpmnDefinitionVersionStart,
   registerEngineDeployment,
   serializeEngineProcessLocator,
   startBpmnDefinitionVersion,
+  type EngineDefinitionCompilationRequest,
   type EngineDefinitionStartPreparationResult,
   type EngineDefinitionStartRequest,
   type EngineDefinitionStartResult,
@@ -25,6 +27,7 @@ import {
   type EngineHostRuntime,
   type EngineHostRuntimeOptions,
   type EngineIntent,
+  type EngineProfile,
   type EngineServedRequirements,
   type EngineDecisionFile,
   type EngineResourceSelection,
@@ -69,6 +72,7 @@ import {
 } from "./process-publication-gateway.js";
 import { BpmnProcessWorkGateway, type RefusedCompletion } from "./process-work-gateway.js";
 import { BpmnTimerStartGateway } from "./timer-start-gateway.js";
+import { BpmnDefinitionUserTaskGateway, definitionUserTask, type DefinitionUserTask } from "./user-task-gateway.js";
 
 export const DefinitionCompilationStatus = EngineDefinitionCompilationStatus;
 export const DefinitionStartStatus = EngineDefinitionStartStatus;
@@ -104,6 +108,7 @@ export type DefinitionCompilationResult =
       timerStartSchedule: TimerStartSchedule | null;
       /** In the order of their names; `definition` does not tell them, so Product 2 stores them with the version. */
       resources: readonly DefinitionDecisionFile[];
+      userTasks: readonly DefinitionUserTask[];
     }>
   | Readonly<{
       status: EngineDefinitionCompilationStatus.Rejected;
@@ -111,6 +116,9 @@ export type DefinitionCompilationResult =
       diagnostics: readonly DefinitionDiagnostic[];
       definition: undefined;
     }>;
+
+/** The notices of a source and its User Tasks, as an accepted compilation holds them. */
+export type DefinitionNoticesReading = Pick<Extract<DefinitionCompilationResult, { status: EngineDefinitionCompilationStatus.Accepted }>, "notices" | "userTasks">;
 
 /** An engine start result in Product 2's terms: the source and definition identity as Product 2 names them. */
 type PlatformStart<R> = R extends Readonly<{ definition: unknown }>
@@ -227,6 +235,11 @@ export interface DefinitionVersionRegistrar {
 
 export interface DefinitionCompiler {
   compileDefinition(request: DefinitionCompilationRequest): Promise<DefinitionCompilationResult>;
+  /**
+   * What the engine tells the author of a source, without checking whether it accepts it, so no busy or slow check keeps it back.
+   * `null` where it cannot read the source under its profile and limits, which asking again does not change.
+   */
+  readDefinitionNotices(request: DefinitionCompilationRequest): Promise<DefinitionNoticesReading | null>;
 }
 
 export interface DefinitionVersionStarter {
@@ -269,17 +282,15 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
         { code: unknownProfileCode, element: null, evidence: `The profile catalog does not hold ${request.semanticProfile}.` });
     }
     // Product 2 compiles a source to deploy it, so the population's registered deployments classify a Call refusal.
-    const result = await compileDefinitionForDeployment({
-      host: this.#context.host,
-      bytes,
-      sourceId: request.sourceId,
-      ...(request.expectedSha256 === undefined ? {} : { expectedSha256: request.expectedSha256 }),
-      profile,
-      sourceOverlay: request.sourceOverlay ?? null,
-      resources: request.resources,
-      limits: this.#context.limits,
-    });
+    const result = await compileDefinitionForDeployment({ ...this.#compilationRequest(request, profile), host: this.#context.host });
     return platformCompilationResult(result);
+  }
+
+  async readDefinitionNotices(request: DefinitionCompilationRequest): Promise<DefinitionNoticesReading | null> {
+    const profile = resolveProfile(this.#context, request.semanticProfile);
+    if (profile === null) return null;
+    const read = await readDefinitionNotices(this.#compilationRequest(request, profile));
+    return "notices" in read ? { notices: read.notices, userTasks: read.userTasks.map(definitionUserTask) } : null;
   }
 
   async registerDefinitionVersion(request: DefinitionVersionRegistrationRequest): Promise<DefinitionVersionRegistrationResult> {
@@ -336,6 +347,18 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
     const { host } = this.#context;
     const status = await describeBpmnDefinitionVersionStart({ host, processInstanceId: request.processInstanceId, expectedIntent: request.expectedIntent });
     return await withHolder(host, status, engineProcessWorkflowId(host.population.population, request.processInstanceId));
+  }
+
+  #compilationRequest(request: DefinitionCompilationRequest, profile: EngineProfile): EngineDefinitionCompilationRequest {
+    return {
+      bytes: Uint8Array.from(request.bytes),
+      sourceId: request.sourceId,
+      ...(request.expectedSha256 === undefined ? {} : { expectedSha256: request.expectedSha256 }),
+      profile,
+      sourceOverlay: request.sourceOverlay ?? null,
+      resources: request.resources,
+      limits: this.#context.limits,
+    };
   }
 
   #engineRequest(request: DefinitionVersionStartRequest): EngineDefinitionStartRequest {
@@ -399,6 +422,7 @@ export class BpmnEngineGatewayRuntime {
   readonly timerStarts: BpmnTimerStartGateway;
   readonly messageStartHost: BpmnDefinitionMessageStartGateway;
   readonly correlatedMessageHost: BpmnDefinitionCorrelatedMessageGateway;
+  readonly userTasks: BpmnDefinitionUserTaskGateway;
   readonly processWork: BpmnProcessWorkGateway;
   readonly processOperations: BpmnProcessOperationsGateway;
   readonly processExecution: BpmnProcessExecutionPublicationGateway;
@@ -426,6 +450,7 @@ export class BpmnEngineGatewayRuntime {
     this.timerStarts = new BpmnTimerStartGateway(host);
     this.messageStartHost = new BpmnDefinitionMessageStartGateway(context);
     this.correlatedMessageHost = new BpmnDefinitionCorrelatedMessageGateway(context);
+    this.userTasks = new BpmnDefinitionUserTaskGateway(context);
     this.processWork = new BpmnProcessWorkGateway(host, options.reportRefusedCompletion);
     this.processOperations = new BpmnProcessOperationsGateway(host);
     this.processExecution = new BpmnProcessExecutionPublicationGateway(host);
@@ -497,6 +522,7 @@ export {
   type DefinitionScheduleValidationRequest,
   type DefinitionScheduleValidationResult,
 } from "./definition-schedule-gateway.js";
+export { BpmnDefinitionUserTaskGateway, type DefinitionUserTask, type DefinitionUserTasksRequest } from "./user-task-gateway.js";
 export {
   BpmnTimerStartGateway,
   type DefinitionTimer,

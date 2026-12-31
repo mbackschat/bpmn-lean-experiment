@@ -1,15 +1,15 @@
 import type {
   FormValidationIssue,
   LegacyWorkCompletionRequest,
-  PublicFormValue,
   PublicTaskDetail,
   StructuredWorkCompletionRequestV1,
   WorkCompletionRequest,
   WorkCompletionResult,
 } from "@bpmn-lean/platform-contracts";
-import { structuredWorkCompletionRequestSchemaVersion } from "@bpmn-lean/platform-contracts";
+import { completesWithoutEntries, FormValidationIssueCode, structuredWorkCompletionRequestSchemaVersion } from "@bpmn-lean/platform-contracts";
 
 import { refusesSubmission, submitOnce } from "./submission-refusal.ts";
+import { changedNeedsMessage, repeatChangedNeedsMessage } from "./work-refusal-without-entries.ts";
 import { WorkApiError } from "./work-tasks-api.ts";
 
 export const WorkCompletionViewKind = {
@@ -40,6 +40,7 @@ export type WorkCompletionView =
   | Readonly<{
       kind: typeof WorkCompletionViewKind.Rejected;
       result: Extract<WorkCompletionResult, { state: "rejected" }>;
+      withoutEntries?: true;
     }>;
 
 /** Whether the outcome is still open. The task cannot be left then, so the page must show what resolves it. */
@@ -61,12 +62,16 @@ export type RetainedCompletionOperation = Readonly<{
   actionId: string;
   request: WorkCompletionRequest;
   submittedBefore: boolean;
+  /** Whether an answer said that the server holds the action, so that nobody else may take its place. */
+  isHeld: boolean;
 }>;
 
 export type WorkCompletionResolution = Readonly<{
   operation: RetainedCompletionOperation | null;
   closeDetail: boolean;
   view: WorkCompletionView;
+  /** Whether the released action was sent before without an answer, and so may still complete the task. */
+  earlierMayComplete?: true;
 }>;
 
 /** Whether the completion ended without success, for whatever reason: the task's shown details may no longer tell it. */
@@ -87,7 +92,8 @@ export type StructuredCompletionSubmission = Pick<
 >;
 
 export type WorkCompletionSubmission =
-  | Extract<PublicFormValue, { kind: "string" | "boolean" }>
+  | LegacyWorkCompletionRequest["submittedValues"][0]["value"]
+  | Readonly<{ kind: "none" }>
   | StructuredCompletionSubmission;
 
 /** Mints and freezes one exact completion operation before its first submission. */
@@ -110,7 +116,7 @@ export function createRetainedCompletionOperation(
     activation: detail.workTask.task.id.activation,
   });
   const request = createCompletionRequest(detail, submission, taskId, claim.generation);
-  return Object.freeze({ actionId, request, submittedBefore: false });
+  return Object.freeze({ actionId, request, submittedBefore: false, isHeld: false });
 }
 
 function createCompletionRequest(
@@ -130,21 +136,30 @@ function createCompletionRequest(
       expectedClaimGeneration,
       resolutionActionId: submission.resolutionActionId,
       fields: Object.freeze(structuredClone(submission.fields)),
+      shownVersions: form.valueVersions,
+    });
+  }
+  if (submission.kind === "none") {
+    if (form !== null) throw new Error("Only a task without a form is completed without entries.");
+    return Object.freeze({
+      taskId, expectedClaimGeneration, submittedValues: Object.freeze([] as const),
+      ...(detail.emptyCompletion?.kind === "takesOver" ? { shownVersion: detail.emptyCompletion.version } : {}),
     });
   }
   if (form === null || "schemaVersion" in form) {
     throw new Error("A legacy completion requires the legacy task form.");
   }
   const field = form.fields[0];
-  if (field.type !== submission.kind) {
-    throw new Error("The completion value does not match the published field type.");
+  const isEntry = submission.kind === "string" || submission.kind === "boolean";
+  if (isEntry ? field.type !== submission.kind : field.compatibility === "compatible") {
+    throw new Error("The completion value does not match the published field.");
   }
-  const submittedValue = Object.freeze({ kind: submission.kind, value: submission.value });
+  const submittedValue = Object.freeze({ ...submission });
   const submittedValues = Object.freeze([Object.freeze({
     key: field.key,
     value: submittedValue,
   })]) as LegacyWorkCompletionRequest["submittedValues"];
-  return Object.freeze({ taskId, expectedClaimGeneration, submittedValues });
+  return Object.freeze({ taskId, expectedClaimGeneration, submittedValues, shownVersions: form.valueVersions });
 }
 
 function isStructuredSubmission(
@@ -177,22 +192,42 @@ export function resolveCompletionResult(
       return {
         operation: null,
         closeDetail: false,
-        view: { kind: WorkCompletionViewKind.Rejected, result },
+        view: {
+          kind: WorkCompletionViewKind.Rejected,
+          result,
+          ...(completesWithoutEntries(operation.request) ? { withoutEntries: true as const } : {}),
+        },
       };
     case "indeterminate":
       return {
-        operation: retainForRepeat(operation),
+        operation: Object.freeze({ ...retainForRepeat(operation), isHeld: true }),
         closeDetail: false,
         view: { kind: WorkCompletionViewKind.Indeterminate },
       };
   }
 }
 
-/** Releases the operation only when its first submission was refused; every other error keeps it retryable. */
+/**
+ * Releases the operation when its first submission was refused, or a repeat was stopped for a changed value; every other
+ * error keeps it retryable.
+ *
+ * The server compares the values only of an action it does not hold, so when it answered the repeat nothing of the earlier
+ * submission was carried out. One that arrives later is compared with the same old versions and stopped as well, unless
+ * the value was changed back; one that had been compared before the change, and was not stored yet, is still carried out.
+ * Either way the engine completes the task once, so the person may go on, told that the earlier submission can be first.
+ */
 export function resolveCompletionError(
   operation: RetainedCompletionOperation,
   error: unknown,
 ): WorkCompletionResolution {
+  if (error instanceof WorkApiError && operation.submittedBefore && !operation.isHeld) {
+    const view: WorkCompletionView | null = stopsForChanges(error)
+      ? { kind: WorkCompletionViewKind.ValidationFailed, issues: error.issues }
+      : needsChanged(operation, error)
+      ? { kind: WorkCompletionViewKind.NotAccepted, message: repeatChangedNeedsMessage, submitAgain: true }
+      : null;
+    if (view !== null) return { operation: null, closeDetail: false, view, earlierMayComplete: true };
+  }
   if (!(error instanceof WorkApiError) || !refusesSubmission(error, operation.submittedBefore)) {
     return {
       operation: retainForRepeat(operation),
@@ -205,8 +240,20 @@ export function resolveCompletionError(
     closeDetail: false,
     view: error.code === "formValidationFailed"
       ? { kind: WorkCompletionViewKind.ValidationFailed, issues: error.issues }
+      : needsChanged(operation, error)
+      ? { kind: WorkCompletionViewKind.NotAccepted, message: changedNeedsMessage, submitAgain: true }
       : { kind: WorkCompletionViewKind.NotAccepted, message: completionRefusalMessage(error), submitAgain: error.status === 503 || error.status === 413 },
   };
+}
+
+/** The server's word for a completion without entries whose task needs or takes over something else than was shown. */
+function needsChanged({ request }: RetainedCompletionOperation, { status, code }: WorkApiError): boolean {
+  return status === 422 && code === "formValueIncompatible" && completesWithoutEntries(request);
+}
+
+function stopsForChanges({ status, code, issues }: WorkApiError): boolean {
+  return status === 422 && code === "formValidationFailed" && issues.length > 0 &&
+    issues.every((issue) => issue.code === FormValidationIssueCode.CurrentValueChanged);
 }
 
 function retainForRepeat(operation: RetainedCompletionOperation): RetainedCompletionOperation {

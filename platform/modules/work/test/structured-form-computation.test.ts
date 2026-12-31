@@ -201,31 +201,22 @@ test("validates every selected kind and canonicalizes multiple-choice permutatio
   }
 });
 
-test("incompatible current values reject even when the request supplies a replacement", () => {
-  const task = definition([integerField("amount", null)]);
-  assert.deepEqual(computeStructuredFormCompletion(
-    task,
-    [{ key: "amount", currentValue: { kind: "string", value: "5" }, compatibility: "incompatible" }],
-    request("approve", { amount: 5 }),
-  ), {
-    kind: "formValidationFailed",
-    issues: [{
-      code: "currentValueIncompatible",
-      target: { kind: "field", key: "amount" },
-    }],
-  });
-});
-
-test("a value that its field cannot show blocks only the actions that show the field", () => {
-  const amount = { ...integerField("amount", null), visibleForActions: ["approve"] };
-  const task = definition([amount]);
-  for (const current of [
-    { key: "amount", currentValue: { kind: "string", value: "5" }, compatibility: "incompatible" },
-    { key: "amount", currentValue: { kind: "unsupported" }, compatibility: "incompatible" },
-  ] as const) {
-    assert.equal(computeStructuredFormCompletion(task, [current], request("approve", { amount: 5 })).kind, "formValidationFailed");
-    const hidden = computeStructuredFormCompletion(task, [current], request("abort", {}));
-    assert.deepEqual(hidden.kind === "accepted" ? hidden.submittedValues[0] : hidden, { key: "amount", value: { kind: "kept" } });
+test("a value that does not fit its field is replaced, removed or left, and a field the action requires asks for an entry", () => {
+  for (const currentValue of [{ kind: "string", value: "5" }, { kind: "unsupported" }] as const) {
+    const current = [{ key: "amount", currentValue, compatibility: "incompatible" }] as const;
+    const submitted = (requiredForActions: string[], fields: Readonly<Record<string, unknown>>, action = "approve") => {
+      const task = definition([{ ...integerField("amount", null), visibleForActions: ["approve"], requiredForActions }]);
+      const result = computeStructuredFormCompletion(task, current, request(action, fields));
+      return result.kind === "accepted" ? result.submittedValues.find(({ key }) => key === "amount")?.value : result.issues;
+    };
+    assert.deepEqual(submitted([], { amount: 5 }), { kind: "integer", value: 5 });
+    assert.deepEqual(submitted([], { amount: null }), { kind: "null" });
+    assert.deepEqual(submitted([], {}), { kind: "kept" });
+    assert.deepEqual(submitted([], {}, "abort"), { kind: "kept" });
+    assert.deepEqual(submitted(["approve"], { amount: 5 }), { kind: "integer", value: 5 });
+    const issue = (code: string) => [{ code, target: { kind: "field", key: "amount" } }];
+    assert.deepEqual(submitted(["approve"], {}), issue("requiredFieldMissing"));
+    assert.deepEqual(submitted(["approve"], { amount: null }), issue("requiredFieldNull"));
   }
 });
 

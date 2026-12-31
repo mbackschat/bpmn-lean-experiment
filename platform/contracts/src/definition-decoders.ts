@@ -12,12 +12,14 @@ import {
   requireNonemptyString,
   requireNullableNonemptyString,
   requireObject,
+  requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
 import { decodePublicTimerStart } from "./timer-starts.js";
 import type {
   AdmissionDiagnostic,
   DefinitionDeployResult,
   DefinitionListResponse,
+  DefinitionNoticesResponse,
   DefinitionVersionListResponse,
   DeployedDefinitionVersion,
   DeploymentNotice,
@@ -48,6 +50,17 @@ export function decodeDefinitionDeployResult(value: unknown): DefinitionDeployRe
     default:
       throw new TypeError("deployment result.status must be deployed or rejected");
   }
+}
+
+export function decodeDefinitionNoticesResponse(value: unknown): DefinitionNoticesResponse {
+  requireObject(value, "definition notices");
+  requireExactKeys(value, "definition notices", ["notices", "processId", "version"]);
+  const notices = readOwn(value, "notices");
+  return {
+    processId: requireNonemptyString(readOwn(value, "processId"), "processId"),
+    version: requirePositiveSafeInteger(readOwn(value, "version"), "version"),
+    notices: notices === null ? null : decodeNotices(notices),
+  };
 }
 
 /** Decodes the collection response used by definition-list clients. */

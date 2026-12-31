@@ -30,17 +30,20 @@ export {
   engineHostRefusal,
   engineHostRefusalCodes,
   engineRequestLoopCode,
+  readDefinitionNotices,
   type EngineAcceptedDefinitionCompilation,
   type EngineDecisionFile,
   type EngineDefinitionCompilationRequest,
   type EngineDefinitionCompilationResult,
   type EngineDefinitionNotice,
+  type EngineDefinitionReading,
   type EngineDiagnostic,
   type EngineHostCapability,
   type EngineHostRequirements,
   type EngineRejectedDefinitionCompilation,
   type EngineServedRequirements,
 } from "./definition.js";
+export type { EngineDefinitionUserTask, EngineExpectedEntries, EngineOutputCopy } from "./definition-user-tasks.js";
 export type {
   EngineCorrelatedChannel,
   EngineCorrelationCriterion,
@@ -229,7 +232,7 @@ export {
 export { FailingReason as EngineFailingReason, PopulationPart as EnginePart, PopulationSightingKind as EngineSightingKind, PopulationStandCause as EngineStandCause, type PopulationSighting as EngineSighting } from "@bpmn-lean/temporal-host/host";
 export { UntakenReason as EngineUntakenReason, type UntakenElement as EngineUntakenElement, type UntakenReading as EngineUntakenReading, type UntakenSteps as EngineUntakenSteps } from "@bpmn-lean/temporal-host/host";
 export {
-  engineComputedValueCodes, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineValueTooLargeCodes,
+  engineComputedValueCodes, engineEntriesExpectedCode, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineValueTooLargeCodes,
 } from "./completion-refusal.js";
 export {
   EngineOpenWorkStatus,

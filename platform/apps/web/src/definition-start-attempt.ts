@@ -7,7 +7,7 @@ import type {
 
 import { DefinitionApiError } from "./definitions-api.ts";
 import type { DefinitionApiClient } from "./definitions-api.ts";
-import { adviseUnlessRefused } from "./submission-refusal.ts";
+import { adviseUnlessRefused } from "./definition-submission-advice.ts";
 
 /** The starts without an instance whose identities a page keeps; a form's values can be large, so it cannot keep them all. */
 export const rememberedStarts = 50;

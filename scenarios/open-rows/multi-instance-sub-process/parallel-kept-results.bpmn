@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions
+  xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL"
+  xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+  id="Definitions_MiSubProcessParallelKeptResults"
+  targetNamespace="urn:bpmn-lean:scenarios:multi-instance-sub-process:parallel-kept-results">
+  <bpmn:process id="Process_MiSubProcessParallelKeptResults" isExecutable="true">
+    <bpmn:startEvent id="StartEvent_Start" />
+    <bpmn:sequenceFlow id="Flow_Start_Reviews" sourceRef="StartEvent_Start" targetRef="SubProcess_Review" />
+    <bpmn:subProcess id="SubProcess_Review" name="One review">
+      <bpmn:multiInstanceLoopCharacteristics isSequential="false" camunda:collection="items" camunda:elementVariable="item" />
+      <bpmn:startEvent id="StartEvent_Review" />
+      <bpmn:sequenceFlow id="Flow_Review_Task" sourceRef="StartEvent_Review" targetRef="UserTask_Review" />
+      <bpmn:userTask id="UserTask_Review" name="Review the item">
+        <bpmn:extensionElements>
+          <camunda:inputOutput>
+            <camunda:inputParameter name="verdict">open</camunda:inputParameter>
+            <camunda:outputParameter name="verdicts">${verdicts.concat(verdict).concat(';')}</camunda:outputParameter>
+          </camunda:inputOutput>
+        </bpmn:extensionElements>
+      </bpmn:userTask>
+      <bpmn:sequenceFlow id="Flow_Task_Reviewed" sourceRef="UserTask_Review" targetRef="EndEvent_Reviewed" />
+      <bpmn:endEvent id="EndEvent_Reviewed" />
+    </bpmn:subProcess>
+    <bpmn:sequenceFlow id="Flow_Reviews_Publish" sourceRef="SubProcess_Review" targetRef="UserTask_Publish" />
+    <bpmn:userTask id="UserTask_Publish" name="Publish the results">
+      <bpmn:extensionElements>
+        <camunda:inputOutput>
+          <camunda:inputParameter name="received">${verdicts}</camunda:inputParameter>
+        </camunda:inputOutput>
+      </bpmn:extensionElements>
+    </bpmn:userTask>
+    <bpmn:sequenceFlow id="Flow_Publish_End" sourceRef="UserTask_Publish" targetRef="EndEvent_Complete" />
+    <bpmn:endEvent id="EndEvent_Complete" />
+  </bpmn:process>
+</bpmn:definitions>

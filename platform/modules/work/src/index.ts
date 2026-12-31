@@ -46,6 +46,7 @@ export { PostgresqlWorkTaskLookup } from "./postgresql-work-task-lookup.js";
 export {
   WorkService,
   WorkSnapshotUnavailableError,
+  WorkTaskNeedsNotKnownError,
   WorkTaskNotFoundError,
   WorkTaskNotKnownError,
 } from "./work-service.js";
@@ -70,6 +71,7 @@ export type {
   BoundHumanTaskDefinitionV1,
   HumanTaskCatalogReader,
 } from "./human-task-catalog-reader.js";
+export { emptyCompletion } from "./empty-completion.js";
 export { WorkTaskDetailService } from "./work-task-detail-service.js";
 export type { ActorVisibleWorkTaskDetail } from "./work-task-detail-service.js";
 export {

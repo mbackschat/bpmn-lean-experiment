@@ -180,37 +180,141 @@ test("invalid structured input reserves nothing and calls the gateway zero times
   }
 });
 
-test("a value that its field cannot show stays with an action that hides the field, and one that shows it mutates nothing", async () => {
-  const harness = await createHarness({
-    inputVariables: [{
-      name: "resolutionReason",
-      value: { kind: "integer", value: 7 },
-    }],
-  });
+test("a value that does not fit its field stays under every action, and a repeat of one that left it is the same request", async () => {
+  for (const [action, fields] of [["approve", { riskFlags: [] }], ["abort", { resolutionReason: "Duplicate" }]] as const) {
+    const harness = await createHarness({
+      inputVariables: [{ name: "resolutionReason", value: { kind: "integer", value: 7 } }, { name: "riskFlags", value: { kind: "string", value: "high" } }],
+    });
+    try {
+      await claim(harness);
+      const request = structuredRequest(action, fields);
+      const first = await harness.service.completeTask("action-1", request);
+      assert.ok(first.kind === "result" && first.result.state === "committed", JSON.stringify(first));
+      const kept = action === "approve" ? "resolutionReason" : "riskFlags";
+      assert.deepEqual((harness.lastSubmittedValues as readonly Readonly<{ name: string }>[]).find(({ name }) => name === kept),
+        { name: kept, value: { kind: "kept" } });
+      assert.deepEqual(await harness.service.completeTask("action-1", request), first);
+      assert.deepEqual(await harness.service.completeTask("action-1", structuredRequest(action, { ...fields, [kept]: null })), { kind: "conflict" });
+      assert.equal(harness.completionCalls, 1);
+    } finally {
+      await harness.close();
+    }
+  }
+});
+
+const reason = (value: string): EngineInputVariable => ({ name: "resolutionReason", value: { kind: "string", value } });
+const high: EngineInputVariable = { name: "riskFlags", value: { kind: "stringList", value: ["high"] } };
+
+test("a field that another step changed since it was shown stops the completion, touched or not, until its new value was shown", async () => {
+  for (const fields of [{ riskFlags: ["high"] }, { riskFlags: ["low"] }, {}]) {
+    const harness = await createHarness({ inputVariables: [high] });
+    try {
+      await claim(harness);
+      const shown = await harness.versions();
+      const before = structuredClone(harness.audit);
+      harness.store([{ name: "riskFlags", value: { kind: "stringList", value: ["high", "low"] } }]);
+      const request = structuredRequest("approve", fields);
+      assert.deepEqual(await harness.service.completeTask("approve-1", { ...request, shownVersions: shown }), {
+        kind: "formValidationFailed", issues: [{ code: "currentValueChanged", target: { kind: "field", key: "riskFlags" } }],
+      });
+      assert.deepEqual([harness.completionCalls, await harness.repository.getCompletionAction("approve-1"), harness.audit], [0, null, before]);
+      const again = await harness.service.completeTask("approve-2", { ...request, shownVersions: await harness.versions() });
+      assert.equal(again.kind, "result", JSON.stringify(again));
+      assert.equal(harness.completionCalls, 1);
+    } finally {
+      await harness.close();
+    }
+  }
+});
+
+test("a value that changes again after the stop is stopped again, until the last one was shown", async () => {
+  const flags = (...value: string[]): EngineInputVariable => ({ name: "riskFlags", value: { kind: "stringList", value } });
+  const harness = await createHarness({ inputVariables: [high] });
   try {
     await claim(harness);
-    const beforeAudit = structuredClone(harness.audit);
-    const result = await harness.service.completeTask(
-      "incompatible-1",
-      structuredRequest("abort", { resolutionReason: "Duplicate", riskFlags: [] }),
-    );
-    assert.deepEqual(result, {
-      kind: "formValidationFailed",
-      issues: [{
-        code: "currentValueIncompatible",
-        target: { kind: "field", key: "resolutionReason" },
-      }],
-    });
+    const send = async (actionId: string, shownVersions: readonly string[]) => {
+      const result = await harness.service.completeTask(actionId, { ...structuredRequest("approve", { riskFlags: ["high"] }), shownVersions });
+      return result.kind;
+    };
+    const opened = await harness.versions();
+    harness.store([flags("low")]);
+    assert.equal(await send("first", opened), "formValidationFailed");
+    const shown = await harness.versions();
+    harness.store([flags("high", "low")]);
+    assert.equal(await send("second", shown), "formValidationFailed");
     assert.equal(harness.completionCalls, 0);
-    assert.equal(await harness.repository.getCompletionAction("incompatible-1"), null);
-    assert.deepEqual(harness.audit, beforeAudit);
+    assert.equal(await send("third", await harness.versions()), "result");
+  } finally {
+    await harness.close();
+  }
+});
 
-    const approve = structuredRequest("approve", { riskFlags: [] });
-    const approved = await harness.service.completeTask("approve-1", approve);
-    assert.ok(approved.kind === "result" && approved.result.state === "committed", JSON.stringify(approved));
-    assert.deepEqual(harness.lastSubmittedValues[1], { name: "resolutionReason", value: { kind: "kept" } });
-    assert.deepEqual(await harness.service.completeTask("approve-1", approve), approved);
+test("a repeat that is stopped for a changed value was not carried out, and a first submission that arrives later is stopped too", async () => {
+  const harness = await createHarness({ inputVariables: [high] });
+  try {
+    await claim(harness);
+    const request = { ...structuredRequest("approve", { riskFlags: ["high"] }), shownVersions: await harness.versions() };
+    harness.store([{ name: "riskFlags", value: { kind: "stringList", value: ["low"] } }]);
+    for (const sent of ["the repeat", "the first one, late"]) {
+      assert.equal((await harness.service.completeTask("complete-1", request)).kind, "formValidationFailed", sent);
+      assert.equal(await harness.repository.getCompletionAction("complete-1"), null, sent);
+    }
+    assert.equal(harness.completionCalls, 0);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a first submission that was compared before the change is still carried out after its repeat was stopped", async () => {
+  const harness = await createHarness({ inputVariables: [high] });
+  try {
+    await claim(harness);
+    const request = { ...structuredRequest("approve", { riskFlags: ["high"] }), shownVersions: await harness.versions() };
+    let go = (): void => undefined;
+    const reached = new Promise<void>((resolve) => {
+      harness.holdReservations(async () => { resolve(); await new Promise<void>((release) => { go = release; }); });
+    });
+    const first = harness.service.completeTask("complete-1", request);
+    await reached;
+    harness.store([{ name: "riskFlags", value: { kind: "stringList", value: ["low"] } }]);
+    assert.equal((await harness.service.completeTask("complete-1", request)).kind, "formValidationFailed");
+    harness.holdReservations(async () => undefined);
+    go();
+    const result = await first;
+    assert.equal(result.kind === "result" && result.result.state, "committed", "so no page may say that nothing is to come");
     assert.equal(harness.completionCalls, 1);
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a changed field that the action hides stops nothing and is kept", async () => {
+  const harness = await createHarness({ inputVariables: [reason("first")] });
+  try {
+    await claim(harness);
+    const shownVersions = await harness.versions();
+    harness.store([reason("second")]);
+    assert.equal((await harness.service.completeTask("approve-1", { ...structuredRequest("approve", { riskFlags: [] }), shownVersions })).kind, "result");
+    assert.deepEqual(harness.lastSubmittedValues[1], { name: "resolutionReason", value: { kind: "kept" } });
+  } finally {
+    await harness.close();
+  }
+});
+
+test("a repeat and a recovery of a completion that wrote its own values are not stopped by them", async () => {
+  const harness = await createHarness({ inputVariables: [high] });
+  try {
+    await claim(harness);
+    const request = { ...structuredRequest("approve", { riskFlags: ["low"] }), shownVersions: await harness.versions() };
+    harness.loseAnswers(true);
+    const lost = await harness.service.completeTask("approve-1", request);
+    assert.ok(lost.kind === "result" && lost.result.state === "indeterminate", JSON.stringify(lost));
+    harness.store([{ name: "riskFlags", value: { kind: "stringList", value: ["low"] } }]);
+    assert.deepEqual(await harness.service.completeTask("approve-1", request), lost);
+    harness.loseAnswers(false);
+    assert.equal((await harness.service.recoverCompletion("approve-1"))?.state, "committed");
+    const repeat = await harness.service.completeTask("approve-1", request);
+    assert.ok(repeat.kind === "result" && repeat.result.state === "committed", JSON.stringify(repeat));
   } finally {
     await harness.close();
   }
@@ -355,6 +459,9 @@ async function createHarness(options: Readonly<{
     locator: "private:host-1",
   });
   const audit: WorkAuditEvent[] = [];
+  let inputVariables = options.inputVariables ?? [];
+  let isAnswerLost = false;
+  let beforeReservation = async (): Promise<void> => undefined;
   let completionCalls = 0;
   let lastSubmittedValues: readonly unknown[] = [];
   let eventOrdinal = 0;
@@ -365,6 +472,8 @@ async function createHarness(options: Readonly<{
       return audit.length;
     },
   });
+  const reconcileAll = outbox.reconcileAll.bind(outbox);
+  outbox.reconcileAll = async () => { await beforeReservation(); return await reconcileAll(); };
   const gateway = {
     observeOpenWork: async () => ({
       status: "open" as const,
@@ -375,7 +484,7 @@ async function createHarness(options: Readonly<{
       status: "found" as const,
       detail: {
         task: structuredClone(task),
-        inputVariables: structuredClone(options.inputVariables ?? []),
+        inputVariables: structuredClone(inputVariables),
       },
     }),
     completeWork: async (request: Readonly<{
@@ -383,6 +492,7 @@ async function createHarness(options: Readonly<{
     }>) => {
       completionCalls += 1;
       lastSubmittedValues = structuredClone(request.stimulus.submittedValues);
+      if (isAnswerLost) throw new Error("the answer was lost");
       return {
         kind: "semantic" as const,
         commandId: request.stimulus.commandId,
@@ -425,6 +535,16 @@ async function createHarness(options: Readonly<{
     repository,
     audit,
     service,
+    /** Another step of the instance stores `variables` in place of what the task's form showed. */
+    store: (variables: readonly EngineInputVariable[]) => { inputVariables = variables; },
+    /** Holds each completion between its reading of the task and its reservation until `until` is over. */
+    holdReservations: (until: () => Promise<void>) => { beforeReservation = until; },
+    loseAnswers: (isLost: boolean) => { isAnswerLost = isLost; },
+    /** What a person who opens the form now sends back as the versions they saw. */
+    versions: async () => {
+      const form = (await details.getTaskDetail(task.id))?.form ?? assert.fail("the task has a form");
+      return form.valueVersions;
+    },
     get completionCalls() { return completionCalls; },
     get lastSubmittedValues() { return lastSubmittedValues; },
     close: async () => {

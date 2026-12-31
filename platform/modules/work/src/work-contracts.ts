@@ -100,16 +100,19 @@ export type WorkReleaseTransitionResult =
   | DeepReadonly<{ kind: "conflict" }>
   | DeepReadonly<{ kind: "notFound" }>;
 
+/** What a person decides about a stored value that the one field of a generated form cannot show: it goes or it stays. */
+export type WorkMisfitDecision = DeepReadonly<{ kind: "null" }> | WorkKeptValue;
+
 export type WorkSubmittedField =
   | DeepReadonly<{
       key: string;
       declaredType: "string";
-      value: { kind: "string"; value: string };
+      value: { kind: "string"; value: string } | WorkMisfitDecision;
     }>
   | DeepReadonly<{
       key: string;
       declaredType: "boolean";
-      value: { kind: "boolean"; value: boolean };
+      value: { kind: "boolean"; value: boolean } | WorkMisfitDecision;
     }>;
 
 export type LegacyWorkCompletionBinding = DeepReadonly<{
@@ -117,7 +120,8 @@ export type LegacyWorkCompletionBinding = DeepReadonly<{
   actorId: string;
   task: WorkTaskReference;
   claimGeneration: number;
-  submittedField: WorkSubmittedField;
+  /** `null` completes a task that asks for no entries. */
+  submittedField: WorkSubmittedField | null;
 }>;
 
 export type WorkComputedSubmittedValue = Exclude<
@@ -125,7 +129,7 @@ export type WorkComputedSubmittedValue = Exclude<
   Readonly<{ kind: "absent" | "unsupported" }>
 >;
 
-/** The value that the item written by a field hidden for the chosen action has as the engine completes the task. */
+/** The value that an item has as the engine completes the task: of a field hidden for the chosen action, or left alone with a value it cannot show. */
 export type WorkKeptValue = DeepReadonly<{ kind: "kept" }>;
 
 export type WorkComputedSubmittedBinding = DeepReadonly<{

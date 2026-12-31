@@ -73,6 +73,7 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
 
   readonly registeredVersions = registeringEngine().registeredVersions;
   readonly recordedVersion = registeringEngine().recordedVersion;
+  readonly readDefinitionNotices = registeringEngine().readDefinitionNotices;
 
   async compileDefinition(request: DefinitionCompilationRequest): Promise<DefinitionCompilationResult> {
     return {
@@ -88,6 +89,7 @@ class ScriptedEngine implements DefinitionCompiler, DefinitionVersionRegistrar {
       diagnostics: [],
       notices: [],
       timerStartSchedule: null,
+      userTasks: [],
       resources: [],
       definition: { sourceOverlay: null, processId: request.sourceId.split(":")[0]!, semanticProfile: request.semanticProfile },
       startCapabilities: { messageStarts: [], timerStarts: [] },

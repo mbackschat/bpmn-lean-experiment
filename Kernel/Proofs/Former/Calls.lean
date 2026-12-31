@@ -3,7 +3,6 @@ module
 public import Kernel.Laws.Step.Signals
 public import Kernel.Proofs.Frame
 public import Kernel.Laws.Work
-public import Kernel.Laws.State.Chain
 public import Kernel.Laws.State.Begin
 public import Kernel.Laws.Population
 public import Kernel.Proofs.Former.Placed

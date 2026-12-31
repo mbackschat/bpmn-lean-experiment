@@ -6,7 +6,7 @@ import type { DeployedDefinitionVersion, ProcessInstanceStartResult } from "@bpm
 
 import { DefinitionStartAttempts, keepFailingStart, rememberedStarts, repeatStartHere, undecidedStart, undecidedStartRepeats } from "../src/definition-start-attempt.ts";
 import { DefinitionApiClient, DefinitionApiError } from "../src/definitions-api.ts";
-import { adviseUnlessRefused, lookBeforeDeployingAgain } from "../src/submission-refusal.ts";
+import { adviseUnlessRefused, lookBeforeDeployingAgain } from "../src/definition-submission-advice.ts";
 
 const input = { bytes: new Uint8Array([1]), sourceId: "a.bpmn", semanticProfile: "profile" };
 const answering = (status: number, code: string) => new DefinitionApiClient("http://localhost", async () =>

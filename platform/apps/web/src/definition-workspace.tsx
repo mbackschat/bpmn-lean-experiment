@@ -3,6 +3,7 @@ import { Button, ButtonVariant, InlineDisclosure, ModalDialog } from "@bpmn-lean
 import { DefinitionDeployStatus, TimerStartSetter, TimerStartState, TimerStartWish, decodeTimerStartWish, engineTextMaximumBytes } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionDeployResult,
+  DefinitionNoticesResponse,
   DeployedDefinitionVersion,
   DeploymentNotice,
   PublicProcessInstanceIdentity,
@@ -191,6 +192,7 @@ export function DefinitionWorkspace({
           {...(onOpenInstance === undefined ? {} : { onOpenInstance })}
           messageStartPublicationApi={messageStartPublicationApi}
           scheduleApi={scheduleApi}
+          deployment={deployment}
         />
       )}
     </div>
@@ -206,6 +208,7 @@ function DefinitionDetails({
   onOpenInstance,
   messageStartPublicationApi,
   scheduleApi,
+  deployment,
 }: Readonly<{
   navigation?: WorkspaceNavigation<DefinitionSearch>;
   api: DefinitionApiClient;
@@ -215,6 +218,7 @@ function DefinitionDetails({
   onOpenInstance?: (instance: PublicProcessInstanceIdentity, found: boolean) => void;
   messageStartPublicationApi: MessageStartPublicationApiClient;
   scheduleApi: DefinitionScheduleApiClient;
+  deployment: DefinitionDeployResult | null;
 }>) {
   const [localTriggers, setLocalTriggers] = useState(false);
   const details = useRef<HTMLElement>(null);
@@ -237,6 +241,7 @@ function DefinitionDetails({
         {...(onOpenInstance === undefined ? {} : { onOpenInstance })}
       />
       <DefinitionDiagram api={api} definition={definition} />
+      <VersionNotices key={`notices:${definition.processId}:${definition.version}`} api={api} definition={definition} deployment={deployment} />
       <DefinitionDecisionFiles key={`decision-files:${definition.processId}:${definition.version}`} api={api} definition={definition} />
       <div ref={triggers}>
         <InlineDisclosure title="Triggers" isExpanded={triggersOpen} onExpandedChange={(expanded) => {
@@ -294,6 +299,57 @@ function DeployedTimer({ timer, choice }: Readonly<{ timer: PublicTimerStart; ch
   );
 }
 
+/** What came of asking for a version's notices, `null` until there is an answer, and how to ask again. */
+export type VersionNoticesReading = Readonly<{ reading: Readonly<{ answer: DefinitionNoticesResponse } | { error: string }> | null; readAgain: () => void }>;
+
+type VersionNoticesProps = Readonly<{
+  api: Pick<DefinitionApiClient, "getNotices">;
+  definition: DeployedDefinitionVersion;
+  /** The answer to a deployment that the page shows: the notices about its version stand there already. */
+  deployment: DefinitionDeployResult | null;
+}>;
+
+export function useVersionNotices({ api, definition, deployment }: VersionNoticesProps): VersionNoticesReading {
+  const told = deployment?.status === DefinitionDeployStatus.Deployed && deployment.definition.processId === definition.processId &&
+    deployment.definition.version === definition.version;
+  const [reading, setReading] = useState<VersionNoticesReading["reading"]>(null);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setReading(null);
+    if (told) return undefined;
+    void api.getNotices(definition).then(
+      (answer) => { if (current) setReading({ answer }); },
+      (cause: unknown) => { if (current) setReading({ error: cause instanceof Error ? cause.message : "Unknown platform failure" }); },
+    );
+    return () => { current = false; };
+  }, [api, attempt, definition, told]);
+  // An answer that came before the deployment's stands in the state until the effect above has run.
+  return { reading: told ? null : reading, readAgain: () => setAttempt((count) => count + 1) };
+}
+
+/** The deployment told them once, perhaps to somebody else; whoever opens the version later reads them here. */
+function VersionNotices(props: VersionNoticesProps) {
+  return <NoticesReading {...useVersionNotices(props)} />;
+}
+
+export function NoticesReading({ reading, readAgain }: VersionNoticesReading) {
+  // No word of the reading: most versions have no notice, and a line that comes and goes would move the panels below while they are pressed.
+  if (reading === null) return null;
+  if ("answer" in reading) return <NoticesOfVersion answer={reading.answer} />;
+  return (
+    <div className={styles.notices}>
+      <p role="alert">The notices about this version could not be read: {reading.error}</p>
+      <Button variant={ButtonVariant.Secondary} onPress={readAgain}>Read notices again</Button>
+    </div>
+  );
+}
+
+export function NoticesOfVersion({ answer: { notices } }: Readonly<{ answer: DefinitionNoticesResponse }>) {
+  if (notices !== null) return <DeploymentNotices notices={notices} />;
+  return <div className={styles.notices}><p>The engine cannot read this version&apos;s files as it is set up now, so nobody can tell what of the model it ignores. Asking again does not change that. To read why, deploy the files again.</p></div>;
+}
+
 /** What the deployment accepted but will not execute; it is part of a success, so it carries no error role or color. */
 function DeploymentNotices({ notices: all }: Readonly<{ notices: ReadonlyArray<DeploymentNotice> }>) {
   const heading = useId();
@@ -345,12 +401,37 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
       return <>Step <code>{element}</code>: the data arrow drawn to <code>{detail}</code> is ignored, by CIB Seven and by this engine: the arrow writes nothing to this data.</>;
     case "platform.formTextLimited":
       return <>Task <code>{element}</code>: its form field <code>{detail}</code> allows more text than the engine stores, which is {engineTextMaximumBytes.toLocaleString("en-US")} plain letters and fewer with letters such as ä or é. The form says while one types how much still fits, and takes no more. For longer texts, spread them over several fields.</>;
+    case "platform.taskWithoutGroup":
+      return <>Task <code>{element}</code>: no group is named for it, so nobody can claim it in Tasks. {unclaimedTaskText}</>;
+    case "platform.taskNotClaimable":
+      return <>Task <code>{element}</code>: {claimHindrances[detail] ?? `its ${detail} is not supported`}, so nobody can claim it in Tasks. {unclaimedTaskText}</>;
+    case "platform.taskPerhapsNotClaimable":
+      return <>Task <code>{element}</code>: {claimHindrances[detail] ?? `its ${detail} is not supported`} if an expression says so as the task opens, and then nobody can claim it in Tasks. {unclaimedTaskText}</>;
     case "reader.valueListIgnored":
       return <>Task <code>{element}</code>: its decision has a list of allowed values, first at <code>{detail}</code>. The list is not checked, by CIB Seven or by this engine: a value outside it is compared with the rules like any other.</>;
+    case "reader.outputCollectionIgnored":
+      return <>Step <code>{element}</code> is repeated and names the list <code>{detail}</code> for its results. That list is not filled, by CIB Seven or by this engine. Values that the repetitions store under one shared name replace each other, so only the last one stays. To keep them all, repeat a Sub-Process and put the step into it, not repeated itself, with an output parameter that adds its value to a text that is there before the loop, such as <code>{"${all.concat(one)}"}</code>. All values together can have {engineTextMaximumBytes.toLocaleString("en-US")} plain letters.</>;
+    case "reader.ignoredCollectionNamed":
+      return <>Step <code>{element}</code> names the list <code>{detail}</code>, which the repeated step does not fill. If <code>{element}</code> reads the list and nothing else fills it, it finds none: it can then wait without end, fail, or go on without it.</>;
     default:
       return <>Element <code>{element}</code>: the engine reported a notice this page cannot explain, <code>{code}</code> about <code>{detail}</code>.</>;
   }
 }
+
+/** What keeps a task out of Tasks for good, by `UnsupportedTaskReason`. */
+const claimHindrances: Readonly<Record<string, string>> = {
+  assignee: "it is assigned to one person",
+  candidateUsers: "it names candidate users",
+  formFieldKey: "the name of its form field is not supported",
+  formFieldType: "the type of its form field is not supported",
+  formKey: "it uses a form key, which names a form of another application",
+  groupName: "the name of its candidate group is not supported",
+  severalFormFields: "its form has several fields",
+  severalGroups: "it names several candidate groups",
+};
+
+/** True of every task that nobody can claim, whatever else keeps it out of Tasks besides the reason that the notice names. */
+const unclaimedTaskText = "The instance then waits there until a program completes the task or an operator cancels the instance. For people to do it in Tasks, it needs exactly one candidate group, no assignee, no candidate users, no form key and at most one form field (camunda:formField), of type string or boolean.";
 
 /** The most findings shown of a refusal, since a large DMN file can have a hundred. */
 const shownFindings = 20;

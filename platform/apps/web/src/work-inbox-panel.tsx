@@ -12,7 +12,7 @@ import {
   DataTableResponsiveMode,
 } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
   PublicTaskDetail,
@@ -38,6 +38,7 @@ import type {
 } from "./work-completion-operation";
 import { LinkedWorkTask } from "./linked-work-task.tsx";
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery, workTaskIdOfRow, workTaskRowId } from "./task-detail-reading.ts";
+import { LaterPart, partFile } from "./later-part.ts";
 import { WorkTaskPage } from "./work-task-page.tsx";
 import styles from "./work-inbox.module.css";
 import { AgedReadings, LostRecords, NewInstances, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
@@ -45,7 +46,7 @@ import { UnsupportedTasks } from "./unsupported-entries.tsx";
 
 const tasksQueryKey = ["work", "tasks"] as const;
 const WorkTaskDetailWorkspace = lazy(async () => {
-  const module = await import("./work-task-detail-workspace");
+  const module = await partFile(import("./work-task-detail-workspace"));
   return { default: module.WorkTaskDetailWorkspace };
 });
 
@@ -79,6 +80,8 @@ export function WorkInboxPanel({
   const [completionView, setCompletionView] = useState<WorkCompletionView>({
     kind: WorkCompletionViewKind.Idle,
   });
+  // The task that a released submission may still complete, for as long as this page can show it.
+  const [uncertainTaskId, setUncertainTaskId] = useState<string | null>(null);
   const tasks = useQuery({
     queryKey: tasksQueryKey,
     queryFn: () => api.listTasks(),
@@ -138,6 +141,7 @@ export function WorkInboxPanel({
       selected === null ? undefined : queryClient.invalidateQueries({ queryKey: ["work", "task", workTaskRowId(selected)] }),
     ]);
   };
+  const toldRef = useRef(new Set<string>());
   /** Shows what a claim or a release answered at once, also where the list cannot be read again. */
   const showClaim = (task: PublicWorkTask, claim: PublicWorkTask["claim"], claimGeneration: number): void => {
     const rowId = workTaskRowId(task);
@@ -146,10 +150,13 @@ export function WorkInboxPanel({
     queryClient.setQueryData<PublicTaskDetail>(["work", "linked-task", rowId], (detail) => detail && { ...detail, workTask: claimed(detail.workTask) });
   };
   const claim = useMutation({
-    mutationFn: (task: PublicWorkTask) => api.claim(task.task.id, {
-      actionId: createActionId(),
-      expectedGeneration: task.claimGeneration,
-    }),
+    mutationFn: async (task: PublicWorkTask) => {
+      const actionId = createActionId();
+      // A page older than the server's files cannot load this one, which is no reason to keep anybody from the claim.
+      const withoutForm = await import("./work-task-without-form.tsx").catch(() => null);
+      return await (withoutForm?.claimUnlessHopeless(api, task, actionId, toldRef.current) ??
+        api.claim(task.task.id, { actionId, expectedGeneration: task.claimGeneration }));
+    },
     onMutate: () => { release.reset(); },
     onSuccess: async ({ claim: held }, task) => {
       showClaim(task, held, held.generation);
@@ -172,6 +179,7 @@ export function WorkInboxPanel({
     if (resolution.operation === null) navigation?.retainSelection(null);
     setCompletionOperation(resolution.operation);
     setCompletionView(resolution.view);
+    if (resolution.earlierMayComplete === true && selected !== null) setUncertainTaskId(workTaskRowId(selected));
     if (!outdatesTaskDetail(resolution)) return;
     if (selected !== null) outdateTaskDetail(queryClient, selected);
     void refresh();
@@ -296,9 +304,11 @@ export function WorkInboxPanel({
     }
     complete.mutate(operation);
   };
+  const shownTaskId = selected === null ? routeTask : workTaskRowId(selected);
+  const earlierMayComplete = shownTaskId !== undefined && shownTaskId === uncertainTaskId;
   if (routeTask !== undefined && selected === null) {
     return (
-      <WorkTaskPage completionView={completionView} onBack={backToTasks} onRetry={retryCompletion}>
+      <WorkTaskPage completionView={completionView} earlierMayComplete={earlierMayComplete} onBack={backToTasks} onRetry={retryCompletion}>
         <LinkedWorkTask
           link={routeTask}
           detail={linked.data}
@@ -312,12 +322,12 @@ export function WorkInboxPanel({
   }
   if (selected !== null) {
     return (
-      <WorkTaskPage completionView={completionView} onBack={backToTasks} onRetry={retryCompletion}>
+      <WorkTaskPage completionView={completionView} earlierMayComplete={earlierMayComplete} onBack={backToTasks} onRetry={retryCompletion}>
         {error === null ? null : <p role="alert" className={styles.error}>{errorMessage(error)}</p>}
         {reading.isPending ? <p role="status">Loading task detail…</p> : null}
         {detailMismatch ? <p role="status">This task detail is unavailable because its published identity changed.</p> : null}
         {reading.data === undefined || detail === undefined || detailMismatch ? null : (
-          <Suspense fallback={<p role="status">Loading task detail…</p>}>
+          <LaterPart loading={<p role="status">Loading task detail…</p>}>
             <WorkTaskDetailWorkspace
               key={workTaskRowId(selected)}
               task={detail.workTask}
@@ -339,7 +349,7 @@ export function WorkInboxPanel({
               }}
               onReadAgain={() => { void reading.refetch(); }}
             />
-          </Suspense>
+          </LaterPart>
         )}
       </WorkTaskPage>
     );
@@ -349,7 +359,7 @@ export function WorkInboxPanel({
       <div className={styles.heading}>
         <div>
           <h2 id="human-work-heading" ref={collectionHeadingRef} tabIndex={-1}>Tasks</h2>
-          <p>Claim a task, then choose Edit task to open its form. Nothing is submitted until you complete the form.</p>
+          <p>Claim a task, then choose Edit task to open it. Nothing is submitted until you complete the task.</p>
         </div>
         <Button onPress={() => { void tasks.refetch(); }} isPending={tasks.isFetching}>
           Refresh

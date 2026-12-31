@@ -79,7 +79,11 @@ export type ItemSite =
 export interface SiteView {
   /** The occurrence an item hangs on and goes with: a boundary's host, an arm's gateway, a timeout's task. */
   readonly host: OccurrenceId | null;
-  /** Whether the item keeps no scope occurrence alive: an Event Sub-Process start's alone. */
+  /**
+   * Whether the item keeps no scope occurrence alive: an Event Sub-Process start's alone. No occurrence of its own holds
+   * it, but the scope occurrence it waits in, whose variables are therefore its local ones to a correlation criterion
+   * (`waitScope` in `feature/correlation.ts`).
+   */
   readonly passive: boolean;
   /** The counter a subscription's reservation numbers on: a job's or a timeout's on its element's job counter, any other on the element's own. */
   readonly role: ActivationRole;

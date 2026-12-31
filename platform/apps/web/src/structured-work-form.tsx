@@ -16,10 +16,19 @@ import type {
   FormValidationIssue,
   PublicFormValue,
   PublicStructuredTaskFormV1,
-  ResolutionActionV1,
   StructuredFieldV1,
 } from "@bpmn-lean/platform-contracts";
 
+import {
+  ChangedValueNote,
+  changedValueMessage,
+  changedValuesRule,
+  isLeftAlone,
+  MisfitNote,
+  ReplacementChoice,
+  useStoredValues,
+} from "./stored-value.tsx";
+import type { StoredChange } from "./stored-value.tsx";
 import styles from "./work-inbox.module.css";
 import type { StructuredCompletionSubmission } from "./work-completion-operation";
 import { tooLongMessage, WorkTextField } from "./work-text-field.tsx";
@@ -39,20 +48,22 @@ export function StructuredWorkForm({
   issues,
   onSubmit,
 }: StructuredWorkFormProps) {
-  const blockedActions = blockedStructuredActions(form);
-  const isBlocked = (actionId: string): boolean => blockedActions.some(({ action }) => action.id === actionId);
-  const firstAction = form.taskDefinition.form.actions.find(({ id }) => !isBlocked(id)) ?? form.taskDefinition.form.actions[0]!;
-  const [chosenActionId, setSelectedActionId] = useState(firstAction.id);
-  // The task may be read again while the form is open, and then another action may be the blocked one.
-  const selectedActionId = isBlocked(chosenActionId) ? firstAction.id : chosenActionId;
-  const [draft, setDraft] = useState<Readonly<Record<string, unknown>>>(() =>
-    initialStructuredFormDraft(form)
-  );
-  const [clientIssues, setClientIssues] = useState<readonly FormValidationIssue[]>([]);
+  const { actions } = form.taskDefinition.form;
+  const [selectedActionId, setSelectedActionId] = useState(actions[0]!.id);
+  // Only what the person entered or chose to remove: every other field follows the stored value as the task is read again.
+  const [entries, setEntries] = useState<Readonly<Record<string, unknown>>>({});
+  const initial = useMemo(() => initialStructuredFormDraft(form), [form]);
+  const draft = useMemo(() => Object.freeze({ ...initial, ...entries }), [initial, entries]);
+  const stored = useStoredValues(form, issues, isDisabled);
+  // `null` while the last answer to a submission is the server's, whose issues are then the ones to show.
+  const [clientIssues, setClientIssues] = useState<readonly FormValidationIssue[] | null>(null);
+  // A field that no chosen action has shown yet was never in sight, so the press that brings it there submits nothing.
+  const [shownActionIds, setShownActionIds] = useState<readonly string[]>([actions[0]!.id]);
+  const [broughtIntoSight, setBroughtIntoSight] = useState<Readonly<{ action: string; fields: readonly StructuredFieldV1[] }> | null>(null);
   const targetRefs = useRef(new Map<string, HTMLDivElement>());
   const actionTargetRef = useRef<HTMLDivElement>(null);
   const formTargetRef = useRef<HTMLDivElement>(null);
-  const effectiveIssues = issues.length === 0 ? clientIssues : issues;
+  const effectiveIssues = clientIssues ?? issues;
   const visibleFields = useMemo(
     () => visibleStructuredFields(form, selectedActionId),
     [form, selectedActionId],
@@ -63,48 +74,50 @@ export function StructuredWorkForm({
     const firstIssue = effectiveIssues[0];
     if (firstIssue === undefined || isDisabled) return;
     const target = issueTargetElement(firstIssue, targetRefs.current, actionTargetRef.current, formTargetRef.current);
-    const focusTarget = target?.matches("input, textarea, button, [tabindex]")
-      ? target
-      : target?.querySelector<HTMLElement>("input, textarea, button, [tabindex]");
-    focusTarget?.focus();
+    focusInput(target);
   }, [effectiveIssues, isDisabled]);
 
+  useEffect(() => {
+    const first = broughtIntoSight?.fields[0];
+    if (first !== undefined) focusInput(targetRefs.current.get(first.key));
+  }, [broughtIntoSight]);
+
   const setValue = (key: string, value: unknown): void => {
-    setDraft((current) => Object.freeze({ ...current, [key]: structuredClone(value) }));
-    setClientIssues([]);
+    // The computed key defines a member, so a field named `__proto__` is one like any other.
+    setEntries(({ [key]: _replaced, ...others }) => Object.freeze(value === undefined ? others : { ...others, [key]: structuredClone(value) }));
+    setClientIssues((current) => current === null ? null : []);
+    stored.decide(key);
   };
   const submit = (resolutionActionId: string): void => {
     setSelectedActionId(resolutionActionId);
-    const result = prepareStructuredFormSubmission(form, resolutionActionId, draft);
+    setShownActionIds((current) => current.includes(resolutionActionId) ? current : [...current, resolutionActionId]);
+    setBroughtIntoSight(null);
+    const visible = visibleStructuredFields(form, resolutionActionId);
+    const changed = stored.stopForChanges(visible.map(({ key }) => key));
+    const unreadable = visible.filter(({ key }) => holdsUnreadableInput(targetRefs.current.get(key))).map(({ key, kind }) =>
+      issue(kind === "date" ? FormValidationIssueCode.InvalidCalendarDate : FormValidationIssueCode.WrongValueKind, { kind: "field", key }));
+    const stops = changed.length > 0 ? changed : unreadable;
+    const result = stops.length > 0 ? rejected(stops) : prepareStructuredFormSubmission(form, resolutionActionId, draft);
     switch (result.kind) {
-      case "accepted":
-        setClientIssues([]);
+      case "accepted": {
+        const seen = shownActionIds.flatMap((id) => visibleStructuredFields(form, id));
+        const unseen = visible.filter((field) => !seen.includes(field));
+        if (unseen.length > 0) {
+          setClientIssues([]);
+          setBroughtIntoSight({ action: actions.find(({ id }) => id === resolutionActionId)!.label, fields: unseen });
+          return;
+        }
+        setClientIssues(null);
         onSubmit(result.submission);
         return;
+      }
       case "rejected":
         setClientIssues(result.issues);
         return;
     }
   };
 
-  if (blockedActions.length === form.taskDefinition.form.actions.length) {
-    const incompatibleFields = form.taskDefinition.form.fields.filter((field) =>
-      blockedActions.some(({ fields }) => fields.includes(field))
-    );
-    return (
-      <div className={styles.structuredForm!}>
-        <p className={styles.taskDescription}>{form.taskDefinition.description}</p>
-        <div className={styles.formIssues!} role="alert">
-          <p>Form completion is unavailable because a current Process value is incompatible with its declared field.</p>
-          <ul>
-            {incompatibleFields.map((field) => (
-              <li key={field.key}>{field.label}: the current value is incompatible with this field.</li>
-            ))}
-          </ul>
-        </div>
-      </div>
-    );
-  }
+  const messageOf = (issue: FormValidationIssue): string => issueMessage(issue, form, draft, stored.changeOf, !isDisabled);
 
   return (
     <div className={styles.structuredForm!}>
@@ -115,19 +128,9 @@ export function StructuredWorkForm({
           <ul>
             {effectiveIssues.map((issue, index) => (
               <li key={`${issue.code}-${issueTargetKey(issue)}-${index}`}>
-                {issueMessage(issue, form, draft)}
+                {messageOf(issue)}
               </li>
             ))}
-          </ul>
-        </div>
-      )}
-      {blockedActions.length === 0 ? null : (
-        <div className={styles.formIssues!} role="note">
-          <p>A stored value does not fit its field, so these choices are unavailable. The others leave the value as it is.</p>
-          <ul>
-            {blockedActions.flatMap(({ action, fields }) => fields.map((field) => (
-              <li key={JSON.stringify([action.id, field.key])}>{action.label}: {field.label}</li>
-            )))}
           </ul>
         </div>
       )}
@@ -138,9 +141,15 @@ export function StructuredWorkForm({
           );
           const errorMessage = fieldIssues[0] === undefined
             ? undefined
-            : issueMessage(fieldIssues[0], form, draft);
+            : messageOf(fieldIssues[0]);
           const required = field.requiredForActions.includes(selectedActionId);
           const value = draft[field.key];
+          const current = form.fields.find(({ key }) => key === field.key)!;
+          const change = stored.changeOf(field.key);
+          const submitted = submittedEntry(field, initial[field.key], value, selectedActionId);
+          const normalized = normalizeDraftField(field, submitted, selectedActionId);
+          // As it would be submitted, so that "0700" reads as the number it becomes.
+          const entry = normalized.kind === "accepted" ? normalized.value : submitted;
           return (
             <div
               key={field.key}
@@ -160,26 +169,79 @@ export function StructuredWorkForm({
                 {...(errorMessage === undefined ? {} : { errorMessage })}
                 onChange={(next) => setValue(field.key, next)}
               />
+              {change === undefined ? null : (
+                <ChangedValueNote change={change}>
+                  {change.kind === "undone" || current.compatibility === "incompatible" || entries[field.key] === undefined ? null : (
+                    <ReplacementChoice entry={entry} field={field} isDisabled={isDisabled} onKeep={() => setValue(field.key, undefined)} stored={current.currentValue} />
+                  )}
+                </ChangedValueNote>
+              )}
+              {current.compatibility === "compatible" ? null : (
+                <MisfitNote
+                  change={change}
+                  entry={entries[field.key]}
+                  field={field}
+                  isDisabled={isDisabled}
+                  isRequired={required}
+                  normalizedEntry={entry}
+                  onChange={(next) => setValue(field.key, next)}
+                  reason={misfitReason(field, current.currentValue)}
+                  stored={current.currentValue}
+                />
+              )}
               {field.helpText === null ? null : <p className={styles.helpText!}>{field.helpText}</p>}
             </div>
           );
         })}
       </div>
       <div ref={actionTargetRef} className={styles.resolutionActions!} data-validation-target="resolutionAction">
-        {form.taskDefinition.form.actions.map((action) => (
+        {actions.map((action) => (
           <Button
             key={action.id}
             type="button"
             variant={buttonVariant(action.intent)}
-            isDisabled={isDisabled || isBlocked(action.id)}
+            isDisabled={isDisabled}
             onPress={() => submit(action.id)}
           >
             {action.label}
           </Button>
         ))}
       </div>
+      {broughtIntoSight === null ? null : (
+        <p role="status">
+          Nothing was submitted yet. {broughtIntoSight.action} also covers: {new Intl.ListFormat("en").format(broughtIntoSight.fields.map(({ label }) => label))}. Look at what is there, then choose {broughtIntoSight.action} again.
+        </p>
+      )}
+      <p className={styles.helpText!}>{changedValuesRule}</p>
+      {actions.map((action) => {
+        const visible = visibleStructuredFields(form, action.id);
+        const hidden = form.taskDefinition.form.fields.filter((field) => !visible.includes(field)).map(({ label }) => label);
+        return hidden.length === 0 ? null : (
+          <p key={action.id} className={styles.helpText!}>
+            {action.label} – Not changed by this choice: {new Intl.ListFormat("en").format(hidden)}
+          </p>
+        );
+      })}
     </div>
   );
+}
+
+function misfitReason(field: StructuredFieldV1, value: PublicFormValue): string {
+  if (value.kind === "unsupported") return ".";
+  switch (field.kind) {
+    case "text":
+      return value.kind === "string" ? `. ${validationIssueMessage(FormValidationIssueCode.ValueOutOfRange)}` : ", which is not a text.";
+    case "boolean":
+      return ", which is neither true nor false.";
+    case "integer":
+      return ", which is not a whole number.";
+    case "date":
+      return ", which is not a calendar date.";
+    case "singleChoice":
+      return ", which is not offered here.";
+    case "multipleChoice":
+      return ", which does not fit the choices here.";
+  }
 }
 
 type StructuredFieldControlProps = Readonly<{
@@ -284,25 +346,15 @@ function StructuredFieldControl({
   }
 }
 
+/** What each field shows before anything is entered. One that cannot show its stored value has no member. */
 export function initialStructuredFormDraft(
   form: PublicStructuredTaskFormV1,
 ): Readonly<Record<string, unknown>> {
   // `Object.fromEntries` defines each key, so a field named `__proto__` is one like any other.
-  return Object.freeze(Object.fromEntries(form.taskDefinition.form.fields.map((field, index) =>
-    [field.key, initialFieldValue(form.fields[index]!.currentValue, field.defaultValue)] as const
-  )));
-}
-
-/** The actions that show a field whose stored value the field cannot show, each with those fields. */
-function blockedStructuredActions(form: PublicStructuredTaskFormV1): readonly Readonly<{
-  action: ResolutionActionV1;
-  fields: readonly StructuredFieldV1[];
-}>[] {
-  const { actions, fields } = form.taskDefinition.form;
-  const incompatible = fields.filter((_field, index) => form.fields[index]!.compatibility === "incompatible");
-  return actions
-    .map((action) => ({ action, fields: incompatible.filter((field) => isVisible(field, action.id)) }))
-    .filter((blocked) => blocked.fields.length > 0);
+  return Object.freeze(Object.fromEntries(form.taskDefinition.form.fields.flatMap((field, index) => {
+    const { compatibility, currentValue } = form.fields[index]!;
+    return compatibility === "incompatible" ? [] : [[field.key, initialFieldValue(currentValue, field.defaultValue)] as const];
+  })));
 }
 
 export function visibleStructuredFields(
@@ -324,15 +376,15 @@ export function prepareStructuredFormSubmission(
   const action = form.taskDefinition.form.actions.find(({ id }) => id === resolutionActionId);
   if (action === undefined) return rejected([issue(FormValidationIssueCode.UnknownResolutionAction, { kind: "resolutionAction" })]);
   if (textFieldRoom(action.resolutionValue) < 0) return rejected([issue(FormValidationIssueCode.ValueTooLarge, { kind: "resolutionAction" })]);
+  const initial = initialStructuredFormDraft(form);
   const issues: FormValidationIssue[] = [];
   const fields: (readonly [string, unknown])[] = [];
   form.taskDefinition.form.fields.forEach((field, index) => {
     if (!isVisible(field, resolutionActionId)) return;
-    if (form.fields[index]!.compatibility === "incompatible") {
-      issues.push(issue(FormValidationIssueCode.CurrentValueIncompatible, { kind: "field", key: field.key }));
-      return;
-    }
-    const result = normalizeDraftField(field, draft[field.key], resolutionActionId);
+    // Left out, a stored value that does not fit its field stays.
+    if (form.fields[index]!.compatibility === "incompatible" && isLeftAlone(draft[field.key]) &&
+        !field.requiredForActions.includes(resolutionActionId)) return;
+    const result = normalizeDraftField(field, submittedEntry(field, initial[field.key], draft[field.key], resolutionActionId), resolutionActionId);
     switch (result.kind) {
       case "accepted":
         fields.push([field.key, result.value]);
@@ -350,6 +402,21 @@ export function prepareStructuredFormSubmission(
       fields: Object.freeze(structuredClone(Object.fromEntries(fields))),
     }),
   });
+}
+
+/**
+ * What a field submits for `entry`. Emptied where the action does not require it, a field is blank again: it has no value,
+ * unless something is stored and an empty text or an empty choice is a value of its own there.
+ */
+function submittedEntry(field: StructuredFieldV1, initial: unknown, entry: unknown, actionId: string): unknown {
+  if (!isLeftAlone(entry) || field.requiredForActions.includes(actionId)) return entry;
+  const isValue = entry !== "" || (field.kind === "text" && field.minLength === 0);
+  return isValue && initial !== null && initial !== undefined ? entry : null;
+}
+
+/** Whether a control holds characters that are no number or no complete date, which the browser reports as an empty value. */
+function holdsUnreadableInput(target: HTMLElement | undefined): boolean {
+  return target?.querySelector("input")?.validity.badInput === true;
 }
 
 type NormalizedField =
@@ -517,6 +584,11 @@ function issueTargetElement(
   }
 }
 
+function focusInput(target: HTMLElement | null | undefined): void {
+  const inputs = "input, textarea, button, [tabindex]";
+  (target?.matches(inputs) ? target : target?.querySelector<HTMLElement>(inputs))?.focus();
+}
+
 function issueTargetKey(issue: FormValidationIssue): string {
   switch (issue.target.kind) {
     case "field":
@@ -528,14 +600,21 @@ function issueTargetKey(issue: FormValidationIssue): string {
   }
 }
 
-function issueMessage(issue: FormValidationIssue, form: PublicStructuredTaskFormV1, draft: Readonly<Record<string, unknown>>): string {
+function issueMessage(
+  issue: FormValidationIssue,
+  form: PublicStructuredTaskFormV1,
+  draft: Readonly<Record<string, unknown>>,
+  changeOf: (key: string) => StoredChange | undefined,
+  isRead: boolean,
+): string {
   const { code, target } = issue;
   if (target.kind === "resolutionAction" && code === FormValidationIssueCode.ValueTooLarge) {
     return "This choice cannot be submitted, whatever you enter: its own value in the process model is longer than the engine can store. Tell whoever maintains the model.";
   }
   const field = target.kind === "field" ? form.taskDefinition.form.fields.find(({ key }) => key === target.key) : undefined;
+  if (field !== undefined && code === FormValidationIssueCode.CurrentValueChanged) return changedValueMessage(field.label, changeOf(field.key), isRead);
   const isRange = code === FormValidationIssueCode.ValueOutOfRange;
-  if (field?.kind === "integer" && isRange) return `Enter a whole number from ${field.minimum} to ${field.maximum}.`;
+  if (field?.kind === "integer" && (isRange || code === FormValidationIssueCode.WrongValueKind)) return `Enter a whole number from ${field.minimum} to ${field.maximum}.`;
   const text = field?.kind === "text" ? draft[field.key] : undefined;
   if (field?.kind === "text" && typeof text === "string" && (isRange || code === FormValidationIssueCode.ValueTooLarge)) {
     const room = textFieldRoom(text, field.maxLength);
@@ -557,8 +636,8 @@ function validationIssueMessage(code: FormValidationIssueCode): string {
       return "Enter a value for this required field.";
     case FormValidationIssueCode.RequiredFieldNull:
       return "Choose a value for this required field.";
-    case FormValidationIssueCode.CurrentValueIncompatible:
-      return "The current Process value is incompatible with this field.";
+    case FormValidationIssueCode.CurrentValueChanged:
+      return "A stored value was changed while you had this form open.";
     case FormValidationIssueCode.WrongValueKind:
       return "Enter a value of the required type.";
     case FormValidationIssueCode.ValueOutOfRange:

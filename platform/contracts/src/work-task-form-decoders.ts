@@ -11,10 +11,11 @@ import {
   textFieldRoom,
   utf8ByteLength,
 } from "./engine-value-bounds.js";
-import { decodeHumanTaskCatalogV1, structuredFormSignedPositions } from "./human-task-catalog-decoders.js";
+import { decodeHumanTaskCatalogV1, StructuredFormMaximumFields, structuredFormSignedPositions } from "./human-task-catalog-decoders.js";
 import { humanTaskCatalogSchemaVersion } from "./human-task-catalog.js";
 import type { StructuredFieldV1 } from "./human-task-catalog.js";
 import { serializeCanonicalJsonValue } from "./canonical-json.js";
+import { decodePublicEmptyCompletion } from "./work-completion-without-form.js";
 import { structuredTaskFormSchemaVersion } from "./work-form-contracts.js";
 import type {
   HumanTaskCatalogBindingIdentityV1,
@@ -34,6 +35,7 @@ import type {
 } from "./work-tasks.js";
 
 const lowercaseSha256 = /^[0-9a-f]{64}$/u;
+const valueVersion = /^[\w-]{22}$/u;
 const calendarDate = /^(\d{4})-(\d{2})-(\d{2})$/u;
 
 /** Where a task detail holds its structured form's own Integers; the fields' current values are tagged. */
@@ -42,14 +44,15 @@ export const publicTaskDetailSignedPositions = /* @__PURE__ */ structuredFormSig
 /** Decodes legacy or structured form state without weakening the exact M3 arm. */
 export function decodePublicTaskDetail(value: unknown): PublicTaskDetail {
   requireObject(value, "Work task detail");
-  requireExactKeys(value, "Work task detail", ["form", "workTask"]);
-  const workTask = decodePublicWorkTask(readOwn(value, "workTask"));
   const formValue = readOwn(value, "form");
+  const hasEmptyCompletion = formValue === null && Object.hasOwn(value, "emptyCompletion");
+  requireExactKeys(value, "Work task detail", ["form", "workTask", ...(hasEmptyCompletion ? ["emptyCompletion"] : [])]);
+  const workTask = decodePublicWorkTask(readOwn(value, "workTask"));
   if (formValue === null) {
     if (hasLegacyForm(workTask.task.metadata)) {
       throw new TypeError("Work task detail.form must preserve published form metadata");
     }
-    return { workTask, form: null };
+    return { workTask, form: null, ...(hasEmptyCompletion ? { emptyCompletion: decodePublicEmptyCompletion(readOwn(value, "emptyCompletion")) } : {}) };
   }
   requireObject(formValue, "Work task detail.form");
   if (Object.hasOwn(formValue, "schemaVersion")) {
@@ -60,7 +63,7 @@ export function decodePublicTaskDetail(value: unknown): PublicTaskDetail {
       ? "Work task detail.form must be null without published form metadata"
       : "Legacy Work task detail.form requires published form metadata");
   }
-  requireExactKeys(formValue, "Work task detail.form", ["fields"]);
+  requireExactKeys(formValue, "Work task detail.form", ["fields", "valueVersions"]);
   const fields = readOwn(formValue, "fields");
   if (!Array.isArray(fields) || fields.length !== 1) {
     throw new TypeError("Work task detail.form.fields must contain exactly one field");
@@ -70,7 +73,19 @@ export function decodePublicTaskDetail(value: unknown): PublicTaskDetail {
   if (field.key !== metadataField.key || field.type !== metadataField.type) {
     throw new TypeError("Work task detail field must match the published metadata field");
   }
-  return { workTask, form: { fields: [field] } };
+  const [version] = decodeValueVersions(readOwn(formValue, "valueVersions"), 1, "Work task detail.form.valueVersions");
+  return { workTask, form: { fields: [field], valueVersions: [version!] } };
+}
+
+/** Decodes the versions of a form's values, `count` of them, or as many as a form can have fields. */
+export function decodeValueVersions(value: unknown, count: number | null, label: string): string[] {
+  if (!Array.isArray(value) || (count === null ? value.length > StructuredFormMaximumFields : value.length !== count)) {
+    throw new TypeError(`${label} must have one version per field`);
+  }
+  return value.map((version: unknown) => {
+    if (typeof version !== "string" || !valueVersion.test(version)) throw new TypeError(`${label} must be versions of values`);
+    return version;
+  });
 }
 
 /** Decodes a detached public form value, including the two M6 generic value arms. */
@@ -131,6 +146,7 @@ function decodeStructuredTaskDetail(
     "fields",
     "schemaVersion",
     "taskDefinition",
+    "valueVersions",
   ]);
   if (readOwn(formValue, "schemaVersion") !== structuredTaskFormSchemaVersion) {
     throw new TypeError("Work task detail.form.schemaVersion is unsupported");
@@ -169,6 +185,7 @@ function decodeStructuredTaskDetail(
       catalogIdentity,
       taskDefinition,
       fields,
+      valueVersions: decodeValueVersions(readOwn(formValue, "valueVersions"), fields.length, "Work task detail.form.valueVersions"),
     },
   };
 }

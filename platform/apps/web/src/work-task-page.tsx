@@ -10,6 +10,8 @@ import styles from "./work-inbox.module.css";
 export type WorkTaskPageProps = Readonly<{
   children: ReactNode;
   completionView: WorkCompletionView;
+  /** Whether a submission without an answer, whose place a new one may take, can still complete the task. */
+  earlierMayComplete?: boolean;
   onBack: () => void;
   onRetry: () => void;
 }>;
@@ -20,7 +22,7 @@ export type WorkTaskPageProps = Readonly<{
  * While a completion is unresolved the way back is closed, so both stand here together, outside everything that depends
  * on the task's claim, its form or whether its details can be read at all.
  */
-export function WorkTaskPage({ children, completionView, onBack, onRetry }: WorkTaskPageProps) {
+export function WorkTaskPage({ children, completionView, earlierMayComplete = false, onBack, onRetry }: WorkTaskPageProps) {
   const unresolved = isCompletionUnresolved(completionView);
   return (
     <section className={styles.panel} aria-label="Tasks">
@@ -29,6 +31,11 @@ export function WorkTaskPage({ children, completionView, onBack, onRetry }: Work
       </Button>
       {unresolved ? <p>Resolve the pending or uncertain completion before returning to tasks.</p> : null}
       <CompletionState view={completionView} onRetry={onRetry} />
+      {earlierMayComplete ? (
+        <p role="note">
+          Your first submission got no answer. It had not completed the task when you sent it again, but it may still do so, as you sent it then. If the task turns out to be no longer open, that may be the reason.
+        </p>
+      ) : null}
       {children}
     </section>
   );
@@ -78,7 +85,7 @@ function CompletionState({
     case WorkCompletionViewKind.Rejected:
       return (
         <p ref={statusRef} tabIndex={-1} className={styles.completionState} role="alert">
-          {rejectedCompletionMessage(view.result)}
+          {rejectedCompletionMessage(view.result, view.withoutEntries)}
         </p>
       );
     case WorkCompletionViewKind.NotAccepted:

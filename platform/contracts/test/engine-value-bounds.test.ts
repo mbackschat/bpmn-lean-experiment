@@ -47,6 +47,7 @@ test("the task detail calls no current text compatible that a completion would r
         },
       },
       fields: [{ key: "reason", currentValue: { kind: "string", value }, compatibility }],
+      valueVersions: ["RBNvo1WzZ4oRRq0W9-hkng"],
     },
   });
   assert.doesNotThrow(() => decodePublicTaskDetail(detail("a".repeat(1_024), "compatible")));

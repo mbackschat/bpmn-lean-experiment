@@ -5,6 +5,7 @@ import { DefinitionCompilationStatus } from "@bpmn-lean/platform-engine-gateway"
 import type {
   DefinitionCompiler,
   DefinitionDecisionFile,
+  DefinitionNoticesReading,
   DefinitionResourceSelection,
   DefinitionVersionRegistrar,
 } from "@bpmn-lean/platform-engine-gateway";
@@ -50,6 +51,7 @@ import { readRetainedDecisionFile, readRetainedDefinitionArtifacts } from "./def
 import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
 import { contentOf, deploymentsRunningOut, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
 import { formNotices, formRefusal } from "./form-notices.js";
+import { claimNotices } from "./claim-notices.js";
 import { recoverPendingRegistrations } from "./definition-registration-recovery.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
@@ -222,7 +224,7 @@ export class DefinitionDeploymentService {
           status: DefinitionDeploymentStatus.Deployed,
           source,
           diagnostics: [],
-          notices: [...compilation.notices.map(cloneNotice), ...formNotices(catalog.catalog), ...numberNotices(processId, definition.version, plan, unreadable),
+          notices: [...modelNotices(compilation, catalog.catalog), ...numberNotices(processId, definition.version, plan, unreadable),
             ...runningOut === null ? [] : [runningOut]],
           timerStart: followedTimer,
           definition: cloneDefinitionMetadata(definition),
@@ -305,6 +307,25 @@ export class DefinitionDeploymentService {
     if (await this.#repository.get(reference) === null) return null;
     const files = await this.#repository.decisionFiles(reference);
     return { files, elsewhere: files.length === 0 ? [] : await this.#repository.decisionsElsewhere(reference) };
+  }
+
+  /**
+   * The notices about the model of a stored version, from its retained files, so a version tells them however long ago it
+   * was deployed; `null` for a version not stored. All of them come from reading the files, so whether the engine still accepts
+   * the version is not asked. The answer's `notices` are `null` where it cannot read the files as it is set up now, as after a
+   * change of its reader, its profiles or its limits: trying again does not change that, while a failure to answer is thrown.
+   */
+  async getNotices(reference: DefinitionReference): Promise<Readonly<{ notices: ReadonlyArray<DefinitionNotice> | null }> | null> {
+    const definition = await this.#repository.get(reference);
+    if (definition === null) return null;
+    const { bytes, sourceOverlay, resources } = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
+    const { processId, semanticProfile, source } = definition;
+    const reading = await this.#compiler.readDefinitionNotices({
+      bytes, sourceId: source.id, semanticProfile, expectedSha256: source.sha256, sourceOverlay, resources,
+    });
+    if (reading === null) return { notices: null };
+    const catalog = await this.#projectHumanTaskCatalog(bytes, processId, semanticProfile, source.sha256);
+    return { notices: modelNotices(reading, catalog.kind === "accepted" ? catalog.catalog : null) };
   }
 
   /** The exact deployed bytes of one DMN file of a version; `null` where the version has none of that name. */
@@ -425,6 +446,11 @@ function catalogRejection(
       evidence,
     },
   };
+}
+
+/** Everything told about a model, by its deployment and later with its version. */
+function modelNotices({ notices, userTasks }: DefinitionNoticesReading, catalog: HumanTaskCatalogV1 | null): readonly DefinitionNotice[] {
+  return [...notices.map(cloneNotice), ...formNotices(catalog), ...claimNotices(userTasks)];
 }
 
 function cloneNotice({ code, element, detail }: DefinitionNotice): DefinitionNotice {

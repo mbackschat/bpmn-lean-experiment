@@ -22,7 +22,7 @@ export function LinkedWorkTask({ link, detail, isPending, error, isClaiming, onC
       {error === null ? null : <p role="alert" className={styles.error}>{error.message}</p>}
       {task !== null ? (
         <>
-          <p role="status">{`Nobody has claimed ${task.task.name ?? task.task.id.elementId}. Claim it to open its form.`}</p>
+          <p role="status">{`Nobody has claimed ${task.task.name ?? task.task.id.elementId}. Claim it to open it.`}</p>
           <div><Button isPending={isClaiming} onPress={() => { onClaim(task); }}>Claim</Button></div>
         </>
       ) : <p role="status">{isPending ? "Loading this task…" : "This task is unavailable. Return to tasks to see current claimed work."}</p>}

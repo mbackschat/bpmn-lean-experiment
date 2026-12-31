@@ -25,13 +25,13 @@ namespace Kernel.Feature.Work
 (ARCHITECTURE-SPEC "Modules and build shape"); `Kernel.Registry` fills it. `runDecision` is `Kernel.Feature.Decision.runDecision`:
 the writes a decision task makes against the variables visible from its scope occurrence, and its evaluation, the
 decision selected for its caller's deployment (`Program.decisionFor?`). `criteriaHold` is
-`Kernel.Feature.Correlation.criteriaHold`: whether a delivery's API criteria hold for a Receive Task waiting in a scope
-occurrence (CIB-EXT-0025). -/
+`Kernel.Feature.Correlation.criteriaHold`: whether a delivery's API criteria hold for a waiting Receive Task
+(CIB-EXT-0025). -/
 structure WorkHooks where
   runDecision : Program → CallerRef → RuleWork → List (String × Value) →
       Except Failure (List (String × Value) × DecisionEvaluation) :=
     fun _ _ _ _ => .error (.semanticFailure .invariant "work-rule") -- a registry without the hook
-  criteriaHold : State → ScopeOccurrenceId → List CorrelationMatch → Except Failure Bool :=
+  criteriaHold : State → OpenItem → List CorrelationMatch → Except Failure Bool :=
     fun _ _ _ => .error (.semanticFailure .invariant "work-criteria") -- a registry without the hook
   /-- `Kernel.Feature.Subscriptions.payloadBindings`: what a Message payload writes through the outputs that read it. -/
   payloadBindings : Ctx → Nat → List Mapping → Value → Except Failure (List (String × Value)) :=
@@ -247,11 +247,12 @@ def instanceOutput (loop : MultiInstance) (values : List (String × Value)) : Ex
   | some _, [] => .error (.rejected "output-unavailable")
   | _, _ => .error (.rejected "undeclared-output")
 
-/-- The loop whose instance submits exactly its output data item: a Multi-Instance Activity's, unless the loop declares
-none and the submission installs variables (CIB-EXT-0005), where CIB's `TaskService.complete` sets the instance's
-submission through its task execution as for any task. -/
-def submittedItem (submission : SubmissionRule) (envelope : Envelope) : Option MultiInstance :=
-  envelope.multiInstance.filter fun loop => loop.outputDataItem.isSome || submission == .outputSet
+/-- The loop whose instance submits exactly its output data item: a Multi-Instance Activity's, unless the submission
+installs variables (CIB-EXT-0005) and the loop declares none or `MultiInstanceOutputs.none` reads none (CIB-LIM-0001).
+There CIB's `TaskService.complete` sets the instance's submission through its task execution as for any task. -/
+def submittedItem (options : ProfileOptions) (envelope : Envelope) : Option MultiInstance :=
+  envelope.multiInstance.filter fun loop => options.submission == .outputSet ||
+    (options.multiInstanceOutputs == .aggregates && loop.outputDataItem.isSome)
 
 /-- The frame an open item's outputs read (`Ctx.activityScope`): CIB evaluates an output parameter in the Activity's
 execution (`OutputParameter.java:47`). -/
@@ -274,8 +275,8 @@ value from the task's own local scope occurrence, as `TaskService.complete` sets
 reaches its nearest owner or the root. The write is its own signal ahead of the completion, so the outgoing conditions
 read it even when they precede the outputs (CIB-INT-0011). The outputs then read the submitted values where that write
 left them (`Ctx.outputReads`), a value no mapping reads being no error. Otherwise the submission is the task's OutputSet (`Ctx.completionOutputs`), which for a task without
-outputs admits only the empty submission. A Multi-Instance instance submits its output data item instead
-(`submittedItem`); a name its loop's counters own is `unsupported` (`shadowsCounter`). A loop instance's write applies at
+outputs admits only the empty submission. A Multi-Instance instance submits its output data item instead where the
+profile reads one (`submittedItem`); a name its loop's counters own is `unsupported` (`shadowsCounter`). A loop instance's write applies at
 once through `write` (`Data.writeOutputs`), so the instance's completion offers it before the loop goes on
 (`Step.continueAfter`). The scope-chain rule, when the profile selects it, applies first, from the task's own frame, so
 the task's own locals are names it may submit (UTL-TASK-01; `Submission`). -/
@@ -284,11 +285,11 @@ def completeUserTask (write : Ctx → ScopeOccurrenceId → List (String × Valu
   admitValues ctx.program.options.bounds (values.map (·.2))
   if let some limit := ctx.program.options.scopeChainSubmissionBytes then
     Submission.check ctx state (state.ownScope item.id.occurrence item.scope) limit values
-  match submittedItem ctx.program.options.submission payload.envelope with
+  match submittedItem ctx.program.options payload.envelope with
   | some loop =>
     instanceOutput loop values
-    -- CIB reads no `outputDataItem` (CIB-LIM-0001) and sets the submission through the instance's task execution
-    -- (CIB-EXT-0005), so it also reaches its nearest owner or the root; the slot keeps BPMN 2.0.2 §13.3.7.
+    -- A submission that installs variables also reaches the name's nearest owner or the root (CIB-EXT-0005); the slot
+    -- keeps BPMN 2.0.2 §13.3.7.
     let installed ← if ctx.program.options.submission == .installsVariables then
         write ctx item.scope values { rule := .outward, source := state.occurrenceSource item.id.occurrence } state else .ok state
     .ok (installed.signal (.complete item.id.occurrence .outgoing (.values values) .own))
@@ -715,8 +716,8 @@ against the task's one Data Output (BPMN 2.0.2 §13.3.3; §10.4.1 "Receive Task 
 requires a payload (`message-payload-required`) and writes it through its outputs (`WorkHooks.payloadBindings`); a task
 without one rejects a payload (`message-payload-not-accepted`), where BPMN lets it "not flow" (§10.4.1), account P1's
 restriction. The wait models no key, since admission refuses a Receive Task correlation (`work.receive.correlation`), so
-a criterion is an API criterion: `unsupported` under `modeledKey`, which does not select one, and checked in the task's
-own scope under `apiCriteria` (`WorkHooks.criteriaHold`), as a Message subscription checks it. The delivery's own
+a criterion is an API criterion: `unsupported` under `modeledKey`, which does not select one, and checked under
+`apiCriteria` (`WorkHooks.criteriaHold`) as a Message subscription checks it. The delivery's own
 variables follow the mapped outputs among the completion's writes, as on a catch (CIB-EXT-0025); `Hooks.delivered`
 admits them only under `DeliveryVariables.installs`. Its local ones land in the task's frame first (`deliveryLocals`): a
 Receive Task with a Message is its own CIB scope and event scope (`BpmnParse.java:2753-2756`). CIB keeps its
@@ -745,7 +746,7 @@ def triggerActivity (hooks : WorkHooks) (write : Ctx → ScopeOccurrenceId → L
         let accepted ← match ctx.program.options.messageCorrelation with
           -- dynamic-only(capacity): a delivery's criteria are its caller's.
           | .modeledKey => if delivery.correlation.isEmpty then .ok true else .error (.unsupported "profile-message-correlation-api-criteria")
-          | .apiCriteria => hooks.criteriaHold state (state.ownScope item.id.occurrence item.scope) delivery.correlation
+          | .apiCriteria => hooks.criteriaHold state item delivery.correlation
         if !accepted then .error (.rejected "message-correlation-mismatch")
         else do
           let mapped ← match item.kind.view.payload, delivery.payload with

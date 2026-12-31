@@ -285,7 +285,7 @@ test("rechecks a metadata-free projected task through the exact current detail r
     },
   };
   const service = new WorkTaskDetailService({
-    work: { findVisibleTask: async () => structuredClone(current) },
+    work: { findVisibleTask: async () => structuredClone(current), readStructuredTask: async () => null },
     gateway: {
       readWorkDetail: async () => {
         detailCalls += 1;
@@ -306,6 +306,7 @@ test("rechecks a metadata-free projected task through the exact current detail r
       claimableByCurrentActor: false,
     },
     form: null,
+    emptyCompletion: { kind: "notKnown" },
   });
   assert.equal(detailCalls, 1);
 });

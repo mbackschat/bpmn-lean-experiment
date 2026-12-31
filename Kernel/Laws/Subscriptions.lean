@@ -2108,7 +2108,7 @@ theorem admitFiring_message {hooks : Feature.Subscriptions.SubscriptionsHooks} {
       admitValues ctx.program.options.bounds delivery.payload.toList
       if delivery.trigger.channel? != some channel then .error (.rejected "message-channel-mismatch")
       else do
-        let correlated ← hooks.correlationAccepts ctx state item.scope subscription.trigger delivery.correlation
+        let correlated ← hooks.correlationAccepts ctx state item subscription.trigger delivery.correlation
         if !correlated then .error (.rejected "message-correlation-mismatch")
         else
           let mapped ← match item.kind.view.payload, delivery.payload with

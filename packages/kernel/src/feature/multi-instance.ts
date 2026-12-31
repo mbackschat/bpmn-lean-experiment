@@ -135,6 +135,20 @@ function itemName(ctx: Ctx, loop: MultiInstance): string | null {
   return multiInstanceItemUnder(loop, ctx.program.options.multiInstanceBinding);
 }
 
+/**
+ * The output data item each instance fills its slot with: the loop's own, and none under `MultiInstanceOutputs.None`,
+ * since CIB reads no `outputDataItem` (CIB-LIM-0001, `BpmnParse.java:1797-1890`).
+ */
+function slotItem(ctx: Ctx, loop: MultiInstance): string | null {
+  switch (ctx.program.options.multiInstanceOutputs) {
+    case MultiInstanceOutputs.Aggregates:
+      return loop.outputDataItem;
+    case MultiInstanceOutputs.None:
+      return null;
+  }
+  return assertNever(ctx.program.options.multiInstanceOutputs);
+}
+
 /** Lean's `runOf?`: the run of the body occurrence `body`, under its key. */
 function runOf(state: State, body: OccurrenceId): MultiInstanceRun | null {
   return lookupRun(state.slots.multiInstances, body);
@@ -594,12 +608,12 @@ export function behaveBody(
 
 /**
  * An instance's output, kept as a String when the input collection is a String List, whose output collection holds
- * Strings only. A loop without an output data item takes the empty OutputSet; what its completion writes are the
+ * Strings only. A loop without an output data item to fill (`slotItem`) takes the empty OutputSet; what its completion writes are the
  * instance's result locals (`feature/work.ts` `effectCompletion`). `feature/work.ts` has checked a User Task's
  * submission is exactly the output data item.
  */
-function submitted(loop: MultiInstance, run: MultiInstanceRun, writes: readonly Binding[]): Result<Value | null> {
-  if (loop.outputDataItem === null) return committed(null);
+function submitted(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, writes: readonly Binding[]): Result<Value | null> {
+  if (slotItem(ctx, loop) === null) return committed(null);
   const [only] = writes;
   if (writes.length !== 1 || only === undefined) return failed(FailureTag.Rejected, "undeclared-output");
   const value = only[1];
@@ -635,8 +649,8 @@ function loopOf(ctx: Ctx, run: MultiInstanceRun): MultiInstance | null {
 }
 
 /**
- * The names an instance's completion leaves as result locals: an effect's result values, unless the loop names an
- * output data item. A Call's writes are its output mappings, which CIB performs on the instance execution
+ * The names an instance's completion leaves as result locals: an effect's result values, unless each fills an
+ * output data item (`slotItem`). A Call's writes are its output mappings, which CIB performs on the instance execution
  * (`CallableElementActivityBehavior.java:132-139`), not results: an item-named target writes the instance's item local,
  * which the completion condition reads and the instance's end discards, as CIB's next `performInstance` or the body's
  * end does (`SequentialMultiInstanceActivityBehavior.java:53`, `ParallelMultiInstanceActivityBehavior.java:96`).
@@ -645,7 +659,7 @@ function resultNames(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, write
   const element = programElement(ctx.program, run.element);
   const activity = element === null ? null : elementActivity(element);
   const mapped = activity !== null && workCall(activity[1].work) !== null;
-  return loop.outputDataItem === null && !mapped ? writes.map(([name]) => name) : [];
+  return slotItem(ctx, loop) === null && !mapped ? writes.map(([name]) => name) : [];
 }
 
 /** `Hooks.completeBody`: an idle body has nothing more to run. */
@@ -787,7 +801,7 @@ function nextItems(ctx: Ctx, loop: MultiInstance, run: MultiInstanceRun, next: n
  */
 function checkInstance(ctx: Ctx, loop: MultiInstance, found: MultiInstanceRun, index: number, scope: ScopeOccurrenceId,
   writes: readonly Binding[], results: readonly string[], state: State): Result<Value | null> {
-  const value = submitted(loop, found, writes);
+  const value = submitted(ctx, loop, found, writes);
   if (!value.ok) return value;
   const item = itemName(ctx, loop);
   const shadows = results.some((name) => multiInstanceCounterNames.includes(name) || name === item);

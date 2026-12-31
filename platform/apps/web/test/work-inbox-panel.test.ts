@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createElement } from "react";
-import type { ComponentType } from "react";
+import { createElement, isValidElement } from "react";
+import type { ComponentType, ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
@@ -26,6 +26,7 @@ import type {
 import { TaskDetailCurrentness } from "../src/task-detail-reading.ts";
 import type { WorkTaskDetailWorkspaceProps, WorkTaskFormProps } from "../src/work-task-detail-workspace.tsx";
 import type { WorkTaskPageProps } from "../src/work-task-page.tsx";
+import { pageOf } from "./hook-page.ts";
 
 const stylesSource = await readFile(
   new URL("../src/work-inbox.module.css", import.meta.url),
@@ -77,7 +78,7 @@ const inboxModule = await loadBuiltModule("work-inbox-panel.tsx") as Readonly<{
 }>;
 const detailModule = await loadBuiltModule("work-task-detail-workspace.tsx") as Readonly<{
   WorkTaskDetailWorkspace: ComponentType<WorkTaskDetailWorkspaceProps>;
-  WorkTaskForm: ComponentType<WorkTaskFormProps>;
+  WorkTaskForm: (props: WorkTaskFormProps) => ReactElement<{ children: readonly ReactElement[] }>;
   initialFormValue: (field: PublicFormField) => PublicFormValue;
   selectedBooleanFormValue: (value: FormDataEntryValue | null) => boolean;
 }>;
@@ -281,7 +282,7 @@ test("renders Boolean as an explicit true-false choice and string as text withou
   } as const satisfies PublicFormField;
   const booleanDetail: PublicTaskDetail = {
     workTask: { ...task, claim: { actorId: "demo-user", generation: 1 } },
-    form: { fields: [booleanField] },
+    form: { fields: [booleanField], valueVersions: ["1"] },
   };
   const stringField = {
     key: "decision",
@@ -291,7 +292,7 @@ test("renders Boolean as an explicit true-false choice and string as text withou
   } as const satisfies PublicFormField;
   const stringDetail: PublicTaskDetail = {
     ...booleanDetail,
-    form: { fields: [stringField] },
+    form: { fields: [stringField], valueVersions: ["1"] },
   };
 
   const booleanHtml = renderToStaticMarkup(createElement(WorkTaskForm, {
@@ -327,6 +328,108 @@ test("renders Boolean as an explicit true-false choice and string as text withou
   });
 });
 
+/** The open generated form over the one field `field`, with everything a person can do to it. */
+function generatedForm(field: PublicFormField, version = "1") {
+  const detailOf = (shown: PublicFormField, valueVersion: string): PublicTaskDetail => ({
+    workTask: { ...task, claim: { actorId: "demo-user", generation: 1 } }, form: { fields: [shown], valueVersions: [valueVersion] },
+  });
+  let detail = detailOf(field, version);
+  const sent: unknown[] = [];
+  const page = pageOf(() => {
+    const drawn = WorkTaskForm({ detail, completionView: { kind: WorkCompletionViewKind.Idle }, onComplete: (value) => { sent.push(value); },
+      currentness: TaskDetailCurrentness.Current, onReadAgain: () => undefined });
+    const { props, type } = drawn.props.children[1] as ReactElement<object, (props: object) => ReactElement<FormElementProps>>;
+    return type(props);
+  });
+  const props = (isMeant: (props: FormElementProps) => boolean) => elementsOf(page.result).find(isMeant) ?? assert.fail("no such control is shown");
+  return {
+    sent,
+    get html() { return renderToStaticMarkup(page.result); },
+    read: (shown: PublicFormField, valueVersion: string) => {
+      detail = detailOf(shown, valueVersion);
+      page.draw();
+      // What an effect of the first drawing changed.
+      page.draw();
+    },
+    enter: (value: unknown) => { props(({ name, onChange }) => name === field.key && onChange !== undefined).onChange!(value); page.draw(); },
+    /** Chooses *Remove the stored value*, or with `undefined` to keep it after all. */
+    decide: (value: null | undefined) => { props(({ reason }) => reason !== undefined).onChange!(value); page.draw(); },
+    /** Submits with what the browser holds in the field, which this page does not draw. */
+    press: () => {
+      const { value } = props(({ name }) => name === field.key);
+      const held = globalThis.FormData;
+      globalThis.FormData = class extends held { constructor() { super(); if (value !== null) this.set(field.key, String(value)); } } as typeof FormData;
+      try { page.result.props.onSubmit!({ preventDefault: () => undefined, currentTarget: undefined }); } finally { globalThis.FormData = held; }
+      page.draw();
+    },
+  };
+}
+
+type FormElementProps = Readonly<{ children?: ReactNode; name?: string; onChange?: (value: unknown) => void; onSubmit?: (event: object) => void; reason?: string; value?: unknown }>;
+
+function elementsOf(node: ReactNode): readonly FormElementProps[] {
+  if (Array.isArray(node)) return node.flatMap(elementsOf);
+  return isValidElement<FormElementProps>(node) ? [node.props, ...elementsOf(node.props.children)] : [];
+}
+
+const decision = (value: string) => ({ key: "decision", type: "string", currentValue: { kind: "string", value }, compatibility: "compatible" }) as const satisfies PublicFormField;
+
+test("the generated form follows a value that another step changed, tells both and is submitted by a second press", () => {
+  const page = generatedForm(decision("low"));
+  page.read(decision("high"), "2");
+  assert.match(page.html, /value="high"/u);
+  assert.match(page.html, /When you opened it: “low”\. Stored now: “high”\./u);
+  page.press();
+  assert.equal(page.sent.length, 0);
+  assert.match(page.html, /role="alert">decision was changed while you had this form open/u);
+  page.press();
+  assert.deepEqual(page.sent, [{ kind: "string", value: "high" }]);
+});
+
+test("the generated form names what an own entry replaces, and stops once more for each change before the second press", () => {
+  const page = generatedForm(decision("low"));
+  assert.ok(page.html.includes("If something this action asks you to decide on or replace has changed, we show you before you proceed."));
+  page.enter("mine");
+  page.read(decision("high"), "2");
+  assert.match(page.html, /Submitting replaces “high” with “mine”\.[^]*>Keep “high”</u);
+  page.press();
+  page.read(decision("higher"), "3");
+  page.press();
+  assert.equal(page.sent.length, 0);
+  page.press();
+  assert.deepEqual(page.sent, [{ kind: "string", value: "mine" }]);
+});
+
+test("the generated form asks what becomes of a value that it can show neither before nor after its change", () => {
+  const hidden = { key: "decision", type: "string", currentValue: { kind: "unsupported" }, compatibility: "incompatible" } as const satisfies PublicFormField;
+  for (const [choose, submitted] of [
+    [(page: ReturnType<typeof generatedForm>) => { page.decide(undefined); }, { kind: "kept" }],
+    [(page: ReturnType<typeof generatedForm>) => { page.decide(null); }, { kind: "null" }],
+    [(page: ReturnType<typeof generatedForm>) => { page.enter("mine"); }, { kind: "string", value: "mine" }],
+  ] as const) {
+    const page = generatedForm(hidden);
+    page.read(hidden, "2");
+    assert.match(page.html, /neither the value it opened with nor the one stored now[^]*>Keep what is stored now<[^]*>Remove the stored value</u);
+    page.press();
+    page.press();
+    assert.equal(page.sent.length, 0, "a second press is no comparison");
+    assert.match(page.html, /role="alert">[^<]*Choose at the field what becomes of the one stored now/u);
+    choose(page);
+    page.press();
+    assert.deepEqual(page.sent, [submitted]);
+  }
+});
+
+test("a text that is entered in the generated form and then erased is submitted like one that stayed blank", () => {
+  const blank = { ...decision(""), currentValue: { kind: "absent" } } as const;
+  const [untouched, erased] = [generatedForm(blank), generatedForm(blank)];
+  erased.enter("typed");
+  erased.enter("");
+  for (const page of [untouched, erased]) page.press();
+  assert.deepEqual(erased.sent, untouched.sent);
+  assert.deepEqual(erased.sent, [{ kind: "string", value: "" }]);
+});
+
 test("requires a Boolean choice without defaulting absent or null to false", () => {
   for (const currentValue of [{ kind: "absent" }, { kind: "null" }] as const) {
     const detail: PublicTaskDetail = {
@@ -336,7 +439,7 @@ test("requires a Boolean choice without defaulting absent or null to false", () 
         type: "boolean",
         currentValue,
         compatibility: "compatible",
-      }] },
+      }], valueVersions: ["1"] },
     };
     const html = renderToStaticMarkup(createElement(WorkTaskForm, {
       detail,
@@ -353,41 +456,24 @@ test("requires a Boolean choice without defaulting absent or null to false", () 
   }
 });
 
-test("renders incompatible cross-type form values as non-editable alerts", () => {
-  const incompatibleFields = [{
-    key: "approved",
-    type: "string",
-    currentValue: { kind: "boolean", value: false },
-    compatibility: "incompatible",
-  }, {
-    key: "approved",
-    type: "boolean",
-    currentValue: { kind: "string", value: "false" },
-    compatibility: "incompatible",
-  }, {
-    key: "approved",
-    type: "string",
-    currentValue: { kind: "unsupported" },
-    compatibility: "incompatible",
-  }] as const satisfies readonly PublicFormField[];
-
-  for (const field of incompatibleFields) {
-    const html = renderToStaticMarkup(createElement(WorkTaskForm, {
-      detail: {
-        workTask: { ...task, claim: { actorId: "demo-user", generation: 1 } },
-        form: { fields: [field] },
-      },
-      completionView: { kind: WorkCompletionViewKind.Indeterminate },
-      onComplete: async () => undefined,
-      currentness: TaskDetailCurrentness.Current,
-      onReadAgain: () => undefined,
-    }));
-    assert.match(
-      html,
-      /role="alert"[^>]*>The current value does not match the declared field type\./u,
-    );
-    assert.doesNotMatch(html, /<(?:form|input|textarea)\b/u);
-    assert.doesNotMatch(html, /Complete task|Retry completion/u);
+test("a stored value that the generated field cannot show is told beside it and stays, is replaced or is removed", () => {
+  for (const [type, currentValue, told, entry] of [
+    ["string", { kind: "boolean", value: false }, "False, which is not a text.", "yes"],
+    ["boolean", { kind: "string", value: "false" }, "“false”, which is neither true nor false.", true],
+    ["string", { kind: "unsupported" }, "a value that a form cannot show.", "yes"],
+  ] as const) {
+    const page = generatedForm({ key: "approved", type, currentValue, compatibility: "incompatible" } as PublicFormField);
+    assert.ok(page.html.includes(`Stored here: ${told} If you enter nothing, it stays.`), page.html);
+    assert.doesNotMatch(page.html, /checked|value="(?:false|False)"[^>]*type="text"/u);
+    page.press();
+    page.decide(null);
+    assert.match(page.html, /It is removed if you submit\.[^]*Keep the stored value/u);
+    page.press();
+    page.decide(undefined);
+    page.press();
+    page.enter(entry);
+    page.press();
+    assert.deepEqual(page.sent, [{ kind: "kept" }, { kind: "null" }, { kind: "kept" }, { kind: type, value: entry }]);
   }
 });
 
@@ -577,7 +663,7 @@ test("keeps indeterminate detail controlled and retries the exact retained opera
     },
   };
 
-  assert.deepEqual(resolution.operation, { ...operation, submittedBefore: true });
+  assert.deepEqual(resolution.operation, { ...operation, submittedBefore: true, isHeld: true });
   assert.equal(resolution.closeDetail, false);
   assert.equal(resolution.view.kind, WorkCompletionViewKind.Indeterminate);
   await submitRetainedCompletionOperation(api, operation);
@@ -648,7 +734,7 @@ const refreshedDetails: Readonly<Record<string, PublicTaskDetail | null>> = {
   "without its form": { ...claimed, form: null },
   "with an incompatible field": { ...claimed, form: { fields: [{
     key: "approved", type: "boolean", currentValue: { kind: "string", value: "yes" }, compatibility: "incompatible",
-  }] } },
+  }], valueVersions: ["2"] } },
   gone: null,
 };
 const completionViews: Readonly<Record<WorkCompletionView["kind"], WorkCompletionView>> = {
@@ -681,6 +767,16 @@ test("a closed way back always comes with what resolves the completion, whatever
   assert.match(renderPage(completionViews.notAccepted, refreshedDetails.unclaimed!), /Not accepted\./u);
 });
 
+test("a page whose first submission may still come says so beside every later outcome", () => {
+  const page = (view: WorkCompletionView, earlierMayComplete: boolean) => renderToStaticMarkup(createElement(WorkTaskPage, {
+    completionView: view, earlierMayComplete, onBack: () => undefined, onRetry: () => undefined, children: null,
+  }));
+  for (const view of Object.values(completionViews)) {
+    assert.match(page(view, true), /it may still do so, as you sent it then/u);
+    assert.doesNotMatch(page(view, false), /first submission/u);
+  }
+});
+
 test("a form that an ended completion outdated cannot be submitted before the task is read again", () => {
   for (const view of [completionViews.idle, completionViews.notAccepted, completionViews.rejected]) {
     const checking = renderPage(view, claimed, TaskDetailCurrentness.Checking);
@@ -711,7 +807,7 @@ test("a link opens its task by its own identity, whatever the list holds", () =>
   assert.match(render(null), /Loading this task/u);
   assert.match(render(null, "no-task"), /This task is unavailable/u);
   const free = render({ workTask: { ...task, claim: null }, form: null });
-  assert.match(free, /Nobody has claimed [^<]*\. Claim it to open its form\./u);
+  assert.match(free, /Nobody has claimed [^<]*\. Claim it to open it\./u);
   assert.match(free, />Claim</u);
   assert.match(render({ workTask: { ...task, claim: { actorId: "demo-user", generation: 1 } }, form: null }), /Loading task detail/u);
   assert.match(render({ workTask: { ...task, hostingInstance: { ...task.hostingInstance, processInstanceId: "another" } }, form: null }), /This task is unavailable/u);
@@ -773,7 +869,7 @@ function claimedBooleanDetail(): PublicTaskDetail {
       type: "boolean",
       currentValue: { kind: "absent" },
       compatibility: "compatible",
-    }] },
+    }], valueVersions: ["1"] },
   };
 }
 

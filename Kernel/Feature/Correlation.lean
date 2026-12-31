@@ -16,8 +16,8 @@ scope; the delivered value is the Message payload's. Both must be non-empty Stri
 criterion is evaluated when a delivery is matched, never when the subscription opens, so the current Property value
 decides.
 
-An API criterion (CIB-EXT-0025, PC-MESSAGE-08) holds for an item waiting in a scope occurrence over the waiting
-instance's own state.
+An API criterion (CIB-EXT-0025, PC-MESSAGE-08) holds for a waiting item over the waiting instance's own state;
+`criterionReads` alone decides which scopes' variables it reads.
 -/
 
 public section
@@ -51,16 +51,30 @@ def sameKindAndValue (left right : Value) : Bool :=
     | .opaque _ => false
   | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _ | .opaque _ => false
 
-/-- Whether `criterion` holds for an item waiting in `scope`: `processVariable` names a variable the instance root holds
-and `localVariable` one `scope` holds itself, never one of an enclosing scope, each with an equal value
-(`sameKindAndValue`); `businessKey` the instance's own key, a called instance's own; `processInstance` its public
-identifier. A null matches a present null, and an absent name nothing. -/
-def criterionHolds (state : State) (scope : ScopeOccurrenceId) (criterion : CorrelationMatch) : Bool :=
-  let root := state.instanceRoot scope
-  let holds (owner : ScopeOccurrenceId) (name : String) : Bool :=
-    match (state.variables.getD owner ∅)[name]? with
-    | some value => sameKindAndValue value criterion.expected
-    | none => false
+/-- The scope occurrence whose variables are the waiting `item`'s own (CIB-EXT-0025): the scope an Event Sub-Process
+start waits in, and for every other wait the one its holder owns, which is a boundary's host, a gateway arm's gateway
+and otherwise the waiting occurrence itself. A holder without a scope of its own has none, never the enclosing one. -/
+def waitScope? (state : State) (item : OpenItem) : Option ScopeOccurrenceId :=
+  if item.passive then some item.scope else state.localScope? (item.attachedTo.getD item.id.occurrence)
+
+/-- Whether a criterion naming `target` reads the variables of the scope occurrence `owner` for the waiting `item`
+(CIB-EXT-0025): a Process variable those of every scope of the item's process instance, never a called or calling
+instance's, and a local one those of the item's own scope alone (`waitScope?`). -/
+def criterionReads (state : State) (item : OpenItem) (target : CriterionTarget) (owner : ScopeOccurrenceId) : Bool :=
+  match target with
+  | .processVariable _ => state.instanceRoot owner == state.instanceRoot item.scope
+  | .localVariable _ => waitScope? state item == some owner
+  | .businessKey | .processInstance => false
+
+/-- Whether `criterion` holds for the waiting `item`: `processVariable` and `localVariable` when some scope occurrence the
+criterion reads (`criterionReads`) holds the name itself with an equal value (`sameKindAndValue`), so one name held in
+two scopes matches with either value; `businessKey` the instance's own key, a called instance's own; `processInstance`
+its public identifier. A null matches a present null, and an absent name nothing. The value is compared before the
+scope, whose instance costs a climb. -/
+def criterionHolds (state : State) (item : OpenItem) (criterion : CorrelationMatch) : Bool :=
+  let holds (name : String) : Bool :=
+    state.variables.toList.any fun entry =>
+      (entry.2[name]?).any (sameKindAndValue · criterion.expected) && criterionReads state item criterion.target entry.1
   let names (actual : Option String) : Bool :=
     match criterion.expected with
     | .string expected =>
@@ -70,17 +84,16 @@ def criterionHolds (state : State) (scope : ScopeOccurrenceId) (criterion : Corr
     | .null _ | .bool _ | .int _ _ | .decimal _ _ | .double _ | .date _ | .stringList _ | .list _ | .map _
     | .opaque _ => false
   match criterion.target with
-  | .processVariable name => holds root name
-  | .localVariable name => holds scope name
-  | .businessKey => names (state.slots.instances[root]?.bind (·.businessKey))
-  | .processInstance => names (some (state.instanceOf scope).text)
+  | .processVariable name | .localVariable name => holds name
+  | .businessKey => names (state.slots.instances[state.instanceRoot item.scope]?.bind (·.businessKey))
+  | .processInstance => names (some (state.instanceOf item.scope).text)
 
-/-- Whether every one of a delivery's API `criteria` holds for an item waiting in `scope` (`criterionHolds`), the empty
-list included, unless `criteriaRefusal` refuses the criteria under `apiCriteria`. -/
-def criteriaHold (state : State) (scope : ScopeOccurrenceId) (criteria : List CorrelationMatch) : Except Failure Bool :=
+/-- Whether every one of a delivery's API `criteria` holds for the waiting `item` (`criterionHolds`), each on its own, the
+empty list included, unless `criteriaRefusal` refuses the criteria under `apiCriteria`. -/
+def criteriaHold (state : State) (item : OpenItem) (criteria : List CorrelationMatch) : Except Failure Bool :=
   match criteriaRefusal [.apiCriteria] false criteria with
   | some failure => .error failure
-  | none => .ok (criteria.all (criterionHolds state scope))
+  | none => .ok (criteria.all (criterionHolds state item))
 
 def criteria (trigger : Trigger) : List CorrelationCriterion :=
   (trigger.message?.map (·.correlation)).getD []
@@ -127,19 +140,19 @@ def correlationMatches (ctx : Ctx) (context : EvalContext) (bound : List Correla
     -- `criteriaRefusal` refused every other target above; the arm keeps the match total.
     | .localVariable _ | .businessKey | .processInstance => false
 
-/-- Whether `correlation` accepts an item waiting in `scope` whose subscription's `trigger` models the keys it binds:
+/-- Whether `correlation` accepts the waiting `item` whose subscription's `trigger` models the keys it binds:
 under `modeledKey` as `correlationMatches` says; under `apiCriteria` as `criteriaHold` says, where admission leaves
 the trigger without keys (`message.correlation.modeled`). `Kernel.Feature.Subscriptions` rechecks a firing with it. -/
-def correlationAccepts (ctx : Ctx) (state : State) (scope : ScopeOccurrenceId) (trigger : Trigger)
+def correlationAccepts (ctx : Ctx) (state : State) (item : OpenItem) (trigger : Trigger)
     (correlation : List CorrelationMatch) : Except Failure Bool :=
   match ctx.program.options.messageCorrelation with
-  | .modeledKey => correlationMatches ctx (state.evalContext ctx.program scope) (criteria trigger) correlation
-  | .apiCriteria => criteriaHold state scope correlation
+  | .modeledKey => correlationMatches ctx (state.evalContext ctx.program item.scope) (criteria trigger) correlation
+  | .apiCriteria => criteriaHold state item correlation
 
 /-- `Hooks.correlates`. Under `modeledKey` a publication reaches only a subscription that models a key. A Message wait
 whose element declares no subscription (`subscription?`) is a Receive Task's: it models no key
-(`work.receive.correlation`), so a publication reaches it only under `apiCriteria`, whose criteria its own scope answers,
-as the delivery that follows reads them (`Kernel.Feature.Work.triggerActivity`). On the unspecified channel it is no
+(`work.receive.correlation`), so a publication reaches it only under `apiCriteria`, whose criteria the delivery that
+follows reads alike (`Kernel.Feature.Work.triggerActivity`). On the unspecified channel it is no
 event subscription of CIB's, and only a delivery addressed to its occurrence resumes it (CIB-INT-0004). No other element
 opens such a wait, so a kind added later fails here instead of being delivered to under a Receive Task's rules. -/
 def correlates (ctx : Ctx) (item : OpenItem) (channel : MessageChannel) (correlation : List CorrelationMatch)
@@ -148,7 +161,7 @@ def correlates (ctx : Ctx) (item : OpenItem) (channel : MessageChannel) (correla
   | some channel', some trigger =>
     if channel' != channel then .ok false
     else if (criteria trigger).isEmpty && ctx.program.options.messageCorrelation == .modeledKey then .ok false
-    else correlationAccepts ctx state item.scope trigger correlation
+    else correlationAccepts ctx state item trigger correlation
   | some channel', none =>
     if channel' != channel then .ok false
     else match ((ctx.program.element? item.element).bind (·.activity?)).bind (·.2.work.receive?) with
@@ -157,7 +170,7 @@ def correlates (ctx : Ctx) (item : OpenItem) (channel : MessageChannel) (correla
         if channel.messageId.isNone then .ok false
         else match ctx.program.options.messageCorrelation with
           | .modeledKey => .ok false
-          | .apiCriteria => criteriaHold state (state.ownScope item.id.occurrence item.scope) correlation
+          | .apiCriteria => criteriaHold state item correlation
   | none, _ => .ok false
 
 end Kernel.Feature.Correlation
