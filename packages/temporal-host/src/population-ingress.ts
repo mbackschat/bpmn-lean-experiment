@@ -177,6 +177,7 @@ import {
   emptyShard, registryCapacity, registryShardOf, shardIdentityLookup, shardLookup, shardRegister, type KeyedRegistration, type RegistrationVerdict,
 } from "./population-registry.js";
 import { carriedSilence, receiverUnansweredCode, remembered, silencesOf, stillSilent, type EndedFor, type PassedOver } from "./population-silent.js";
+import { WaitEnd, waitEnds } from "./population-waits.js";
 import { isLost, isOpen, shardLostCode, withOpen, type AtShard, type ShardName } from "./population-shards.js";
 import { RunFence, loads, noLoad, updateBudget, type Load, type Sender } from "./population-fence.js";
 import { budgetedScan, historyBound, loweredHistory, type ScanRun } from "./population-history.js";
@@ -338,7 +339,7 @@ async function perform(calls: Calls, shards: Shards, population: PopulationIngre
       return budgetedScan(population.population, action, run, {
         page: async (scan, from) => {
           stepped();
-          const silent = run.silent();
+          const silent = waitEnds[scan.kind] === WaitEnd.NoInstance ? { silent: [] } : run.silent();
           const page = await shards.at(() => calls.askReceivers({ population: population.population, action: scan, from, openShards: shards.registry(), ...silent }));
           for (const place of page.heard ?? []) heard(silent.silent[place]!);
           if ("unanswered" in page) throw new ScanUnanswered(page.unanswered);
