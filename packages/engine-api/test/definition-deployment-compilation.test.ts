@@ -129,6 +129,9 @@ test("a caller compiles as unbound where nothing but the called process is wrong
   const alone = await compiled(testHost(), caller("Callee"));
   assert.ok(alone.status === EngineDefinitionCompilationStatus.Accepted);
   assert.deepEqual([alone.calledElsewhere, alone.unbound], [["Callee"], missing]);
+  const fixed = new TextEncoder().encode(new TextDecoder().decode(caller("Callee")).replace(`calledElement="Callee"`, `calledElement="Callee" camunda:calledElementBinding="deployment"`));
+  const own = await compileCaller({ host: testHost(), bytes: fixed, sourceId: "caller", profile: await cibProfile(), limits });
+  assert.equal(own.status, EngineDefinitionCompilationStatus.Rejected, "no called process on its way makes it a version");
   const bound = await compiled(await withCallee(), caller("Callee"));
   assert.ok(bound.status === EngineDefinitionCompilationStatus.Accepted);
   assert.deepEqual([bound.calledElsewhere, bound.unbound], [["Callee"], null]);

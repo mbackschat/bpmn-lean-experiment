@@ -5,7 +5,7 @@
  * what it was assembled for, which the population compares when the registration's turn comes (`AssembledFor`).
  */
 import {
-  CallBindingKind, UnboundCause, boundCalls, callAt, openCalls, programWithCalled, type BoundProgram, type KernelJson, type MessageHolder, type ProcessVersion, type RegisteredProgram,
+  CallBindingKind, UnboundCause, boundCalls, callAt, openCalls, programWithCalled, type BoundProgram, type KernelJson, type MessageHolder, type OpenCall, type ProcessVersion, type RegisteredProgram,
 } from "@bpmn-lean/bpmn-source";
 import type { Program } from "@bpmn-lean/kernel";
 import type { AssembledFor } from "@bpmn-lean/temporal-host/host";
@@ -32,12 +32,16 @@ export const declaredProcesses = ({ identity, processes }: Program): readonly st
   [...new Set([identity.processId, ...processes.map(({ definition }) => definition.key)])];
 export const callsOthers = (program: JsonValue): boolean => calledElsewhere(program).length > 0;
 
+/** Why a document has no program with the processes it calls; `ownDefect` where no other deployment can end that. */
+export type UnboundCaller = EngineFailure & Readonly<{ ownDefect?: true }>;
 export type CallerProgram = Readonly<{ program: JsonValue; assembledFor: AssembledFor }>;
 
 /** The program that `own`, decoded as `decoded`, registers with now, or why one of its Calls is bound to nothing. */
-export async function callerProgram(host: EngineHost, own: JsonValue, decoded: Program): Promise<CallerProgram | EngineFailure> {
+export async function callerProgram(host: EngineHost, own: JsonValue, decoded: Program): Promise<CallerProgram | UnboundCaller> {
   const calls = openCalls(own as KernelJson);
-  const ownKeys = [...new Set([decoded.identity.processId, ...decoded.processes.map(({ definition }) => definition.key)])];
+  const fixed = calls.find(({ binding }) => binding !== CallBindingKind.Latest);
+  if (fixed !== undefined) return { ...fixedBinding(decoded.identity.processId, fixed), ownDefect: true };
+  const ownKeys = declaredProcesses(decoded);
   const calledKeys = calledElsewhere(own);
   const { ordinals, newest } = await host.population.newestVersions([...new Set([...ownKeys, ...calledKeys])]);
   const newestOf = (key: string) => newest.find(([held]) => held === key);
@@ -47,9 +51,8 @@ export async function callerProgram(host: EngineHost, own: JsonValue, decoded: P
     const [deployment, given] = await Promise.all([host.population.registered(deploymentId), host.population.registeredVersions(deploymentId)]);
     return deployment === null || given === null ? null : { deploymentId, versions: given, program: deployment.program as KernelJson };
   }));
-  // An older version that is still there would be taken silently in place of the newest one. No fixed version is looked for at all.
-  const lost = found.find(([key, , deploymentId]) => calls.some((call) => call.key === key && call.binding === CallBindingKind.Latest) &&
-    !registered.some((each) => each?.deploymentId === deploymentId));
+  // An older version that is still there would be taken silently in place of the newest one.
+  const lost = found.find(([, , deploymentId]) => !registered.some((each) => each?.deploymentId === deploymentId));
   if (lost !== undefined) {
     return { code: engineCrossDeploymentCallCode,
       evidence: `The engine no longer has \`${lost[0]}\` version ${String(lost[1])}. Deploy \`${lost[0]}\` again, then \`${decoded.identity.processId}\`.` };
@@ -61,6 +64,13 @@ export async function callerProgram(host: EngineHost, own: JsonValue, decoded: P
 
 type Unbound = Extract<BoundProgram, { readonly unbound: UnboundCause }>;
 
+/** The refusal of a Call that names no newest version: only the document can end it, whatever is deployed. */
+function fixedBinding(caller: string, { key, binding }: OpenCall): EngineFailure {
+  return { code: engineCrossDeploymentCallCode, evidence: binding === CallBindingKind.Deployment
+    ? `\`${caller}\` calls \`${key}\` in its own deployment, but the file does not contain it. Put both into one file, or set the binding to \`latest\`.`
+    : `\`${caller}\` calls a fixed version of \`${key}\`. The engine can only call the newest one of another file. Set the binding to \`latest\`.` };
+}
+
 function unboundCall(caller: string, bound: Unbound): EngineFailure {
   const failure = (evidence: string): EngineFailure => ({ code: engineCrossDeploymentCallCode, evidence });
   if (bound.unbound === UnboundCause.Message) return failure(messageClash(caller, bound));
@@ -70,9 +80,7 @@ function unboundCall(caller: string, bound: Unbound): EngineFailure {
     case UnboundCause.Missing:
       return { code: calledProcessMissingCode, evidence: `\`${caller}\` calls the process ${called}, which is not deployed. Deploy ${called} first, then \`${caller}\` again.` };
     case UnboundCause.Binding:
-      return failure(bound.call.binding === CallBindingKind.Deployment
-        ? `\`${caller}\` calls ${called} in its own deployment, but the file does not contain it. Put both into one file, or set the binding to \`latest\`.`
-        : `\`${caller}\` calls a fixed version of ${called}. The engine can only call the newest one of another file. Set the binding to \`latest\`.`);
+      return fixedBinding(caller, bound.call);
     case UnboundCause.Namespace: {
       const which = bound.found === null ? "" : ` (version ${String(bound.found.version)})`;
       return failure(`The newest process ${called}${which} is in ${namespaceWords(bound.found?.namespace ?? null)}; ` +

@@ -119,11 +119,11 @@ async function ownProgram(host: EngineHost, request: EngineDeploymentRequest): P
   return JSON.parse(JSON.stringify(read.program)) as JsonValue;
 }
 
-test("a caller whose Call nothing answers is no version the engine can register, and says which process it names", async () => {
+test("a caller whose Call nothing answers tells why, and whether another deployment can end that", async () => {
   const host = testHost();
-  const failure = async (request: EngineDeploymentRequest) => {
+  const failure = async (request: EngineDeploymentRequest, status = EngineDeploymentStatus.CalledUnfit) => {
     const result = await registerEngineDeployment(request);
-    assert.equal(result.status, EngineDeploymentStatus.CalledUnfit, JSON.stringify(result));
+    assert.equal(result.status, status, JSON.stringify(result));
     return "failure" in result ? result.failure : assert.fail();
   };
   assert.equal((await failure(await order(host, 1))).code, "work.call.calledProcessMissing");
@@ -133,13 +133,13 @@ test("a caller whose Call nothing answers is no version the engine can register,
   const gone = await failure(await order(lost, 1));
   assert.equal(gone.code, "host.call.crossDeployment");
   assert.match(gone.evidence, /no longer has `Check` version 1/u);
-  const bound = await failure(await order(host, 1, { target: "t:Check", binding: "deployment" }));
+  const bound = await failure(await order(host, 1, { target: "t:Check", binding: "deployment" }), EngineDeploymentStatus.Unproducible);
   assert.equal(bound.code, "host.call.crossDeployment");
   assert.equal(bound.evidence, "`Order` calls `Check` in its own deployment, but the file does not contain it. Put both into one file, or set the binding to `latest`.");
-  // A fixed version is refused for its binding whatever became of the called process.
+  // No deployment of another file ends that, so it is the document's own defect, whatever became of the called process.
   const fixed = "`Order` calls a fixed version of `Check`. The engine can only call the newest one of another file. Set the binding to `latest`.";
   for (const at of [host, lost]) {
-    assert.equal((await failure(await order(at, 1, { target: `t:Check" camunda:calledElementVersion="1`, binding: "version" }))).evidence, fixed);
+    assert.equal((await failure(await order(at, 1, { target: `t:Check" camunda:calledElementVersion="1`, binding: "version" }), EngineDeploymentStatus.Unproducible)).evidence, fixed);
   }
   assert.deepEqual(await host.population.deploymentIds(), [1]);
   assert.equal(deploymentId(await registerEngineDeployment(await order(host, 1))), 2);

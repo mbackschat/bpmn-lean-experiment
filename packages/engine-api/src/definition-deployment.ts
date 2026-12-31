@@ -226,7 +226,10 @@ async function registerCaller(own: Registration, read: ReadDefinition): Promise<
   if (record !== null) return record.digest === programSha256(compiled) ? decided(record.answer) : await decidedWith(host, record.answer, files);
   for (let tries = 1; ; tries += 1) {
     const caller = await callerProgram(host, read.program, read.decoded);
-    if ("code" in caller) return { status: EngineDeploymentStatus.CalledUnfit, failure: caller };
+    if ("code" in caller) {
+      const { code, evidence, ownDefect } = caller;
+      return { status: ownDefect === true ? EngineDeploymentStatus.Unproducible : EngineDeploymentStatus.CalledUnfit, failure: { code, evidence } };
+    }
     const { program, assembledFor } = caller;
     const rejection = await callerRejection(host, read, caller);
     if (rejection !== null) {
@@ -409,8 +412,10 @@ export async function compileCaller(request: EngineDefinitionCompilationRequest 
   const rejection = await own();
   const [first, ...rest] = (rejection?.diagnostics ?? []).filter(({ code, element }) =>
     code !== calledProcessMissingCode || !openCalls(read.program as KernelJson).some((open) => open.element === element));
-  return rejection === null || first === undefined ? accepted(caller)
-    : { ...rejection, diagnostics: [first, ...rest, { code: caller.code, element: null, evidence: caller.evidence }] };
+  const { code, evidence, ownDefect } = caller;
+  if (first === undefined && ownDefect === true) return rejected(read.source, code, null, evidence);
+  return rejection === null || first === undefined ? accepted({ code, evidence })
+    : { ...rejection, diagnostics: [first, ...rest, { code, element: null, evidence }] };
 }
 
 /** How long an operation waits for an admission whose answer it can do without: classifying a refusal, and whatever is asked of a stored version. */
