@@ -18,6 +18,7 @@ import type {
   ProcessInstanceRepository,
   ProcessInstanceRepositoryQuery,
   FoundProcessInstance,
+  UnreadableProcessInstance,
   StoredProcessInstance,
 } from "./contracts.js";
 import type {
@@ -277,6 +278,7 @@ export class PostgresqlProcessInstanceRepository
 
   async search(
     queryValue: ProcessInstanceRepositoryQuery,
+    passOver?: (row: UnreadableProcessInstance) => void,
   ): Promise<ReadonlyArray<FoundProcessInstance>> {
     const query = snapshotRepositoryQuery(queryValue);
     const result = await this.#runtime.query({
@@ -320,7 +322,15 @@ export class PostgresqlProcessInstanceRepository
         ...(query.businessKey === undefined ? [] : [encodePostgresqlByteText(query.businessKey)]),
       ],
     });
-    return result.rows.map((row) => ({ ...decodeIdentityRow(row), takenUp: row.taken_up === true, released: readReleasedAt(row.released_at) }));
+    return result.rows.flatMap((row) => {
+      try {
+        return [{ ...decodeIdentityRow(row), takenUp: row.taken_up === true, released: readReleasedAt(row.released_at) }];
+      } catch (cause: unknown) {
+        if (passOver === undefined) throw cause;
+        passOver({ ordinal: requirePostgresqlSafeInteger(row, "ordinal", 1), processInstanceId: storedKey(row), cause });
+        return [];
+      }
+    });
   }
 }
 
@@ -354,6 +364,15 @@ function decodeRegistrationRow(row: PostgresqlRow): OperateProcessRegistration {
   } catch (error: unknown) {
     if (error instanceof ProcessInstanceStoredValueError) throw error;
     throw new ProcessInstanceStoredValueError(error);
+  }
+}
+
+/** The key a damaged row is stored under, for the log: its bytes in hexadecimal digits where they are no text. */
+function storedKey(row: PostgresqlRow): string {
+  try {
+    return requirePostgresqlByteText(row, "process_instance_id");
+  } catch {
+    return `bytes ${Buffer.from(row.process_instance_id as Uint8Array).toString("hex")}`;
   }
 }
 

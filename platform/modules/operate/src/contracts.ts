@@ -51,7 +51,8 @@ export interface ProcessInstanceRepository {
   takeUp(publication: ConfirmedProcessOperationsPublication, ended: boolean, lost: boolean): Promise<void>;
   /**
    * Returns at most `limit` rows newest-first below the optional ordinal. One of them that cannot be read is told to `passOver` instead,
-   * and without that the search fails; the shared store fails in both cases.
+   * and without that the search fails. A filter by definition finds a damaged row by any copy of its values in the local store, and by its
+   * columns alone in the shared one, which would else have to parse the identity of every instance that ever ran.
    */
   search(
     query: ProcessInstanceRepositoryQuery,
