@@ -394,7 +394,7 @@ test("a repeat of a stored completion that would not be accepted now is the same
   const asked = { ...request("approve", fields), shownVersions: versionsOf(current) };
   assert.equal(computeStructuredFormCompletion(task, current, asked).kind, "formValidationFailed");
   const stored = { submittedKeys: Object.keys(fields), submittedValues: [{ key: "agreed", value: { kind: "null" } },
-    { key: "resolution", value: { kind: "string", value: "approved" } }, ...Object.entries(fields).map(([key, value]) => ({ key, value: { kind: "string", value } }))] } as const;
+    { key: "resolution", value: { kind: "string", value: "approved" } }, ...Object.entries(fields).map(([key, value]) => ({ key, value: { kind: "string" as const, value } }))] } as const;
   const bytes = JSON.stringify(stored.submittedValues).length;
   assert.ok(bytes > 64_600 && bytes <= 65_536, String(bytes));
   assert.equal(repeatsStructuredCompletion(task, stored, asked), true);
