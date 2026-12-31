@@ -5,8 +5,9 @@
  * another once a release can. The rules in detail are simulated (`unconfirmed-delivery.test.ts`).
  *
  * The Message finds no Worker of its instance, so the server ends the first attempt after its minute. A start finds the release that
- * cannot begin the instance. Without any Worker of the engine a start asks no instance at all: the server refuses the Query for the
- * program after about half a minute (hosted run of 2026-12-31). Side by side the three wait only once.
+ * cannot begin the instance: its first attempt fails after 40 s, once the server counts the Workflow Task as failed, and each further
+ * one within milliseconds, so the name has to stay between two attempts. Without any Worker of the engine a start asks no instance at
+ * all: the server refuses the Query for the program after half a minute (hosted runs of 2026-12-31). Side by side the three wait only once.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -86,7 +87,7 @@ const seen = <T>(label: string, read: () => Promise<T>, done: (value: T) => bool
 const silentOf = (stands: readonly PopulationStand[]) => stands.flatMap((stand) => stand.cause === PopulationStandCause.InstanceSilent ? [stand] : []);
 const nameIn = async (population: PopulationClient) => silentOf((await population.standing()).stands);
 
-/** How the first attempt of the ingress's Activity `name` in `population` ended, once there is a second one, and after how long. */
+/** How the first attempt of the ingress's Activity `name` in `population` ended, once the second one is under way, and after how long. */
 async function firstOver(context: TestContext, population: string, name: string) {
   const ingress = environment.client.workflow.getHandle(populationIngressWorkflowId(population));
   const pendingOf = async () => (await ingress.describe()).raw.pendingActivities?.find(({ activityType }) => activityType?.name === name);
@@ -99,10 +100,10 @@ async function firstOver(context: TestContext, population: string, name: string)
 }
 
 /** The one instance that `population` names, once it does, without the time and the memo. */
-async function named(context: TestContext, population: PopulationClient) {
+async function named(context: TestContext, population: PopulationClient, withinMs = 40_000) {
   const began = performance.now();
   // Workers that just took over may replay the ingress for longer than such a question lasts; the limit of the wait still holds.
-  const stands = await seen("the name of the instance", () => nameIn(population).catch(() => []), (told) => told.length > 0, 40_000);
+  const stands = await seen("the name of the instance", () => nameIn(population).catch(() => []), (told) => told.length > 0, withinMs);
   context.diagnostic(`named after ${String(Math.round(performance.now() - began))} ms more`);
   assert.equal(stands.length, 1);
   const { asked, chain: { workflowId }, others, message } = stands[0]!;
@@ -183,8 +184,7 @@ describe("an instance that does not answer the ingress at the first attempt", { 
         const program = await startedBy("message", "N");
         assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "first", label: null, digest: "first", program }));
         publish(population, "m1", "N", "any");
-        await firstOver(context, queue, "startPopulation");
-        const { workflowId, ...told } = await named(context, population);
+        const { workflowId, ...told } = await named(context, population, 80_000);
         assert.deepEqual(told, { asked: "start", others: 0, message: { deploymentId: 1, messageId: "N" } });
         const events = await seen("a failed Task of the instance", () => eventsOf(workflowId), (held) => held.some((event) => event.workflowTaskFailedEventAttributes != null), 20_000);
         await leaves();
