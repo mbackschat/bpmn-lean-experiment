@@ -22,8 +22,8 @@ export type SilenceableServer = Readonly<{
   send: (...sent: Sent) => Promise<Answer>;
   deploy: (sourceId: string, profile: string, source: string | Uint8Array) => Promise<DeployedDefinitionVersion>;
   close: () => Promise<void>;
-  /** Closes the server and opens another one over the same data and the same engine, which gives a request `answerLimitMs`, by default as long as a server that nobody told. */
-  restart: (answerLimitMs?: number) => Promise<void>;
+  /** Closes the server and opens another one over the same data and the same engine, which gives a request `answerLimitMs` and asks for business keys every `businessKeyRoundEveryMs`, by default as a server that nobody told. */
+  restart: (answerLimitMs?: number, businessKeyRoundEveryMs?: number) => Promise<void>;
 }>;
 
 export const deploying = (sourceId: string, profile: string, source: string | Uint8Array): Sent =>
@@ -42,7 +42,7 @@ export async function withSilenceableServer(use: (server: SilenceableServer) => 
     runtime = null;
     await open?.close();
   };
-  const restart = async (answerLimitMs?: number): Promise<void> => {
+  const restart = async (answerLimitMs?: number, businessKeyRoundEveryMs?: number): Promise<void> => {
     await close();
     port = await allocatePort();
     runtime = await createPlatformServer({
@@ -52,7 +52,7 @@ export async function withSilenceableServer(use: (server: SilenceableServer) => 
         profiles, servedRequirements: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
       },
       fakeActorId: "demo-user", fakeActorGroups: ["reviewers", "operators"], operationsGroupId: "operators", maxWorkProcesses: 100, maxWorkTasks: 1_000,
-    }, { engineHostRuntime: (options) => engine.opened(options.earlierPublicationWaitMs), now: engine.now, reportInternalFailure: failures.reporter, ...(answerLimitMs === undefined ? {} : { answerLimitMs }) });
+    }, { engineHostRuntime: (options) => engine.opened(options.earlierPublicationWaitMs), now: engine.now, reportInternalFailure: failures.reporter, ...(answerLimitMs === undefined ? {} : { answerLimitMs }), ...(businessKeyRoundEveryMs === undefined ? {} : { businessKeyRoundEveryMs }) });
     await runtime.listen();
   };
   const send = (...sent: Sent) => request(port, ...sent);
