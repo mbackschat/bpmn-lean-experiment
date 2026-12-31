@@ -12,7 +12,8 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { createEngineHostRuntime } from "@bpmn-lean/engine-api";
+import { createEngineHostRuntime, engineRunningInstances, EngineListRefusedError } from "@bpmn-lean/engine-api";
+import type { EngineHost } from "@bpmn-lean/engine-api";
 import {
   FailureDiagnosis, decodeDefinitionDeployResult, decodeProcessInstanceStartResult, decodePublicIncidentSnapshot, decodeWorkTaskSnapshot, definitionVersionStartPath, incidentsPath, workTasksPath,
 } from "@bpmn-lean/platform-contracts";
@@ -41,6 +42,9 @@ const slowFrom = { shownMedianMs: 10_000, shownP95Ms: 20_000, listedP95Ms: 3_000
 const hiddenAtMostMs = 10_000;
 const seenWithinMs = 45_000;
 
+/** What a frontend of Temporal takes for one Namespace in a second and at once, where nobody sets it. */
+const listQuestionsPerSecond = 10;
+
 const model = `<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="Definitions" targetNamespace="urn:changes-in-the-lists">
   <process id="Looked" isExecutable="true"><startEvent id="Start"/>
@@ -60,7 +64,7 @@ before(async () => {
   await withDatabase(base, async (sql) => await sql(`CREATE DATABASE ${databaseName}`));
   await migrate(database);
   // The development server takes 100 questions a second to its list; a server as it is installed takes these 10.
-  temporal = await startTemporal(join(directory, "temporal.db"), ["--dynamic-config-value", "frontend.namespaceRPS.visibility=10"]);
+  temporal = await startTemporal(join(directory, "temporal.db"), ["--dynamic-config-value", `frontend.namespaceRPS.visibility=${String(listQuestionsPerSecond)}`]);
   await temporal.serve([mail]);
 });
 
@@ -74,17 +78,18 @@ after(async () => {
 });
 
 test("among 500 open instances a new one, a step and an incident show in the lists and on the page, and no list hides how old it is", async () => {
-  await withPlatform(database, temporal!, async (platform) => {
-    const deployed = await platform.ask("POST", "/api/v1/definitions?sourceId=looked.bpmn&semanticProfile=cibseven-2.2.0", { type: "application/bpmn+xml", content: model });
-    assert.equal(deployed.status, 201, JSON.stringify(deployed.body));
-    const result = decodeDefinitionDeployResult(deployed.body);
-    if (result.status !== "deployed") throw new Error(JSON.stringify(result));
+  const runtime = createEngineHostRuntime({
+    address: temporal!.address, tls: null, namespace: temporal!.namespace, taskQueue, connectTimeoutMs: 5_000, reportFailure: (error) => { console.error(error); },
+    served: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
+  });
+  try {
+    await requireListLimit(runtime.host);
+    await withPlatform(database, temporal!, async (platform) => {
+      const deployed = await platform.ask("POST", "/api/v1/definitions?sourceId=looked.bpmn&semanticProfile=cibseven-2.2.0", { type: "application/bpmn+xml", content: model });
+      assert.equal(deployed.status, 201, JSON.stringify(deployed.body));
+      const result = decodeDefinitionDeployResult(deployed.body);
+      if (result.status !== "deployed") throw new Error(JSON.stringify(result));
 
-    const runtime = createEngineHostRuntime({
-      address: temporal!.address, tls: null, namespace: temporal!.namespace, taskQueue, connectTimeoutMs: 5_000, reportFailure: (error) => { console.error(error); },
-      served: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
-    });
-    try {
       const steps = new WatchedSteps(platform, runtime.host, taskQueue, result.definition);
       const filled = await startAndFind(platform, "first", firstInstances, 0);
       for (const id of filled.ids) steps.add(id);
@@ -110,11 +115,26 @@ test("among 500 open instances a new one, a step and an incident show in the lis
       assert.ok(!written.includes(FailureDiagnosis.InstanceListRefused), "Temporal had room for each look of the recovery Worker");
       if (written.includes(FailureDiagnosis.InstanceListSlow)) warn("a look at Temporal's list was too slow for the permitted age");
       told("incidents", { all: failing.length, afterMs: Math.round(performance.now() - from) });
-    } finally {
-      await runtime.close();
-    }
-  });
+    });
+  } finally {
+    await runtime.close();
+  }
 });
+
+/**
+ * Asks Temporal's list more often at once than the limit lets through. Without a refusal the limit is not in force, as where the development
+ * server kept its own of 100, and all that is measured here would say nothing of a server as it is installed.
+ */
+async function requireListLimit(host: EngineHost): Promise<void> {
+  const answers = await Promise.allSettled(Array.from({ length: 4 * listQuestionsPerSecond }, async () => await engineRunningInstances(host, null, Date.now() + 10_000)));
+  const failures = answers.flatMap((answer) => answer.status === "rejected" ? [answer.reason as unknown] : []);
+  const refused = failures.filter((reason) => reason instanceof EngineListRefusedError).length;
+  if (refused < failures.length) throw new AggregateError(failures, "a question to Temporal's list failed other than for its limit");
+  told("questions to Temporal's list at once", { asked: answers.length, refused });
+  assert.ok(refused > 0, `the limit of ${String(listQuestionsPerSecond)} questions a second to Temporal's list is not in force`);
+  // The allowance is full again after a second.
+  await delay(2_000);
+}
 
 /** Starts `count` instances, one after the other in each of up to `startsAtOnce` lanes with `pauseMs` between two, and waits until the list has the task of each. */
 async function startAndFind(platform: Platform, name: string, count: number, pauseMs: number) {
