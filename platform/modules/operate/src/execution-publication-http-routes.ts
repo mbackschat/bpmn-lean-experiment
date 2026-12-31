@@ -224,7 +224,7 @@ function projectedPageResponse(
     case PostgresqlProjectionReadKind.NotFound:
       return notFound();
     case PostgresqlProjectionReadKind.Unavailable:
-      return publicationUnavailable();
+      return publicationUnavailable(result.why);
   }
 }
 
@@ -238,7 +238,7 @@ function projectedExportResponse(
     case PostgresqlProjectionReadKind.NotFound:
       return notFound();
     case PostgresqlProjectionReadKind.Unavailable:
-      return publicationUnavailable();
+      return publicationUnavailable(result.why);
   }
 }
 
@@ -351,11 +351,11 @@ function notFound(): Response {
   );
 }
 
-function publicationUnavailable(): Response {
+function publicationUnavailable(why: string = ExecutionPublicationUnavailableMessage): Response {
   return errorResponse(
     503,
     PublicApiErrorCode.ExecutionPublicationUnavailable,
-    ExecutionPublicationUnavailableMessage,
+    why,
   );
 }
 

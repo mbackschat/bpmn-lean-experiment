@@ -192,6 +192,12 @@ test("reports the failure behind an unavailable aggregate and keeps it from the 
   }
 });
 
+test("says why there are no metrics where the platform knows it", async () => {
+  const routes = permittedRoutes(async () => ({ kind: "unavailable", reason: "flowNodeMetricsUnavailable", why: "There are too many." }));
+  const response = await routes.handle(new Request(route));
+  assert.deepEqual([response?.status, await response?.json()], [503, { error: { code: "flowNodeMetricsUnavailable", message: "There are too many." } }]);
+});
+
 test("admits only bodyless GET on the canonical route", async () => {
   const routes = permittedRoutes(async () => null);
   assert.equal((await routes.handle(new Request(route, { method: "POST" })))?.status, 405);

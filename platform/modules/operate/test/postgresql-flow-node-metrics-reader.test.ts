@@ -71,6 +71,17 @@ test("the metrics count an instance whose execution went on as it was at the rev
   assert.equal(await read({ observation: "closed", execution_head_revision: "2" }), "unavailable", "its end is not stored yet");
 });
 
+test("the metrics say why there are none", async () => {
+  const why = async (rows: readonly Row[]) => {
+    const read = await new PostgresqlFlowNodeMetricsReader({ runtime: { query: async () => ({ rows }) } as never, maxAgeMs: 1_000 }).read(instance.definition);
+    return read.kind === "unavailable" ? read.why : read.kind;
+  };
+  const old = "The state of at least one open Process instance of this version was last confirmed 99 seconds ago, and none older than 1 second is shown.";
+  assert.equal(await why([{ ...finished, ...running, now_epoch_ms: "99900" }]), old);
+  assert.equal(await why(Array.from({ length: 1_001 }, () => finished)), "This version has more than 1000 Process instances that are open or not yet counted, and the metrics take no more.");
+  assert.equal(await why([{ ...finished, registration_count: "2" }]), undefined, "damage is reported to the log alone");
+});
+
 const noOccurrences = { occurrence_status: null, occurrence_head_revision: null, occurrence_producer_head_revision: null };
 /** A registration whose execution and steps were never read. */
 const unread: Row = { ...finished, ...noOccurrences, contribution_json: null, observation: "active", execution_status: null,

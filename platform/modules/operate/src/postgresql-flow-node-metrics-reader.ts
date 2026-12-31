@@ -20,7 +20,7 @@ import { historyConfirmedAtSql } from "@bpmn-lean/platform-recovery-runtime";
 import {
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
-import { unavailableFlowNodeMetrics } from "./flow-node-metrics-aggregation-service.js";
+import { tooManyForMetrics, unavailableFlowNodeMetrics } from "./flow-node-metrics-aggregation-service.js";
 import type { FlowNodeMetricsAnswer } from "./flow-node-metrics-aggregation-service.js";
 import { FlowNodeMetricsTally, noStepTotals } from "./flow-node-metrics-tally.js";
 import type { StepTotals } from "./flow-node-metrics-tally.js";
@@ -45,6 +45,8 @@ import type { StepContribution } from "./step-contribution.js";
 
 /** How many instances that the totals do not hold one statistics answer takes. */
 export const maximumOpenStoredInstances = 1_000;
+const oneOpen = "at least one open Process instance of this version";
+const notWhole = "The platform has not read the whole history of at least one Process instance of this version yet.";
 
 /** Configuration for one exact-definition PostgreSQL metrics reader. */
 export type PostgresqlFlowNodeMetricsReaderOptions = Readonly<{
@@ -109,7 +111,7 @@ export function flowNodeMetricsAnswer(
 ): FlowNodeMetricsAnswer | ProjectionRead<FlowNodeMetricsResult> {
   return read.kind === PostgresqlProjectionReadKind.Available
     ? read.read
-    : unavailableFlowNodeMetrics("cause" in read ? read.cause : undefined);
+    : unavailableFlowNodeMetrics(read.kind === PostgresqlProjectionReadKind.Unavailable ? read : {});
 }
 
 const { contributions, population, steps } = postgresqlStepStatisticsTables;
@@ -230,7 +232,7 @@ function decodeMetricsRead(
   const everLost = populationHead - nonnegative(first.registration_count);
   if (everLost < 0) throw new TypeError("metrics population control drifted");
   const open = first.registration_ordinal === null ? [] : rows;
-  if (open.length > maximumOpenStoredInstances) return unavailableProjectionRead();
+  if (open.length > maximumOpenStoredInstances) return { kind: PostgresqlProjectionReadKind.Unavailable, why: tooManyForMetrics(maximumOpenStoredInstances) };
   const totals = decodeTotals(first);
   // The totals go on counting an instance whose record is lost, also beside itself once it is registered again.
   const withoutRecord = totals.instances + open.length - nonnegative(first.exact_population_count);
@@ -248,12 +250,12 @@ function decodeMetricsRead(
   let observedAfterEpochMs = nowEpochMs;
   for (const { registration, contribution, row } of members) {
     if (registration.observation === "indeterminate") {
-      throw new ProjectionNotCurrentError("indeterminate registration cannot prove metrics coverage");
+      throw new ProjectionNotCurrentError("Nobody knows whether one of the Process instances of this version is still open.");
     }
     if (contribution === null) {
-      if (!stepsWereNeverRead(row)) throw new ProjectionNotCurrentError("metrics projection pair is not complete and aligned");
+      if (!stepsWereNeverRead(row)) throw new ProjectionNotCurrentError(notWhole);
       // Nothing is known of it since its registration, so that is how old the answer is, and its age limit is the answer's.
-      observedAfterEpochMs = Math.min(observedAfterEpochMs, requireConfirmedState(row.registered_at_epoch_ms, nowEpochMs, maxAgeMs));
+      observedAfterEpochMs = Math.min(observedAfterEpochMs, requireConfirmedState(row.registered_at_epoch_ms, nowEpochMs, maxAgeMs, oneOpen));
       tally.addUnread();
       continue;
     }
@@ -321,12 +323,12 @@ function requireCurrentSteps(
     row.execution_head_revision === null || nonnegative(row.execution_head_revision) < headRevision ||
     [row.occurrence_head_revision, row.occurrence_producer_head_revision].some((head) => head === null || nonnegative(head) !== headRevision)
   ) {
-    throw new ProjectionNotCurrentError("metrics steps are not whole at the revision they were counted at");
+    throw new ProjectionNotCurrentError(notWhole);
   }
   if (registration.observation === "closed" && nonnegative(row.execution_head_revision) === headRevision) {
-    throw new ProjectionNotCurrentError("closed metrics projection pair is not terminal");
+    throw new ProjectionNotCurrentError(notWhole);
   }
-  return requireConfirmedState(row.confirmed_at_epoch_ms, nowEpochMs, maxAgeMs);
+  return requireConfirmedState(row.confirmed_at_epoch_ms, nowEpochMs, maxAgeMs, oneOpen);
 }
 
 function requireExactRegistration(

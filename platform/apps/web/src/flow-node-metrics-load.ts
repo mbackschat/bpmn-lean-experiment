@@ -1,11 +1,18 @@
-import { FlowNodeMetricsResultKind } from "@bpmn-lean/platform-contracts";
+import { FlowNodeMetricsResultKind, FlowNodeMetricsUnavailableMessage, PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion, FlowNodeMetricsSnapshot } from "@bpmn-lean/platform-contracts";
 
 import type { Aging } from "./answer-age.ts";
 import { snapshotExactDefinition } from "./exact-definition.ts";
+import { FlowNodeMetricsApiError } from "./flow-node-metrics-api.ts";
 import type { FlowNodeMetricsApi } from "./flow-node-metrics-api.ts";
 import { useKeptReading } from "./kept-reading.ts";
 import type { KeptReading } from "./kept-reading.ts";
+
+/** What the server said of why there are no metrics, `null` where it said no more than that. */
+export function whyNoMetrics({ failure, isRefused }: Pick<KeptReading<object>, "failure" | "isRefused">): string | null {
+  const isTold = isRefused || (failure instanceof FlowNodeMetricsApiError && failure.code === PublicApiErrorCode.FlowNodeMetricsUnavailable);
+  return failure === null || !isTold || failure.message === FlowNodeMetricsUnavailableMessage ? null : failure.message;
+}
 
 /** The metrics of one exact version, read anew whenever the reader comes to them, since its instances go on meanwhile. */
 export function useFlowNodeMetrics(

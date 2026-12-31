@@ -47,11 +47,12 @@ export interface FlowNodeMetricsDefinitionResolver {
 
 /**
  * An aggregate, or that there is none. `cause` is set only when a failure nobody expects is behind that, not for an
- * engine that has no answer yet or a population over the limit; the HTTP boundary reports it.
+ * engine that has no answer yet or a population over the limit; the HTTP boundary reports it. `why` is one sentence for whoever asked,
+ * where the reason is known and is no such failure.
  */
 export type FlowNodeMetricsAnswer =
   | Extract<FlowNodeMetricsResult, { kind: typeof FlowNodeMetricsResultKind.Available }>
-  | Extract<FlowNodeMetricsResult, { kind: typeof FlowNodeMetricsResultKind.Unavailable }> & Readonly<{ cause?: unknown }>;
+  | Extract<FlowNodeMetricsResult, { kind: typeof FlowNodeMetricsResultKind.Unavailable }> & Readonly<{ cause?: unknown; why?: string }>;
 
 export type FlowNodeMetricsAggregationServiceOptions = Readonly<{
   definitions: FlowNodeMetricsDefinitionResolver;
@@ -77,16 +78,16 @@ export class FlowNodeMetricsAggregationService {
     const beganAtMs = (this.options.now ?? Date.now)();
     try {
       const { totals, open } = await this.options.statistics.cut(definition);
-      if (open.length > maximumOpenInstances) return unavailableFlowNodeMetrics();
+      if (open.length > maximumOpenInstances) return unavailableFlowNodeMetrics({ why: tooManyForMetrics(maximumOpenInstances) });
       const tally = new FlowNodeMetricsTally(totals);
       for (const registration of open) {
         const read = await this.#read(registration, beganAtMs);
-        if ("unavailable" in read) return unavailableFlowNodeMetrics(read.unavailable);
+        if ("unavailable" in read) return unavailableFlowNodeMetrics({ cause: read.unavailable });
         tally.add(read);
       }
       return tally.result(definition);
     } catch (error: unknown) {
-      return unavailableFlowNodeMetrics(error);
+      return unavailableFlowNodeMetrics({ cause: error });
     }
   }
 
@@ -133,10 +134,15 @@ export class FlowNodeMetricsAggregationService {
   }
 }
 
-export function unavailableFlowNodeMetrics(cause?: unknown): FlowNodeMetricsAnswer {
+export function tooManyForMetrics(limit: number): string {
+  return `This version has more than ${String(limit)} Process instances that are open or not yet counted, and the metrics take no more.`;
+}
+
+export function unavailableFlowNodeMetrics({ cause, why }: Readonly<{ cause?: unknown; why?: string }>): FlowNodeMetricsAnswer {
   return {
     kind: FlowNodeMetricsResultKind.Unavailable,
     reason: "flowNodeMetricsUnavailable",
     ...(cause === undefined ? {} : { cause }),
+    ...(why === undefined ? {} : { why }),
   };
 }

@@ -183,7 +183,7 @@ test("makes 101 members unavailable before any gateway call", async () => {
     });
     assert.deepEqual(
       await service.get({ processId: definition.processId, version: 7 }),
-      { kind: "unavailable", reason: "flowNodeMetricsUnavailable" },
+      { kind: "unavailable", reason: "flowNodeMetricsUnavailable", why: "This version has more than 100 Process instances that are open or not yet counted, and the metrics take no more." },
     );
     assert.equal(gatewayCalls, 0);
   });

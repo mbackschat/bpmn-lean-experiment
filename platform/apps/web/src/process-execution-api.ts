@@ -60,8 +60,9 @@ export class ProcessExecutionApiError extends Error {
 }
 
 export class ProcessExecutionUnavailableError extends Error {
-  constructor() {
-    super(ExecutionPublicationUnavailableMessage);
+  /** `message` is the server's reason, where it gave one. */
+  constructor(message: string = ExecutionPublicationUnavailableMessage) {
+    super(message);
     this.name = "ProcessExecutionUnavailableError";
   }
 }
@@ -226,12 +227,8 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
         { cause },
       );
     }
-    if (
-      response.status === 503 &&
-      decoded.error.code === "executionPublicationUnavailable" &&
-      decoded.error.message === ExecutionPublicationUnavailableMessage
-    ) {
-      throw new ProcessExecutionUnavailableError();
+    if (response.status === 503 && decoded.error.code === "executionPublicationUnavailable") {
+      throw new ProcessExecutionUnavailableError(decoded.error.message);
     }
     throw new ProcessExecutionApiError(
       response.status,

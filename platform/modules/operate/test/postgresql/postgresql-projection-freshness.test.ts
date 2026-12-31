@@ -18,6 +18,7 @@ import {
 import type {
   OperateProcessRegistration,
 } from "@bpmn-lean/platform-operate";
+import type { PostgresqlProjectionRead } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import {
@@ -264,9 +265,7 @@ if (baseUrl === undefined) {
     const change = async (sql: string): Promise<void> => {
       await runtime.query({ text: `${sql} WHERE process_instance_id = $1`, values: [candidateKey(exact)] });
     };
-    const isQuiet = async (label: string): Promise<void> => {
-      assert.deepEqual(await reader.export(processInstanceId), { kind: PostgresqlProjectionReadKind.Unavailable }, label);
-    };
+    const isQuiet = async (label: string): Promise<void> => { requireQuiet(await reader.export(processInstanceId), label); };
     const isLoud = async (read: Promise<Readonly<{ kind: unknown; cause?: unknown }>>, label: string): Promise<void> => {
       const { kind, cause } = await read;
       assert.equal(kind, PostgresqlProjectionReadKind.Unavailable, label);
@@ -352,7 +351,7 @@ if (baseUrl === undefined) {
     await forgetReadings(runtime);
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 60_000 });
     const metrics = new PostgresqlFlowNodeMetricsReader({ runtime, maxAgeMs: 60_000 });
-    assert.deepEqual(await reader.export(exact.instance.processInstanceId), { kind: PostgresqlProjectionReadKind.Unavailable });
+    requireQuiet(await reader.export(exact.instance.processInstanceId), "nobody has read it since");
     assert.equal((await metrics.read(exact.instance.definition)).kind, PostgresqlProjectionReadKind.Unavailable);
 
     await observeExecution(runtime, exact, noSuffixExecutionPage());
@@ -369,7 +368,7 @@ if (baseUrl === undefined) {
     await observeExecution(runtime, exact, completedPage());
     await forgetReadings(runtime);
     const reader = new PostgresqlExecutionProjectionReader({ runtime, maxAgeMs: 1 });
-    assert.deepEqual(await reader.export(exact.instance.processInstanceId), { kind: PostgresqlProjectionReadKind.Unavailable }, "its occurrences lag");
+    requireQuiet(await reader.export(exact.instance.processInstanceId), "its occurrences lag");
     assert.deepEqual(await unsettledHistories(runtime), [exact.instance.processInstanceId]);
 
     await observeOccurrence(runtime, exact, occurrenceSecondPage());
@@ -593,6 +592,11 @@ function noSuffixOccurrencePage(): FlowNodeOccurrencePage {
     pageThroughRevision: initial.headRevision,
     batches: [],
   };
+}
+
+/** Not shown for a reason that whoever asked is told, and nobody else. */
+function requireQuiet(read: PostgresqlProjectionRead<unknown>, label: string): void {
+  assert.ok(read.kind === PostgresqlProjectionReadKind.Unavailable && !("cause" in read) && read.why !== undefined, label);
 }
 
 /** What follows the fixtures' two batches until the instance holds `count`, each later one of a single revision. */

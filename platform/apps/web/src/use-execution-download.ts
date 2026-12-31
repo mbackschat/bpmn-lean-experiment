@@ -3,12 +3,14 @@ import { useEffect, useMemo, useState } from "react";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { LatestRequest } from "./latest-request.ts";
-import { downloadExecutionPublication } from "./process-execution-api.ts";
+import { downloadExecutionPublication, ProcessExecutionUnavailableError } from "./process-execution-api.ts";
 import type { ProcessExecutionApi } from "./process-execution-api.ts";
 
 export type ExecutionDownload = Readonly<{
   /** The last download brought no file, for whatever reason. */
   hasFailed: boolean;
+  /** The server's reason for that, `null` where it gave none. */
+  why: string | null;
   isPending: boolean;
   start: () => void;
   /** Ends the download under way without a word. */
@@ -25,13 +27,13 @@ export function useExecutionDownload(
   isActive: boolean,
 ): ExecutionDownload {
   const [isPending, setPending] = useState(false);
-  const [hasFailed, setHasFailed] = useState(false);
+  const [failure, setFailure] = useState<Readonly<{ why: string | null }> | null>(null);
   const requests = useMemo(() => new LatestRequest(), []);
 
   function drop(): void {
     requests.invalidate();
     setPending(false);
-    setHasFailed(false);
+    setFailure(null);
   }
 
   // The panel ends its client's requests when the reader leaves, so a later answer is no failure of the export.
@@ -40,16 +42,16 @@ export function useExecutionDownload(
   async function start(): Promise<void> {
     const generation = requests.begin();
     setPending(true);
-    setHasFailed(false);
+    setFailure(null);
     try {
       const exact = await api.getExport(instance);
       if (requests.isCurrent(generation)) downloadExecutionPublication(exact);
-    } catch {
-      if (requests.isCurrent(generation)) setHasFailed(true);
+    } catch (cause: unknown) {
+      if (requests.isCurrent(generation)) setFailure({ why: cause instanceof ProcessExecutionUnavailableError ? cause.message : null });
     } finally {
       if (requests.isCurrent(generation)) setPending(false);
     }
   }
 
-  return { hasFailed, isPending, start: () => { void start(); }, drop };
+  return { hasFailed: failure !== null, why: failure?.why ?? null, isPending, start: () => { void start(); }, drop };
 }

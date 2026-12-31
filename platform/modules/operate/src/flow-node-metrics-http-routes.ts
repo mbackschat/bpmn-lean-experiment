@@ -96,7 +96,7 @@ export class FlowNodeMetricsHttpRoutes {
           return metricsResponse(result, read);
         case FlowNodeMetricsResultKind.Unavailable:
           if (result.cause !== undefined) this.#report(request, result.cause);
-          return metricsUnavailable();
+          return metricsUnavailable(result.why);
       }
       throw new TypeError("the flow-node metrics aggregate returned an unsupported result kind");
     } catch (error: unknown) {
@@ -181,11 +181,11 @@ function notFound(): Response {
   );
 }
 
-function metricsUnavailable(): Response {
+function metricsUnavailable(why: string = FlowNodeMetricsUnavailableMessage): Response {
   return errorResponse(
     503,
     PublicApiErrorCode.FlowNodeMetricsUnavailable,
-    FlowNodeMetricsUnavailableMessage,
+    why,
   );
 }
 

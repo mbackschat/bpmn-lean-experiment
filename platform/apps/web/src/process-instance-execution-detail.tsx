@@ -394,7 +394,7 @@ export function ExecutionOverview({
   instance,
   publication,
 }: Readonly<{
-  download: Pick<ExecutionDownload, "hasFailed" | "isPending" | "start">;
+  download: Pick<ExecutionDownload, "hasFailed" | "why" | "isPending" | "start">;
   instance: PublicProcessInstanceIdentity;
   publication: ExecutionPublicationExport;
 }>) {
@@ -434,7 +434,7 @@ export function ExecutionOverview({
       </div>
       {download.hasFailed ? (
         <p className={styles.error} role="alert">
-          The execution history was not downloaded. What this page shows is not affected, and you can read the history in the
+          The execution history was not downloaded. {download.why === null ? null : `${download.why} `}What this page shows is not affected, and you can read the history in the
           History tab. Try the download again later. For a very long history it may fail each time.
         </p>
       ) : null}

@@ -65,7 +65,7 @@ export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
  *
  * `page` and `export` return `NotFound` only when the exact registered instance is absent.
  * Everything else that cannot be served fails closed as `Unavailable`. It carries no cause where a later observation ends
- * it: a projection that is absent, behind, or confirmed too long ago (`requireConfirmedState`). It carries one where nothing does: a stored gap, a row no writer leaves, a lost batch or
+ * it, but says why: a projection that is absent, behind, or confirmed too long ago (`requireConfirmedState`). It carries one where nothing does: a stored gap, a row no writer leaves, a lost batch or
  * record, or drift between redundant values. That is judged first, so it is reported also while the projection is not
  * current. An `ExecutionPublicationCursorError` blames the caller, so it needs a cursor past the
  * head or a whole retained batch around it. PostgreSQL query failures propagate as infrastructure failures. Successful
@@ -260,7 +260,7 @@ function decodeRead(
     const registrationCount = nonnegative(first.registration_count, "registration count");
     if (registrationCount > populationHead) throw new TypeError("projection population control drifted");
     // Whether it is one of those whose record is lost, nobody can tell. The incident list reports the loss.
-    if (nonnegative(first.lost_records, "lost records") > 0) throw new ProjectionNotCurrentError("the instance may be one whose record is lost");
+    if (nonnegative(first.lost_records, "lost records") > 0) throw new ProjectionNotCurrentError("Records of Process instances are lost, and this one may be among them.");
     return { kind: PostgresqlProjectionReadKind.NotFound };
   }
   const instance = decodeExactRegistration(first, populationHead);
@@ -294,19 +294,19 @@ function decodeRead(
   // So are the batches: damage to what the statement selected lasts, however old the projection or behind it is.
   const { batches, gaps, throughRevision, refusesCursor } = decodeSelection(
     rows, identity, request, exported, first.head_revision === null ? 0 : nonnegative(first.head_revision, "execution head"));
-  if (execution === null) throw new ProjectionNotCurrentError("the instance has no execution projection to read");
-  if (occurrence === null && !lost) throw new ProjectionNotCurrentError("the instance has no occurrence projection to read");
+  if (execution === null) throw new ProjectionNotCurrentError("The platform has not read this Process instance yet.");
+  if (occurrence === null && !lost) throw new ProjectionNotCurrentError("The platform has not read the steps of this Process instance yet.");
   const { headRevision } = execution;
   // Recovery takes no occurrence page over that knows of a later head than the execution it retains.
   if (occurrence !== null && occurrence.producerHeadRevision > headRevision) throw new TypeError("occurrence head passed the execution head");
   if (current === null || !execution.whole || (occurrence !== null && (!occurrence.whole || occurrence.headRevision !== headRevision))) {
-    throw new ProjectionNotCurrentError("the projections have not reached one head yet");
+    throw new ProjectionNotCurrentError("The platform has not read the whole history of this Process instance yet.");
   }
   const isReleased = first.status === ExecutionPublicationProjectionStatus.Released;
   const terminal = first.observation === "closed" && (isReleased || isOver(current));
-  const observedAfterEpochMs = terminal ? nowEpochMs : requireConfirmedState(first.confirmed_at_epoch_ms, nowEpochMs, maxAgeMs);
+  const observedAfterEpochMs = terminal ? nowEpochMs : requireConfirmedState(first.confirmed_at_epoch_ms, nowEpochMs, maxAgeMs, "this Process instance");
   if (terminal && !lost && current.stopped === undefined && nonnegative(first.occurrence_open_count, "open occurrence count") !== 0) {
-    throw new ProjectionNotCurrentError("terminal occurrence projection retains an open occurrence");
+    throw new ProjectionNotCurrentError("This Process instance has ended, and the platform has not read the end of each of its steps yet.");
   }
   if (refusesCursor) throw new ExecutionPublicationCursorError();
   const shown = withRelease(current, isReleased);

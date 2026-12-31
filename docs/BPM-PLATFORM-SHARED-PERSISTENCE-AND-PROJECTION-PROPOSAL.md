@@ -194,7 +194,7 @@ Bpmn-Projection-Max-Age-Ms: <positive safe integer>
 
 The Work list and the incident list are never all or nothing, as [PD6](REWRITE-2-PROPOSAL.md#operating-product-2-at-scale-t27t33-t36-t38-t40) demands. Above the maximum age they are answered with their age ([rule](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is)), after an update with what has been read by then, and with damaged rows without the instances these belong to, which are told as unreadable. The three headers stay as they are, so a caller sees by them alone that the age is above the bound. Only where no recovery Worker has read anything yet, neither an instance nor Temporal's list, is such a list unavailable.
 
-For every other endpoint: if one required projection is missing, unavailable or corrupt, or the age bound is exceeded, the endpoint retains its current fail-closed unavailable result. It may enqueue or raise the priority of background work, but the HTTP request never waits for or directly performs a population Query sweep.
+For every other endpoint: if one required projection is missing, unavailable or corrupt, or the age bound is exceeded, the endpoint retains its current fail-closed unavailable result. Where the statement that was read tells the reason and nothing is damaged, the 503 of the page of an instance, its export and the step metrics says it in one sentence as its `message`, and the web application shows it: how long ago the state was confirmed and how old it may be, that it was not read whole yet, or that a version has more instances than the metrics take. Damage is told to the log alone. The endpoint may enqueue or raise the priority of background work, but the HTTP request never waits for or directly performs a population Query sweep.
 
 ### Instances somebody looks at
 
@@ -283,8 +283,9 @@ No number of open instances takes a list away. What grows with it is the time un
 | Instances with an Activity under way | about 2,500, from where each is read less often than every 30 seconds (derived) | the incident list says that a part of it is older than permitted; an incident shows after up to a minute |
 | The first reading of a long history | 100 batches at a time | the lists have the instance at once, its page only when all is read |
 | A step that Temporal's list lacks without a sign | [one turn through all instances](#the-turn-through-all-instances) | a new task or incident is missing for so long; only the quiet line since when every instance was asked itself says that this can be |
-| Open instances of one definition version | 1,000 | the [step metrics](#stored-sums-of-the-step-metrics) of the version are unavailable |
-| Two recovery Workers with one Worker of the engine | [no gain](../platform/apps/recovery-worker/README.md) | the lists are no newer, and the engine has more to answer |
+| Open instances of one definition version | 1,000 | the [step metrics](#stored-sums-of-the-step-metrics) of the version are unavailable and say why |
+| Open Incidents pages | none; with 5,000 open instances each reads the list about every 6 to 11 seconds and not every 30, 5 at the soonest, so that it is new before the last answer becomes too old (derived) | nothing: one server reads the list from the database once in about two seconds at most, however many pages ask it |
+| Two recovery Workers with one Worker of the engine | [no gain: the second is for failure](../platform/apps/recovery-worker/README.md), and one look confirms fewer instances in time | the lists are no newer, and the engine has more to answer |
 | The list itself | Temporal's SQLite visibility store | another store is unproven: its delay may be longer, and then the lists grow old and say so |
 
 ##### How many instances a look confirms

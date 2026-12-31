@@ -10,6 +10,7 @@ import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contract
 import { OperatorAuditApiError } from "../src/operator-audit-api.ts";
 import type { OperatorAuditDownload } from "../src/operator-audit-api.ts";
 import type { ExecutionPublicationDownload } from "../src/process-execution-api.ts";
+import { ProcessExecutionUnavailableError } from "../src/process-execution-api.ts";
 import { useExecutionDownload } from "../src/use-execution-download.ts";
 import { useOperatorHistory } from "../src/use-operator-history.ts";
 import { createQueryClient } from "../src/query-client.ts";
@@ -39,12 +40,14 @@ test("a download under way when the reader leaves is dropped, tells nothing late
   asked[1]!.reject(new Error("refused"));
   await page.settle();
   page.draw();
-  assert.deepEqual([page.result.hasFailed, page.result.isPending], [true, false], "the hook tells it, and nothing else of the page hears of it");
+  assert.deepEqual([page.result.hasFailed, page.result.why, page.result.isPending], [true, null, false], "the hook tells it, and nothing else of the page hears of it");
   page.result.start();
   page.draw();
   assert.equal(page.result.hasFailed, false, "a new download begins without the note of the last");
-  asked[2]!.reject(new Error("refused again"));
+  asked[2]!.reject(new ProcessExecutionUnavailableError("It is too old."));
   await page.settle();
+  page.draw();
+  assert.deepEqual([page.result.hasFailed, page.result.why], [true, "It is too old."]);
   look(false);
   look(true);
   assert.equal(page.result.hasFailed, false, "what failed before the reader left is no news at the return");

@@ -15,7 +15,7 @@ import { DefinitionDiagram } from "./definition-diagram.tsx";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import type { FlowNodeMetricsApi } from "./flow-node-metrics-api.ts";
 import { sameExactDefinition } from "./exact-definition.ts";
-import { useFlowNodeMetrics } from "./flow-node-metrics-load.ts";
+import { useFlowNodeMetrics, whyNoMetrics } from "./flow-node-metrics-load.ts";
 import {
   FlowNodeMetricMode,
   missingStepsText,
@@ -47,6 +47,7 @@ export function FlowNodeMetricsPanel({
   // They stand with their version, because another one has a diagram of its own, which tells later what it lacks.
   const [missing, setMissing] = useState<Readonly<{ of: DeployedDefinitionVersion; elementIds: readonly string[] }> | null>(null);
   const missingElementIds = missing !== null && sameExactDefinition(missing.of, definition) ? missing.elementIds : [];
+  const why = whyNoMetrics({ failure, isRefused });
   const loadState = shown !== null ? "available" : failure === null ? "loading" : "unavailable";
   const projection = useMemo(() => shown === null ? null : projectFlowNodeMetrics(shown, mode), [shown, mode]);
   const missingSteps = useId();
@@ -104,10 +105,10 @@ export function FlowNodeMetricsPanel({
 
       {loadState === "unavailable" ? (
         <div className={styles.unavailable}>
-          <p ref={unavailableAlert} tabIndex={-1} role="alert" {...(isRefused ? { "aria-describedby": refusal } : {})}>
+          <p ref={unavailableAlert} tabIndex={-1} role="alert" {...(why === null ? {} : { "aria-describedby": refusal })}>
             Process metrics are unavailable.
           </p>
-          {isRefused ? <p id={refusal}>{failure?.message}</p> : null}
+          {why === null ? null : <p id={refusal}>{why}</p>}
           <Button variant={ButtonVariant.Secondary} onPress={readNow}>Retry</Button>
         </div>
       ) : null}

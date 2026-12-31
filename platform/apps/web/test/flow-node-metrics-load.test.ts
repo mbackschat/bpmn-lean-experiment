@@ -2,14 +2,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { FlowNodeMetricsResultKind } from "@bpmn-lean/platform-contracts";
+import { FlowNodeMetricsResultKind, FlowNodeMetricsUnavailableMessage } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion, FlowNodeMetricsResult } from "@bpmn-lean/platform-contracts";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import type { TestContext } from "node:test";
 
 import { FlowNodeMetricsApiClient, FlowNodeMetricsApiError } from "../src/flow-node-metrics-api.ts";
-import { useFlowNodeMetrics } from "../src/flow-node-metrics-load.ts";
+import { useFlowNodeMetrics, whyNoMetrics } from "../src/flow-node-metrics-load.ts";
 import { createQueryClient } from "../src/query-client.ts";
 import { isRefusedReading } from "../src/refused-reading.ts";
 import { pageOf, visibleBrowser } from "./hook-page.ts";
@@ -44,6 +44,15 @@ function opened(t: TestContext) {
     leave: () => { page.leave(); },
   };
 }
+
+test("a panel without metrics tells the server's reason, and nothing where there is only that there are none", () => {
+  const refused = (code: "flowNodeMetricsUnavailable" | "notFound", message: string) => new FlowNodeMetricsApiError(code === "notFound" ? 404 : 503, code, message);
+  assert.equal(whyNoMetrics({ failure: refused("flowNodeMetricsUnavailable", "It is too old."), isRefused: false }), "It is too old.");
+  assert.equal(whyNoMetrics({ failure: refused("flowNodeMetricsUnavailable", FlowNodeMetricsUnavailableMessage), isRefused: false }), null);
+  assert.equal(whyNoMetrics({ failure: refused("notFound", "The definition version was not found."), isRefused: true }), "The definition version was not found.");
+  assert.equal(whyNoMetrics({ failure: new TypeError("Failed to fetch"), isRefused: false }), null);
+  assert.equal(whyNoMetrics({ failure: null, isRefused: false }), null);
+});
 
 test("the metrics of one version never stand under another one, neither while it is read nor when that fails", async (t) => {
   const { asked, settle, shown, choose, leave } = opened(t);

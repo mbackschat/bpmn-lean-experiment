@@ -106,7 +106,7 @@ test("shared projected reads add freshness only to successful page and export re
     actors: { resolveActor: () => ({ id: "operator-1", groups: ["operators"] }) },
     authorization: { decide: () => OperationsAuthorizationDecision.Permitted },
     projectedReads: {
-      page: async () => ({ kind: PostgresqlProjectionReadKind.Unavailable }),
+      page: async (id) => ({ kind: PostgresqlProjectionReadKind.Unavailable, ...(id === "Instance_1" ? {} : { why: "It is too old." }) }),
       export: async () => ({ kind: PostgresqlProjectionReadKind.NotFound }),
     },
     reportInternalFailure: unexpectedInternalFailure,
@@ -118,6 +118,9 @@ test("shared projected reads add freshness only to successful page and export re
     "/api/v1/process-instances/Instance_1/execution/export",
   ));
   assert.equal(unavailableResponse?.status, 503);
+  const messageOf = async (response: Response | null) => (await response!.json() as { error: { message: string } }).error.message;
+  assert.equal(await messageOf(await unavailable.handle(request("/api/v1/process-instances/Instance_1/execution?afterRevision=0"))), ExecutionPublicationUnavailableMessage);
+  assert.equal(await messageOf(await unavailable.handle(request("/api/v1/process-instances/Instance_2/execution?afterRevision=0"))), "It is too old.");
   assert.equal(missingResponse?.status, 404);
   for (const response of [unavailableResponse, missingResponse]) {
     assert.equal(response?.headers.get("Bpmn-Projection-Observed-After-Epoch-Ms"), null);
