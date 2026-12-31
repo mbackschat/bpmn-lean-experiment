@@ -8,7 +8,7 @@ import type {
 } from "@bpmn-lean/platform-contracts";
 
 import {
-  computeStructuredFormCompletion,
+  computeStructuredFormCompletion as computeCompletion,
   projectStructuredCurrentFieldValues,
 } from "@bpmn-lean/platform-work";
 
@@ -16,6 +16,10 @@ const { formValueVersion } =
   await import(new URL("../dist/engine-form-value.js", import.meta.url).href) as typeof import("../src/engine-form-value.ts");
 const { repeatsStructuredCompletion } =
   await import(new URL("../dist/structured-form-computation.js", import.meta.url).href) as typeof import("../src/structured-form-computation.ts");
+
+/** The completion `request` asks for, sent under an identifier as the page forms them. */
+const computeStructuredFormCompletion = (task: HumanTaskDefinitionV1, current: readonly PublicStructuredFormFieldValueV1[], asked: StructuredWorkCompletionRequestV1) =>
+  computeCompletion(task, current, asked, "00000000-0000-4000-8000-000000000000");
 
 const taskId = {
   processInstanceId: "expense-1",
@@ -281,8 +285,39 @@ test("reports an overflow of the canonical patch as a whole-form issue", () => {
   assert.equal(submit(7).kind, "accepted");
   assert.deepEqual(submit(8), {
     kind: "formValidationFailed",
-    issues: [{ code: "computedPatchTooLarge", target: { kind: "form" } }],
+    issues: [{ code: "computedPatchTooLarge", target: { kind: "form" }, excessCharacters: 1_637 }],
   });
+});
+
+test("no completion is accepted that the engine refuses for its size, and without as many characters as it is told to lose it is accepted", () => {
+  const keys = Array.from({ length: 8 }, (_, index) => `large${String(index)}`);
+  const task = definition(keys.map((key) => ({ ...textField(key, null), maxLength: 8_192 })));
+  const current = currentFields(task, {});
+  for (const actionId of ["00000000-0000-4000-8000-000000000000", "a".repeat(1_024), "\u0001".repeat(1_024)]) {
+    for (const [letter, full] of [["a", 8_192], ["ä", 4_096], ["€", 2_730], ["😀", 2_048], ["\n", 4_096]] as const) {
+      const submit = (first: number) => computeCompletion(task, current,
+        request("approve", Object.fromEntries(keys.map((key, index) => [key, letter.repeat(index === 0 ? first : full)]))), actionId);
+      const over = submit(full);
+      assert.ok(over.kind === "formValidationFailed");
+      const fits = full - (over.issues[0].excessCharacters ?? 0);
+      assert.equal(submit(fits + 1).kind, "formValidationFailed", "not one more is asked for than has to go");
+      const taken = submit(fits);
+      assert.ok(taken.kind === "accepted");
+      // As the engine counts it (`completeWork`): 65,536 bytes for the whole command.
+      const command = { kind: "command", commandId: actionId, occurrence: taskId,
+        action: { kind: "completeUserTask", values: taken.submittedValues.map(({ key, value }) => ({ name: key, value })) } };
+      assert.ok(Buffer.byteLength(JSON.stringify(command)) <= 65_536);
+    }
+  }
+});
+
+test("one text whose written form is too long is told how much of it has to go", () => {
+  const task = definition([{ ...textField("lines", null), maxLength: 8_192 }]);
+  const submit = (lines: number) => computeStructuredFormCompletion(task, currentFields(task, {}), request("approve", { lines: "\n".repeat(lines) }));
+  const over = submit(8_192);
+  assert.ok(over.kind === "formValidationFailed" && over.issues[0].code === "computedPatchTooLarge");
+  const fits = 8_192 - (over.issues[0].excessCharacters ?? 0);
+  assert.deepEqual([submit(fits).kind, submit(fits + 1).kind], ["accepted", "formValidationFailed"]);
 });
 
 for (const stored of [8, 16, 31]) {
@@ -314,7 +349,7 @@ test("the longest unchanged texts are kept first, and none before the completion
 test("a text its caller names without having been shown the form is never taken for unchanged", () => {
   const { task, current, texts } = fullForm(8);
   assert.deepEqual(computeStructuredFormCompletion(task, current, request("approve", texts)), {
-    kind: "formValidationFailed", issues: [{ code: "computedPatchTooLarge", target: { kind: "form" } }],
+    kind: "formValidationFailed", issues: [{ code: "computedPatchTooLarge", target: { kind: "form" }, excessCharacters: 1_678 }],
   });
   assert.equal(computeStructuredFormCompletion(task, current, request("approve", {})).kind, "accepted", "one it leaves out has the stored value");
 });
@@ -324,7 +359,7 @@ test("texts that a person entered are never kept, so eight full ones of their ow
   const own = (count: number) => computeStructuredFormCompletion(task, current, { ...request("approve",
     Object.fromEntries(current.slice(0, count).map(({ key }) => [key, "b".repeat(8_192)]))), shownVersions: versionsOf(current) });
   assert.equal(own(7).kind, "accepted");
-  assert.deepEqual(own(8), { kind: "formValidationFailed", issues: [{ code: "computedPatchTooLarge", target: { kind: "form" } }] });
+  assert.deepEqual(own(8), { kind: "formValidationFailed", issues: [{ code: "computedPatchTooLarge", target: { kind: "form" }, excessCharacters: 2_006 }] });
 });
 
 test("a caller that was shown a required field's stored value may leave the field out, but not one that shows a default or nothing", () => {
@@ -336,16 +371,18 @@ test("a caller that was shown a required field's stored value may leave the fiel
   }
 });
 
-test("a repeat of a completion that just fits is the same request, though the entries it sent stand in for the stored ones", () => {
+// Before a completion was judged by what the engine takes, one of up to 65,536 bytes of values was stored, which its repeat still names.
+test("a repeat of a stored completion that would not be accepted now is the same request", () => {
   const { task, current, texts } = fullForm(8, () => "a");
   const fields = Object.fromEntries(Object.keys(texts).map((key) => [key, "b".repeat(8_070)]));
   const asked = { ...request("approve", fields), shownVersions: versionsOf(current) };
-  const accepted = computeStructuredFormCompletion(task, current, asked);
-  assert.ok(accepted.kind === "accepted");
-  const bytes = JSON.stringify(accepted.submittedValues).length;
-  assert.ok(bytes > 64_600 && bytes <= 65_536, `${String(bytes)} bytes lie between what is aimed at and what is taken`);
-  assert.equal(repeatsStructuredCompletion(task, accepted, asked), true);
-  assert.equal(repeatsStructuredCompletion(task, accepted, { ...asked, fields: { ...fields, text00: "c" } }), false);
+  assert.equal(computeStructuredFormCompletion(task, current, asked).kind, "formValidationFailed");
+  const stored = { submittedKeys: Object.keys(fields), submittedValues: [{ key: "agreed", value: { kind: "null" } },
+    { key: "resolution", value: { kind: "string", value: "approved" } }, ...Object.entries(fields).map(([key, value]) => ({ key, value: { kind: "string", value } }))] } as const;
+  const bytes = JSON.stringify(stored.submittedValues).length;
+  assert.ok(bytes > 64_600 && bytes <= 65_536, String(bytes));
+  assert.equal(repeatsStructuredCompletion(task, stored, asked), true);
+  assert.equal(repeatsStructuredCompletion(task, stored, { ...asked, fields: { ...fields, text00: "c" } }), false);
 });
 
 /** A form of `stored` text fields that show full stored texts, and one blank field `agreed`. */

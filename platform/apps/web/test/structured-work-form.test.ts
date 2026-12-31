@@ -304,6 +304,13 @@ test("keeps the server's field issues in sight while the form waits for the task
   assert.ok(buttons.length > 0 && buttons.every((button) => button.includes(' disabled=""')));
 });
 
+test("new texts that are too long altogether are told with the number of characters", () => {
+  const html = renderToStaticMarkup(createElement(module.StructuredWorkForm, {
+    form, issues: [{ code: "computedPatchTooLarge", target: { kind: "form" }, excessCharacters: 1_637 }], onSubmit: () => undefined,
+  }));
+  assert.match(html, /The new texts of this form are too long altogether, by about 1,637 characters\. Shorten the longest of them;/u);
+});
+
 /** The form with `currentValue`, which its field `key` cannot show. */
 function withMisfit(key: string, currentValue: PublicFormValue): PublicStructuredTaskFormV1 {
   return { ...form, fields: form.fields.map((field) => field.key === key ? { key, currentValue, compatibility: "incompatible" } : field) };

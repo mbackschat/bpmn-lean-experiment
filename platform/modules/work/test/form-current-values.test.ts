@@ -159,7 +159,7 @@ for (const field of structuredFields) {
       const completion = computeStructuredFormCompletion(form.taskDefinition, form.fields, {
         schemaVersion: "bpmn-lean-structured-work-completion/v1", taskId: body.workTask.task.id,
         expectedClaimGeneration: 1, resolutionActionId: "approve", fields: {},
-      });
+      }, "action");
       const left = completion.kind === "accepted" ? completion.submittedValues.find(({ key }) => key === field.key)?.value : completion.issues;
       if (compatibility === "incompatible") assert.deepEqual(left, { kind: "kept" }, label);
     }
