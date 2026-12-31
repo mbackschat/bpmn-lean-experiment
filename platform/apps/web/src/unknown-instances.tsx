@@ -62,7 +62,7 @@ export function useInstanceReleases(api: Pick<IncidentOperationsApi, "releaseIns
   const sent = useRef<Readonly<{ releaseId: string; request: InstanceReleaseRequest }> | null>(null);
   const [notice, setNotice] = useState<InstanceReleaseNotice | null>(null);
   const [busy, setBusy] = useState(false);
-  const sending = useMemo(() => {
+  const sending = useMemo((): Omit<InstanceReleases, "choice"> => {
     const submit = async (repeated: boolean): Promise<void> => {
       if (sent.current === null) return;
       setBusy(true);
