@@ -75,6 +75,36 @@ export type DefinitionCorrelatedMessageResolution =
   | Readonly<{ kind: ResolutionKind["NotTaken" | "NotAccepted"]; commandId: string; code: string }>
   | Readonly<{ kind: ResolutionKind["Indeterminate"]; commandId: string }>;
 
+/** The pause before a publication is sent again where waiting may help, in seconds: the `Retry-After` of its answer. */
+export const correlatedMessageRetrySeconds = 5;
+
+/**
+ * The HTTP status of a publication's answer, whose body is the publication under each of them. Only a delivered Message has one of
+ * success, so that a program that reads the status alone takes no other for it. A 503 asks for the same request again, which is safe.
+ */
+export function correlatedMessagePublicationAnswer(resolution: DefinitionCorrelatedMessageResolution): Readonly<{ status: 200 | 409 | 422 | 503; retryAfterSeconds?: number }> {
+  switch (resolution.kind) {
+    case DefinitionCorrelatedMessageResolutionKind.NotTaken:
+    case DefinitionCorrelatedMessageResolutionKind.Indeterminate:
+      return { status: 503, retryAfterSeconds: correlatedMessageRetrySeconds };
+    case DefinitionCorrelatedMessageResolutionKind.NotAccepted:
+      return { status: 503 };
+    case DefinitionCorrelatedMessageResolutionKind.Semantic:
+      break;
+  }
+  switch (resolution.outcome.kind) {
+    case DefinitionCorrelatedMessageSemanticOutcomeKind.Committed:
+      return { status: 200 };
+    case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoMatch:
+    case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous:
+    case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable:
+    case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoLongerWaiting:
+      return { status: 409 };
+    case DefinitionCorrelatedMessageSemanticOutcomeKind.Refused:
+      return { status: 422 };
+  }
+}
+
 /** Exact definition and capability context returned with one command resolution. */
 export type DefinitionCorrelatedMessagePublication = Readonly<{
   definition: DeployedDefinitionVersion;
