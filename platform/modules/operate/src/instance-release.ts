@@ -44,7 +44,7 @@ export type UnknownInstancesReading = Readonly<{
   tooEarly: number;
   /** At most `maximumReleasedInstances` with the unreadable ones, those missing too early first and then those missing longest. */
   instances: readonly UnknownInstanceReading[];
-  /** One failure for each that would stand among them and whose stored identity cannot be read. */
+  /** One failure for each that would stand among them and whose stored record a release could not read. */
   unreadable: readonly DiagnosedFailure[];
   releases: readonly PublicInstanceRelease[];
   /** One failure for each that would stand among them and whose record cannot be read. */

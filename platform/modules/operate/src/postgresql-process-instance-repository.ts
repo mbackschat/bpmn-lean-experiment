@@ -361,7 +361,7 @@ function decodeRegistrationRow(row: PostgresqlRow): OperateProcessRegistration {
 }
 
 /** The key a damaged row is stored under, for the log: its bytes in hexadecimal digits where they are no text. */
-function storedKey(row: PostgresqlRow): string {
+export function storedKey(row: PostgresqlRow): string {
   try {
     return requirePostgresqlByteText(row, "process_instance_id");
   } catch {

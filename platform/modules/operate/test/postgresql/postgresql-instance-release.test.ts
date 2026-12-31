@@ -10,7 +10,7 @@ import type { InstanceReleaseWritten } from "@bpmn-lean/platform-operate";
 import { completedPage, firstPage, pageOf, registration } from "../execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "../flow-node-occurrence-fixture.ts";
 import { knownEngine } from "../support/engine-population-repository-contract.ts";
-import { day, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId, write } from "../support/instance-release-repository-contract.ts";
+import { day, exerciseContradictedInstance, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId, write } from "../support/instance-release-repository-contract.ts";
 import type { InstanceReleaseStore } from "../support/instance-release-repository-contract.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
 import { assertListsAreWhole, candidateKey, confirmedLongAgo, observeExecution, observeOccurrence, prepareExecution, prepareOccurrence, readExecution, readOccurrences, unsettledHistories } from "./postgresql-projection-fixture.ts";
@@ -65,6 +65,7 @@ if (baseUrl === undefined) {
       return row === undefined ? [0, 0, 0, 0] : Object.values(row).map(Number);
     },
     damage: async (id) => { await ask("UPDATE bpmn_platform.operate_process_instances SET public_identity_json = '{}' WHERE process_instance_id = $1", Buffer.from(id)); },
+    contradict: async (id) => { await ask("UPDATE bpmn_platform.operate_process_instances SET source_sha256 = repeat('0', 64) WHERE process_instance_id = $1", Buffer.from(id)); },
     damageRelease: async (id) => { await ask("UPDATE bpmn_platform.operate_instance_releases SET recorded_at_epoch_ms = 9007199254740991 WHERE release_id = $1", id); },
     found: async (processInstanceId) => (await instances.search({ processInstanceId, limit: 1 }))[0]!.released,
     stored: async (id) => {
@@ -86,6 +87,7 @@ if (baseUrl === undefined) {
   const answers = (written: readonly InstanceReleaseWritten[]) => written.map((one) => one.kind === "refused" && one.refused.reason === "unknownInstancesChanged" ? one.refused.changed : one.kind);
 
   test("PostgreSQL tells which instances are unknown, and which of them too early", async () => { await exerciseUnknownInstances(store); });
+  test("PostgreSQL offers for release what a release can read", async () => { await exerciseContradictedInstance(store); });
   test("PostgreSQL releases every named instance or none", async () => { await exerciseRefusedReleases(store); });
   test("PostgreSQL ends a released instance for good and looks for it again", async () => { await exerciseRelease(store); });
 

@@ -27,6 +27,8 @@ export type InstanceReleaseStore = Readonly<{
   totals(version: number): Promise<readonly number[]>;
   /** Stores an identity of the instance that nobody can read. */
   damage(processInstanceId: string): Promise<void>;
+  /** Stores another digest of the file beside an identity that can be read. */
+  contradict(processInstanceId: string): Promise<void>;
   /** Stores a time of the release that is no date. */
   damageRelease(releaseId: string): Promise<void>;
   /** What the search tells of its release. */
@@ -82,6 +84,26 @@ export async function exerciseUnknownInstances(store: InstanceReleaseStore): Pro
   const { unknown, instances, unreadable } = await repository.read(day);
   assert.deepEqual([unknown, instances.map(({ instance }) => instance.processInstanceId)], [3, ["border", "late"]], "one damaged row leaves the others to be released");
   assert.deepEqual(unreadable.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId]), [[FailureDiagnosis.InstanceIdentityUnreadable, "searched"]]);
+}
+
+/** What the list offers can be released: an instance whose record a release could not read is counted and told, and the others go. */
+export async function exerciseContradictedInstance(store: InstanceReleaseStore): Promise<void> {
+  const { repository } = store;
+  const now = await store.now();
+  await store.engine({ ...knownEngine, sameSinceEpochMs: now - 2 * hour });
+  for (const id of ["a", "b", "c"]) {
+    await store.register(id);
+    await store.unknown(id, now - 2 * hour, null);
+  }
+  await store.contradict("b");
+  await assert.rejects(repository.held(["b"]));
+  const { unknown, instances, unreadable } = await repository.read(day);
+  const offered = instances.map(({ instance }) => instance.processInstanceId);
+  assert.deepEqual([unknown, offered, unreadable.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId])],
+    [3, ["a", "c"], [[FailureDiagnosis.InstanceIdentityUnreadable, "b"]]]);
+  assert.equal((await repository.release(write(offered))).kind, "released");
+  const left = await repository.read(day);
+  assert.deepEqual([left.unknown, left.instances, left.unreadable.length], [1, [], 1]);
 }
 
 /** Each reason alone lets nothing be written, also for the instances beside it. */

@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import type { SQLInputValue } from "node:sqlite";
+import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 
 import { maximumCountedHistories, maximumNamedHistories, maximumNamedReleases, maximumReleasedInstances, serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
 import type { InstanceReleaseAudit } from "@bpmn-lean/platform-contracts";
@@ -13,6 +13,7 @@ import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { readingNotedWithinMs, refusedRelease, releasedAskedAgainMs, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
 import type { InstanceEndReading, InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
 import { heldKind, readReleaseAudit, readReleaseRow, readReleases, readUnknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
+import type { HeldRegistration } from "./instance-release-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 import { decodeRegistrationRow } from "./sqlite-process-instance-repository.js";
 import { sqliteStepStatisticsTables } from "./sqlite-step-statistics.js";
@@ -28,6 +29,11 @@ const instances = `
   LEFT JOIN execution_publications AS execution USING (process_instance_id)
   LEFT JOIN engine_readings AS reading USING (process_instance_id)
 `;
+
+/** What a release takes over of an instance from a row with the columns of `process_instances` and `head_revision`. */
+function heldRegistration(row: Record<string, SQLOutputValue>): HeldRegistration {
+  return { registration: decodeRegistrationRow(row), headRevision: whole(row.head_revision) };
+}
 
 /** Local mode's releases, in the time of this process. An instance is found unknown there only when somebody asks for its history. */
 export class SqliteInstanceReleaseRepository implements InstanceReleaseRepository {
@@ -52,7 +58,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
     return this.#transaction("DEFERRED", () => {
       const withoutEnd = this.#count(`SELECT count(*) AS count FROM (SELECT 1 ${instances} WHERE ${hasStoredEndSql} IS NOT TRUE LIMIT ${String(maximumCountedHistories)})`);
       const unknown = this.#database.prepare(`
-        SELECT process.process_instance_id, process.public_identity_json, reading.unknown_since_epoch_ms, reading.read_at_epoch_ms AS last_read_at_epoch_ms,
+        SELECT process.*, COALESCE(execution.head_revision, 0) AS head_revision, reading.unknown_since_epoch_ms, reading.read_at_epoch_ms AS last_read_at_epoch_ms,
           COALESCE(reading.unknown_since_epoch_ms - reading.read_at_epoch_ms <= ? + ${String(readingNotedWithinMs)}, 1) AS too_early
         ${instances}
         WHERE reading.unknown_since_epoch_ms IS NOT NULL AND ${hasStoredEndSql} IS NOT TRUE
@@ -64,7 +70,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
       `).all();
       return {
         withoutEnd, unknown: unknown.length, tooEarly: unknown.filter((row) => row.too_early === 1).length,
-        ...readUnknownInstances(unknown.slice(0, maximumReleasedInstances).map((row) => ({ processInstanceId: String(row.process_instance_id), row }))),
+        ...readUnknownInstances(unknown.slice(0, maximumReleasedInstances).map((row) => ({ processInstanceId: String(row.process_instance_id), row })), heldRegistration),
         ...readReleases(this.#database.prepare(`SELECT * FROM instance_releases ORDER BY recorded_at_epoch_ms DESC, release_id LIMIT ${String(maximumNamedReleases)}`).all(), readReleaseRow),
         runningAgain: readHistoryInstances(again.length, again.slice(0, maximumNamedHistories)
           .map((row) => ({ processInstanceId: String(row.process_instance_id), identityJson: row.public_identity_json }))),
@@ -176,7 +182,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
     };
   }
 
-  #held(processInstanceIds: readonly string[]): ReadonlyMap<string, Readonly<{ registration: OperateProcessRegistration; headRevision: number; reading: InstanceEndReading }>> {
+  #held(processInstanceIds: readonly string[]): ReadonlyMap<string, HeldRegistration & Readonly<{ reading: InstanceEndReading }>> {
     const read = this.#database.prepare(`
       SELECT process.*, COALESCE(execution.head_revision, 0) AS head_revision, execution.status AS execution_status, ${hasStoredEndSql} IS TRUE AS has_stored_end,
         reading.unknown_since_epoch_ms, reading.read_at_epoch_ms
@@ -185,7 +191,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
     return new Map(processInstanceIds.flatMap((id) => {
       const row = read.get(id);
       return row === undefined ? [] : [[id, {
-        registration: decodeRegistrationRow(row), headRevision: whole(row.head_revision),
+        ...heldRegistration(row),
         reading: heldKind({
           isReleased: row.execution_status === ExecutionPublicationProjectionStatus.Released, hasStoredEnd: row.has_stored_end === 1,
           unknownSinceEpochMs: wholeOrNull(row.unknown_since_epoch_ms), lastReadAtEpochMs: wholeOrNull(row.read_at_epoch_ms),

@@ -11,10 +11,11 @@ import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { byVersion, readingNotedWithinMs, refusedRelease, releasedAskedAgainMs, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
 import type { InstanceEndReading, InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
 import { heldKind, readReleaseAudit, readReleaseRow, readReleases, readUnknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
+import type { HeldRegistration } from "./instance-release-storage.js";
 import { lockEnginePopulation } from "./postgresql-engine-population-repository.js";
 import { loseFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
 import { historyFaultsTable } from "./postgresql-instance-history-state.js";
-import { decodePostgresqlOperateRegistration } from "./postgresql-process-instance-repository.js";
+import { decodePostgresqlOperateRegistration, storedKey } from "./postgresql-process-instance-repository.js";
 import { settleStepContribution } from "./postgresql-step-statistics.js";
 import { encodePostgresqlByteText } from "./process-instance-values.js";
 import { releasedContribution } from "./step-contribution.js";
@@ -32,6 +33,10 @@ const hasStoredEndSql = `(execution.status IN ('endedOutside', 'released') OR (
   AND (execution.current_process_status <> 'running' OR execution.current_stopped IS NOT NULL)
 ))`;
 
+/** The columns of a registration that a decoder needs, of the instance `process`. */
+const registrationSql = `process.ordinal, process.process_instance_id, process.process_id, process.definition_version, process.source_sha256, process.public_identity_json,
+  process.process_locator, process.observation`;
+
 /** When the instance was last read whole. A registration begins with its own time, which is none of a reading. */
 const lastReadSql = "CASE WHEN execution.head_revision > 0 THEN NULLIF(process.history_read_at_epoch_ms, 0) END";
 
@@ -43,7 +48,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
     const { rows: [row] } = await this.runtime.query({
       text: `
         WITH unknown AS MATERIALIZED (
-          SELECT process.process_instance_id, process.public_identity_json, process.unknown_to_engine_since_epoch_ms AS unknown_since,
+          SELECT ${registrationSql}, COALESCE(execution.head_revision, 0) AS head_revision, process.unknown_to_engine_since_epoch_ms AS unknown_since,
             ${lastReadSql} AS last_read,
             COALESCE(process.unknown_to_engine_since_epoch_ms - ${lastReadSql} <= $1::bigint + ${readingNotedWithinMs}, true) AS too_early
           FROM ${processes} AS process
@@ -57,7 +62,11 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
           (SELECT count(*) FROM unknown)::text AS unknown,
           (SELECT count(*) FROM unknown WHERE too_early)::text AS too_early,
           ARRAY(
-            SELECT jsonb_build_object('process_instance_id', encode(process_instance_id, 'hex'), 'public_identity_json', public_identity_json, 'unknown_since_epoch_ms', unknown_since, 'last_read_at_epoch_ms', last_read)::text
+            SELECT jsonb_build_object(
+              'ordinal', ordinal, 'process_instance_id', encode(process_instance_id, 'hex'), 'process_id', encode(process_id, 'hex'), 'definition_version', definition_version,
+              'source_sha256', source_sha256, 'public_identity_json', public_identity_json, 'process_locator', encode(process_locator, 'hex'), 'observation', observation,
+              'head_revision', head_revision, 'unknown_since_epoch_ms', unknown_since, 'last_read_at_epoch_ms', last_read
+            )::text
             FROM unknown ORDER BY too_early DESC, unknown_since, process_instance_id LIMIT ${maximumReleasedInstances}
           ) AS instances,
           (SELECT count(*) FROM (SELECT 1 FROM ${watched} WHERE running_since_epoch_ms IS NOT NULL LIMIT ${maximumCountedHistories}) AS again)::text AS running_again,
@@ -79,9 +88,9 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
     return {
       withoutEnd: Math.min(whole(row.known) + unknown, maximumCountedHistories), unknown, tooEarly: whole(row.too_early),
       ...readUnknownInstances(list(row.instances).map((encoded) => {
-        const one = JSON.parse(encoded) as Readonly<Record<string, unknown>>;
-        return { processInstanceId: decodeExactText(Buffer.from(String(one.process_instance_id), "hex")), row: one };
-      })),
+        const row = withBytes(JSON.parse(encoded) as PostgresqlRow);
+        return { processInstanceId: storedKey(row), row };
+      }), heldRegistration),
       ...readReleases(last, (stored) => readReleaseRow(withActor(stored))),
       runningAgain: readHistoryInstances(whole(row.running_again), readNamedInstances(row.first_running_again)),
     };
@@ -247,7 +256,18 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
 }
 
 type Reader = Pick<PostgresqlSession, "query">;
-type HeldRow = Readonly<{ registration: OperateProcessRegistration; headRevision: number; reading: InstanceEndReading }>;
+type HeldRow = HeldRegistration & Readonly<{ reading: InstanceEndReading }>;
+
+/** What a release takes over of an instance from a row with `registrationSql` and `head_revision`. */
+function heldRegistration(row: PostgresqlRow): HeldRegistration {
+  return { registration: decodePostgresqlOperateRegistration(row), headRevision: whole(row.head_revision) };
+}
+
+/** The row that was told in JSON, whose exact texts stand there as hexadecimal digits. */
+function withBytes(row: PostgresqlRow): PostgresqlRow {
+  const bytes = (value: unknown) => typeof value === "string" ? Buffer.from(value, "hex") : value;
+  return { ...row, process_instance_id: bytes(row.process_instance_id), process_id: bytes(row.process_id), process_locator: bytes(row.process_locator) };
+}
 
 /** Keeps every other writer of the instances out until the transaction ends, by a statement of its own before the read (`lockProjectedInstance`). */
 async function lock(session: Reader, processInstanceIds: readonly string[]): Promise<void> {
@@ -261,8 +281,7 @@ async function readHeld(session: Reader, processInstanceIds: readonly string[]):
   const { rows: [clock] } = await session.query({ text: `SELECT ${nowSql}::text AS now_epoch_ms` });
   const { rows } = await session.query({
     text: `
-      SELECT process.ordinal, process.process_instance_id, process.process_id, process.definition_version, process.source_sha256, process.public_identity_json,
-        process.process_locator, process.observation, process.unknown_to_engine_since_epoch_ms::text AS unknown_since_epoch_ms,
+      SELECT ${registrationSql}, process.unknown_to_engine_since_epoch_ms::text AS unknown_since_epoch_ms,
         (${lastReadSql})::text AS last_read_at_epoch_ms,
         COALESCE(execution.head_revision, 0)::text AS head_revision, execution.status AS execution_status, ${hasStoredEndSql} IS TRUE AS has_stored_end
       FROM ${processes} AS process LEFT JOIN ${executions} AS execution USING (process_instance_id)
@@ -271,10 +290,10 @@ async function readHeld(session: Reader, processInstanceIds: readonly string[]):
     values: [processInstanceIds.map(encodePostgresqlByteText)],
   });
   return { nowEpochMs: whole(clock?.now_epoch_ms), rows: new Map(rows.map((row) => {
-    const registration = decodePostgresqlOperateRegistration(row);
+    const held = heldRegistration(row);
     const unknownSinceEpochMs = wholeOrNull(row.unknown_since_epoch_ms);
-    return [registration.instance.processInstanceId, {
-      registration, headRevision: whole(row.head_revision),
+    return [held.registration.instance.processInstanceId, {
+      ...held,
       reading: heldKind({ isReleased: row.execution_status === ExecutionPublicationProjectionStatus.Released, hasStoredEnd: row.has_stored_end === true, unknownSinceEpochMs, lastReadAtEpochMs: wholeOrNull(row.last_read_at_epoch_ms) }),
     }];
   })) };

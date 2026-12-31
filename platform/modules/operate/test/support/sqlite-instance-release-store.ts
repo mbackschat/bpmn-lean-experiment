@@ -64,6 +64,7 @@ export function sqliteInstanceReleaseStore() {
       return row === undefined ? [0, 0, 0, 0] : Object.values(row).map(Number);
     },
     damage: async (id) => { ask("UPDATE process_instances SET public_identity_json = '{}' WHERE process_instance_id = ?", id); },
+    contradict: async (id) => { ask("UPDATE process_instances SET source_sha256 = ? WHERE process_instance_id = ?", "0".repeat(64), id); },
     damageRelease: async (id) => { ask("UPDATE instance_releases SET recorded_at_epoch_ms = 9007199254740991 WHERE release_id = ?", id); },
     found: async (processInstanceId) => (await instances.search({ processInstanceId, limit: 1 }))[0]!.released,
     stored: async (id) => {

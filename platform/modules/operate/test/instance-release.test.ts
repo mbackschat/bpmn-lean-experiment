@@ -12,7 +12,7 @@ import type { KnownEnginePopulation } from "@bpmn-lean/platform-operate";
 import { completedPage, firstPage, pageOf, registration } from "./execution-publication-fixture.ts";
 import { occurrenceFirstPage } from "./flow-node-occurrence-fixture.ts";
 import { knownEngine } from "./support/engine-population-repository-contract.ts";
-import { day, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId } from "./support/instance-release-repository-contract.ts";
+import { day, exerciseContradictedInstance, exerciseRefusedReleases, exerciseRelease, exerciseUnknownInstances, hour, releaseId } from "./support/instance-release-repository-contract.ts";
 import { sqliteInstanceReleaseStore } from "./support/sqlite-instance-release-store.ts";
 
 type Answer = "missing" | "running" | "ended" | "undecided" | "otherInstance";
@@ -62,6 +62,7 @@ const changed = (...entries: readonly (readonly [string, string])[]) =>
   ({ kind: "refused", refused: { reason: "unknownInstancesChanged", changed: entries.map(([processInstanceId, why]) => ({ processInstanceId, why })) } });
 
 test("local mode tells which instances are unknown, and which of them too early", async () => { await exerciseUnknownInstances(sqliteInstanceReleaseStore().store); });
+test("local mode offers for release what a release can read", async () => { await exerciseContradictedInstance(sqliteInstanceReleaseStore().store); });
 test("local mode releases every named instance or none", async () => { await exerciseRefusedReleases(sqliteInstanceReleaseStore().store); });
 test("local mode ends a released instance for good and looks for it again", async () => { await exerciseRelease(sqliteInstanceReleaseStore().store); });
 

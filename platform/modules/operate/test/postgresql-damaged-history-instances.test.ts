@@ -25,7 +25,12 @@ test("a damaged record leaves only its own instance out of the incomplete histor
 });
 
 test("a damaged record leaves only its own instance out of the released ones that run again, and the unknown ones stay", async () => {
-  const unknown = JSON.stringify({ process_instance_id: Buffer.from("gone").toString("hex"), public_identity_json: JSON.stringify(instance("gone")), unknown_since_epoch_ms: 5, last_read_at_epoch_ms: null });
+  const { definition } = registration.instance;
+  const unknown = JSON.stringify({
+    ordinal: 1, process_instance_id: Buffer.from("gone").toString("hex"), process_id: Buffer.from(definition.processId).toString("hex"), definition_version: definition.version,
+    source_sha256: definition.source.sha256, public_identity_json: JSON.stringify(instance("gone")), process_locator: Buffer.from("locator").toString("hex"), observation: "active",
+    head_revision: 0, unknown_since_epoch_ms: 5, last_read_at_epoch_ms: null,
+  });
   const row = { known: "0", unknown: "1", too_early: "1", instances: [unknown], running_again: "5", first_running_again: rows };
   const repository = new PostgresqlInstanceReleaseRepository({ query: async ({ text }: { text: string }) => ({ rows: text.includes("running_again") ? [row] : [] }) } as never);
   const { runningAgain, instances } = await repository.read(null);

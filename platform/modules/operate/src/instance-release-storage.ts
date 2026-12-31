@@ -1,9 +1,10 @@
 import type { InstanceReleaseAudit, PublicInstanceRelease } from "@bpmn-lean/platform-contracts";
 import { DamagedEntryKind, decodePublicInstanceRelease, decodeUnknownInstanceCause, DiagnosedFailure, FailureDiagnosis, parseStoredJson, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 
+import { ProcessInstanceStoredValueError } from "./contracts.js";
 import type { FoundProcessInstance } from "./contracts.js";
+import type { OperateProcessRegistration } from "./incident-contracts.js";
 import type { InstanceEndReading, UnknownInstanceReading, UnknownInstancesReading } from "./instance-release.js";
-import { decodeStoredProcessInstanceIdentity } from "./process-instance-values.js";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -17,25 +18,30 @@ export function heldKind(
   return unknownSinceEpochMs === null ? { kind: "known" } : { kind: "unknown", unknownSinceEpochMs, lastReadAtEpochMs };
 }
 
-/** The instances of `rows`. One row that is damaged leaves out only its own, so that the others can still be released. */
-export function readUnknownInstances(rows: readonly Readonly<{ processInstanceId: string; row: Row }>[]): Pick<UnknownInstancesReading, "instances" | "unreadable"> {
+/** What a release takes over of an instance from the store's row. */
+export type HeldRegistration = Readonly<{ registration: OperateProcessRegistration; headRevision: number }>;
+
+/**
+ * The instances of `rows`, each judged by the decoder `readHeld` that a release reads it with. What a release could not read would keep all
+ * that are named beside it from being released, so it leaves out only its own instance here.
+ */
+export function readUnknownInstances<Stored extends Row>(
+  rows: readonly Readonly<{ processInstanceId: string; row: Stored }>[], readHeld: (row: Stored) => HeldRegistration,
+): Pick<UnknownInstancesReading, "instances" | "unreadable"> {
   const instances: UnknownInstanceReading[] = [];
   const unreadable: DiagnosedFailure[] = [];
   for (const { processInstanceId, row } of rows) {
     try {
-      instances.push(readUnknownInstance(row));
+      instances.push({
+        instance: readHeld(row).registration.instance,
+        unknownSinceEpochMs: time(row.unknown_since_epoch_ms), lastReadAtEpochMs: row.last_read_at_epoch_ms === null ? null : time(row.last_read_at_epoch_ms),
+      });
     } catch (cause: unknown) {
+      if (!(cause instanceof ProcessInstanceStoredValueError || cause instanceof UndecodableValueError)) throw cause;
       unreadable.push(new DiagnosedFailure(FailureDiagnosis.InstanceIdentityUnreadable, { processInstanceId, cause }));
     }
   }
   return { instances, unreadable };
-}
-
-function readUnknownInstance(row: Row): UnknownInstanceReading {
-  return {
-    instance: decodeStoredProcessInstanceIdentity(text(row.public_identity_json)),
-    unknownSinceEpochMs: time(row.unknown_since_epoch_ms), lastReadAtEpochMs: row.last_read_at_epoch_ms === null ? null : time(row.last_read_at_epoch_ms),
-  };
 }
 
 /** The releases of `rows` as `read` gives them. A damaged one is left out and told, since a release that took place must not look as if it never had. */
