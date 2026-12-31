@@ -5,13 +5,19 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
+import { WithStartWorkflowOperation } from "@temporalio/client";
+
 import type { JsonValue } from "../src/port.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
 import { firesAt } from "./fixtures/host-views.ts";
 import { kernelPort, onLateServer } from "./fixtures/late-server.ts";
-import { asyncAfter, asyncBefore, flows, instances, model, service, user } from "./fixtures/service-tasks.ts";
+import { asyncAfter, asyncBefore, failingJob, flows, instances, model, service, timer, user } from "./fixtures/service-tasks.ts";
 import { TemporalStandIn, sleep, type Run } from "./temporal-stand-in.ts";
 
+const { ProcessClient } = await import(new URL("../dist/client.js", import.meta.url).href) as typeof import("../src/client.ts");
+const { populationStartedUpdate } = await import(new URL("../dist/protocol.js", import.meta.url).href) as typeof import("../src/protocol.ts");
+const { populationPort } = await import(new URL("../dist/population-port.js", import.meta.url).href) as typeof import("../src/population-port.ts");
+const { turnFirings } = await import(new URL("../dist/due-steps.js", import.meta.url).href) as typeof import("../src/due-steps.ts");
 const { chainCapacity } = await import(new URL("../dist/capacity.js", import.meta.url).href) as { chainCapacity: { runWeightBytes: number; callerWeightBytes: number } };
 
 const plain = (id: string): string => `<bpmn:manualTask id="${id}"/>`;
@@ -51,21 +57,22 @@ test("ten automatic steps behind a person's completion wait for one Timer togeth
   await services.replays();
 });
 
-test("sixty parallel tokens go together, though all are at one element", async (context) => {
+test("sixty parallel tokens need five turns, though all are at one element", async (context) => {
   const world = await onLateServer(context, await model(user("Q"), instances("M", 60, "asyncBefore"), along(["Start", "Q", "M", "End"])));
   await world.pass(5_000);
   world.complete("Q");
   const tookMs = await world.until(() => world.waits("M").filter((wait) => wait.userTask !== undefined).length === 60);
-  assert.ok(tookMs <= 1_001, String(tookMs));
+  assert.ok(tookMs <= 5_005, String(tookMs));
+  assert.equal(mostAtOnce(world), turnFirings);
   await world.replays();
 });
 
-test("the missed dates of a day are made up for in turns of 64, and one that is due only now waits for the next", async (context) => {
+test("the missed dates of a day are made up for in full turns, and one that is due only now waits for the next", async (context) => {
   const world = await onLateServer(context, await model(user("U"), boundary("Tick", "U", each("PT1M")), end("End2"), along(["Start", "U", "End"], ["Tick", "End2"])));
   await world.outage(86_400_000);
-  const tookMs = await world.until(() => caughtUp(world));
-  assert.ok(tookMs > 20_000 && tookMs < 25_000, String(tookMs));
-  assert.equal(mostAtOnce(world), 64);
+  const tookMs = await world.until(() => caughtUp(world), 200_000);
+  assert.ok(tookMs > 119_000 && tookMs < 125_000, String(tookMs));
+  assert.equal(mostAtOnce(world), turnFirings);
   assert.deepEqual(world.judged.map(([, dateMs]) => dateMs), world.judged.map((_, index) => world.judged[0]![1] + index * 60_000), "each date once");
   await world.replays();
 });
@@ -79,7 +86,7 @@ test("a person beside a catch-up has the next task after one turn, and an input 
   assert.ok(await world.until(() => world.waits("V").length === 1) <= 1_001);
   assert.ok(!caughtUp(world), "the reminders are far from made up for");
   assert.equal(answer(), "committed");
-  await world.until(() => caughtUp(world));
+  await world.until(() => caughtUp(world), 90_000);
   assert.notEqual(refused(), "committed");
   assert.equal(world.judged.filter(([id]) => id === "Tick").length, new Set(world.judged.map(([id, dateMs]) => `${id} ${String(dateMs)}`)).size - 1, "each date once");
   await world.replays();
@@ -170,22 +177,101 @@ test("Timers that each lead into a step at the kernel's limit are spread over Wo
     along(["Start", "U", "End"], ...ids.map((id) => [`T${id}`, `G${id}`, `A${id}`, `B${id}`, `G${id}`]))));
   await world.outage(20_000);
   await world.until(() => world.snapshot()?.holds.length === 6);
-  assert.ok(mostAtOnce(world) <= 4, String(mostAtOnce(world)));
+  assert.equal(mostAtOnce(world), 1);
   await world.replays();
 });
 
-test("a step of ours that throws takes no completion of a person back", async (context) => {
-  const world = await onLateServer(context, await model(user("Q"), asyncBefore(plain("A")), asyncBefore(plain("Bad")), user("V"), along(["Start", "Q", "A", "Bad", "V", "End"])));
-  const { timerInput } = kernelPort;
-  kernelPort.timerInput = (timer, ...rest) => {
-    if (timer.elementId === "Bad") throw new Error("a fault of ours");
-    return timerInput(timer, ...rest);
-  };
-  await world.pass(5_000);
-  const answer = world.complete("Q");
-  await world.pass(5_000);
-  assert.equal(answer(), "committed");
+/** `Q`, then the step `Bad` in a job, then `V`. */
+const badBehind = (...more: readonly string[]): string => [user("Q"), asyncBefore(plain("Bad")), user("V"), ...more, along(["Start", "Q", "Bad", "V", "End"])].join("");
+const message = (id: string, on: string): string => `<bpmn:boundaryEvent id="${id}" attachedToRef="${on}"><bpmn:messageEventDefinition id="${id}D" messageRef="M"/></bpmn:boundaryEvent>`;
+const makesReady = (world: World, elementId: string, value = true) =>
+  world.command(`ready ${String(value)}`, world.waits(elementId)[0]!.id, { kind: "setVariables", values: [{ name: "ready", value: { kind: "boolean", value } }] });
+
+/** Each input that a step follows: its model, how long the others take, and how it comes, with the answers it is to have at once or after its registration. */
+const inputs: readonly (readonly [string, () => Promise<JsonValue>, Parameters<typeof onLateServer>[2], (world: World) => Promise<readonly (() => string | null)[]>, readonly string[]])[] = [
+  ["a completion", () => model(badBehind()), {}, async (world) => [world.complete("Q")], ["committed"]],
+  ["a completion that changes what the instance waits for", () => wireProgram("message", ["M"], badBehind(message("ByM", "Q"), end("End2"), along(["ByM", "End2"]).replaceAll('id="F', 'id="G'))), { signals: true, registers: 20 },
+    async (world) => [world.complete("Q")], ["committed"]],
+  ["a completion that waits for its registration while reminders go on", () => wireProgram("message", ["M"], [split, user("U"), boundary("Tick", "U", each("PT1S")), end("End3"), user("Q"), message("ByM", "Q"), end("End2"),
+    asyncBefore(plain("Bad")), user("V"), along(["Start", "Split", "U", "End"], ["Tick", "End3"], ["Split", "Q", "Bad", "V", "End2"], ["ByM", "End2"])].join("")), { signals: true, registers: 3_500 },
+  async (world) => [world.complete("Q")], ["committed"]],
+  ["a completion that throws a Signal", () => throwing(user("Q"), thrower("T"), asyncBefore(plain("Bad")), user("V"), along(["Start", "Q", "T", "Bad", "V", "End"])), { signals: true, offers: 30 },
+    async (world) => [world.complete("Q")], ["committed"]],
+  ["a completion that comes to one Workflow Task with a Timer", () => model(split, user("Q"), `<bpmn:intermediateCatchEvent id="Wait">${timer("PT6S")}</bpmn:intermediateCatchEvent>`, asyncBefore(plain("Bad")), user("V"),
+    along(["Start", "Split", "Q", "End"], ["Split", "Wait", "Bad", "V", "End"])), {}, async (world) => {
+    const answer = world.complete("Q");
+    await world.outage(3_000);
+    return [answer];
+  }, ["committed"]],
+  ["a Message's delivery", () => wireProgram("message", ["M"], badBehind(message("ByM", "Q"), along(["ByM", "Bad"]).replaceAll('id="F', 'id="G'))), { signals: true }, async (world) => {
+    const { command } = populationPort.decodeCommand("publish", { kind: "publish", commandId: "M", address: { name: "M" }, criteria: [], variables: [], mode: "any" });
+    const program = kernelPort.decodeProgram(world.program);
+    const state = JSON.parse((world.temporal.peek("W", "state", 0) as { readonly text: string }).text) as JsonValue;
+    const scan = populationPort.messageReceivers(program, kernelPort.decodeState(program, state), populationPort.publication(command));
+    assert.ok(scan.kind === "receivers" && scan.receivers.length === 1);
+    const [target, channel] = scan.receivers[0]!;
+    return [world.asks("the ingress", () => world.temporal.client().workflow.getHandle("W").executeUpdate("populationDeliver",
+      { args: [{ deliveryId: "M#1", performing: null, reach: "the reach", delivery: populationPort.messageDelivery(command, target, channel) }] }))];
+  }, ["committed"]],
+  ["a variable and the retry of an incident", () => model(failingJob(null).replaceAll("Check", "Bad"), along(["Start", "Bad"])), {}, async (world) => {
+    const [wait] = world.waits("Bad");
+    return [makesReady(world, "Bad"), world.command("retry", wait!.id, { kind: "retryIncident", generation: 1 })];
+  }, ["committed", "committed"]],
+  ["the release of a step that was held at the kernel's limit", () => model(user("U"), boundary("Tick", "U", duration("PT8S")), xor("Check").replace("/>", ' default="Again"/>'), plain("A"), asyncBefore(plain("Bad")), end("End2"),
+    `<bpmn:sequenceFlow id="Again" sourceRef="Check" targetRef="A"/><bpmn:sequenceFlow id="Out" sourceRef="Check" targetRef="Bad"><bpmn:conditionExpression>\${ready}</bpmn:conditionExpression></bpmn:sequenceFlow>`,
+    along(["Start", "U", "End"], ["Tick", "Check"], ["A", "Check"], ["Bad", "End2"])), {}, async (world) => {
+    makesReady(world, "U", false);
+    await world.until(() => world.snapshot()?.holds.length === 1);
+    const [ready, step] = [makesReady(world, "U"), world.snapshot()!.holds[0]!];
+    await world.until(() => ready() === "committed");
+    return [world.asks("a person", () => new ProcessClient(world.temporal.client(), "q").release("W",
+      { life: world.temporal.run("W")!.info.firstExecutionRunId, number: step.number, occurrence: step.occurrence, commandId: "release" }, Infinity))];
+  }, ["released"]],
+  ["a start", () => model(user("Q"), along(["Start", "Q", "End"])), {}, async (world) =>
+    [world.asks("the starter", await model(asyncBefore(plain("Bad")), user("V"), along(["Start", "Bad", "V", "End"])).then((program) => () => new ProcessClient(world.temporal.client(), "q").start({ workflowId: "W2", program,
+      config: world.config, start: { kind: "start", commandId: "start", instanceId: "I2", variables: [] } })))], ["committed"]],
+  ["a start by the population", () => model(user("Q"), along(["Start", "Q", "End"])), {}, async (world) => {
+    const program = await wireProgram("message", [], [asyncBefore(plain("Bad")), user("V"), along(["Start", "Bad", "V", "End"])].join(""), null,
+      { starting: `<bpmn:timerEventDefinition id="StartD">${duration("PT1S")}</bpmn:timerEventDefinition>` });
+    const start = new WithStartWorkflowOperation("runProcess", { workflowId: "W2", taskQueue: "q", workflowIdConflictPolicy: "USE_EXISTING",
+      args: [{ kind: "populationStart", program, config: world.config, population: { population: "P", deploymentId: 1 }, request: populationPort.timerStartRequest("I2", "Start") }] });
+    return [world.asks("the ingress", () => world.temporal.client().workflow.executeUpdateWithStart(populationStartedUpdate, { args: ["the reach"], startWorkflowOperation: start }))];
+  }, ["committed"]],
+];
+for (const [what, program, options, comes, answers] of inputs) {
+  test(`${what} is answered though the step behind it fails its Workflow Task each time`, async (context) => {
+    const world = await onLateServer(context, await program(), options);
+    await world.pass(5_000);
+    world.breaks("Bad");
+    const given = await comes(world);
+    await world.pass(30_000);
+    assert.deepEqual(given.map((answer) => answer()), answers);
+    assert.match(String(world.temporal.run(what.startsWith("a start") ? "W2" : "W")!.taskFailure), /a fault of ours/u, "the step was to go");
+  });
+}
+
+test("a deadline that a completion frees of the reminders before it goes in a later Workflow Task than the completion", async (context) => {
+  const world = await onLateServer(context, await throwing(`<bpmn:subProcess id="Sub"><bpmn:startEvent id="SubStart"/>${user("U")}${boundary("Tick", "U", each("PT1S"))}${thrower("T")}${user("V")}${end("End2")}${end("End3")}`,
+    `${along(["SubStart", "U", "V", "End3"], ["Tick", "T", "End2"]).replaceAll('id="F', 'id="I')}</bpmn:subProcess>`,
+    boundary("Deadline", "Sub", duration("PT5.5S"), true), user("Late"), along(["Start", "Sub", "End"], ["Deadline", "Late", "End"])), { signals: true, offers: 30, settles: 4_000 });
+  await world.outage(20_000);
+  await world.pass(2_000);
+  assert.ok(world.judged.some(([id]) => id === "Deadline"), "it was found to wait");
+  world.breaks("Deadline");
+  const answer = world.complete("U");
+  await world.pass(30_000);
+  assert.deepEqual([answer(), world.waits("V").length], ["committed", 1]);
   assert.match(String(world.temporal.run("W")!.taskFailure), /a fault of ours/u);
+});
+
+test("a reminder whose Signals settle while its turn is full goes on with the next turn", async (context) => {
+  for (const before of [6, 4, 2]) {
+    const world = await onLateServer(context, await throwing(user("U"), boundary("Remind", "U", each("PT1S")), thrower("T"), end("End2"),
+      boundary("Quiet", "U", `<bpmn:timeCycle>R${String(turnFirings - before)}/PT0.1S</bpmn:timeCycle>`), end("End3"), along(["Start", "U", "End"], ["Remind", "T", "End2"], ["Quiet", "End3"])),
+    { signals: true, offers: 30, settles: 300 });
+    await world.outage(20_000);
+    await world.until(() => caughtUp(world, "Remind"));
+  }
 });
 
 /** The silent service `Asked` and the reminders of `U` in `Sub`, which `Deadline` ends after 200.5 seconds. */
@@ -205,7 +291,8 @@ test("a full Run that waits for a silent service makes up for the reminders and 
   markAt(context, 30 * 1_024);
   await world.outage(400_000);
   const tookMs = await world.until(() => world.waits("Late").length === 1);
-  assert.ok(tookMs < 8_000, String(tookMs));
+  // 200 reminders, after each of which the deadline is judged again.
+  assert.ok(tookMs < 40_000, String(tookMs));
   assert.ok(world.temporal.run("W")!.ordinal > 1);
   await world.replays();
 });
@@ -213,7 +300,7 @@ test("a full Run that waits for a silent service makes up for the reminders and 
 test("the next Run goes on with the dates that its predecessor had not made up for, each once", async (context) => {
   const world = await onLateServer(context, await besideReminders());
   await world.outage(300_000);
-  await world.until(() => world.judged.length >= 64);
+  await world.until(() => world.judged.length >= turnFirings);
   world.rolls(true);
   world.complete("Q");
   await world.until(() => world.temporal.run("W")!.ordinal > 1);

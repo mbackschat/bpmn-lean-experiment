@@ -515,7 +515,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   const counted = <A extends unknown[], R>(handler: (...args: A) => Promise<R> | R) => async (...given: A): Promise<R> => {
     accepted += 1;
     taken += 1;
-    return handler(...given);
+    const answered = dueList.updateTaken();
+    try {
+      return await handler(...given);
+    } finally {
+      answered(moment());
+    }
   };
   /** `handler` as one of the caller Updates the in-flight fence bounds. */
   const fenced = <A extends unknown[], R>(handler: (...args: A) => Promise<R>) => counted(async (...given: A): Promise<R> => {
@@ -685,8 +690,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const { step, judged } = judgedDelivery.take() ?? { step: stepOf(sent, instance), judged: null };
     if (step.kind === "skipped") weigh(null);
     const outcome = named(step.kind === "skipped" ? step : reached(deliveryId, step, { kind: InputOrigin.Delivery, deliveryId }, judged));
-    if (outcome.kind === "committed") dueList.inputTaken(moment());
-    else held = withDelivery(held, deliveryId, outcome);
+    if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
     return told(outcome, reach);
   }), { validator: populationValidators.populationDeliver });
   // A refusal may arrive long after its registration: it says nothing once a later one was handed over, or one of its
@@ -789,7 +793,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     weigh(judged);
     if (judged.committed) {
       commitJudged(judged);
-      dueList.inputTaken(moment());
       inputs = remembered(inputs, currentUpdateInfo()?.id, log.cursor.revision);
     }
     return commandResult(judged, log.cursor.revision);
@@ -846,7 +849,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       const verdict = await populationActivities().registerPopulation({
         population: scope.population, registration, reach: handedOver?.registration === sent ? handedOver.reach : null, populationStart,
       });
-      dueList.goesOn(moment());
       // The assertion undoes the narrowing above: an answer may have changed it since.
       const undisturbed = (registry as Registry) === outstanding;
       switch (verdict.kind) {
@@ -879,7 +881,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       });
       toldUpTo = Math.max(toldUpTo, emit.revision);
       const verdict = await offer;
-      dueList.goesOn(moment());
       const answered = offered(held.emits, offers, emit.revision, verdict);
       held = { ...held, emits: answered.emits };
       offers = answered.offers;
@@ -1047,7 +1048,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
         break;
       default: assertNever(work);
     }
-    dueList.inputTaken(moment());
     inputs = remembered(inputs, currentUpdateInfo()?.id, log.cursor.revision);
     return { kind: "released", commandId, revision: log.cursor.revision };
   };
@@ -1146,14 +1146,18 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const ready = (): TimerArrival | null => dueList.hasRoom(stepsWeigh) ? madeReady() : null;
     // A Run that only waits to end leaves its list to the next one. While it waits for a service, the deadline may stand on it.
     const isOpen = (): boolean => !draining || effects.size > 0;
-    const inMs = isOpen() && ring.size === 0 && arrivals.length === 0 ? dueList.ringInMs(moment(), madeReady() !== null) : null;
-    if (inMs !== null) own(ring, "ring", () => sleep(inMs), () => { ring.delete("ring"); reconciled = -1; });
-    await condition(() => arrivals.length > 0 || ready() !== null || isOpen() && dueList.mayGo(stepsWeigh) || commits !== reconciled || halt !== null || offerDue() ||
+    // Whatever comes to wait while the loop sleeps wakes it, so that nothing waits without the Timer.
+    const lacksRing = (): boolean => arrivals.length === 0 && isOpen() && ring.size === 0 && dueList.waits(stepsWeigh, madeReady() !== null);
+    if (lacksRing()) {
+      const inMs = dueList.ringInMs(moment());
+      own(ring, "ring", () => sleep(inMs), () => { ring.delete("ring"); reconciled = -1; });
+    }
+    await condition(() => arrivals.length > 0 || ready() !== null || isOpen() && dueList.mayGo(stepsWeigh) || lacksRing() || commits !== reconciled || halt !== null || offerDue() ||
       (draining ? effects.size === 0 : rolloverDue()));
     const waited = arrivals.length === 0 ? ready() : null;
     if (waited !== null) {
       madeUp.goes(waited);
-      arrivals.push(waited);
+      if (!dueList.follows(waited, moment())) arrivals.push(waited);
     } else if (arrivals.length === 0 && commits === reconciled && isOpen() && instance !== null) {
       const next = dueList.next(instance.view, stepsWeigh);
       if (next !== null) arrivals.push(next);
