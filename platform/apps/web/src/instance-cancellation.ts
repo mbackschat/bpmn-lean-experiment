@@ -55,7 +55,7 @@ export async function submitCancellation(operation: Pick<IncidentActionOperation
   }
   switch (cancellation.state) {
     case "indeterminate":
-      return uncertain("The cancellation is recorded, and the platform goes on sending it by itself, at the latest after its next start");
+      return uncertain("The cancellation is recorded, and if nothing stands in its way, the platform goes on sending it by itself, at the latest after its next start");
     case "committed":
       return known("The instance is cancelled.", "success", "known");
     case "outcomeUnknown":
@@ -106,7 +106,7 @@ function refusalAdvice({ code, reason }: IncidentActionRefusal): string {
     case "forbidden":
       return "You may not cancel this instance. Ask someone who may operate it.";
     case "operatorNeeded":
-      return `${reason} Cancel again once that is done.`;
+      return `${reason} Cancel again once the platform can read the event.`;
     default:
       return "Reload the page before you cancel again.";
   }

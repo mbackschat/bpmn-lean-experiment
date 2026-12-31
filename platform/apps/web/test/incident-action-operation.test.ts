@@ -280,7 +280,7 @@ test("a refusal says that nothing was sent, why, and what the operator can do", 
   );
   assert.equal(
     message("operatorNeeded"),
-    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. Choose the action again once that is done.",
+    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. Choose the action again once the platform can read the event.",
   );
   assert.equal(
     message("invalidRequest"),
