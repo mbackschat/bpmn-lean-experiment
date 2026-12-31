@@ -3,7 +3,7 @@
  * It works on the committed HEAD of the current checkout's named branch.
  *
  *   hosted-start.ts test <files>      runs at most five test files and records the green ones with their content
- *   hosted-start.ts check [--cured <run>=<sha>[,<sha>]]...
+ *   hosted-start.ts check [--cured <run>=<sha>[,<sha>][:<reason>]]...
  *   hosted-start.ts start <lanes>     pushes the checked commit and starts each lane once, the compile lane first
  *   hosted-start.ts start --measure <workflow file>
  *
@@ -18,16 +18,18 @@
  * checks only what the push publishes.
  */
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { requiresProduct1Verification } from "./ci-change-selection.ts";
 import { privateFindings, publishedCommits } from "./hosted-start-publication.ts";
 import {
   GENERATORS, GITHUB_ONLY, NEEDS_A_LANE, RULE_TESTS, UNCHECKED_GENERATORS,
   compiledNeed, hostedWorkflow, isTestFile, ruleProcesses, unprovenTests,
 } from "./hosted-start-tests.ts";
+import { parsePushPathFilters } from "./pre-push-selection.ts";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -61,9 +63,11 @@ export type StartState = Readonly<{
   /** The named lanes that GitHub already lists a run of for the commit. */
   started: ReadonlySet<string>;
 }>;
+/** The commits named for a red run, and why they suffice where their number or their files do not show it. */
+export type Cure = Readonly<{ commits: readonly string[]; reason: string | null }>;
 export type Command =
   | Readonly<{ command: "test"; files: readonly string[] }>
-  | Readonly<{ command: "check"; cures: ReadonlyMap<number, readonly string[]> }>
+  | Readonly<{ command: "check"; cures: ReadonlyMap<number, Cure> }>
   | Readonly<{ command: "start"; lanes: readonly string[] }>
   | Readonly<{ command: "measure"; lanes: readonly string[] }>;
 
@@ -83,15 +87,22 @@ export function unansweredRuns(runs: readonly Run[], contained: ReadonlySet<stri
   )).toSorted((left, right) => left.databaseId - right.databaseId);
 }
 
-/** Why the named commits do not cure a red run, or `null`: one for each failed job, since a run can hold several mistakes. */
-export function cureGaps(red: Run, cures: readonly string[], failedJobs: number, contained: ReadonlySet<string>, isAncestor: (a: string, b: string) => boolean): string | null {
-  const needed = Math.max(1, failedJobs);
-  if (cures.length < needed) return `${String(failedJobs)} failed job(s) need ${String(needed)} cure(s), ${String(cures.length)} named`;
-  for (const cure of cures) {
+/**
+ * Why the named commits do not cure a red run, or `null`. A run can hold several mistakes, so each failed job asks for a
+ * commit of its own that touches what the run's workflow covers; fewer commits, or one outside, need a reason.
+ */
+export function cureGaps(red: Run, { commits, reason }: Cure, failedJobs: number, contained: ReadonlySet<string>, isAncestor: (a: string, b: string) => boolean, touches: (commit: string) => boolean): string | null {
+  const named = [...new Set(commits)];
+  if (named.length === 0) return `${String(failedJobs)} failed job(s) need a cure, none named`;
+  for (const cure of named) {
     if (!contained.has(cure)) return `the cure ${cure.slice(0, 9)} is not contained in HEAD`;
     if (isAncestor(cure, red.headSha)) return `the cure ${cure.slice(0, 9)} was already part of the red commit`;
   }
-  return null;
+  if (reason !== null) return null;
+  const why = "say why (--cured <run>=<sha>:<reason>)";
+  if (named.length < failedJobs) return `${String(failedJobs)} failed job(s), ${String(named.length)} curing commit(s): name one for each, or ${why}`;
+  const outside = named.find((cure) => !touches(cure));
+  return outside === undefined ? null : `the cure ${outside.slice(0, 9)} touches no file that ${red.workflowName} covers; ${why}`;
 }
 
 /** Where the records and receipts of this computer are kept; a relative `XDG_STATE_HOME` counts as unset. */
@@ -159,6 +170,14 @@ export function hostedDispatch(host: Host, tip: string, starts: readonly Start[]
     }
   }
   return all;
+}
+
+/** Whether a change of a file starts the jobs of a workflow; a workflow without path filters covers every file. */
+export function workflowCovers(workflow: string, source: string | null, file: string): boolean {
+  // verify.yml starts for every path and lets its jobs skip by the paths that changed.
+  if (workflow === "verify.yml") return requiresProduct1Verification([file]);
+  if (source === null || !/^ {4}paths:/mu.test(source)) return true;
+  return parsePushPathFilters(source).some((filter) => path.matchesGlob(file, filter));
 }
 
 export function compiled(jobs: readonly Job[]): boolean {
@@ -234,13 +253,14 @@ export function parseArguments(words: readonly string[]): Command {
     return rest.length >= 1 && rest.length <= 5 ? { command, files: plain(rest) } : refuse("test takes one to five files");
   }
   if (command === "check") {
-    const cures = new Map<number, readonly string[]>();
+    const cures = new Map<number, Cure>();
     for (let index = 0; index < rest.length; index += 1) {
       if (rest[index] === "--cured") {
         index += 1;
-        const match = /^(\d+)=([0-9a-f]+(?:,[0-9a-f]+)*)$/iu.exec(rest[index] ?? "") ?? refuse("--cured takes <run id>=<sha>[,<sha>]");
+        const match = /^(\d+)=([0-9a-f]+(?:,[0-9a-f]+)*)(?::\s*(\S.*))?$/isu.exec(rest[index] ?? "") ?? refuse("--cured takes <run id>=<sha>[,<sha>][:<reason>]");
         const run = Number(match[1]);
-        cures.set(run, [...cures.get(run) ?? [], ...(match[2] ?? "").split(",")]);
+        const earlier = cures.get(run);
+        cures.set(run, { commits: [...earlier?.commits ?? [], ...(match[2] ?? "").split(",")], reason: match[3] ?? earlier?.reason ?? null });
       } else refuse(`unknown option ${String(rest[index])}`);
     }
     return { command, cures };
@@ -276,14 +296,29 @@ function kept(name: string): string {
 const jobsOf = (slug: string, run: number): readonly Job[] => gh<{ jobs: Job[] }>(slug, "run", "view", String(run), "--json", "jobs").jobs;
 const isAncestor = (a: string, b: string): boolean => spawnSync("git", ["merge-base", "--is-ancestor", a, b], { cwd: projectRoot }).status === 0;
 
-function openFailures(slug: string, cures: ReadonlyMap<number, readonly string[]>, contained: ReadonlySet<string>): string[] {
+/** The workflows of this checkout by the name that their runs carry. */
+function workflows(): ReadonlyMap<string, Readonly<{ file: string; source: string }>> {
+  const directory = path.join(projectRoot, ".github/workflows");
+  return new Map(readdirSync(directory).map((file) => {
+    const source = readFileSync(path.join(directory, file), "utf8");
+    return [/^name:[ \t]*(.+?)[ \t]*$/mu.exec(source)?.[1] ?? file, { file, source }];
+  }));
+}
+
+function openFailures(slug: string, cures: ReadonlyMap<number, Cure>, contained: ReadonlySet<string>): string[] {
   const runs = gh<Run[]>(slug, "run", "list", "--limit", "1000", "--json", RUN_FIELDS);
+  const known = workflows();
   return unansweredRuns(runs, contained, isAncestor).flatMap((red) => {
-    const named = (cures.get(red.databaseId) ?? []).map((cure) => git("rev-parse", "--verify", `${cure}^{commit}`));
+    const cure = cures.get(red.databaseId) ?? { commits: [], reason: null };
+    const commits = cure.commits.map((commit) => git("rev-parse", "--verify", `${commit}^{commit}`));
     const failed = failedJobs(jobsOf(slug, red.databaseId));
-    const gap = cureGaps(red, named, failed.length, contained, isAncestor);
+    const workflow = known.get(red.workflowName);
+    // Against its first parent, so that a merge that brings a cure counts with everything that it brings.
+    const touches = (commit: string): boolean => git("diff", "--name-only", "--no-renames", `${commit}^1`, commit)
+      .split("\n").some((file) => workflowCovers(workflow?.file ?? "", workflow?.source ?? null, file));
+    const gap = cureGaps(red, { commits, reason: cure.reason }, failed.length, contained, isAncestor, touches);
     const shown = `${String(red.databaseId)}  ${red.workflowName}  ${red.headBranch}  ${red.headSha.slice(0, 9)}  ${red.createdAt}  [${failed.join(", ")}]`;
-    if (gap === null) say(`   cured  ${shown}`);
+    if (gap === null) say(`   cured  ${shown}${cure.reason === null ? "" : `  (${cure.reason})`}`);
     return gap === null ? [] : [`OPEN  ${shown}: ${gap}`];
   });
 }
@@ -346,7 +381,7 @@ function localTests(name: string, slug: string, contained: ReadonlySet<string>):
   return unproven.missing.map((file) => `never green in this content, here (\`test\`) or on GitHub: ${file}`);
 }
 
-function check(cures: ReadonlyMap<number, readonly string[]>): boolean {
+function check(cures: ReadonlyMap<number, Cure>): boolean {
   const tip = head();
   const receipt = kept(`receipts/${tip}.json`);
   rmSync(receipt, { force: true });

@@ -26,6 +26,7 @@ import {
   stateDirectory,
   unansweredRuns,
   uncommitted,
+  workflowCovers,
   type Host,
   type Run,
   type StartState,
@@ -91,16 +92,32 @@ test("a red run of a contained commit is open until a later green run of its wor
   assert.deepEqual(failedJobs([...jobs, { name: "verify-complete", conclusion: "failure" }]), ["failure", "timed_out"]);
 });
 
-test("a red run is cured only by one contained later commit for each failed job", () => {
-  const gaps = (cures: readonly string[], jobs: number) => cureGaps(run(1, "2", "failure"), cures, jobs, contained, isAncestor);
+test("a red run is cured by later commits, one for each failed job and in what the workflow covers, or with a reason", () => {
+  const gaps = (commits: readonly string[], jobs: number, reason: string | null = null, touches: (commit: string) => boolean = () => true) =>
+    cureGaps(run(1, "2", "failure"), { commits, reason }, jobs, contained, isAncestor, touches);
   assert.equal(gaps(["3"], 1), null);
   assert.equal(gaps(["3", "4"], 2), null);
-  assert.equal(gaps(["3", "3"], 2), null);
   assert.match(gaps(["3"], 2) ?? "", /2 failed job/u);
-  assert.match(gaps([], 0) ?? "", /cure/u, "a run that names no failed job still needs one cure");
-  assert.match(gaps(["9"], 1) ?? "", /not contained/u);
-  assert.match(gaps(["1"], 1) ?? "", /already part/u);
-  assert.match(gaps(["2"], 1) ?? "", /already part/u);
+  assert.match(gaps(["3", "3"], 2) ?? "", /2 failed job/u, "one commit named twice is one commit");
+  assert.equal(gaps(["3"], 2, "one mistake broke both"), null);
+  assert.match(gaps([], 0, "x") ?? "", /cure/u, "a run that names no failed job still needs one cure");
+  assert.match(gaps(["3"], 1, null, () => false) ?? "", /3 touches no file/u);
+  assert.match(gaps(["3", "4"], 2, null, (commit) => commit === "3") ?? "", /4 touches no file/u);
+  assert.equal(gaps(["3"], 1, "the runner was full", () => false), null);
+  assert.match(gaps(["9"], 1, "x") ?? "", /not contained/u);
+  assert.match(gaps(["1"], 1, "x") ?? "", /already part/u);
+  assert.match(gaps(["2"], 1, "x") ?? "", /already part/u);
+});
+
+test("a workflow covers the files that start its jobs", () => {
+  const covers = (workflow: string, file: string) => workflowCovers(workflow, read(`.github/workflows/${workflow}`), file);
+  assert.equal(covers("verify.yml", "packages/kernel/src/step.ts"), true);
+  assert.equal(covers("verify.yml", "platform/apps/web/src/app.tsx"), false);
+  assert.equal(covers("ui-quality.yml", "platform/apps/web/src/app.tsx"), true);
+  assert.equal(covers("ui-quality.yml", "packages/kernel/src/step.ts"), false);
+  // Every workflow of the repository can be asked.
+  for (const name of readdirSync(fileURLToPath(new URL("../.github/workflows/", import.meta.url)))) assert.doesNotThrow(() => covers(name, "docs/PLAN.md"), name);
+  assert.equal(workflowCovers("gone.yml", null, "a"), true, "a removed workflow cannot be run again");
 });
 
 test("a changed test counts only when it ran green in this content, here or hosted, or only GitHub can run it", () => {
@@ -281,12 +298,13 @@ test("the GitHub remote of the checkout is the only one that is ever pushed to o
 });
 
 test("the command line is refused unless every word of it is understood", () => {
-  assert.deepEqual(parseArguments(["check", "--cured", "12=abc,def", "--cured", "13=abc"]), { command: "check", cures: new Map([[12, ["abc", "def"]], [13, ["abc"]]]) });
+  assert.deepEqual(parseArguments(["check", "--cured", "12=abc,def", "--cured", "13=abc: the runner: was full"]),
+    { command: "check", cures: new Map([[12, { commits: ["abc", "def"], reason: null }], [13, { commits: ["abc"], reason: "the runner: was full" }]]) });
   assert.deepEqual(parseArguments(["test", "a.test.ts"]), { command: "test", files: ["a.test.ts"] });
   assert.deepEqual(parseArguments(["start", "verify", "platform"]), { command: "start", lanes: ["verify", "platform"] });
   assert.deepEqual(parseArguments(["start", "--measure", "x.yml"]), { command: "measure", lanes: ["x.yml"] });
   for (const words of [
-    [], ["push"], ["check", "--force"], ["check", "--without-rules"], ["check", "--cured"], ["check", "--cured", "12"], ["check", "--cured", "x=abc"], ["check", "--cured", "12="],
+    [], ["push"], ["check", "--force"], ["check", "--without-rules"], ["check", "--cured"], ["check", "--cured", "12"], ["check", "--cured", "x=abc"], ["check", "--cured", "12="], ["check", "--cured", "12=abc:"], ["check", "--cured", "12=abc:  "],
     ["test"], ["test", "a", "b", "c", "d", "e", "f"], ["test", "-x"], ["start", "--force", "verify"], ["start", "verify", "-f", "a=1"], ["start", "--measure", "x.yml", "-f", "a=1"],
   ]) assert.throws(() => parseArguments(words), JSON.stringify(words));
 });
