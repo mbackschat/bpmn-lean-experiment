@@ -4022,6 +4022,13 @@
     ]
   },
   {
+    "evidence": "scenarios/open-rows/signal-broadcast-population/thrown-signal-receiver-fails.population-cibseven-evidence.json",
+    "firstDifference": "result.inputFailures",
+    "owners": [
+      "CIB-INT-0033"
+    ]
+  },
+  {
     "evidence": "scenarios/open-rows/signal-throw-expression/throw-own-input-name.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
