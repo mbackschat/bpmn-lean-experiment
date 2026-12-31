@@ -38,6 +38,9 @@ const refusalOf = ({ status, body }: Answer) => {
   return refusal;
 };
 
+const usedUp = (id: string) => ({ error: { code: "conflict",
+  message: `The engine refused the start with this ${id}, and nothing runs under it. The ${id} is used up all the same, so this request started nothing. To start an instance with these details, send them with a new ${id}.` } });
+
 test("a start whose values the model cannot take is refused with what the engine says, the same for each repeat and after a restart", { timeout: 30_000 }, async () => {
   await withSilenceableServer(async (server) => {
     const start = starting(server, await server.deploy("counted.bpmn", "cibseven-2.2.0", counted));
@@ -46,7 +49,7 @@ test("a start whose values the model cannot take is refused with what the engine
     assert.deepEqual(refusalOf(await start("minus", count(-1))), refusal);
     await server.restart();
     assert.deepEqual(refusalOf(await start("minus", count(-1))), refusal);
-    assert.equal((await start("minus", count(1))).status, 409, "the start ID is used up, also for other values");
+    assert.deepEqual(await start("minus", count(1)), { status: 409, body: usedUp("start ID") }, "the start ID is used up, also for other values");
     assert.equal((await start("plus", count(1))).status, 201);
     assert.deepEqual(server.failures.reports, [], "it is no failure of the server's");
   });
@@ -76,7 +79,7 @@ test("once the engine has forgotten a refused start, a repeat is told that nothi
     refusalOf(await start("minus", count(-1)));
     server.engine.forget();
     assert.equal(refusalOf(await start("minus", count(-1))), null);
-    assert.equal((await start("minus", count(1))).status, 409);
+    assert.deepEqual(await start("minus", count(1)), { status: 409, body: usedUp("start ID") });
   });
 });
 
@@ -86,16 +89,18 @@ test("a refused Message start is told as such by its publication, for each repea
     const definition = await server.deploy("timers.bpmn", "bpmn-2.0.2",
       timers('<bpmn:startEvent id="Start"><bpmn:messageEventDefinition messageRef="Order"><bpmn:operationRef>Place</bpmn:operationRef></bpmn:messageEventDefinition></bpmn:startEvent>', declared));
     const [messageStart] = definition.startCapabilities.messageStarts;
-    const publish = () => server.send("PUT", messageStartPublicationPath("order-1"),
-      JSON.stringify({ definition: { processId: definition.processId, version: definition.version }, messageStart }));
+    const publish = (own: object = {}) => server.send("PUT", messageStartPublicationPath("order-1"),
+      JSON.stringify({ definition: { processId: definition.processId, version: definition.version }, messageStart, ...own }));
     const refusal = { outcome: "rejected", code: "host.capacity.pendingTimers", reason: "tooManyTimers" };
     assert.deepEqual(refusalOf(await publish()), refusal);
     assert.deepEqual(refusalOf(await publish()), refusal);
     await server.restart();
     const read = await server.send("GET", messageStartPublicationPath("order-1"));
     assert.deepEqual([read.status, (read.body as Readonly<{ refusal: unknown }>).refusal], [200, refusal]);
+    assert.deepEqual(await publish({ businessKey: "Order 1" }), { status: 409, body: usedUp("publication ID") });
     server.engine.forget();
     assert.equal(refusalOf(await publish()), null);
+    assert.deepEqual(await publish({ businessKey: "Order 1" }), { status: 409, body: usedUp("publication ID") });
     assert.deepEqual(server.failures.reports, []);
   });
 });

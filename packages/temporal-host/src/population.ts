@@ -1049,8 +1049,8 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       // A reached wait's refusal is the command's, whatever the other chains reach, and the least code wins whatever the
       // registrations' order (`Population.publish`, `leastRefusal`).
       const refused = leastRefusal(
-        given.chains.flatMap((chain) => chain.scan.kind === "refused" ? [chain.scan.refusal] : []), (refusal) => refusal.code);
-      if (refused !== null) return resolve(port, state, refused);
+        given.chains.flatMap(({ workflowId, scan }) => scan.kind === "refused" ? [{ workflowId, refusal: scan.refusal }] : []), ({ refusal }) => refusal.code);
+      if (refused !== null) return resolve(port, state, refused.refusal, refused.workflowId);
       const matches = given.chains.flatMap((chain) => chain.scan.kind === "receivers"
         ? chain.scan.receivers.map(([target, channel]) => ({ workflowId: chain.workflowId, target, channel })) : []);
       if (matches.length > 1) return resolve(port, state, { kind: "ambiguous" });

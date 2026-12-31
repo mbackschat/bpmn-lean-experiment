@@ -23,10 +23,10 @@ export function requireNoQuery(request: Request, url: URL): void {
   }
 }
 
-export function jsonResponse(status: number, value: unknown): Response {
+export function jsonResponse(status: number, value: unknown, extraHeaders: Readonly<Record<string, string>> = {}): Response {
   return new Response(JSON.stringify(value), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8" },
+    headers: { "content-type": "application/json; charset=utf-8", ...extraHeaders },
   });
 }
 

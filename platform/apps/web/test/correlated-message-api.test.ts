@@ -254,6 +254,22 @@ test("decodes route-owned API errors without collapsing conflict into transport 
   }
 });
 
+test("reads what became of a Message under the one status that belongs to it", async () => {
+  const { NotTaken, Indeterminate } = DefinitionCorrelatedMessageResolutionKind;
+  const answering = (status: number, value: unknown) =>
+    new CorrelatedMessageApiClient("https://platform.test/", async () => jsonResponse(status, value)).publish(commandId, capabilities, correlatedMessage, request.payload);
+  for (const [status, resolution] of [
+    [409, { kind: DefinitionCorrelatedMessageResolutionKind.Semantic, commandId, ingressOrdinal: 1, outcome: { kind: "rejectedNoMatch" } }],
+    [422, { kind: DefinitionCorrelatedMessageResolutionKind.Semantic, commandId, ingressOrdinal: 1, outcome: { kind: "refused", target: null, refusal: { outcome: "rejected", code: null } } }],
+    [503, { kind: NotTaken, commandId, code: "full" }],
+    [503, { kind: Indeterminate, commandId }],
+  ] as const) {
+    assert.deepEqual(await answering(status, { ...publication, resolution }), { ...publication, resolution });
+    await assert.rejects(answering(200, { ...publication, resolution }), /status does not match/u);
+  }
+  await assert.rejects(answering(503, { error: { code: "engineUnanswered", message: "public" } }), CorrelatedMessageUnansweredError);
+});
+
 test("surfaces correlationUnavailable as a distinct unavailable outcome of both routes", async () => {
   const unavailable = () => jsonResponse(503, {
     error: {

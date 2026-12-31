@@ -243,8 +243,8 @@ test("maps changed-target conflict and all private failures without evidence lea
     },
     {
       error: new MessageStartPublicationDeliveryUnavailableError(),
-      status: 500,
-      code: PublicApiErrorCode.InternalFailure,
+      status: 503,
+      code: PublicApiErrorCode.StartUndecided,
     },
     {
       error: new Error("private Temporal connection detail"),
@@ -266,8 +266,9 @@ test("maps changed-target conflict and all private failures without evidence lea
     assert.doesNotMatch(body, /Temporal|Workflow|admission evidence|identity drift/u);
     assert.deepEqual(
       recorded.reports.map((report) => report.error),
-      code === PublicApiErrorCode.InternalFailure ? [error] : [],
+      status >= 500 ? [error] : [],
     );
+    assert.equal(response?.headers.get("retry-after"), status === 503 ? "5" : null);
   }
 });
 

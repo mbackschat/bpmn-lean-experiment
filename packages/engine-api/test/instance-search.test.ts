@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  EngineDefinitionStartStatus, EngineFailingReason, EngineInstanceStart, cancelEngineProcess, engineDirectStartProtocol, engineInstanceStart, engineInstancesSince, engineProcessLocatorForCanonicalProcess,
+  EngineDefinitionStartStatus, EngineFailingReason, EngineInstanceStart, cancelEngineProcess, engineDirectStartProtocol, engineInstanceIdAt, engineInstanceStart, engineInstancesSince, engineProcessLocatorForCanonicalProcess,
   startBpmnDefinitionVersion, type EngineHost,
 } from "@bpmn-lean/engine-api";
 import { ChainState, type ListedChain, type ProcessHost } from "@bpmn-lean/temporal-host/host";
@@ -49,6 +49,18 @@ test("the engine lists a caller's start with its definition, one it made itself 
   assert.deepEqual(asked, [[testPopulation, 4_000, "page", false]]);
   const { instances: [listed] } = await engineInstancesSince(host, null, null, Infinity);
   assert.deepEqual([listed?.processInstanceId, listed?.definition], ["direct", definition], "the memory host lists what it was given");
+});
+
+test("the instance at a locator is told by what its chain retains, and none where nobody can tell", async () => {
+  const { host, at } = await begun();
+  const { processes } = host;
+  const direct = engineProcessLocatorForCanonicalProcess(testPopulation, "direct");
+  assert.equal(await engineInstanceIdAt(host, direct, 1_000), "direct");
+  assert.equal(await engineInstanceIdAt(host, engineProcessLocatorForCanonicalProcess(testPopulation, "never there"), 1_000), null);
+  const another = async (id: string) => ({ ...(await processes.describe(id))!, memo: started("another") });
+  assert.equal(await engineInstanceIdAt(at({ describe: another }), direct, 1_000), null);
+  assert.equal(await engineInstanceIdAt(at({ describe: () => Promise.reject(new Error("away")) }), direct, 1_000), null);
+  assert.equal(await engineInstanceIdAt(at({ describe: () => new Promise(() => undefined) }), direct, 1), null, "an answer that takes too long");
 });
 
 test("only the running instances are listed where only those are asked for", async () => {

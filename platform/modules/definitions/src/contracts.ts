@@ -213,6 +213,8 @@ export const HeldStartAddress = {
   OtherDefinition: "otherDefinition",
   /** The engine once held it there and keeps it no longer. */
   Gone: "gone",
+  /** The engine refused it: no instance runs there, and none ever does. */
+  Refused: "refused",
 } as const;
 
 export type HeldStartAddress = typeof HeldStartAddress[keyof typeof HeldStartAddress];
