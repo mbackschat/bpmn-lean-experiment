@@ -30,6 +30,11 @@ export class GrowingPauses {
   settled(key: string): void {
     this.#items.delete(key);
   }
+
+  /** Forgets every item that is not in `open`, as one that something else settled. */
+  keepOnly(open: ReadonlySet<string>): void {
+    for (const key of this.#items.keys()) if (!open.has(key)) this.#items.delete(key);
+  }
 }
 
 /** Of a round that others follow; without `pauses` every item is due. */

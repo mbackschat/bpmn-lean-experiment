@@ -95,6 +95,8 @@ export async function recoverPendingRegistrations(
   try {
     const pending = await definitions.listPendingEngineRegistrations();
     left = pending.length;
+    // A version that came into use otherwise, as by a deployment, leaves no pause behind for the next one of its process.
+    pauses?.keepOnly(new Set(pending.map(({ processId }) => processId)));
     processIds = [...new Set(pending.map(({ processId }) => processId))].filter((processId) => !asking.has(processId) && (pauses?.isDue(processId) ?? true));
   } catch (error: unknown) {
     reportOnce(String(error), error);
