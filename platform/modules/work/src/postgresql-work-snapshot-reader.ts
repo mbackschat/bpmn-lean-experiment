@@ -1,5 +1,5 @@
-import { decodeUnreadCause, DiagnosedFailure, everyInstanceAskedSince, FailureDiagnosis, publicAgedReadings, UnreadCause } from "@bpmn-lean/platform-contracts";
-import type { ProjectionRead, PublicUnreadInstance, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
+import { agedReadingsNow, decodeUnreadCause, DiagnosedFailure, everyInstanceAskedSince, FailureDiagnosis, UnreadCause } from "@bpmn-lean/platform-contracts";
+import type { AgeOfReadings, ProjectionRead, PublicUnreadInstance, PublicUnsupportedTask } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
   PostgresqlRuntime,
@@ -57,6 +57,7 @@ export function requireMaximumAge(value: number): number {
  * Checking what is stored takes the server's one thread long where much is open, so looks can share a reading. Whoever gets
  * one that began earlier gets it with the claims of now and without what has ended or was completed since, by a statement of
  * their own that brings only these: what somebody just claimed, gave up or completed is right at the next look, at whichever server.
+ * How old it is by now is told anew each time, too, or a list could pass the permitted age unsaid while it is shared.
  * What is shared is the same for everybody. Who may see what of it is decided after it, for each look.
  */
 export class PostgresqlWorkSnapshotReader {
@@ -73,14 +74,16 @@ export class PostgresqlWorkSnapshotReader {
   }
 
   async read(): Promise<ProjectionRead<SystemWorkSnapshot>> {
-    if (this.#shared === null) return withLaterActions(await this.#readAll());
+    const { maxAgeMs } = this.#options;
+    if (this.#shared === null) return asOfNow(await this.#readAll(), maxAgeMs);
     const { value, isEarlier } = await this.#shared.look();
-    if (!isEarlier) return withLaterActions(value);
+    if (!isEarlier) return asOfNow(value, maxAgeMs);
     const { rows } = await this.#options.runtime.query<ChangeRow>({ text: changesSql, values: [value.actionHeads.work, value.actionHeads.operate] });
-    return withLaterActions(withChanges(value, rows) ?? await this.#shared.renew());
+    return asOfNow(withChanges(value, rows) ?? await this.#shared.renew(), maxAgeMs);
   }
 
   async #readAll(): Promise<DecodedRead> {
+    const askedAtMs = performance.now();
     const result = await this.#options.runtime.query<SnapshotReadRow>({
       text: workSnapshotReadSql,
     });
@@ -89,7 +92,7 @@ export class PostgresqlWorkSnapshotReader {
       this.#options.reportUnread(new DiagnosedFailure(FailureDiagnosis.NothingReadYet));
     }
     try {
-      const decoded = decodeRead(result.rows, this.#options.maxAgeMs);
+      const decoded = decodeRead(result.rows, this.#options.maxAgeMs, askedAtMs);
       for (const [key, failure] of decoded.damaged) if (!this.#reported.has(key)) this.#options.reportUnread(failure);
       this.#reported = new Set(decoded.damaged.keys());
       return decoded;
@@ -250,6 +253,13 @@ function withChanges(earlier: DecodedRead, rows: readonly ChangeRow[]): DecodedR
   };
 }
 
+/** The list as somebody gets it now. */
+function asOfNow(decoded: DecodedRead, maxAgeMs: number): ProjectionRead<SystemWorkSnapshot> {
+  const read = withLaterActions(decoded);
+  const aged = agedReadingsNow([...decoded.instances.values()].map(({ readEpochMs }) => readEpochMs), decoded.age, maxAgeMs);
+  return aged === null ? read : { ...read, value: { ...read.value, aged } };
+}
+
 /**
  * The list of the reading: with the instances whose reading is out of date, and without the tasks of those that somebody cancelled. Any
  * other task of such an instance may be over too, as one is that waited beside a completed one, and says so.
@@ -285,7 +295,9 @@ type DecodedRead = Readonly<{
   deletedReadings: number;
   /** The numbers of the newest actions that it knows. */
   actionHeads: ActionHeads;
+  /** All of the list but its age. */
   read: ProjectionRead<SystemWorkSnapshot>;
+  age: AgeOfReadings;
   /** The open instances that were read, by their id. */
   instances: ReadonlyMap<string, ReadingOfInstance>;
   damaged: ReadonlyMap<string, DiagnosedFailure>;
@@ -293,7 +305,7 @@ type DecodedRead = Readonly<{
 
 type ReadingOfInstance = Readonly<{ hostingInstance: PublicUnreadInstance["hostingInstance"]; readEpochMs: number; askedEpochMs: number; later: readonly LaterAction[] }>;
 
-function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): DecodedRead {
+function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number, askedAtMs: number): DecodedRead {
   const first = rows[0];
   // Before a recovery Worker has read anything there is nothing to tell of any instance.
   if (first === undefined || first.has_begun !== true) throw new WorkSnapshotUnavailableError();
@@ -343,20 +355,17 @@ function decodeRead(rows: readonly SnapshotReadRow[], maxAgeMs: number): Decoded
       }));
     }
   }
-  const aged = publicAgedReadings([...read.values()].map(({ readEpochMs }) => readEpochMs), {
-    openInstances: instances.size, lastReadingEpochMs, nowEpochMs, maxAgeMs,
-  });
   const askedSince = everyInstanceAskedSince([...read.values()].map(({ askedEpochMs }) => askedEpochMs));
   return {
     deletedReadings: countOrZero(first.deleted_readings),
     actionHeads: { work: safeCount(first.work_action_head, "work action head"), operate: safeCount(first.operate_action_head, "operate action head") },
     instances: read,
+    age: { openInstances: instances.size, lastReadingEpochMs, nowEpochMs, askedAtMs },
     read: {
       value: {
         tasks, unsupportedTasks, unread,
         ...(unnamedSinceEpochMs.length === 0 ? {} : { unnamedSinceEpochMs }),
         ...(lostRecords === 0 ? {} : { lostRecords }),
-        ...(aged === null ? {} : { aged }),
         ...(askedSince === null ? {} : { everyInstanceAskedSinceEpochMs: askedSince }),
       },
       freshness: { observedAfterEpochMs, maxAgeMs },

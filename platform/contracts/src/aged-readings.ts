@@ -29,6 +29,22 @@ export function publicAgedReadings(
   };
 }
 
+/** What a list needs to say how old it is at the moment that somebody gets it, which can be seconds after it was read. */
+export type AgeOfReadings = Readonly<{
+  openInstances: number;
+  lastReadingEpochMs: number;
+  /** The clock of the store when it answered, and that of this process (`performance.now`) from before it was asked, so that no time between the two is lost. */
+  nowEpochMs: number;
+  askedAtMs: number;
+}>;
+
+/** `publicAgedReadings` for whoever gets the list now. */
+export function agedReadingsNow(
+  readings: readonly number[], { openInstances, lastReadingEpochMs, nowEpochMs, askedAtMs }: AgeOfReadings, maxAgeMs: number,
+): PublicAgedReadings | null {
+  return publicAgedReadings(readings, { openInstances, lastReadingEpochMs, nowEpochMs: nowEpochMs + performance.now() - askedAtMs, maxAgeMs });
+}
+
 /**
  * Since when every open instance that a list was read of has been asked itself, `null` for a list of none. `asked` are the times of those
  * questions, which are older than the times of `publicAgedReadings`: an instance counts as read as long as the engine reports no change of it.

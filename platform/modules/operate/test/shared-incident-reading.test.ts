@@ -24,7 +24,9 @@ const held = [1, 2].map((number) => ({ id: hold(number), heldAt: "2026-12-28T00:
 
 /** Two open instances: one was read and has an incident, two held steps and a step that no Worker took, the other one did not answer. */
 function store() {
-  const state = { /** How many readings of ended instances were deleted so far. */ deleted: 7, readings: 0, isAway: false, ended: new Set<string>(), committed: [] as string[], later: [] as Readonly<{ kind: string; event: string | null }>[] };
+  const state = { /** How many readings of ended instances were deleted so far. */ deleted: 7, readings: 0, isAway: false, ended: new Set<string>(), committed: [] as string[], later: [] as Readonly<{ kind: string; event: string | null }>[],
+    /** Runs while the store reads. */
+    during: (): void => undefined };
   const row = (id: string, ordinal: number, over: object) => {
     const { instance } = processPublication(id);
     const columns = {
@@ -56,6 +58,7 @@ function store() {
         ] };
       }
       state.readings += 1;
+      state.during();
       if (state.isAway) throw new Error("the store is away");
       return { rows: rows() };
     } } as never,
@@ -67,6 +70,26 @@ function store() {
   };
   return { state, look, reader };
 }
+
+test("a list says how old it is as soon as it is too old when somebody gets it, also where the reading was young enough", async (context) => {
+  const { state, reader } = store();
+  let nowMs = 5_000;
+  context.mock.method(performance, "now", () => nowMs);
+  const aged = async () => (await reader.read()).value.aged;
+  // The one entry was 1 ms old when the store answered, and 60 seconds are permitted.
+  state.during = () => { nowMs += 100; };
+  assert.equal(await aged(), undefined);
+  nowMs = 64_999;
+  assert.equal(await aged(), undefined);
+  nowMs = 65_000;
+  assert.deepEqual(await aged(), { processInstances: 1, ofProcessInstances: 2, oldestEpochMs: 999, nothingReadSinceEpochMs: 999 });
+  assert.equal(state.readings, 1);
+  state.during = () => { nowMs += 60_000; };
+  nowMs = 200_000;
+  assert.equal((await aged())?.processInstances, 1, "the store took that long to answer");
+  state.ended.add("read");
+  assert.equal(await aged(), undefined, "an instance that has ended since makes no list old");
+});
 
 test("all who look at once or soon after share one reading, and none can change it for the others", async () => {
   const { state, look, reader } = store();

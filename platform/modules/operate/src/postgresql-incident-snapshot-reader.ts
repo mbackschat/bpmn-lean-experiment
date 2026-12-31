@@ -1,4 +1,5 @@
 import {
+  agedReadingsNow,
   decodeHeldSteps,
   decodePublicIncident,
   decodePublicIncidentSnapshot,
@@ -9,10 +10,10 @@ import {
   DiagnosedFailure,
   FailureDiagnosis,
   everyInstanceAskedSince,
-  publicAgedReadings,
   UnreadCause,
 } from "@bpmn-lean/platform-contracts";
 import type {
+  AgeOfReadings,
   HeldStep,
   ProjectionRead,
   PublicIncident,
@@ -93,9 +94,11 @@ export class PostgresqlIncidentSnapshotReader {
     return await this.#told(withoutEnded(value, rows) ?? await this.#shared.renew(), search);
   }
 
-  async #told({ parts, readings, freshness }: DecodedRead, search: IncidentSearch | undefined): Promise<ProjectionRead<PublicIncidentSnapshot>> {
+  async #told({ parts, readings, age, freshness }: DecodedRead, search: IncidentSearch | undefined): Promise<ProjectionRead<PublicIncidentSnapshot>> {
     try {
-      const list = currentIncidentList(await searchedParts(withLaterActions(parts, readings), search), this.#options.shownEntries);
+      const searched = await searchedParts(withLaterActions({ ...parts, aged: null }, readings), search);
+      const aged = agedReadingsNow([...readings.values()].map(({ readEpochMs }) => readEpochMs), age, this.#options.maxAgeMs);
+      const list = currentIncidentList({ ...searched, aged }, this.#options.shownEntries);
       return { value: structuredClone(decodePublicIncidentSnapshot(list)), freshness: { ...freshness } };
     } catch (error: unknown) {
       throw new IncidentSnapshotUnavailableError(error);
@@ -103,6 +106,7 @@ export class PostgresqlIncidentSnapshotReader {
   }
 
   async #readAll(): Promise<DecodedRead> {
+    const askedAtMs = performance.now();
     const result = await this.#options.runtime.query<SnapshotReadRow>({
       text: incidentSnapshotReadSql,
     });
@@ -111,7 +115,7 @@ export class PostgresqlIncidentSnapshotReader {
       this.#options.reportUnread(new DiagnosedFailure(FailureDiagnosis.NothingReadYet));
     }
     try {
-      const decoded = decodeRead(result.rows, this.#options);
+      const decoded = decodeRead(result.rows, this.#options, askedAtMs);
       for (const [key, failure] of decoded.damaged) if (!this.#reported.has(key)) this.#options.reportUnread(failure);
       this.#reported = new Set(decoded.damaged.keys());
       return decoded;
@@ -209,7 +213,7 @@ function withoutEnded(earlier: DecodedRead, rows: readonly ChangeRow[]): Decoded
     incidents: instance.incidents.filter(({ incident: { id } }) =>
       !finished.has(incidentKey({ hostingProcessInstanceId: instance.hostingInstance.processInstanceId, incidentId: id }))),
   }));
-  const readings = new Map([...earlier.readings].map(([id, reading]) => [id, { ...reading, later: [...reading.later, ...later.get(id) ?? []] }]));
+  const readings = new Map([...earlier.readings].filter(([id]) => !ended.has(id)).map(([id, reading]) => [id, { ...reading, later: [...reading.later, ...later.get(id) ?? []] }]));
   return { ...earlier, readings, parts: { ...earlier.parts, read, unread: earlier.parts.unread.filter(isOpen) } };
 }
 
@@ -236,7 +240,9 @@ type DecodedRead = Readonly<{
   deletedReadings: number;
   /** The numbers of the newest actions that it knows. */
   actionHeads: ActionHeads;
-  parts: IncidentListParts;
+  /** All of the list but its age. */
+  parts: Omit<IncidentListParts, "aged">;
+  age: AgeOfReadings;
   /** Of each instance in `parts.read`, by its id. */
   readings: ReadonlyMap<string, Reading>;
   freshness: NonNullable<ProjectionRead<PublicIncidentSnapshot>["freshness"]>;
@@ -246,6 +252,7 @@ type DecodedRead = Readonly<{
 function decodeRead(
   rows: readonly SnapshotReadRow[],
   { maxAgeMs, maxIncidentsPerProcess }: PostgresqlIncidentSnapshotReaderOptions,
+  askedAtMs: number,
 ): DecodedRead {
   const first = rows[0];
   // Before a recovery Worker has read anything there is nothing to tell of any instance.
@@ -292,18 +299,16 @@ function decodeRead(
       }));
     }
   }
-  const aged = publicAgedReadings([...readings.values()].map(({ readEpochMs }) => readEpochMs), {
-    openInstances: instances.size, lastReadingEpochMs, nowEpochMs, maxAgeMs,
-  });
   const askedSince = everyInstanceAskedSince([...readings.values()].map(({ askedEpochMs }) => askedEpochMs));
   return {
     deletedReadings: countOrZero(first.deleted_readings),
     actionHeads: { work: safeCount(first.work_action_head), operate: safeCount(first.operate_action_head) },
     parts: {
-      read, unread, unnamedSinceEpochMs, lostRecords, lostTaskRecords: safeCount(first.lost_task_records), aged,
+      read, unread, unnamedSinceEpochMs, lostRecords, lostTaskRecords: safeCount(first.lost_task_records),
       ...(askedSince === null ? {} : { everyInstanceAskedSinceEpochMs: askedSince }),
     },
     readings,
+    age: { openInstances: instances.size, lastReadingEpochMs, nowEpochMs, askedAtMs },
     freshness: { observedAfterEpochMs, maxAgeMs },
     damaged,
   };

@@ -98,8 +98,29 @@ function store(...groups: readonly string[]) {
   };
   /** Each open task with whether it is told that it may be over. */
   const marks = async () => (await reader.read()).value.tasks.map(({ task, mayBeOver }) => [`${task.id.processInstanceId}/${String(task.id.activation)}`, mayBeOver ?? false]);
-  return { state, listedBy, seenBy, complete, told, marks };
+  return { state, reader, listedBy, seenBy, complete, told, marks };
 }
+
+test("a list says how old it is as soon as it is too old when somebody gets it, also where the reading was young enough", async (context) => {
+  const { state, reader, seenBy } = store("reviewers", "reviewers");
+  let nowMs = 5_000;
+  context.mock.method(performance, "now", () => nowMs);
+  const aged = async () => (await reader.read()).value.aged;
+  // The oldest entry was 1 ms old when the store answered, and 60 seconds are permitted.
+  state.during = async () => { nowMs += 100; };
+  assert.equal(await aged(), undefined);
+  nowMs = 64_999;
+  assert.equal(await aged(), undefined);
+  nowMs = 65_000;
+  assert.deepEqual(await aged(), { processInstances: 2, ofProcessInstances: 2, oldestEpochMs: 999, nothingReadSinceEpochMs: 999 });
+  state.ended.add("task-1");
+  assert.equal((await aged())?.processInstances, 1, "an instance that has ended since makes no list old");
+  assert.equal(state.readings, 1);
+  state.during = async () => { nowMs += 60_000; };
+  nowMs = 200_000;
+  assert.equal((await aged())?.processInstances, 1, "the store took that long to answer");
+  assert.equal((await seenBy("ada", "reviewers")()).length, 1);
+});
 
 test("persons of different groups who look at once share one reading, and each gets the own tasks alone", async () => {
   const { state, seenBy } = store("reviewers", "accountants", "reviewers");
