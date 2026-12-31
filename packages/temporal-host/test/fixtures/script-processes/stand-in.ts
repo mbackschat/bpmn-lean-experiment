@@ -7,6 +7,7 @@ process.on("message", ({ request }: { readonly request: { readonly script: { rea
     case "killed": process.kill(process.pid, "SIGKILL"); break;
     case "exits": process.exit(3); break;
     case "silent": break;
+    case "lingers": process.send?.({ result: { kind: "success", outputs: [{ name: "pid", value: { kind: "integer", value: process.pid } }] } }, () => { for (;;); }); break;
     default: process.send?.({ result: { kind: "success", outputs: [{ name: "told", value: { kind: "string", value: JSON.stringify({
       pid: process.pid, heapLimit: getHeapStatistics().heap_size_limit, flags: process.execArgv, given: process.argv.slice(2), env: process.env,
     }) } }] } });

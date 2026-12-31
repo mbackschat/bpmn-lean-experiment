@@ -302,7 +302,7 @@ Every open effect wait runs as its own Activity, so concurrent effects, Compensa
 
 ### The processes of Scripts
 
-The Worker evaluates no Script itself. It keeps up to four processes for them ([`script-processes.ts`](../packages/temporal-host/src/script-processes.ts)), each of which takes one Script at a time, so whatever a Script does ends at most its own step. A process starts when a Script needs one and ends after a minute without any. It gets the request, the time zone and the language of the Worker, and none of its other variables.
+The Worker evaluates no Script itself. It keeps up to four processes for them ([`script-processes.ts`](../packages/temporal-host/src/script-processes.ts)), each of which takes one Script at a time, so whatever a Script does ends at most its own step. A process starts when a Script needs one, and the Worker ends it after a minute without any and when it ends itself. Nothing one Script leaves behind, in a variable, a built-in or a callback, reaches the next one. It gets the request, the time zone and the language of the Worker, and none of its other variables.
 
 | What happens | What becomes of the step |
 |---|---|

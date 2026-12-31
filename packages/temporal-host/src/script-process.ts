@@ -32,7 +32,7 @@ if (process.platform === "linux") {
 process.on("unhandledRejection", () => undefined);
 // Sent to the whole group of a Worker that is told to stop, which gives the Script under way its time.
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => undefined);
-// The Worker let this process go or is gone itself. A busy process hears it once its Script has ended, at its limit at the latest.
+// The Worker is gone without having ended this process. A busy one hears it once its Script has ended, at its limit at the latest.
 process.on("disconnect", () => { process.exit(); });
 
 const send = (reply: ScriptReply): void => { process.send?.(reply, undefined, undefined, (error) => { if (error !== null) process.exit(); }); };
