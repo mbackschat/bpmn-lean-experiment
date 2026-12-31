@@ -12,7 +12,7 @@ import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test
 import { incidentAudit } from "../../../../modules/operate/test/support/incident-action-repository-contract.ts";
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
 import { claimInput, completionAudit, completionBinding } from "../../../../modules/work/test/support/work-repository-contract.ts";
-import { failedEffect, snapshotLists } from "./support/snapshot-lists.ts";
+import { failedEffect, snapshotLists } from "../postgresql/support/snapshot-lists.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const [open, claimed, ended, earlierEvents, looks] = [10_000, 1_000, 200, 100_000, 20];
