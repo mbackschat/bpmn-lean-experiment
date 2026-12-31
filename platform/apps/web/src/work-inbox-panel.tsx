@@ -88,8 +88,6 @@ export function WorkInboxPanel({
   const tasks = useQuery({
     queryKey: tasksQueryKey,
     queryFn: () => api.listTasks(),
-    // Else a browser that takes itself for offline holds the reading back without an end, and the page never tells that its list is old.
-    networkMode: "always",
     refetchOnWindowFocus: false,
     retry: false,
   });
