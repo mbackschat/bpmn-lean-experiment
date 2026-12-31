@@ -72,3 +72,40 @@ for (const [host, hosts] of [["in memory", inMemory], ["over Temporal", overTemp
     assert.deepEqual(await waits("R"), ["Catch"], "the receiver waits on");
   });
 }
+
+/** Begins with the Signal `from` and does `body` between its start and its end. */
+const begunBy = (key: string, from: string, body: string, ...signals: readonly string[]): Promise<JsonValue> =>
+  wireProgram("signal", [from, ...signals], body, null, { key, starting: `<bpmn:signalEventDefinition id="StartD" signalRef="${from}"/>` });
+const throwing = (signal: string): string => `<bpmn:intermediateThrowEvent id="Throw"><bpmn:signalEventDefinition id="ThrowD" signalRef="${signal}"/></bpmn:intermediateThrowEvent>` +
+  flows(["Start", "Throw"], ["Throw", "End"]);
+
+for (const [host, hosts] of [["in memory", inMemory], ["over Temporal", overTemporal]] as const) {
+  test(`where Signals start a chain of instances named by digests, the line names receiver and sender so that both are found, ${host}`, async () => {
+    const { processes, population, ask, settled } = hosts(config);
+    const deploy = async (label: string, program: JsonValue): Promise<number> => {
+      const answer = await ask(() => population.registerDeployment({ deploymentRequestId: label, label: null, digest: label, program }));
+      return "deploymentId" in answer ? answer.deploymentId : assert.fail(JSON.stringify(answer));
+    };
+    const thrower = await signalThrowerTwice("Z");
+    const first = await deploy("thrower", thrower);
+    await deploy("relay", await begunBy("Relay", "Z", throwing("Y"), "Y"));
+    // The earlier deployment starts first, so its instance waits when the other one throws.
+    const waits = await deploy("waits", await begunBy("Waits", "Y", caught.replace('signalRef="Z"', 'signalRef="X"') + unmade + flows(["Start", "Catch"], ["Catch", "Choice"]), "X"));
+    const sends = await deploy("sends", await begunBy("Sends", "Y", throwing("X"), "X"));
+    await ask(() => processes.start({ workflowId: processInstanceWorkflowId("P", "S"), program: thrower, config,
+      population: { population: "P", deploymentId: first }, start: { kind: "start", commandId: "start S", instanceId: "S", variables: [] } }));
+    const { outcome } = await ask(() => processes.command(processInstanceWorkflowId("P", "S"), { ...completeTask("c".repeat(250), "T1", 1) as Record<string, JsonValue>,
+      occurrence: { processInstanceId: "S", elementId: "T1", activation: 1 } }));
+    assert.equal(outcome, "committed");
+    await settled();
+
+    const [line, ...others] = (await ask(() => population.standing())).notices.failed;
+    assert.ok(line !== undefined && others.length === 0 && line.receiver.kind === "waits", JSON.stringify([line, others]));
+    assert.deepEqual([line.deploymentId, line.elementId, line.code, line.count], [waits, "Catch", "unknown-variable", 1]);
+    const [receiver, sender] = [line.receiver.processInstanceId ?? assert.fail(), line.senderId ?? assert.fail()];
+    assert.match(receiver, new RegExp(`^start:sha256:[0-9a-f]{64}:1:${String(waits)}$`, "u"));
+    assert.match(sender, new RegExp(`^start:sha256:[0-9a-f]{64}:1:${String(sends)}$`, "u"));
+    const { view } = await ask(() => processes.hostView(processInstanceWorkflowId("P", receiver)));
+    assert.deepEqual(view?.openWaits.map(({ id }) => [id.processInstanceId, id.elementId]), [[receiver, "Catch"]]);
+  });
+}

@@ -42,7 +42,7 @@ test("adds exact integer and ordered string-list arms to the generic value schem
     { kind: "integer", value: 1.5 },
     { kind: "integer", value: Number.MAX_SAFE_INTEGER + 1 },
     { kind: "stringList", value: Array.from({ length: 33 }, () => "x") },
-    { kind: "stringList", value: ["x".repeat(1025)] },
+    { kind: "stringList", value: ["x".repeat(8193)] },
   ]) {
     assert.equal(validateDefinition(variableValue, value), false);
   }

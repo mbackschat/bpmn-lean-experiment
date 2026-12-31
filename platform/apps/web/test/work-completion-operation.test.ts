@@ -85,7 +85,7 @@ for (const code of WorkApiErrorCodes) {
     assert.equal(closeDetail, false);
     if (view.kind === "notAccepted") {
       assert.equal(view.submitAgain, code === "workSnapshotUnavailable" || code === "payloadTooLarge");
-      assert.equal(view.message.includes("shorten the longest texts"), code === "payloadTooLarge");
+      assert.equal(view.message.includes("shorten your longest texts"), code === "payloadTooLarge");
       assert.equal(view.message.includes("try again in a moment"), code === "workSnapshotUnavailable");
     }
   });

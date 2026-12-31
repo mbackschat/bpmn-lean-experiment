@@ -1,7 +1,7 @@
 /** Admission of throw Events, transcribed from `Kernel/Admission/Propagation.lean`. A refusal carries a stable code. */
 import {
   CompensationReferenceScope, DeploymentErrors, ExpressionTag, MappingDialect, MessageThrowForms, ImplementationKeys, Placement, SignalPayload, ThrowTag, UnlistedThrow, ValueSourceTag,
-  ValueTag, allVariables, assertNever, copiedMappings,
+  ValueTag, allVariables, assertNever, copiedMappings, utf8ByteSize,
   type Bounds, type ElementId, type EventEnvelope, type Expression,
   type Mapping, type MessageThrow, type ProfileOptions, type QName, type SignalThrow, type Throw, type Value, type ValueSource,
 } from "../il/types.js";
@@ -206,10 +206,11 @@ export function emptyCode(options: ProfileOptions, code: string | null): string 
  * The refusal of a thrown Error's code or literal message, or an Escalation's code, that as a String leaves the value
  * domain under `bounds` (`throw.error.textOutsideDomain`, `throw.escalation.codeOutsideDomain`): a catcher's code and
  * message variables write it (CIB-EXT-0028), and a value outside the domain is never written (`feature/data.ts` `write`),
- * so the static text is refused here rather than where a catch writes it (CIB-LIM-0198).
+ * so the static text is refused here rather than where a catch writes it (CIB-LIM-0198). A code is a name as well, so it
+ * stays within `keyBytes` where a text may be longer.
  */
 export function thrownText(bounds: Bounds, code: string, message: string | null, refusal: string): string | null {
-  return [code, ...(message === null ? [] : [message])].every((text) => inValueDomain(bounds, { tag: ValueTag.String, value: text }))
+  return utf8ByteSize(code) <= bounds.keyBytes && [code, ...(message === null ? [] : [message])].every((text) => inValueDomain(bounds, { tag: ValueTag.String, value: text }))
     ? null : refusal;
 }
 

@@ -4,7 +4,10 @@ import { test } from "node:test";
 import {
   type InternalFailureReporter,
   type PublicWorkTaskId,
+  singleTextBodyByteLimit,
+  StructuredWorkCompletionRequestBodyByteLimit,
   type WorkClaimRequest,
+  workCompletionPatchByteLimit,
 } from "@bpmn-lean/platform-contracts";
 
 import {
@@ -442,7 +445,7 @@ test("rejects duplicate structured field keys before completion service entry", 
   assert.equal(calls, 0);
 });
 
-test("keeps the M3 completion ceiling while allowing the structured 32768-byte ceiling", async () => {
+test("a completion takes one full text however its JSON is escaped, and a structured one everything a completion writes", async () => {
   let structuredCalls = 0;
   const routes = createRoutes({
     completeTask: async () => {
@@ -450,34 +453,26 @@ test("keeps the M3 completion ceiling while allowing the structured 32768-byte c
       return { kind: "notFound" };
     },
   });
-  const legacy = await routes.handle(new Request(
-    "http://platform.test/api/v1/work-task-completions/legacy-large",
-    {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        taskId,
-        expectedClaimGeneration: 1,
-        submittedValues: [{
-          key: "approved",
-          value: { kind: "string", value: "x".repeat(4_160) },
-        }],
-      }),
-    },
-  ));
-  assert.equal(legacy?.status, 413);
+  const legacy = (text: string) => routes.handle(new Request("http://platform.test/api/v1/work-task-completions/legacy-large", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ taskId, expectedClaimGeneration: 1, submittedValues: [{ key: "approved", value: { kind: "string", value: "TEXT" } }] })
+      .replace("TEXT", text),
+  }));
+  assert.equal((await legacy("\\u00e4".repeat(4_096)))?.status, 404, "ä as a client writes it that sends ASCII alone");
+  assert.equal((await legacy("x".repeat(singleTextBodyByteLimit)))?.status, 413);
 
   const structured = await routes.handle(structuredCompletionRequest(
-    JSON.stringify({ note: "x".repeat(5_000) }),
+    JSON.stringify({ note: "x".repeat(workCompletionPatchByteLimit) }),
   ));
   assert.equal(structured?.status, 404);
-  assert.equal(structuredCalls, 1);
+  assert.equal(structuredCalls, 2);
 
   const oversized = await routes.handle(structuredCompletionRequest(
-    JSON.stringify({ note: "x".repeat(34_000) }),
+    JSON.stringify({ note: "x".repeat(StructuredWorkCompletionRequestBodyByteLimit) }),
   ));
   assert.equal(oversized?.status, 413);
-  assert.equal(structuredCalls, 1);
+  assert.equal(structuredCalls, 2);
 });
 
 function createRoutes(

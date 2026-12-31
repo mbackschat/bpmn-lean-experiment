@@ -50,7 +50,6 @@ import { cloneDefinitionStartCapabilities } from "./definition-capabilities.js";
 import { readRetainedDecisionFile, readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { UnproducibleVersion, readPendingVersion, registerRetainedDefinitionVersion } from "./definition-engine-registration.js";
 import { contentOf, deploymentsRunningOut, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
-import { formNotices, formRefusal } from "./form-notices.js";
 import { claimNotices } from "./claim-notices.js";
 import { recoverPendingRegistrations } from "./definition-registration-recovery.js";
 
@@ -164,11 +163,6 @@ export class DefinitionDeploymentService {
             definition: undefined,
           };
         }
-        // A version that the platform lost is taken up as it is: its instances run already.
-        const refusal = asVersion === null ? formRefusal(catalog.catalog) : null;
-        if (refusal !== null) {
-          return { status: DefinitionDeploymentStatus.Rejected, source, diagnostics: [refusal], definition: undefined };
-        }
         const metadata = {
           processId,
           source,
@@ -224,7 +218,7 @@ export class DefinitionDeploymentService {
           status: DefinitionDeploymentStatus.Deployed,
           source,
           diagnostics: [],
-          notices: [...modelNotices(compilation, catalog.catalog), ...numberNotices(processId, definition.version, plan, unreadable),
+          notices: [...modelNotices(compilation), ...numberNotices(processId, definition.version, plan, unreadable),
             ...runningOut === null ? [] : [runningOut]],
           timerStart: followedTimer,
           definition: cloneDefinitionMetadata(definition),
@@ -319,13 +313,12 @@ export class DefinitionDeploymentService {
     const definition = await this.#repository.get(reference);
     if (definition === null) return null;
     const { bytes, sourceOverlay, resources } = await readRetainedDefinitionArtifacts(this.#artifacts, this.#repository, definition);
-    const { processId, semanticProfile, source } = definition;
+    const { semanticProfile, source } = definition;
     const reading = await this.#compiler.readDefinitionNotices({
       bytes, sourceId: source.id, semanticProfile, expectedSha256: source.sha256, sourceOverlay, resources,
     });
     if (reading === null) return { notices: null };
-    const catalog = await this.#projectHumanTaskCatalog(bytes, processId, semanticProfile, source.sha256);
-    return { notices: modelNotices(reading, catalog.kind === "accepted" ? catalog.catalog : null) };
+    return { notices: modelNotices(reading) };
   }
 
   /** The exact deployed bytes of one DMN file of a version; `null` where the version has none of that name. */
@@ -452,8 +445,8 @@ function catalogRejection(
 }
 
 /** Everything told about a model, by its deployment and later with its version. */
-function modelNotices({ notices, userTasks }: DefinitionNoticesReading, catalog: HumanTaskCatalogV1 | null): readonly DefinitionNotice[] {
-  return [...notices.map(cloneNotice), ...formNotices(catalog), ...claimNotices(userTasks)];
+function modelNotices({ notices, userTasks }: DefinitionNoticesReading): readonly DefinitionNotice[] {
+  return [...notices.map(cloneNotice), ...claimNotices(userTasks)];
 }
 
 function cloneNotice({ code, element, detail }: DefinitionNotice): DefinitionNotice {

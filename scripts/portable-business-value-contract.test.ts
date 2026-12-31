@@ -131,7 +131,7 @@ test("rejects every shape the schema can express", async () => {
     ["an Integer above 2^53 − 1", { kind: "integer", value: 9007199254740992 }],
     ["an Integer spelled as text", { kind: "integer", value: "1" }],
     ["a nested Integer below −(2^53 − 1)", list({ kind: "integer", value: -9007199254740992 })],
-    ["a nested over-long String", list(text("a".repeat(1025)))],
+    ["a nested over-long String", list(text("a".repeat(8193)))],
     ["an over-long Map name", map(["a".repeat(1025), nothing])],
     ["a Map entry without a value", { kind: "map", value: [{ name: "a" }] }],
     ["a Map entry with an extra field", { kind: "map", value: [{ name: "a", value: nothing, extra: 1 }] }],
@@ -147,6 +147,6 @@ test("rejects every shape the schema can express", async () => {
 test("keeps the root String arm unbounded while nested Strings carry the portable bound", async () => {
   const validate = await compileDefinition("variableValue");
   assert.equal(validate(text("a".repeat(5000))), true);
-  assert.equal(validate(list(text("a".repeat(1024)))), true);
-  assert.equal(validate(list(text("a".repeat(1025)))), false);
+  assert.equal(validate(list(text("a".repeat(8192)))), true);
+  assert.equal(validate(list(text("a".repeat(8193)))), false);
 });

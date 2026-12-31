@@ -48,12 +48,17 @@ def scriptBindings (variables : List (String × Value)) : List (String × Value)
 
 /-- A script's value from its host's answer, or the request for it when the input carries none. A thrown script fails
 `script-thrown`, which every site rolls back, as CIB's `ScriptEvaluationException` rolls the reaching command back; an
-answer's `unsupported` ends the input `unsupported`. A run that needs an answer beyond `Bounds.scriptAnswers` ends
-`unsupported` instead of requesting it, so the host's reruns stay bounded and one run of the recorded input agrees. -/
+answer's `unsupported` ends the input `unsupported`, as a value outside the program's bounds does
+(`script-result-unrepresentable`, the code the host gives a Script Task's). A run that needs an answer beyond
+`Bounds.scriptAnswers` ends `unsupported` instead of requesting it, so the host's reruns stay bounded and one run of the
+recorded input agrees. -/
 def scriptValue (context : EvalContext) (format source : String) : Evaluation :=
   let request : ScriptRequest := { format, source, bindings := scriptBindings context.variables }
   match context.answers.answerTo request with
-  | some (.value result) => .value result
+  | some (.value result) =>
+    if inValueDomain context.bounds result then .value result
+    -- dynamic-only(capacity): what a script answers is the run's data; admission refuses every script site
+    else .unsupported "script-result-unrepresentable"
   | some (.thrown _) => .failure "script-thrown"
   | some (.unsupported code) => .unsupported code
   | none =>

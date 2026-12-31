@@ -31,8 +31,8 @@ import type {
 import {
   changedSinceShown,
   computeStructuredFormCompletion,
-  projectStructuredCurrentFieldValues,
   rejected,
+  repeatsStructuredCompletion,
 } from "./structured-form-computation.js";
 
 export type WorkCompletionServiceResult =
@@ -199,23 +199,7 @@ export class WorkCompletionService {
       bound.catalogIdentity,
       binding.structuredCompletion.catalogIdentity,
     )) return false;
-    const fieldKeys = new Set(bound.taskDefinition.form.fields.map(({ key }) => key));
-    const { submittedKeys, submittedValues } = binding.structuredCompletion;
-    const sent = projectStructuredCurrentFieldValues(
-      bound.taskDefinition,
-      submittedValues
-        .filter(({ key, value }) => fieldKeys.has(key) && value.kind !== "kept")
-        .map(({ key, value }) => ({ name: key, value })),
-    );
-    if (sent === null) return false;
-    // What was kept did not fit its field or was hidden, and what it was is not stored.
-    const kept = new Set(submittedValues.filter(({ value }) => value.kind === "kept").map(({ key }) => key));
-    const current = sent.map((field) => kept.has(field.key)
-      ? { key: field.key, currentValue: { kind: "unsupported" as const }, compatibility: "incompatible" as const } : field);
-    const computation = computeStructuredFormCompletion(bound.taskDefinition, current, request);
-    // The stored values stand in for the fields the repeat leaves out, so the values alone cannot tell that it does.
-    return computation.kind === "accepted" && sameJson(computation.submittedValues, submittedValues) &&
-      sameJson(computation.submittedKeys, submittedKeys);
+    return repeatsStructuredCompletion(bound.taskDefinition, binding.structuredCompletion, request);
   }
 
   #audit(

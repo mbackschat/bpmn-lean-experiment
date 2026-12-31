@@ -9,6 +9,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { cascadeInstanceId } from "@bpmn-lean/kernel";
+
 import type { HostConfig } from "../src/protocol.ts";
 import type { JsonValue } from "../src/port.ts";
 import type { MemoryProcessHost } from "../src/memory-host.ts";
@@ -635,11 +637,11 @@ async function fillable(key: string): Promise<JsonValue> {
 // The new version frees the room its process's fired Timer start took, so the deferred hand-off starts an instance of it
 // before the registration answers. The oracle is the same hand-off thrown once the deployment is there.
 test("an instance that a deferred hand-off starts of the very deployment that freed its room is charged that deployment's program", async () => {
-  // Long enough that the hand-off outgrows what the deployments leave, and short enough for the identity it is part of.
+  // Long enough that the hand-off outgrows what the deployments leave.
   const thrown = fx.emitterCompletion(1, 200);
   const program = await fillable("Free_1");
   const deploymentId = 8;
-  const startedId = `start:211:complete-1-${"x".repeat(200)}:1:8:2:Go:23:10:Instance_1:5:Throw:1`;
+  const startedId = cascadeInstanceId(`complete-1-${"x".repeat(200)}`, deploymentId, "Go", { processInstanceId: "Instance_1", element: "Throw", activation: 1 });
   const started = processInstanceWorkflowId("P", startedId);
   const fill = (index: number, values: readonly JsonValue[]): JsonValue => ({ kind: "command", commandId: `fill-${String(index)}`,
     occurrence: { processInstanceId: startedId, elementId: `Fill${String(index)}`, activation: 1 }, action: { kind: "completeUserTask", values } });

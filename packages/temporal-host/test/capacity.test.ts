@@ -37,6 +37,7 @@ const fitting: import("../src/capacity.ts").ChainMeasures = {
   batchBytes: chainCapacity.publicationBatchBytes,
   activityRequestBytes: Array.from({ length: chainCapacity.pendingActivities }, () => chainCapacity.effectRequestBytes),
   unservableHandlers: 0,
+  handedOn: [{ delivery: chainCapacity.stimulusBytes, start: chainCapacity.startBytes }],
   timers: chainCapacity.pendingTimers,
   continuationBytes: chainCapacity.continuationBytes,
 };
@@ -49,6 +50,8 @@ test("a candidate exactly at every chain bound fits, and one unit past any bound
   assert.equal(over({ activityRequestBytes: [...fitting.activityRequestBytes, 1] }), null, "a further effect waits for a slot");
   assert.equal(over({ activityRequestBytes: [chainCapacity.effectRequestBytes + 1] }), CapacityBound.EffectRequest);
   assert.equal(over({ unservableHandlers: 1 }), CapacityBound.HandlerKey);
+  assert.equal(over({ handedOn: [...fitting.handedOn, { delivery: chainCapacity.stimulusBytes + 1, start: 0 }] }), CapacityBound.HandOff);
+  assert.equal(over({ handedOn: [...fitting.handedOn, { delivery: 0, start: chainCapacity.startBytes + 1 }] }), CapacityBound.HandOff);
   assert.equal(over({ timers: chainCapacity.pendingTimers + 1 }), CapacityBound.PendingTimers);
   assert.equal(over({ continuationBytes: chainCapacity.continuationBytes + 1 }), CapacityBound.Continuation);
   assert.equal(over({ stateBytes: chainCapacity.stateBytes + 1, continuationBytes: chainCapacity.continuationBytes + 1 }),

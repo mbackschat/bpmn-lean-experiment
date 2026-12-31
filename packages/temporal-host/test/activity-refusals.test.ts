@@ -109,7 +109,7 @@ test("the Activity puts a handler's outputs in the kernel's order of names, whic
 });
 
 test("every other failure of an Activity for good says whether an answer, a failure or nothing came, by the refusal's type", async () => {
-  const script = { key: "k", occurrence: request.occurrence, script: { format: "groovy", source: "1", resultVariable: null }, context: [] };
+  const script = { key: "k", occurrence: request.occurrence, script: { format: "groovy", source: "1", resultVariable: null, resultBounds: { textBytes: 8_192, canonicalBytes: 16_384 } }, context: [] };
   const { evaluateScript } = createHostActivities({ effects: async () => assert.fail("no effect"), scriptTimeoutMs: 1_000 });
   const raised = async (call: () => Promise<unknown>): Promise<Error> => call().then(() => assert.fail("it is refused"), (error: Error) => error);
   const language = await raised(() => new MockActivityEnvironment().run(evaluateScript, script));
@@ -169,7 +169,7 @@ for (const [startToCloseTimeoutMs, scriptTimeoutMs, below] of [[600, 1_500, 600]
     const { evaluateScript } = createHostActivities({ effects: () => assert.fail("no effect runs"), scriptTimeoutMs });
     const begun = performance.now();
     const answer = await new MockActivityEnvironment({ startToCloseTimeoutMs }).run(evaluateScript, {
-      key: "effect-key", occurrence: request.occurrence, script: { format: "javascript", source: "while (true) {}", resultVariable: null }, context: [] });
+      key: "effect-key", occurrence: request.occurrence, script: { format: "javascript", source: "while (true) {}", resultVariable: null, resultBounds: { textBytes: 8_192, canonicalBytes: 16_384 } }, context: [] });
     const tookMs = performance.now() - begun;
     assert.deepEqual(answer, { kind: "technicalFailure" });
     assert.ok(tookMs < below, `it took ${String(Math.round(tookMs))} ms`);

@@ -107,7 +107,8 @@ def matchCount (target : List Nat) : List Nat → Nat
 
 /-- The longest text an expression computes, in UTF-16 code units (owner decision 2026-12-28). It bounds the time of one
 evaluation: a host that gives a step a few seconds repeats one that takes longer, so an instance would never pass it. It is
-32 times the longest text the value domain stores (`Bounds.textBytes`), so one `replace` over stored texts can pass it. -/
+a figure of its own, not derived from the longest text the value domain stores (`Bounds.textBytes`): four texts of that
+length joined reach it, and one `replace` over stored texts can pass it. -/
 def textCapacity : Nat := 32768
 
 /-- The computed text of `length` code units that `build` makes, refused before it is built where it is longer than

@@ -175,6 +175,8 @@ export interface ScriptSource {
   readonly format: string;
   readonly source: string;
   readonly resultVariable: string | null;
+  /** What the program stores of a text the Script completes with (`ProfileOptions.bounds`). */
+  readonly resultBounds: { readonly textBytes: number; readonly canonicalBytes: number };
 }
 
 /** The update an input travels on, one per kernel input kind; `start` travels as the Workflow start. */
@@ -369,6 +371,12 @@ export type ReachOutcome =
   /** `deploymentId` is that of the instance a delivery failed in, which only the instance knows; whoever asks for a start names its own. */
   | { readonly kind: "failed"; readonly failure: Wire; readonly deploymentId?: number };
 
+/** The canonical bytes of the largest delivery and of the largest start that the population derives of one intent, whoever receives it. */
+export interface DerivedBytes {
+  readonly delivery: number;
+  readonly start: number;
+}
+
 /**
  * Everything the population ingress and the Workflows that answer it ask of the kernel's population layer
  * (`Kernel.Population.*`, [population ingress](../../../docs/kernel/ARCHITECTURE-SPEC.md#population-ingress)). Kernel
@@ -546,7 +554,13 @@ export interface PopulationPort<P, S, M> {
   readonly hostRefusal: (code: string) => Wire;
   /** A host capacity's refusal (`host.capacity.*`) as a kernel failure: `unsupported`, as the fan-out records its own bound. */
   readonly capacityFailure: (code: string) => Wire;
+  /** What the committed `state` hands the population. */
   readonly intentsOf: (program: P, state: S) => readonly Wire[];
+  /**
+   * The bytes of the largest inputs the population derives of `intent`, one of `intentsOf`: for a receiver whose instance
+   * and element identifiers take the most room that the population and the reader admit.
+   */
+  readonly derivedBytes: (intent: Wire) => DerivedBytes;
   readonly instanceIdOf: (state: S) => string;
   readonly failureCode: (failure: Wire) => string;
   // A deployment, over its program.

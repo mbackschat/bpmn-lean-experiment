@@ -232,8 +232,8 @@ test("a job released while a sibling's registration is outstanding is judged onc
 
 test("an answer the host cannot commit holds its step alone, whatever is wrong with it, and an interrupted step loses its hold", async () => {
   const text = (length: number) => ({ kind: "success", outputs: [{ name: "report", value: { kind: "string", value: "x".repeat(length) } }] }) as unknown as EffectResult;
-  // The value domain takes Strings of up to 1,024 bytes (`Bounds.textBytes`).
-  for (const [answer, reason, received] of [[unreadable, "answerUnreadable", "answer"], [text(2_000), "answerRefused", "answer"], [text(70_000), "answerTooLarge", "answer"]] as const) {
+  // The value domain takes Strings of up to 8,192 bytes (`Bounds.textBytes`).
+  for (const [answer, reason, received] of [[unreadable, "answerUnreadable", "answer"], [text(9_000), "answerRefused", "answer"], [text(70_000), "answerTooLarge", "answer"]] as const) {
     const run = await chain(await model(service("S"), user("V"), user("Late"), `<bpmn:parallelGateway id="Split"/>`, user("Beside"), `<bpmn:endEvent id="E2"/><bpmn:endEvent id="E3"/>`,
       `<bpmn:boundaryEvent id="Deadline" attachedToRef="S">${timer("PT1H")}</bpmn:boundaryEvent>`,
       flows(["Start", "Split"], ["Split", "S"], ["Split", "Beside"], ["Beside", "E3"], ["S", "V"], ["V", "End"], ["Deadline", "Late"], ["Late", "E2"])), () => answer);

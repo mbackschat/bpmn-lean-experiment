@@ -85,8 +85,8 @@ const thrown = { address: { tag: SignalAddressTag.Named, name: "orders-recalled"
   origin: { processInstanceId: "thrower", element: "Throw", activation: 1 }, issuer: null } as unknown as Wire;
 
 const resting: Ingress = { ...emptyIngress, identityBytes: 1_024, identifierBytes: 20 };
-function broadcast(scan: Scan, commandId = "recall", meanwhile?: (state: Ingress) => Ingress) {
-  const queued = population.enqueueCommand(frame, resting, commandId, "broadcast", { ...recall, commandId }, "d".repeat(64), []);
+function broadcast(scan: Scan, commandId = "recall", meanwhile?: (state: Ingress) => Ingress, from: Ingress = resting) {
+  const queued = population.enqueueCommand(frame, from, commandId, "broadcast", { ...recall, commandId }, "d".repeat(64), []);
   assert.ok("state" in queued);
   return run(queued.state, scan, meanwhile);
 }
@@ -116,21 +116,27 @@ const starts = (count: number): Scan => ({ kind: "signalScan", chains: [], start
   return { deploymentId: index + 1, refusesVariables: false, summary: registered.summary, receivers: [port.startReceiver(index + 1, "Start")] };
 }) });
 
+/** A command whose start at the Event `Start` of a deployment of three digits has a name of 255 bytes, the longest there is. */
+const longest = "c".repeat(255 - "start:000::3:100:5:Start".length);
+
 test("a broadcast reaches all of the starts its scan found or none, their identities embedding its command's", () => {
-  const outcomes = Array.from({ length: 24 }, (_, index) => 160 + index).map((count) =>
-    refused(broadcast(starts(count), "c".repeat(980)), count, "started"));
+  const outcomes = Array.from({ length: 24 }, (_, index) => 540 + index).map((count) =>
+    refused(broadcast(starts(count), longest), count, "started"));
   assert.deepEqual([...new Set(outcomes)], [false, true]);
 });
 
+/** A population whose deployments bound an identity below what a started instance's name may take. */
+const narrow: Ingress = { ...resting, identityBytes: 252 };
+
 test("starts whose identities pass the bound take the room of the failure each records", () => {
-  const { resolution, reached } = broadcast(starts(300), "c".repeat(1_020));
+  const { resolution, reached } = broadcast(starts(300), longest, undefined, narrow);
   assert.equal(reached, 0);
   assert.deepEqual(resolution.entries?.map((entry) => entry.code), Array.from({ length: 300 }, () => population.instanceIdentityBoundCode));
 });
 
 test("a start is judged by the identity bound of its scan, though a deployment of a wider one registers meanwhile", () => {
   const scan: Scan = { ...starts(300), chains: waiting(["A"]).chains };
-  const { resolution, reached } = broadcast(scan, "c".repeat(1_015), (state) => ({ ...state, identityBytes: 4_096 }));
+  const { resolution, reached } = broadcast(scan, longest, (state) => ({ ...state, identityBytes: 4_096 }), narrow);
   assert.equal(reached, 1);
   assert.deepEqual(resolution.entries?.map((entry) => entry.code), [undefined, ...Array.from({ length: 300 }, () => population.instanceIdentityBoundCode)]);
 });
@@ -259,7 +265,7 @@ test("a receiver that fails where its Signal has no room for one entry more is c
 });
 
 test("a start that is refused for the length of its identity is a failure of the Signal that asked for it", () => {
-  const { state } = refusing(resting, starts(3), {}, "thrower", "c".repeat(1_020));
+  const { state } = refusing({ ...resting, identityBytes: 80 }, starts(3), {}, "thrower", "c".repeat(250));
   assert.deepEqual(state.notices.failed.map(({ deploymentId, elementId, code, count, receiver }) => [deploymentId, elementId, code, count, receiver.kind]),
     [1, 2, 3].map((deploymentId) => [deploymentId, "Start", population.instanceIdentityBoundCode, 1, "start"]));
 });

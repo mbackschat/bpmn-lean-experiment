@@ -126,7 +126,8 @@ export function scriptBindings(variables: readonly Binding[]): readonly Binding[
 /**
  * A script's value from its host's answer, or the request for it when the input carries none (Lean's `scriptValue`). A
  * thrown script fails `script-thrown`, which every site rolls back, as CIB's `ScriptEvaluationException` rolls the
- * reaching command back; an answer's `unsupported` ends the input `unsupported`. A run that needs an answer beyond
+ * reaching command back; an answer's `unsupported` ends the input `unsupported`, as a value outside the program's bounds
+ * does (`script-result-unrepresentable`, the code the host gives a Script Task's). A run that needs an answer beyond
  * `Bounds.scriptAnswers` ends `unsupported` instead of requesting it, so the host's reruns stay bounded.
  */
 function scriptValue(context: EvalContext, format: string, source: string): Evaluation {
@@ -141,7 +142,10 @@ function scriptValue(context: EvalContext, format: string, source: string): Eval
   }
   switch (answer.tag) {
     case HostAnswerTag.Value:
-      return { tag: EvaluationTag.Value, result: answer.result };
+      return inValueDomain(context.bounds, answer.result)
+        ? { tag: EvaluationTag.Value, result: answer.result }
+        // dynamic-only(capacity): what a script answers is the run's data; admission refuses every script site
+        : { tag: EvaluationTag.Unsupported, code: "script-result-unrepresentable" };
     case HostAnswerTag.Thrown:
       return { tag: EvaluationTag.Failure, code: "script-thrown" };
     case HostAnswerTag.Unsupported:

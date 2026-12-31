@@ -107,7 +107,7 @@ test("a Start value is accepted at each structural bound and rejected one over i
 
 test("a Start value outside a scalar domain is rejected at any depth", () => {
   for (const [name, accepted, rejected] of [
-    ["String bytes", str("é".repeat(512)), str(`${"é".repeat(512)}x`)],
+    ["String bytes", str("é".repeat(4096)), str(`${"é".repeat(4096)}x`)],
     ["Map key bytes", map(["k".repeat(1024), int(1)]), map(["k".repeat(1025), int(1)])],
     ["Decimal trailing zero", decimal("125", 1), decimal("1250", 2)],
     ["Decimal zero scale", decimal("0", 0), decimal("0", 1)],

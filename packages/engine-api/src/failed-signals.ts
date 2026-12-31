@@ -1,7 +1,7 @@
 /** Why a Signal that an instance threw failed at a receiver, in words that hold no engine code. */
-import { CapacityBound, capacityCode, deploymentLostCode, instanceIdentityBoundCode, instanceIdentityInUseCode, type FailedSignal } from "@bpmn-lean/temporal-host/host";
+import { deploymentLostCode, instanceIdentityBoundCode, instanceIdentityInUseCode, type FailedSignal } from "@bpmn-lean/temporal-host/host";
 
-import { engineComputedValueCodes, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineValueTooLargeCodes } from "./completion-refusal.js";
+import { engineComputedValueCodes, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes } from "./completion-refusal.js";
 
 export enum EngineSignalFailureReason {
   /** A step after the Event reads a variable, or a part of one, that the instance does not have. */
@@ -20,12 +20,12 @@ export enum EngineSignalFailureReason {
   StepFailed = "stepFailed",
 }
 
-/** Every code that has a reason of its own. */
+/** Every code that has a reason of its own. A Signal that is itself too large has none, since the step that throws it is refused. */
 const reasons: ReadonlyMap<string, EngineSignalFailureReason> = new Map([
   ["unknown-variable", EngineSignalFailureReason.DataMissing],
   ["juel.propertyNotFound", EngineSignalFailureReason.DataMissing],
   ...engineComputedValueCodes.map((code) => [code, EngineSignalFailureReason.ResultNotStorable] as const),
-  ...[...engineTooMuchDataCodes, ...engineValueTooLargeCodes, capacityCode(CapacityBound.Start)].map((code) => [code, EngineSignalFailureReason.TooMuchData] as const),
+  ...engineTooMuchDataCodes.map((code) => [code, EngineSignalFailureReason.TooMuchData] as const),
   ...engineTooManyStepsCodes.map((code) => [code, EngineSignalFailureReason.TooManySteps] as const),
   [engineTooManyTimersCode, EngineSignalFailureReason.TooManyTimers],
   [instanceIdentityBoundCode, EngineSignalFailureReason.NoIdentity],

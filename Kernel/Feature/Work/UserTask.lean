@@ -81,6 +81,12 @@ def textField (code : String) (value : Value) : Except Failure (Option String) :
   | .null => .ok none
   | .other => .error (.rolledBack code)
 
+/-- The assignee: the text its field gives (`textField`), an identifier (`Ctx.identifier`). -/
+def assigneeField (ctx : Ctx) (value : Value) : Except Failure (Option String) := do
+  match ← textField "task-assignee-type" value with
+  | some user => some <$> ctx.identifier user
+  | none => .ok none
+
 /-- A due or follow-up date of a task that opens at `nowMs` (`TaskDecorator.java:82-119`), published as its UTC instant:
 a `Date` is taken as it is, and CIB resolves a String through `DueDateBusinessCalendar`, of whose texts the kernel reads
 those of `Moment.taskDate?`; `null` leaves the date unset, and any other value throws, which rolls back the input that
@@ -146,13 +152,14 @@ def candidateField (value : Value) : Except Failure (List String) :=
     | .text text => .ok (candidateSplit text)
     | .null | .other => .error (.rolledBack "task-candidate-type")
 
-/-- Every candidate entry's identifiers, in entry order. -/
+/-- Every candidate entry's identifiers, in entry order, each held to its own bound (`Ctx.identifier`): the text or List
+that names several is a value, bounded as one. -/
 def candidates (ctx : Ctx) (context : EvalContext) (entries : List ValueSource) : Except Failure (List String) := do
   let found ← entries.mapM fun entry => do candidateField (← fieldValue ctx context entry)
   let found := found.flatten
   -- dynamic-only(interpretation CIB-LIM-0094): CIB publishes an empty entry as a candidate with the empty ID, which the canonical result cannot
   -- hold, as for a literal (`work.user.emptyCandidate`, CIB-EXT-0011)
-  if found.any String.isEmpty then .error (.unsupported "task-candidate-empty") else .ok found
+  if found.any String.isEmpty then .error (.unsupported "task-candidate-empty") else found.mapM ctx.identifier
 
 /-- What an open User Task publishes, with the inputs it was given: each field read in CIB's order
 (`TaskDecorator.java:48-64`, `:145-152`), from `context`, the task's own scope. The description is read only where the
@@ -166,7 +173,7 @@ def userTaskDetail (ctx : Ctx) (context : EvalContext) (task : UserWork) (inputs
   let dueDate ← declaredField ctx context (dateField context.nowMs "task-date-type") task.dueDate
   let followUpDate ← declaredField ctx context (dateField context.nowMs "task-date-type") task.followUpDate
   let priority ← declaredField ctx context priorityField task.priority
-  let assignee ← declaredField ctx context (textField "task-assignee-type") task.assignee
+  let assignee ← declaredField ctx context (assigneeField ctx) task.assignee
   let candidateUsers ← candidates ctx context task.candidateUsers
   let candidateGroups ← candidates ctx context task.candidateGroups
   .ok

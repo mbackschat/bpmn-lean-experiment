@@ -331,7 +331,7 @@ test("renders Boolean as an explicit true-false choice and string as text withou
   assert.match(booleanHtml, />True</u);
   assert.match(stringHtml, /name="decision"/u);
   assert.match(stringHtml, /value="false"/u);
-  assert.match(stringHtml, /Room for 1,019 more characters, fewer/u);
+  assert.match(stringHtml, /Room for 8,187 more characters, fewer/u);
   assert.deepEqual(initialFormValue(booleanField), {
     kind: "boolean",
     value: false,

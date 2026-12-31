@@ -32,14 +32,14 @@ structure Site where
 def runsScript (listener : ExecutionListener) : Bool := listener.implementation.any ListenerImplementation.scripted
 
 /-- The refusal of a handler listener's attribute, read as a Service Task's declared implementation is
-(`Admission.Work.declaredImplementation`): a blank text, which names no handler; one over `Bounds.textBytes`, which would
+(`Admission.Work.declaredImplementation`): a blank text, which names no handler; one over `Bounds.keyBytes`, which would
 not fit the host's identifiers; the `externalTask` family, which no listener declares; `camunda:field` injections, which
 the host contract does not carry (as `work.field`); and a delegate token a declared name shadows (`delegateRoot`,
 CIB-LIM-0017). -/
 def handlerRefusal (bounds : Bounds) (delegateRoot : Option String → Option String) (handler : ListenerHandler) :
     Option String :=
   if handler.text.toList.all (· ≤ ' ') then some "listener.execution.blankHandler"
-  else if handler.text.utf8ByteSize > bounds.textBytes then some "listener.execution.handlerTooLong"
+  else if handler.text.utf8ByteSize > bounds.keyBytes then some "listener.execution.handlerTooLong"
   else if handler.family == .externalTask then some "listener.execution.externalTask"
   else if !handler.fields.isEmpty then some "listener.execution.field"
   else delegateRoot handler.delegateRoot

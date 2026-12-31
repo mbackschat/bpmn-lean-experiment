@@ -39,6 +39,7 @@ export type {
 export {
   LegacyWorkCompletionRequestBodyByteLimit,
   StructuredWorkCompletionRequestBodyByteLimit,
+  workCompletionPatchByteLimit,
   structuredWorkCompletionRequestSchemaVersion,
 } from "./work-completion-contracts.js";
 export { workCompletionCanonicalJsonByteLength } from "./work-completion-canonical-json.js";

@@ -136,7 +136,7 @@ const release = (number: number, elementId: string, commandId: string): HoldRele
 
 for (const [name, outcome, reason] of [
   ["the codec cannot read", twice, "answerUnreadable"],
-  ["the kernel refuses", { kind: "success", outputs: [text("report", "x".repeat(2_000))] }, "answerRefused"],
+  ["the kernel refuses", { kind: "success", outputs: [text("report", "x".repeat(9_000))] }, "answerRefused"],
 ] as const) {
   test(`an answer ${name} holds its step while its wait is open, and a good answer is taken once the step is released`, async () => {
     const { host, halt, waits } = await arrivalHost(await serviceThenUser());
@@ -232,7 +232,7 @@ test("a caller that owns the schedule is refused an input the kernel or a bound 
   await refuses(host.timerFire("W", completes("V")), /^wrong-update$/, waiting);
   assert.equal((await host.timerFire("W", fires("Wait", 60_000))).outcome, "committed");
   const running = await host.state("W");
-  await refuses(host.effectResult("W", answered("S", { kind: "success", outputs: [text("report", "x".repeat(2_000))] })), /^value-outside-domain$/, running);
+  await refuses(host.effectResult("W", answered("S", { kind: "success", outputs: [text("report", "x".repeat(9_000))] })), /^value-outside-domain$/, running);
   await refuses(host.effectResult("W", answered("S", { kind: "success", outputs: [text("report", "x".repeat(70_000))] })), /^host\.capacity\.stimulus$/, running);
   await refuses(host.effectResult("W", answered("S", twice)), /^malformed-/, running);
   const named = inputUpdateId("effectResult", answered("S", success));

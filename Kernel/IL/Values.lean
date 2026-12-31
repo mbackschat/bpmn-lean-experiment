@@ -82,9 +82,9 @@ def integerBound : Int := 9007199254740991
 one. -/
 def portableInteger (value : Int) : Bool := -integerBound ≤ value && value ≤ integerBound
 
-/-- Map keys of at most `bounds.textBytes` UTF-8 bytes, in strictly increasing Unicode-scalar order. -/
+/-- Map keys of at most `bounds.keyBytes` UTF-8 bytes, in strictly increasing Unicode-scalar order. -/
 def keysInDomain (bounds : Bounds) (entries : List (String × Value)) : Bool :=
-  entries.all (·.1.utf8ByteSize ≤ bounds.textBytes) &&
+  entries.all (·.1.utf8ByteSize ≤ bounds.keyBytes) &&
     (entries.zip entries.tail).all fun (left, right) => decide (left.1 < right.1)
 
 mutual
@@ -92,7 +92,7 @@ mutual
 container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `none` otherwise.
 Integers stay within ±(2^53 − 1), of any class, a Double is every one its type can hold (`KeptDouble`), a Date lies in
 the years 1 to 9999, which its text can name (`Moment.withinYears`), and an opaque value's digest stays within
-`bounds.textBytes`. A String List is outside the portable arms at every depth, and so is a typed null until Product 2's
+`bounds.keyBytes`. A String List is outside the portable arms at every depth, and so is a typed null until Product 2's
 forms deliver one, so every input carrying one is rejected (`value-outside-domain`). -/
 def domainNodes (bounds : Bounds) (depth : Nat) : Value → Option Nat
   | .null type =>
@@ -114,7 +114,7 @@ def domainNodes (bounds : Bounds) (depth : Nat) : Value → Option Nat
     if depth < bounds.containerLevels && entries.length ≤ bounds.containerMembers && keysInDomain bounds entries then
       (entryNodes bounds (depth + 1) entries).map (· + 1)
     else none
-  | .opaque value => if value.digest.utf8ByteSize ≤ bounds.textBytes then some 1 else none
+  | .opaque value => if value.digest.utf8ByteSize ≤ bounds.keyBytes then some 1 else none
 
 def memberNodes (bounds : Bounds) (depth : Nat) : List Value → Option Nat
   | [] => some 0

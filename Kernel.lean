@@ -123,6 +123,7 @@ public import Kernel.Laws.MultiInstance.Rules
 public import Kernel.Laws.MultiInstance.Witnesses
 public import Kernel.Laws.Population
 public import Kernel.Laws.Population.Deploy
+public import Kernel.Laws.Population.InstanceNames
 public import Kernel.Laws.Population.Timers
 public import Kernel.Laws.Propagation
 public import Kernel.Laws.Propagation.Candidates
@@ -284,6 +285,7 @@ public import Kernel.Population
 public import Kernel.Population.Conditions
 public import Kernel.Population.Contract
 public import Kernel.Population.Deploy
+public import Kernel.Population.InstanceNames
 public import Kernel.Population.Messages
 public import Kernel.Population.Signals
 public import Kernel.Population.Timers

@@ -30,6 +30,7 @@ import {
   cascadeStopCode,
   channelToJson,
   criteriaRefusal,
+  defaultBounds,
   definitionCapabilities,
   deploymentSummary,
   elementActivity,
@@ -108,7 +109,7 @@ import { deploymentLostCode } from "./population-lost.js";
 import { fanOutCapacityCode, timerOccurrenceClosedCode } from "./population.js";
 import { TimerVerdictKind } from "./port.js";
 import type {
-  CommandView, FanOutStep, JsonValue, OccurrenceId, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, TimerVerdict, Wire,
+  CommandView, DerivedBytes, FanOutStep, JsonValue, OccurrenceId, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, TimerVerdict, Wire,
 } from "./port.js";
 import { fromWire, toWire } from "./wire-codec.js";
 
@@ -422,6 +423,37 @@ function broadcastEmission(command: Wire): Emission {
   return { address: sent.address, variables: sent.variables, businessKey: null, origin: null, emitter: null, issuer: sent.issuer };
 }
 
+/** What a committed state hands the population. A kind added here has to be measured by `derivedBytes` before it compiles. */
+const intentsOf = (program: Program, state: State): ReturnType<typeof hostView>["broadcasts"] => hostView(program, state).broadcasts;
+type Intent = ReturnType<typeof intentsOf>[number];
+
+type SentSignal = Pick<Emission, "address" | "variables" | "businessKey" | "issuer">;
+
+function signalDelivery(sent: SentSignal, target: OccurrenceRef): Wire {
+  return toWire({ signal: { address: sent.address, variables: sent.variables, issuer: sent.issuer, target } } satisfies Delivery);
+}
+
+function signalStart(sent: SentSignal, instanceId: string, startEvent: string): Wire {
+  return startRequest({
+    startEvent, instanceId, variables: [], businessKey: sent.businessKey,
+    trigger: { tag: StartTriggerTag.Signal, address: sent.address, variables: sent.variables }, issuer: sent.issuer,
+  });
+}
+
+/**
+ * The receiver whose identity takes the most canonical bytes: an instance identity may hold control characters, which
+ * JSON writes as six bytes each, and an element's identifier is an XML name, of which JSON escapes nothing.
+ */
+const widestReceiver: OccurrenceRef = {
+  processInstanceId: "\u0000".repeat(defaultBounds.instanceIdentityBytes), element: "x".repeat(chainCapacity.elementIdentifierBytes),
+  activation: Number.MAX_SAFE_INTEGER, role: ActivationRole.MultiInstanceBody,
+};
+
+function derivedBytes(intent: Intent): DerivedBytes {
+  const { processInstanceId, element } = widestReceiver;
+  return { delivery: canonicalBytes(signalDelivery(intent, widestReceiver)), start: canonicalBytes(signalStart(intent, processInstanceId, element)) };
+}
+
 function rootStart(program: Program, publicStart: string) {
   const found = rootStarts(program).find(([named]) => named === publicStart);
   if (found === undefined) throw new TypeError(`no root start Event is published as ${publicStart}`);
@@ -618,19 +650,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     const publication = publicationOf(command);
     return toWire({ message: { target: decode<OccurrenceRef>(target), channel: decode<MessageChannel>(channel), publication } } satisfies Delivery);
   },
-  signalDelivery: (emission, target) => {
-    const sent = decode<Emission>(emission);
-    return toWire({
-      signal: { address: sent.address, variables: sent.variables, issuer: sent.issuer, target: decode<OccurrenceRef>(target) },
-    } satisfies Delivery);
-  },
-  signalStart: (emission, instanceId, startEvent) => {
-    const sent = decode<Emission>(emission);
-    return startRequest({
-      startEvent, instanceId, variables: [], businessKey: sent.businessKey,
-      trigger: { tag: StartTriggerTag.Signal, address: sent.address, variables: sent.variables }, issuer: sent.issuer,
-    });
-  },
+  signalDelivery: (emission, target) => signalDelivery(decode<Emission>(emission), decode<OccurrenceRef>(target)),
+  signalStart: (emission, instanceId, startEvent) => signalStart(decode<Emission>(emission), instanceId, startEvent),
   messageStart: (command, instanceId, startEvent, channel) => {
     const publication = publicationOf(command);
     return startRequest({
@@ -692,7 +713,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   },
   hostRefusal: (code) => toWire({ tag: FailureTag.Rejected, code } satisfies RecordedFailure),
   capacityFailure: (code) => toWire({ tag: FailureTag.Unsupported, code } satisfies RecordedFailure),
-  intentsOf: (program, state) => hostView(program, state).broadcasts.map(toWire),
+  intentsOf: (program, state) => intentsOf(program, state).map(toWire),
+  derivedBytes: (intent) => derivedBytes(decode<Intent>(intent)),
   instanceIdOf: (state) => state.instanceId,
   failureCode: (failure) => decode<RecordedFailure>(failure).code,
   signalStartReceivers: (program, deploymentId, address, variables) =>

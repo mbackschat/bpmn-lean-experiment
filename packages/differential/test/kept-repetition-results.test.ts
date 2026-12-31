@@ -45,6 +45,6 @@ test("a repeated Sub-Process whose task adds its result to a text keeps every re
 });
 
 test("the results together take what one text takes, and the completion that goes past it is not taken", async () => {
-  const { outcomes, verdicts } = await kept(["x".repeat(500), "y".repeat(521), "z"]);
-  assert.deepEqual([outcomes, verdicts?.length], [["committed", "committed", "unsupported"], 1_023]);
+  const { outcomes, verdicts } = await kept(["x".repeat(4_000), "y".repeat(4_189), "z"]);
+  assert.deepEqual([outcomes, verdicts?.length], [["committed", "committed", "unsupported"], 8_191]);
 });

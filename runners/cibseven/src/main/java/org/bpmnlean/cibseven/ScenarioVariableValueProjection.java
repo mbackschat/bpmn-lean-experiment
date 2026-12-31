@@ -30,7 +30,8 @@ final class ScenarioVariableValueProjection {
 
   private static final long MAX_SAFE_INTEGER = 9_007_199_254_740_991L;
   private static final int MAX_LIST_ITEMS = 32;
-  private static final int MAX_MEMBER_BYTES = 1_024;
+  private static final int MAX_TEXT_BYTES = 8_192;
+  private static final int MAX_NAME_BYTES = 1_024;
   private static final int MAX_VALUE_BYTES = 16_384;
   private static final int MAX_BINDING_BYTES = 20_480;
   private static final int MAX_PATCH_BYTES = 65_536;
@@ -105,8 +106,9 @@ final class ScenarioVariableValueProjection {
     var detached = List.copyOf(value);
     for (var member : detached) {
       requireScalar(member);
-      if (member.getBytes(StandardCharsets.UTF_8).length > MAX_MEMBER_BYTES) {
-        throw new IllegalArgumentException("stringList member exceeds 1024 UTF-8 bytes");
+      if (member.getBytes(StandardCharsets.UTF_8).length > MAX_TEXT_BYTES) {
+        throw new IllegalArgumentException(
+            "stringList member exceeds " + MAX_TEXT_BYTES + " UTF-8 bytes");
       }
     }
     return detached;
@@ -280,7 +282,7 @@ final class ScenarioVariableValueProjection {
         requireMembers(mapValue.value().size());
         String previous = null;
         for (var entry : mapValue.value()) {
-          requireMember(entry.name());
+          requireMember(entry.name(), MAX_NAME_BYTES);
           if (previous != null && WireStrings.compare(previous, entry.name()) >= 0) {
             throw new IllegalArgumentException("Map keys must be unique and in Unicode scalar order");
           }
@@ -288,7 +290,7 @@ final class ScenarioVariableValueProjection {
           requireStructuredShape(entry.value());
         }
       }
-      case StringValue stringValue -> requireMember(stringValue.value());
+      case StringValue stringValue -> requireMember(stringValue.value(), MAX_TEXT_BYTES);
       case StringListValue ignored -> throw new IllegalArgumentException(
           "a legacy stringList is never nested in a structured value");
       case IntegerValue ignored -> {}
@@ -306,10 +308,10 @@ final class ScenarioVariableValueProjection {
     }
   }
 
-  private static void requireMember(String value) {
+  private static void requireMember(String value, int maximumBytes) {
     requireScalar(value);
-    if (value.getBytes(StandardCharsets.UTF_8).length > MAX_MEMBER_BYTES) {
-      throw new IllegalArgumentException("structured String exceeds 1024 UTF-8 bytes");
+    if (value.getBytes(StandardCharsets.UTF_8).length > maximumBytes) {
+      throw new IllegalArgumentException("structured String exceeds " + maximumBytes + " UTF-8 bytes");
     }
   }
 

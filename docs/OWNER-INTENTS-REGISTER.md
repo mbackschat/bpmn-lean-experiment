@@ -69,6 +69,13 @@ The owner decided the first six on the root's recommendation, and asked for a do
 - **A Workflow Task may take 30 seconds** instead of Temporal's 10, an exception to the direction of 2026-10-10 against changed timeouts ([TD-008](TEMPORAL-DEFECTS-LEDGER.md#td-008-a-timed-out-legacy-query-stops-the-worker)): a Run of 13,000 Events took 11.7 seconds to replay on the slowest machine measured and was accepted at the fifth attempt, a minute later.
 - **A text an expression computes** has at most 32,768 characters during its evaluation.
 
+## Length of texts (2026-12-29)
+
+- **A text in a process may have 8,192 bytes** instead of 1,024: "raise the limit for texts from 1,024 to 8,192 bytes". That holds 4,000 letters, which is what CIB Seven stores, in every script whose letters take at most two bytes. The owner accepted the price with it: an instance holds 31 full texts instead of 245 before its state is full, and whoever would go past that has to shorten a text. Facts beside it, not decisions of the owner (2026-12-31): one Script Task, which is handed every variable it can see, and one Signal carry about seven full texts, so eight stop them. A form that shows more than seven is no such limit: it is completed as long as what the person entered themselves is no longer than that.
+- **Names, keys and identifiers stay at 1,024 bytes,** and a text keeps its 32,768 characters during an evaluation (above).
+- **The request bodies of Product 2 follow** the longer texts.
+- **Every deployed model is deployed once more** after the change, because the bounds are part of the registered program. Before the first release that costs nobody anything.
+
 ## Working mode (2026-11-17)
 
 - Decide autonomously in the session, but only after double-checking the premise of the decision (the findings) and the recommendation itself. Record the decision and its rationale, and report it.

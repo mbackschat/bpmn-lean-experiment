@@ -320,6 +320,58 @@ test("a repeat and a recovery of a completion that wrote its own values are not 
   }
 });
 
+/** The task's form with sixteen texts that it shows and one blank field, and what the instance stores in them. */
+const longForm = () => {
+  const [longTask] = catalog.tasks;
+  const text = longTask.form.fields[1];
+  const keys = Array.from({ length: 16 }, (_, index) => `text${String(index).padStart(2, "0")}`);
+  const fields = [...keys, "agreed"].map((key) => ({ ...text, key, visibleForActions: "all" as const, requiredForActions: key === "agreed" ? [] : ["approve"], maxLength: 8_192 }));
+  const stored = (letter: string): EngineInputVariable[] => keys.map((name) => ({ name, value: { kind: "string", value: letter.repeat(8_192) } }));
+  return {
+    catalog: { ...catalog, tasks: [{ ...longTask, form: { ...longTask.form, fields } }] } as HumanTaskCatalogV1, stored,
+    entries: (letter: string) => Object.fromEntries(keys.map((key) => [key, letter.repeat(8_192)])),
+  };
+};
+
+test("a repeat of a completion that kept long texts is the same request, also when they have changed since, and another text is not", async () => {
+  const { catalog: withLongForm, stored, entries } = longForm();
+  for (const shown of [entries("a"), {}]) {
+    const harness = await createHarness({ catalog: withLongForm, inputVariables: stored("a") });
+    try {
+      await claim(harness);
+      const request = { ...structuredRequest("approve", { ...shown, agreed: "yes" }), shownVersions: await harness.versions() };
+      const first = await harness.service.completeTask("approve-1", request);
+      assert.ok(first.kind === "result" && first.result.state === "committed", JSON.stringify(first).slice(0, 300));
+      const kept = (harness.lastSubmittedValues as readonly Readonly<{ value: Readonly<{ kind: string }> }>[]).filter(({ value }) => value.kind === "kept");
+      assert.equal(kept.length, 9);
+      harness.store(stored("z"));
+      assert.deepEqual(await harness.service.completeTask("approve-1", request), first);
+      for (const other of [{ text00: "other" }, { text15: "other" }, { agreed: "no" }]) {
+        assert.deepEqual(await harness.service.completeTask("approve-1", { ...request, fields: { ...request.fields, ...other } }), { kind: "conflict" }, JSON.stringify(other));
+      }
+      assert.equal(harness.completionCalls, 1);
+    } finally {
+      await harness.close();
+    }
+  }
+});
+
+test("a long text that another step changed since it was shown stops the completion and is not kept unseen", async () => {
+  const { catalog: withLongForm, stored } = longForm();
+  const harness = await createHarness({ catalog: withLongForm, inputVariables: stored("a") });
+  try {
+    await claim(harness);
+    const request = { ...structuredRequest("approve", { agreed: "yes" }), shownVersions: await harness.versions() };
+    harness.store([...stored("a").slice(0, 15), { name: "text15", value: { kind: "string", value: "changed" } }]);
+    assert.deepEqual(await harness.service.completeTask("approve-1", request), {
+      kind: "formValidationFailed", issues: [{ code: "currentValueChanged", target: { kind: "field", key: "text15" } }],
+    });
+    assert.equal(harness.completionCalls, 0);
+  } finally {
+    await harness.close();
+  }
+});
+
 test("unknown __proto__ input remains visible to validation and mutates nothing", async () => {
   const harness = await createHarness();
   try {

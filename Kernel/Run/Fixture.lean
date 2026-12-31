@@ -227,6 +227,10 @@ def instanceIdAnswer (input : Json) : Except String Json := do
     | some emitter => Population.cascadeInstanceId commandId deploymentId startEvent emitter
     | none => Population.startedInstanceId commandId deploymentId startEvent
 
+/-- The digest a long started instance's name carries, of the text `text` (`Population.sha256`). -/
+def nameDigestAnswer (input : Json) : Except String Json := do
+  pure (Json.str (Population.sha256 (← input.getObjValAs? String "text")))
+
 /-- The keys of fixed listener holders that cover every form a key writes: each unit root and step, a fresh and a
 committed issue, every role, a called instance, every holder, every event, and texts whose UTF-8 and UTF-16 lengths
 differ or that hold the encoding's own delimiters (`ListenerHolder.listenerKey`). The TypeScript fixture builds the same

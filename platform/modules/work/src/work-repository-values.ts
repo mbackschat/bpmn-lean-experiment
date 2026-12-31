@@ -9,6 +9,7 @@ import {
   engineValueMaximumBytes,
   parseStrictJson,
   workCompletionCanonicalJsonByteLength,
+  workCompletionPatchByteLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PublicProcessInstanceIdentity,
@@ -158,7 +159,7 @@ function snapshotStructuredCompletion(
     return exact;
   });
   requireCanonicalOrder(submittedValues.map(({ key }) => key), "structured completion patch");
-  if (workCompletionCanonicalJsonByteLength(submittedValues) > 65_536) {
+  if (workCompletionCanonicalJsonByteLength(submittedValues) > workCompletionPatchByteLimit) {
     throw new TypeError("structured completion patch exceeds its canonical ceiling");
   }
   return {

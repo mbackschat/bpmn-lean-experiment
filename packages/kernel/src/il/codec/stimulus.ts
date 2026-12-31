@@ -83,7 +83,7 @@ import {
   VariableOpTag,
 } from "../../state.js";
 import {
-  ValueTag, assertNever, compareStrings, defaultBounds, utf8ByteSize, withinJavaInt, type DefinitionRef, type ElementId, type Value,
+  ValueTag, assertNever, compareStrings, withinJavaInt, type DefinitionRef, type ElementId, type Value,
 } from "../types.js";
 
 /** A string field read through `getObjValAs?`, which reads an absent key as `null`. */
@@ -822,18 +822,18 @@ export function hostRequestToJson(request: HostRequest): JsonValue {
 
 /**
  * Whether an answered value lies in the Script value domain (SCRIPT-SEMANTICS-SPEC, selected contract, item 5): null,
- * for `undefined` and `null` alike, a Boolean, an Integer in Java's `int` range, a finite Double, or a String within the
- * portable String bound.
+ * for `undefined` and `null` alike, a Boolean, an Integer in Java's `int` range, a finite Double, or a String. The codec
+ * reads no program, so the site that takes the answer holds it to the program's bounds (`scriptValue` in
+ * `feature/data.ts`).
  */
 function scriptDomain(value: Value): boolean {
   switch (value.tag) {
     case ValueTag.Null:
     case ValueTag.Bool:
+    case ValueTag.String:
       return true;
     case ValueTag.Int:
       return withinJavaInt(value.value);
-    case ValueTag.String:
-      return utf8ByteSize(value.value) <= defaultBounds.textBytes;
     case ValueTag.Double:
       return finiteDouble(value.bits);
     case ValueTag.Decimal:

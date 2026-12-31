@@ -75,8 +75,8 @@ def startForm (input : StartInput) : Except Failure Unit :=
 /-- Reject an input's issuing user (`Ctx.issuer`) before its transition: any on a Timer firing or an effect result
 (`issuer-not-admitted`), which CIB runs in a job or in the command that reached the effect (`Input`); one naming CIB's
 reserved identifier `*` as its user or a group (`issuer-reserved-id`, `EnsureUtil.java:339-345`, which
-`IdentityService#setAuthentication` applies); and one whose identifiers or groups exceed the text and member bounds a
-variable's String List has (`issuer-outside-domain`), rejected whole, never truncated. -/
+`IdentityService#setAuthentication` applies); and one with an identifier over `Bounds.keyBytes` or more
+groups than a List has members (`issuer-outside-domain`), rejected whole, never truncated. -/
 def admitIssuer (bounds : Bounds) (tag : InputTag) : Option Issuer → Except Failure Unit
   | none => .ok ()
   | some issuer =>
@@ -85,7 +85,7 @@ def admitIssuer (bounds : Bounds) (tag : InputTag) : Option Issuer → Except Fa
     | .timerFire | .effectResult => .error (.rejected "issuer-not-admitted")
     | .start | .command | .deliver | .cancelInstance =>
       if ids.contains "*" then .error (.rejected "issuer-reserved-id")
-      else if ids.all (·.utf8ByteSize ≤ bounds.textBytes) &&
+      else if ids.all (·.utf8ByteSize ≤ bounds.keyBytes) &&
           (issuer.groupIds.getD []).length ≤ bounds.containerMembers then .ok ()
       else .error (.rejected "issuer-outside-domain")
 

@@ -49,7 +49,7 @@ const others = [
 
 const replacements: readonly unknown[] = [
   null, true, 0, 1, -1, 1.5, 40_000, 2_147_483_648, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1, "", "x", "10", "-0", "1".repeat(21),
-  "x".repeat(1_025), "null", "string", "integer", "after", "job", "command", "\u{1f600}".repeat(1_024), [], {}, [null], Array.from({ length: 33 }, () => "x"),
+  "x".repeat(1_025), "x".repeat(8_193), "null", "string", "integer", "after", "job", "command", "\u{1f600}".repeat(1_024), "\u{1f600}".repeat(8_192), [], {}, [null], Array.from({ length: 33 }, () => "x"),
 ];
 
 /** `value` with one member or item left out, replaced or added, for every place in it. */

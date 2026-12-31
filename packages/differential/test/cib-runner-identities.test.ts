@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import { fixture } from "../../kernel/test/lean-paired.ts";
 
-test("the kernel names a cascade-started instance as the CIB runner does, multi-byte identifiers included", () => {
+test("the kernel names a cascade-started instance as the CIB runner does, multi-byte identifiers and names past 255 bytes included", () => {
   /** The kernel's identity of an instance `startEvent` starts for `commandId` in `deploymentId`, thrown by `emitter`. */
   const cascadeInstanceId = (commandId: string, deploymentId: number, startEvent: string, emitter: object): unknown =>
     fixture("instanceId", [], { commandId, deploymentId, startEvent, emitter });
@@ -20,4 +20,9 @@ test("the kernel names a cascade-started instance as the CIB runner does, multi-
     cascadeInstanceId("c-1", 3, "Start", { processInstanceId: "Bestellung-ä", elementId: "Wurf-€", activation: 2 }),
     "start:3:c-1:1:3:5:Start:29:13:Bestellung-ä:8:Wurf-€:2",
   );
+  const emitter = (instance: string) => ({ processInstanceId: instance, elementId: "Throw", activation: 1 });
+  const longest = `${"ä".repeat(100)}${"I".repeat(18)}`;
+  assert.equal(cascadeInstanceId("c", 12, "S", emitter(longest)), `start:1:c:2:12:1:S:232:218:${longest}:5:Throw:1`);
+  assert.equal(cascadeInstanceId("c", 12, "S", emitter(`${longest}I`)),
+    "start:sha256:2b8bdbed830b313d5f661851633de68727e289ec2bcaaa85bd33793148ec730d:2:12");
 });

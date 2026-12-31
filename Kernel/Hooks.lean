@@ -210,6 +210,14 @@ def publishedNameCharacters : Nat := 255
 /-- Whether the name `text` is within `publishedNameCharacters`; a `String`'s length counts its code points. -/
 def nameWithinBound (text : String) : Bool := text.length ≤ publishedNameCharacters
 
+/-- A user's or group's identifier or a business key a run computed, held to `Bounds.keyBytes`: `text` itself, or
+`unsupported`. It is checked where the finished identifier stands, since the expression's own result check does not see a
+variable read (`Expression.variable`), a List's member or an entry of a comma-separated text, and holds a text to
+`Bounds.textBytes`. -/
+def Ctx.identifier (ctx : Ctx) (text : String) : Except Failure String :=
+  -- dynamic-only(capacity CIB-LIM-0198): a computed identifier's length is the run's data; admission holds a stated one
+  if text.utf8ByteSize ≤ ctx.program.options.bounds.keyBytes then .ok text else .error (.unsupported "identifier-bound")
+
 /-- The UTF-16 code units of an incident's cause at most: CIB keeps a failed job's or external task's message to its
 first 666 Java `char`s (`StringUtil.java:47,178`, `JobEntity.java:523`, `ExternalTaskEntity.java:67,306`). -/
 def incidentCauseUnits : Nat := 666
@@ -499,7 +507,7 @@ def Ctx.evaluateMappingsWith (ctx : Ctx) (reads : List (String × Value) → Eva
 
 /-- A CIB business key, a Signal throw's (CIB-EXT-0040) or a called instance's (`camunda:in businessKey`): a String,
 `null` being none; another type is CIB's failed cast (`CallableElement.getBusinessKey`), which rolls back with
-`castFailure`. Features share it here because they never import each other. -/
+`castFailure`. A key is an identifier (`Ctx.identifier`). Features share it here because they never import each other. -/
 def Ctx.evaluateBusinessKey (ctx : Ctx) (context : EvalContext) (castFailure : String) :
     Option Expression → Except Failure (Option String)
   | none => .ok none
@@ -507,7 +515,7 @@ def Ctx.evaluateBusinessKey (ctx : Ctx) (context : EvalContext) (castFailure : S
     match ctx.evaluate context expression with
     | .value value => do
       match ← value.asText with
-      | .text key => .ok (some key)
+      | .text key => some <$> ctx.identifier key
       | .null => .ok none
       | .other => .error (.rolledBack castFailure)
     | .failure code => .error (.rolledBack code)

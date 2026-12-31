@@ -286,8 +286,8 @@ export function startVariables(program: Program, input: StartInput): readonly Bi
  * Lean's `admitIssuer`: reject an input's issuing user (`Ctx.issuer`) before its transition: any on an input whose kind
  * admits none (`issuer-not-admitted`; a Timer firing or an effect result, which CIB runs in a job or in the command that
  * reached the effect); one naming CIB's reserved identifier `*` as its user or a group (`issuer-reserved-id`,
- * `EnsureUtil.java:339-345`, which `IdentityService#setAuthentication` applies); and one whose identifiers or groups
- * exceed the text and member bounds a variable's String List has (`issuer-outside-domain`), rejected whole, never
+ * `EnsureUtil.java:339-345`, which `IdentityService#setAuthentication` applies); and one with an identifier
+ * over `Bounds.keyBytes` or more groups than a List has members (`issuer-outside-domain`), rejected whole, never
  * truncated. Lean reads the kind off the input's tag; `stepUnder`'s arm states it here, which keeps the tag's one match
  * site.
  */
@@ -297,7 +297,7 @@ function admitIssuer(bounds: Bounds, admitted: boolean, issuer: Issuer | null): 
   const groups = issuer.groupIds ?? [];
   const ids = [issuer.userId, ...groups];
   if (ids.includes("*")) return failed(FailureTag.Rejected, "issuer-reserved-id");
-  return ids.every((id) => utf8ByteSize(id) <= bounds.textBytes) && groups.length <= bounds.containerMembers
+  return ids.every((id) => utf8ByteSize(id) <= bounds.keyBytes) && groups.length <= bounds.containerMembers
     ? committed(null)
     : failed(FailureTag.Rejected, "issuer-outside-domain");
 }

@@ -185,7 +185,8 @@ function scriptOf(program: Program, wait: WaitView): ScriptSource | null {
     // JavaScript format (`work.script.language`).
     if (source === null) throw new TypeError(`the Script Task published as ${wait.id.elementId} has no inline source`);
     if (format === null) throw new TypeError(`the Script Task published as ${wait.id.elementId} has no scriptFormat`);
-    return [{ format, source, resultVariable }];
+    const { textBytes, canonicalBytes } = program.options.bounds;
+    return [{ format, source, resultVariable, resultBounds: { textBytes, canonicalBytes } }];
   });
   if (scripts.length > 1) throw new TypeError(`${String(scripts.length)} Script Tasks are published as ${wait.id.elementId}`);
   return scripts[0] ?? null;
@@ -196,9 +197,6 @@ function scriptOf(program: Program, wait: WaitView): ScriptSource | null {
  * single-instance run's step checks before the step (`Kernel.Run.runStep`); a host-made input states none.
  */
 export type HostInput = Readonly<{ input: Input; firing: TimerFiring | null }>;
-
-/** The kernel's owner of the String bound, which the Script evaluator must match. */
-export { defaultBounds } from "@bpmn-lean/kernel";
 
 /**
  * A step's failure as the host records it. A host request, a script's or a listener's, is a host failure, never an
