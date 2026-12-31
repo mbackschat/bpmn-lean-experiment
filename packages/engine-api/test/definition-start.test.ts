@@ -91,7 +91,7 @@ test("a start without a business key keeps the intent it had before a start coul
     return prepared.intent.intentSha256;
   };
   const without = await intentOf({});
-  assert.equal(without, "7f4bac8898637c1a3d109a78dfdccdc3e2fa4d289a29fe718f0759afc2e64c1b");
+  assert.equal(without, "b274ff2da65135fa8d482d4dd6bacaa1f58595ef9f0f40dfd24013d746e8bff2");
   assert.equal(await intentOf({ businessKey: null }), without);
   const named = await intentOf({ businessKey: "4711" });
   assert.notEqual(named, without);

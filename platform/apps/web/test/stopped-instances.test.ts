@@ -10,7 +10,7 @@ import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
-type Section<View> = ComponentType<Readonly<{ view: View | "unknown" | null; openInstance?: (id: string) => void; older?: "idle" | "reading" | "failed"; loadOlder?: () => void }>>;
+type Section<View> = ComponentType<Readonly<{ view: View | "unknown" | null; isAged?: boolean; openInstance?: (id: string) => void; older?: "idle" | "reading" | "failed"; loadOlder?: () => void }>>;
 type Ingress = PublicFailingInstances["engine"]["ingress"];
 type Named = PublicStoppedInstances["named"][number];
 
