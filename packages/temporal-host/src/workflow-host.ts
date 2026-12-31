@@ -161,6 +161,8 @@ import {
   type JsonValue,
   type KernelPort,
   type PopulationPort,
+  type PopulationStartStep,
+  type PopulationStep,
   type ReachOutcome,
   type ScriptSource,
   type WaitView,
@@ -559,19 +561,45 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (judged.committed) commitJudged(judged);
     return judged;
   };
+  /** A population step's committed state, judged against the chain's bounds; nothing is committed. */
+  const judgeStep = (commandId: string, { state }: Extract<PopulationStep<S>, { readonly kind: "committed" }>, origin: PopulationOrigin): Judged<S> =>
+    judgeCommitted(frame, log, held, origin, commandId, state, port.hostView(program, state));
   /**
    * A population step's committed state, its intents returned to the fan-out; a candidate over a bound fails with the
    * bound's code and commits nothing.
    */
-  const reached = (commandId: string, step: ReturnType<PopulationPort<P, S, M>["populationStart"]>, origin: PopulationOrigin): ReachOutcome => {
+  const reached = (commandId: string, step: PopulationStartStep<S>, origin: PopulationOrigin): ReachOutcome => {
     if (step.kind !== "committed") return step;
-    const judged = judgeCommitted(frame, log, held, origin, commandId, step.state, port.hostView(program, step.state));
+    const judged = judgeStep(commandId, step, origin);
     if (!judged.committed) return { kind: "failed", failure: populationPort.capacityFailure(judged.code) };
     commitJudged(judged);
     return judged.answer;
   };
   /** `outcome` with the deployment whose step failed. */
   const named = <O extends { readonly kind: string }>(outcome: O): O => outcome.kind === "failed" && scope !== null ? { ...outcome, deploymentId: scope.deploymentId } : outcome;
+  /**
+   * Whether the Run, which an Activity holds now, waits for none any more once `view` is committed. A full Run begins no
+   * further one (`reconcile`), but for the steps a person released before, so it takes such a step once and goes on in
+   * the next Run, also where the step leads back to its service.
+   */
+  const letsRunGoOn = (view: HostView): boolean => {
+    const waitsForOne = ({ openWaits }: HostView): boolean => openWaits.some((wait) => {
+      const work = hostWork(wait);
+      return work !== null && effects.has(work.key);
+    });
+    return instance !== null && waitsForOne(instance.view) && !waitsForOne(view);
+  };
+  /**
+   * What a full Run refuses the delivery with that comes to `step`, `null` for one it takes: as from callers (`takes`), one
+   * that ends the instance, and one that withdraws the last Activity the Run waits for. Else the way out that a model
+   * gives, a Message that cancels a service, would be shut for as long as the service does not answer.
+   */
+  const refusedByFull = (bound: CapacityBound, deliveryId: string, step: PopulationStep<S> | { readonly kind: "skipped" }, origin: PopulationOrigin): ReachOutcome | null => {
+    if (step.kind !== "committed") return step;
+    const judged = judgeStep(deliveryId, step, origin);
+    if (judged.committed && (hasEnded(judged.view) || letsRunGoOn(judged.view))) return null;
+    return { kind: "failed", failure: populationPort.capacityFailure(judged.committed ? capacityCode(bound) : judged.code) };
+  };
   setHandler(populationDeliverUpdate, counted(async ({ reach, deliveryId, delivery }: PopulationDelivery) => {
     // One that is there before the start's verdict waits for it; a start that committed nothing leaves nobody to reach.
     if (instance === null && !notStarted) await condition(() => instance !== null || notStarted);
@@ -593,13 +621,11 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       const full = populationFence(accepted);
       const owed = held.emits.find(({ revision }) => performing === null || revision > performing);
       if ((full === null && owed === undefined) || instance === null || over() || delivered(deliveryId) !== undefined) return;
-      const step = derivedRefusal(frame, { kind: InputOrigin.Delivery, deliveryId }, delivery) ??
-        populationPort.populationReach(program, instance.state, delivery, instant());
+      const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
+      const step = derivedRefusal(frame, origin, delivery) ?? populationPort.populationReach(program, instance.state, delivery, instant());
       // A full Run gives the answer with its refusal, which keeps none: nothing changed, and only the ingress remembers it.
-      if (full !== null) {
-        const code = capacityCode(full);
-        throw rejection(code, step.kind === "committed" ? named({ kind: "failed", failure: populationPort.capacityFailure(code) }) : named(step));
-      }
+      const refused = full === null ? null : refusedByFull(full, deliveryId, step, origin);
+      if (full !== null && refused !== null) throw rejection(capacityCode(full), named(refused));
       if (owed === undefined || step.kind !== "committed" || populationPort.intentsOf(program, step.state).length === 0) return;
       throw rejection(earlierEmitOwed, { revision: owed.revision, commandId: owed.commandId, count: owed.held.intents.length } satisfies OwedEmit);
     },
@@ -680,7 +706,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    * full Run takes only an input that ends its instance, whatever its kind, since that withdraws the Activity the Run
    * waits for. The state cannot change between this and the handler: the SDK runs the handler up to its first `await` in
    * the job that ran the validator (1.27.0, `internals.ts`, `doUpdate`). So a chain takes one input past the marks. It
-   * adds one Update to a Run in which callers otherwise use 1,500, and the population 1,900, of the 2,000 Temporal takes
+   * adds one Update to a Run in which callers otherwise use 1,500, and the population 1,900 (`refusedByFull`), of the 2,000 Temporal takes
    * (`history.maxTotalUpdates`), and one Event for each Activity and Timer it withdraws, at most 32 and 96, and a few more
    * to one past 16,000, which Temporal ends at 51,200 (`limit.historyCount.error`; Server 1.31.2, `common/dynamicconfig/constants.go`).
    */

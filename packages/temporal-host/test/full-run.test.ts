@@ -7,15 +7,19 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 
 import type { CommandAnswer, PopulationRefusal } from "../src/population-contract.ts";
+import type { HostConfig } from "../src/host-contract.ts";
+import { wireProgram } from "./fixtures/boundary-sequence.ts";
+import { forked } from "./fixtures/closed-receiver.ts";
 import { chainOf, hosted, reached, resolutionOf, waitsAt } from "./fixtures/hosted-population.ts";
+import { flows, service } from "./fixtures/service-tasks.ts";
 import { serverUpdates } from "./temporal-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { chainCapacity } = await load("capacity") as { chainCapacity: { populationUpdatesPerRun: number } };
+const { chainCapacity } = await load("capacity") as { chainCapacity: { updatesPerRun: number; populationUpdatesPerRun: number } };
 const { PopulationClient } = await load("client") as typeof import("../src/client.ts");
 
 type World = Awaited<ReturnType<typeof hosted>>;
-const full = "host.capacity.updates";
+const fullCode = "host.capacity.updates";
 const updatesOf = ({ temporal }: World, instanceId: string) => temporal.run(chainOf(instanceId))!.updates;
 
 /** Has the Run of `instanceId` hold every Update that the server takes in one Run, of which its Workflow knows nothing. */
@@ -33,6 +37,27 @@ async function atTheMark(context: TestContext, world: World, instanceId: string)
   chainCapacity.populationUpdatesPerRun = updatesOf(world, instanceId).size;
 }
 
+/** The same, and callers were turned away before, so that the Run goes on in the next one as soon as nothing holds it. */
+async function filled(context: TestContext, world: World, instanceId: string): Promise<void> {
+  const mark = chainCapacity.updatesPerRun;
+  context.after(() => { chainCapacity.updatesPerRun = mark; });
+  await atTheMark(context, world, instanceId);
+  chainCapacity.updatesPerRun = chainCapacity.populationUpdatesPerRun;
+}
+
+const durable = { scheduling: "durable", historyEventBudget: null } as unknown as HostConfig;
+const catching = (id: string, name: string, attached: string | null = null): string =>
+  `<bpmn:${attached === null ? "intermediateCatchEvent" : "boundaryEvent"} id="${id}"${attached === null ? "" : ` attachedToRef="${attached}"`}><bpmn:messageEventDefinition id="${id}D" messageRef="${name}"/></bpmn:${attached === null ? "intermediateCatchEvent" : "boundaryEvent"}>`;
+/** The Service Task `S`, whose service never answers, with the Message `Cancel` at its interrupting boundary, which leads to `then`; `beside` stands in parallel. */
+const cancellable = (parts: string, ...ways: readonly (readonly [string, string])[]) =>
+  wireProgram("message", ["Cancel", "Q"], [service("S"), catching("Late", "Cancel", "S"), parts, flows(...ways)].join(""), null, { key: "Cancellable" });
+/** The instance `R` of `program`, whose service for `S` has been asked and does not answer. */
+async function hanging(program: Awaited<ReturnType<typeof wireProgram>>): Promise<World> {
+  const world = await hosted(program, { config: durable });
+  assert.ok(waitsAt(world.temporal, "R", "S"));
+  return world;
+}
+
 const failure = (answer: CommandAnswer | PopulationRefusal): unknown => {
   const { kind, target, code } = resolutionOf(answer) as { readonly kind: string; readonly target: { readonly processInstanceId: string }; readonly code: string };
   return [kind, target.processInstanceId, code];
@@ -48,12 +73,13 @@ const ways: readonly (readonly [name: string, fills: (context: TestContext, worl
 ];
 for (const [name, fills] of ways) {
   test(`a Message to an instance whose Run took ${name} is refused, and the next instance gets its Message`, async (context) => {
-    const world = await hosted();
-    const { temporal, publish, answer } = world;
-    assert.deepEqual(reached(await answer(publish("first", "N"))), ["committed", "R", [["delivered", "L"]]]);
+    const world = await hosted(forked);
+    const { temporal, publish, broadcast, answer } = world;
+    await answer(broadcast("first", "S"));
+    assert.ok(waitsAt(temporal, "L", "Last"));
     await fills(context, world, "R");
     const taken = updatesOf(world, "R").size;
-    assert.deepEqual(failure(await answer(publish("to the full one", "Q"))), ["failed", "R", full]);
+    assert.deepEqual(failure(await answer(publish("to the full one", "Q"))), ["failed", "R", fullCode]);
     assert.ok(waitsAt(temporal, "R", "Second"), "it still waits");
     assert.equal(updatesOf(world, "R").size, taken, "the refusal took no Update");
     assert.deepEqual(reached(await answer(publish("behind", "Z"))), ["committed", "L", undefined]);
@@ -71,7 +97,7 @@ for (const [name, fills] of ways) {
       .then((answered) => { told = answered; });
     await temporal.settle(() => told !== undefined);
     assert.deepEqual(told?.notices.failed.map(({ code, elementId, receiver, senderId }) => [code, elementId, receiver, senderId]),
-      [[full, "Heard", { kind: "waits", processInstanceId: "L" }, "R"]]);
+      [[fullCode, "Heard", { kind: "waits", processInstanceId: "L" }, "R"]]);
     assert.deepEqual(told?.stands, []);
     const { entries } = resolutionOf(await answer(broadcast("again", "S"))) as unknown as { readonly entries: readonly Entry[] };
     assert.deepEqual(receivers(entries), [["failed", "L"]]);
@@ -107,4 +133,36 @@ test("a delivery that was taken is answered as it was, though the Run has taken 
   assert.deepEqual(reached(await answer(publish("taken", "Q"))), ["committed", "R", undefined]);
   assert.equal(lost, true);
   assert.equal(temporal.run(chainOf("R"))?.status, "COMPLETED");
+});
+
+test("a Message that ends a full instance beside a service that never answers is taken, once", async (context) => {
+  const world = await hanging(await cancellable("", ["Start", "S"], ["S", "End"], ["Late", "End"]));
+  const { temporal, publish, answer } = world;
+  await filled(context, world, "R");
+  const taken = updatesOf(world, "R").size;
+  assert.deepEqual(reached(await answer(publish("cancel", "Cancel"))), ["committed", "R", undefined]);
+  assert.deepEqual([temporal.run(chainOf("R"))?.status, updatesOf(world, "R").size], ["COMPLETED", taken + 1]);
+  assert.deepEqual(reached(await answer(publish("cancel", "Cancel"))), ["committed", "R", undefined], "sent again, it is told its commit");
+});
+
+test("a Message that withdraws the service a full instance waits for is taken, and the instance goes on in its next Run", async (context) => {
+  const world = await hanging(await cancellable(`<bpmn:exclusiveGateway id="Again"/>`, ["Start", "Again"], ["Again", "S"], ["S", "End"], ["Late", "Again"]));
+  const { temporal, publish, answer } = world;
+  for (const [index, command] of ["once", "twice"].entries()) {
+    await filled(context, world, "R");
+    assert.deepEqual(reached(await answer(publish(command, "Cancel"))), ["committed", "R", undefined], command);
+    assert.ok(await temporal.settle(() => temporal.run(chainOf("R"))?.ordinal === index + 2 && temporal.run(chainOf("R"))?.tasked === true, { limit: 2_000 }));
+    assert.ok(waitsAt(temporal, "R", "S"), "the loop leads back to the service, which the next Run asks");
+  }
+});
+
+test("a Message that leaves a full instance waiting for its service is refused, and one that withdraws only that is taken", async (context) => {
+  const world = await hanging(await cancellable(`<bpmn:parallelGateway id="Split"/><bpmn:endEvent id="End2"/>${catching("Beside", "Q")}`,
+    ["Start", "Split"], ["Split", "S"], ["Split", "Beside"], ["S", "End"], ["Late", "End"], ["Beside", "End2"]));
+  const { publish, answer } = world;
+  await filled(context, world, "R");
+  const taken = updatesOf(world, "R").size;
+  assert.deepEqual(failure(await answer(publish("beside", "Q"))), ["failed", "R", fullCode]);
+  assert.equal(updatesOf(world, "R").size, taken);
+  assert.deepEqual(reached(await answer(publish("cancel", "Cancel"))), ["committed", "R", undefined], "though another step still waits");
 });
