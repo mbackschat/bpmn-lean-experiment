@@ -66,6 +66,7 @@ if (connectionString === undefined) {
       "UPDATE bpmn_platform.operate_open_incidents SET incident_element_id = 'x'",
       "UPDATE bpmn_platform.operate_process_instances SET process_id = 'x'",
       "UPDATE bpmn_platform.operate_instance_readings SET held_steps_json = '[ ]'",
+      "UPDATE bpmn_platform.operate_instance_readings SET waiting_steps_json = '{}'",
       `UPDATE bpmn_platform.operate_instance_readings SET untaken_steps_json = '{ "known": true, "untaken": [] }'`,
       "UPDATE bpmn_platform.operate_instance_readings SET unread_cause = 'unreadable', unread_since_epoch_ms = 1, untaken_steps_json = NULL",
     ]) {

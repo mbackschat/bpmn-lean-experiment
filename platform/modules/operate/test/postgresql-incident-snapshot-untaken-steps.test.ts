@@ -22,7 +22,7 @@ const columns = {
 const row = {
   ...columns, now_epoch_ms: 1_000, has_begun: true, last_answer_at_epoch_ms: 999, deleted_readings: 0, work_action_head: 0, operate_action_head: 0,
   population_head: 1, registration_count: 1, lost_records: 0, lost_task_records: 0, population_ordinal: 1, read_at_epoch_ms: 999, unanswered_since_epoch_ms: null, fresh_at_epoch_ms: 999,
-  later_actions: null, unsupported_incidents_json: "[]", held_steps_json: "[]", unread_cause: null, unread_since_epoch_ms: null, incident_json: null,
+  later_actions: null, unsupported_incidents_json: "[]", held_steps_json: "[]", waiting_steps_json: null, unread_cause: null, unread_since_epoch_ms: null, incident_json: null,
 };
 const read = async (over: object) => (await new PostgresqlIncidentSnapshotReader({
   runtime: { query: async () => ({ rows: [{ ...row, ...over }] }) } as never,

@@ -285,6 +285,17 @@ test("a step no Worker has taken for five minutes is told beside the incidents, 
   assert.deepEqual(result, { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [], untaken: { known: false, untaken: [] }, waitingForSlot: 5 });
 });
 
+test("the steps that wait for a call are told beside the incidents as the host tells them", async () => {
+  const host = await begun();
+  const { processes } = host;
+  // No host of this process lets a step wait, so the answer of one that does stands in.
+  const waitingSteps = { awaitedCalls: [occurrence], steps: [{ occurrence: { ...occurrence, elementId: "Remind" }, dueMs: 1_000 }], moreSteps: 2 } as const;
+  const telling = { ...answeringAs(processes), hostView: async (id: string) => ({ ...await processes.hostView(id), waitingSteps }) };
+  const observed = await observeEngineProcessIncidents({ host: { ...host, processes: telling }, locator, hostingProcessInstanceId: "incident-instance" });
+  assert.ok(observed.status === EngineIncidentObservationStatus.Observed);
+  assert.deepEqual(observed.waitingSteps, waitingSteps);
+});
+
 test("Cancel ends the process when the profile lets an incident cancel it, and sent again is told so", async () => {
   const host = await failed();
   const cancel = (commandId: string) => submitEngineIncidentOperation({

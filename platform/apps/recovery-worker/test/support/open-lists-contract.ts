@@ -59,6 +59,30 @@ async function standingStill(runtime: PostgresqlRuntime, becomes: "reviewed" | "
 }
 
 export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRuntime) => Promise<void>>> = {
+  "a step that waits for a call is stored with its instance and listed until its reading tells none, is unusable or its instance ends": async (runtime) => {
+    const p = openLists(runtime);
+    const [incidents] = p.lists();
+    await p.start("waits", "other");
+    assert.equal(await p.look(), null);
+    await p.turn();
+    const waiting = async () => (await incidents.read()).waiting;
+    assert.deepEqual(await waiting(), [["waits", "Remind"]]);
+    for (const [change, expected] of [
+      [() => { p.engine.lets = false; }, []],
+      [() => { p.engine.lets = true; }, [["waits", "Remind"]]],
+      [() => { p.engine.states.set("waits", "unreadable"); }, []],
+      [() => { p.engine.states.set("waits", "running"); }, [["waits", "Remind"]]],
+      [() => { p.engine.states.set("waits", "closed"); }, []],
+    ] as const) {
+      change();
+      p.engine.step("waits");
+      assert.equal(await p.look(), null);
+      // An instance whose answer could not be used is asked again only after a pause.
+      await p.pass(maxAgeMs);
+      await p.turn();
+      assert.deepEqual(await waiting(), expected);
+    }
+  },
   "nothing is told before the first look, and from then on each open instance is told as not read yet until its own reading is through": async (runtime) => {
     const p = openLists(runtime);
     const lists = p.lists();

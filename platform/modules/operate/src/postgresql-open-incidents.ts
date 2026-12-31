@@ -1,5 +1,5 @@
 import { decodePublicIncident, UnreadCause } from "@bpmn-lean/platform-contracts";
-import type { HeldStep, PublicIncident, UnsupportedIncident, UntakenStepsReading } from "@bpmn-lean/platform-contracts";
+import type { HeldStep, PublicIncident, UnsupportedIncident, UntakenStepsReading, WaitingStepsReading } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import type { InstancePart, RecoveryCause } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -18,6 +18,7 @@ type PreparedIncidents =
       unsupportedIncidents: readonly UnsupportedIncident[];
       heldSteps: readonly HeldStep[];
       untakenSteps: UntakenStepsReading;
+      waitingSteps: WaitingStepsReading | null;
     }>
   | Readonly<{ kind: "closed" }>
   | Readonly<{ kind: "unread"; cause: typeof UnreadCause.Unknown | typeof UnreadCause.Unreadable }>;
@@ -84,13 +85,13 @@ export class PostgresqlOpenIncidents {
         throw new TypeError("a reading without an answer has no incidents");
       case "observed":
         try {
-          const { unsupportedIncidents, heldSteps, untakenSteps } = observation;
+          const { unsupportedIncidents, heldSteps, untakenSteps, waitingSteps = null } = observation;
           if (observation.incidents.length + unsupportedIncidents.length + heldSteps.length > this.#maxIncidentsPerProcess) {
             throw new RangeError("the instance has more incidents and held steps than its ceiling allows");
           }
           const incidents = observation.incidents.map(({ incident, interactions }) =>
             decodePublicIncident(structuredClone({ hostingInstance: instance, incident, availableInteractions: interactions })));
-          return { prepared: { kind: "observed", incidents, unsupportedIncidents, heldSteps, untakenSteps }, cause: null };
+          return { prepared: { kind: "observed", incidents, unsupportedIncidents, heldSteps, untakenSteps, waitingSteps }, cause: null };
         } catch (error: unknown) {
           return unreadable(error);
         }
@@ -119,20 +120,21 @@ async function storeIncidents(session: PostgresqlSession, { instance, observatio
     await session.query({ text: "UPDATE bpmn_platform.operate_process_instances SET observation = $2 WHERE process_instance_id = $1", values: [processInstanceId, next] });
   }
   if (prepared.kind === "closed") return;
-  const told = prepared.kind === "observed" ? prepared : { incidents: [], unsupportedIncidents: [], heldSteps: [], untakenSteps: null };
+  const told = prepared.kind === "observed" ? prepared : { incidents: [], unsupportedIncidents: [], heldSteps: [], untakenSteps: null, waitingSteps: null };
   await session.query({
     text: `
       INSERT INTO bpmn_platform.operate_instance_readings AS stored (
-        process_instance_id, unsupported_incidents_json, held_steps_json, untaken_steps_json, unread_cause, unread_since_epoch_ms
-      ) VALUES ($1, $2, $3, $4, $5::text, CASE WHEN $5::text IS NOT NULL THEN $6::bigint END)
+        process_instance_id, unsupported_incidents_json, held_steps_json, untaken_steps_json, unread_cause, unread_since_epoch_ms, waiting_steps_json
+      ) VALUES ($1, $2, $3, $4, $5::text, CASE WHEN $5::text IS NOT NULL THEN $6::bigint END, $7)
       ON CONFLICT (process_instance_id) DO UPDATE
       SET unsupported_incidents_json = excluded.unsupported_incidents_json, held_steps_json = excluded.held_steps_json,
-        untaken_steps_json = excluded.untaken_steps_json, unread_cause = excluded.unread_cause,
+        untaken_steps_json = excluded.untaken_steps_json, waiting_steps_json = excluded.waiting_steps_json, unread_cause = excluded.unread_cause,
         unread_since_epoch_ms = CASE WHEN excluded.unread_cause IS NOT NULL THEN COALESCE(stored.unread_since_epoch_ms, excluded.unread_since_epoch_ms) END
     `,
     values: [
       processInstanceId, JSON.stringify(told.unsupportedIncidents), JSON.stringify(told.heldSteps),
       told.untakenSteps === null ? null : JSON.stringify(told.untakenSteps), prepared.kind === "unread" ? prepared.cause : null, readAtEpochMs,
+      told.waitingSteps === null ? null : JSON.stringify(told.waitingSteps),
     ],
   });
   await session.query({ text: "DELETE FROM bpmn_platform.operate_open_incidents WHERE process_instance_id = $1", values: [processInstanceId] });

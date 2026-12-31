@@ -29,6 +29,7 @@ import {
   type EngineSighting,
   type EngineOccurrenceId,
   type EngineUntakenReading,
+  type EngineWaitingSteps,
 } from "@bpmn-lean/engine-api";
 import type {
   HeldStep,
@@ -39,6 +40,7 @@ import type {
   UnsupportedIncident,
   UntakenSteps,
   UntakenStepsReading,
+  WaitingStepsReading,
 } from "@bpmn-lean/platform-contracts";
 
 import { calledProcessOf, unsupportedEntry, unsupportedIncidentReason } from "./entry-facts.js";
@@ -63,6 +65,8 @@ export type ProcessIncidentObservationResult =
       unsupportedIncidents: readonly UnsupportedIncident[];
       heldSteps: readonly HeldStep[];
       untakenSteps: UntakenStepsReading;
+      /** Absent where no step waits. */
+      waitingSteps?: WaitingStepsReading;
     }>
   | Readonly<{ status: EngineIncidentObservationStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{
@@ -119,6 +123,12 @@ function processUntakenSteps({ known, untaken }: EngineUntakenReading): UntakenS
   }) };
 }
 
+/** The steps that are due and wait for calls to end. */
+function processWaitingSteps({ awaitedCalls: [call, ...calls], steps: [step, ...steps], moreSteps }: EngineWaitingSteps): WaitingStepsReading {
+  const waiting = ({ occurrence, dueMs }: typeof step) => ({ occurrence: occurrenceId(occurrence), dueAt: new Date(dueMs).toISOString() });
+  return { awaitedCalls: [occurrenceId(call), ...calls.map(occurrenceId)], steps: [waiting(step), ...steps.map(waiting)], moreSteps };
+}
+
 /** The incident of one open incident wait, or the notice of one Product 2 cannot present (`entry-facts.ts`). */
 export function processIncident(wait: EngineIncidentWait, hostingProcessInstanceId: string): ProcessIncident | UnsupportedIncident {
   const { detail } = wait;
@@ -158,7 +168,8 @@ export function processIncidents(result: EngineIncidentObservationResult, hostin
     else incidents.push(incident);
   }
   const heldSteps = result.holds.map(processHeldStep).toSorted((left, right) => left.id.number - right.id.number);
-  return { status: result.status, incidents, unsupportedIncidents, heldSteps, untakenSteps: processUntakenSteps(result.untaken) };
+  return { status: result.status, incidents, unsupportedIncidents, heldSteps, untakenSteps: processUntakenSteps(result.untaken),
+    ...(result.waitingSteps === undefined ? {} : { waitingSteps: processWaitingSteps(result.waitingSteps) }) };
 }
 
 export class BpmnProcessOperationsGateway {

@@ -7,6 +7,7 @@ import {
   decodeUnsupportedEntries,
   decodeUnsupportedIncident,
   decodeUntakenStepsReading,
+  decodeWaitingStepsReading,
   DiagnosedFailure,
   FailureDiagnosis,
   everyInstanceAskedSince,
@@ -24,6 +25,7 @@ import type {
   PublicUnreadInstance,
   UnsupportedIncident,
   UntakenStepsReading,
+  WaitingStepsReading,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -157,6 +159,7 @@ const incidentSnapshotReadSql = `
     part.unsupported_incidents_json,
     part.held_steps_json,
     part.untaken_steps_json,
+    part.waiting_steps_json,
     part.unread_cause,
     part.unread_since_epoch_ms,
     image.incident_process_instance_id,
@@ -349,7 +352,8 @@ function decodeInstance(
     readEpochMs: Math.min(nowEpochMs, safeCount(row.fresh_at_epoch_ms)),
     askedEpochMs: safeCount(row.read_at_epoch_ms),
     later: decodeLaterActions(row.later_actions),
-    read: { hostingInstance, incidents, unsupportedIncidents, heldSteps, untakenSteps: decodeStoredUntakenSteps(row.untaken_steps_json) },
+    read: { hostingInstance, incidents, unsupportedIncidents, heldSteps, untakenSteps: decodeStoredUntakenSteps(row.untaken_steps_json),
+      ...(row.waiting_steps_json === null ? {} : { waitingSteps: decodeStoredWaitingSteps(row.waiting_steps_json) }) },
   };
 }
 
@@ -419,6 +423,12 @@ function decodeStoredUntakenSteps(encoded: unknown): UntakenStepsReading {
   return decoded;
 }
 
+function decodeStoredWaitingSteps(encoded: unknown): WaitingStepsReading {
+  const decoded = decodeWaitingStepsReading(parseStoredJson(encoded, "stored waiting steps"), "stored waiting steps");
+  if (JSON.stringify(decoded) !== encoded) throw new UndecodableValueError("stored waiting steps are not exact canonical JSON");
+  return decoded;
+}
+
 function numeric(value: unknown): number {
   if (typeof value === "number") return value;
   if (typeof value === "bigint") return Number(value);
@@ -467,6 +477,7 @@ type SnapshotReadRow = SnapshotIncidentRow & Readonly<{
   unsupported_incidents_json: unknown;
   held_steps_json: unknown;
   untaken_steps_json: unknown;
+  waiting_steps_json: unknown;
   unread_cause: unknown;
   unread_since_epoch_ms: unknown;
 }>;

@@ -91,10 +91,21 @@ test("steps no Worker has taken are told by handler as a minimum, and what is no
   await assertNoOverflow(page.locator('[data-ui="incident-collection"]'), "incident collection with untaken steps");
 });
 
+test("a step that waits for a call is told with what a person can do, and the page is not called empty @responsive", async ({ page }) => {
+  await openIncidents(page, { incidents: FixtureIncidentCollectionState.Waiting });
+  const waiting = page.getByRole("region", { name: "Steps that wait for a call to end" });
+  await expect(waiting).toContainText("“Transmit validated onboarding” was due on");
+  await expect(waiting).toContainText(`while the service of ${operationsFixtureLabels.secondElement} has not answered. It goes on once that call has ended.`);
+  await expect(waiting).toContainText("And 3 more steps wait that are not listed here.");
+  await expect(waiting.getByRole("button", { name: `Open Process instance ${operationsFixtureLabels.process}` })).toBeVisible();
+  await expect(page.getByText("No current incidents.")).toHaveCount(0);
+  await assertNoOverflow(page.locator('[data-ui="incident-collection"]'), "incident collection with a waiting step");
+});
+
 test("an incomplete incident list names the instance it could not read and is not called empty @responsive", async ({ page }) => {
   await openIncidents(page, { incidents: FixtureIncidentCollectionState.Incomplete });
   const note = page.getByRole("region", { name: "This list is incomplete" });
-  await expect(note).toContainText("Incidents, held steps and untaken steps of these Process instances may be missing:");
+  await expect(note).toContainText("Incidents, held steps, untaken steps and waiting steps of these Process instances may be missing:");
   await expect(note).toContainText("The state of 1 Process instance cannot be read, since");
   await expect(note.getByRole("table", { name: "Process instances that could not be read" })).toContainText("Its state cannot be read");
   await expect(page.getByText("No current incidents.")).toHaveCount(0);

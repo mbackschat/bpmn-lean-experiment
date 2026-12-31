@@ -92,6 +92,11 @@ export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
     }
   }
 
+  // The column that a later migration added; SQLite takes no constraint after that, so its rule on unread instances is not repeated.
+  const operateMigrations = new URL("../../../../modules/operate/migrations/", import.meta.url);
+  const added = (await readdir(operateMigrations)).find((name) => name.startsWith("0053_"))!;
+  database.exec(inSqlite(/^ALTER TABLE bpmn_platform\.operate_instance_readings\n  ADD COLUMN [\s\S]*?;$/mu.exec(await readFile(new URL(added, operateMigrations), "utf8"))![0]));
+
   const query = async ({ text, values = [] }: PostgresqlQuery) => {
     const parameters: Record<string, SQLInputValue> = {};
     const columns: string[] = [];

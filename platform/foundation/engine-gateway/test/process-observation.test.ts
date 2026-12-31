@@ -21,7 +21,7 @@ import {
   DefinitionCorrelatedMessageSemanticOutcomeKind,
   decodeFlowNodeOccurrencePublicationResult,
   decodeHeldSteps,
-  decodeUntakenStepsReading,
+  decodeUntakenStepsReading, decodeWaitingStepsReading,
   decodePublicEffectIncident,
   decodePublicWorkTaskId,
 } from "@bpmn-lean/platform-contracts";
@@ -154,6 +154,23 @@ test("a step no Worker has taken is handed over by the handler it waits for, in 
   // The pauses before the sixth attempt are 31 seconds together.
   pending = [{ ...step, stand: "taken", attempt: 6, scheduledAtMs: scheduledAtMs + 31_000, unanswered: true }];
   assert.deepEqual(await told(), { known: true, untaken: [{ ...line, reason: "unanswered" }] }, "a service that does not answer");
+});
+
+test("the steps that wait for a call are handed over in the contract's words", async () => {
+  const host = testHost();
+  const processInstanceId = "waiting-instance";
+  const { locator } = await start(host, await unmarkedEffectProbe(), "Process_ServiceTaskEffectProbe", incidentProfile, processInstanceId);
+  const call = { processInstanceId, elementId: "ServiceTask_Record", activation: 1 };
+  const due = { processInstanceId, elementId: "Remind", activation: 2, role: "job" } as const;
+  // No host of this process lets a step wait, so the answer of one that does stands in.
+  const telling = { ...host, processes: {
+    describe: (id: string) => host.processes.describe(id), observation: (id: string) => host.processes.observation(id),
+    hostView: async (id: string) => ({ ...await host.processes.hostView(id), waitingSteps: { awaitedCalls: [call], steps: [{ occurrence: due, dueMs: 1_000 }], moreSteps: 2 } }),
+  } } as unknown as MemoryEngineHost;
+  const observed = await new BpmnProcessOperationsGateway(telling).observeIncidents({ locator, hostingProcessInstanceId: processInstanceId });
+  assert.ok(observed.status === ProcessIncidentObservationStatus.Observed);
+  assert.deepEqual(observed.waitingSteps, { awaitedCalls: [call], steps: [{ occurrence: due, dueAt: "1970-01-01T00:00:01.000Z" }], moreSteps: 2 });
+  assert.deepEqual(decodeWaitingStepsReading(observed.waitingSteps), observed.waitingSteps);
 });
 
 test("a running instance is cancelled once, a repeat is answered as the first, and an ended one tells how it ended", async () => {

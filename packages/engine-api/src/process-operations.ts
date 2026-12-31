@@ -10,7 +10,7 @@
  * way, by the life, the number and the occurrence it names.
  */
 import { scriptProtocol } from "@bpmn-lean/kernel";
-import { CapacityBound, NotTakenError, PopulationStandCause, capacityCode, scriptFailureReason, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type ScriptFailureReason, type UntakenReading, type WaitingRoom } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, NotTakenError, PopulationStandCause, capacityCode, scriptFailureReason, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type ScriptFailureReason, type UntakenReading, type WaitingRoom, type WaitingSteps } from "@bpmn-lean/temporal-host/host";
 
 import { commandIdentifierRefusal } from "./command-identifier.js";
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
@@ -45,7 +45,9 @@ export enum EngineIncidentObservationStatus {
 export type EngineIncidentObservationResult =
   | Readonly<{ status: EngineIncidentObservationStatus.Observed; incidents: readonly EngineIncidentWait[]; holds: readonly EngineHeldStep[]; untaken: UntakenReading;
       /** The service steps that start once another one of the instance ended or gave its slot back. */
-      waitingForSlot: number }>
+      waitingForSlot: number;
+      /** The due steps that wait until calls of the instance have ended, absent where none does. */
+      waitingSteps?: WaitingSteps }>
   | Readonly<{ status: EngineIncidentObservationStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{
       status: EngineIncidentObservationStatus.Closed | EngineIncidentObservationStatus.Unknown |
@@ -100,7 +102,8 @@ export async function openIncidents(host: EngineHost, observed: Observed, nowEpo
   switch (observed.kind) {
     case ObservedKind.Running:
       return { status: EngineIncidentObservationStatus.Observed, incidents: observed.waits.incidents, holds: observed.holds,
-        untaken: await untakenSteps(host, observed, nowEpochMs), waitingForSlot: observed.snapshot.slots.waiting };
+        untaken: await untakenSteps(host, observed, nowEpochMs), waitingForSlot: observed.snapshot.slots.waiting,
+        ...(observed.snapshot.waitingSteps === undefined ? {} : { waitingSteps: observed.snapshot.waitingSteps }) };
     case ObservedKind.Closed:
       return { status: EngineIncidentObservationStatus.Closed };
     case ObservedKind.Unknown:

@@ -376,6 +376,12 @@ The Incidents page now names the steps whose service is called again and again [
 
 `PUT` of a start, and `PUT` and `GET` of a Message start, that get no answer within 30 seconds are answered 503 `startUndecided` with `Retry-After`. They were 500 `internalFailure` before, whose message said that the start may still take effect. The same request again cannot start a second instance, so a program should send it again after the seconds of `Retry-After`. No migration belongs to it.
 
+### Steps that wait for a call to end
+
+Migration 0053 adds a column for the due steps of an instance that wait until its calls have ended. It changes no row, and a row from before the update says that no step of its instance waits. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch.
+
+- `GET /api/v1/incidents` has the new optional field `waitingSteps`, present while a step waits so. A strict reader of the former answer refuses such an answer, and so does a page that was opened before the update until it is reloaded.
+
 ## Tests
 
 The ordinary package loop is database-free:

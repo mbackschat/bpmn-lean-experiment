@@ -15,6 +15,7 @@ export enum FixtureIncidentCollectionState {
   Unsupported = "unsupported",
   Held = "held",
   Untaken = "untaken",
+  Waiting = "waiting",
   Incomplete = "incomplete",
   NewInstance = "newInstance",
   /** Somebody acted on an instance after it was read, so that whatever is left of it may be over. */
@@ -269,6 +270,14 @@ async function fulfillIncidentCollection(
       }, {
         handler: descriptor, reason: "unanswered", steps: 1, instances: 1, since: "2026-12-28T01:00:00.000Z",
         places: [{ processId, version, calledProcessId: null, elementId, among: false }], morePlaces: 0, example: hostingInstance,
+      }] } });
+    }
+    case FixtureIncidentCollectionState.Waiting: {
+      const { hostingInstance, incident: { id: { effectId } } } = primaryIncident;
+      const awaited = { ...effectId, elementId: operationsFixtureLabels.secondElement };
+      return json(route, { incidents: [], waitingSteps: { moreSteps: 3, steps: [{
+        hostingInstance, occurrence: effectId, stepName: "Transmit validated onboarding", dueAt: "2026-12-28T00:00:00.000Z",
+        awaitedSteps: [{ occurrence: awaited }], moreAwaitedSteps: 0,
       }] } });
     }
     case FixtureIncidentCollectionState.Incomplete: {

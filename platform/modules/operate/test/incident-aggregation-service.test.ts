@@ -440,6 +440,26 @@ test("a search says which names and keys it could not look at, and which names n
   });
 });
 
+test("a step that waits for a call is listed with the names of both, whatever a search finds", async () => {
+  await withRepository(async (repository) => {
+    await repository.recordConfirmed(publication("first"));
+    const step = (elementId: string) => ({ processInstanceId: "first", elementId, activation: 1 });
+    const waitingSteps = { awaitedCalls: [step("Book")], steps: [{ occurrence: step("Remind"), dueAt: "2026-12-31T09:12:00.000Z" }], moreSteps: 2 };
+    // A stand-in: no engine host lets a step wait yet.
+    const gateway = { observeIncidents: async () => ({ status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, waitingSteps, unsupportedIncidents: [] }) };
+    const list = aggregation({ repository, gateway });
+    const { texts } = incidentTexts({ names: { Remind: "Remind warehouse", Book: "Book carrier" } });
+    for (const find of [undefined, "nothing like it"]) {
+      const { search, addTo } = texts.forAnswer(find);
+      const snapshot = await addTo(await list.currentSnapshot(search));
+      assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
+      assert.deepEqual(snapshot.waitingSteps?.steps.map(({ stepName, dueAt, awaitedSteps }) => [stepName, dueAt, awaitedSteps.map((awaited) => awaited.stepName)]),
+        [["Remind warehouse", "2026-12-31T09:12:00.000Z", ["Book carrier"]]]);
+      assert.equal(snapshot.waitingSteps?.moreSteps, 2);
+    }
+  });
+});
+
 test("a search finds incidents and held steps behind the shown ones by step, process and instance, and counts one above the limit", async () => {
   await withRepository(async (repository) => {
     for (const id of ["first", "second", "third"]) await repository.recordConfirmed(publication(id));

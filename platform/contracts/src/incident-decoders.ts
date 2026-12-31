@@ -39,6 +39,7 @@ import { decodePublicUnreadInstances } from "./unread-instances.js";
 import { decodeScriptFailure } from "./script-failures.js";
 import { decodePublicUnsupportedIncidents } from "./unsupported-entries.js";
 import { decodePublicUntakenSteps } from "./untaken-steps.js";
+import { decodePublicWaitingSteps } from "./waiting-steps.js";
 import { UndecodableValueError } from "./undecodable-value-error.js";
 
 /** Decodes one complete public incident identity. */
@@ -233,6 +234,7 @@ export function decodePublicIncidentSnapshot(
   const hasUnread = Object.hasOwn(value, "unread");
   const hasHeldSteps = Object.hasOwn(value, "heldSteps");
   const hasUntakenSteps = Object.hasOwn(value, "untakenSteps");
+  const hasWaitingSteps = Object.hasOwn(value, "waitingSteps");
   const unsearched = (["lostStepNames", "unsearchedBusinessKeys", "unsearchedStepNames"] as const).filter((mark) => Object.hasOwn(value, mark));
   requireExactKeys(value, "public incident snapshot", [
     ...(hasAged ? ["aged"] : []),
@@ -247,6 +249,7 @@ export function decodePublicIncidentSnapshot(
     ...unsearched,
     ...(hasUnsupported ? ["unsupportedIncidents"] : []),
     ...(hasUntakenSteps ? ["untakenSteps"] : []),
+    ...(hasWaitingSteps ? ["waitingSteps"] : []),
   ]);
   for (const mark of unsearched) if (readOwn(value, mark) !== true) throw new UndecodableValueError(`public incident snapshot.${mark} must be true where it is present`);
   const incidentsValue = readOwn(value, "incidents");
@@ -290,6 +293,9 @@ export function decodePublicIncidentSnapshot(
       : {}),
     ...(hasUntakenSteps
       ? { untakenSteps: decodePublicUntakenSteps(readOwn(value, "untakenSteps"), "public incident snapshot.untakenSteps") }
+      : {}),
+    ...(hasWaitingSteps
+      ? { waitingSteps: decodePublicWaitingSteps(readOwn(value, "waitingSteps"), "public incident snapshot.waitingSteps") }
       : {}),
     ...(hasUnread
       ? { unread: decodePublicUnreadInstances(readOwn(value, "unread"), "public incident snapshot.unread") }

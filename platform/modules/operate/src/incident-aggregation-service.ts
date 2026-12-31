@@ -96,6 +96,7 @@ export class IncidentAggregationService {
         unsupportedIncidents: observed.unsupportedIncidents,
         heldSteps: observed.heldSteps,
         untakenSteps: observed.untakenSteps,
+        ...(observed.waitingSteps === undefined ? {} : { waitingSteps: observed.waitingSteps }),
       })),
       unread: read.unread.map(({ registration, ...mark }) => ({ hostingInstance: structuredClone(registration.instance), ...mark })),
       unnamedSinceEpochMs,

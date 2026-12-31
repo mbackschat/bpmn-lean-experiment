@@ -135,6 +135,24 @@ export interface HeldStep {
 export type ToldHeldStep = HeldStep & { readonly script?: true };
 
 /**
+ * The steps of the instance that are due and wait until the calls of `awaitedCalls` have ended, since a Run has done nearly as much
+ * as one Run may and cannot continue as a new one while a call is out.
+ */
+export interface WaitingSteps {
+  /** The calls that have not ended, each by the step that made it. */
+  readonly awaitedCalls: readonly [OccurrenceId, ...OccurrenceId[]];
+  /** At most 64 of the steps, the limit of due Timers, the one due first first. */
+  readonly steps: readonly [WaitingStep, ...WaitingStep[]];
+  /** How many wait beyond those of `steps`. */
+  readonly moreSteps: number;
+}
+
+export interface WaitingStep {
+  readonly occurrence: OccurrenceId;
+  readonly dueMs: number;
+}
+
+/**
  * The holds a chain hands its next Run, and the effects that wait for a slot (`effect-slots.ts`): `open` and `line` name the work
  * of each by its place in the state's work, whose keys `keys` digests. No work is in both. `sinceMs` and `handlerErrors` are what
  * a returned slot left (`Returned`), both `null` for an effect that gave none back.
@@ -221,6 +239,8 @@ export interface HostSnapshot {
   readonly halt: Halt | null;
   /** The open instance's held steps, in the order they were held. */
   readonly holds: readonly ToldHeldStep[];
+  /** Absent where no step waits, and from an engine Worker that does not tell it. */
+  readonly waitingSteps?: WaitingSteps;
   /**
    * How many of the open instance's service steps wait for a slot, and those that gave one back: each since when no Worker took
    * it, `null` where one had it to the last and got no answer from its handler, and whether one took an attempt before that. They

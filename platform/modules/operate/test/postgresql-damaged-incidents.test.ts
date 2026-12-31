@@ -39,8 +39,9 @@ const row = {
     { handler: null, reason: "nextAttemptNotTaken", steps: 1, since, elements: [{ elementId: "Sum", calledProcessId: "Totals" }], among: false },
     { handler: { protocol: "urn:p", operation: "ship" }, reason: "unanswered", steps: 1, since, elements: [{ elementId: "Ship", calledProcessId: null }], among: false },
   ] }),
+  waiting_steps_json: JSON.stringify({ awaitedCalls: [occurrence], steps: [{ occurrence, dueAt: since }], moreSteps: 0 }),
 };
-const beside = { ...row, ...identity("two"), ordinal: 2, population_ordinal: 2, incident_json: null, unsupported_incidents_json: "[]", held_steps_json: "[]", untaken_steps_json: '{"known":true,"untaken":[]}' };
+const beside = { ...row, ...identity("two"), ordinal: 2, population_ordinal: 2, incident_json: null, unsupported_incidents_json: "[]", held_steps_json: "[]", untaken_steps_json: '{"known":true,"untaken":[]}', waiting_steps_json: null };
 
 async function read(damaged: object) {
   const reported: DiagnosedFailure[] = [];
@@ -60,7 +61,7 @@ test("whatever is damaged of the stored incidents of an instance leaves that ins
     assert.deepEqual([incidents + unread, failures.map(({ diagnosis }) => diagnosis)], [1, unread === 1 ? [FailureDiagnosis.IncidentsUnreadable] : []], name);
     counts[unread === 1 ? "left" : "read"] += 1;
   };
-  for (const column of ["incident_json", "unsupported_incidents_json", "held_steps_json", "untaken_steps_json", "public_identity_json"] as const) {
+  for (const column of ["incident_json", "unsupported_incidents_json", "held_steps_json", "untaken_steps_json", "waiting_steps_json", "public_identity_json"] as const) {
     for (const json of damagedJson(row[column])) await judge({ [column]: json }, `${column} ${json}`);
   }
   for (const column of ["incident_process_instance_id", "incident_element_id", "incident_activation", "incident_generation", "process_locator", "observation", "definition_version", "source_sha256"]) {
@@ -77,7 +78,7 @@ test("whatever is damaged of the stored incidents of an instance leaves that ins
 });
 
 test("a mistake while the incidents are decoded leaves that instance alone unread and is not told as damage", async () => {
-  for (const column of ["incident_json", "unsupported_incidents_json", "held_steps_json", "untaken_steps_json", "public_identity_json"]) {
+  for (const column of ["incident_json", "unsupported_incidents_json", "held_steps_json", "untaken_steps_json", "waiting_steps_json", "public_identity_json"]) {
     const mistaken = Object.defineProperty({ ...row }, column, { enumerable: true, get: () => { throw mistake; } });
     const { incidents, unread, failures } = await read(mistaken);
     assert.deepEqual([incidents, unread, failures.map(({ diagnosis, processInstanceId, cause }) => [diagnosis, processInstanceId, cause])], [0, 1, [[FailureDiagnosis.RecordNotUnderstood, "one", mistake]]], column);
