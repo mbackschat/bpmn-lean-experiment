@@ -25,17 +25,39 @@ test("a damaged record leaves only its own instance out of the incomplete histor
   assert.deepEqual([told(withGap), told(recovery!.givenUp)], [passedOver, passedOver]);
 });
 
-test("a damaged record leaves only its own instance out of the released ones that run again, and the unknown ones stay", async () => {
+const unknownRow = (id: string, over: object = {}) => {
   const { definition } = registration.instance;
-  const unknown = JSON.stringify({
-    ordinal: 1, process_instance_id: Buffer.from("gone").toString("hex"), process_id: Buffer.from(definition.processId).toString("hex"), definition_version: definition.version,
-    source_sha256: definition.source.sha256, public_identity_json: JSON.stringify(instance("gone")), process_locator: Buffer.from("locator").toString("hex"), observation: "active",
-    head_revision: 0, unknown_since_epoch_ms: 5, last_read_at_epoch_ms: null,
+  return JSON.stringify({
+    ordinal: 1, process_instance_id: Buffer.from(id).toString("hex"), process_id: Buffer.from(definition.processId).toString("hex"), definition_version: definition.version,
+    source_sha256: definition.source.sha256, public_identity_json: JSON.stringify(instance(id)), process_locator: Buffer.from("locator").toString("hex"), observation: "active",
+    head_revision: 0, unknown_since_epoch_ms: 5, last_read_at_epoch_ms: null, ...over,
   });
-  const row = { known: "0", unknown: "1", too_early: "1", instances: [unknown], running_again: "5", first_running_again: rows };
+};
+
+test("a damaged record leaves only its own instance out of the released ones that run again, and the unknown ones stay", async () => {
+  const row = { known: "0", unknown: "1", too_early: "1", instances: [unknownRow("gone")], running_again: "5", first_running_again: rows };
   const repository = new PostgresqlInstanceReleaseRepository({ query: async ({ text }: { text: string }) => ({ rows: text.includes("running_again") ? [row] : [] }) } as never);
   const { runningAgain, instances } = await repository.read(null);
   assert.deepEqual([told(runningAgain), instances.length], [passedOver, 1]);
+});
+
+test("unknown instances whose records cannot be read take no place of the 200 that are offered", async () => {
+  const ids = (kind: string, count: number) => Array.from({ length: count }, (_, index) => `${kind} ${String(index)}`);
+  const read = async (stored: readonly string[]) => {
+    const asked: number[] = [];
+    const { unknown, instances, unreadable } = await new PostgresqlInstanceReleaseRepository({ query: async ({ text, values }: { text: string; values: readonly number[] }) => {
+      if (!text.includes("running_again")) return { rows: [] };
+      asked.push(values[1]!);
+      const row = { known: "0", unknown: String(stored.length), too_early: "0", instances: stored.slice(0, values[1]), running_again: "0", first_running_again: [] };
+      return { rows: [row] };
+    } } as never).read(null);
+    return { unknown, offered: instances.map(({ instance: { processInstanceId } }) => processInstanceId), leftOut: unreadable.map(({ processInstanceId }) => processInstanceId), asked };
+  };
+  const rowsOf = (damaged: number, sound: number) => [...ids("damaged", damaged).map((id) => unknownRow(id, { public_identity_json: "{" })), ...ids("sound", sound).map((id) => unknownRow(id))];
+  assert.deepEqual(await read(rowsOf(0, 201)), { unknown: 201, offered: ids("sound", 200), leftOut: [], asked: [200] }, "a list without a damaged record is read once");
+  assert.deepEqual(await read(rowsOf(1, 1)), { unknown: 2, offered: ["sound 0"], leftOut: ["damaged 0"], asked: [200] });
+  assert.deepEqual(await read(rowsOf(1, 201)), { unknown: 202, offered: ids("sound", 200), leftOut: ["damaged 0"], asked: [200, 400] });
+  assert.deepEqual(await read(rowsOf(450, 2)), { unknown: 452, offered: ids("sound", 2), leftOut: ids("damaged", 450), asked: [200, 400, 800] });
 });
 
 test("a past release whose actor or time cannot be read leaves only itself out, and so does one at which the program makes a mistake", async () => {

@@ -814,7 +814,7 @@ type PublicUnknownInstances = DeepReadonly<{
     lastReadAt: string | null;
     releasableFrom: string;
   }[];
-  /** How many are left out of `instances` because their stored record cannot be read or contradicts itself, so that a release would fail. The log of the platform server names each once. */
+  /** How many are left out of `instances` because their stored record cannot be read or contradicts itself, so that a release would fail. They take no place of the 200, and those behind a full list are not looked at. The log of the platform server names each once. */
   unreadable: number;
   releases: { releaseId: string; actorId: string; recordedAt: string; instances: number; temporalPutBack: boolean }[];
   /** How many of the last 20 releases are left out of `releases` because their record cannot be read. They took place all the same. */

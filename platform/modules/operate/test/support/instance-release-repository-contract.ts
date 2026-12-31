@@ -111,6 +111,29 @@ export async function exerciseContradictedInstance(store: InstanceReleaseStore):
   assert.deepEqual([left.unknown, left.instances, left.unreadable.length], [1, [], 1]);
 }
 
+/** However many records in front cannot be read, the sound instances behind them are offered, 200 at once. */
+export async function exerciseDamagedInFront(store: InstanceReleaseStore): Promise<void> {
+  const { repository } = store;
+  const now = await store.now();
+  await store.engine({ ...knownEngine, sameSinceEpochMs: now - 2 * hour });
+  const named = (kind: string, count: number) => Array.from({ length: count }, (_, index) => `${kind}${String(index).padStart(3, "0")}`);
+  const [damaged, sound] = [named("damaged", 200), named("sound", 201)];
+  for (const [ids, since] of [[damaged, now - 3 * hour], [sound, now - 2 * hour]] as const) {
+    for (const id of ids) {
+      await store.register(id);
+      await store.unknown(id, since, null);
+    }
+  }
+  for (const id of damaged) await store.damage(id);
+  const read = async () => {
+    const { unknown, instances, unreadable } = await repository.read(day);
+    return [unknown, instances.map(({ instance }) => instance.processInstanceId), unreadable.map(({ processInstanceId }) => processInstanceId)];
+  };
+  assert.deepEqual(await read(), [401, sound.slice(0, 200), damaged]);
+  assert.equal((await repository.release(write(["sound000", "sound001"]))).kind, "released");
+  assert.deepEqual(await read(), [399, sound.slice(2), damaged]);
+}
+
 /** A mistake in the program at one instance hides that one alone and is not told as damage. Whoever names it gets the mistake itself. */
 export async function exerciseMistakenDecoder(store: InstanceReleaseStore): Promise<void> {
   const { repository } = store;

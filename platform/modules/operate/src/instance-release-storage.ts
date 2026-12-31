@@ -1,5 +1,5 @@
 import type { InstanceReleaseAudit, PublicInstanceRelease } from "@bpmn-lean/platform-contracts";
-import { DamagedEntryKind, decodePublicInstanceRelease, decodeUnknownInstanceCause, DiagnosedFailure, FailureDiagnosis, parseStoredJson, UndecodableValueError } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, decodePublicInstanceRelease, decodeUnknownInstanceCause, DiagnosedFailure, FailureDiagnosis, maximumReleasedInstances, parseStoredJson, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 
 import type { FoundProcessInstance } from "./contracts.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
@@ -48,8 +48,9 @@ export function unknownInstances(rows: Iterable<HeldInstance>): (HeldRegistratio
 }
 
 /**
- * The instances of `rows`, each judged by the decoder `readHeld` that a release reads it with. What a release could not read would keep all
- * that are named beside it from being released, so it leaves out only its own instance here, whatever the reason.
+ * The first `maximumReleasedInstances` of `rows` that a release could read, each judged by the decoder `readHeld` that it reads it with, and
+ * the ones left out up to there. What it could not read would keep all that are named beside it from being released, so it leaves out only
+ * its own instance here, whatever the reason, and takes no place.
  */
 export function readUnknownInstances<Stored extends Row>(
   rows: readonly Readonly<{ processInstanceId: string; row: Stored }>[], readHeld: (row: Stored) => HeldRegistration,
@@ -57,6 +58,7 @@ export function readUnknownInstances<Stored extends Row>(
   const instances: UnknownInstanceReading[] = [];
   const unreadable: DiagnosedFailure[] = [];
   for (const { processInstanceId, row } of rows) {
+    if (instances.length === maximumReleasedInstances) break;
     try {
       instances.push({
         instance: readHeld(row).registration.instance,

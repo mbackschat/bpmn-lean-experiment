@@ -19,7 +19,13 @@ test("the list names the unknown instances only where Temporal shows the platfor
   for (const told of [list, { ...list, olderSince: at }, { ...list, unknown: 2, unreadable: 1 }, { ...list, unreadableReleases: 19 }, ...["other", "absent", "ended", "unanswered"].map((population) => ({ ...list, population, instances: [] }))]) {
     assert.deepEqual(decodePublicUnknownInstances(told), told);
   }
+  const offered = (count: number) => Array.from({ length: count }, (_, index) => unknown(String(index)));
+  const many = { ...list, withoutEnd: 500, unknown: 500 };
+  for (const told of [{ ...many, instances: offered(200) }, { ...many, instances: offered(200), unreadable: 300 }, { ...many, instances: offered(199), unreadable: 301 }, { ...many, instances: [], unreadable: 500 }]) {
+    assert.deepEqual(decodePublicUnknownInstances(told), told, "records that cannot be read take no place of the 200");
+  }
   for (const wrong of [
+    { ...many, instances: offered(201) }, { ...many, instances: offered(200), unreadable: 301 }, { ...many, instances: offered(199) }, { ...many, instances: offered(1), unreadable: 199 },
     { ...list, population: "copy" }, { ...list, population: "other" }, { ...list, instances: [] }, { ...list, unknown: 6 }, { ...list, unreadableReleases: 20 }, { ...list, unreadableReleases: -1 }, { ...list, unreadableReleases: undefined }, { ...list, unreadable: 1 }, { ...list, population: "other", instances: [], unreadable: 1 }, { ...list, tooEarly: 2 }, { ...list, withoutEnd: maximumCountedHistories + 1 },
     { ...list, instances: [{ ...unknown("one"), cause: "gone" }] }, { ...list, instances: [{ ...unknown("one"), workflowId: "one" }] }, { ...list, runningAgain: { count: 1, first: [] } },
     { ...list, releases: Array(21).fill(release) }, { ...list, releases: [{ ...release, instances: 201 }] }, { ...list, releases: [{ ...release, releaseId: "last" }] }, { ...list, more: true },
