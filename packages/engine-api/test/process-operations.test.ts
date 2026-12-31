@@ -11,6 +11,7 @@ import {
   EngineDefinitionStartStatus,
   EngineFailingReason,
   EnginePart,
+  EngineSignalFailureReason,
   EngineStandCause,
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
@@ -155,7 +156,7 @@ test("the instances whose step the engine fails to carry out are told by their o
   const host = await begun();
   const { memo } = (await host.processes.describe(workflowId))!;
   const asked: string[] = [];
-  const ingress = { known: true, stands: [], cutSignals: [], waiting: { instances: { held: 0, limit: 8_192 }, addresses: { held: 0, limit: 65_536 } } };
+  const ingress = { known: true, stands: [], cutSignals: [], failedSignals: [], waiting: { instances: { held: 0, limit: 8_192 }, addresses: { held: 0, limit: 65_536 } } };
   const failing: EngineHost["processes"]["failing"] = async (taskQueue) => {
     asked.push(taskQueue);
     return { more: true, chains: [
@@ -177,15 +178,23 @@ test("what the ingress says of itself is told beside the instances, and its sile
     ...host, population: Object.assign(Object.create(host.population) as EngineHost["population"], { standing }), reportFailure: (error) => { reported.push(error); },
   })).engine;
   const waiting = { instances: { held: 8_000, limit: 8_192 }, addresses: { held: 9_000, limit: 65_536 } };
-  const cut = { atMs: 5_000, reached: 1_000, code: "host.population.fanOutCapacity" };
+  const cut = { atMs: 5_000, reached: 1_000 };
+  const failed = { deploymentId: 4, elementId: "Catch", count: 2, firstMs: 1_000, lastMs: 5_000, senderId: "S", receiver: { kind: "waits" as const, processInstanceId: "R" } };
+  const line = { elementId: "Catch", count: 2, firstEpochMs: 1_000, lastEpochMs: 5_000, senderId: "S", receiver: failed.receiver };
+  const reasons = [["unknown-variable", EngineSignalFailureReason.DataMissing], ["juel.textCapacity", EngineSignalFailureReason.ResultNotStorable],
+    ["host.capacity.state", EngineSignalFailureReason.TooMuchData], ["host.capacity.stimulus", EngineSignalFailureReason.TooMuchData], ["host.capacity.start", EngineSignalFailureReason.TooMuchData],
+    ["closure-bound", EngineSignalFailureReason.TooManySteps], ["host.capacity.pendingTimers", EngineSignalFailureReason.TooManyTimers],
+    ["host.population.instanceIdentityBound", EngineSignalFailureReason.NoIdentity], ["host.population.instanceIdentityInUse", EngineSignalFailureReason.NoIdentity],
+    ["host.population.deploymentLost", EngineSignalFailureReason.VersionLost], ["a code of a later release", EngineSignalFailureReason.StepFailed]] as const;
   assert.deepEqual((await asking(async () => ({ stands: [{ cause: EngineStandCause.StepWaits, sinceMs: 7_000 }], waiting,
-    cutSignals: [{ ...cut, processInstanceId: "ended long ago" }, { ...cut, processInstanceId: null, reached: 890 }] }))).ingress, {
+    notices: { cut: [{ ...cut, processInstanceId: "ended long ago" }, { ...cut, processInstanceId: null, reached: 890 }],
+      failed: reasons.map(([code]) => ({ ...failed, code })) } }))).ingress, {
     known: true, stands: [{ cause: EngineStandCause.StepWaits, sinceEpochMs: 7_000 }], waiting, cutSignals: [
       { atEpochMs: 5_000, processInstanceId: "ended long ago", reached: 1_000 },
       { atEpochMs: 5_000, processInstanceId: null, reached: 890 },
-    ] });
+    ], failedSignals: reasons.map(([, reason]) => ({ ...line, reason })) });
   const silent = new Error("no Worker answers");
-  assert.deepEqual(await asking(() => Promise.reject(silent)), { parts: [], more: false, ingress: { known: false, stands: [], waiting: null, cutSignals: [] } });
+  assert.deepEqual(await asking(() => Promise.reject(silent)), { parts: [], more: false, ingress: { known: false, stands: [], waiting: null, cutSignals: [], failedSignals: [] } });
   assert.deepEqual(reported, [silent]);
 });
 

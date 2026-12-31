@@ -566,7 +566,7 @@ async function hostIngress<P, S, I, M>(kernel: KernelPort<P, S, I>, port: Popula
     // A Run about to end does nothing but wait for its handlers, and takes nothing meanwhile.
     stepSinceMs: rolling || state.queue.length > 0 || itemsInFlight(state).length > 0 ? steppedMs : null,
     deploymentSinceMs: [...judging].reduce<number | null>((oldest, { sinceMs }) => oldest === null || sinceMs < oldest ? sinceMs : oldest, deploymentSinceMs),
-    waiting: waitingRoom(state), cutSignals: state.cutSignals,
+    waiting: waitingRoom(state), notices: state.notices,
   } : null);
   setHandler(populationBacklogQuery, () => opened ? state.queue.length + itemsInFlight(state).length + waiting.length : null);
 

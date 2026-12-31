@@ -699,6 +699,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     runSignalStartReceivers(deploymentId, program, decode<SignalAddress>(address), decode<readonly Binding[]>(variables)).map(toWire),
   emissionAddress: (emission) => toWire(decode<Emission>(emission).address),
   emissionVariables: (emission) => toWire(decode<Emission>(emission).variables),
+  emissionThrower: (emission) => decode<Emission>(emission).emitter,
   messageStartCandidates: (program, message) => {
     const starts = rootStarts(program);
     return messageStartCandidates(program, decode<Parameters<typeof messageStartCandidates>[1]>(message)).map(([startEvent, channel]) => {

@@ -554,10 +554,11 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (known !== undefined) return told(known, reach);
     if (instance === null || over()) return alone({ kind: "skipped" });
     const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
-    const outcome = derivedRefusal(frame, origin, delivery) ?? (() => {
+    const judged = derivedRefusal(frame, origin, delivery) ?? (() => {
       const step = populationPort.populationReach(program, instance.state, delivery, instant());
       return step.kind === "skipped" ? step : reached(deliveryId, step, origin);
     })();
+    const outcome = judged.kind === "failed" && scope !== null ? { ...judged, deploymentId: scope.deploymentId } : judged;
     if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
     return told(outcome, reach);
   }), {

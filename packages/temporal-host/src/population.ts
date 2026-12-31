@@ -21,7 +21,6 @@ import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
 import type { HostConfig } from "./host-contract.js";
 import { IngressCapacityExceeded, admittedAtRest, answerRoom, committedEntry, fittedAtRest, ingressContinuationCode, startIdentity, type IngressFrame } from "./population-carry.js";
-import { withCutSignals, type CutSignal } from "./cut-signals.js";
 import { deploymentLostCode, lacksDeployment, lostDeploymentsOf, lostTimerRefusal, type AskedDeployments, type LostDeployments } from "./population-lost.js";
 import { entryBytes, fanningOut, recorded, roomFor, snapshotTaken, spent, stoppable, type AnswerBytes } from "./population-answer.js";
 import type { ClosingAnswer, ThrownSignal } from "./population-closing.js";
@@ -33,11 +32,12 @@ import { noShards, shardLostCode, type OpenShards } from "./population-shards.js
 import { receiverUnansweredCode } from "./population-silent.js";
 import type { RegistryLookup } from "./population-registry.js";
 import { scanReceivers, unpackScanAnswer } from "./population-scan.js";
+import { noNotices, withCutSignals, withFailedSignal, type SignalNotices } from "./signal-notices.js";
 import {
   OccurrenceStanding, consumeTimer, emptyTimerLedger, occurrenceStanding, timerGapsPerStart, timerLedgerEntries, type NextOccurrence, type TimerLedger,
 } from "./population-timers.js";
 import type {
-  CommandView, JsonValue, MessageScan, OccurrenceId, PopulationPort, ReachOutcome, ResolutionParts,
+  CommandView, FanOutStep, JsonValue, MessageScan, OccurrenceId, PopulationPort, ReachOutcome, ResolutionParts,
   KeyRecord, SelectorView, Wire,
 } from "./port.js";
 
@@ -303,14 +303,14 @@ export interface IngressState<M> {
    * ledger's commands (`resumedState`). Never carried, so no bound measures them.
    */
   readonly answers: readonly (readonly [number, SettledCommand])[];
-  /** The newest Signals that did not reach everybody who waited, for whoever asks (`populationStandingQuery`). */
-  readonly cutSignals: readonly CutSignal[];
+  /** The newest thrown Signals that did not do what they were sent for, for whoever asks (`populationStandingQuery`). */
+  readonly notices: SignalNotices;
   readonly current: InFlight<M> | null;
 }
 
 export const emptyIngress: IngressState<never> = {
   ordinal: 0, deployments: 0, refused: [], currentIds: [], readings: null, identityBytes: 0, identifierBytes: 0, registered: [], shards: noShards, ledger: [], queue: [],
-  timers: emptyTimerLedger, tickets: 0, answers: [], cutSignals: [], current: null,
+  timers: emptyTimerLedger, tickets: 0, answers: [], notices: noNotices, current: null,
 };
 
 /**
@@ -760,6 +760,23 @@ export function thrownAhead<P, S, M>(port: PopulationPort<P, S, M>, { current }:
   });
 }
 
+/**
+ * `state` with the failure of the receiver `next` among its notices, if an instance threw the Signal: whoever sent the
+ * command that a fan-out is for reads each failure in its answer, but a step that threw got none.
+ */
+function withFailure<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, next: Extract<FanOutStep, { readonly kind: "reach" }>,
+  deploymentId: number | null, failure: Wire): IngressState<M> {
+  const { view, emission } = next;
+  const senderId = emission === null ? null : port.emissionThrower(emission);
+  if (senderId === null) return state;
+  return { ...state, notices: withFailedSignal(state.notices, {
+    deploymentId, code: port.failureCode(failure), atMs: inFlight(state).atMs, senderId,
+    ...(view.kind === "occurrence"
+      ? { elementId: view.occurrence.elementId, receiver: { kind: "waits", processInstanceId: view.occurrence.processInstanceId } as const }
+      : { elementId: view.startEvent, receiver: { kind: "start", processId: port.summaryKey(requireSummary(state, view.deploymentId)) } as const }),
+  }) };
+}
+
 /** The action a fan-out needs next, or the finished item; `limit` is the most its answer may grow the ingress. */
 function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, held: IngressState<M>, limit: number): readonly [IngressState<M>, Action | null] {
   let state = held;
@@ -772,7 +789,7 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, held: IngressState
       const entries = port.hostCapacityEntries(next.entries, next.stopped, phase.stop === null ? phase.budget : 0, phase.stop ?? fanOutCapacityCode);
       const finish = phase.finish;
       if (next.stopped) {
-        state = { ...state, cutSignals: withCutSignals(state.cutSignals, port.fanOutCut(phase.machine), current.atMs, port.renderEntries(entries)) };
+        state = { ...state, notices: withCutSignals(state.notices, port.fanOutCut(phase.machine), current.atMs, port.renderEntries(entries)) };
       }
       switch (finish.kind) {
         case "committed": return [resolve(port, state, { kind: "committed", target: finish.target, cascade: entries }, finish.chain), null];
@@ -806,7 +823,9 @@ function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, held: IngressState
       const refusedIdentity = identityFailure(port, phase.identityBytes, instanceId);
       const entry = committedEntry(port, current, next.receiver, next.emission);
       if (!roomFor(phase, entryBytes(port, entry), limit)) return [withPhase(state, spent(port, phase, fanOutCapacityCode)), null];
-      if (refusedIdentity !== null) return [withPhase(state, recorded(port, phase, entry, [], "")), null];
+      if (refusedIdentity !== null) {
+        return [withPhase(withFailure(port, state, next, view.deploymentId, refusedIdentity), recorded(port, phase, entry, [], "")), null];
+      }
       if (next.emission === null) {
         if (current.command === null) throw new TypeError("a start the command names needs its command");
         return [state, { kind: "start", deploymentId: view.deploymentId, instanceId, request: port.conditionStart(current.command, instanceId, view.startEvent) }];
@@ -1126,8 +1145,10 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       const unless = (entry: Wire): Phase<M> | null => roomFor(phase, entryBytes(port, entry), limit) ? null : spent(port, phase, fanOutCapacityCode);
       const record = (entry: Wire, intents: readonly Wire[], emitter: string): IngressState<M> =>
         withPhase(state, recorded(port, phase, entry, intents, emitter), { reached });
-      const uncommitted = (entry: Wire, extra: Partial<Pick<InFlight<M>, "routes">> = {}): IngressState<M> =>
-        withPhase(state, unless(entry) ?? recorded(port, phase, entry, [], ""), { reached, ...extra });
+      const uncommitted = (entry: Wire, extra: Partial<Pick<InFlight<M>, "routes">> = {}, from = state): IngressState<M> =>
+        withPhase(from, unless(entry) ?? recorded(port, phase, entry, [], ""), { reached, ...extra });
+      const failedWith = (failure: Wire, deploymentId: number | null, extra: Partial<Pick<InFlight<M>, "routes">> = {}): IngressState<M> =>
+        uncommitted(port.failedEntry(next.receiver, failure), extra, withFailure(port, state, next, deploymentId, failure));
       if (next.view.kind === "occurrence") {
         const target = port.receiverTarget(next.receiver);
         const key = occurrenceKey(next.view.occurrence);
@@ -1136,7 +1157,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
         switch (outcome.kind) {
           case "committed":
             return withPhase(state, recorded(port, phase, port.deliveredEntry(target), outcome.intents, outcome.instanceId), { reached, routes });
-          case "failed": return uncommitted(port.failedEntry(next.receiver, outcome.failure), { routes });
+          case "failed": return failedWith(outcome.failure, outcome.deploymentId ?? null, { routes });
           case "skipped":
           case "gone": return uncommitted(port.skippedEntry(target), { routes });
           case "passed":
@@ -1151,7 +1172,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
       if (outcome.kind === "committed") {
         return record(port.startedEntry(summary, instanceId, next.view.startEvent), outcome.intents, outcome.instanceId);
       }
-      return uncommitted(port.failedEntry(next.receiver, startFailure(port, outcome)));
+      return failedWith(startFailure(port, outcome), next.view.deploymentId);
     }
   }
   throw new TypeError(`answer ${given.kind} does not fit the ${phase.kind} step`);

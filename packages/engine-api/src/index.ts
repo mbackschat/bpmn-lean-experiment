@@ -249,6 +249,7 @@ export {
   type EngineWorkDetailRequest,
   type EngineWorkDetailResult,
 } from "./process-work.js";
+export { EngineSignalFailureReason, type EngineFailedSignal } from "./failed-signals.js";
 export {
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,

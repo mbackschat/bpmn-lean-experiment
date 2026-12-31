@@ -12,6 +12,7 @@
 import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type UntakenReading, type WaitingRoom } from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
+import { engineFailedSignal, type EngineFailedSignal } from "./failed-signals.js";
 import { engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
 import {
   ObservedKind,
@@ -115,6 +116,8 @@ export type EngineIngressReading = Readonly<{
   waiting: WaitingRoom | null;
   /** The newest ones, the oldest of them first. A broadcast from outside is not among them: its answer told its caller. */
   cutSignals: readonly EngineCutSignal[];
+  /** The newest causes, the one that was silent longest first, of Signals that instances threw. */
+  failedSignals: readonly EngineFailedSignal[];
 }>;
 
 export type EngineFailing = Readonly<{
@@ -145,14 +148,15 @@ export async function failingEngineInstances(host: EngineHost): Promise<EngineFa
 
 async function ingressReading(host: EngineHost): Promise<EngineIngressReading> {
   try {
-    const { stands, waiting, cutSignals } = await host.population.standing();
+    const { stands, waiting, notices } = await host.population.standing();
     return {
       known: true, stands: stands.map(({ cause, sinceMs }) => ({ cause, sinceEpochMs: sinceMs })), waiting,
-      cutSignals: cutSignals.map(({ processInstanceId, atMs, reached }) => ({ atEpochMs: atMs, processInstanceId, reached })),
+      cutSignals: notices.cut.map(({ processInstanceId, atMs, reached }) => ({ atEpochMs: atMs, processInstanceId, reached })),
+      failedSignals: notices.failed.map(engineFailedSignal),
     };
   } catch (error) {
     reportUnanswered(host, error);
-    return { known: false, stands: [], waiting: null, cutSignals: [] };
+    return { known: false, stands: [], waiting: null, cutSignals: [], failedSignals: [] };
   }
 }
 

@@ -444,10 +444,11 @@ export class MemoryPopulation<P, S, M> {
         const { workflowId, deliveryId, delivery } = action;
         const { deploymentId, program, state } = chain;
         const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
-        const outcome = this.chains.refused(workflowId, deploymentId, program, origin, delivery) ?? (() => {
+        const judged = this.chains.refused(workflowId, deploymentId, program, origin, delivery) ?? (() => {
           const step = port.populationReach(program, state, delivery, this.chains.instant(state, atMs));
           return step.kind === "skipped" ? step : this.reached(workflowId, deliveryId, origin, deploymentId, program, step);
         })();
+        const outcome = judged.kind === "failed" ? { ...judged, deploymentId } : judged;
         if (outcome.kind !== "committed") this.chains.answered(workflowId, deliveryId, outcome);
         return { kind: "reached", outcome };
       }

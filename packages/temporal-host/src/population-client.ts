@@ -73,6 +73,7 @@ import {
 } from "./population-contract.js";
 import { PopulationStandCause, type PopulationStand, type PopulationStanding } from "./failing-step.js";
 import type { JsonValue } from "./port.js";
+import { noNotices } from "./signal-notices.js";
 import { requireIngress } from "./population-creation.js";
 import { PopulationGoneError, PopulationStandsError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
 import { nextRunCode } from "./population.js";
@@ -604,7 +605,7 @@ export class PopulationClient implements PopulationHost {
 
   async standing(): Promise<PopulationStanding> {
     try {
-      const { standing, stepSinceMs, deploymentSinceMs, waiting, cutSignals } = await sendingBefore(Date.now() + operatorMs, () =>
+      const { standing, stepSinceMs, deploymentSinceMs, waiting, notices } = await sendingBefore(Date.now() + operatorMs, () =>
         this.asked(() => this.ingress().query(populationStandingQuery)));
       const waits = (cause: PopulationStandCause, sinceMs: number | null): readonly PopulationStand[] =>
         sinceMs !== null && Date.now() - sinceMs >= standsAfterMs() ? [{ cause, sinceMs }] : [];
@@ -612,9 +613,9 @@ export class PopulationClient implements PopulationHost {
         ({ cause: code === shardLostCode ? PopulationStandCause.ShardLost : PopulationStandCause.ActionFailed, sinceMs: null }));
       // A step may wait for what a code tells or for something else, which nobody could tell apart here.
       const stands = [...codes, ...waits(PopulationStandCause.StepWaits, stepSinceMs), ...waits(PopulationStandCause.DeploymentWaits, deploymentSinceMs)];
-      return { stands, waiting, cutSignals };
+      return { stands, waiting, notices };
     } catch (error) {
-      if (error instanceof PopulationGoneError) return { stands: [{ cause: PopulationStandCause.Gone, sinceMs: null }], waiting: null, cutSignals: [] };
+      if (error instanceof PopulationGoneError) return { stands: [{ cause: PopulationStandCause.Gone, sinceMs: null }], waiting: null, notices: noNotices };
       throw error;
     }
   }

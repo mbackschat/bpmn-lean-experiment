@@ -21,7 +21,7 @@ const { MemoryPopulation, heldChains } = await load("population-memory") as type
 const population = await load("population") as typeof import("../src/population.ts");
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 const { emptyIngress, fanOutCapacityCode, populationCapacity } = population;
-const { cutSignalNameBytes, cutSignalsKept, widestCutSignals } = await load("cut-signals") as typeof import("../src/cut-signals.ts");
+const { noNotices, noticesKept } = await load("signal-notices") as typeof import("../src/signal-notices.ts");
 const { ingressContinuationBytes, restingIngressBytes } = await load("population-carry") as typeof import("../src/population-carry.ts");
 
 const frame = { population: "P", config: { scheduling: Scheduling.External, historyEventBudget: null },
@@ -46,7 +46,9 @@ const waiting = (identities: readonly string[]): Scan => ({ kind: "signalScan", 
   ({ workflowId: `w${String(index)}`, instanceId, refusesVariables: false, receivers: [JSON.parse(receiver.replaceAll("recalled_0", instanceId)) as Wire] })) });
 
 /** What the instances of a cascade do: the instance that threw the Signal to begin with, how many each one throws once reached, and who waits for each one's. */
-type Cascade = Readonly<{ thrower: string; throws: Readonly<Record<string, number>>; scans: Readonly<Record<string, Scan>> }>;
+type Cascade = Readonly<{ thrower: string; throws: Readonly<Record<string, number>>; scans: Readonly<Record<string, Scan>>;
+  /** What a receiver answers that commits nothing, by its chain. */
+  refuses?: Readonly<Record<string, import("../src/population.ts").ReachAnswer>> }>;
 
 /** The state's fan-out run to its end over `scan`, each receiver committing and throwing nothing but what `cascade` tells, and how many it reached. */
 function run(initial: Ingress, scan: Scan, meanwhile: (state: Ingress) => Ingress = (state) => state, cascade: Cascade = { thrower: "thrower", throws: {}, scans: {} }): { readonly resolution: Resolution; readonly reached: number; readonly state: Ingress } {
@@ -70,7 +72,7 @@ function run(initial: Ingress, scan: Scan, meanwhile: (state: Ingress) => Ingres
         reached += 1;
         {
           const instanceId = action.kind === "start" ? action.instanceId : action.workflowId;
-          given = { kind: "reached", outcome: { kind: "committed", instanceId, intents: Array.from({ length: cascade.throws[instanceId] ?? 0 }, () => thrown) } };
+          given = { kind: "reached", outcome: cascade.refuses?.[instanceId] ?? { kind: "committed", instanceId, intents: Array.from({ length: cascade.throws[instanceId] ?? 0 }, () => thrown) } };
         }
         break;
       default: assert.fail(action.kind);
@@ -166,24 +168,24 @@ function handedOff(state: Ingress, thrower: string, count: number, identityLengt
 const crowd = (count: number, identityLength?: number): Scan => waiting(Array.from({ length: count }, (_, index) => identity(index, identityLength)));
 
 /** `state` once the chain of `cascade.thrower` handed over a Signal that reaches `scan`, whose receivers throw on as `cascade` tells. */
-function cascading(state: Ingress, scan: Scan, cascade: Cascade) {
-  const offered = population.enqueueEmit(frame, state, { workflowId: `chain of ${cascade.thrower}`, revision: 1, commandId: "own", count: 1, digest: "" }, []);
+function cascading(state: Ingress, scan: Scan, cascade: Cascade, commandId = "own") {
+  const offered = population.enqueueEmit(frame, state, { workflowId: `chain of ${cascade.thrower}`, revision: 1, commandId, count: 1, digest: "" }, []);
   assert.ok("state" in offered);
   return run(offered.state, scan, undefined, cascade);
 }
 
 /** The instances whose Signals the ingress remembers as cut. */
-const cutBy = ({ cutSignals }: Ingress) => cutSignals.map(({ processInstanceId }) => processInstanceId);
+const cutBy = ({ notices }: Ingress) => notices.cut.map(({ processInstanceId }) => processInstanceId);
 
 test("a hand-off whose Signal leaves waiting instances out is remembered with its thrower and how many it reached, and a whole one is not", () => {
   const whole = handedOff(resting, "whole", 20);
-  assert.deepEqual([whole.reached, whole.state.cutSignals], [20, []]);
+  assert.deepEqual([whole.reached, whole.state.notices.cut], [20, []]);
   const wide = handedOff(whole.state, "wide", 180);
   const capped = handedOff(wide.state, "capped", populationCapacity.receivers + 1, 8);
   assert.equal(capped.reached, populationCapacity.receivers);
   // Its own cap and the kernel's are the same number, and then the kernel's stop stands.
-  assert.deepEqual(capped.state.cutSignals.map(({ processInstanceId, reached }) => [processInstanceId, reached]), [["wide", wide.reached], ["capped", capped.reached]]);
-  assert.ok(capped.state.cutSignals.every(({ atMs }) => atMs === 1));
+  assert.deepEqual(capped.state.notices.cut.map(({ processInstanceId, reached }) => [processInstanceId, reached]), [["wide", wide.reached], ["capped", capped.reached]]);
+  assert.ok(capped.state.notices.cut.every(({ atMs }) => atMs === 1));
 });
 
 test("of a cascade, the instance whose Signal was cut is remembered, not the first one that threw", () => {
@@ -216,7 +218,7 @@ test("the Signal of an instance that a Timer or a Message started is remembered 
 test("a Process that a Signal starts and that was left out is a cut Signal too, although every waiting instance was reached", () => {
   const { reached, state } = cascading(resting, { ...crowd(populationCapacity.receivers, 8), starts: starts(1).starts }, { thrower: "sender", throws: {}, scans: {} });
   assert.equal(reached, populationCapacity.receivers);
-  assert.deepEqual(state.cutSignals.map(({ processInstanceId, reached: told }) => [processInstanceId, told]), [["sender", populationCapacity.receivers]]);
+  assert.deepEqual(state.notices.cut.map(({ processInstanceId, reached: told }) => [processInstanceId, told]), [["sender", populationCapacity.receivers]]);
 });
 
 test("a broadcast from outside is no instance's Signal, but what its receivers throw is theirs", () => {
@@ -229,21 +231,49 @@ test("a broadcast from outside is no instance's Signal, but what its receivers t
 test("the ingress remembers the newest cut Signals alone, and what it measures at rest never grows with them", () => {
   const bytes = ({ ledger: _ledger, ...state }: Ingress) => restingIngressBytes(frame, { ...state, ledger: [] } as Ingress);
   let state = resting;
-  for (let index = 0; index <= cutSignalsKept; index += 1) state = handedOff(state, `thrower ${String(index)}`, 180).state;
-  assert.deepEqual(cutBy(state), Array.from({ length: cutSignalsKept }, (_, index) => `thrower ${String(index + 1)}`));
-  assert.equal(bytes(state), bytes({ ...state, cutSignals: [] }));
-  const widened = state.cutSignals.map((cut) => ({ ...cut, atMs: Number.MAX_SAFE_INTEGER, reached: populationCapacity.receivers, code: "population-cascade-bound" }));
-  assert.ok(ingressContinuationBytes(port, frame, { ...state, cutSignals: widened }) <= bytes(state) + canonicalBytes(state.ledger));
+  for (let index = 0; index <= noticesKept; index += 1) state = handedOff(state, `thrower ${String(index)}`, 180).state;
+  assert.deepEqual(cutBy(state), Array.from({ length: noticesKept }, (_, index) => `thrower ${String(index + 1)}`));
+  assert.equal(bytes(state), bytes({ ...state, notices: noNotices }));
+  assert.ok(ingressContinuationBytes(port, frame, state) <= bytes(state) + canonicalBytes(state.ledger));
 });
 
-test("names that take more than their room together let the oldest cut Signals go, and one that is longer alone is not kept", () => {
-  let state = resting;
-  for (let index = 0; index < 5; index += 1) state = handedOff(state, identity(index, 1_024), 180).state;
-  assert.deepEqual(cutBy(state), [2, 3, 4].map((index) => identity(index, 1_024)));
-  const atMost = canonicalBytes(widestCutSignals.map(({ processInstanceId }) => processInstanceId));
-  assert.ok(canonicalBytes(cutBy(state)) <= atMost);
-  const full = handedOff(state, "s".repeat(cutSignalNameBytes), 180).state;
-  assert.deepEqual(cutBy(full).at(-1), null);
+/** `state` once the chain of `thrower` handed over a Signal for `scan`, whose receivers answer as `refuses` tells. */
+const refusing = (state: Ingress, scan: Scan, refuses: NonNullable<Cascade["refuses"]>, thrower = "thrower", commandId = "own") =>
+  cascading(state, scan, { thrower, throws: {}, scans: {}, refuses }, commandId);
+const failure = (code: string) => ({ kind: "failed", failure: port.hostRefusal(code), deploymentId: 7 }) as const;
+
+test("each receiver of a thrown Signal that fails is counted at its cause, and one that waits no more is none", () => {
+  const { reached, state } = refusing(resting, waiting(["A", "B", "C", "D"]), { w0: failure("one"), w1: { kind: "skipped" }, w2: failure("one"), w3: { kind: "gone" } });
+  assert.equal(reached, 4);
+  assert.deepEqual(state.notices, { cut: [], failed: [{ deploymentId: 7, elementId: "Await", code: "one", count: 2, firstMs: 1, lastMs: 1, senderId: "thrower",
+    receiver: { kind: "waits", processInstanceId: "C" } }] });
+  const other = refusing(state, waiting(["E"]), { w0: failure("other") }, "another").state;
+  assert.deepEqual(other.notices.failed.map(({ code, count, senderId }) => [code, count, senderId]), [["one", 2, "thrower"], ["other", 1, "another"]]);
+});
+
+test("a receiver that fails where its Signal has no room for one entry more is counted as well as the Signal that is cut there", () => {
+  const names = Array.from({ length: 180 }, (_, index) => identity(index));
+  const { reached, state } = refusing(resting, waiting(names), Object.fromEntries(names.map((_, index) => [`w${String(index)}`, failure("one")])));
+  assert.ok(reached < 180);
+  assert.deepEqual([state.notices.failed.map(({ count }) => count), state.notices.cut.length], [[reached], 1]);
+});
+
+test("a start that is refused for the length of its identity is a failure of the Signal that asked for it", () => {
+  const { state } = refusing(resting, starts(3), {}, "thrower", "c".repeat(1_020));
+  assert.deepEqual(state.notices.failed.map(({ deploymentId, elementId, code, count, receiver }) => [deploymentId, elementId, code, count, receiver.kind]),
+    [1, 2, 3].map((deploymentId) => [deploymentId, "Start", population.instanceIdentityBoundCode, 1, "start"]));
+});
+
+test("what fails for a broadcast from outside is told in its answer alone, but what its receivers throw is theirs", () => {
+  const queued = population.enqueueCommand(frame, resting, "recall", "broadcast", { ...recall, commandId: "recall" }, "d".repeat(64), []);
+  assert.ok("state" in queued);
+  const { state } = run(queued.state, waiting(["A", "B"]), undefined, { thrower: "none", throws: { w0: 1 }, scans: { w0: waiting(["C"]) }, refuses: { w1: failure("one") } });
+  assert.deepEqual(state.notices.failed, []);
+  const second = population.enqueueCommand(frame, resting, "recall", "broadcast", { ...recall, commandId: "recall" }, "d".repeat(64), []);
+  assert.ok("state" in second);
+  const nested: Scan = { ...waiting(["C"]), chains: waiting(["C"]).chains.map((chain) => ({ ...chain, workflowId: "inner" })) };
+  const thrownOn = run(second.state, waiting(["A"]), undefined, { thrower: "none", throws: { w0: 1 }, scans: { w0: nested }, refuses: { inner: failure("one") } });
+  assert.deepEqual(thrownOn.state.notices.failed.map(({ senderId, count }) => [senderId, count]), [["w0", 1]]);
 });
 
 test("a memory population refuses the broadcast alike, leaves every instance waiting and answers a repeat the same", () => {

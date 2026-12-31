@@ -474,14 +474,20 @@ test("the ingress's widest state at rest between commands leaves room for an adm
     identityBytes: widest, identifierBytes: widest, tickets: widest,
     timers: widestTimers,
   } as import("../src/population.ts").IngressState<Wire>;
-  const resting = carry.restingIngressBytes(frame, state);
-  const room = frame.continuationBytes - carry.answerReserve(frame) - resting;
-  // The widest state, measured 2026-12-31: 191,926 bytes at rest with 256 registry shards' counts and 8 cut Signals, leaving 70,195 for queued items.
-  assert.ok(room > 64 * 1_024, `${String(room)} bytes of room beside ${String(resting)} at rest`);
-  const shell = { kind: "broadcast", commandId: "00000000-0000-4000-8000-000000000000", variables: "" };
+  const room = frame.continuationBytes - carry.answerReserve(frame) - carry.restingIngressBytes(frame, state);
+  // The largest command under the longest identifier the default bound admits, which its queue entry repeats beside it.
+  const shell = { kind: "broadcast", commandId: "c".repeat(1_024), variables: "" };
   const largest = { ...shell, variables: "v".repeat(chainCapacity.stimulusBytes - JSON.stringify(shell).length) };
-  assert.ok("state" in population.enqueueCommand(frame, state, shell.commandId, "broadcast", largest, "d".repeat(64), []));
+  const taken = (margin: number) =>
+    "state" in population.enqueueCommand({ ...frame, continuationBytes: frame.continuationBytes - margin }, state, shell.commandId, "broadcast", largest, "d".repeat(64), []);
+  // Measured 2026-12-31: 68,311 bytes of room, 1,577 more than the largest command's entry.
+  assert.ok(taken(restingMargin), `${String(room)} bytes of room at rest leave the largest command less than ${String(restingMargin)} to spare. Whatever was added to what the ingress ` +
+    "holds back at rest took them: give it a smaller bound, or room from another part of that state (`noticeBytes` in signal-notices.ts, the counts of `registeredAtMost`, the Timer start " +
+    "ledger). Below the entry itself, a full population refuses that command for good; so this margin is lowered only by a decision, never to pass.");
 });
+
+/** What the largest command leaves free in an ingress at its widest, for whatever the state at rest has to hold later. */
+const restingMargin = 1_024;
 
 test("a key shard whose records would pass its room refuses the deployment with its own code before it takes an ordinal", async () => {
   // Every record planted in one shard, as a skewed spread would put them.

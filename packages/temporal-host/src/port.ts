@@ -366,7 +366,8 @@ export type ReachOutcome =
   | { readonly kind: "skipped" }
   | { readonly kind: "passed" }
   | { readonly kind: "committed"; readonly instanceId: string; readonly intents: readonly Wire[] }
-  | { readonly kind: "failed"; readonly failure: Wire };
+  /** `deploymentId` is that of the instance a delivery failed in, which only the instance knows; whoever asks for a start names its own. */
+  | { readonly kind: "failed"; readonly failure: Wire; readonly deploymentId?: number };
 
 /**
  * Everything the population ingress and the Workflows that answer it ask of the kernel's population layer
@@ -552,6 +553,8 @@ export interface PopulationPort<P, S, M> {
   readonly signalStartReceivers: (program: P, deploymentId: number, address: Wire, variables: Wire) => readonly Wire[];
   readonly emissionAddress: (emission: Wire) => Wire;
   readonly emissionVariables: (emission: Wire) => Wire;
+  /** The instance whose step threw it, `null` for a broadcast from outside. */
+  readonly emissionThrower: (emission: Wire) => string | null;
   /** The root Message starts `message` reaches, each as `[publicStart, channel]`. */
   readonly messageStartCandidates: (program: P, message: Wire) => readonly (readonly [string, Wire])[];
   readonly refusesSignalVariables: (program: P) => boolean;
