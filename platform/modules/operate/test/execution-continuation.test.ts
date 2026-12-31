@@ -57,13 +57,13 @@ async function step(session: never, answers: readonly unknown[]) {
   return await new PostgresqlExecutionRecoveryStep({ runtime: session, gateway: { observe: async () => waiting.shift() } as never }).prepare(key);
 }
 
-/** An input of the engine after `after` that commits `records` revisions. */
-function batchOf(after: number, records: number): CommittedTransitionBatch {
+/** An input of the engine after `after` that commits `records` revisions, or as many further ones of the input that `goesOn` is a batch of. */
+function batchOf(after: number, records: number, goesOn: CommittedTransitionBatch | null = null): CommittedTransitionBatch {
   const common = { element: "Timer_1", sourceType: "intermediateCatchEvent" } as const;
   return {
-    commandId: `command-${String(after)}`, fromRevision: after, throughRevision: after + records,
+    commandId: goesOn?.commandId ?? `command-${String(after)}`, fromRevision: after, throughRevision: after + records,
     transitions: [
-      { ...common, revision: after + 1, role: { kind: "input", input: after === 0 ? "start" : "timerFire" } },
+      { ...common, revision: after + 1, role: goesOn === null ? { kind: "input", input: after === 0 ? "start" : "timerFire" } : { kind: "arrive", flow: "Flow_1" } },
       ...Array.from({ length: records - 1 }, (_, index) => ({ ...common, revision: after + index + 2, role: { kind: "arrive", flow: "Flow_1" } as const })),
     ],
   };
@@ -114,7 +114,10 @@ test("a step that goes on from the stored head leaves what folding the whole his
         const batches: CommittedTransitionBatch[] = [];
         let through = whole.headRevision;
         for (let count = 1 + choose(3); count > 0; count -= 1) {
-          batches.push(batchOf(through, 1 + choose(3)));
+          const before = batches.at(-1) ?? (whole.gaps.at(-1)?.throughRevision === through ? null : whole.batches.at(-1) ?? null);
+          const goesOn = choose(4) === 0 ? before : null;
+          if (goesOn !== null) seen.add(batches.length === 0 ? "a page that goes on within an input" : "an input of several batches");
+          batches.push(batchOf(through, 1 + choose(3), goesOn));
           through = batches.at(-1)!.throughRevision;
         }
         const headRevision = Math.max(whole.producerHeadRevision ?? 0, through + choose(2) * choose(3));
@@ -138,8 +141,9 @@ test("a step that goes on from the stored head leaves what folding the whole his
     }
   }
   assert.deepEqual([...seen].toSorted(), [
-    "a gap", "a head without its state", "a mark", "a mark after the end", "a page before the last", "a stop", "a stop learned later", "a stop read again",
-    "an ended instance read again", "an input of several records", "an unknown instance", "completed", "it goes on after a stop", "nothing new", "running",
+    "a gap", "a head without its state", "a mark", "a mark after the end", "a page before the last", "a page that goes on within an input",
+    "a stop", "a stop learned later", "a stop read again",
+    "an ended instance read again", "an input of several batches", "an input of several records", "an unknown instance", "completed", "it goes on after a stop", "nothing new", "running",
   ]);
 });
 

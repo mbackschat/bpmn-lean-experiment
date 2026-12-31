@@ -2,15 +2,16 @@
  * Publication derived from the kernel journal, the state relation the host preserves
  * ([architecture](../../../docs/kernel/ARCHITECTURE-SPEC.md#temporal-hosting-and-refinement-preflight)).
  *
- * Every micro-step of a committed input is one revision, numbered across the whole Workflow chain. Each input yields
- * an execution batch, one transition per micro-step with its cause as role, and a flow-node-occurrence batch over the
- * same revisions holding the micro-steps that started, ended, held (Ready) or activated occurrences or began process
- * instances, empty when none did, so both
- * publications page in step. Occurrences keep the kernel's `OccurrenceKey` as their identity; revisions only position them. A Run
+ * Every micro-step of a committed input is one revision, numbered across the whole Workflow chain. Each input yields one
+ * pair of batches or several (`pairsOf`): an execution batch, one transition per micro-step with its cause as role, and a
+ * flow-node-occurrence batch over the same revisions holding the micro-steps that started, ended, held (Ready) or activated
+ * occurrences or began process instances, empty when none did, so both publications page in step. A page may end between two
+ * pairs of one input. The input begins at the micro-step whose role is `input`; it is complete where the next one begins or
+ * the head is reached. Occurrences keep the kernel's `OccurrenceKey` as their identity; revisions only position them. A Run
  * retains the batches it published; the cursor alone crosses Continue-As-New, so a reader asking for a revision before
  * the Run's first is told it is a gap.
  */
-import { canonicalBytes, chainCapacity } from "./capacity.js";
+import { canonicalBytes, chainCapacity, publishesTooMuch } from "./capacity.js";
 import type { CauseView, DroppedView, EndedView, InstanceView, OccurrenceKey, StartedView, TransitionView } from "./port.js";
 
 /**
@@ -56,8 +57,8 @@ export interface PublicationLog {
   readonly execution: readonly Batch<ExecutionTransition>[];
   readonly occurrences: readonly Batch<OccurrenceTransition>[];
   /**
-   * The canonical bytes of each input's two batches together, in step with `execution`: exact up to the batch bound,
-   * past it only some figure above the bound (`appendJournal`), which no committed input has.
+   * The canonical bytes of each pair, in step with `execution`. Of an input that is refused only the first pairs are there,
+   * enough to show it (`publishesTooMuch`).
    */
   readonly batchBytes: readonly number[];
   /** Their sum: what the Run retains, which its rollover trigger bounds. */
@@ -68,27 +69,65 @@ export function openLog(cursor: PublicationCursor): PublicationLog {
   return { base: cursor.revision, cursor, execution: [], occurrences: [], batchBytes: [], retainedBytes: 0 };
 }
 
-/** The bytes the last input's batches took, 0 when its journal was empty and it appended none. */
-export function lastBatchBytes(before: PublicationLog, after: PublicationLog): number {
-  return after.batchBytes.length > before.batchBytes.length ? after.batchBytes.at(-1) ?? 0 : 0;
+/** What the last input's batches measure: all of them, and the largest pair. Both are 0 when its journal was empty and it appended none. */
+export function lastInputBytes(before: PublicationLog, after: PublicationLog): { readonly all: number; readonly largestPair: number } {
+  const pairs = after.batchBytes.slice(before.batchBytes.length);
+  return { all: pairs.reduce((sum, bytes) => sum + bytes, 0), largestPair: pairs.reduce((most, bytes) => Math.max(most, bytes), 0) };
+}
+
+/** An execution batch, the occurrence batch over the same revisions and the canonical bytes of both. */
+interface Pair {
+  readonly execution: Batch<ExecutionTransition>;
+  readonly occurrences: Batch<OccurrenceTransition>;
+  readonly bytes: number;
 }
 
 /**
- * `canonicalBytes(batch)`, counted transition by transition and stopped once the count passes `limit`: a batch's bytes are
- * its bytes with no transition, each transition's own and the commas between them. An input whose journal far exceeds
- * the batch bound is refused, so serializing all of it only to compare it with the bound made the measure most of the
- * host's time on such an input (`automatic-loop-tail-at-closure-bound`, 2.6 MB, 2026-11-24).
+ * The pairs of batches of one input, which cover its revisions without a gap. A pair ends before the micro-step that would take
+ * it past the batch bound, so a micro-step stays whole, also one that is over the bound by itself. The cut depends on the
+ * input alone, so a replay and each reader meet the same pairs.
+ *
+ * The bytes are counted transition by transition, and no pair follows one that shows that the input is refused: serializing all
+ * of an input far past its bound only to compare it was most of the host's time on such a one
+ * (`automatic-loop-tail-at-closure-bound`, 2.6 MB, 2026-11-24).
  */
-function batchBytesWithin<T>(batch: Batch<T>, limit: number): number {
-  let bytes = canonicalBytes({ ...batch, transitions: [] }) + Math.max(0, batch.transitions.length - 1);
-  for (const transition of batch.transitions) {
-    if (bytes > limit) return bytes;
-    bytes += canonicalBytes(transition);
+function pairsOf(commandId: string, afterRevision: number, execution: readonly ExecutionTransition[], occurrences: readonly OccurrenceTransition[]): readonly Pair[] {
+  const pairs: Pair[] = [];
+  let [all, factsRead] = [0, 0];
+  let [from, steps, facts, content] = [afterRevision, [] as ExecutionTransition[], [] as OccurrenceTransition[], 0];
+  const batch = <T>(throughRevision: number, transitions: readonly T[]): Batch<T> => ({ commandId, fromRevision: from, throughRevision, transitions });
+  const framed = (): number => 2 * (canonicalBytes(batch(0, [])) - 1);
+  let frame = framed();
+  const measured = (throughRevision: number): number => frame + 2 * String(throughRevision).length + content;
+  const close = (throughRevision: number): void => {
+    const pair = { execution: batch(throughRevision, steps), occurrences: batch(throughRevision, facts), bytes: measured(throughRevision) };
+    pairs.push(pair);
+    all += pair.bytes;
+    [from, steps, facts, content] = [throughRevision, [], [], 0];
+    frame = framed();
+  };
+  for (const step of execution) {
+    const { revision } = step;
+    const fact = occurrences[factsRead]?.revision === revision ? occurrences[factsRead] : undefined;
+    const alone = canonicalBytes(step) + (fact === undefined ? 0 : canonicalBytes(fact));
+    // The commas that part it from what the pair holds already.
+    const added = alone + (steps.length > 0 ? 1 : 0) + (fact !== undefined && facts.length > 0 ? 1 : 0);
+    if (steps.length > 0 && measured(revision) + added > chainCapacity.publicationBatchBytes) {
+      close(revision - 1);
+      if (publishesTooMuch(all, pairs.at(-1)!.bytes)) return pairs;
+      content = alone;
+    } else content += added;
+    steps.push(step);
+    if (fact !== undefined) {
+      facts.push(fact);
+      factsRead += 1;
+    }
   }
-  return bytes;
+  close(afterRevision + execution.length);
+  return pairs;
 }
 
-/** The log with the input `commandId`'s two batches appended; a batch past the batch bound is measured only past it. */
+/** The log with the input `commandId`'s pairs of batches appended. */
 export function appendJournal(log: PublicationLog, commandId: string, journal: readonly TransitionView[]): PublicationLog {
   if (journal.length === 0) return log;
   const sourceTypes = new Map(log.cursor.sourceTypes);
@@ -117,19 +156,14 @@ export function appendJournal(log: PublicationLog, commandId: string, journal: r
       });
     }
   });
-  const throughRevision = fromRevision + journal.length;
-  const batch = <T>(transitions: readonly T[]): Batch<T> => ({ commandId, fromRevision, throughRevision, transitions });
-  const appended = [batch(execution), batch(occurrences)] as const;
-  const limit = chainCapacity.publicationBatchBytes;
-  const executionBytes = batchBytesWithin(appended[0], limit);
-  const bytes = executionBytes > limit ? executionBytes : executionBytes + batchBytesWithin(appended[1], limit - executionBytes);
+  const pairs = pairsOf(commandId, fromRevision, execution, occurrences);
   return {
     base: log.base,
-    cursor: { revision: throughRevision, sourceTypes: [...sourceTypes] },
-    execution: [...log.execution, appended[0]],
-    occurrences: [...log.occurrences, appended[1]],
-    batchBytes: [...log.batchBytes, bytes],
-    retainedBytes: log.retainedBytes + bytes,
+    cursor: { revision: fromRevision + journal.length, sourceTypes: [...sourceTypes] },
+    execution: [...log.execution, ...pairs.map((pair) => pair.execution)],
+    occurrences: [...log.occurrences, ...pairs.map((pair) => pair.occurrences)],
+    batchBytes: [...log.batchBytes, ...pairs.map(({ bytes }) => bytes)],
+    retainedBytes: pairs.reduce((sum, { bytes }) => sum + bytes, log.retainedBytes),
   };
 }
 
@@ -148,9 +182,9 @@ export type PublicationPage =
   | { readonly kind: PageKind.Gap; readonly retainedAfterRevision: number };
 
 /**
- * The first `limit` inputs' batches with revisions after `afterRevision`, cut to the largest complete prefix whose page
- * stays within the Query bound; a batch is never split. The batch bound keeps one input's batches far below the Query
- * bound, so a page always holds at least one.
+ * The first `limit` pairs of batches with revisions after `afterRevision`, cut to the largest complete prefix whose page
+ * stays within the Query bound; a batch is never split. The batch bound keeps a pair far below the Query bound, so a page
+ * always holds at least one.
  */
 export function readPage(log: PublicationLog, afterRevision: number, limit: number): PublicationPage {
   if (afterRevision < log.base) return { kind: PageKind.Gap, retainedAfterRevision: log.base };
@@ -160,7 +194,7 @@ export function readPage(log: PublicationLog, afterRevision: number, limit: numb
   let bytes = canonicalBytes(empty);
   let end = first;
   while (end < log.execution.length && end - first < limit) {
-    // Each further input adds its two batches and, past the first, a comma in each list.
+    // Each further pair adds its two batches and, past the first, a comma in each list.
     const added = (log.batchBytes[end] ?? 0) + (end > first ? 2 : 0);
     if (end > first && bytes + added > chainCapacity.queryBytes) break;
     bytes += added;

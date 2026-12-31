@@ -88,6 +88,41 @@ test("a delivery that a full Run judges before it takes it goes through the kern
   assert.equal(counts.reach, 1);
 });
 
+/** Lets every step break until the function given back is called; `tried` counts them. */
+function breaking(context: TestContext): { tried: number; mended: () => void } {
+  const { step } = kernelPort;
+  const { populationReach } = populationPort;
+  const broken = { tried: 0, mended: () => { [kernelPort.step, populationPort.populationReach] = [step, populationReach]; } };
+  context.after(broken.mended);
+  kernelPort.step = populationPort.populationReach = () => { broken.tried += 1; throw new TypeError("no such variant"); };
+  return broken;
+}
+
+test("a step that breaks as a full Run judges a delivery fails no Workflow Task, so only the Worker can tell of it, and is taken once it is mended", async (context) => {
+  const world = await hosted();
+  const { publish, answer, temporal } = world;
+  await answer(publish("first", "N"));
+  const mark = chainCapacity.populationUpdatesPerRun;
+  context.after(() => { chainCapacity.populationUpdatesPerRun = mark; });
+  chainCapacity.populationUpdatesPerRun = 0;
+  const broken = breaking(context);
+  const waits = publish("last", "Q");
+  assert.equal(await temporal.settle(() => broken.tried > 2, { limit: 2_000 }), true, "the ingress sends the Message again");
+  assert.deepEqual([temporal.run(chainOf("R"))?.taskFailure, waits.answer, waits.error], [null, undefined, undefined]);
+  broken.mended();
+  assert.deepEqual(reached(await answer(waits)), ["committed", "R", undefined]);
+});
+
+test("a step that breaks as a caller's input is judged fails no Workflow Task either, and the caller is given the error", async (context) => {
+  const world = await hosted();
+  const { answer, deliver, temporal } = world;
+  const broken = breaking(context);
+  await assert.rejects(answer(deliver("R", "First", "N")), ({ cause }: Error) => /no such variant/u.test(String(cause)));
+  assert.equal(temporal.run(chainOf("R"))?.taskFailure, null);
+  broken.mended();
+  assert.equal((await answer(deliver("R", "First", "N"))).outcome, "committed");
+});
+
 test("a judgement counts for its Update and the state it was made of alone, and once", () => {
   let on: readonly unknown[] = ["update", 1, null];
   const once = judgedOnce<string>(() => on);

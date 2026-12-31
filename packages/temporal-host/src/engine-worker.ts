@@ -10,7 +10,7 @@ import type { WorkflowCodecRunner } from "@temporalio/worker/lib/workflow-codec-
 
 import { programAdmission } from "./admission-service.js";
 import { runEnd } from "./closed-chain.js";
-import { workflowType, type ProgramVerdict } from "./host-contract.js";
+import { rejectionType, workflowType, type ProgramVerdict } from "./host-contract.js";
 import { GateEvent, GivenBack, RebuildGate, type Attempt, type Leave, type Rebuild } from "./rebuild-gate.js";
 import { UnfitRelease, programVerdict } from "./run-verdict.js";
 import { DiscardableWorker } from "./sdk-worker.js";
@@ -49,6 +49,9 @@ export function faultLine({ workflowId, cause }: Pick<StepFault, "workflowId" | 
  * the line of the rebuilds. At a first attempt both write: only the core's line has the error, and only this one the Workflow ID.
  * The Worker itself can be at fault too, as where the check of programs does not run. A Run dropped as `FATAL` is not told: an
  * answer too large for Temporal ends so, but so does each healthy Run while the server is away.
+ *
+ * A step that breaks where an Update's validator judges it fails no Workflow Task: the SDK refuses the Update with the error and the Run goes on
+ * (1.27.0, `workflow/src/internals.ts`, `doUpdate`). `broke` takes that from the Run's own answer (`breaksInJudging`).
  */
 export class StepFaults {
   readonly #tell: (fault: StepFault) => void;
@@ -75,15 +78,47 @@ export class StepFaults {
     this.#runs.delete(runId);
     if (run === undefined || run.threw instanceof GivenBack || (reason !== EvictionReason.NONDETERMINISM && reason !== EvictionReason.LANG_FAIL)) return;
     const { workflowId, threw } = run;
-    const cause = reason === EvictionReason.NONDETERMINISM || threw instanceof UnfitRelease ? "this release cannot continue it" : "the step failed";
+    this.#told({ workflowId, runId, cause: reason === EvictionReason.NONDETERMINISM || threw instanceof UnfitRelease ? "this release cannot continue it" : "the step failed" });
+  }
+
+  /** A step of the Run broke while it judged an Update. */
+  broke(runId: string): void {
+    const run = this.#runs.get(runId);
+    if (run !== undefined) this.#told({ workflowId: run.workflowId, runId, cause: "the step failed" });
+  }
+
+  #told(fault: StepFault): void {
     const now = this.#clock();
     for (const [told, atMs] of this.#toldMs) if (now - atMs >= toldAgainMs) this.#toldMs.delete(told);
-    const key = JSON.stringify([workflowId, cause]);
+    const key = JSON.stringify([fault.workflowId, fault.cause]);
     if (this.#toldMs.has(key)) return;
     this.#toldMs.set(key, now);
-    this.#tell({ workflowId, runId, cause });
+    this.#tell(fault);
   }
 }
+
+type Completion = Awaited<ReturnType<Workflow["activate"]>>;
+
+/**
+ * Whether a Run refused an Update because its own code broke. It answered, so it is neither silent nor one this release cannot replay, whose
+ * Workflow Task fails. Whoever refuses on purpose says that a repeat is of no use: the Workflow (`rejectionType`), and the SDK where no handler takes
+ * the Update. The SDK makes a failure that may be repeated of an error that nobody meant alone (1.27.0, `ensureApplicationFailure`).
+ */
+const breaksInJudging = ({ successful }: Completion): boolean => (successful?.commands ?? []).some(({ updateResponse }) => {
+  const failure = updateResponse?.rejected?.applicationFailureInfo;
+  return failure != null && failure.nonRetryable !== true && failure.type !== rejectionType;
+});
+
+/** `workflow`, which calls `broke` at each activation in which a step breaks as an Update is judged. */
+const judging = (workflow: Workflow, broke: () => void): Workflow => ({
+  activate: async (activation) => {
+    const completion = await workflow.activate(activation);
+    if (breaksInJudging(completion)) broke();
+    return completion;
+  },
+  getAndResetSinkCalls: () => workflow.getAndResetSinkCalls(),
+  dispose: () => workflow.dispose(),
+});
 
 class JudgingWorker extends DiscardableWorker {
   readonly #stopping = new AbortController();
@@ -115,7 +150,8 @@ class JudgingWorker extends DiscardableWorker {
     const runId = activation.runId ?? "";
     this.#faults.builds(init.workflowId ?? "", runId);
     try {
-      return await this.#judged(activation, init, codec);
+      const built = await this.#judged(activation, init, codec);
+      return init.workflowType === workflowType ? { ...built, workflow: judging(built.workflow, () => { this.#faults.broke(runId); }) } : built;
     } catch (error) {
       this.#faults.threw(runId, error);
       throw error;

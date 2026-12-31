@@ -367,7 +367,7 @@
       }
     },
     "flowNodeOccurrenceBatch": {
-      "description": "The occurrence facts of one committed input, over the same revisions as its execution batch; empty when the input began and ended no occurrence.",
+      "description": "The occurrence facts of one execution batch, over the same revisions; empty when its micro-steps began and ended no occurrence. A committed input has one batch or several consecutive ones.",
       "type": "object",
       "additionalProperties": false,
       "required": [

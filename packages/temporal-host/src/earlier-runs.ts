@@ -4,7 +4,7 @@
  * Run's first Event names the one before it and the revision it began after, and takes no Worker to read.
  *
  * A Query of a closed Run replays the whole Run, for each page anew, since the Worker does not keep a Run that continued as
- * new: 2.7 to 4.4 s for 3,510 Events (measured 2026-12-28). So one Query asks for as many inputs as an answer may hold, and
+ * new: 2.7 to 4.4 s for 3,510 Events (measured 2026-12-28). So one Query asks for as many batches as an answer may hold, and
  * the pages of all readers are cut from what is kept of it. One such Query runs at a time, so that catching up leaves the
  * Workers to the instances that go on; whoever asks meanwhile is told to ask again.
  *
@@ -82,7 +82,7 @@ export const earlierRunTerms: EarlierRunTerms = {
   runsKept: 50_000, beginningsPerReading: 100, shortestPauseMs: 1_000, longestPauseMs: 300_000, toldPauseMs: 60_000, failuresKept: 1_000, secondLookMs: 60_000, goneEarlyMs: 86_400_000,
 };
 
-/** One Query's answer from a closed Run: the inputs after `after`, through the revision `through`. */
+/** One Query's answer from a closed Run: the batches after `after`, through the revision `through`. */
 interface Part {
   readonly workflowId: string;
   readonly runId: string;
@@ -156,7 +156,7 @@ export class EarlierRuns {
   }
 
   /**
-   * What the chain published after `afterRevision`, cut to `limit` inputs. The chain's latest Run is asked first each time
+   * What the chain published after `afterRevision`, cut to `limit` pairs of batches. The chain's latest Run is asked first each time
    * and named by its ID from there on: its head is the chain's, which every answer carries, since a reader that knows a
    * later revision takes the end of an earlier Run for a head that moved back.
    */
@@ -347,7 +347,7 @@ export class EarlierRuns {
   }
 
   async #part({ workflowId, runId, after, end }: Wanted): Promise<Part> {
-    // The count of inputs is the reader's; what an answer may hold is bounded by its bytes, whatever the count (`readPage`).
+    // The count of batches is the reader's; what an answer may hold is bounded by its bytes, whatever the count (`readPage`).
     const page = await this.#reads.page(workflowId, runId, after, Number.MAX_SAFE_INTEGER, this.#terms.partMs);
     const through = page.kind === PageKind.Available ? page.execution.at(-1)?.throughRevision : undefined;
     if (page.kind !== PageKind.Available || page.headRevision !== end || through === undefined || through <= after) {
@@ -359,7 +359,7 @@ export class EarlierRuns {
 
 const partName = (runId: string, after: number): string => `${runId} ${String(after)}`;
 
-/** The first `limit` inputs of `page` after `after`, in the form `readPage` gives them. */
+/** The first `limit` pairs of batches of `page` after `after`, in the form `readPage` gives them. */
 function cut({ kind, execution, occurrences }: AvailablePage, after: number, limit: number, headRevision: number): AvailablePage {
   const first = execution.findIndex(({ throughRevision }) => throughRevision > after);
   return { kind, headRevision, execution: execution.slice(first, first + limit), occurrences: occurrences.slice(first, first + limit) };

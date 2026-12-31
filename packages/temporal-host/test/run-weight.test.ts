@@ -8,10 +8,12 @@ import { test, type TestContext } from "node:test";
 
 import type { HostConfig, HostSnapshot } from "../src/host-contract.ts";
 import type { JsonValue } from "../src/port.ts";
+import type { PublicationPage } from "../src/publication.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
 import { firesAt } from "./fixtures/host-views.ts";
 import { chainOf, hosted, reached, waitsAt } from "./fixtures/hosted-population.ts";
 import { flows, user } from "./fixtures/service-tasks.ts";
+import { firstDisagreement } from "./large-values.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { chainCapacity } = await load("capacity") as { chainCapacity: { runWeightBytes: number } };
@@ -139,4 +141,36 @@ test("a replay, which runs no validator, counts alike", async (context) => {
     taken.push(sent);
   }
   assert.equal(taken[0], taken[1]);
+});
+
+test("an input of three pairs of batches weighs all of them, and a replay, which runs no validator, cuts it alike", async (context) => {
+  const lines = `<bpmn:subProcess id="Lines"><bpmn:multiInstanceLoopCharacteristics isSequential="true"><bpmn:loopCardinality>52</bpmn:loopCardinality></bpmn:multiInstanceLoopCharacteristics>
+    <bpmn:startEvent id="Line"/><bpmn:manualTask id="Check"/><bpmn:manualTask id="Price"/><bpmn:manualTask id="Book"/><bpmn:endEvent id="Booked"/>
+    ${flows(["Line", "Check"], ["Check", "Price"], ["Price", "Book"], ["Book", "Booked"]).replaceAll('id="F', 'id="G')}</bpmn:subProcess>`;
+  const program = await wireProgram("message", [], [user("Enter"), lines, user("Approve"),
+    flows(["Start", "Enter"], ["Enter", "Lines"], ["Lines", "Approve"], ["Approve", "End"])].join(""), null, { key: "Order" });
+  const command = { kind: "command", commandId: "entered", occurrence: { processInstanceId: "R", elementId: "Enter", activation: 1 }, action: { kind: "completeUserTask", values: [] } };
+  const entered = async (replays: boolean) => {
+    const { temporal } = await hosted(program, { config: durable });
+    assert.ok(waitsAt(temporal, "R", "Enter"));
+    const { handlers } = temporal.run(chain)!;
+    if (replays) for (const [name, { run }] of handlers) handlers.set(name, { run, validator: undefined });
+    const client = new ProcessClient(temporal.client(), "q");
+    let outcome: string | null = null;
+    void temporal.as("a caller", () => client.command(chain, command, "entered")).then((answer) => { outcome = answer.outcome; });
+    assert.ok(await temporal.settle(() => outcome !== null, { limit: 2_000 }));
+    assert.equal(outcome, "committed");
+    return temporal;
+  };
+  const pageAfter = async (replays: boolean) => (await entered(replays)).peek(chain, "publication", 0, 100) as PublicationPage;
+  const page = await pageAfter(false);
+  assert.ok(page.kind === "available");
+  assert.deepEqual(page.execution.map(({ commandId }) => commandId), ["start", "entered", "entered", "entered"]);
+  assert.equal(firstDisagreement(await pageAfter(true), page), null);
+  // More than two pairs hold, so without the third the Run would stay below it.
+  markAt(context, 145 * 1_024);
+  for (const replays of [false, true]) {
+    const temporal = await entered(replays);
+    assert.ok(await temporal.settle(() => temporal.run(chain)!.ordinal === 2, { limit: 2_000 }), "the Run goes on in the next one");
+  }
 });
