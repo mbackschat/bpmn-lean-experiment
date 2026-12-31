@@ -14,28 +14,40 @@
  * Only an earlier Timer is waited for, and of two due at the same instant the one whose wait was opened first, so no two
  * wait for each other.
  *
- * A Timer that a nearly full Run has no room for (`run-room.ts`) waits for the next Run and holds nobody up, and one that ends
- * the wait for an Activity goes at once in such a Run, whatever is due before it. Else the deadline that withdraws a silent
- * service would wait for the reminders before it, and they for the service. The price: the reminders left are lost with
- * their step. Each is judged once in the Run, since a judgement weighs too.
+ * A Timer that a nearly full Run has no room for (`run-room.ts`) waits for the next Run and holds nobody up, and one that is
+ * found in such a Run to end the wait for an Activity goes at once, before the reminders due earlier. Else the deadline that
+ * withdraws a silent service would wait for them, and they for the service. The price: the reminders left are lost with their
+ * step. One judged before the Run was so full waits on for what it was found to wait for.
+ *
+ * It never passes a Timer due before it that would take it away (`takerOf`): of "hand over after 20 days" and "cancel after
+ * 30" the second is no way out of the instance once the first is due, however full the Run. Both wait then. To fire the
+ * first instead would let a deadline that leads back to its own step fill the Run. A Timer is judged again only where one
+ * was opened since that it could take away, since a judgement weighs too.
  *
  * The next Run finds all of it again from the open waits, so nothing crosses into it.
  */
-import { WorkKind, awaited, hostWork, type Arrival, type ArrivalKind, type TimerArm } from "./host-machine.js";
+import { ArrivalKind, WorkKind, awaited, hostWork, type Arrival, type TimerArm } from "./host-machine.js";
 import type { Holds } from "./held-steps.js";
-import type { HostView } from "./port.js";
+import type { HostView, WaitView } from "./port.js";
 
 export type TimerArrival = Extract<Arrival, { readonly kind: ArrivalKind.Timer }>;
 
 /**
- * What a Timer waits for: `room`, which only the next Run has, that the instance owes no Signal, and that the Timers of `behind`,
- * by their keys, are over. The next date of a repeating Timer is a further one, so a deadline is judged again for each date
- * that it comes after.
+ * What a Timer waits for: `room`, which only the next Run has, that the instance owes no Signal, that the Timers of `behind`,
+ * by their keys, are over, and that the earlier one that would take it away, `takenBy`, is over or held. The next date of a
+ * repeating Timer is a further one, so a deadline is judged again for each date that it comes after.
  */
 export interface WaitsFor {
   readonly room: boolean;
   readonly settlement: boolean;
   readonly behind: readonly string[];
+  readonly takenBy: string | null;
+}
+
+/** What the firing of a Timer was found to do: the Timers open then, and those of them that it takes away. */
+interface Look {
+  readonly open: ReadonlySet<string>;
+  readonly takes: ReadonlySet<string>;
 }
 
 export interface WaitingTimers {
@@ -43,9 +55,16 @@ export interface WaitingTimers {
   readonly set: (arm: TimerArm, nowMs: number, late: boolean) => void;
   readonly isOverdue: (key: string) => boolean;
   readonly isLate: (key: string) => boolean;
-  /** The Timers `view` waits for that are to fire before that of `key`. */
+  /** The Timers `view` waits for that are to fire before that of `key`, without those that hold nobody up. */
   readonly before: (view: HostView, holds: Holds, key: string) => readonly string[];
   readonly waits: (arrival: TimerArrival, waitsFor: WaitsFor) => void;
+  /** Keeps what the Timer of `key` was judged to do in `view`: `after` it these waits are open. */
+  readonly looked: (key: string, view: HostView, after: HostView) => void;
+  /**
+   * The Timer due before that of `key` which would take it away, `null` for none. One that is held, or taken away itself by one before
+   * it, is none. `judge` says what `view` is after a Timer that was not judged beside that of `key` yet, `null` for one that fails.
+   */
+  readonly takerOf: (view: HostView, holds: Holds, key: string, judge: (earlier: TimerArrival, wait: WaitView) => HostView | null) => string | null;
   /** What the Timer of `key` waits for, of `behind` those that are still to fire before it, in their order, or `null` for one that does not wait. */
   readonly waitsFor: (view: HostView, holds: Holds, key: string) => WaitsFor | null;
   /** The date of the Timer that is to fire first, `null` for none. */
@@ -63,11 +82,18 @@ export interface WaitingTimers {
  * opened, which is the order of `openWaits`. Those that `rest` are left out, a held step, which fires only once a person
  * releases it, and one that waits for the next Run: no deadline must wait for either.
  */
-function inTurn(view: HostView, rest: ReadonlySet<string>): readonly { readonly key: string; readonly dueMs: number }[] {
+function inTurn(view: HostView, rest: ReadonlySet<string>): readonly { readonly key: string; readonly dueMs: number; readonly wait: WaitView }[] {
   return view.openWaits.flatMap((wait) => {
     const work = hostWork(wait);
-    return work?.kind === WorkKind.Timer && !rest.has(work.key) ? [work] : [];
+    return work?.kind === WorkKind.Timer && !rest.has(work.key) ? [{ key: work.key, dueMs: work.dueMs, wait }] : [];
   }).sort((left, right) => left.dueMs - right.dueMs);
+}
+
+const heldKeys = (holds: Holds): ReadonlySet<string> => new Set(holds.open.map(({ work }) => work.key));
+
+function lookOf(view: HostView, after: HostView | null): Look {
+  const open = inTurn(view, new Set()).map(({ key }) => key);
+  return { open: new Set(open), takes: new Set(after === null ? [] : takenAway(open, after)) };
 }
 
 /** Those of `timers` that `after` waits for no more. */
@@ -79,8 +105,12 @@ export function waitingTimers(): WaitingTimers {
   let overdue: ReadonlySet<string> = new Set();
   let late: ReadonlySet<string> = new Set();
   let waiting: readonly { readonly arrival: TimerArrival; readonly waitsFor: WaitsFor }[] = [];
-  const timersOf = (view: HostView, holds: Holds) =>
-    inTurn(view, new Set([...holds.open.map(({ work }) => work.key), ...waiting.flatMap(({ arrival, waitsFor }) => waitsFor.room ? [arrival.key] : [])]));
+  let looks: ReadonlyMap<string, Look> = new Map();
+  /** Whether the Timer that would take `waitsFor`'s away is still to fire. */
+  const isTaken = (view: HostView, holds: Holds, { takenBy }: WaitsFor): boolean =>
+    takenBy !== null && awaited(view, { key: takenBy }) !== null && !heldKeys(holds).has(takenBy);
+  const timersOf = (view: HostView, holds: Holds) => inTurn(view, new Set([...heldKeys(holds),
+    ...waiting.flatMap(({ arrival, waitsFor }) => waitsFor.room || isTaken(view, holds, waitsFor) ? [arrival.key] : [])]));
   const turnsOf = (view: HostView, holds: Holds): readonly string[] => timersOf(view, holds).map(({ key }) => key);
   return {
     set: ({ key, deadlineMs }, nowMs, isLate) => {
@@ -94,14 +124,30 @@ export function waitingTimers(): WaitingTimers {
       return turns.slice(0, Math.max(0, turns.indexOf(key)));
     },
     waits: (arrival, waitsFor) => { waiting = [...waiting, { arrival, waitsFor }]; },
+    looked: (key, view, after) => { looks = new Map([...looks, [key, lookOf(view, after)]]); },
+    takerOf: (view, holds, key, judge) => {
+      const line = inTurn(view, heldKeys(holds));
+      const gone = new Set<string>();
+      for (const earlier of line.slice(0, Math.max(0, line.findIndex((timer) => timer.key === key)))) {
+        if (gone.has(earlier.key)) continue;
+        const known = looks.get(earlier.key);
+        const look = known?.open.has(key) === true ? known
+          : lookOf(view, judge({ kind: ArrivalKind.Timer, key: earlier.key, timer: earlier.wait.id, deadlineMs: earlier.dueMs }, earlier.wait));
+        looks = new Map([...looks, [earlier.key, look]]);
+        if (look.takes.has(key)) return earlier.key;
+        for (const taken of look.takes) gone.add(taken);
+      }
+      return null;
+    },
     waitsFor: (view, holds, key) => {
       const found = waiting.find(({ arrival }) => arrival.key === key);
-      return found === undefined ? null : { ...found.waitsFor, behind: turnsOf(view, holds).filter((turn) => found.waitsFor.behind.includes(turn)) };
+      return found === undefined ? null : { ...found.waitsFor, behind: turnsOf(view, holds).filter((turn) => found.waitsFor.behind.includes(turn)),
+        takenBy: isTaken(view, holds, found.waitsFor) ? found.waitsFor.takenBy : null };
     },
     nextDueMs: (view, holds) => timersOf(view, holds)[0]?.dueMs ?? null,
     ready: (view, holds, owes) => {
       if (waiting.length === 0) return null;
-      // Without those that wait for room.
+      // Without those that wait for room, and those that an earlier one would take away.
       const turns = turnsOf(view, holds);
       const free = waiting.filter(({ waitsFor }) => !(waitsFor.settlement && owes) && !waitsFor.behind.some((key) => turns.includes(key)));
       const first = turns.find((key) => free.some(({ arrival }) => arrival.key === key));
@@ -111,6 +157,7 @@ export function waitingTimers(): WaitingTimers {
     keep: (live) => {
       overdue = new Set([...overdue].filter((key) => live.has(key)));
       late = new Set([...late].filter((key) => live.has(key)));
+      looks = new Map([...looks].filter(([key]) => live.has(key)));
       waiting = waiting.filter(({ arrival }) => live.has(arrival.key));
     },
   };

@@ -172,6 +172,95 @@ test("a deadline that withdraws the silent service goes on its date, before the 
   }
 });
 
+const terminating = '<bpmn:endEvent id="Stop"><bpmn:terminateEventDefinition id="StopD"/></bpmn:endEvent>';
+/** The task `W`, which `Begin` opens after 5 seconds beside the silent service, with `deadlines` that interrupt it. */
+const handedOver = (parts: string, deadlines: readonly (readonly [id: string, seconds: number, leadsTo: string])[], ...ways: readonly Way[]) =>
+  beside([boundary("Begin", "U", after("PT5S"), false), user("W"), user("Colleague"), terminating, parts, ...deadlines.map(([id, seconds]) => boundary(id, "W", after(`PT${String(seconds)}S`), true))].join(""),
+    ["Begin", "W"], ["W", "End"], ["Colleague", "End"], ...deadlines.map(([id, , leadsTo]): Way => [id, leadsTo]), ...ways);
+const arm = (id: string, seconds: number): string => `<bpmn:intermediateCatchEvent id="${id}"><bpmn:timerEventDefinition id="${id}D">${after(`PT${String(seconds)}S`)}</bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>`;
+/** Past the first mark before `Begin` sets the Timers of these tests, or past both once they are set. */
+const passing = [["first", 1], ["both", 10]] as const;
+
+test("a deadline that would end the full Run does not overtake an earlier one that takes it away, on a task or at an Event-Based Gateway", async (context) => {
+  const atGateway = beside([boundary("Begin", "U", after("PT5S"), false), '<bpmn:eventBasedGateway id="W"/>', arm("HandOver", 20), arm("Cancel", 30), user("Colleague"), terminating].join(""),
+    ["Begin", "W"], ["W", "HandOver"], ["W", "Cancel"], ["HandOver", "Colleague"], ["Cancel", "Stop"], ["Colleague", "End"]);
+  const onTask = handedOver("", [["HandOver", 20, "Colleague"], ["Cancel", 30, "Stop"]]);
+  const three = handedOver("", [["HandOver", 20, "Colleague"], ["Again", 25, "Colleague"], ["Cancel", 30, "Stop"]]);
+  for (const program of [onTask, atGateway, three]) for (const [which, at] of passing) {
+    const { back } = marks(context);
+    const { until, run, snapshot, goesOn, waits, tasks } = await open(await program);
+    await until(at);
+    full(which);
+    await until(40);
+    assert.deepEqual([run().closed, run().ordinal, waits("Colleague")], [null, 1, false]);
+    const told = snapshot().waitingSteps!.steps.map((step) => [step.occurrence.elementId, step.cause, "follows" in step ? step.follows.elementId : null]);
+    assert.deepEqual([told[0], told.at(-1)], [["HandOver", "calls", null], ["Cancel", "earlierDates", "HandOver"]]);
+    await goesOn(back);
+    await until(41);
+    assert.deepEqual([run().closed, tasks("Colleague"), waits("Cancel")], [null, 1, false], "the colleague has the task");
+    back();
+  }
+});
+
+test("a deadline that an earlier one takes away does not hold up the one at the silent service, which it alone would take away", async (context) => {
+  for (const [which, at] of passing) {
+    const { back } = marks(context);
+    const { until, run, waits } = await open(await handedOver(`${boundary("Deadline", "S", after("PT45S"), true)}${user("Late")}`,
+      [["HandOver", 20, "Colleague"], ["Cancel", 30, "Stop"]], ["Deadline", "Late"], ["Late", "Join"]));
+    await until(at);
+    full(which);
+    await until(44);
+    assert.deepEqual([run().closed, waits("S"), waits("Late")], [null, true, false]);
+    await until(46);
+    back();
+    await until(47);
+    assert.deepEqual([run().closed, waits("S"), waits("Late"), waits("Colleague")], [null, false, true, true]);
+  }
+});
+
+test("a Timer set before the first mark does not pass one set later and due before it that ends the Sub-Process of both", async (context) => {
+  const { back } = marks(context);
+  const { until, waits, goesOn } = await open(await beside([`<bpmn:subProcess id="Around"><bpmn:startEvent id="PStart"/><bpmn:parallelGateway id="PSplit"/>`, user("V"), arm("Soon", 5), user("W"), user("Boss"), end("PEnd"),
+    boundary("Out", "W", after("PT20S"), true), boundary("Early", "V", after("PT40S"), true), '<bpmn:endEvent id="PStop"><bpmn:terminateEventDefinition id="PStopD"/></bpmn:endEvent>',
+    flows(["PStart", "PSplit"], ["PSplit", "V"], ["PSplit", "Soon"], ["Soon", "W"], ["W", "PEnd"], ["V", "PEnd"], ["Out", "PStop"], ["Early", "Boss"], ["Boss", "PEnd"]).replaceAll('id="F', 'id="PF'), "</bpmn:subProcess>", user("Colleague")].join(""),
+    ["Split", "Around"], ["Around", "Colleague"], ["Colleague", "End"]));
+  await until(1);
+  full("first");
+  await until(45);
+  assert.deepEqual([waits("W"), waits("V"), waits("Boss")], [true, true, false]);
+  await goesOn(back);
+  await until(46);
+  assert.deepEqual([waits("V"), waits("Boss"), waits("Colleague")], [false, false, true]);
+});
+
+test("of two deadlines at the same instant a full Run goes the way that a Run with room goes, after an outage too", async (context) => {
+  for (const order of [["HandOver", "Cancel"], ["Cancel", "HandOver"]]) for (const away of [false, true]) {
+    const ways: string[] = [];
+    for (const which of [null, "both"] as const) {
+      const { back } = marks(context);
+      const { until, awayUntil, run, goesOn, waits } = await open(await handedOver("", order.map((id) => [id, 20, id === "Cancel" ? "Stop" : "Colleague"] as const)));
+      await until(10);
+      if (which !== null) full(which);
+      await (away ? awayUntil : until)(40);
+      if (which !== null && run().closed === null) await goesOn(back);
+      if (run().closed === null) await until(41);
+      ways.push(run().closed !== null ? "ended" : waits("Colleague") ? "handed over" : "neither");
+      back();
+    }
+    assert.equal(ways[1], ways[0], `${order.join(" before ")}${away ? " after an outage" : ""}`);
+    assert.notEqual(ways[0], "neither");
+  }
+});
+
+test("a deadline that leads back to its task fires no step in a full Run, however often the one after it comes", async (context) => {
+  marks(context);
+  const { until, due, run } = await open(await handedOver("", [["HandOver", 20, "W"], ["Cancel", 21, "Stop"]]));
+  await until(10);
+  full("both");
+  await until(300);
+  assert.deepEqual([run().closed, due("HandOver"), due("Cancel")], [null, 25, 26]);
+});
+
 test("a deadline that withdraws the silent service of a full Run waits neither for Signals nor for the dates before it", async (context) => {
   marks(context);
   const { until, awayUntil, waits, thrown, due } = await open(await beside([boundary("Tick", "S", each("PT1S"), false), throwing("Throw"), end("End2"), boundary("Deadline", "S", after("PT30S"), true),
