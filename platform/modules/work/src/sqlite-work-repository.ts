@@ -6,6 +6,7 @@ import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runt
 
 import {
   WorkRepositoryIntegrityError,
+  WorkRepositoryStoredValueError,
 } from "./work-contracts.js";
 import type {
   ConfirmedProcessWorkPublication,
@@ -116,7 +117,10 @@ export class SqliteWorkRepository {
     const row = this.#registrationRow(processInstanceId);
     if (row === undefined) return null;
     const stored = this.#readRegistrationRow(row);
-    if ("cause" in stored) return { damage: stored.cause };
+    if ("cause" in stored) {
+      if (!isStoredWorkDamage(stored.cause)) throw stored.cause;
+      return { damage: stored.cause };
+    }
     if (sameJson(stored.instance, exact.instance) && stored.locator === exact.locator) return null;
     const damage = new WorkRepositoryIntegrityError(`Work registration ${processInstanceId} contradicts its confirmed start`);
     return { damage, held: { instance: stored.instance, locator: stored.locator } };
@@ -165,11 +169,10 @@ export class SqliteWorkRepository {
     const { process_instance_id: key } = row;
     const processInstanceId = typeof key === "string" ? key : "";
     const contradiction = this.#contradicted.get(processInstanceId);
-    if (contradiction !== undefined) return { processInstanceId, cause: contradiction };
+    if (contradiction !== undefined) return { processInstanceId, cause: new WorkRepositoryStoredValueError(contradiction) };
     try {
       return decodeRegistrationRow(requireString(key, "process_instance_id"), row);
     } catch (cause: unknown) {
-      if (!isStoredWorkDamage(cause)) throw cause;
       return { processInstanceId, cause };
     }
   }

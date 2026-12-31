@@ -1,11 +1,13 @@
-/** The stored tasks of an instance, damaged in every way: they leave that instance unread and nobody without a list. A mistake in the program is not told as damage. */
+/** The stored tasks of an instance, damaged in every way: they leave that instance unread and nobody without a list. A mistake in the program does the same and is not told as damage. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodeHumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
-import { PostgresqlWorkSnapshotReader, WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
+import { decodeHumanTaskCatalogV1, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
+import { PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
 
 import { damagedJson } from "../../../contracts/test/support/damaged-json.ts";
+import { mistake } from "../../../contracts/test/support/mistaken-decoder.ts";
 import { publication } from "./support/work-repository-contract.ts";
 
 const identity = (id: string) => ({ process_instance_id: Buffer.from(id), public_instance_json: JSON.stringify({ ...publication.instance, processInstanceId: id }), work_locator: Buffer.from("private"), observation: "active" });
@@ -32,16 +34,17 @@ const row = {
 const beside = { ...row, ...identity("two"), population_ordinal: "2", task_json: null, structured_task_json: null, unsupported_tasks_json: "[]" };
 
 async function read(damaged: object) {
-  const reported: unknown[] = [];
+  const reported: DiagnosedFailure[] = [];
   const reader = new PostgresqlWorkSnapshotReader({
     runtime: { query: async () => ({ rows: [damaged, beside] }) } as never, maxAgeMs: 60_000, reportUnread: (failure) => { reported.push(failure); },
   });
+  await reader.read();
   const { tasks, unread, unnamedSinceEpochMs } = (await reader.read()).value;
-  return { tasks: tasks.length, unread: unread.length + (unnamedSinceEpochMs?.length ?? 0), reported: reported.length };
+  return { tasks: tasks.length, unread: unread.length + (unnamedSinceEpochMs?.length ?? 0), reported: reported.length, failures: reported };
 }
 
 test("whatever is damaged of the stored tasks of an instance leaves that instance alone unread", async () => {
-  assert.deepEqual(await read(row), { tasks: 1, unread: 0, reported: 0 });
+  assert.deepEqual(await read(row), { tasks: 1, unread: 0, reported: 0, failures: [] });
   const counts = { left: 0, read: 0 };
   const judge = async (over: object, name: string) => {
     const { tasks, unread, reported } = await read({ ...row, ...over });
@@ -58,10 +61,11 @@ test("whatever is damaged of the stored tasks of an instance leaves that instanc
   assert.ok(counts.left > 500 && counts.read > 0, JSON.stringify(counts));
 });
 
-test("a mistake while the tasks are decoded is not told as damage of the instance", async () => {
-  const mistake = new RangeError("a mistake in a decoder");
+test("a mistake while the tasks are decoded leaves that instance alone unread and is not told as damage", async () => {
   for (const column of ["task_json", "structured_task_json", "unsupported_tasks_json", "public_instance_json"]) {
-    await assert.rejects(read(Object.defineProperty({ ...row }, column, { get: () => { throw mistake; } })),
-      (error: unknown) => error instanceof WorkSnapshotUnavailableError && error.cause === mistake, column);
+    const mistaken = Object.defineProperty({ ...row }, column, { enumerable: true, get: () => { throw mistake; } });
+    const { tasks, unread, failures } = await read(mistaken);
+    assert.deepEqual([tasks, unread, failures.map(({ diagnosis, processInstanceId, cause }) => [diagnosis, processInstanceId, cause])], [0, 1, [[FailureDiagnosis.RecordNotUnderstood, "one", mistake]]], column);
   }
+  assert.deepEqual((await read({ ...row, public_instance_json: "{" })).failures.map(({ diagnosis }) => diagnosis), [FailureDiagnosis.OpenTasksUnreadable]);
 });

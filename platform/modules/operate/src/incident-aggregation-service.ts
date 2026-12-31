@@ -18,6 +18,7 @@ import {
   requirePositiveSafeInteger,
   snapshotObservationResult,
 } from "./incident-values.js";
+import { leftOutInstance } from "./process-instance-values.js";
 
 export type IncidentAggregationServiceOptions = Readonly<{
   repository: ProcessInstanceRepository;
@@ -110,7 +111,7 @@ export class IncidentAggregationService {
     const damaged = await this.#repository.listUnreadable?.() ?? [];
     const since = new Map(damaged.map(({ processInstanceId: id }) => [id, before.get(id) ?? Date.now()]));
     this.#damagedSince = since;
-    for (const { processInstanceId, cause } of damaged) if (!before.has(processInstanceId)) this.#reportUnread(unreadableIncidents(processInstanceId, cause));
+    for (const { processInstanceId, cause } of damaged) if (!before.has(processInstanceId)) this.#reportUnread(leftOutInstance(FailureDiagnosis.IncidentsUnreadable, processInstanceId, cause));
     return [...since.values()];
   }
 

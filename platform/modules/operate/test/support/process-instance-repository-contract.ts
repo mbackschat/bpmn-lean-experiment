@@ -5,6 +5,8 @@ import type {
   ProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 
+import { mistake, withMistakeAt } from "../../../../contracts/test/support/mistaken-decoder.ts";
+
 export type ProcessRepositoryContractFixture = Readonly<{
   repository: ProcessInstanceRepository;
   dispose: () => Promise<void>;
@@ -105,6 +107,21 @@ export function registerProcessInstanceRepositoryContract(
       );
     } finally {
       await fixture.dispose();
+    }
+  });
+
+  test(`${label} passes over one instance alone at a mistake in the program, and fails who asks for it`, async () => {
+    const { repository, dispose } = await create();
+    try {
+      for (const id of ["first", "hit", "last"]) await repository.recordConfirmed(processPublication(id));
+      await withMistakeAt("hit", async () => {
+        const passedOver: unknown[] = [];
+        const found = await repository.search({ limit: 10 }, ({ processInstanceId, cause }) => { passedOver.push([processInstanceId, cause]); });
+        assert.deepEqual([found.map(({ instance }) => instance.processInstanceId), passedOver], [["last", "first"], [["hit", mistake]]]);
+        await assert.rejects(repository.search({ processInstanceId: "hit", limit: 1 }), mistake);
+      });
+    } finally {
+      await dispose();
     }
   });
 

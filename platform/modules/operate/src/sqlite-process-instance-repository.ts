@@ -269,7 +269,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
       try {
         return [{ ...decodeIdentityRow(this.#uncontradicted(row)), takenUp: row.taken_up === 1, released: storedValue(() => readReleasedAt(row.released_at)) }];
       } catch (cause: unknown) {
-        if (passOver === undefined || !(cause instanceof ProcessInstanceStoredValueError)) throw cause;
+        if (passOver === undefined) throw cause;
         passOver({ ordinal: requirePositiveSafeInteger(row.ordinal, "ordinal"), processInstanceId: storedKey(row), cause });
         return [];
       }
@@ -302,7 +302,6 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
     try {
       return decodeRegistrationRow(this.#uncontradicted(row));
     } catch (cause: unknown) {
-      if (!(cause instanceof ProcessInstanceStoredValueError)) throw cause;
       return { processInstanceId: storedKey(row), cause };
     }
   }

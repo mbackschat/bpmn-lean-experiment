@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { mistake, withMistakeAt } from "../../../contracts/test/support/mistaken-decoder.ts";
 
 import {
   ProcessInstanceIdentityIntegrityError,
@@ -318,6 +319,17 @@ test("a row that cannot be read, or whose index copies contradict it, is told ap
     await repository.recordObservation("cut", "closed");
     assert.deepEqual((await repository.listUnreadable()).map(({ processInstanceId }) => processInstanceId), ["contradicts"]);
     await assert.rejects(repository.getRegistration("cut"), ProcessInstanceStoredValueError);
+  });
+});
+
+test("a mistake at one row leaves it alone out of the open ones, and fails who asks for it", async () => {
+  await withRepository(async (repository) => {
+    for (const id of ["first", "hit", "last"]) await repository.recordConfirmed(publication(instance(id, 1)));
+    await withMistakeAt("hit", async () => {
+      assert.deepEqual((await repository.listNonclosed(2)).map((row) => row.instance.processInstanceId), ["first", "last"]);
+      assert.deepEqual(await repository.listUnreadable(), [{ processInstanceId: "hit", cause: mistake }]);
+      await assert.rejects(repository.getRegistration("hit"), mistake);
+    });
   });
 });
 

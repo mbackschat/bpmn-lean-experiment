@@ -1,4 +1,6 @@
 import {
+  DiagnosedFailure,
+  FailureDiagnosis,
   UndecodableValueError,
   decodePublicProcessInstanceIdentity,
   decodePublicFormValue,
@@ -69,6 +71,11 @@ export function storedWorkValue<Value>(decode: () => Value): Value {
 /** Whether `error` tells of damage in what is stored, and of no mistake in the program. */
 export function isStoredWorkDamage(error: unknown): boolean {
   return isUndecodable(error) || error instanceof WorkRepositoryStoredValueError || error instanceof WorkRepositoryIntegrityError;
+}
+
+/** What the log tells of an instance that a list goes on without: that its tasks are damaged where that is known, and otherwise a mistake in the program. */
+export function leftOutTasks(processInstanceId: string, cause: unknown): DiagnosedFailure {
+  return new DiagnosedFailure(isStoredWorkDamage(cause) ? FailureDiagnosis.OpenTasksUnreadable : FailureDiagnosis.RecordNotUnderstood, { processInstanceId, cause });
 }
 
 /** `parseStrictJson` tells a text that is no JSON as a SyntaxError. */

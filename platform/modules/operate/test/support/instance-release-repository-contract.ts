@@ -5,6 +5,7 @@ import type { InstanceReleaseRequest } from "@bpmn-lean/platform-contracts";
 import type { InstanceReleaseRepository, InstanceReleaseWrite, KnownEnginePopulation } from "@bpmn-lean/platform-operate";
 
 import { registration } from "../execution-publication-fixture.ts";
+import { mistake, withMistakeAt } from "../../../../contracts/test/support/mistaken-decoder.ts";
 import { knownEngine } from "./engine-population-repository-contract.ts";
 
 export const hour = 3_600_000;
@@ -108,6 +109,22 @@ export async function exerciseContradictedInstance(store: InstanceReleaseStore):
   assert.equal((await repository.release(write(offered))).kind, "released");
   const left = await repository.read(day);
   assert.deepEqual([left.unknown, left.instances, left.unreadable.length], [1, [], 1]);
+}
+
+/** A mistake in the program at one instance hides that one alone and is not told as damage. Whoever names it gets the mistake itself. */
+export async function exerciseMistakenDecoder(store: InstanceReleaseStore): Promise<void> {
+  const { repository } = store;
+  const now = await store.now();
+  await store.engine({ ...knownEngine, sameSinceEpochMs: now - 2 * hour });
+  for (const id of ["a", "b", "c"]) {
+    await store.register(id);
+    await store.unknown(id, now - 2 * hour, null);
+  }
+  const { unknown, instances, unreadable } = await withMistakeAt("b", async () => await repository.read(day));
+  assert.deepEqual([unknown, instances.map(({ instance }) => instance.processInstanceId), unreadable.map(({ diagnosis, processInstanceId, cause }) => [diagnosis, processInstanceId, cause])],
+    [3, ["a", "c"], [[FailureDiagnosis.RecordNotUnderstood, "b", mistake]]]);
+  await withMistakeAt("b", async () => { await assert.rejects(repository.release(write(["a", "b"])), mistake); });
+  assert.deepEqual([await repository.stored(releaseId(1)), (await repository.read(day)).unreadable], [null, []]);
 }
 
 /** An instance that the sums hold by counts nobody can read could never be taken out of them, so releasing it would leave a wrong sum for good. */

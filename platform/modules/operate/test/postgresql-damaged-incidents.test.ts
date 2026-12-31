@@ -1,10 +1,13 @@
-/** The stored incidents of an instance, damaged in every way: they leave that instance unread and nobody without a list. A mistake in the program is not told as damage. */
+/** The stored incidents of an instance, damaged in every way: they leave that instance unread and nobody without a list. A mistake in the program does the same and is not told as damage. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { IncidentSnapshotUnavailableError, PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
+import { PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
 
 import { damagedJson } from "../../../contracts/test/support/damaged-json.ts";
+import { mistake } from "../../../contracts/test/support/mistaken-decoder.ts";
 import { incidentBinding } from "./support/incident-action-repository-contract.ts";
 import { processPublication } from "./support/process-instance-repository-contract.ts";
 
@@ -36,16 +39,17 @@ const row = {
 const beside = { ...row, ...identity("two"), ordinal: 2, population_ordinal: 2, incident_json: null, unsupported_incidents_json: "[]", held_steps_json: "[]", untaken_steps_json: '{"known":true,"untaken":[]}' };
 
 async function read(damaged: object) {
-  const reported: unknown[] = [];
+  const reported: DiagnosedFailure[] = [];
   const reader = new PostgresqlIncidentSnapshotReader({
     runtime: { query: async () => ({ rows: [damaged, beside] }) } as never, maxAgeMs: 60_000, maxIncidentsPerProcess: 10, shownEntries: 10, reportUnread: (failure) => { reported.push(failure); },
   });
+  await reader.read();
   const { incidents, heldSteps, unread } = (await reader.read()).value;
-  return { incidents: incidents.length, held: heldSteps?.length ?? 0, unread: unread?.causes[0]?.processInstances ?? 0, reported: reported.length };
+  return { incidents: incidents.length, held: heldSteps?.length ?? 0, unread: unread?.causes[0]?.processInstances ?? 0, reported: reported.length, failures: reported };
 }
 
 test("whatever is damaged of the stored incidents of an instance leaves that instance alone unread", async () => {
-  assert.deepEqual(await read(row), { incidents: 1, held: 2, unread: 0, reported: 0 });
+  assert.deepEqual(await read(row), { incidents: 1, held: 2, unread: 0, reported: 0, failures: [] });
   const counts = { left: 0, read: 0 };
   const judge = async (over: object, name: string) => {
     const { incidents, unread, reported } = await read({ ...row, ...over });
@@ -62,10 +66,11 @@ test("whatever is damaged of the stored incidents of an instance leaves that ins
   assert.ok(counts.left > 500 && counts.read > 0, JSON.stringify(counts));
 });
 
-test("a mistake while the incidents are decoded is not told as damage of the instance", async () => {
-  const mistake = new RangeError("a mistake in a decoder");
+test("a mistake while the incidents are decoded leaves that instance alone unread and is not told as damage", async () => {
   for (const column of ["incident_json", "unsupported_incidents_json", "held_steps_json", "untaken_steps_json", "public_identity_json"]) {
-    await assert.rejects(read(Object.defineProperty({ ...row }, column, { get: () => { throw mistake; } })),
-      (error: unknown) => error instanceof IncidentSnapshotUnavailableError && error.cause === mistake, column);
+    const mistaken = Object.defineProperty({ ...row }, column, { enumerable: true, get: () => { throw mistake; } });
+    const { incidents, unread, failures } = await read(mistaken);
+    assert.deepEqual([incidents, unread, failures.map(({ diagnosis, processInstanceId, cause }) => [diagnosis, processInstanceId, cause])], [0, 1, [[FailureDiagnosis.RecordNotUnderstood, "one", mistake]]], column);
   }
+  assert.deepEqual((await read({ ...row, public_identity_json: "{" })).failures.map(({ diagnosis }) => diagnosis), [FailureDiagnosis.IncidentsUnreadable]);
 });

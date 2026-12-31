@@ -40,9 +40,10 @@ import { incidentKey, incidentsFinishedSinceSql, storedFinishedIncident, storedR
 import { sameJson } from "./incident-values.js";
 import {
   decodePostgresqlOperateRegistration,
+  storedKey,
 } from "./postgresql-process-instance-repository.js";
 import { requireProjectionMaximumAge } from "./postgresql-projection-read.js";
-import { isStoredInstanceDamage, requirePostgresqlByteText } from "./process-instance-values.js";
+import { leftOutInstance, requirePostgresqlByteText } from "./process-instance-values.js";
 
 export type PostgresqlIncidentSnapshotReaderOptions = Readonly<{
   runtime: PostgresqlRuntime;
@@ -63,7 +64,7 @@ export type PostgresqlIncidentSnapshotReaderOptions = Readonly<{
  *
  * What is open is decided by the registrations as this statement sees them: an instance that ended since it was read is not delivered.
  * Every other one is either read or told as missing, never left out unnoticed: one that was never read as not read yet or without an
- * answer, and one whose stored rows are damaged as unreadable, whose damage takes no other from the list. Registrations that are gone are
+ * answer, and one whose stored rows cannot be read as unreadable, which takes no other from the list. Registrations that are gone are
  * counted, since the population head says how many there were.
  *
  * An action that the engine committed after an instance was read makes that reading out of date, as at the open tasks. What it ended is
@@ -293,14 +294,11 @@ function decodeRead(
       read.push(instance.read);
       readings.set(instance.read.hostingInstance.processInstanceId, instance);
     } catch (cause: unknown) {
-      if (!isStoredInstanceDamage(cause)) throw cause;
-      const hostingInstance = damagedInstance(row!);
+      const hostingInstance = registeredInstance(row!);
       const sinceEpochMs = damagedSince(row!, nowEpochMs);
       if (hostingInstance === null) unnamedSinceEpochMs.push(sinceEpochMs);
       else unread.push({ hostingInstance, cause: UnreadCause.Unreadable, sinceEpochMs });
-      damaged.set(String(ordinal), new DiagnosedFailure(FailureDiagnosis.IncidentsUnreadable, {
-        ...(hostingInstance === null ? {} : { processInstanceId: hostingInstance.processInstanceId }), cause,
-      }));
+      damaged.set(String(ordinal), leftOutInstance(FailureDiagnosis.IncidentsUnreadable, storedKey(row!), cause));
     }
   }
   const askedSince = everyInstanceAskedSince([...readings.values()].map(({ askedEpochMs }) => askedEpochMs));
@@ -353,12 +351,11 @@ function decodeInstance(
   };
 }
 
-/** Which instance the damaged rows are of, as far as its registration still tells. The damage itself is reported with its own cause. */
-function damagedInstance(row: SnapshotReadRow): PublicUnreadInstance["hostingInstance"] | null {
+/** Which instance the rows are of that could not be read, as far as its registration still tells. Why is reported with its own cause. */
+function registeredInstance(row: SnapshotReadRow): PublicUnreadInstance["hostingInstance"] | null {
   try {
     return decodePostgresqlOperateRegistration(row).instance;
-  } catch (cause: unknown) {
-    if (!isStoredInstanceDamage(cause)) throw cause;
+  } catch {
     return null;
   }
 }

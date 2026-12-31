@@ -16,6 +16,7 @@ import type { IncidentAggregationServiceOptions } from "@bpmn-lean/platform-oper
 import { decodePublicIncidentSnapshot, DiagnosedFailure, FailureDiagnosis, findTextMatcher } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
+import { mistake, withMistakeAt } from "../../../contracts/test/support/mistaken-decoder.ts";
 import { keptIncident } from "./support/incident-action-repository-contract.ts";
 
 function aggregation(
@@ -56,6 +57,21 @@ test("tells an instance that does not answer beside the incidents of the others 
       ["Task_A"],
     );
     assert.equal((await repository.getRegistration("second"))?.observation, "active");
+  });
+});
+
+test("tells a mistake at a record apart from damage, and lists the incidents of the others", async () => {
+  await withRepository(async (repository) => {
+    for (const id of ["first", "hit", "second"]) await repository.recordConfirmed(publication(id));
+    const reported: DiagnosedFailure[] = [];
+    const service = aggregation({
+      repository,
+      gateway: { observeIncidents: async ({ hostingProcessInstanceId: id }) => ({ status: "observed", incidents: [operationsIncident(id, "Task_A")], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] }) },
+    }, reported);
+    await withMistakeAt("hit", async () => {
+      for (const { incidents, unread } of [await service.currentSnapshot(), await service.currentSnapshot()]) assert.deepEqual([incidents.length, unread?.unnamed], [2, 1]);
+    });
+    assert.deepEqual(reported.map(({ diagnosis, processInstanceId, cause }) => [diagnosis, processInstanceId, cause]), [[FailureDiagnosis.RecordNotUnderstood, "hit", mistake]]);
   });
 });
 

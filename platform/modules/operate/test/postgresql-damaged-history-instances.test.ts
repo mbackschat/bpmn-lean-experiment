@@ -6,6 +6,7 @@ import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { PostgresqlInstanceReleaseRepository, readPostgresqlHistoryLosses } from "@bpmn-lean/platform-operate";
 import type { HistoryInstancesReading } from "@bpmn-lean/platform-operate";
 
+import { mistake, withMistakeAt } from "../../../contracts/test/support/mistaken-decoder.ts";
 import { registration } from "./execution-publication-fixture.ts";
 
 const instance = (processInstanceId: string) => ({ ...registration.instance, processInstanceId });
@@ -37,7 +38,7 @@ test("a damaged record leaves only its own instance out of the released ones tha
   assert.deepEqual([told(runningAgain), instances.length], [passedOver, 1]);
 });
 
-test("a past release whose actor or time cannot be read leaves only itself out, and a mistake in the program fails the reading", async () => {
+test("a past release whose actor or time cannot be read leaves only itself out, and so does one at which the program makes a mistake", async () => {
   const id = (last: number) => `0d9f6b54-6f0e-4a5b-9a53-${String(last).padStart(12, "0")}`;
   const release = (last: number, over: object = {}) =>
     ({ release_id: id(last), actor_id: Buffer.from("olga"), recorded_at_epoch_ms: "1000", temporal_put_back: false, instances: "2", ...over });
@@ -50,6 +51,13 @@ test("a past release whose actor or time cannot be read leaves only itself out, 
   assert.deepEqual(releases.map(({ releaseId }) => releaseId), [id(1), id(5)]);
   assert.deepEqual(unreadableReleases.map(({ diagnosis, entry }) => [diagnosis, entry]),
     [2, 3, 4].map((last) => [FailureDiagnosis.InstanceReleaseDamaged, { kind: "instanceRelease", releaseId: id(last) }]));
-  const mistake = new RangeError("a mistake in a decoder");
-  await assert.rejects(read([Object.defineProperty(release(1), "instances", { enumerable: true, get: () => { throw mistake; } })]), mistake);
+  const beside = await read([release(5), Object.defineProperty(release(1), "instances", { enumerable: true, get: () => { throw mistake; } })]);
+  assert.deepEqual([beside.releases.length, beside.unreadableReleases.map(({ diagnosis, entry, cause }) => [diagnosis, entry, cause])],
+    [1, [[FailureDiagnosis.RecordNotUnderstood, { kind: "instanceRelease", releaseId: id(1) }, mistake]]]);
+});
+
+test("a mistake at one instance leaves it alone out of the incomplete histories and is not told as damage", async () => {
+  const row = { with_gap: "2", first_with_gap: [rows[0], rows[4]], refused: "0", first_refused: [], at_risk: "0", oldest_read_at: null };
+  const { withGap } = await withMistakeAt("sound", async () => await readPostgresqlHistoryLosses({ query: async () => ({ rows: [row] }) } as never, 1));
+  assert.deepEqual(told(withGap), [2, ["last"], [[FailureDiagnosis.RecordNotUnderstood, "sound"]]]);
 });

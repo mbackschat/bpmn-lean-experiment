@@ -10,10 +10,7 @@ import {
   findCalledWithPostgresqlBusinessKey, postgresqlHostsOfBusinessKey, readPostgresqlBusinessKeys, storePostgresqlBusinessKeys,
 } from "./business-keys.js";
 import type { BusinessKeyReading, HostedInstance, StoredBusinessKey } from "./business-keys.js";
-import {
-  ProcessInstanceIdentityIntegrityError,
-  ProcessInstanceStoredValueError,
-} from "./contracts.js";
+import { ProcessInstanceIdentityIntegrityError } from "./contracts.js";
 import type {
   ProcessInstanceRepository,
   ProcessInstanceRepositoryQuery,
@@ -327,7 +324,7 @@ export class PostgresqlProcessInstanceRepository
       try {
         return [{ ...decodeIdentityRow(row), takenUp: row.taken_up === true, released: storedValue(() => readReleasedAt(row.released_at)) }];
       } catch (cause: unknown) {
-        if (passOver === undefined || !(cause instanceof ProcessInstanceStoredValueError)) throw cause;
+        if (passOver === undefined) throw cause;
         passOver({ ordinal: requirePostgresqlSafeInteger(row, "ordinal", 1), processInstanceId: storedKey(row), cause });
         return [];
       }

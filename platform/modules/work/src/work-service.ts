@@ -40,6 +40,7 @@ import type {
   WorkProcessRegistration,
   WorkTaskReference,
 } from "./work-contracts.js";
+import { leftOutTasks } from "./work-repository-values.js";
 import {
   findWorkTasks,
   projectEngineOpenWorkTask,
@@ -274,7 +275,7 @@ export class WorkService {
     const since = new Map(damaged.map(({ processInstanceId: id }) => [id, before.get(id) ?? Date.now()]));
     this.#damagedSince = since;
     for (const { processInstanceId, cause } of damaged) {
-      if (!before.has(processInstanceId)) this.#options.reportUnread(new DiagnosedFailure(FailureDiagnosis.OpenTasksUnreadable, { processInstanceId, cause }));
+      if (!before.has(processInstanceId)) this.#options.reportUnread(leftOutTasks(processInstanceId, cause));
     }
     return [...since.values()];
   }

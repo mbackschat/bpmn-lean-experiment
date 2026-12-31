@@ -1,8 +1,8 @@
 import { maximumNamedStoppedInstances } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
 
 import { encodeByteText } from "./execution-publication-storage.js";
+import { storedKey } from "./postgresql-process-instance-repository.js";
 import { stoppedInstancesPage } from "./stopped-instance-row.js";
 import type { StoppedInstancesPosition } from "./stopped-instance-row.js";
 import type { StoppedInstancesReading } from "./stopped-instances-http-routes.js";
@@ -37,7 +37,7 @@ export async function readPostgresqlStoppedInstances(session: PostgresqlSession,
     values: [maximumNamedStoppedInstances + 1, ...(after === null ? [] : [after.noticedAtEpochMs, encodeByteText(after.processInstanceId)])],
   });
   return stoppedInstancesPage(Number(rows[0]?.stopped_count), rows.flatMap((row) => row.process_instance_id === null ? [] : [{
-    processInstanceId: decodeExactText(row.process_instance_id as Uint8Array), identityJson: row.public_identity_json,
+    processInstanceId: storedKey(row), identityJson: row.public_identity_json,
     stopped: row.stopped, stopReason: row.stop_reason, noticedAtEpochMs: Number(row.noticed_at),
   }]));
 }

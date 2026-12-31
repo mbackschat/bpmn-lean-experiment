@@ -4,7 +4,7 @@ import { DamagedEntryKind, decodePublicInstanceRelease, decodeUnknownInstanceCau
 import type { FoundProcessInstance } from "./contracts.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import type { InstanceEndReading, UnknownInstanceReading, UnknownInstancesReading } from "./instance-release.js";
-import { isStoredInstanceDamage } from "./process-instance-values.js";
+import { isStoredInstanceDamage, leftOutInstance } from "./process-instance-values.js";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -49,7 +49,7 @@ export function unknownInstances(rows: Iterable<HeldInstance>): (HeldRegistratio
 
 /**
  * The instances of `rows`, each judged by the decoder `readHeld` that a release reads it with. What a release could not read would keep all
- * that are named beside it from being released, so it leaves out only its own instance here.
+ * that are named beside it from being released, so it leaves out only its own instance here, whatever the reason.
  */
 export function readUnknownInstances<Stored extends Row>(
   rows: readonly Readonly<{ processInstanceId: string; row: Stored }>[], readHeld: (row: Stored) => HeldRegistration,
@@ -63,14 +63,13 @@ export function readUnknownInstances<Stored extends Row>(
         unknownSinceEpochMs: time(row.unknown_since_epoch_ms), lastReadAtEpochMs: row.last_read_at_epoch_ms === null ? null : time(row.last_read_at_epoch_ms),
       });
     } catch (cause: unknown) {
-      if (!isStoredInstanceDamage(cause)) throw cause;
-      unreadable.push(new DiagnosedFailure(FailureDiagnosis.InstanceIdentityUnreadable, { processInstanceId, cause }));
+      unreadable.push(leftOutInstance(FailureDiagnosis.InstanceIdentityUnreadable, processInstanceId, cause));
     }
   }
   return { instances, unreadable };
 }
 
-/** The releases of `rows` as `read` gives them. A damaged one is left out and told, since a release that took place must not look as if it never had. */
+/** The releases of `rows` as `read` gives them. One that cannot be read is left out and told, since a release that took place must not look as if it never had. */
 export function readReleases<Stored extends Row>(rows: readonly Stored[], read: (row: Stored) => PublicInstanceRelease): Pick<UnknownInstancesReading, "releases" | "unreadableReleases"> {
   const releases: PublicInstanceRelease[] = [];
   const unreadableReleases: DiagnosedFailure[] = [];
@@ -78,9 +77,8 @@ export function readReleases<Stored extends Row>(rows: readonly Stored[], read: 
     try {
       releases.push(read(row));
     } catch (cause: unknown) {
-      if (!(cause instanceof UndecodableValueError)) throw cause;
       const { release_id: releaseId } = row;
-      unreadableReleases.push(new DiagnosedFailure(FailureDiagnosis.InstanceReleaseDamaged, {
+      unreadableReleases.push(new DiagnosedFailure(cause instanceof UndecodableValueError ? FailureDiagnosis.InstanceReleaseDamaged : FailureDiagnosis.RecordNotUnderstood, {
         entry: { kind: DamagedEntryKind.InstanceRelease, ...(typeof releaseId === "string" ? { releaseId } : {}) }, cause,
       }));
     }

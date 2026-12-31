@@ -18,7 +18,7 @@ import type {
 import type {
   ConfirmedProcessStart,
 } from "./incident-contracts.js";
-import { snapshotProcessInstanceIdentity } from "./process-instance-values.js";
+import { leftOutInstance, snapshotProcessInstanceIdentity } from "./process-instance-values.js";
 
 const defaultLimit = 50;
 const cursorPrefix = "v1.";
@@ -84,7 +84,7 @@ export class ProcessInstanceSearchService {
   }
 
   #report({ processInstanceId, cause }: UnreadableProcessInstance): void {
-    this.reportDamaged(new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId, cause }));
+    this.reportDamaged(leftOutInstance(FailureDiagnosis.InstanceRecordDamaged, processInstanceId, cause));
   }
 
   /** `null` where the keys cannot be read: they only help to recognize an instance, and the list goes on without them. */

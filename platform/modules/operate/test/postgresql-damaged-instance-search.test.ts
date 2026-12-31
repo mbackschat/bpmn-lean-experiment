@@ -2,8 +2,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { PostgresqlProcessInstanceRepository, ProcessInstanceSearchService } from "@bpmn-lean/platform-operate";
 
+import { mistake } from "../../../contracts/test/support/mistaken-decoder.ts";
 import { processPublication } from "./support/process-instance-repository-contract.ts";
 
 const row = (ordinal: number, id: string, over: object = {}) => {
@@ -35,10 +37,13 @@ test("a page of the shared store counts its damaged instances, and the look for 
   await assert.rejects(service.searchProcessInstances({ processInstanceId: "cut" }));
 });
 
-test("a mistake in the program passes over no instance, since it would make every record look damaged", async () => {
-  const mistake = new RangeError("a mistake in a decoder");
-  const mistaken = new PostgresqlProcessInstanceRepository({ query: async () => ({ rows: [Object.defineProperty(row(1, "a"), "source_sha256", { get: () => { throw mistake; } })] }) } as never);
-  await assert.rejects(mistaken.search({ limit: 10 }, () => assert.fail("passed over")), mistake);
+test("a mistake in the program passes over its instance alone and is not told as damage, and fails the look for exactly this one", async () => {
+  const mistaken = new PostgresqlProcessInstanceRepository({ query: async () => ({ rows: [row(2, "b"), Object.defineProperty(row(1, "a"), "source_sha256", { get: () => { throw mistake; } })] }) } as never);
+  const reported: unknown[] = [];
+  const service = new ProcessInstanceSearchService(mistaken, ({ diagnosis, processInstanceId, cause }) => { reported.push([diagnosis, processInstanceId, cause]); });
+  const { instances, unnamed } = await service.searchProcessInstances({});
+  assert.deepEqual([instances.map(({ processInstanceId }) => processInstanceId), unnamed, reported], [["b"], 1, [[FailureDiagnosis.RecordNotUnderstood, "a", mistake]]]);
+  await assert.rejects(service.searchProcessInstances({ processInstanceId: "a" }), mistake);
 });
 
 test("a row whose key is no text is told by its bytes", async () => {

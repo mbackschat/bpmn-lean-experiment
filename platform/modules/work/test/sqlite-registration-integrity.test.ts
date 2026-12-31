@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { SqliteWorkRepository } from "@bpmn-lean/platform-work";
+import { SqliteWorkRepository, WorkRepositoryStoredValueError } from "@bpmn-lean/platform-work";
+
+import { mistake, withMistakeAt } from "../../../contracts/test/support/mistaken-decoder.ts";
 
 test("an exact duplicate confirmed registration is retained", async () => {
   await withRepository(async (repository) => {
@@ -88,10 +90,11 @@ test("a readable registration that contradicts its confirmed start is refused li
     const contradicting = await repository.replayConfirmed(confirmedPublication("wrong"));
     assert.match(String(contradicting?.damage), /contradicts its confirmed start/u);
     assert.equal(contradicting?.held?.locator, "another");
-    repository.refuse("wrong", contradicting?.damage);
+    repository.refuse("wrong", new TypeError("contradicts its confirmed start"));
     await assert.rejects(repository.getProcessRegistration("wrong"), /contradicts its confirmed start/u);
     assert.deepEqual((await repository.listNonclosed(10)).map(({ instance }) => instance.processInstanceId), ["sound"]);
     assert.deepEqual((await repository.listUnreadable()).map(({ processInstanceId }) => processInstanceId), ["wrong", "cut"]);
+    assert.ok((await repository.listUnreadable())[0]!.cause instanceof WorkRepositoryStoredValueError, "whatever class refused it, its record is what is wrong");
 
     database.exec("BEGIN EXCLUSIVE");
     await assert.rejects(repository.replayConfirmed(confirmedPublication("sound")), { code: "ERR_SQLITE_ERROR", errcode: 5 });
@@ -102,13 +105,15 @@ test("a readable registration that contradicts its confirmed start is refused li
   }
 });
 
-test("a mistake while a registration is decoded is not told as damage", async (t) => {
+test("a mistake while one registration is decoded leaves it alone out of the list, and fails who asks for it", async () => {
   await withRepository(async (repository) => {
-    await repository.recordConfirmedProcessInstance(confirmedPublication("sound"));
-    const mistake = new RangeError("a mistake in a decoder");
-    t.mock.method(JSON, "stringify", () => { throw mistake; });
-    await assert.rejects(repository.listUnreadable(), mistake);
-    await assert.rejects(repository.listNonclosed(1), mistake);
+    for (const id of ["first", "hit", "last"]) await repository.recordConfirmedProcessInstance(confirmedPublication(id));
+    await withMistakeAt("hit", async () => {
+      assert.deepEqual((await repository.listNonclosed(2)).map(({ instance }) => instance.processInstanceId), ["first", "last"]);
+      assert.deepEqual(await repository.listUnreadable(), [{ processInstanceId: "hit", cause: mistake }]);
+      await assert.rejects(repository.getProcessRegistration("hit"), mistake);
+    });
+    assert.deepEqual(await repository.listUnreadable(), []);
   });
 });
 
