@@ -434,7 +434,6 @@ export function IncidentsOverview({
   const urgent = mayLoseSteps(losses);
   const unknownSection = <UnknownInstancesSection view={unknown} releases={instanceReleases} {...opening} />;
   const isEmpty = incidents.length === 0 && unsupported.length === 0 && held.length === 0 && untaken === null && waiting === null;
-  const hasNone = find === undefined && (shown || !loading) && error === null && isEmpty && unread === null && lostRecords === null && !tellsFailingInstance(failing) && !tellsSignal(failing) && !tellsStandingEngine(failing) && !tellsUnansweredMessage(failing) && scarceWaitingRoom(failing) === null && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search);
   const lossesSection = <HistoryLossesSection view={losses} {...opening} />;
   return (
     <section className={styles.panel} data-ui="incident-collection" aria-labelledby="current-incidents-heading">
@@ -472,10 +471,9 @@ export function IncidentsOverview({
       <LostRecords count={lostRecords} entries="incidents, held steps, untaken steps and waiting steps may be missing here">{lostTaskRecords === null ? lossHelp : null}</LostRecords>
       <LostRecords count={lostTaskRecords} entries="tasks may be missing on the Work page">{lossHelp}</LostRecords>
       {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps, untaken steps and waiting steps" />}
-      {hasNone
+      {find === undefined && (shown || !loading) && error === null && isEmpty && unread === null && lostRecords === null && !tellsFailingInstance(failing) && !tellsSignal(failing) && !tellsStandingEngine(failing) && !tellsUnansweredMessage(failing) && scarceWaitingRoom(failing) === null && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
         ? <p className={styles.empty}>{aged === null && oldSinceEpochMs === null ? "No current incidents." : "There were no incidents then."}</p>
         : null}
-      {hasNone ? <NoUnansweredMessages view={failing} /> : null}
       {tellsForeignEngine(engine) ? <EnginePopulationSection view={engine} /> : null}
       {tellsUnrecordedInstance(search) ? <InstanceSearchSection view={search} /> : null}
       {tellsUnknownInstance(unknown) ? unknownSection : null}
@@ -497,8 +495,8 @@ export function IncidentsOverview({
       {unsupported.length === 0 ? null : <UnsupportedIncidents entries={unsupported} />}
       <CheckedInstances sinceEpochMs={askedSinceEpochMs} />
       {tellsUnrecordedInstance(search) ? null : <InstanceSearchSection view={search} />}
-      {hasNone ? null : <NoUnansweredMessages view={failing} />}
       {tellsForeignEngine(engine) ? null : <EnginePopulationSection view={engine} />}
+      <NoUnansweredMessages view={failing} />
     </section>
   );
 }

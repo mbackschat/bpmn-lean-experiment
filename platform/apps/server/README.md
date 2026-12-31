@@ -284,6 +284,29 @@ Only the answer that this Workflow was not found counts as not found. A failed c
 
 On the web page, a new start ID is a reload and a new start. The row of the old start stays and does no harm. Never delete or change it.
 
+## An instance that does not answer
+
+The Incidents page names an instance that did not answer when the engine asked it for a Message. While it stays silent, every such Message to its version is refused, also those for other instances. **Terminate one last:** its work is then lost, and nothing brings it back.
+
+1. **Did a release just change?** Then go on with step 2 at once. Otherwise wait first: after a start of the engine Workers a healthy instance can take an hour or longer to answer. It answers again once its own page shows its status. The line on the Incidents page changes only when the engine asks it the next time, as with the next such Message.
+2. **Look for the cause.** The same page may name the instance under "Steps the engine fails to carry out", with the reason. If not, read the log of the engine Worker since its last start. An older line may come from a release that runs no more, and only instances that were asked have one.
+
+   | The line says | What it means | What to do |
+   |---|---|---|
+   | `Nondeterminism error` | The present release cannot continue an instance. The line has only a Run ID: search Temporal for it, and the memo of the Workflow there names the Process instance. | Step 3 |
+   | `ran out while others were rebuilt` | The instance waits for its turn. | Wait. |
+   | `An instance takes longer to be rebuilt from its history than its Workflow Task may last` | It can still answer [after some minutes](../../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#one-rebuild-at-a-time). The line has the Workflow ID. | Wait. Only if the log names the same instance again and again for hours, terminate it as in step 4. |
+   | another error | | Terminate nothing. Ask whoever maintains the engine. |
+   | nothing of the instance | It probably waits for its turn. | Terminate nothing, and wait. |
+
+3. **Was the release changed at any time since the instance began?** Then terminate none, however many there are, and go back to the release before. If the change also changed the database of the platform, its servers need [the copy from before](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#putting-back-product-2s-database).
+   1. Stop all engine Workers of the present release.
+   2. Put the servers of the release before in place.
+   3. Start the engine Workers of the release before. Never run both at once.
+
+   An instance that the present release has begun may then fail in its turn.
+4. **Was it never changed, and does the log have the error of step 2 for this instance?** Then somebody who runs Temporal can terminate its Workflow there. Use Terminate and not Cancel, which such an instance does not answer. Others may stand behind it, since a refusal names only the first: if the next one names another instance, terminate no more and ask whoever maintains the engine.
+
 ## The keys of called instances
 
 In local mode the server asks the engine every 30 seconds, for the first time 30 seconds after its start, for the [business keys](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys) of the instances that the open ones call. It keeps those keys and nothing else of the steps.

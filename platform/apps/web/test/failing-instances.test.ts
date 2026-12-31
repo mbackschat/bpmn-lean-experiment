@@ -25,7 +25,7 @@ const render = (view: View, openInstance?: (id: string) => void): string =>
 test("a line tells the Process, the reason, since when and the instance, and the section what helps", () => {
   const html = render({ instances: [line()], unnamed: 0, more: false }, () => undefined);
   for (const text of ["<code>Order</code> version 3", "The engine failed at this step at least five times in a row.", "2026-12-28T00:00:00.000Z",
-    "Open Process instance order-1", "goes on once the engine is repaired", "Cancel Process does not reach them", "can only be ended in Temporal", "Which step it is cannot be told"]) {
+    "Open Process instance order-1", "goes on once the engine is repaired", "Cancel Process does not reach them", "can only be terminated in Temporal, and its work is then lost. If the release was changed at any time since the instance began, terminate none: go back to the release before.", "Which step it is cannot be told"]) {
     assert.ok(html.includes(text), text);
   }
   assert.doesNotMatch(html, /There are more|cannot name/u);
@@ -44,7 +44,7 @@ test("an instance whose start is not confirmed is named and cannot be opened, fo
   const html = render({ instances: [line({ start: true })], unnamed: 0, more: false }, () => undefined);
   assert.match(html, /<code>order-1<\/code>, whose start is not confirmed/u);
   assert.match(html, /a new start would give a second one/u);
-  assert.match(html, /Ending it in Temporal is no way out/u);
+  assert.match(html, /Terminating it in Temporal is no way out/u);
   assert.doesNotMatch(html, /<button/u);
 });
 

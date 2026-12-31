@@ -16,7 +16,11 @@ export const failingReasonText: Readonly<Record<FailingInstanceReason, string>> 
   otherRelease: "The engine failed at this step at least five times in a row. The first time, its release could not continue what an earlier one began.",
 };
 
-const heading = "Steps the engine fails to carry out";
+export const failingStepsHeading = "Steps the engine fails to carry out";
+const heading = failingStepsHeading;
+
+/** Said wherever the page tells that an instance can be terminated, since each one that a change of the release broke can be saved. */
+export const keepAfterChange = "If the release was changed at any time since the instance began, terminate none: go back to the release before.";
 
 export type FailingInstancesView = PartView<PublicFailingInstances>;
 
@@ -48,10 +52,11 @@ export function FailingInstancesSection({ view, openInstance }: Readonly<{ view:
       <p>
         These Process instances stand still, and Cancel Process does not reach them. The engine tries each step again by itself,
         at the latest after ten minutes, so an instance goes on once the engine is repaired. The log of the engine Worker tells the cause.
-        Which step it is cannot be told, since only the instance knows it. Until then, an instance can only be ended in Temporal.
+        Which step it is cannot be told, since only the instance knows it. Until then, an instance can
+        only be terminated in Temporal, and its work is then lost. {keepAfterChange}
       </p>
       <p>
-        An instance whose start is not confirmed goes on too, so a new start would give a second one. Ending it in Temporal is no way out:
+        An instance whose start is not confirmed goes on too, so a new start would give a second one. Terminating it in Temporal is no way out:
         its start can then stay open for good.
       </p>
       {instances.length === 0 ? null : (

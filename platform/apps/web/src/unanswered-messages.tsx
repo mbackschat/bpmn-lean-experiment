@@ -2,6 +2,7 @@ import { unansweredMessagesShown } from "@bpmn-lean/platform-contracts";
 import type { PublicToldMessage, PublicUnansweredMessage } from "@bpmn-lean/platform-contracts";
 
 import styles from "./failing-instances.module.css";
+import { failingStepsHeading, keepAfterChange } from "./failing-instances.tsx";
 import type { FailingInstancesView } from "./failing-instances.tsx";
 import { Instant, NamedInstance, ProcessVersion, isSignalShown } from "./named-instance.tsx";
 
@@ -66,39 +67,41 @@ export function UnansweredMessagesSection({ view, openInstance }: Readonly<{ vie
   );
 }
 
-/** In this order, since a healthy instance looks like a broken one for a while, and after a change of the release each broken one can be saved. */
+/** In this order, since a healthy instance looks like a broken one for a while and work that is lost stays lost. The README tells the rest, so that these stay short. */
 function WhatToDo() {
   return (
-    <ol>
-      <li>
-        First wait. After a new start of the engine Workers a healthy instance can take an hour or longer to answer. Once its page shows its status, it answers
-        again. Its line here changes only when the engine asks it the next time, as with the next such Message.
-      </li>
-      <li>
-        If its page still shows none, read the log of the engine Worker. A line with “Nondeterminism error” says that the present release cannot continue an
-        instance. Search Temporal for the Run ID of that line: the memo of the Workflow there names the instance.
-      </li>
-      <li>
-        If the release was changed, end no instance. Go back to the release before: stop all engine Workers of the present one, then start those of the one before.
-        Never run both at once. If the new one changed the database, the servers of the one before need the copy from before the change. An instance that the
-        present release has begun may then fail in its turn.
-      </li>
-      <li>
-        Only if the release was not changed and such a line names this one instance alone, somebody who runs Temporal can end it there. Its work is then lost.
-      </li>
-    </ol>
+    <>
+      <ol>
+        <li>
+          Wait, unless the release was just changed. After a start of the engine Workers a healthy instance can take an hour or longer. Once its page shows its
+          status, it answers again.
+        </li>
+        <li>
+          Look for it under “{failingStepsHeading}”, then in the log of the engine Worker since its last start. “Nondeterminism error” there means that the
+          present release cannot continue an instance.
+        </li>
+        <li>{keepAfterChange}</li>
+        <li>
+          Only if it never was, and the log has that error for this instance, somebody who runs Temporal can terminate it. Its work is then lost, and others may
+          stand behind it.
+        </li>
+      </ol>
+      <p>With any other line, or none, terminate nothing. The README of the server tells more under “An instance that does not answer”.</p>
+    </>
   );
 }
 
-/** That the engine knows of no such refusal and since when, `null` where it knows of one or tells nothing. A line may have gone with the last count, so an empty list calms nobody who was told to look here. */
+/**
+ * That the engine knows of no such refusal and since when, `null` where it knows of one or tells nothing. It gives no advice: a Message that was
+ * refused before may have been sent again since, and once more would deliver it twice.
+ */
 export function NoUnansweredMessages({ view }: Readonly<{ view: FailingInstancesView }>) {
   if (view === null || view === "unknown") return null;
   const { unansweredMessages, unansweredSince } = view.engine.ingress;
   if (unansweredSince === null || unansweredMessages.length > 0) return null;
   return (
     <p data-ui="no-unanswered-messages">
-      The engine has refused no Message because of a silent instance since <Instant at={unansweredSince} />, and does not know what was before. If somebody was told of
-      such a refusal, let them send the Message once more, then look here again.
+      Since <Instant at={unansweredSince} /> the engine refused no Message because an instance did not answer. Earlier refusals are not listed.
     </p>
   );
 }

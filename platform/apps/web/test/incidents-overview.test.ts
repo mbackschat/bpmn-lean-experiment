@@ -52,11 +52,13 @@ test("an engine that soon takes no waiting instance is told first, and stopped i
   assert.ok(0 < unanswered.indexOf("Messages refused because") && unanswered.indexOf("Messages refused because") < unanswered.indexOf("Charge"));
   assert.doesNotMatch(render({ failing: { ...scarce, engine: { ...engine, ingress: { ...engine.ingress, unansweredMessages: refused, unansweredSince: past } } } }), /No current incidents\./u);
   const none = { ...scarce, engine: { ...engine, ingress: { ...engine.ingress, unansweredMessages: [], unansweredSince: past } } };
-  assert.match(render({ failing: none }), /No current incidents\.<\/p><p[^>]*>The engine has refused no Message because of a silent instance since <time[^>]*>[^<]*<\/time>, and does not know what was before\./u);
-  const busy = render({ failing: none, incidents: [incident] });
-  assert.ok(0 < busy.indexOf("Charge") && busy.indexOf("Charge") < busy.indexOf("has refused no Message"));
+  assert.match(render({ failing: none }), /No current incidents\./u);
+  for (const incidents of [[], [incident]]) {
+    // The fact alone: a Message that was refused before may have been sent again since, and once more would deliver it twice.
+    assert.match(render({ failing: none, incidents }), /<p[^>]*>Since <time[^>]*>[^<]*<\/time> the engine refused no Message because an instance did not answer\. Earlier refusals are not listed\.<\/p><\/section>$/u);
+  }
   for (const over of [{ unansweredSince: null }, { unansweredMessages: [{ ...refused[0], answered: past }] }]) {
-    assert.doesNotMatch(render({ failing: { ...none, engine: { ...engine, ingress: { ...none.engine.ingress, ...over } } } }), /has refused no Message/u);
+    assert.doesNotMatch(render({ failing: { ...none, engine: { ...engine, ingress: { ...none.engine.ingress, ...over } } } }), /the engine refused no Message/u);
   }
   const html = render({ failing: { ...scarce, instances: failing.instances }, stopped, incidents: [incident] });
   const places = ["The engine soon takes no further waiting instance", "Charge", "Steps the engine fails to carry out", "Stopped Process instances", "Signals that did not reach everybody", "Signals that failed at their receiver"].map((text) => html.indexOf(text));
