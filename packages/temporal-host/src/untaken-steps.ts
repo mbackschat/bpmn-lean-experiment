@@ -109,7 +109,8 @@ function calledProcessId({ id, definition }: WaitView): string | null {
  * the chain runs no more, and is asked only when there is something to tell. An answer is `null` where it was incomplete.
  *
  * A step that gave its slot back waits anew or has no Activity, so there the instance's word counts (`HostSnapshot.slots`), but
- * for as many of the handler's steps as may have been taken by then. Its new Activity counts attempts from 1 again, so the
+ * for as many of the handler's steps as may have been taken by then. Where a Worker had the step to the last, the instance does not
+ * know that it is untaken, and the server's word counts as for any other. Its new Activity counts attempts from 1 again, so the
  * instance also tells whether a Worker had it before. Where the server leaves open which steps of a handler wait, as many as
  * can be are told as such, since of one of them its handler may have acted.
  */
@@ -118,7 +119,7 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
   if (first === null) return { known: false, untaken: [] };
   let known = first.every(({ stand }) => stand !== PendingStand.Unknown);
   const candidates = first.filter((step) => step.stand === PendingStand.Waiting && nowMs - waitsSinceMs(step) >= untakenAfterMs);
-  if (candidates.length === 0 && givenBack.length === 0) return { known, untaken: [] };
+  if (candidates.length === 0 && givenBack.every(({ sinceMs }) => sinceMs === null)) return { known, untaken: [] };
   const second = await again();
   if (second === undefined) return { known: true, untaken: [] };
   if (second === null) return { known: false, untaken: [] };
@@ -140,6 +141,8 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
   }
   /** By queue, the steps that gave a slot back; only the `certain` ones have that queue for sure. */
   const returned = new Map<string, { readonly sinceMs: number; readonly taken: boolean; readonly certain: boolean }[]>();
+  /** By queue, how many steps gave a slot back that a Worker had to the last. */
+  const unanswered = new Map<string, number>();
   const open = new Map<string, { readonly handler: HandlerKey | null; readonly elements: UntakenElement[] }>();
   for (const wait of view?.openWaits ?? []) {
     const work = hostWork(wait);
@@ -161,7 +164,11 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
     const back = givenBack.find(({ occurrence }) => sameOccurrence(occurrence, wait.id));
     if (back === undefined) continue;
     // So such a step counts only where the server shows an Activity of it.
-    for (const at of scripts === null ? [queue] : [queue, scripts]) returned.set(at, [...returned.get(at) ?? [], { ...back, certain: scripts === null }]);
+    const { sinceMs, taken: had } = back;
+    for (const at of scripts === null ? [queue] : [queue, scripts]) {
+      if (sinceMs === null) unanswered.set(at, (unanswered.get(at) ?? 0) + 1);
+      else returned.set(at, [...returned.get(at) ?? [], { sinceMs, taken: had, certain: scripts === null }]);
+    }
   }
   const untaken: UntakenSteps[] = [];
   for (const at of new Set([...waiting.keys(), ...returned.keys()])) {
@@ -183,9 +190,11 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
     const still = Math.max(unmoved.length, surely.length);
     // Those that waited shortest, so that the time told is not too early.
     const had = still === 0 ? [] : back.filter((step) => step.taken).map(({ sinceMs }) => sinceMs).slice(-still);
+    const alone = unmoved.slice(had.length);
+    const called = alone.splice(Math.max(0, alone.length - (unanswered.get(at) ?? 0)));
     for (const [reason, count, since] of [
-      [UntakenReason.NotTaken, still - had.length, [...unmoved.slice(had.length), ...surely.filter((step) => !step.taken).map(({ sinceMs }) => sinceMs)]],
-      [UntakenReason.NextAttemptNotTaken, later.length + had.length, [...later, ...had]],
+      [UntakenReason.NotTaken, still - had.length - called.length, [...alone, ...surely.filter((step) => !step.taken).map(({ sinceMs }) => sinceMs)]],
+      [UntakenReason.NextAttemptNotTaken, later.length + had.length + called.length, [...later, ...had, ...called]],
       [UntakenReason.NotBegun, notBegun.length, notBegun],
     ] as const) {
       if (count === 0) continue;

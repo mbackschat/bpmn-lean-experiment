@@ -14,6 +14,9 @@ export const invalidRequestType = "TemporalInvalidArgument";
 /** The type of the failure of a Script's attempt that got no process (`ScriptNotBegun`), since Temporal takes an error's name for it. */
 export const scriptNotBegunType = "ScriptNotBegun";
 
+/** The type of the failure by which a Worker gives a step back whose handler does not answer (`handler-errors.ts`). */
+export const unansweredType = "HandlerUnanswered";
+
 /** Repeats every failure but one that is final by itself. */
 export const transportRetry = retryPauses satisfies NonNullable<ActivityOptions["retry"]>;
 

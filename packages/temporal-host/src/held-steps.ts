@@ -188,7 +188,7 @@ export function openedLine({ line }: CarriedHolds, view: HostView): Line {
   return new Map(line.map(([place, atMs, sinceMs, handlerErrors]) => {
     const entry = worked[place];
     if (entry === undefined) throw new TypeError("an effect in the line names no open work");
-    return [entry[0].key, { atMs, back: sinceMs === null ? null : { sinceMs, handlerErrors } }];
+    return [entry[0].key, { atMs, back: sinceMs === null && handlerErrors === null ? null : { sinceMs, handlerErrors } }];
   }));
 }
 

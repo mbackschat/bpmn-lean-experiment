@@ -136,8 +136,8 @@ export type ToldHeldStep = HeldStep & { readonly script?: true };
 
 /**
  * The holds a chain hands its next Run, and the effects that wait for a slot (`effect-slots.ts`): `open` and `line` name the work
- * of each by its place in the state's work, whose keys `keys` digests. No work is in both. `sinceMs` is `null` for an effect that
- * gave no slot back, and `handlerErrors` for one no Worker ever took.
+ * of each by its place in the state's work, whose keys `keys` digests. No work is in both. `sinceMs` and `handlerErrors` are what
+ * a returned slot left (`Returned`), both `null` for an effect that gave none back.
  */
 export interface CarriedHolds {
   readonly issued: number;
@@ -222,10 +222,11 @@ export interface HostSnapshot {
   /** The open instance's held steps, in the order they were held. */
   readonly holds: readonly ToldHeldStep[];
   /**
-   * How many of the open instance's service steps wait for a slot, and those that gave one back because no Worker took them,
-   * each since when, and whether one took an attempt before that. They may have another slot now or wait (`effect-slots.ts`).
+   * How many of the open instance's service steps wait for a slot, and those that gave one back: each since when no Worker took
+   * it, `null` where one had it to the last and got no answer from its handler, and whether one took an attempt before that. They
+   * may have another slot now or wait (`effect-slots.ts`).
    */
-  readonly slots: { readonly waiting: number; readonly givenBack: readonly { readonly occurrence: OccurrenceId; readonly sinceMs: number; readonly taken: boolean }[] };
+  readonly slots: { readonly waiting: number; readonly givenBack: readonly { readonly occurrence: OccurrenceId; readonly sinceMs: number | null; readonly taken: boolean }[] };
   /**
    * What keeps the Workflow of an instance that ended or halted, `null` when nothing does or the instance is still open:
    * how many Signals it threw that the population ingress has not settled, and the earliest revision that threw one.

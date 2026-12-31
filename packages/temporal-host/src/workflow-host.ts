@@ -89,7 +89,7 @@ import {
   type ActivityOptions,
 } from "@temporalio/workflow";
 
-import { effectActivityOptions, refusableRetry, scriptActivityOptions } from "./activity-retry.js";
+import { effectActivityOptions, refusableRetry, scriptActivityOptions, unansweredType } from "./activity-retry.js";
 import {
   ArrivalKind,
   applyInput,
@@ -134,7 +134,7 @@ import {
   type RunUsage,
 } from "./capacity.js";
 import { InputOrigin, answerIn, derivedRefusal, heldOf, judgeCommitted, noCarry, startBound, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type PopulationOrigin } from "./chain-candidate.js";
-import { givenBack, lend, linedUp, loanTerms, slotsOf, type Line, type Loan, type LoanTerms } from "./effect-slots.js";
+import { LoanEnd, givenBack, lend, linedUp, loanTerms, slotsOf, type EndedLoan, type Line, type Loan, type LoanTerms } from "./effect-slots.js";
 import { arrivalCause, carriedHolds, changesHeld, heldStepChanged, heldSteps, noHolds, openedHolds, openedLine, malformedRelease, readsAsRelease, releasedWork, rememberedReceipt, stillHeld, usableAnswer, withHold, withoutHold, type HoldCause, type Holds } from "./held-steps.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
 import { allAnswered, awaitsRoom, dueOffers, firstAgain, handedBack, noOffers, offerPauseMs, offered, timersPerRun, waitingAt } from "./emit-offers.js";
@@ -239,6 +239,23 @@ export function effectFailureCause(error: unknown): HoldCause {
     case unsupportedScriptFormat: return { reason: HoldReason.ScriptLanguage, received: HoldReceived.None };
     default: return { reason: HoldReason.StepFailed, received: HoldReceived.Failure };
   }
+}
+
+/**
+ * What an Activity left that its Worker ended because the handler did not answer (`handler-errors.ts`), `null` for any other end. The
+ * server takes such an end from the attempt that is under way alone, so none is once the Workflow hears of it.
+ */
+export function unanswered(error: unknown): { readonly handlerErrors: number } | null {
+  const end = error instanceof ActivityFailure ? error.cause : undefined;
+  if (!(end instanceof ApplicationFailure) || end.type !== unansweredType) return null;
+  return { handlerErrors: attemptRecord(end.details?.[0])?.handlerErrors ?? 0 };
+}
+
+/** How the loan of a slot ended with the Activity that failed with `error`, `null` where the step has an end of its own. */
+function endedLoan(error: unknown): EndedLoan | null {
+  const [untook, silent] = [untaken(error), unanswered(error)];
+  if (untook !== null) return { by: LoanEnd.Untaken, ...untook };
+  return silent === null ? null : { by: LoanEnd.Unanswered, ...silent };
 }
 
 /**
@@ -796,12 +813,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       },
       // Temporal retries every other failure (`transportRetry`).
       (error) => {
-        const left = untaken(error);
-        if (left !== null) {
+        const end = endedLoan(error);
+        if (end !== null) {
           effects.delete(request.key);
-          line = new Map(line).set(request.key, givenBack(line.get(request.key), loan, Date.now(), left.handlerErrors));
+          line = new Map(line).set(request.key, givenBack(line.get(request.key), loan, Date.now(), end));
           reconciled = -1;
-          // Progress, or a Run whose steps nobody serves would write these Events without ever continuing as new.
+          // Progress, or a Run whose steps nobody serves or answers would write these Events without ever continuing as new.
           taken += 1;
           return;
         }

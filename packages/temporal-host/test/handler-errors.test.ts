@@ -14,16 +14,17 @@ import type { EffectResult } from "../src/port.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { createEffectActivities } = await load("effect-activities") as typeof import("../src/effect-activities.ts");
-const { attemptBeatMs, handlerErrorBudget, handlerTimeoutMs } = await load("handler-contract") as typeof import("../src/handler-contract.ts");
+const { attemptBeatMs, handlerErrorBudget, handlerTimeoutMs, longestAttemptMs } = await load("handler-contract") as typeof import("../src/handler-contract.ts");
 
-const { effectActivityOptions } = await load("activity-retry") as typeof import("../src/activity-retry.ts");
+const { effectActivityOptions, unansweredType } = await load("activity-retry") as typeof import("../src/activity-retry.ts");
 const { heartbeatTimeout: heartbeatTimeoutMs } = effectActivityOptions;
+const { loanTerms: { longMs } } = await load("effect-slots") as typeof import("../src/effect-slots.ts");
 
 const success = { kind: "success", outputs: [] } as unknown as EffectResult;
 const request = { key: "k", occurrence: { processInstanceId: "W", elementId: "S", activation: 1 }, protocol: "p", operation: "o", arguments: [], failures: 0 };
 
-/** One Activity that runs `handler`: each `attempt` gets what the one before it left, and tells its answer or its error. */
-function activity(handler: EffectHandler, left?: unknown, before?: number, timeoutMs?: number) {
+/** One Activity that runs `handler`: each `attempt` gets what the one before it left, `agedMs` after the first one was due, and tells its answer or its error. */
+function activity(handler: EffectHandler, left?: unknown, before?: number, timeoutMs?: number, agedMs = 0) {
   const { executeEffect } = createEffectActivities({ handler, ...(timeoutMs === undefined ? {} : { timeoutMs }) });
   const logged: { readonly message: string; readonly meta: Readonly<Record<string, unknown>> }[] = [];
   const note = (message: string, meta = {}): void => { logged.push({ message, meta }); };
@@ -31,7 +32,7 @@ function activity(handler: EffectHandler, left?: unknown, before?: number, timeo
   const logger = { log: quiet, trace: quiet, debug: quiet, info: quiet, warn: note, error: note };
   let heartbeatDetails = left;
   const attempt = async (during: (environment: MockActivityEnvironment) => void = quiet) => {
-    const environment = new MockActivityEnvironment({ heartbeatDetails }, { logger });
+    const environment = new MockActivityEnvironment({ heartbeatDetails, scheduledTimestampMs: 1_000, currentAttemptScheduledTimestampMs: 1_000 + agedMs }, { logger });
     environment.on("heartbeat", (details: unknown) => { heartbeatDetails = JSON.parse(JSON.stringify(details)); });
     const outcome = environment.run(executeEffect, request, before).then((answer) => answer.kind as string, (error: unknown) => error);
     during(environment);
@@ -212,6 +213,45 @@ test("a handler that waits by the SDK's own functions is ended with its time, an
   for (const outcome of await attempts(run, 4)) assert.match(String(outcome), /did not answer within/u);
   await new Promise((resolve) => setImmediate(resolve));
   assert.ok(ended.length === 4 && ended.every((error) => error instanceof CancelledFailure));
+});
+
+/** Whether `outcome` ends its Activity for the Workflow to take the step back, and the count of errors it brings then. */
+const returned = (outcome: unknown): readonly [boolean, unknown] => {
+  assert.ok(outcome instanceof ApplicationFailure, String(outcome));
+  assert.match(outcome.message, /did not answer within/u);
+  return [outcome.nonRetryable === true && outcome.type === unansweredType, outcome.details?.[0]];
+};
+
+test("a call that runs out of its time ends its Activity once that is an hour old, with the count of the handler's errors", async () => {
+  const hangs: EffectHandler = () => new Promise<never>(() => undefined);
+  const [young, old] = await Promise.all([longMs - 6, longMs - 5].map(async (agedMs) => attempts(activity(hangs, undefined, 3, 5, agedMs), 1)));
+  assert.deepEqual([returned(young![0]), returned(old![0])], [[false, undefined], [true, { handlerErrors: 3 }]]);
+  let calls = 0;
+  const mixed = activity(() => { calls += 1; return calls === 1 ? Promise.reject(new Error("own")) : new Promise<never>(() => undefined); }, undefined, 1, 5, longMs);
+  const [thrown, late] = await attempts(mixed, 2);
+  assert.equal((thrown as Error).message, "own", "an error is no lack of an answer, however old the Activity");
+  assert.deepEqual(returned(late), [true, { handlerErrors: 2 }]);
+});
+
+test("a handler that left details, or whose Activity somebody paused, keeps its Activity however old that is", async () => {
+  const leaves = activity((_request, { heartbeat: tell }) => { tell({ row: 1 }); return new Promise<never>(() => undefined); }, undefined, 0, 5, 9 * longMs);
+  assert.deepEqual(returned((await attempts(leaves, 1))[0]), [false, undefined], "a return would drop its details");
+  const paused = activity(() => new Promise<never>(() => undefined), undefined, 0, 5, 9 * longMs);
+  assert.deepEqual(returned((await attempts(paused, 1, (environment) => { environment.cancel("PAUSED"); }))[0]), [false, undefined], "another Activity would not be paused");
+});
+
+test("a call that may take a day has its day, and ends its Activity only when that is over", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+  const { executeEffect } = createEffectActivities({ handler: () => new Promise<never>(() => undefined), timeoutMs: longestAttemptMs });
+  let outcome: unknown = "under way";
+  void new MockActivityEnvironment().run(executeEffect, request).catch((error: unknown) => { outcome = error; });
+  const seen = async (ms: number): Promise<unknown> => {
+    t.mock.timers.tick(ms);
+    await new Promise((resolve) => setImmediate(resolve));
+    return outcome;
+  };
+  assert.equal(await seen(longestAttemptMs - 1), "under way");
+  assert.deepEqual(returned(await seen(1)), [true, { handlerErrors: 0 }]);
 });
 
 test("the Worker heartbeats by itself while a handler runs, with the count and the handler's last details, and no longer", async (t) => {

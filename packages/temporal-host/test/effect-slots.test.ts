@@ -7,7 +7,7 @@ import { effectFailedRunDue, effectOpen } from "./fixtures/host-views.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const slots = await load("effect-slots") as typeof import("../src/effect-slots.ts");
-const { givenBack, linedUp, loanTerms, slotsOf } = slots;
+const { LoanEnd, givenBack, linedUp, loanTerms, slotsOf } = slots;
 const { untakenAfterMs } = await load("untaken-steps") as typeof import("../src/untaken-steps.ts");
 const { hostWork } = await load("host-machine") as typeof import("../src/host-machine.ts");
 const { callerHistoryEvents } = (await load("capacity") as typeof import("../src/capacity.ts")).chainCapacity;
@@ -58,14 +58,18 @@ test("a stream of new steps does not keep one that gave its slot back waiting fo
 
 test("a step is untaken since its first turn however late its slot came back, but for one that a Worker had meanwhile, whose errors stay counted", () => {
   const loan = (forMs: number, atMs: number): Loan => ({ forMs, atMs, again: false });
-  const first = givenBack(undefined, loan(shortMs, 1_000), 1_000 + shortMs + 5_000, null);
+  const untaken = (handlerErrors: number | null) => ({ by: LoanEnd.Untaken, handlerErrors });
+  const first = givenBack(undefined, loan(shortMs, 1_000), 1_000 + shortMs + 5_000, untaken(null));
   assert.deepEqual(first, { atMs: 1_000 + shortMs + 5_000, back: { sinceMs: 1_000, handlerErrors: null } });
   const again = loan(longMs, first.atMs);
-  assert.deepEqual(givenBack(first, again, first.atMs + 2 * longMs, null).back, first.back);
-  const taken = givenBack(first, again, first.atMs + longMs + 2_000, 2);
+  assert.deepEqual(givenBack(first, again, first.atMs + 2 * longMs, untaken(null)).back, first.back);
+  const taken = givenBack(first, again, first.atMs + longMs + 2_000, untaken(2));
   assert.deepEqual(taken.back, { sinceMs: first.atMs + 2_000, handlerErrors: 2 });
-  assert.deepEqual(givenBack(taken, again, first.atMs + 9 * longMs, null).back, taken.back);
-  assert.equal(givenBack(taken, again, first.atMs + 9 * longMs, 0).back?.handlerErrors, 2, "a Worker that was lost left no count");
+  assert.deepEqual(givenBack(taken, again, first.atMs + 9 * longMs, untaken(null)).back, taken.back);
+  assert.equal(givenBack(taken, again, first.atMs + 9 * longMs, untaken(0)).back?.handlerErrors, 2, "a Worker that was lost left no count");
+  const called = givenBack(first, again, 7 * longMs, { by: LoanEnd.Unanswered, handlerErrors: 1 });
+  assert.deepEqual(called, { atMs: 7 * longMs, back: { sinceMs: null, handlerErrors: 1 } }, "a Worker had it to the end, so it is not untaken");
+  assert.deepEqual(givenBack(called, loan(shortMs, 7 * longMs), 8 * longMs, untaken(null)).back, { sinceMs: 7 * longMs, handlerErrors: 1 }, "until nobody takes its next Activity");
 });
 
 test("the line keeps what is still asked for, and a step whose next run is due later does not count as waiting", () => {
@@ -75,6 +79,8 @@ test("the line keeps what is still asked for, and a step whose next run is due l
   assert.deepEqual([...linedUp(new Map(), effectOpen, [key], 9)], [[key, { atMs: 9, back: null }]]);
   assert.deepEqual(slotsOf(line, effectOpen, () => false, 9), { waiting: 1, givenBack: [{ occurrence: effectOpen.openWaits[0]!.id, sinceMs: 1, taken: false }] });
   assert.equal(slotsOf(line, effectOpen, (held) => held === key, 9).waiting, 0);
+  const called = new Map([[key, { atMs: 2, back: { sinceMs: null, handlerErrors: 0 } }]]);
+  assert.deepEqual(slotsOf(called, effectOpen, () => true, 9).givenBack, [{ occurrence: effectOpen.openWaits[0]!.id, sinceMs: null, taken: true }]);
   const later = hostWork(effectFailedRunDue.openWaits[0]!)!;
   assert.deepEqual([later.dueMs! - 1, later.dueMs!].map((nowMs) => slotsOf(new Map(), effectFailedRunDue, () => false, nowMs).waiting), [0, 1]);
 });

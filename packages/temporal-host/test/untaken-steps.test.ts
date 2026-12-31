@@ -162,6 +162,19 @@ test("a step that a Worker had before it gave its slot back never reads as one t
   assert.deepEqual(await told([true], [pending("1", { activity: "evaluateScript", taskQueue: scriptQueue("engine") })], [open("Ship", { protocol: scriptProtocol, operation: "javascript" })]), [[NextAttemptNotTaken, 1, old - 100]]);
 });
 
+test("a step that gave its slot back for lack of an answer is untaken only once nobody took its new Activity for five minutes, and reads as one that a Worker had", async () => {
+  const waits = [open("Ship"), open("Pack")];
+  const back = [{ occurrence: waits[0]!.id, sinceMs: null, taken: true }];
+  const told = async (first: readonly PendingStep[]) => (await readUntakenSteps(first, snapshot(waits, [], back), "engine", now, async () => first)).untaken
+    .map(({ reason, steps, sinceMs }) => [reason, steps, sinceMs]);
+  const { NotTaken, NextAttemptNotTaken } = UntakenReason;
+  assert.deepEqual(await told([]), [], "it waits for a slot");
+  assert.deepEqual(await told([pending("1", { scheduledAtMs: old + 1 })]), []);
+  assert.deepEqual(await told([pending("1")]), [[NextAttemptNotTaken, 1, old]]);
+  assert.deepEqual(await told([pending("1"), pending("2", { scheduledAtMs: old - 7 })]), [[NotTaken, 1, old - 7], [NextAttemptNotTaken, 1, old]], "one of the two, and the time told is not too early");
+  assert.deepEqual(await readUntakenSteps([], snapshot(waits, [], back), "engine", now, never), none, "and the server is not asked again for it alone");
+});
+
 const notBegun = (attempt: number, scheduledAtMs: number): PendingStep =>
   pending("1", { activity: "evaluateScript", taskQueue: scriptQueue("engine"), attempt, scheduledAtMs, notBegun: true });
 
