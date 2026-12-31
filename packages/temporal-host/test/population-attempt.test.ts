@@ -8,7 +8,7 @@ import { test } from "node:test";
 
 import { compareStrings } from "@bpmn-lean/kernel";
 import { ApplicationFailure } from "@temporalio/activity";
-import { QueryNotRegisteredError, ServiceError, type Client } from "@temporalio/client";
+import { ServiceError, type Client } from "@temporalio/client";
 import { MockActivityEnvironment } from "@temporalio/testing";
 
 import { queryClient } from "./fixtures/query-service.ts";
@@ -365,7 +365,7 @@ test("an instance whose replay fails did not answer, by that very error, which t
   environment.on("heartbeat", (details: unknown) => { notes.push(details); });
   await assert.rejects(environment.run(createPopulationActivities(() => 0).askReceivers as (given: unknown) => Promise<unknown>, { ...requests[0]![1] as object, openShards, silent: [] }),
     (error: unknown) => error instanceof ApplicationFailure && error.type === "NoAnswer" && error.nonRetryable !== true &&
-      error.cause instanceof QueryNotRegisteredError && error.cause.message.includes(noReplay) && error.message.startsWith(chainId(100)) && error.message.includes(noReplay));
+      error.cause instanceof Error && error.cause.name === "QueryNotRegisteredError" && error.cause.message.includes(noReplay) && error.message.startsWith(chainId(100)) && error.message.includes(noReplay));
   assert.equal((notes.at(-1) as { readonly silence?: { readonly workflowId: string } }).silence?.workflowId, chainId(100));
 });
 
