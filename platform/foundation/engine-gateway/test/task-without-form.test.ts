@@ -52,8 +52,8 @@ async function started(profile: string, body: string, initialVariables: readonly
     const observed = await work.observeOpenWork(at);
     return observed.status === "open" ? observed.openUserTasks.map(({ id }) => id) : [];
   };
-  const complete = async (taskId: Awaited<ReturnType<typeof open>>[number]) => {
-    const answer = await work.completeWork({ ...at, stimulus: { kind: "completeUserTaskInstance", commandId: `c${String(commands += 1)}`, taskId, submittedValues: [] } }, Infinity);
+  const complete = async (taskId: Awaited<ReturnType<typeof open>>[number], entered: Readonly<Record<string, string>> = {}) => {
+    const answer = await work.completeWork({ ...at, stimulus: { kind: "completeUserTaskInstance", commandId: `c${String(commands += 1)}`, taskId, submittedValues: Object.entries(entered).map(([name, value]) => ({ name, value: { kind: "string", value } })) } }, Infinity);
     return answer.kind === "semantic" ? answer.reason ?? answer.outcome : answer.kind;
   };
   const values = async (taskId: Awaited<ReturnType<typeof open>>[number], ...inputVariableNames: string[]) => {
@@ -66,7 +66,7 @@ async function started(profile: string, body: string, initialVariables: readonly
 for (const profile of [cib, standard]) {
   test(`${profile}: a task without entries is completed once`, async () => {
     const { tasks, open, complete } = await started(profile, process("P", straight("")));
-    assert.deepEqual(tasks, [{ elementId: "T", claimHindrance: null, expectedEntries: null }]);
+    assert.deepEqual(tasks, [{ elementId: "T", claimHindrance: null, expectedEntries: null, overwrittenEntries: [] }]);
     const [only, ...others] = await open();
     assert.ok(only !== undefined && others.length === 0);
     assert.equal(await complete(only), "committed");
@@ -88,7 +88,7 @@ for (const profile of [cib, standard]) {
     const { tasks, open, complete, refused } = await started(profile, process("P", straight(output, result)));
     assert.deepEqual(tasks, [{
       elementId: "T", claimHindrance: null,
-      expectedEntries: { names: ["Out"], standIns: profile === cib ? [{ from: "Out", to: "Result", isCovered: false }] : null },
+      expectedEntries: { names: ["Out"], standIns: profile === cib ? [{ from: "Out", to: "Result", isCovered: false }] : null }, overwrittenEntries: [],
     }]);
     const before = await open();
     assert.equal(await complete(before[0]!), CompletionRefusalReason.EntriesExpected);
@@ -128,7 +128,7 @@ for (const profile of [cib, "cibseven-2.2.0-scope-chain"]) {
   test(`${profile}: the item of a repeated task's results is expected of nobody, since the engine does not read it`, async () => {
     for (const isSequential of [true, false]) {
       const { tasks, open, complete } = await started(profile, process("P", collecting(isSequential)));
-      assert.deepEqual(tasks, [{ elementId: "T", claimHindrance: null, expectedEntries: null }]);
+      assert.deepEqual(tasks, [{ elementId: "T", claimHindrance: null, expectedEntries: null, overwrittenEntries: [] }]);
       assert.equal(await complete((await open())[0]!), "committed");
     }
   });
@@ -218,4 +218,41 @@ test("a definition says why nobody can claim a task, in whatever process of the 
     { reason: "severalGroups", always: true }, { reason: "severalFormFields", always: true },
     { reason: "assignee", always: false }, { reason: "candidateUsers", always: false }, noGroup,
   ]);
+});
+
+const copied = (from: string, to: string) => `<bpmn:dataOutputAssociation><bpmn:sourceRef>${from}</bpmn:sourceRef><bpmn:targetRef>${to}</bpmn:targetRef></bpmn:dataOutputAssociation>`;
+/** The content of a task with the Data Outputs `A` and `B`, these copies of them, in this order, and these output parameters. */
+const twoOutputs = (copies: string, written = "") => `${written === "" ? "" : `<bpmn:extensionElements><camunda:inputOutput>${written}</camunda:inputOutput></bpmn:extensionElements>`}
+  <bpmn:ioSpecification><bpmn:dataOutput id="A"/><bpmn:dataOutput id="B"/><bpmn:inputSet/><bpmn:outputSet><bpmn:dataOutputRefs>A</bpmn:dataOutputRefs><bpmn:dataOutputRefs>B</bpmn:dataOutputRefs></bpmn:outputSet></bpmn:ioSpecification>${copies}`;
+/** `T` with this content and `U` after it, which copies outputs of its own to `Far` and `Near` and so shows, as it opens, what these hold. */
+const followed = (inside: string) => process("P", `<bpmn:property id="Far"/><bpmn:property id="Near"/><bpmn:startEvent id="Start"/>${task("T", inside)}
+  ${task("U", twoOutputs(copied("SeenFar", "Far") + copied("SeenNear", "Near")).replaceAll('id="A"', 'id="SeenFar"').replaceAll('id="B"', 'id="SeenNear"').replaceAll(">A<", ">SeenFar<").replaceAll(">B<", ">SeenNear<"))}
+  <bpmn:endEvent id="End"/>${flow("Start", "T")}${flow("T", "U")}${flow("U", "End")}`);
+const writes = (name: string, text: string) => `<camunda:outputParameter name="${name}">${text}</camunda:outputParameter>`;
+
+test("an entry that something else of its task writes over is told by the definition, and is gone once the task is completed", async () => {
+  const [far, near] = [copied("A", "Far"), copied("B", "Near")];
+  const byB = { target: "Far", from: "B" };
+  const byParameter = { target: "Far", from: null };
+  for (const { inside, told, left } of [
+    { inside: twoOutputs(far + near), told: [], left: ["anna", "bert"] },
+    { inside: twoOutputs(far + near + copied("B", "Far")), told: [{ name: "A", by: [byB], hasOutputParameter: false }], left: ["bert", "bert"] },
+    { inside: twoOutputs(copied("B", "Far") + near + far), told: [], left: ["anna", "bert"] },
+    { inside: twoOutputs(far + copied("A", "Near") + near + copied("B", "Far")), told: [{ name: "A", by: [{ target: "Far", from: "B" }, { target: "Near", from: "B" }], hasOutputParameter: false }], left: ["bert", "bert"] },
+    { inside: twoOutputs(far + near, writes("Far", "fixed")), told: [{ name: "A", by: [byParameter], hasOutputParameter: true }], left: ["fixed", "bert"] },
+    { inside: twoOutputs(far + near, writes("Far", "${A}")), told: [], left: ["anna", "bert"] },
+    { inside: twoOutputs(far + near, writes("Far", "${B}")), told: [{ name: "A", by: [byParameter], hasOutputParameter: true }], left: ["bert", "bert"] },
+  ]) {
+    const { tasks, open, complete, values } = await started(standard, followed(inside));
+    assert.deepEqual(tasks[0]?.overwrittenEntries, told, inside);
+    assert.equal(await complete((await open())[0]!, { A: "anna", B: "bert" }), "committed", inside);
+    assert.deepEqual(await values((await open())[0]!, "SeenFar", "SeenNear"), [["SeenFar", left[0]], ["SeenNear", left[1]]], inside);
+  }
+});
+
+test("under CIB an entry stays as the variable of its name, so nothing is told to be written over", async () => {
+  const { tasks, open, complete, values } = await started(cib, followed(twoOutputs(copied("A", "Far") + copied("B", "Far"))));
+  assert.deepEqual(tasks[0]?.overwrittenEntries, []);
+  assert.equal(await complete((await open())[0]!, { A: "anna", B: "bert" }), "committed");
+  assert.deepEqual(await values((await open())[0]!, "A", "B", "Far"), [["A", "anna"], ["B", "bert"], ["Far", "bert"]]);
 });

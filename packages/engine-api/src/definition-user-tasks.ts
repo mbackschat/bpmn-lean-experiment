@@ -1,5 +1,5 @@
 /** What a definition says of its User Tasks and their open occurrences do not (`EngineUserTaskDetail`). */
-import { MultiInstanceOutputs, OutputContext, candidateSplit, elementActivity, elementHeader, valueSourceLiteral, workUser, type Program } from "@bpmn-lean/kernel";
+import { MappingDialect, MultiInstanceOutputs, OutputContext, candidateSplit, elementActivity, elementHeader, valueSourceLiteral, workUser, type Mapping, type Program } from "@bpmn-lean/kernel";
 
 import type { EngineUserTaskDetail } from "./open-waits.js";
 
@@ -22,6 +22,19 @@ export type EngineOutputCopy = Readonly<{
  */
 export type EngineExpectedEntries = Readonly<{ names: readonly string[]; standIns: readonly EngineOutputCopy[] | null }>;
 
+/**
+ * An entry whose value is kept nowhere as it was entered: whatever its task copies it to is written again behind that copy, and no
+ * output parameter that only reads it writes another place. Told only where the outputs read the submission alone
+ * (`OutputContext.Submission`), since elsewhere the entry stays as the variable of its name.
+ */
+export type EngineOverwrittenEntry = Readonly<{
+  name: string;
+  /** What each copy went to and which entry is copied there last, `null` where an output parameter writes it. */
+  by: readonly Readonly<{ target: string; from: string | null }>[];
+  /** Whether the task has an output parameter, whose expression could read the entry where the profile takes more than its plain name. */
+  hasOutputParameter: boolean;
+}>;
+
 type AssignmentFact = "assignee" | "candidateUsers" | "candidateGroups" | "formKey";
 
 export type EngineDefinitionUserTask = Readonly<{
@@ -32,6 +45,7 @@ export type EngineDefinitionUserTask = Readonly<{
   /** The facts that an expression gives as the task opens. */
   computed: readonly AssignmentFact[];
   expectedEntries: EngineExpectedEntries | null;
+  overwrittenEntries: readonly EngineOverwrittenEntry[];
 }>;
 
 /** Each User Task of the document once, in the program's order. */
@@ -57,9 +71,26 @@ export function definitionUserTasks(program: Program): readonly EngineDefinition
       ...assignmentOf(user),
       expectedEntries: names.length === 0 ? null
         : { names, standIns: item === null && program.options.outputContext === OutputContext.ActivityScope ? copies : null },
+      overwrittenEntries: program.options.outputContext === OutputContext.Submission ? overwrittenEntries(outputs, lastInto) : [],
     });
   }
   return [...tasks.values()];
+}
+
+/** `lastInto` has the place in `outputs` of the last one into each target. */
+function overwrittenEntries(outputs: readonly Mapping[], lastInto: ReadonlyMap<string, number>): readonly EngineOverwrittenEntry[] {
+  const hasOutputParameter = outputs.some(({ dialect }) => dialect === MappingDialect.IoParameter);
+  return [...new Set(outputs.flatMap(({ sources }) => sources))].flatMap((name) => {
+    const copies = outputs.filter(({ sources }) => sources.includes(name));
+    // An output parameter with the plain name of the entry in its expression has the same source as the copy.
+    const reads = new Set(copies.map(({ source }) => JSON.stringify(source)));
+    if (outputs.some(({ source, target }, index) => lastInto.get(target) === index && reads.has(JSON.stringify(source)))) return [];
+    const by = [...new Set(copies.map(({ target }) => target))].map((target) => {
+      const { dialect, sources } = outputs[lastInto.get(target)!]!;
+      return { target, from: dialect === MappingDialect.IoParameter ? null : sources[0] ?? null };
+    });
+    return [{ name, by, hasOutputParameter }];
+  });
 }
 
 function assignmentOf({ assignee, candidateUsers, candidateGroups, form }: NonNullable<ReturnType<typeof workUser>>): Pick<EngineDefinitionUserTask, "written" | "computed"> {

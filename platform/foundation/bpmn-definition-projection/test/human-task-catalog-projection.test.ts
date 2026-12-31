@@ -199,7 +199,8 @@ test("names a field that an action hides where no item is that field's alone", a
 
   assert.deepEqual(await project(copy("approvedAmount", "Property_CostCenter")), refused("approvedAmount"), "copied to two items");
   assert.deepEqual(await project(copy("costCenter", "Property_ApprovedAmount")), refused("approvedAmount"), "its item has a second writer");
-  assert.equal((await project(copy("costCenter", "Property_RiskFlags"))).kind, "catalog", "no action hides these fields");
+  assert.equal((await project(copy("costCenter", "Property_RiskFlags"))).kind, "catalog",
+    "no action hides these fields; that the first one is lost is told by the engine, which knows every output of the task");
   assert.equal((await project(copy("approvedAmount", "Property_CostCenter")
     .replace('"visibleForActions":["approve"]', '"visibleForActions":["approve","request-changes","abort"]'))).kind, "catalog", "every action shows it");
 });

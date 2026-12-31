@@ -61,6 +61,7 @@ import { heldBackWords } from "./pending-version-words.js";
 import { PendingVersions } from "./pending-versions.js";
 import { contentOf, deploymentsRunningOut, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
 import { claimNotices } from "./claim-notices.js";
+import { lostFieldRefusal, overwrittenEntryNotices } from "./overwritten-entries.js";
 import { recoverPendingRegistrations, type RegistrationRecoveryMemory } from "./definition-registration-recovery.js";
 
 // guard-exception(7): PLAN P1: the platform selects the human-work catalog by profile identity until the catalog property lands
@@ -199,6 +200,11 @@ export class DefinitionDeploymentService {
         const stored = await this.#repository.storedNumbers(processId);
         const plan = planNumber(content, asVersion, versions, stored);
         if (plan === null) throw new DefinitionNotRestorableError({ processId, version: asVersion! });
+        // One that the platform lost comes back whatever its form loses, since its instances run already.
+        const lostField = plan.restore !== null ? null : lostFieldRefusal(catalog.catalog, compilation.userTasks);
+        if (lostField !== null) {
+          return { status: DefinitionDeploymentStatus.Rejected, source, diagnostics: [catalogRejection(lostField).diagnostic], definition: undefined };
+        }
         // A version waits for a called process that is on its way. It is refused now for any other that does not fit: it would wait for good.
         // One that the platform lost is taken up as it is: the engine has it, with the versions it calls, and its instances run already.
         const processes = compilation.processes;
@@ -617,7 +623,7 @@ function catalogRejection(
 
 /** Everything told about a model, by its deployment and later with its version. */
 function modelNotices({ notices, userTasks }: Pick<DefinitionNoticesReading, "notices" | "userTasks">): readonly DefinitionNotice[] {
-  return [...notices.map(cloneNotice), ...claimNotices(userTasks)];
+  return [...notices.map(cloneNotice), ...claimNotices(userTasks), ...overwrittenEntryNotices(userTasks)];
 }
 
 function cloneNotice({ code, element, detail }: DefinitionNotice): DefinitionNotice {
