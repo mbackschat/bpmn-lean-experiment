@@ -21,7 +21,7 @@ import {
 import type { HeldStepReleaseNotice } from "./held-step-release.ts";
 import { IncidentActionOperation, retainedIncidentActionLabel } from "./incident-action-operation.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
-import { BusinessKeyLines, ListedStep } from "./listed-step.tsx";
+import { BusinessKeyLines, CalledInstance, ListedStep } from "./listed-step.tsx";
 import { scriptAttemptText } from "./script-end-texts.ts";
 import styles from "./held-steps.module.css";
 
@@ -193,7 +193,7 @@ function columnsFor(releases: HeldStepReleases, ask: (held: PublicHeldStep) => v
     cell: ({ hostingInstance, heldStep: { id: { occurrence } }, stepName, mayBeOver }) => (
       <>
         <ListedStep elementId={occurrence.elementId} stepName={stepName} />
-        {occurrence.processInstanceId === hostingInstance.processInstanceId ? null : <> in called instance <code>{occurrence.processInstanceId}</code></>}
+        <CalledInstance hosting={hostingInstance.processInstanceId} own={occurrence.processInstanceId} />
         <EntryMark mayBeOver={mayBeOver}>This step may no longer be held.</EntryMark>
       </>
     ),

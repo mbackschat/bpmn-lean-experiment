@@ -78,9 +78,6 @@ export function decodeIncidentAuditEvent(
     return { ...recorded, heldStepId: decodePublicHeldStepId(readOwn(value, "heldStepId"), `${label}.heldStepId`), actionId, actionKind, outcome };
   }
   const incidentId = decodePublicEffectIncidentId(readOwn(value, "incidentId"), `${label}.incidentId`);
-  if (hostingProcessInstanceId !== incidentId.effectId.processInstanceId) {
-    throw new TypeError(`${label}.hosting identity must equal incident identity`);
-  }
   return { ...recorded, incidentId, actionId, actionKind, outcome };
 }
 

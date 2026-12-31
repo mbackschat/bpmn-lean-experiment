@@ -4,7 +4,7 @@ import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-le
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import { unshownHeadings } from "./list-search.ts";
-import { BusinessKeyLines, ListedStep } from "./listed-step.tsx";
+import { BusinessKeyLines, CalledInstance, ListedStep } from "./listed-step.tsx";
 import { scriptEndText, scriptWithoutAttemptText } from "./script-end-texts.ts";
 import styles from "./unsupported-entries.module.css";
 
@@ -24,7 +24,6 @@ const taskReasons: Readonly<Record<UnsupportedTaskReason, string>> = {
 const taskRemedy = "Nobody can claim or complete them here. A program that knows the task can complete it, or you can cancel its Process instance under Operations, Process instances. For the instances to come, tell whoever maintains the process model what stands under Reason.";
 
 const incidentReasons: Readonly<Record<UnsupportedIncidentReason, string>> = {
-  [UnsupportedIncidentReason.CalledProcess]: "It is in a called Process",
   [UnsupportedIncidentReason.Job]: "An asynchronous step failed",
   [UnsupportedIncidentReason.OccurrenceRole]: "It belongs to a Multi-Instance Activity as a whole",
   [UnsupportedIncidentReason.Timer]: "A Timer failed",
@@ -63,7 +62,7 @@ function UnsupportedEntries<Entry extends UnsupportedEntry<string>>({ entries, r
     cell: ({ notice: { hostingInstance, entry, stepName } }) => (
       <>
         <ListedStep elementId={entry.elementId} stepName={stepName} />
-        {entry.processInstanceId === hostingInstance.processInstanceId ? null : <> in called instance <code>{entry.processInstanceId}</code></>}
+        <CalledInstance hosting={hostingInstance.processInstanceId} own={entry.processInstanceId} calledProcess={entry.calledProcess} />
       </>
     ),
   }, {

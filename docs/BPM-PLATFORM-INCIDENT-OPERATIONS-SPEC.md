@@ -109,6 +109,8 @@ type PublicEffectIncident = DeepReadonly<{
     /** How many input values the step was given; neither a value nor a name of one is told. */
     withheldInputs: number;
   };
+  /** Present exactly when the step belongs to a called process of another file; the version is the engine's number. */
+  calledProcess?: { processId: string; version: number; sourceSha256: string };
   /** Present exactly when the step is a Script. */
   script?: true;
   /** Present exactly when the engine told besides how the Script failed. */
@@ -122,6 +124,7 @@ type PublicRetryIncidentInteraction = DeepReadonly<{
 
 type PublicCancelIncidentProcessInteraction = DeepReadonly<{
   kind: "cancelIncidentProcess";
+  /** The hosting instance, also for an incident in an instance it called. */
   processInstanceId: string;
   incidentId: PublicEffectIncidentId;
 }>;
@@ -274,9 +277,19 @@ An old reading decides nothing. Every action and every opened entry goes [by its
 
 ### Incidents Product 2 cannot present
 
-The engine admits incidents this contract cannot carry: of an asynchronous job, of a Timer, of a called Process, and of a Multi-Instance Activity as a whole. One such incident does not keep the others from the list (owner, 2026-12-27). The snapshot carries `unsupportedIncidents` exactly when there is one, and each entry holds only the hosting instance, the Process instance and element of the step, and one fixed reason: `job`, `timer`, `calledProcess` or `occurrenceRole`. The notice of a failed Script carries `scriptFailure` as an incident does, and the page then shows [why the Script stopped](#why-a-script-stopped) in place of the reason. A notice holds no value of the incident and offers no action. The page lists the entries below the incidents, each with its reason in words, and never calls the list empty while there is one. Two equal entries are two open incidents of one step.
+The engine admits incidents this contract cannot carry: of an asynchronous job, of a Timer, and of a Multi-Instance Activity as a whole. One such incident does not keep the others from the list (owner, 2026-12-27). The snapshot carries `unsupportedIncidents` exactly when there is one, and each entry holds only the hosting instance, the Process instance and element of the step, and one fixed reason: `job`, `timer` or `occurrenceRole`, with `calledProcess` where [an incident would have it](#incidents-in-called-processes). The notice of a failed Script carries `scriptFailure` as an incident does, and the page then shows [why the Script stopped](#why-a-script-stopped) in place of the reason. A notice holds no value of the incident and offers no action. The page lists the entries below the incidents, each with its reason in words, and never calls the list empty while there is one. Two equal entries are two open incidents of one step.
 
 The gateway's [entry-facts.ts](../platform/foundation/engine-gateway/src/entry-facts.ts) alone decides what is presented, for incidents and for User Tasks. A test holds it to the engine's published schema, so a new kind of incident fails the test until it has a reason. A list shows all notices. In shared mode they count toward the number of entries that is stored for one instance, for the reader as for the writer. A notice is told only of an entry that follows the engine's published schema: the engine API reads each task and incident whole, and every other wait by its identity and form, before anything is decided about it ([open-waits.ts](../packages/engine-api/src/open-waits.ts)). A state that does not follow the schema is `unreadable`, for the work list as for the incident list, and never a notice, an empty list or a closed instance. The list goes on without that instance and [says so](#instances-a-list-could-not-read); the operator log of the server names the instance and the damaged place once, when the instance begins to be missing. An engine that does not answer is `unavailable` instead.
+
+### Incidents in called processes
+
+A step that failed in an instance which the hosting instance called has its Retry and its Cancel like any other. Its identity names the called instance as the engine published it, the action goes to the hosting instance, and the stored action, its audit and its later repeats hold both. The platform takes only an action that the hosting instance publishes at that moment, whole and unchanged, so an instance that does not belong to it is refused with 409 and leaves nothing behind.
+
+Retry repeats that step alone. Cancel ends the hosting instance with every instance it called, since [one called instance cannot be ended alone](#cancelling-an-instance). The page says both beside the buttons.
+
+`calledProcess` names the process and the engine's number of its version where another file brought it, with the checksum of that file; for a process of the caller's own file the called instance alone is told, because the engine names no process there. The lists say "in called instance … of process Payment, version 2" below the step. The diagram on the page is that of the hosting instance's file. For a step of another file the page names the process and version instead of a diagram, since the caller's diagram can have another step with the same ID.
+
+A stored action holds the incident without `calledProcess`, in the form of every earlier release.
 
 ### Input values of a step
 
@@ -294,7 +307,7 @@ A Script that failed before the engine kept reasons has none. Its incident still
 
 A Script is given the values that its step began with. So no sentence asks to correct a variable and try again: that does not help. The pages name what does: cancel the Process instance, correct the model and deploy it, then every process of another file that calls it, and start again. A caller keeps the version that it called until it is deployed again itself, and the script can stand in the file of a called process. Only two causes say when another attempt can end differently: the time limit, if the computer was overloaded, and a process that was ended from outside, if the computer has more free memory by then. A Retry or one more attempt runs the same Script again and calls no handler, so the warning about a write that happens twice and about the handler's idempotency key is shown for a step alone whose handler had answered or failed. Where nothing had arrived, a Timer or an asynchronous step had come due and no handler was called, so the page says that one more attempt calls none again.
 
-The incident of a Script offers Retry and Cancel, with variables in sight or without. Only a Script in a called Process or one that belongs to a Multi-Instance Activity as a whole fails as [a notice](#incidents-product-2-cannot-present) without either; its way out is to cancel the whole instance under Process instances.
+The incident of a Script offers Retry and Cancel, with variables in sight or without. Only one that belongs to a Multi-Instance Activity as a whole fails as [a notice](#incidents-product-2-cannot-present) without either; its way out is to cancel the whole instance under Process instances.
 
 ### Held steps
 

@@ -44,11 +44,8 @@ const unshowableTask = processWorkTask({
   },
 });
 const unshowableIncident = processIncident({
-  id: { processInstanceId: "called-instance", elementId: "Pay", activation: 1 }, definition: null, input: "command",
-  detail: {
-    kind: "incident", generation: 1, cancellable: true,
-    effect: { protocol: "demo", operation: "invoke", arguments: [], failures: 1, send: null },
-  },
+  id: { processInstanceId: "called-instance", elementId: "Remind", activation: 1 }, definition: null, input: "command",
+  detail: { kind: "incident", generation: 1, cancellable: true, timer: { deadlineMs: 1, recurrence: null } },
 }, shown);
 const unreadable = { status: "unreadable", cause: new TypeError("damaged") } as const;
 

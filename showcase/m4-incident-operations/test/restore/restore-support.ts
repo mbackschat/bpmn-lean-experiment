@@ -18,6 +18,7 @@ import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime"
 
 import { showcaseEngineDeploymentEnvironment } from "../../../engine-deployment.ts";
 import { createCachedLocalEnvironment, environmentNamespace, noEffects, ShowcaseWorker, withDeadline } from "../../src/host-worker.ts";
+import type { EffectRegistration } from "../../src/host-worker.ts";
 
 const root = new URL("../../../../", import.meta.url);
 const taskQueue = "bpmn-semantic";
@@ -30,8 +31,8 @@ const grpcNotFound = 5;
 export type Temporal = Readonly<{
   address: string;
   namespace: string;
-  /** Starts the engine Worker, which sets the engine up where there is none. */
-  serve: () => Promise<void>;
+  /** Starts the engine Worker, which sets the engine up where there is none, with the handlers `effects`, by default none. */
+  serve: (effects?: readonly EffectRegistration[]) => Promise<void>;
   /** Deletes the running instance and waits until the server holds nothing of it. One that has ended can take the server a minute. */
   forget: (processInstanceId: string) => Promise<void>;
   /** Changes a variable of the instance until its chain goes on in a new Run, at most `changes` times, and tells how often it did. */
@@ -49,8 +50,8 @@ export async function startTemporal(file: string, serverArguments: readonly stri
   let worker: ShowcaseWorker | null = null;
   return {
     address: environment.address, namespace,
-    serve: async () => {
-      worker = await withDeadline(ShowcaseWorker.start(environment, { taskQueue, identity: "bpmn-restore-worker", effects: noEffects }), startMs, "the start of the engine Worker");
+    serve: async (effects = noEffects) => {
+      worker = await withDeadline(ShowcaseWorker.start(environment, { taskQueue, identity: "bpmn-restore-worker", effects }), startMs, "the start of the engine Worker");
     },
     forget: async (processInstanceId) => {
       const request = { namespace, workflowExecution: { workflowId: engineProcessWorkflowId(taskQueue, processInstanceId) } };

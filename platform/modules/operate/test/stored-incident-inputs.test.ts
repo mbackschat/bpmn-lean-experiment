@@ -51,6 +51,27 @@ test("an action is stored as every earlier release stored it, however many input
   assert.throws(() => decodeStoredAction(storedBefore.replace('"arguments":[]', '"arguments":["secret"]'), "reserved", null), TypeError);
 });
 
+test("an action in a called instance is bound to both instances, and keeps nothing of the process that is called", () => {
+  const calledId = { ...effectId, processInstanceId: "call:17:incident-instance:3:Pay:1" };
+  const calledRetry = { kind: "retryIncident", incidentId: { effectId: calledId, generation: 1 } } as const;
+  const calledProcess = { processId: "Payment", version: 2, sourceSha256: "a".repeat(64) };
+  const bound = (more: object) => {
+    const incident = { ...published({ withheldInputs: 0 }), id: calledRetry.incidentId, effect: { id: calledId, descriptor: { protocol: "demo", operation: "invoke" }, withheldInputs: 0 }, ...more };
+    const observed = snapshotObservationResult({
+      status: "observed", incidents: [{ incident, interactions: [calledRetry] }], unsupportedIncidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] },
+    }, "incident-instance");
+    assert.ok(observed.status === "observed");
+    assert.deepEqual(observed.incidents[0]!.incident, incident);
+    return JSON.stringify(snapshotActionBinding({ ...incidentBinding("retry-1"), incident: boundIncident(observed.incidents[0]!.incident), interaction: calledRetry }));
+  };
+  const own = JSON.stringify(effectId);
+  const storedCalled = storedBefore.replaceAll(own, JSON.stringify(calledId));
+  assert.notEqual(storedCalled, storedBefore);
+  assert.deepEqual([bound({}), bound({ calledProcess })], [storedCalled, storedCalled]);
+  assert.equal(JSON.stringify(decodeStoredAction(storedCalled, "reserved", null).binding), storedCalled);
+  assert.throws(() => bound({ calledProcess: { processId: "Payment" } }), TypeError);
+});
+
 const { instance, locator } = processPublication("incident-instance", "Incident_Process");
 const columns = {
   ordinal: 1, process_instance_id: Buffer.from(instance.processInstanceId), process_id: Buffer.from(instance.definition.processId), definition_version: 1,
@@ -75,8 +96,8 @@ test("a stored reading of an earlier release leaves its instance unread, never w
     runtime: { query: async () => ({ rows: [{ ...row, ...over }] }) } as never,
     maxAgeMs: 1_000, shownEntries: 10, maxIncidentsPerProcess: 10, reportUnread: (failure) => { reported.push(failure); },
   }).read()).value;
-  const notice = [{ processInstanceId: "incident-instance", elementId: "Service_Task", reason: "effectArguments" }];
-  for (const before of [{ incident_count: 1, ...stored({ arguments: [] }) }, { unsupported_incidents_json: JSON.stringify(notice) }]) {
+  const notice = (reason: string) => ({ unsupported_incidents_json: JSON.stringify([{ processInstanceId: "incident-instance", elementId: "Service_Task", reason }]) });
+  for (const before of [{ incident_count: 1, ...stored({ arguments: [] }) }, notice("effectArguments"), notice("calledProcess")]) {
     reported.length = 0;
     const { incidents, unsupportedIncidents, unread } = await read(before);
     assert.deepEqual([incidents, unsupportedIncidents], [[], undefined]);

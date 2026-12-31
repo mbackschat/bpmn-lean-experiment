@@ -86,7 +86,7 @@ test("an incident counts the input values of its step, and has no member for one
 });
 
 test("an incident and a notice tell how a Script failed in the engine's fixed words, and nothing else", () => {
-  const step = { processInstanceId: "process-1", elementId: "Step", reason: "calledProcess" };
+  const step = { processInstanceId: "process-1", elementId: "Step", reason: "occurrenceRole" };
   const list = (scriptFailure: unknown) => ({
     incidents: [{ ...incident, incident: { ...incident.incident, script: true, scriptFailure } }],
     unsupportedIncidents: [{ hostingInstance, entry: { ...step, scriptFailure } }],
@@ -121,7 +121,7 @@ test("each entry of the list may name its step and the business keys by which a 
   const listed = (over: object) => ({
     incidents: [{ ...incident, ...over }],
     heldSteps: [{ hostingInstance, heldStep: { id: { life: "life-1", number: 1, occurrence: { ...step, activation: 1 } }, heldAt: "2026-12-28T01:02:03.004Z", reason: "stepFailed", received: "none" }, ...over }],
-    unsupportedIncidents: [{ hostingInstance, entry: { ...step, reason: "calledProcess" }, ...over }],
+    unsupportedIncidents: [{ hostingInstance, entry: { ...step, reason: "timer" }, ...over }],
   });
   const marks = { unsearchedBusinessKeys: true, unsearchedStepNames: true };
   for (const snapshot of [listed(texts), listed({ ...texts, mayBeOver: undefined }), { ...listed({}), ...marks }]) {
@@ -193,8 +193,29 @@ test("rejects Cancel Process identity drift", () => {
         { ...cancel, processInstanceId: "another-process" },
       ],
     }),
-    /Cancel Process identity must equal the incident Process identity/u,
+    /Cancel Process identity must equal the hosting Process identity/u,
   );
+});
+
+test("an incident in a called instance keeps both identities, its Cancel names the hosting one, and a process of another file is told", () => {
+  const incidentId = { effectId: { ...occurrence, processInstanceId: "call:9:process-1:3:Pay:1" }, generation: 1 };
+  const calledProcess = { processId: "Payment", version: 2, sourceSha256: "a".repeat(64) };
+  const called = (more: object, processInstanceId: string = hostingInstance.processInstanceId) => ({
+    hostingInstance,
+    incident: { ...incident.incident, id: incidentId, effect: { ...incident.incident.effect, id: incidentId.effectId }, ...more },
+    availableInteractions: [{ ...retry, incidentId }, { ...cancel, processInstanceId, incidentId }],
+  });
+  for (const given of [called({}), called({ calledProcess })]) {
+    assert.deepEqual(decodePublicIncident(given), given);
+    assert.deepEqual(decodePublicIncidentSnapshot({ incidents: [given, incident] }).incidents, [given, incident]);
+    for (const interaction of given.availableInteractions) assert.deepEqual(decodeIncidentActionRequest(interaction), interaction);
+  }
+  assert.throws(() => decodePublicIncident(called({}, incidentId.effectId.processInstanceId)), /hosting Process identity/u, "a called instance is not cancelled alone");
+  for (const wrong of [null, { processId: "Payment", version: 2 }, { ...calledProcess, version: 0 }, { ...calledProcess, deployment: 7 }]) {
+    assert.throws(() => decodePublicIncident(called({ calledProcess: wrong })), TypeError);
+    const entry = { processInstanceId: "called", elementId: "Step", reason: "timer" };
+    assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], unsupportedIncidents: [{ hostingInstance, entry: { ...entry, calledProcess: wrong } }] }), TypeError);
+  }
 });
 
 test("requires strict scalar-order incident snapshots", () => {
@@ -254,14 +275,6 @@ test("a snapshot tells incidents it cannot present by step and fixed reason alon
 test("decodes only exact published action requests and closed results", () => {
   assert.deepEqual(decodeIncidentActionRequest(retry), retry);
   assert.deepEqual(decodeIncidentActionRequest(cancel), cancel);
-  assert.throws(
-    () => decodeIncidentActionRequest({
-      ...cancel,
-      processInstanceId: "another-process",
-    }),
-    /Cancel Process identity must equal the incident Process identity/u,
-  );
-
   const results = [
     { state: "committed", actionId: "action-1", interaction: retry },
     {

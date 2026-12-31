@@ -1,3 +1,4 @@
+import { decodeCalledProcess } from "./called-process.js";
 import {
   readOwn,
   requireExactKeys,
@@ -13,7 +14,6 @@ import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders
 import { decodePublicUnreadInstances } from "./unread-instances.js";
 import { decodePublicUnsupportedTasks } from "./unsupported-entries.js";
 import type {
-  PublicCalledProcess,
   PublicWorkTask,
   PublicWorkTaskId,
   PublicWorkTaskMetadata,
@@ -153,18 +153,6 @@ function decodeTask(value: unknown, label: string): PublicWorkTask["task"] {
       ? { metadata: decodeMetadata(readOwn(value, "metadata"), `${label}.metadata`) }
       : {}),
     ...(isCalled ? { calledProcess: decodeCalledProcess(readOwn(value, "calledProcess"), `${label}.calledProcess`) } : {}),
-  };
-}
-
-function decodeCalledProcess(value: unknown, label: string): PublicCalledProcess {
-  requireObject(value, label);
-  requireExactKeys(value, label, ["processId", "sourceSha256", "version"]);
-  const sourceSha256 = requireWireString(readOwn(value, "sourceSha256"), `${label}.sourceSha256`, false);
-  if (!/^[0-9a-f]{64}$/u.test(sourceSha256)) throw new TypeError(`${label}.sourceSha256 must be lowercase SHA-256`);
-  return {
-    processId: requireNonemptyString(readOwn(value, "processId"), `${label}.processId`),
-    version: requirePositiveSafeInteger(readOwn(value, "version"), `${label}.version`),
-    sourceSha256,
   };
 }
 

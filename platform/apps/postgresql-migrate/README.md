@@ -203,6 +203,14 @@ Migration 0051 adds three empty tables: what a version declares and calls, with 
 - The operator log has the new line `EngineCallsUnfit` for a version that the engine does not take with the processes it calls, once for each reason.
 - A recovery Worker makes two more reads for a process with pending versions, however many those are: the pending versions of all processes with what they declare and call, and the numbers stored for its own. For each version that it is about to ask for it makes one more, which reads by key whether a file stored later has one of its processes in force; one that has ends the version, with one statement more for the reason. An answer is recorded in one statement as before, which now writes one row for the version, one for each process of its file, one for each version in another file that it reaches and, for each file from before the update that it calls, one for that file and one for each called process of it. A reason that keeps a version back is one statement more, when it changes.
 
+### Incidents in called processes
+
+A service task or Script that failed inside a called process now has [Retry and Cancel](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#incidents-in-called-processes). It was a notice without an action before. No migration of its own belongs to this; replace all servers and all recovery Workers together, as migration 0051 asks anyway.
+
+- An instance with such a notice is told as one that could not be read until the recovery Workers have read it again, which begins at once. The log of the server names it once with "The Process instance has incidents that cannot be read". Nothing is lost and nothing has to be done.
+- In the answers of `GET /api/v1/incidents` and of a single incident an incident and a notice, and in `GET /api/v1/work-tasks` a notice, have the new optional field `calledProcess`, and the notice reason `calledProcess` is gone. `hostingInstance.processInstanceId` and `incident.id.effectId.processInstanceId` can now differ. A strict reader of the former answer refuses the new one.
+- Actions taken before are finished and recognized as before.
+
 ### Retry cycles of Manual Tasks
 
 The engine ignores `camunda:failedJobRetryTimeCycle` at a Manual Task and at its loop, [as CIB does](../../../docs/CIB-BPMN-RELATION-REGISTER.md#cib-lim-0219--cib-reads-no-retry-cycle-at-a-manual-task). No migration belongs to it.

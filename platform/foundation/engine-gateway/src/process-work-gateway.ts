@@ -27,7 +27,7 @@ import {
 import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 import type { PublicWorkTask, UnsupportedTask, VariableBinding as PlatformVariableBinding } from "@bpmn-lean/platform-contracts";
 
-import { unsupportedEntry, unsupportedTaskReason } from "./entry-facts.js";
+import { calledProcessOf, unsupportedEntry, unsupportedTaskReason } from "./entry-facts.js";
 import { engineBindings, occurrenceId } from "./gateway-context.js";
 import { processCommandResult, type ProcessCommandOutcome, type ProcessCommandResult } from "./process-command-result.js";
 
@@ -114,7 +114,7 @@ const toldRefusals = 1_000;
 export function processWorkTask(wait: EngineUserTaskWait): ProcessWorkTask | UnsupportedTask {
   const { detail } = wait;
   const reason = unsupportedTaskReason(detail);
-  if (reason !== null) return unsupportedEntry(wait.id, reason);
+  if (reason !== null) return unsupportedEntry(wait, reason);
   const [group] = detail.candidateGroups;
   const [field] = detail.formFields;
   const id = occurrenceId(wait.id);
@@ -129,12 +129,6 @@ export function processWorkTask(wait: EngineUserTaskWait): ProcessWorkTask | Uns
     ...called,
     metadata: { assignment, form: { fields: [{ key: field.key, type: field.type as "string" | "boolean" }] } },
   };
-}
-
-/** The called process that another file brought. One of the caller's own file has neither a version nor a file of its own. */
-function calledProcessOf({ definition }: EngineUserTaskWait): Pick<ProcessWorkTask, "calledProcess"> {
-  if (definition === null || definition.version === null || definition.sourceSha256 === null) return {};
-  return { calledProcess: { processId: definition.key, version: definition.version, sourceSha256: definition.sourceSha256 } };
 }
 
 export class BpmnProcessWorkGateway {

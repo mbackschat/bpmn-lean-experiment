@@ -1,4 +1,5 @@
 export * from "./audit-cursor.js";
+export * from "./called-process.js";
 export * from "./caller-identifier.js";
 export * from "./correlated-message-publication-decoders.js";
 export * from "./correlated-message-publication-routes.js";

@@ -1,6 +1,7 @@
 import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import type { PublicAgedReadings } from "./aged-readings.js";
+import type { PublicCalledProcess } from "./called-process.js";
 import { compareStrings } from "./decoder-primitives.js";
 import type { PublicListedHeldStep, PublicReleaseHeldStepInteraction } from "./held-steps.js";
 import type { IncidentAuditPage } from "./incident-audit.js";
@@ -18,7 +19,7 @@ import type { PublicUnreadInstances } from "./unread-instances.js";
 import type { PublicUnsupportedIncident } from "./unsupported-entries.js";
 import type { PublicUntakenSteps } from "./untaken-steps.js";
 
-/** Exact semantic identity of one engine-published effect occurrence. */
+/** Exact semantic identity of one engine-published effect occurrence, in the hosting instance or in one it called. */
 export type PublicEffectOccurrenceId = DeepReadonly<{
   processInstanceId: string;
   elementId: string;
@@ -35,7 +36,8 @@ export type PublicEffectIncidentId = DeepReadonly<{
  * Exact failed effect published by the engine, without a value. `withheldInputs` counts the input values its step was given,
  * a Script's variables in sight included, of which neither value nor name is told; a Retry gives the step the same ones.
  * `script` is present exactly when the step is a Script, so that a Retry calls no handler, and `scriptFailure` when the
- * engine told besides how it failed: an engine before the reasons kept none.
+ * engine told besides how it failed: an engine before the reasons kept none. `calledProcess` is present exactly when the step
+ * belongs to a called process of another file; of one of the caller's own file the engine names the instance alone.
  */
 export type PublicEffectIncident = DeepReadonly<{
   kind: "effectExecutionFailed";
@@ -45,6 +47,7 @@ export type PublicEffectIncident = DeepReadonly<{
     descriptor: { protocol: string; operation: string };
     withheldInputs: number;
   };
+  calledProcess?: PublicCalledProcess;
   script?: true;
   scriptFailure?: ScriptFailure;
 }>;
@@ -54,6 +57,7 @@ export type PublicRetryIncidentInteraction = DeepReadonly<{
   incidentId: PublicEffectIncidentId;
 }>;
 
+/** Ends the hosting instance, which `processInstanceId` names, also where the incident is in an instance it called. */
 export type PublicCancelIncidentProcessInteraction = DeepReadonly<{
   kind: "cancelIncidentProcess";
   processInstanceId: string;
