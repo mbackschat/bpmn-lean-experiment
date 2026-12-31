@@ -223,7 +223,7 @@ async function startExactDefinition(
   const result = decodeProcessInstanceStartResult(await response.json());
   expect(result.status).toBe(ProcessInstanceStartStatus.Started);
   if (result.status !== ProcessInstanceStartStatus.Started) {
-    throw new Error(`correlated Message Process was rejected: ${result.failure.evidence}`);
+    throw new Error(`correlated Message Process did not start: ${JSON.stringify(result)}`);
   }
   return result.instance;
 }

@@ -140,7 +140,7 @@ async function startExactDefinition(page: Page): Promise<PublicProcessInstanceId
   const result = decodeProcessInstanceStartResult(await (await responsePromise).json());
   expect(result.status).toBe(ProcessInstanceStartStatus.Started);
   if (result.status !== ProcessInstanceStartStatus.Started) {
-    throw new Error(`Alpha exact start was rejected: ${result.failure.evidence}`);
+    throw new Error(`Alpha exact start did not happen: ${JSON.stringify(result)}`);
   }
   await expect(page).toHaveURL(/#\/operations\?instance=/u);
   await expect(page.locator('[data-ui="process-execution-detail"]'))
