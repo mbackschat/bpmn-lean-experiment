@@ -23,6 +23,18 @@ export enum HelperEnd {
   Itself = "itself",
 }
 
+/** The end of a helper that nobody here ended. A log that leaves out every message may name its two facts, which quote nothing. */
+export class HelperEnded extends Error {
+  readonly exitCode?: number;
+  readonly signal?: NodeJS.Signals;
+
+  constructor(code: number | null, signal: NodeJS.Signals | null) {
+    super(`a helper process ended ${signal === null ? `with code ${String(code)}` : `by ${signal}`}`);
+    if (signal !== null) this.signal = signal;
+    else if (code !== null) this.exitCode = code;
+  }
+}
+
 export class HelperProcess {
   readonly child: ChildProcess;
   /** The end of what it wrote to its error output, of which only the words of V8 are read: the rest may quote its work. */

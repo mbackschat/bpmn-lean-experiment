@@ -41,7 +41,7 @@ for (const [name, taskQueue] of Object.entries(taskQueues)) {
       return await environment.client.workflow.start(runProcess, { workflowId, taskQueue: queue, args: [rolls, stays], memo: { definition: { of: workflowId } } });
     };
     await (await begin("ended", 2, false)).result();
-    await begin("rolled", 2, true);
+    const rolled = await begin("rolled", 2, true);
     await (await begin("terminated", 0, true)).terminate("by hand");
     await begin("without a Worker", 0, true, other);
     const processes = new ProcessClient(environment.client, taskQueue);
@@ -56,6 +56,11 @@ for (const [name, taskQueue] of Object.entries(taskQueues)) {
       return chains;
     };
     const stop = Date.now() + 20_000;
+    // A Run that still goes on begins its next one later than all that was listed, and a further look would find it as new.
+    while (await rollsLeft(environment, rolled.workflowId) !== 0) {
+      assert.ok(Date.now() < stop, "the chain never came to its last Run");
+      await delay(20);
+    }
     for (;;) {
       const chains = await listed(taskQueue, null);
       const elsewhere = (await listed(other, null)).map(({ workflowId }) => workflowId);
@@ -78,4 +83,12 @@ for (const [name, taskQueue] of Object.entries(taskQueues)) {
     }
     await assert.rejects(setUpEnginePopulation(environment.client, taskQueue), /not free for a new population: Temporal holds Workflows/u);
   });
+}
+
+/** How often the chain at `workflowId` still goes on, by the arguments its newest Run began with. */
+async function rollsLeft({ client }: TestWorkflowEnvironment, workflowId: string): Promise<unknown> {
+  const { events } = await client.workflow.getHandle(workflowId).fetchHistory();
+  const rolls = events?.[0]?.workflowExecutionStartedEventAttributes?.input?.payloads?.[0]?.data;
+  assert.ok(rolls, "a Run begins with its arguments");
+  return JSON.parse(Buffer.from(rolls).toString("utf8"));
 }

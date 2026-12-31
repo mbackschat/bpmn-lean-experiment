@@ -14,6 +14,8 @@ export type RenderedFailure = Readonly<{
   processInstanceId?: string;
   code?: string | number;
   errcode?: number;
+  exitCode?: number;
+  signal?: string;
   stack?: readonly string[];
   cause?: RenderedFailure;
   errors?: readonly RenderedFailure[];
@@ -61,8 +63,8 @@ const errorBudget = 9;
  * What the log may say of a thrown value: a list of what is safe, never of what is not.
  *
  * A message can quote stored business data, as `JSON.parse` and PostgreSQL quote the value they refuse, and a stack
- * repeats the message. So the line holds only the error's class, a code of the lists below, locations in installed files
- * and Node's modules, and the message of a {@link DiagnosedFailure}. The throw site leads to the message that is left out.
+ * repeats the message. So the line holds only the error's class, a code of the lists below, how a process ended, locations in
+ * installed files and Node's modules, and the message of a {@link DiagnosedFailure}. The throw site leads to the message that is left out.
  */
 export function renderFailure(error: unknown, budget = errorBudget): RenderedFailure {
   try {
@@ -71,6 +73,7 @@ export function renderFailure(error: unknown, budget = errorBudget): RenderedFai
       name: className(error),
       ...diagnosisOf(error),
       ...codesOf(error),
+      ...processEndOf(error),
       stack: throwSites(error),
       ...nestedErrors(error, budget - 1),
     };
@@ -127,6 +130,15 @@ function codesOf(error: Error): Readonly<{ code?: string | number; errcode?: num
   if (typeof code === "number") return Number.isInteger(code) && code >= 0 && code <= 16 ? { code } : {};
   if (typeof code !== "string" || !knownCodes.has(code)) return {};
   return code === "ERR_SQLITE_ERROR" && typeof errcode === "number" ? { code, errcode } : { code };
+}
+
+/** How the process ended that `error` tells of: its exit number, which has eight bits, or the system's name of a signal. */
+function processEndOf(error: Error): Readonly<{ exitCode?: number; signal?: string }> {
+  const { exitCode, signal } = error as Readonly<{ exitCode?: unknown; signal?: unknown }>;
+  return {
+    ...(typeof exitCode === "number" && Number.isInteger(exitCode) && exitCode >= 0 && exitCode <= 255 ? { exitCode } : {}),
+    ...(typeof signal === "string" && Object.hasOwn(constants.signals, signal) ? { signal } : {}),
+  };
 }
 
 /**

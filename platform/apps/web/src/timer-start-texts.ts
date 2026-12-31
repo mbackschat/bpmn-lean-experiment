@@ -188,7 +188,7 @@ export function notMadeText(entry: PublicTimerStartNotMade, timeZone?: string): 
   const when = count === 1 ? `on ${zonedDate(lastDueAt, timeZone)}` : `from ${zonedDate(firstDueAt, timeZone)} to ${zonedDate(lastDueAt, timeZone)}`;
   switch (reason) {
     case TimerStartNotMadeReason.Refused:
-      return `The engine refused to start the process at ${dates}, ${when}. ${refusedDateMessage(String(refusal), refusalReason)}`;
+      return `The engine refused to start the process at ${dates}, ${when}. ${refusedDateMessage(String(refusal), "timer", refusalReason)}`;
     case TimerStartNotMadeReason.Skipped:
       return `No instance started at ${dates}, ${when}, because another date was late or its start still under way. These dates are not made up.`;
     case TimerStartNotMadeReason.AnswerLost:

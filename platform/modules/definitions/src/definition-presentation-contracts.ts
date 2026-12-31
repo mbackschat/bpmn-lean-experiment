@@ -31,7 +31,6 @@ export interface DefinitionPresentationRepository {
   ): Promise<BpmnDiagramPresentationSidecar>;
 }
 
-/** Stored sidecar bytes or identity disagree with the exact selected durable record. */
 /** The file's own drawing does not show the whole process once, as the platform needs it; the process runs all the same. */
 export class DefinitionDrawingUnusableError extends Error {
   constructor(evidence: string) {
@@ -40,6 +39,7 @@ export class DefinitionDrawingUnusableError extends Error {
   }
 }
 
+/** Stored sidecar bytes or identity disagree with the exact selected durable record. */
 export class DefinitionPresentationIntegrityError extends Error {
   constructor(message: string) {
     super(message);

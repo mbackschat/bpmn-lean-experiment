@@ -48,7 +48,7 @@ export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onC
           </div>
         ) : null}
       </dl>
-      {schedule.status === DefinitionScheduleStatus.Refused ? <p className={styles.hint}>{refusedDateMessage(schedule.refusal, schedule.refusalReason)}</p> : null}
+      {schedule.status === DefinitionScheduleStatus.Refused ? <p className={styles.hint}>{refusedDateMessage(schedule.refusal, "planned", schedule.refusalReason)}</p> : null}
       {outcomeUnknown ? (
         <p className={styles.hint}>
           Its date has passed, and the engine no longer holds anything that tells whether it started an instance.

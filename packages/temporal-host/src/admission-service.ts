@@ -12,7 +12,7 @@
 import { createHash } from "node:crypto";
 
 import type { AdmissionAnswer, AdmissionOrder, AdmissionReply } from "./admission-process.js";
-import { HelperEnd, HelperProcess } from "./helper-process.js";
+import { HelperEnd, HelperEnded, HelperProcess } from "./helper-process.js";
 import type { JsonValue } from "./port.js";
 
 export type AdmissionLimits = Readonly<{
@@ -73,7 +73,7 @@ export class AdmissionNotReached extends AdmissionUnfinished {
   override readonly evidence = `The engine was still checking this or other models when the request had to be answered. ${noJudgement} Send it again.`;
 }
 
-/** Its process did not start or ended by a failure. */
+/** Its process did not start or ended by a failure, which `cause` names by facts that the log may write. */
 export class AdmissionProcessFailed extends AdmissionUnfinished {
   override readonly evidence = `The check of the model failed inside the engine, whose log says why, so the engine did not accept the model. ${noJudgement} Send it again.`;
 }
@@ -96,6 +96,13 @@ class Job {
   constructor(readonly digest: string, readonly program: string, readonly report: AdmissionReporter) {
     this.settled = new Promise((resolve) => { this.settle = resolve; });
   }
+}
+
+const builtInErrors: ReadonlyMap<string, ErrorConstructor> = new Map([EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError].map((type) => [type.name, type]));
+
+/** The error that an admission process told, of its own class where that is one of the language's: the log names the class alone. */
+function toldError({ name, message, stack }: Extract<AdmissionReply, { fault: unknown }>["fault"]): Error {
+  return Object.assign(new (builtInErrors.get(name) ?? Error)(message), { name, stack });
 }
 
 /** Told why an admission did not finish. */
@@ -185,8 +192,10 @@ export class AdmissionService {
     try {
       const helper = idle ?? this.#newProcess();
       helper.hold(true);
-      // A process that cannot take it has ended, or never began, and says so by itself.
-      helper.child.send({ program: job.program, limitMs: 2 * this.#limits.runMs } satisfies AdmissionOrder, () => undefined);
+      // A process that cannot take it has ended, or never began, and says so by itself. One that never began may have no `send`.
+      if (helper.child.pid !== undefined) {
+        helper.child.send({ program: job.program, limitMs: 2 * this.#limits.runMs } satisfies AdmissionOrder, () => undefined);
+      }
       return { job, helper, timer: setTimeout(over, stayMs) };
     } catch (cause) {
       this.#unanswered(job, new AdmissionProcessFailed("no process for an admission could be started", { cause }));
@@ -199,14 +208,13 @@ export class AdmissionService {
     helper.child.on("message", (reply: AdmissionReply) => {
       if ("answer" in reply) this.#answered(helper, reply.answer);
       else {
-        const { name, message, stack } = reply.fault;
-        this.#lost(helper, Object.assign(new Error(message), { name, stack }), HelperEnd.Itself);
+        this.#lost(helper, toldError(reply.fault), HelperEnd.Itself);
         helper.kill();
       }
     });
     helper.child.on("error", (cause) => { if (helper.child.pid === undefined) this.#lost(helper, cause, HelperEnd.Itself); });
     helper.child.on("close", (code, signal) => {
-      this.#lost(helper, new Error(`the process of an admission ended ${signal === null ? `with code ${String(code)}` : `by ${signal}`}`), helper.endBy(signal));
+      this.#lost(helper, new HelperEnded(code, signal), helper.endBy(signal));
     });
     return helper;
   }
