@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import {
   ConfirmedProcessInstanceIntegrityError,
   ConfirmedProcessInstanceOperateBootstrap,
@@ -76,29 +77,32 @@ test("enumerates only confirmed rows for retrospective Operate delivery", async 
   assert.deepEqual(await repository.listConfirmed(), [confirmed.instance.processInstanceId]);
 });
 
-test("aborts on partial failure and converges from the full enumeration after restart", async () => {
+/** Bootstraps and returns the instance and the class of the cause of each failure that was reported. */
+async function reportedBy(bootstrap: ConfirmedProcessInstanceOperateBootstrap): Promise<readonly unknown[]> {
+  const reported: unknown[] = [];
+  await bootstrap.bootstrap({ reportFailure: (error) => {
+    assert.ok(error instanceof DiagnosedFailure);
+    reported.push([error.diagnosis, error.processInstanceId, (error.cause as Error).constructor.name]);
+  } });
+  return reported;
+}
+
+test("reports a delivery that fails with its instance, delivers all others, and converges after a restart", async () => {
   const repository = new InMemoryConfirmedProcessInstanceRepository();
-  const first = confirmedPublication("instance-a", "locator-a");
-  const second = confirmedPublication("instance-b", "locator-b");
-  await repository.confirm(second);
-  await repository.confirm(first);
+  const publications = ["a", "b", "c"].map((name) => confirmedPublication(`instance-${name}`, `locator-${name}`));
+  const [first, , third] = publications;
+  for (const each of publications) await repository.confirm(each);
   const operate = new ExactOperateSubscriber("instance-b");
-  const bootstrap = new ConfirmedProcessInstanceOperateBootstrap({
-    repository,
-    operate,
-  });
+  const bootstrap = new ConfirmedProcessInstanceOperateBootstrap({ repository, operate });
 
-  await assert.rejects(bootstrap.bootstrap(unreported), /delivery unavailable/u);
-  assert.deepEqual(operate.attempts, [first, second]);
-  assert.deepEqual(operate.retained(), [first]);
+  assert.deepEqual(await reportedBy(bootstrap), [[FailureDiagnosis.InstanceRecordUnchecked, "instance-b", "Error"]]);
+  assert.deepEqual([operate.attempts, operate.retained()], [publications, [first, third]]);
 
-  await bootstrap.bootstrap(unreported);
-
-  assert.deepEqual(operate.attempts, [first, second, first, second]);
-  assert.deepEqual(operate.retained(), [first, second]);
+  assert.deepEqual(await reportedBy(bootstrap), []);
+  assert.deepEqual(operate.retained().toSorted((left, right) => left.locator < right.locator ? -1 : 1), publications);
 });
 
-test("propagates locator and identity drift without overwriting retained data", async () => {
+test("reports locator and identity drift without overwriting retained data", async () => {
   const repository = new InMemoryConfirmedProcessInstanceRepository();
   await repository.confirm(publication);
   const divergentPublications = [
@@ -118,15 +122,8 @@ test("propagates locator and identity drift without overwriting retained data", 
   for (const divergent of divergentPublications) {
     const operate = new ExactOperateSubscriber();
     operate.seed(divergent);
-    const bootstrap = new ConfirmedProcessInstanceOperateBootstrap({
-      repository,
-      operate,
-    });
-
-    await assert.rejects(
-      bootstrap.bootstrap(unreported),
-      (error: unknown) => error instanceof ConfirmedProcessInstanceIntegrityError,
-    );
+    assert.deepEqual(await reportedBy(new ConfirmedProcessInstanceOperateBootstrap({ repository, operate })),
+      [[FailureDiagnosis.InstanceRecordUnchecked, "instance-1", "ConfirmedProcessInstanceIntegrityError"]]);
     assert.deepEqual(operate.retained(), [divergent]);
   }
 });

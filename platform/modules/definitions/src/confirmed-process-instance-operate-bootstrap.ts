@@ -1,3 +1,5 @@
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+
 import { ConfirmedProcessInstanceIntegrityError } from "./confirmed-process-instance-contracts.js";
 import type {
   ConfirmedProcessInstanceOperateSubscriber,
@@ -13,11 +15,12 @@ export type ConfirmedProcessInstanceOperateBootstrapDependencies = Readonly<{
 
 /**
  * Replays every retained confirmed publication to Operate sequentially without
- * repository writes. The first delivery failure rejects; a rerun restarts from
- * the full enumeration and therefore requires an insert-or-compare subscriber.
- * A row that cannot be read is reported and passed over. When it also waits for a
- * delivery, the recovery of the open rows reports it once more, since the two
- * passes share no state.
+ * repository writes. An instance whose row here cannot be read, or whose record in
+ * Operate cannot be read or says something else, is reported and passed over: one
+ * damaged row must not keep the server and all other instances from the start. Each
+ * run begins with the full enumeration and therefore requires an insert-or-compare
+ * subscriber. When a row also waits for a delivery, the recovery of the open rows
+ * reports it once more, since the two passes share no state.
  */
 export class ConfirmedProcessInstanceOperateBootstrap {
   readonly #repository: ConfirmedProcessInstanceRepository;
@@ -39,7 +42,11 @@ export class ConfirmedProcessInstanceOperateBootstrap {
         reportFailure(error);
         continue;
       }
-      await this.#operate.recordConfirmedProcessInstance(operatePublication(record));
+      try {
+        await this.#operate.recordConfirmedProcessInstance(operatePublication(record));
+      } catch (cause: unknown) {
+        reportFailure(new DiagnosedFailure(FailureDiagnosis.InstanceRecordUnchecked, { processInstanceId, cause }));
+      }
     }
   }
 
