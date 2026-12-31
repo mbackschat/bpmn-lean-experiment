@@ -141,6 +141,8 @@ test("a file whose own identifiers the engine cannot take is refused before it i
   const told = (kind: string) => `The ${kind} ${long(256)} has 256 characters. The engine takes at most 255.`;
   assert.deepEqual(await refusalOf(model("Check", [user(long(256))])), ["host.capacity.elementIdentifier", told("identifier")]);
   assert.deepEqual(await refusalOf(model("Check", [catching.replaceAll("Message_1", long(256))], message("paid").replaceAll("Message_1", long(256)))), ["host.capacity.elementIdentifier", told("identifier")]);
+  assert.deepEqual(await refusalOf(model("Check", [catching], message(long(256)))),
+    ["host.capacity.elementIdentifier", `The name ${long(256)} of a Message or Signal has 256 characters. The engine takes at most 255.`]);
   assert.deepEqual(await refusalOf(model(long(256), [user("T")])), ["host.population.processKeyBound", told("process identifier")]);
   const most = await compileDefinitionForDeployment({ host, bytes: model(long(255), [user(`T${long(254)}`)]), sourceId: "s", profile, limits });
   assert.equal(most.status, EngineDefinitionCompilationStatus.Accepted);

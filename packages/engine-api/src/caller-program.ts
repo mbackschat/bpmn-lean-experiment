@@ -7,7 +7,7 @@
 import {
   CallBindingKind, UnboundCause, boundCalls, callAt, carriedId, openCalls, programWithCalled, type KernelJson, type MessageHolder, type OpenCall, type ProcessVersion, type RegisteredProgram, type UnboundCall,
 } from "@bpmn-lean/bpmn-source";
-import { elementEnvelope, elementHeader, publishedReferences, type Program } from "@bpmn-lean/kernel";
+import { elementEnvelope, elementHeader, nameWithinBound, publishedNameCharacters, publishedNames, publishedReferences, type Program } from "@bpmn-lean/kernel";
 import { CapacityBound, capacityCode, chainCapacity, populationCapacity, type AssembledFor } from "@bpmn-lean/temporal-host/host";
 
 import type { EngineFailure, JsonValue } from "./common.js";
@@ -151,7 +151,10 @@ export function identifierRefusal({ deploymentId, versions, program }: Registere
     ...elements.flatMap((element) => [elementHeader(element).id, ...(elementEnvelope(element)?.boundaries ?? []).map(({ id }) => id)]), ...flows.map(({ id }) => id),
     ...publishedReferences(decoded),
   ].find((id) => id.length > chainCapacity.elementIdentifierBytes);
-  if (long === undefined) return null;
+  if (long === undefined) {
+    const name = publishedNames(decoded).find((text) => !nameWithinBound(text));
+    return name === undefined ? null : { code, evidence: `The name ${name} of a Message or Signal has ${String([...name].length)} characters. The engine takes at most ${String(publishedNameCharacters)}.` };
+  }
   const root = (program as { readonly identity: { readonly processId: string } }).identity.processId;
   const [, author, from] = /^(.*)@(\d+)$/u.exec(long) ?? [];
   const process = author === undefined ? undefined : boundCalls({ deploymentId, versions, program }).find(({ called, within }) => !within && called.deploymentId === Number(from))?.called;
