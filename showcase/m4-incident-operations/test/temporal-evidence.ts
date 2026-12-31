@@ -74,6 +74,19 @@ export async function verifyIncidentTerminalEvidence(
   };
 }
 
+/** When each Event of the latest Run was written and its type, and nothing that it holds, for whoever reads a red run. */
+export async function eventTimes(client: TemporalClient, workflowId: string): Promise<readonly string[]> {
+  const { events } = await withDeadline(client.workflow.getHandle(workflowId).fetchHistory(), operationDeadlineMs, "the history of an instance");
+  return (events ?? []).map(eventLine);
+}
+
+function eventLine(event: HistoryEntry): string {
+  const { seconds, nanos } = event.eventTime ?? {};
+  const time = seconds == null ? "no time" : new Date(seconds.toNumber() * 1_000 + Math.floor((nanos ?? 0) / 1_000_000)).toISOString();
+  const held = Object.entries(event).find(([name, value]) => name.endsWith("EventAttributes") && value != null);
+  return `${time} ${held === undefined ? "unknown" : held[0].replace("EventAttributes", "")}`;
+}
+
 /** The incident waits the final canonical state observation still holds. */
 async function openIncidents(handle: ProcessHandle): Promise<number> {
   const state = await withDeadline(

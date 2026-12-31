@@ -15,14 +15,18 @@ import { createEngineHostRuntime, engineProcessLocatorForCanonicalProcess, engin
 import { decodeWorkClaimResult, decodeWorkCompletionResult, enginePopulationPath, instanceSearchPath, workTaskClaimPath, workTaskCompletionPath } from "@bpmn-lean/platform-contracts";
 import type { PublicWorkTaskId } from "@bpmn-lean/platform-contracts";
 import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import { defaultAnswerLimitMs } from "@bpmn-lean/platform-server";
 
 import { showcaseEngineDeploymentEnvironment } from "../../../engine-deployment.ts";
 import { createCachedLocalEnvironment, environmentNamespace, noEffects, ShowcaseWorker, withDeadline } from "../../src/host-worker.ts";
 import type { EffectRegistration } from "../../src/host-worker.ts";
+import { eventTimes } from "../temporal-evidence.ts";
 
 const root = new URL("../../../../", import.meta.url);
 const taskQueue = "bpmn-semantic";
 const waitMs = 30_000;
+/** Longer than the server takes for any answer: whoever breaks a request off at that limit never reads what the server tells then. */
+const answerMs = defaultAnswerLimitMs + 5_000;
 /** A part that starts, a cold download of the Temporal server included, and one that stops. */
 const startMs = 40_000;
 const stopMs = 10_000;
@@ -37,6 +41,8 @@ export type Temporal = Readonly<{
   forget: (processInstanceId: string) => Promise<void>;
   /** Changes a variable of the instance until its chain goes on in a new Run, at most `changes` times, and tells how often it did. */
   rollOver: (processInstanceId: string, changes: number) => Promise<number>;
+  /** When each Event of the instance's latest Run was written and its type, and nothing that it holds. */
+  eventsOf: (processInstanceId: string) => Promise<readonly string[]>;
   stop: () => Promise<void>;
 }>;
 
@@ -90,6 +96,7 @@ export async function startTemporal(file: string, serverArguments: readonly stri
       }
       throw new Error(`the instance kept its first Run after ${String(changes)} changes`);
     },
+    eventsOf: async (processInstanceId) => await eventTimes(environment.client, engineProcessWorkflowId(taskQueue, processInstanceId)),
     stop: async () => {
       try {
         if (worker !== null) await withDeadline(worker.shutdown(), stopMs, "the end of the engine Worker");
@@ -163,7 +170,7 @@ export async function withPlatform<Result>(connectionString: string, temporal: T
   ];
   const ask: Platform["ask"] = async (method, path, body) => {
     const response = await fetch(`http://127.0.0.1:${String(port)}${path}`, {
-      method, signal: AbortSignal.timeout(waitMs), ...(body === undefined ? {} : { headers: { "content-type": body.type }, body: body.content }),
+      method, signal: AbortSignal.timeout(answerMs), ...(body === undefined ? {} : { headers: { "content-type": body.type }, body: body.content }),
     });
     return { status: response.status, body: await response.json(), headers: response.headers };
   };
