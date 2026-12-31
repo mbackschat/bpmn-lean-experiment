@@ -78,7 +78,7 @@ for (const path of ["user-task-preserved-notation/process.bpmn", "called-process
       assert.equal(answer.status, EngineDefinitionStartStatus.Rejected);
       if (answer.status !== EngineDefinitionStartStatus.Rejected) continue;
       assert.equal(answer.failure.code, programChanged);
-      assert.match(answer.failure.evidence, /Deploy the document again/u);
+      assert.match(answer.failure.evidence, /^The engine now compiles the definition version to another program.*Deploy the document again/u);
     }
     assert.equal(await started(host), null);
   });
