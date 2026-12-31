@@ -20,6 +20,7 @@ import {
   assessSchedule,
   canonicalJson,
   deploymentLostCode,
+  isForeignSchedule,
   scheduleHold,
   sendingBefore,
   timerFiringWorkflowId,
@@ -208,23 +209,30 @@ async function pause(host: EngineHost, stored: PreparedSchedule): Promise<Engine
  * service has not passed is kept: a create of the same reservation may still be under way, and only the taken identifier
  * keeps it from making a Schedule that fires. It is asked for only once nobody needs the Schedule, perhaps by the caller
  * whose create ended with its time and which alone knows of it, so it has no time, whatever time its caller has.
+ *
+ * One of another installation counts as gone and is left alone: it took the identifier after ours was deleted, and a
+ * clean-up that is repeated would else delete a start that somebody there still waits for. A Schedule that cannot be read
+ * fails the call, so nothing is deleted unseen.
  */
 export async function deleteBpmnDefinitionSchedule(request: EngineDefinitionScheduleAddressRequest): Promise<boolean> {
   return await sendingBefore(Infinity, () => deleteSchedule(request));
 }
 
 async function deleteSchedule(request: EngineDefinitionScheduleAddressRequest): Promise<boolean> {
-  const { schedules } = request.host;
+  const { schedules, taskQueue } = request.host;
   const scheduleId = requireWireString(request.scheduleId, "scheduleId");
-  const held = async (): Promise<ScheduleHold> => {
+  /** `null` when a Schedule of another installation stands under the identifier. */
+  const held = async (): Promise<ScheduleHold | null> => {
     const stored = await schedules.describe(scheduleId);
-    return stored === null ? ScheduleHold.None : scheduleHold(stored);
+    if (stored === null) return ScheduleHold.None;
+    return isForeignSchedule(stored, taskQueue) ? null : scheduleHold(stored);
   };
   let hold = await held();
   if (hold === ScheduleHold.Unprocessed) {
     await schedules.pause(scheduleId);
     hold = await held();
   }
+  if (hold === null) return true;
   if (hold !== ScheduleHold.None) return false;
   await schedules.delete(scheduleId);
   return true;

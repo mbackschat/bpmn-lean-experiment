@@ -267,6 +267,23 @@ test("a stopped Schedule whose instant the service has not passed is kept, whate
   assert.deepEqual(host.schedules.deleted, []);
 });
 
+test("a Schedule of another installation is neither stopped nor deleted, and its identifier counts as given up", async () => {
+  const host = testHost();
+  const selected = await request(host);
+  const { scheduleId } = selected;
+  await createBpmnDefinitionSchedule(selected);
+  for (const [paused, passed] of [[false, false], [true, false], [true, true]]) {
+    host.schedules.stored = (created) => ({ ...pendingSchedule(created, "another-queue", paused), ...(passed ? { observedAtEpochMs: due + 86_400_000 } : {}) });
+    const answer = await pauseBpmnDefinitionSchedule(selected);
+    assert.ok(answer.status === EngineDefinitionScheduleStatus.IntegrityFailure &&
+      answer.failure.evidence.startsWith("Another installation in this Namespace uses this Schedule ID"));
+    assert.equal(await deleteBpmnDefinitionSchedule({ host, scheduleId }), true, "nothing of this installation is left there");
+  }
+  host.schedules.stored = () => { throw new Error("Temporal does not answer"); };
+  await assert.rejects(deleteBpmnDefinitionSchedule({ host, scheduleId }), /does not answer/u, "so the caller asks again");
+  assert.deepEqual([host.schedules.paused, host.schedules.deleted], [[], []]);
+});
+
 test("a caller whose time ends creates no Schedule after it, and removes one nobody needs all the same", async () => {
   const host = testHost();
   const limits: string[] = [];
