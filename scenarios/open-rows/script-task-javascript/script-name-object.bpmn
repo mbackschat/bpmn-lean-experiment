@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             id="Definitions_NameObject" targetNamespace="urn:bpmn-lean:scenarios:script-task-javascript:script-name-object">
+  <process id="Process_NameObject" name="Script Tasks beside a variable named Object" isExecutable="true">
+    <startEvent id="OrderReceived" name="Order received" />
+    <scriptTask id="Unmentioned" name="Compute without the name" scriptFormat="javascript" camunda:resultVariable="total">
+      <script>parseInt(price, 10) * 2</script>
+    </scriptTask>
+    <scriptTask id="Named" name="Name the variable" scriptFormat="javascript" camunda:resultVariable="named">
+      <script>(function () { try { return typeof Object + ' ' + String(Object); } catch (error) { return 'threw ' + error.name; } })()</script>
+    </scriptTask>
+    <userTask id="Inspect" name="Inspect results" />
+    <endEvent id="OrderClosed" name="Order closed" />
+    <sequenceFlow id="Flow_Received" sourceRef="OrderReceived" targetRef="Unmentioned" />
+    <sequenceFlow id="Flow_Computed" sourceRef="Unmentioned" targetRef="Named" />
+    <sequenceFlow id="Flow_Named" sourceRef="Named" targetRef="Inspect" />
+    <sequenceFlow id="Flow_Inspected" sourceRef="Inspect" targetRef="OrderClosed" />
+  </process>
+</definitions>

@@ -1,0 +1,46 @@
+{
+  "kind": "scenario",
+  "id": "script-task-javascript-name-object",
+  "profile": "cibseven-2.2.0",
+  "bpmn": {
+    "id": "script-name-object",
+    "relativePath": "scenarios/open-rows/script-task-javascript/script-name-object.bpmn",
+    "sha256": "1b4247273a1859c16a84d8195b22ad820e5f5dc247fa62f1c45009c823078a70",
+    "sourceOverlay": null
+  },
+  "stimuli": [
+    {
+      "kind": "start",
+      "commandId": "start",
+      "instanceId": "Order_1",
+      "variables": [
+        {
+          "name": "Object",
+          "value": {
+            "kind": "string",
+            "value": "held"
+          }
+        },
+        {
+          "name": "price",
+          "value": {
+            "kind": "string",
+            "value": "6"
+          }
+        }
+      ]
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 §10.3.3",
+      "BPMN 2.0.2 §13.3.3"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ScriptTaskActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/scripting/engine/ScriptBindings.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java"
+    ]
+  }
+}

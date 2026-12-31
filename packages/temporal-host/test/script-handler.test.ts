@@ -126,6 +126,51 @@ test("a reference to execution or Java is unsupported", () => {
   }
 });
 
+/** Global names the preparation of the context uses, or that a Script reads as built-ins, which an instance may give a variable. */
+const builtIns = ["Object", "Number", "globalThis", "Reflect", "JSON", "Symbol", "ReferenceError", "__proto__"];
+
+test("a variable named like a built-in is a variable, and a Script that does not read it runs as without it", () => {
+  // A Double, a collection, a left-out value and a later variable each need a built-in of their own while they are defined.
+  const others: Binding[] = [price, { name: "amount", value: double(2.5) }, { name: "items", value: { kind: "list", value: [double(1.5)] } },
+    { name: "order", value: { kind: "map", value: [{ name: "id", value: { kind: "integer", value: 7 } }] } }, { name: "rate", value: { kind: "decimal", coefficient: "125", scale: 2 } }];
+  for (const name of builtIns) {
+    const context: Binding[] = [{ name, value: { kind: "integer", value: 41 } }, ...others];
+    assert.deepEqual(run("price + amount + items[0] + order.id", "result", context), written({ kind: "integer", value: 14 }), name);
+    assert.deepEqual(run(`${name} + 1`, "result", context), written({ kind: "integer", value: 42 }), name);
+    assert.deepEqual(run(`${name} = price; ${name}`, "result", context), written({ kind: "integer", value: 3 }), name);
+    assert.deepEqual(run("try { rate } catch (e) {} price", "result", context), unsupported("script-value-unrepresentable"), name);
+    assert.deepEqual(run("execution = price; execution", "result", context), written({ kind: "integer", value: 3 }), name);
+    const leftOut: Binding[] = [{ name, value: { kind: "decimal", coefficient: "125", scale: 2 } }, ...others];
+    assert.deepEqual(run("price", "result", leftOut), written({ kind: "integer", value: 3 }), name);
+    assert.deepEqual(run(`${name} + 1`, "result", leftOut), unsupported("script-value-unrepresentable"), name);
+  }
+});
+
+test("a variable named execution or Java leaves the host object's refusal as it is", () => {
+  for (const name of ["execution", "Java"]) {
+    const context: Binding[] = [{ name, value: { kind: "integer", value: 41 } }, price];
+    assert.deepEqual(run("price", "result", context), written({ kind: "integer", value: 3 }), name);
+    assert.deepEqual(run(`${name} + 1`, "result", context), unsupported("script-host-object"), name);
+  }
+});
+
+test("a variable whose name JavaScript keeps for itself is unsupported where the Script names it, and else changes nothing", () => {
+  for (const name of ["undefined", "NaN", "Infinity"]) {
+    for (const value of [{ kind: "integer", value: 41 }, { kind: "decimal", coefficient: "125", scale: 2 }]) {
+      const context: Binding[] = [{ name, value }, price];
+      for (const source of ["price", "Number.isFinite(price) && !isNaN(price) ? price : 0", `var ${name}s = price; ${name}s`]) {
+        assert.deepEqual(run(source, "result", context), written({ kind: "integer", value: 3 }), `${name}: ${source}`);
+      }
+      const escaped = [`\\u{${name.codePointAt(0)!.toString(16)}}${name.slice(1)}`, `\\u00${name.codePointAt(0)!.toString(16)}${name.slice(1)}`];
+      for (const spelled of [name, ...escaped]) {
+        for (const source of [spelled, `try { ${spelled} } catch (e) {} price`, `typeof ${spelled}`]) {
+          assert.deepEqual(run(source, "result", context), unsupported("script-name-unbindable"), `${name}: ${source}`);
+        }
+      }
+    }
+  }
+});
+
 test("the context offers no host object, and eval reaches only the context", () => {
   assert.deepEqual(run("[typeof process, typeof require, typeof setTimeout, typeof console, typeof WebAssembly, typeof Temporal].join()"),
     written({ kind: "string", value: "undefined,undefined,undefined,undefined,undefined,undefined" }));

@@ -33,10 +33,10 @@ export const effectActivityOptions = {
   retry: transportRetry,
 } satisfies ActivityOptions;
 
-/** A Script's Activity. A Script holds the thread of its Worker, which cannot heartbeat meanwhile, so a lost one is noticed only by this time. */
+/** A Script's Activity, the wait for a process included (`script-activity.ts`). Without a heartbeat timeout a Worker that was lost is noticed only by this time. */
 export const scriptActivityOptions = { startToCloseTimeout: 60_000, retry: transportRetry } satisfies ActivityOptions;
 
-/** What an attempt of a Script keeps of that time to begin it and to report its result. */
+/** What an attempt of a Script keeps of that time to begin it, to end one that overruns its limit and to report the result. */
 export const scriptReportMs = 5_000;
 
 /** The longest limit a Worker may be given for one Script: a longer one could not be kept, since the attempt would end before it. */
