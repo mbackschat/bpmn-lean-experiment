@@ -157,9 +157,11 @@ export const engineAdmissionNoVerdictCode = admissionNoVerdictCode;
 export const admissionWaitMs = 21_000;
 
 /**
- * The refusals that this engine's limits cause: the byte limit of a source with its DMN files and their number, the
- * reader's deadline, which a slow moment passes and whose code the parser's other failures share, and the end of an
- * admission. A stored version was compiled under the limits it was deployed with, so they say nothing about it.
+ * The refusals that say nothing about a stored version, which was compiled under the limits it was deployed with: the byte
+ * limit of a source with its DMN files and their number, the end of an admission, and every failure of the parser. The code
+ * of the last also stands for the reader's deadline (`parserDeadlineMs`), which no slow moment passes: bpmn-moddle 10.3.1
+ * reads a source in one go, so its Timer comes only after the result (6,000 tasks took 39 ms under a deadline of 1 ms,
+ * measured 2026-12-31).
  */
 export const compilationLimitCodes: ReadonlySet<string> =
   new Set([ReadRefusalCode.SourceTooLarge, ReadRefusalCode.ParserFailure, engineAdmissionNoVerdictCode]);
