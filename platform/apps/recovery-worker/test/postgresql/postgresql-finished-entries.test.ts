@@ -136,12 +136,12 @@ if (baseUrl === undefined) {
 
     test(`${list.name}: what the engine refused, or gave no answer to, stays`, async () => {
       const shared = lists({ sharedForMs: 60_000 })[index];
-      await start("refused", "unknown");
+      await start("refused", "unanswered");
       await turn();
-      assert.deepEqual(await told(shared), ["refused", "unknown"]);
+      assert.deepEqual(await told(shared), ["refused", "unanswered"]);
       await finish("refused", "rejected");
-      await finish("unknown", "indeterminate");
-      for (const server of [list, shared]) assert.deepEqual(await told(server), ["refused", "unknown"]);
+      await finish("unanswered", "indeterminate");
+      for (const server of [list, shared]) assert.deepEqual(await told(server), ["refused", "unanswered"]);
     });
   }
 

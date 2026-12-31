@@ -201,7 +201,7 @@ test("one stored entry is decoded alone, and damage in its row is told with its 
   const bytes = (text: string) => Buffer.from(text, "utf8");
   const process = {
     ordinal: "4", process_instance_id: bytes("caller"), process_id: bytes("Process_Incident"), definition_version: "1", source_sha256: "a".repeat(64),
-    public_identity_json: JSON.stringify(hosting.instance), process_locator: bytes("locator"), observation: "active", observed_at: new Date(5), fresh: true,
+    public_identity_json: JSON.stringify(hosting.instance), process_locator: bytes("locator"), observation: "active", observed_at_epoch_ms: 5, fresh: true,
   };
   const value: PublicIncident = { ...entry, hostingInstance: hosting.instance };
   const row = {

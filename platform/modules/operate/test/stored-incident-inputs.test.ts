@@ -7,6 +7,7 @@ import { PostgresqlIncidentLookup, PostgresqlIncidentSnapshotReader, IncidentSna
 
 import { incidentBinding } from "./support/incident-action-repository-contract.ts";
 import { processPublication } from "./support/process-instance-repository-contract.ts";
+import { readingOfOneInstance } from "./support/stored-open-incidents.ts";
 
 const { boundIncident, decodeStoredAction, snapshotActionBinding, snapshotObservationResult } = await import(new URL("../dist/incident-values.js", import.meta.url).href) as
   typeof import("../src/incident-values.ts");
@@ -81,14 +82,7 @@ const stored = (effect: object) => ({
   incident_process_instance_id: Buffer.from(effectId.processInstanceId), incident_element_id: Buffer.from(effectId.elementId), incident_activation: 1, incident_generation: 1,
   incident_json: JSON.stringify({ hostingInstance: instance, incident: published(effect), availableInteractions: [interaction] }),
 });
-const row = {
-  ...columns, ...Object.fromEntries(Object.entries(columns).map(([name, value]) => [`expected_${name}`, value])),
-  sound: true, audit_head: 0, now_epoch_ms: 1_000, population_head: 1, served_generation: 1, incident_count: 0, completed_at: new Date(999),
-  target_population_head: 1, registration_count: 1, lost_records: 0, lost_task_records: 0, open_item_count: 1, not_read_yet_count: 0, not_read_yet: false,
-  observed_after_at: new Date(999), last_reading_at: new Date(999), item_state: "succeeded", told_population_ordinal: 1, current_population_ordinal: 1,
-  item_observed_at: new Date(999), item_process_instance_id: columns.process_instance_id, unsupported_incidents_json: "[]", held_steps_json: "[]",
-  untaken_steps_json: '{"known":true,"untaken":[]}', unread_cause: null, unread_since_at: null, incident_json: null,
-};
+const row = { ...readingOfOneInstance, ...columns };
 
 test("a stored reading of an earlier release leaves its instance unread, never wrong, until it is read again", async () => {
   const reported: DiagnosedFailure[] = [];
@@ -97,20 +91,20 @@ test("a stored reading of an earlier release leaves its instance unread, never w
     maxAgeMs: 1_000, shownEntries: 10, maxIncidentsPerProcess: 10, reportUnread: (failure) => { reported.push(failure); },
   }).read()).value;
   const notice = (reason: string) => ({ unsupported_incidents_json: JSON.stringify([{ processInstanceId: "incident-instance", elementId: "Service_Task", reason }]) });
-  for (const before of [{ incident_count: 1, ...stored({ arguments: [] }) }, notice("effectArguments"), notice("calledProcess")]) {
+  for (const before of [{ ...stored({ arguments: [] }) }, notice("effectArguments"), notice("calledProcess")]) {
     reported.length = 0;
     const { incidents, unsupportedIncidents, unread } = await read(before);
     assert.deepEqual([incidents, unsupportedIncidents], [[], undefined]);
     assert.deepEqual(unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["unreadable", 1]]);
     assert.deepEqual(reported.map(({ diagnosis }) => diagnosis), [FailureDiagnosis.IncidentsUnreadable]);
   }
-  const again = await read({ incident_count: 1, ...stored({ withheldInputs: 3 }) });
+  const again = await read({ ...stored({ withheldInputs: 3 }) });
   assert.deepEqual([again.incidents.map(({ incident }) => incident.effect.withheldInputs), again.unread], [[3], undefined]);
 });
 
 test("an action on such a stored reading is told as not possible now, and one on a new reading finds its incident", async () => {
   const find = async (effect: object) => await new PostgresqlIncidentLookup({
-    runtime: { query: async () => ({ rows: [{ ...columns, ...stored(effect), held_steps_json: null, observed_at: new Date(999), fresh: true }] }) } as never, maxAgeMs: 1_000,
+    runtime: { query: async () => ({ rows: [{ ...columns, ...stored(effect), held_steps_json: null, observed_at_epoch_ms: 999, fresh: true }] }) } as never, maxAgeMs: 1_000,
   }).find(interaction);
   await assert.rejects(find({ arguments: [] }), IncidentSnapshotUnavailableError);
   const found = await find({ withheldInputs: 3 });

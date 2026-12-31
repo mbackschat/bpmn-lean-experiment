@@ -22,7 +22,7 @@ import {
   textBeforeFieldNames,
   upgradedStructuredBinding,
 } from "../../../../modules/work/test/support/structured-completion-before-field-names.ts";
-import { claimInput, completionAudit, completionBinding, publication, task } from "../../../../modules/work/test/support/work-repository-contract.ts";
+import { completionAudit, completionBinding, publication, task } from "../../../../modules/work/test/support/work-repository-contract.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const migrationDirectories = ["foundation/artifact-store", "modules/definitions", "modules/operate", "modules/work", "foundation/audit", "foundation/recovery-runtime"]
@@ -64,13 +64,37 @@ if (baseUrl === undefined) {
     const work = new PostgresqlWorkRepository(runtime);
     const binding = upgradedStructuredBinding("open-before");
     await work.recordConfirmedProcessInstance(publication);
-    await work.claimTask(claimInput("claim-before", binding.actorId, 0, "claim-before"));
-    assert.equal((await work.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") })).kind, "reserved");
-    assert.equal((await work.beginCompletionSubmission(binding.actionId, binding)).kind, "acquired");
-    await work.recordCompletionOutcome({ binding, outcome: { kind: "indeterminate" }, audit: completionAudit(binding, "indeterminate") });
-
+    // The rows of that time, as its release wrote them: the repository of today writes columns that were not there.
     const earlierText = textBeforeFieldNames(binding);
-    await runtime.query({ text: "UPDATE bpmn_platform.work_completions SET binding_json = $1", values: [earlierText] });
+    const { hostingProcessInstanceId, taskId } = binding.task;
+    const ofTask = [Buffer.from(hostingProcessInstanceId), Buffer.from(taskId.processInstanceId), Buffer.from(taskId.elementId), taskId.activation];
+    await runtime.query({
+      text: `
+        INSERT INTO bpmn_platform.work_claims (hosting_process_instance_id, task_process_instance_id, element_id, activation, claim_generation, actor_id)
+        VALUES ($1, $2, $3, $4, $5, $6)
+      `,
+      values: [...ofTask, binding.claimGeneration, Buffer.from(binding.actorId)],
+    });
+    await runtime.query({
+      text: `
+        INSERT INTO bpmn_platform.work_completions (
+          hosting_process_instance_id, task_process_instance_id, element_id, activation, claim_generation, actor_id, action_id, binding_json, state, result_json,
+          submission_started_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'indeterminate', $9, clock_timestamp())
+      `,
+      values: [
+        ...ofTask, binding.claimGeneration, Buffer.from(binding.actorId), Buffer.from(binding.actionId), earlierText,
+        JSON.stringify({ state: "indeterminate", actionId: binding.actionId, taskId }),
+      ],
+    });
+    for (const [index, outcome] of (["reserved", "indeterminate"] as const).entries()) {
+      const event = completionAudit(binding, outcome);
+      await runtime.query({
+        text: "INSERT INTO bpmn_platform.work_audit_outbox (ordinal, event_id, action_id, action_outcome, event_json, delivered) VALUES ($1, $2, $3, $4, $5, false)",
+        values: [index + 1, Buffer.from(event.eventId), Buffer.from(binding.actionId), outcome, JSON.stringify(event)],
+      });
+    }
+    await runtime.query({ text: "UPDATE bpmn_platform.work_audit_source_head SET head = 2" });
     const kept = [["damaged", earlierText.slice(0, -40)], ["single-field", JSON.stringify(completionBinding("single-field"))]] as const;
     for (const [actionId, text] of kept) {
       await runtime.query({

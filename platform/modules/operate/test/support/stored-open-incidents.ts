@@ -21,3 +21,11 @@ export async function storeIncidents(runtime: PostgresqlRuntime, processInstance
   const nothing = { status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [] };
   await (await beginIncidentReading(runtime, processInstanceId, { ...nothing, ...observed }, maxIncidentsPerProcess))();
 }
+
+/** What the statement of the incident list returns beside the registration of the only open instance, which was read at the instant 999 and has no entry. */
+export const readingOfOneInstance = {
+  now_epoch_ms: 1_000, has_begun: true, last_answer_at_epoch_ms: 999, deleted_readings: 0, work_action_head: 0, operate_action_head: 0,
+  population_head: 1, registration_count: 1, lost_records: 0, lost_task_records: 0, population_ordinal: 1,
+  read_at_epoch_ms: 999, unanswered_since_epoch_ms: null, fresh_at_epoch_ms: 999, later_actions: null,
+  unsupported_incidents_json: "[]", held_steps_json: "[]", untaken_steps_json: '{"known":true,"untaken":[]}', unread_cause: null, unread_since_epoch_ms: null, incident_json: null,
+} as const;

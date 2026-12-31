@@ -13,6 +13,7 @@ import { createStderrInternalFailureReporter } from "@bpmn-lean/platform-server"
 import { WorkHttpRoutes } from "@bpmn-lean/platform-work";
 
 import { registration } from "../../../modules/operate/test/execution-publication-fixture.ts";
+import { readingOfOneInstance } from "../../../modules/operate/test/support/stored-open-incidents.ts";
 
 const marker = "PRIVATE204";
 
@@ -71,7 +72,8 @@ test("a stored SQLite value never reaches the log line of the request it fails",
 
 test("a stored PostgreSQL value never reaches the log line of the instance that it leaves unread", async () => {
   const { instance } = registration;
-  const columns = {
+  const row = {
+    ...readingOfOneInstance,
     ordinal: 1,
     process_instance_id: Buffer.from(instance.processInstanceId),
     process_id: Buffer.from(instance.definition.processId),
@@ -80,36 +82,6 @@ test("a stored PostgreSQL value never reaches the log line of the instance that 
     public_identity_json: JSON.stringify(instance),
     process_locator: Buffer.from("locator"),
     observation: "active",
-  };
-  const row = {
-    ...columns,
-    ...Object.fromEntries(Object.entries(columns).map(([name, value]) => [`expected_${name}`, value])),
-    sound: true,
-    now_epoch_ms: 1_000,
-    audit_head: 0,
-    population_head: 1,
-    served_generation: 1,
-    incident_count: 1,
-    target_population_head: 1,
-    completed_at: new Date(999),
-    registration_count: 1,
-    lost_records: 0,
-    lost_task_records: 0,
-    open_item_count: 1,
-    not_read_yet_count: 0,
-    not_read_yet: false,
-    observed_after_at: new Date(999),
-    last_reading_at: new Date(999),
-    told_population_ordinal: 1,
-    item_state: "succeeded",
-    current_population_ordinal: 1,
-    item_observed_at: new Date(999),
-    item_process_instance_id: columns.process_instance_id,
-    unsupported_incidents_json: "[]",
-    held_steps_json: "[]",
-    untaken_steps_json: null,
-    unread_cause: null,
-    unread_since_at: null,
     incident_json: `{"${marker}":?}`,
   };
   const lines = await linesOf(async (reportInternalFailure) => {

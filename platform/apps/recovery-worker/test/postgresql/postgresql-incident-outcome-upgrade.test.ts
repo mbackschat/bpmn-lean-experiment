@@ -1,4 +1,4 @@
-/** Migrations 0023 to 0029 over a database whose actions an earlier worker left open: what the engine's refusal then makes of them, and a release and a cancellation beside them. */
+/** Migrations 0023 and later over a database whose actions an earlier worker left open: what the engine's refusal then makes of them, and a release and a cancellation beside them. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -16,7 +16,8 @@ import {
   PostgresqlIncidentAuditRecoveryStep,
   PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
-import { createPostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import type { IncidentActionBinding } from "@bpmn-lean/platform-operate";
+import { createPostgresqlRuntime, platformSchemaEpoch } from "@bpmn-lean/platform-postgresql-runtime";
 import { runPostgresqlMigrations } from "@bpmn-lean/platform-postgresql-runtime/migrations";
 
 import { cancellationBinding, heldStepBinding, incidentAudit, incidentBinding } from "../../../../modules/operate/test/support/incident-action-repository-contract.ts";
@@ -73,20 +74,61 @@ if (baseUrl === undefined) {
       await runtime.transaction(prepared.apply);
     };
 
-    // The present repositories write the earlier rows, so the columns they fill stand here while they write.
-    const heldStepColumns = async (change: "ADD COLUMN held_step_life bytea, ADD COLUMN held_step_number bigint" | "DROP COLUMN held_step_life, DROP COLUMN held_step_number") => {
-      for (const table of ["operate_incident_actions", "audit_incident_events"]) await runtime.query({ text: `ALTER TABLE bpmn_platform.${table} ${change}` });
+    // The rows of that time, as its release wrote them: the repositories of today write columns that were not there.
+    const insert = async (table: string, row: Readonly<Record<string, unknown>>) => {
+      const names = Object.keys(row);
+      await runtime.query({
+        text: `INSERT INTO bpmn_platform.${table} (${names.toString()}) VALUES (${names.map((_, index) => `$${String(index + 1)}`).toString()})`,
+        values: Object.values(row),
+      });
     };
-    await heldStepColumns("ADD COLUMN held_step_life bytea, ADD COLUMN held_step_number bigint");
+    /** What both tables have of the subject; the columns of a held step are there from epoch 28 on. */
+    const subjectOf = ({ interaction }: IncidentActionBinding) => {
+      switch (interaction.kind) {
+        case "retryIncident": {
+          const { effectId, generation } = interaction.incidentId;
+          return { incident_process_instance_id: effectId.processInstanceId, incident_element_id: effectId.elementId, incident_activation: effectId.activation, incident_generation: generation };
+        }
+        case "releaseHeldStep": {
+          const { life, number, occurrence } = interaction.heldStepId;
+          return {
+            incident_process_instance_id: occurrence.processInstanceId, incident_element_id: occurrence.elementId, incident_activation: occurrence.activation,
+            held_step_life: life, held_step_number: number,
+          };
+        }
+        default: return assert.fail(`no row of that time is ${interaction.kind}`);
+      }
+    };
+    const seedAction = async (binding: IncidentActionBinding, state: string, result: object | null = null) => {
+      await insert("operate_incident_actions", {
+        action_id: binding.actionId, actor_id: binding.actorId, hosting_process_instance_id: binding.hostingInstance.processInstanceId, ...subjectOf(binding),
+        action_kind: binding.interaction.kind, binding_json: JSON.stringify(binding), state,
+        result_json: result === null ? null : JSON.stringify(result),
+      });
+    };
+    /** An event that is delivered already, so both streams have it. */
+    const seedEvent = async (ordinal: number, binding: IncidentActionBinding, outcome: "reserved" | "indeterminate") => {
+      const event = incidentAudit(binding, outcome);
+      const eventJson = JSON.stringify(event);
+      await insert("operate_incident_action_audit_outbox", {
+        ordinal, event_id: event.eventId, action_id: event.actionId, action_outcome: outcome, event_json: eventJson, delivered: true,
+      });
+      await insert("audit_incident_events", {
+        ordinal, event_id: event.eventId, actor_id: event.actorId, hosting_process_instance_id: event.hostingProcessInstanceId, ...subjectOf(binding),
+        action_kind: event.actionKind, action_id: event.actionId, outcome, event_json: eventJson,
+      });
+      for (const head of ["operate_incident_action_audit_source_head", "audit_incident_sink_head"]) await runtime.query({ text: `UPDATE bpmn_platform.${head} SET head = $1`, values: [ordinal] });
+    };
 
     const uncertain = incidentBinding("uncertain-before", "operator-a", 1);
     const sending = incidentBinding("sending-before", "operator-a", 2);
     const unsent = incidentBinding("unsent-before", "operator-a", 3);
-    for (const binding of [uncertain, sending, unsent]) await actions.reserve(binding, incidentAudit(binding, "reserved"));
-    for (const binding of [uncertain, sending]) await actions.beginSubmission(binding.actionId, binding);
     const indeterminate = { state: "indeterminate", actionId: uncertain.actionId, interaction: uncertain.interaction } as const;
-    await actions.recordOutcome(uncertain, indeterminate, incidentAudit(uncertain, "indeterminate"));
-    await deliver();
+    await seedAction(uncertain, "indeterminate", indeterminate);
+    await seedAction(sending, "submitting");
+    await seedAction(unsent, "reserved");
+    for (const [index, binding] of [uncertain, sending, unsent].entries()) await seedEvent(index + 1, binding, "reserved");
+    await seedEvent(4, uncertain, "indeterminate");
     const unknown = { ...indeterminate, state: "outcomeUnknown" } as const;
     await assert.rejects(
       runtime.query({
@@ -96,13 +138,20 @@ if (baseUrl === undefined) {
       "the store before the upgrade knows no such outcome",
     );
 
-    const auditBefore = await sink.search({ limit: 100 });
-    await heldStepColumns("DROP COLUMN held_step_life, DROP COLUMN held_step_number");
     const stored = async () => (await runtime.query({ text: "SELECT * FROM bpmn_platform.operate_incident_actions ORDER BY action_id" })).rows;
-    const storedBefore = await stored();
+    const events = async () => (await runtime.query({ text: "SELECT * FROM bpmn_platform.audit_incident_events ORDER BY ordinal" })).rows;
+    const [actionsAt22, eventsAt22] = [await stored(), await events()];
     await migrateTo(28);
-    assert.deepEqual(await stored(), storedBefore.map((row) => ({ ...row, held_step_life: null, held_step_number: null })));
-    assert.deepEqual(await sink.search({ limit: 100 }), auditBefore);
+    const withoutHold = (row: object) => ({ ...row, held_step_life: null, held_step_number: null });
+    assert.deepEqual([await stored(), await events()], [actionsAt22.map(withoutHold), eventsAt22.map(withoutHold)]);
+    const release = heldStepBinding("release-before");
+    await seedAction(release, "reserved");
+    await seedEvent(5, release, "reserved");
+    const [actionsAt28, eventsAt28] = [await stored(), await events()];
+    await migrateTo(platformSchemaEpoch);
+    assert.deepEqual([await stored(), await events()], [actionsAt28, eventsAt28]);
+    assert.deepEqual((await actions.get(release.actionId))?.binding, release);
+    assert.deepEqual((await sink.search({ actionKind: "releaseHeldStep", limit: 100 })).map(({ event }) => event), [incidentAudit(release, "reserved")]);
 
     const mutations = new IncidentMutationService({
       reportFailure: () => undefined,
@@ -139,24 +188,14 @@ if (baseUrl === undefined) {
         ["sending-before", 2, "reserved"],
         ["unsent-before", 3, "reserved"],
         ["uncertain-before", 1, "indeterminate"],
+        ["release-before", null, "reserved"],
         ["uncertain-before", 1, "outcomeUnknown"],
         ["sending-before", 2, "outcomeUnknown"],
         ["unsent-before", 3, "rejected"],
       ],
     );
-    assert.deepEqual(await actions.listReconciliableActionIds((error) => { throw error; }), []);
+    assert.deepEqual(await actions.listReconciliableActionIds((error) => { throw error; }), [release.actionId]);
 
-    const release = heldStepBinding("release-after");
-    await actions.reserve(release, incidentAudit(release, "reserved"));
-    await deliver();
-    assert.deepEqual((await actions.get(release.actionId))?.binding, release);
-    assert.deepEqual((await sink.search({ actionKind: "releaseHeldStep", limit: 100 })).map(({ event }) => event), [incidentAudit(release, "reserved")]);
-
-    const actionsBefore = await stored();
-    const eventsBefore = await sink.search({ limit: 100 });
-    await migrateTo(29);
-    assert.deepEqual(await stored(), actionsBefore);
-    assert.deepEqual(await sink.search({ limit: 100 }), eventsBefore);
     const cancellation = cancellationBinding("cancellation-after");
     await actions.reserve(cancellation, incidentAudit(cancellation, "reserved"));
     await deliver();
