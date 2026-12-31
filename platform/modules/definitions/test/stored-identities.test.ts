@@ -430,6 +430,31 @@ test("the worker gives up a Schedule of unknown outcome with its reason", async 
   }
 });
 
+test("the worker waits longer each time for a planned start that fires without an answer, and asks at each poll until it fires", async () => {
+  const answers = [
+    [{ phase: "pending", paused: false }, PostgresqlDefinitionsRecoveryStepKind.Complete],
+    [{ phase: "firing", paused: false }, PostgresqlDefinitionsRecoveryStepKind.Undecided],
+    [new Error("the engine is away"), PostgresqlDefinitionsRecoveryStepKind.Undecided],
+  ] as const;
+  const stored = new ByteKeyedPostgresql();
+  const { schedules } = overPostgresql(stored.runtime);
+  await schedules.reserve(schedule("a"));
+  for (const state of ["creatingHost", "scheduled"] as const) {
+    await schedules.compareAndSet(await judgedIn(state === "scheduled" ? "creatingHost" : "creating", schedules.get(scheduleReference("a"))), { state });
+  }
+  const unused = async () => assert.fail("a stored schedule is only inspected");
+  for (const [answer, kind] of answers) {
+    const step = await new PostgresqlDefinitionScheduleRecoveryStep({
+      runtime: stored.runtime, artifacts: readerDependencies([]).artifacts,
+      host: {
+        inspect: async () => { if (answer instanceof Error) throw answer; return answer; },
+        createOrCompare: unused, pause: unused, hold: unused, delete: unused,
+      },
+    }).prepare(encodeDefinitionsRecoveryCandidateKey({ family: DefinitionsRecoveryFamily.Schedule, reference: scheduleReference("a") }));
+    assert.equal(step.kind, kind, answer instanceof Error ? "away" : answer.phase);
+  }
+});
+
 test("a schedule taken away takes its recovery lease along, and one that stays keeps it", async () => {
   const stored = new ByteKeyedPostgresql();
   const { schedules } = overPostgresql(stored.runtime);

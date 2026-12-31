@@ -75,8 +75,7 @@ export type IncidentActionRecoveryResult =
       kind: "complete" | "undecided";
       apply: (session: PostgresqlSession) => Promise<void>;
       cause: RecoveryCause;
-    }>
-  | Readonly<{ kind: "retry"; reason: "reservedAuditPending"; cause: RecoveryCause }>;
+    }>;
 
 /** What is known of the submissions of one action before the present one. */
 const EarlierSubmission = Object.freeze({
@@ -236,7 +235,8 @@ export class IncidentMutationService {
     );
     switch (audit.kind) {
       case "pending":
-        return { kind: "retry", reason: "reservedAuditPending", cause: null };
+        // The action goes to the engine only once its request is in the action history.
+        return { kind: "undecided", apply: async () => undefined, cause: null };
       case "acknowledged": {
         const recovery = this.#requireRecovery();
         switch (retained.state) {

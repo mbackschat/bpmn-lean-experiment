@@ -237,7 +237,6 @@ export {
   PostgresqlDefinitionsRecoveryFailureCode,
   PostgresqlDefinitionsRecoveryFailureEvidence,
   PostgresqlDefinitionsRecoveryIntermediateResult,
-  PostgresqlDefinitionsRecoveryRetryReason,
   PostgresqlDefinitionsRecoveryStepKind,
   startGivenUp,
 } from "./postgresql-definitions-recovery-step.js";

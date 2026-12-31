@@ -35,8 +35,7 @@ import {
   PostgresqlDefinitionsRecoveryFailureEvidence,
   PostgresqlDefinitionsRecoveryStepKind,
   PostgresqlDefinitionsRecoveryStoredValueError,
-  retryHostUnavailable,
-  unreadyStart,
+  undecided,
 } from "./postgresql-definitions-recovery-step.js";
 import type {
   PostgresqlDefinitionsRecoveryStepResult,
@@ -132,7 +131,7 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
       try {
         await this.#options.host.delete(request);
       } catch (error: unknown) {
-        return retryHostUnavailable({ error: unanswered === null ? error : new AggregateError([unanswered.error, error]) });
+        return undecided({ error: unanswered === null ? error : new AggregateError([unanswered.error, error]) });
       }
     }
     // A failure is recorded for good, unlike a change, which its fence compares with the row: the row may be another since
@@ -140,7 +139,7 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     if (!isDeepStrictEqual(current, record)) {
       return { kind: PostgresqlDefinitionsRecoveryStepKind.Complete, apply: async () => undefined, cause: unanswered };
     }
-    return answer.status === "rejected" ? retryHostUnavailable(unanswered) : applyHostResult(record, answer.value, expectPaused);
+    return answer.status === "rejected" ? undecided(unanswered) : applyHostResult(record, answer.value, expectPaused);
   }
 
   async #finish(
@@ -157,9 +156,9 @@ export class PostgresqlDefinitionScheduleRecoveryStep {
     if (isFailure(request)) return request;
     try {
       // A stopped Schedule stays until no create still under way could make one that fires; a later step asks again.
-      if (!await this.#options.host.delete(request)) return completeWithoutDatabaseChange();
+      if (!await this.#options.host.delete(request)) return undecided();
     } catch (error: unknown) {
-      return retryHostUnavailable({ error });
+      return undecided({ error });
     }
     return apply(
       record,
@@ -209,9 +208,9 @@ function applyHostResult(
 ): PostgresqlDefinitionsRecoveryStepResult {
   switch (result.phase) {
     case DefinitionScheduleHostPhase.Unserved:
-      return unreadyStart({ error: new DefinitionScheduleNotInForceError(record, definitionScheduleUnserved) });
+      return undecided({ error: new DefinitionScheduleNotInForceError(record, definitionScheduleUnserved) });
     case DefinitionScheduleHostPhase.IdTaken:
-      return unreadyStart({ error: new DefinitionScheduleNotInForceError(record, definitionScheduleIdTaken) });
+      return undecided({ error: new DefinitionScheduleNotInForceError(record, definitionScheduleIdTaken) });
     case DefinitionScheduleHostPhase.OutcomeUnknown: {
       const diagnosis = result.firingFailed ? FailureDiagnosis.PlannedStartFailed : FailureDiagnosis.PlannedStartForgotten;
       return failRecovery(
@@ -229,6 +228,7 @@ function applyHostResult(
       if (expectPaused) {
         return apply(record, { state: DefinitionScheduleState.Cancelled });
       }
+      // It fires or is missed within minutes, so until then it is asked for at each poll.
       return record.state === DefinitionScheduleState.CreatingHost
         ? apply(record, { state: DefinitionScheduleState.Scheduled })
         : completeWithoutDatabaseChange();
@@ -236,10 +236,11 @@ function applyHostResult(
       if (result.paused !== expectPaused) {
         return unconfirmed(record);
       }
-      // The action won any cancellation; the row keeps its state until the engine answers the firing.
+      // The action won any cancellation; the row keeps its state until the engine answers the firing, which takes as long as no
+      // Worker of the engine runs.
       return record.state === DefinitionScheduleState.CreatingHost
         ? apply(record, { state: DefinitionScheduleState.Scheduled })
-        : completeWithoutDatabaseChange();
+        : undecided();
     case DefinitionScheduleHostPhase.Refused:
       if (!isIdentity(result.code)) {
         return unconfirmed(record);

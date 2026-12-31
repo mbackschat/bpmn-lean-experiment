@@ -15,11 +15,8 @@ import {
   PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryStepKind,
   PostgresqlDefinitionsRecoveryStoredValueError,
-  retryHostUnavailable,
-  retryStartPending,
   startGivenUp,
-  undecidedStart,
-  unreadyStart,
+  undecided,
   completeWithoutDatabaseChange,
 } from "./postgresql-definitions-recovery-step.js";
 import type {
@@ -100,9 +97,9 @@ export class PostgresqlDirectStartRecoveryStep {
     try {
       readiness = await this.#options.host.ready(directReservation(record));
     } catch (error: unknown) {
-      return retryHostUnavailable({ error });
+      return undecided({ error });
     }
-    if (readiness.status === "undecided") return unreadyStart();
+    if (readiness.status === "undecided") return undecided();
     if (readiness.status !== "ready") return transition(record, ConfirmedProcessInstanceState.IntegrityFailure);
     const { start } = readiness;
     const starting = {
@@ -124,7 +121,7 @@ export class PostgresqlDirectStartRecoveryStep {
         try {
           result = await start();
         } catch (error: unknown) {
-          return retryHostUnavailable({ error });
+          return undecided({ error });
         }
         switch (result.status) {
           case "started":
@@ -148,26 +145,25 @@ export class PostgresqlDirectStartRecoveryStep {
     try {
       description = await this.#options.host.describe(directReservation(record));
     } catch (error: unknown) {
-      return retryHostUnavailable({ error });
+      return undecided({ error });
     }
     switch (description.status) {
       case "matching":
         return transition(record, ConfirmedProcessInstanceState.Confirmed);
       case "pending":
       case "failing":
-        return retryStartPending();
+      case "unavailable":
+        return undecided();
       case "notCommitted":
         return transition(record, ConfirmedProcessInstanceState.IntegrityFailure);
       case "missing":
         return record.state === ConfirmedProcessInstanceState.Starting
-          ? undecidedStart(async (session) => {
+          ? undecided(null, async (session) => {
               await applyConfirmedRecoveryState(session, record, ConfirmedProcessInstanceState.Indeterminate);
             })
-          : undecidedStart();
+          : undecided();
       case "divergent":
         return transition(record, ConfirmedProcessInstanceState.AddressTaken);
-      case "unavailable":
-        return retryHostUnavailable(null);
       default:
         return assertNever(description.status);
     }

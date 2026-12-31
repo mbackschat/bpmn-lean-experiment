@@ -259,8 +259,6 @@ export async function handleIncidentActionRecovery(
       return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
     case "undecided":
       return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply, cause: result.cause };
-    case "retry":
-      return { kind: RecoveryHandlerOutcomeKind.Retry, cause: result.cause };
   }
 }
 
@@ -344,8 +342,6 @@ function mapDefinitionsResult(
       return { kind: RecoveryHandlerOutcomeKind.Complete, apply: result.apply, cause: result.cause };
     case PostgresqlDefinitionsRecoveryStepKind.Undecided:
       return { kind: RecoveryHandlerOutcomeKind.Undecided, apply: result.apply, cause: result.cause };
-    case PostgresqlDefinitionsRecoveryStepKind.Retry:
-      return { kind: RecoveryHandlerOutcomeKind.Retry, cause: result.cause };
     case PostgresqlDefinitionsRecoveryStepKind.Fail:
       return failure(result);
   }

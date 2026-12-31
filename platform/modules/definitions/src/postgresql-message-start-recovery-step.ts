@@ -36,12 +36,8 @@ import {
   PostgresqlDefinitionsRecoveryIntermediateResult,
   PostgresqlDefinitionsRecoveryStepKind,
   PostgresqlDefinitionsRecoveryStoredValueError,
-  retryEvidenceMissing,
-  retryHostUnavailable,
-  retryStartPending,
   startGivenUp,
-  undecidedStart,
-  unreadyStart,
+  undecided,
 } from "./postgresql-definitions-recovery-step.js";
 import type {
   PostgresqlDefinitionsRecoveryStepResult,
@@ -142,9 +138,9 @@ export class PostgresqlMessageStartRecoveryStep {
     try {
       readiness = await this.#options.host.ready({ ...request, expectedIntent: { ...record.intent } });
     } catch (error: unknown) {
-      return retryHostUnavailable({ error });
+      return undecided({ error });
     }
-    if (readiness.status === "undecided") return unreadyStart();
+    if (readiness.status === "undecided") return undecided();
     if (readiness.status !== "ready") return apply(record, MessageStartPublicationState.IntegrityFailure);
     const { send } = readiness;
     const starting = {
@@ -169,7 +165,7 @@ export class PostgresqlMessageStartRecoveryStep {
         try {
           result = await send();
         } catch (error: unknown) {
-          return retryHostUnavailable({ error });
+          return undecided({ error });
         }
         switch (result.status) {
           case "started":
@@ -196,7 +192,7 @@ export class PostgresqlMessageStartRecoveryStep {
         expectedIntent: { ...record.intent },
       });
     } catch (error: unknown) {
-      return retryHostUnavailable({ error });
+      return undecided({ error });
     }
     switch (result.status) {
       case "matching":
@@ -207,19 +203,18 @@ export class PostgresqlMessageStartRecoveryStep {
         );
       case "pending":
       case "failing":
-        return retryStartPending();
+      case "unavailable":
+        return undecided();
       case "notCommitted":
         return apply(record, MessageStartPublicationState.IntegrityFailure);
       case "missing":
         return record.state === MessageStartPublicationState.Starting
-          ? undecidedStart(async (session) => {
+          ? undecided(null, async (session) => {
               await applyMessageStartRecovery(session, record, MessageStartPublicationState.Indeterminate, null);
             })
-          : undecidedStart();
+          : undecided();
       case "divergent":
         return apply(record, MessageStartPublicationState.AddressTaken);
-      case "unavailable":
-        return retryHostUnavailable(null);
       default:
         return assertNever(result.status);
     }
@@ -239,7 +234,7 @@ export class PostgresqlMessageStartRecoveryStep {
 }
 
 function refuse(record: MessageStartPublicationRecord, fault: MessageStartRowFault): PostgresqlDefinitionsRecoveryStepResult {
-  return fault.proven ? apply(record, MessageStartPublicationState.IntegrityFailure) : retryEvidenceMissing();
+  return fault.proven ? apply(record, MessageStartPublicationState.IntegrityFailure) : undecided();
 }
 
 /**

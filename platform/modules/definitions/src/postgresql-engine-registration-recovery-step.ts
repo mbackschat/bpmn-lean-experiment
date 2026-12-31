@@ -21,7 +21,7 @@ import {
   PostgresqlDefinitionsRecoveryFailureCode,
   PostgresqlDefinitionsRecoveryFailureEvidence,
   PostgresqlDefinitionsRecoveryStepKind,
-  retryHostUnavailable,
+  undecided,
 } from "./postgresql-definitions-recovery-step.js";
 import type { PostgresqlDefinitionsRecoveryStepResult } from "./postgresql-definitions-recovery-step.js";
 
@@ -75,7 +75,7 @@ export class PostgresqlEngineRegistrationRecoveryStep {
         if (error instanceof PendingVersionUnreadableError) throw error;
         return error instanceof DefinitionArtifactIntegrityError
           ? failRecovery(PostgresqlDefinitionsRecoveryFailureCode.MissingArtifact, PostgresqlDefinitionsRecoveryFailureEvidence.Artifact, { error })
-          : retryHostUnavailable({ error });
+          : undecided({ error });
       }
     }
     const news = refusals.flatMap(({ definition, refusal }) => refusal === null ? [] : [heldBackFailure(definition, refusal)])[0];

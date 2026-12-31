@@ -149,18 +149,18 @@ test("a step of the search that failed tells its cause, and waits longer each ti
   assert.equal((await step(null, false)).kind, RecoveryHandlerOutcomeKind.Complete);
 });
 
-test("incident action uses bounded reconcileAction and maps reserved Audit to Retry", async () => {
+test("an incident action asks the engine for that one action and for no other", async () => {
   let actionCalls = 0;
   let allCalls = 0;
   const result = await handleIncidentActionRecovery({
     reconcileAction: async (actionId: string) => {
       actionCalls += 1;
       assert.equal(actionId, "action\u0000id");
-      return { kind: "retry", reason: "reservedAuditPending", cause: null };
+      return { kind: "undecided", apply: async () => undefined, cause: null };
     },
     reconcileAll: async () => { allCalls += 1; },
   }, encoder.encode("action\u0000id"), handlerContext(async () => assert.fail("nothing was sent")));
-  assert.equal(result.kind, RecoveryHandlerOutcomeKind.Retry);
+  assert.equal(result.kind, RecoveryHandlerOutcomeKind.Undecided);
   assert.equal(actionCalls, 1);
   assert.equal(allCalls, 0);
 });
@@ -243,11 +243,9 @@ test("every outcome of a family's step reaches the loop as the same outcome with
   for (const [family, outcome, expected] of [
     ["Definitions", await definitions(complete), "complete"],
     ["Definitions", await definitions(undecided), "undecided"],
-    ["Definitions", await definitions({ kind: "retry", reason: "hostUnavailable", cause }), "retry"],
     ["Definitions", await definitions({ kind: "fail", code: "storedCorruption", evidence: "storedRow", cause }), "fail"],
     ["incident", await incident(complete), "complete"],
     ["incident", await incident(undecided), "undecided"],
-    ["incident", await incident({ kind: "retry", reason: "reservedAuditPending", cause }), "retry"],
     ["Operate", mapOperateRecoveryStep(complete), "complete"],
     ["Operate", mapOperateRecoveryStep(undecided), "undecided"],
     ["Operate", mapOperateRecoveryStep({ kind: "retry", reason: "gatewayUnavailable", cause }), "retry"],

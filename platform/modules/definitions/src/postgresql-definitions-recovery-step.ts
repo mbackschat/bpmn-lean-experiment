@@ -5,24 +5,12 @@ export const PostgresqlDefinitionsRecoveryStepKind = {
   Complete: "complete",
   Intermediate: "intermediate",
   Undecided: "undecided",
-  Retry: "retry",
   Fail: "fail",
 } as const;
 
 export type PostgresqlDefinitionsRecoveryStepKind =
   typeof PostgresqlDefinitionsRecoveryStepKind[
     keyof typeof PostgresqlDefinitionsRecoveryStepKind
-  ];
-
-export const PostgresqlDefinitionsRecoveryRetryReason = {
-  HostUnavailable: "hostUnavailable",
-  StartPending: "startPending",
-  EvidenceMissing: "evidenceMissing",
-} as const;
-
-export type PostgresqlDefinitionsRecoveryRetryReason =
-  typeof PostgresqlDefinitionsRecoveryRetryReason[
-    keyof typeof PostgresqlDefinitionsRecoveryRetryReason
   ];
 
 export const PostgresqlDefinitionsRecoveryFailureCode = {
@@ -81,11 +69,6 @@ export type PostgresqlDefinitionsRecoveryStepResult =
       continue: () => Promise<PostgresqlDefinitionsRecoveryStepResult>;
     }>
   | Readonly<{
-      kind: typeof PostgresqlDefinitionsRecoveryStepKind.Retry;
-      reason: PostgresqlDefinitionsRecoveryRetryReason;
-      cause: RecoveryCause;
-    }>
-  | Readonly<{
       kind: typeof PostgresqlDefinitionsRecoveryStepKind.Fail;
       code: PostgresqlDefinitionsRecoveryFailureCode;
       evidence: PostgresqlDefinitionsRecoveryFailureEvidence;
@@ -100,43 +83,16 @@ export function completeWithoutDatabaseChange(): PostgresqlDefinitionsRecoverySt
   };
 }
 
-/** The host knows nothing of a start that may have been sent, so the row stays `indeterminate` and is asked for later. */
-export function undecidedStart(
+/**
+ * The row stays open: the engine gave no answer, cannot tell yet or cannot take it now, or something the row is judged by is
+ * absent, which proves nothing about it. Each of these can last for hours or months, so the row is asked for after ever longer
+ * pauses. `cause` is `null` where nothing failed.
+ */
+export function undecided(
+  cause: RecoveryCause = null,
   apply: (session: PostgresqlSession) => Promise<void> = async () => undefined,
 ): PostgresqlDefinitionsRecoveryStepResult {
-  return { kind: PostgresqlDefinitionsRecoveryStepKind.Undecided, apply, cause: null };
-}
-
-/** What the engine deployment serves, reads or holds keeps a stored start from being sent, so the row stays as it is and waits. That can last for months, so it is asked for after ever longer pauses. */
-export function unreadyStart(cause: RecoveryCause = null): PostgresqlDefinitionsRecoveryStepResult {
-  return { kind: PostgresqlDefinitionsRecoveryStepKind.Undecided, apply: async () => undefined, cause };
-}
-
-/** `cause` is `null` where the host answered that it cannot tell. */
-export function retryHostUnavailable(cause: RecoveryCause): PostgresqlDefinitionsRecoveryStepResult {
-  return {
-    kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
-    reason: PostgresqlDefinitionsRecoveryRetryReason.HostUnavailable,
-    cause,
-  };
-}
-
-/** The host retains the start, which has no verdict yet: its dispatcher records it, or a later pass does. */
-export function retryStartPending(): PostgresqlDefinitionsRecoveryStepResult {
-  return {
-    kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
-    reason: PostgresqlDefinitionsRecoveryRetryReason.StartPending,
-    cause: null,
-  };
-}
-
-/** Something the row must be judged by is absent for now, which proves nothing about the row. */
-export function retryEvidenceMissing(): PostgresqlDefinitionsRecoveryStepResult {
-  return {
-    kind: PostgresqlDefinitionsRecoveryStepKind.Retry,
-    reason: PostgresqlDefinitionsRecoveryRetryReason.EvidenceMissing,
-    cause: null,
-  };
+  return { kind: PostgresqlDefinitionsRecoveryStepKind.Undecided, apply, cause };
 }
 
 export function failRecovery(
