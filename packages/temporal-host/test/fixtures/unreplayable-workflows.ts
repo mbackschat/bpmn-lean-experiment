@@ -3,7 +3,8 @@
  * `silent`, nor the ingress of a population so named, while it runs all others and the population's other Workflows. Their first
  * command is one the host never sends: SDK Core compares a command with its Event by kind and number alone, so a Timer would pass
  * for the Workflow's own first one, and a change of the memo for the mark of its first step. A deployment gets nothing but Queries, whose replay ends with its last Task and compares no
- * command with an Event, so one of a population named `mute` fails outright.
+ * command with an Event, so one of a population named `mute` fails outright. Nor does it get an instance of a population named
+ * `unstartable` through its first step.
  */
 import { getExternalWorkflowHandle, sleep, workflowInfo } from "@temporalio/workflow";
 
@@ -31,6 +32,7 @@ export async function runPopulationIngress(args: Parameters<typeof ingress>[0]):
 }
 
 export async function runProcess(args: RunProcessArgs, verdict: ProgramVerdict): Promise<ProcessResult> {
+  if (args.population?.population.includes("-unstartable-") === true) throw new Error("this release cannot begin the instance");
   if (workflowInfo().workflowId.includes("-silent-")) {
     await unlikeTheHost();
   }
