@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { completeWork, engineInstancesSince, engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
 import type { EngineHost } from "@bpmn-lean/engine-api";
 import { decodePublicExecutionPublicationPage, decodePublicIncidentSnapshot, decodeWorkTaskSnapshot, executionPublicationPath, incidentsPath, workTasksPath } from "@bpmn-lean/platform-contracts";
-import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+import type { DeployedDefinitionVersion, ExecutionPublicationDecodeContext } from "@bpmn-lean/platform-contracts";
 
 import type { Answer, Platform } from "../restore/restore-support.ts";
 
@@ -52,7 +52,7 @@ export class WatchedSteps {
   readonly #platform: Platform;
   readonly #host: EngineHost;
   readonly #taskQueue: string;
-  readonly #definition: DeployedDefinitionVersion;
+  readonly #definition: ExecutionPublicationDecodeContext["definition"];
   /** How often the task of each instance has come. */
   readonly #activations = new Map<string, number>();
   readonly #marks = new Map<string, string | null>();
@@ -61,12 +61,15 @@ export class WatchedSteps {
   readonly #taken = new Set<string>();
   #next = 0;
 
-  /** The instances that are added are all of `definition`. */
-  constructor(platform: Platform, host: EngineHost, taskQueue: string, definition: DeployedDefinitionVersion) {
+  /** The instances that are added are all of the one definition version. */
+  constructor(
+    platform: Platform, host: EngineHost, taskQueue: string,
+    { processId: definitionKey, version, source: { sha256 }, semanticProfile: profile, sourceOverlay }: DeployedDefinitionVersion,
+  ) {
     this.#platform = platform;
     this.#host = host;
     this.#taskQueue = taskQueue;
-    this.#definition = definition;
+    this.#definition = { ref: { definitionKey, version, sha256 }, profile, sourceOverlay };
   }
 
   /** Takes up an instance whose task stands open for the first time. */
