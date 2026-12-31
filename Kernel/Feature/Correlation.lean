@@ -95,9 +95,6 @@ def criteriaHold (state : State) (item : OpenItem) (criteria : List CorrelationM
   | some failure => .error failure
   | none => .ok (criteria.all (criterionHolds state item))
 
-def criteria (trigger : Trigger) : List CorrelationCriterion :=
-  (trigger.message?.map (·.correlation)).getD []
-
 /-- The key a criterion binds, evaluated in `variables`. An unbound key lies outside the key domain, so it is refused like
 an empty or non-String one, never read as a mismatch, nor as the key BPMN calls not yet initialized, which the first
 Message would set (§8.4.2): the state does not tell a key never set from one whose variable was removed. -/
@@ -147,7 +144,7 @@ the trigger without keys (`message.correlation.modeled`). `Kernel.Feature.Subscr
 def correlationAccepts (ctx : Ctx) (state : State) (item : OpenItem) (trigger : Trigger)
     (correlation : List CorrelationMatch) : Except Failure Bool :=
   match ctx.program.options.messageCorrelation with
-  | .modeledKey => correlationMatches ctx (state.evalContext ctx.program item.scope) (criteria trigger) correlation
+  | .modeledKey => correlationMatches ctx (state.evalContext ctx.program item.scope) trigger.modeledKeys correlation
   | .apiCriteria => criteriaHold state item correlation
 
 /-- `Hooks.correlates`. Under `modeledKey` a publication reaches only a subscription that models a key. A Message wait
@@ -161,7 +158,7 @@ def correlates (ctx : Ctx) (item : OpenItem) (channel : MessageChannel) (correla
   match item.kind.view.channel, (subscription? ctx item.element).map (·.trigger) with
   | some channel', some trigger =>
     if channel' != channel then .ok false
-    else if (criteria trigger).isEmpty && ctx.program.options.messageCorrelation == .modeledKey then .ok false
+    else if trigger.modeledKeys.isEmpty && ctx.program.options.messageCorrelation == .modeledKey then .ok false
     else correlationAccepts ctx state item trigger correlation
   | some channel', none =>
     if channel' != channel then .ok false

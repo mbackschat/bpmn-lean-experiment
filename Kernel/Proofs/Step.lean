@@ -13,6 +13,7 @@ public import Kernel.Proofs.State
 public import Kernel.Proofs.Step.Queue
 public import Kernel.Proofs.Step.Contract
 public import Kernel.Proofs.Cancellation.Registered
+public import Kernel.Proofs.Correlation
 public import Kernel.Proofs.MultiInstance
 public import Kernel.Proofs.Former
 public import Kernel.Proofs.Former.Values
@@ -738,6 +739,15 @@ theorem registered_startIs : Proofs.State.StartIsWellFormed Registry.hooks :=
 /-- Every instance a committed population run holds is well-formed under the registered hooks. -/
 theorem registered_populationKeeps : Proofs.State.PopulationKeepsWellFormed Registry.hooks :=
   Proofs.State.populationKeepsWellFormed registered_stepKeeps registered_startIs
+
+/-- No committed step makes an open item refuse a publication it did not refuse before, under the registered hooks. -/
+theorem registered_scansKept : Proofs.Correlation.ScansKept Registry.hooks :=
+  Proofs.Correlation.scansKept Laws.Registry.hooks_correlates
+    (fun _ answers context name => by
+      rw [Laws.Registry.hooks_evaluate]; exact Laws.Data.evaluate_variable context answers name)
+    fun program before input after rest ran => match before with
+      | none => (registered_startIs program input after ran).formed.elements
+      | some was => (registered_stepKeeps program input was after (rest was (Option.mem_some_self was)) ran).formed.elements
 
 /-! ## The closure relation
 

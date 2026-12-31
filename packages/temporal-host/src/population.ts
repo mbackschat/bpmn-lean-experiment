@@ -15,7 +15,7 @@
  * deployments that hold them. What the ingress takes of a deployment request or a chain registration is decided in
  * `population-registration.ts`.
  */
-import { publicationRefusal } from "@bpmn-lean/kernel";
+import { leastScanRefusal } from "@bpmn-lean/kernel";
 
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
@@ -1047,8 +1047,8 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
     case "messageScan": {
       if (given.kind !== "messageScan" || view?.kind !== "publish") break;
       // A reached wait's refusal is the command's, whatever the other chains reach, and the least code wins whatever the
-      // registrations' order (`Population.publish`, `publicationRefusal`).
-      const refused = publicationRefusal(
+      // registrations' order (`Population.publish`, `leastScanRefusal`).
+      const refused = leastScanRefusal(
         given.chains.flatMap(({ workflowId, scan }) => scan.kind === "refused" ? [{ workflowId, refusal: scan.refusal }] : []), ({ refusal }) => refusal.code);
       if (refused !== null) return resolve(port, state, refused.refusal, refused.workflowId);
       const matches = given.chains.flatMap((chain) => chain.scan.kind === "receivers"

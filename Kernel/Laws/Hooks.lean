@@ -631,4 +631,33 @@ theorem jobPriority_unfailing {ctx : Ctx} {context : EvalContext} {source : Opti
     · split at ran <;> cases ran <;> simp [Laws.State.failure?_failure, Laws.State.failure?_request]
   exact fun failed => viewed _ failed (Laws.State.failure?_failure _)
 
+/-- **`subscribers` misses no subscription** `subscription?` finds for an element or a boundary of the program. -/
+theorem subscription?_listed {ctx : Ctx} {id : ElementId} {subscription : Subscription}
+    (found : subscription? ctx id = some subscription) : (id, subscription) ∈ subscribers ctx := by
+  unfold subscription? at found
+  unfold subscribers
+  split at found
+  · rename_i host boundary located
+    obtain ⟨member, envelope, declared⟩ := Laws.IL.boundary?_declared located
+    obtain ⟨has, inside, named⟩ := declared
+    obtain rfl := Option.some.inj found
+    refine List.mem_flatMap.mpr ⟨host, member, List.mem_append_left _ (List.mem_map.mpr ⟨boundary, ?_, ?_⟩)⟩
+    · rw [has]; exact inside
+    · rw [named]
+  · obtain ⟨element, located, own⟩ := Option.bind_eq_some_iff.mp found
+    refine List.mem_flatMap.mpr ⟨element, Laws.IL.element?_mem located, List.mem_append_right _
+      (List.mem_map.mpr ⟨subscription, ?_, ?_⟩)⟩
+    · rw [own]; exact List.mem_singleton.mpr rfl
+    · rw [Laws.IL.element?_header located]
+
+/-- `subscription?` reads the program and the reading of an Event Sub-Process's start alone. -/
+theorem subscription?_congr {one other : Ctx} (program : one.program = other.program)
+    (starts : one.eventStart = other.eventStart) (id : ElementId) : subscription? one id = subscription? other id := by
+  have own : ownSubscription? one = ownSubscription? other := by
+    funext element
+    unfold ownSubscription?
+    rw [program, starts]
+  unfold subscription?
+  rw [program, own]
+
 end Kernel.Laws.Hooks

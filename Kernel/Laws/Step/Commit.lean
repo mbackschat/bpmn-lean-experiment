@@ -2,10 +2,12 @@ module
 
 public import Kernel.Step.Commit
 public import Kernel.Laws.State.Issue
+public import Kernel.Laws.State.ItemIndex
 public import Kernel.Laws.State.Items
 public import Kernel.Laws.State.Rename
 public import Kernel.Laws.Step.Raised
 import all Kernel.Step.Commit
+import Kernel.Laws.Hooks
 import Kernel.Laws.State
 import Kernel.Laws.Step.Order
 
@@ -139,8 +141,20 @@ theorem keyRefusal?_eq {hooks : Hooks} {ctx : Ctx} {state : State} {item : OpenI
 states alone, so two closures of one input that settle in one state are both committed or both refused, whatever order
 their units ran in. -/
 def KeysUsable (hooks : Hooks) (ctx : Ctx) (before : Option State) (after : State) : Prop :=
-  ∀ item ∈ keyedWaits ctx.program after, keyRefusal? hooks ctx after item = none ∨
+  ∀ item ∈ keyedWaits ctx after, keyRefusal? hooks ctx after item = none ∨
     ∃ was stood failure, before = some was ∧ was.openItems[item.id]? = some stood ∧ keyRefusal? hooks ctx was stood = some failure
+
+/-- Every open item whose subscription models a key is among the waits the commit asks. -/
+theorem keyedWaits_mem {ctx : Ctx} {state : State} (indexed : Laws.State.ElementsIndexed state) {item : OpenItem}
+    (stands : item ∈ itemList state.openItems) {subscription : Subscription}
+    (subscribed : subscription? ctx item.element = some subscription) (keyed : subscription.trigger.modeledKeys ≠ []) :
+    item ∈ keyedWaits ctx state := by
+  unfold keyedWaits keyedElements
+  refine List.mem_flatMap.mpr ⟨item.element, List.mem_map.mpr ⟨(item.element, subscription),
+    List.mem_filter.mpr ⟨Laws.Hooks.subscription?_listed subscribed, ?_⟩, rfl⟩, ?_⟩
+  · simpa only [Bool.not_eq_true', List.isEmpty_eq_false_iff] using keyed
+  · rw [Laws.State.itemsIn_eq indexed]
+    exact List.mem_filter.mpr ⟨stands, by simp only [Laws.State.byElement_def, beq_self_eq_true]⟩
 
 /-- Refusals leave a least one, unless there are none. -/
 theorem leastRefusal_none {refusals : List Failure} : leastRefusal refusals = none ↔ refusals = [] := by
@@ -175,7 +189,7 @@ theorem leastRefusal_none {refusals : List Failure} : leastRefusal refusals = no
 open keyed wait is usable, or was unusable before the input (`KeysUsable`). -/
 theorem usableKeys_ok {hooks : Hooks} {ctx : Ctx} {before : Option State} {state after : State} :
     usableKeys hooks ctx before state = .ok after ↔ after = state ∧ KeysUsable hooks ctx before state := by
-  have clear : ((keyedWaits ctx.program state).filterMap fun item => (keyRefusal? hooks ctx state item).filter fun _ =>
+  have clear : ((keyedWaits ctx state).filterMap fun item => (keyRefusal? hooks ctx state item).filter fun _ =>
       (before.bind fun was => (was.openItems[item.id]?).bind (keyRefusal? hooks ctx was)).isNone) = [] ↔
         KeysUsable hooks ctx before state := by
     rw [List.filterMap_eq_nil_iff]

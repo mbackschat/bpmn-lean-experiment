@@ -311,17 +311,17 @@ def leastRefusal (refusals : List Failure) : Option Failure :=
       | _, _ => some kept
     | none => some failure
 
-/-- The elements whose Message catch models a correlation key, the only subscriptions admission lets a key stand on
-(`message.correlation`). Read off the program alone, so a model without a key has none, whatever stands open. -/
-def keyedElements (program : Program) : List ElementId :=
-  (program.elements.filter fun element =>
-    (element.event?.bind (·.2.catch?)).any fun caught =>
-      (caught.trigger.message?).any fun message => !message.correlation.isEmpty).map (·.header.id)
+/-- The elements whose subscription models a correlation key, of all that open an item with one (`subscribers`), read by
+the definition `Hooks.correlates` reads (`Trigger.modeledKeys`): so a key
+admission comes to allow on another kind of element is among them. Read off the program alone, so a model without a key
+has none, whatever stands open. -/
+def keyedElements (ctx : Ctx) : List ElementId :=
+  ((subscribers ctx).filter fun (_, subscription) => !subscription.trigger.modeledKeys.isEmpty).map (·.1)
 
 /-- The open items of the elements that model a key, read off the element index (DC21): each keyed wait once, and nothing
 of the other open items. -/
-def keyedWaits (program : Program) (state : State) : List OpenItem :=
-  (keyedElements program).flatMap fun element => itemsIn state.elements state.openItems (·.byElement) element.value
+def keyedWaits (ctx : Ctx) (state : State) : List OpenItem :=
+  (keyedElements ctx).flatMap fun element => itemsIn state.elements state.openItems (·.byElement) element.value
 
 /-- Why no Message can be matched with the waiting `item` of `state`, or `none`: a key it models that is outside the key
 domain. A delivery that names no key evaluates every one the wait models (`Hooks.correlates`) and compares none. -/
@@ -336,9 +336,13 @@ that takes the key of a standing wait alike: a publication that reaches such a w
 (`Population.messageReceivers`), so one instance would keep the Message from every other. A wait that was unusable in
 `before` refuses no step, or nothing could run on its instance any more, not even what cures it. The refusal is a function
 of the settled state and `before`, never of the order the closure's units ran in: it reads no run log and no journal, and
-of several refusals the least code stands (`leastRefusal`). -/
+of several refusals the least code stands (`leastRefusal`).
+
+Every commit reads each open keyed wait once, whatever the step touched: the one pass of a commit that departs from DC21. Asking only the waits the step opened, or whose variable it wrote, would take the answer from what
+the closure did, which the refusal must not depend on, and a second reading of which variables a wait's key reads. An
+instance whose model has no key pays nothing. -/
 def usableKeys (hooks : Hooks) (ctx : Ctx) (before : Option State) (state : State) : Outcome :=
-  let refusals := (keyedWaits ctx.program state).filterMap fun item =>
+  let refusals := (keyedWaits ctx state).filterMap fun item =>
     (keyRefusal? hooks ctx state item).filter fun _ =>
       (before.bind fun was => (was.openItems[item.id]?).bind (keyRefusal? hooks ctx was)).isNone
   match leastRefusal refusals with

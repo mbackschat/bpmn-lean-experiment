@@ -149,6 +149,7 @@ public import Kernel.Laws.State.Clear
 public import Kernel.Laws.State.Committed
 public import Kernel.Laws.State.Count
 public import Kernel.Laws.State.Counters
+public import Kernel.Laws.State.Criteria
 public import Kernel.Laws.State.Crossing
 public import Kernel.Laws.State.Derived
 public import Kernel.Laws.State.Draft
@@ -315,6 +316,7 @@ public import Kernel.Proofs.Concurrency.Paired
 public import Kernel.Proofs.Concurrency.Removal
 public import Kernel.Proofs.Concurrency.Settles
 public import Kernel.Proofs.Concurrency.SureRemoval
+public import Kernel.Proofs.Correlation
 public import Kernel.Proofs.Former
 public import Kernel.Proofs.Former.Calls
 public import Kernel.Proofs.Former.FrameWitnesses

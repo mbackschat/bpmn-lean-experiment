@@ -20,7 +20,6 @@ import {
   compareStrings,
   elementActivity,
   programElement,
-  triggerMessage,
   workReceive,
   type CorrelationCriterion,
   type Trigger,
@@ -52,7 +51,7 @@ import {
   type State, orderedGet,
   requested,
 } from "../state.js";
-import { EvaluationTag, evalContext, subscriptionOf, type Ctx } from "../hooks.js";
+import { EvaluationTag, evalContext, subscriptionOf, triggerModeledKeys, type Ctx } from "../hooks.js";
 import { criteriaRefusal } from "../state/criteria.js";
 
 /**
@@ -223,10 +222,6 @@ export function criteriaHold(state: State, item: OpenItem, criteria: readonly Co
   return committed(criteria.every((entry) => criterionHolds(state, item, entry)));
 }
 
-function criteria(trigger: Trigger): readonly CorrelationCriterion[] {
-  return triggerMessage(trigger)?.correlation ?? [];
-}
-
 /**
  * The key a criterion binds, evaluated in `variables`. An unbound key lies outside the key domain, so it is refused like
  * an empty or non-String one, never read as a mismatch, nor as the key BPMN calls not yet initialized, which the first
@@ -348,7 +343,7 @@ export function correlationAccepts(
 ): Result<boolean> {
   switch (ctx.program.options.messageCorrelation) {
     case MessageCorrelation.ModeledKey:
-      return correlationMatches(ctx, evalContext(state, ctx.program, item.scope), criteria(trigger), correlation);
+      return correlationMatches(ctx, evalContext(state, ctx.program, item.scope), triggerModeledKeys(trigger), correlation);
     case MessageCorrelation.ApiCriteria:
       return criteriaHold(state, item, correlation);
   }
@@ -388,7 +383,7 @@ export function correlates(
     }
     return assertNever(ctx.program.options.messageCorrelation);
   }
-  if (criteria(subscription.trigger).length === 0 && ctx.program.options.messageCorrelation === MessageCorrelation.ModeledKey) {
+  if (triggerModeledKeys(subscription.trigger).length === 0 && ctx.program.options.messageCorrelation === MessageCorrelation.ModeledKey) {
     return committed(false);
   }
   return correlationAccepts(ctx, state, item, subscription.trigger, correlation);

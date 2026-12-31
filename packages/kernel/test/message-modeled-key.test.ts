@@ -13,11 +13,13 @@ import { admit, decodeProgram, fixture, step, stimulusFromJson, valuesOf } from 
 import type { Outcome, Program, State } from "@bpmn-lean/kernel";
 
 import {
-  activity, base, catchEvent, channel, criterion, end, eventBased, flow, gateway, message, replace, start, userWork, variable, wired, writer,
+  activity, base, boundary, catchEvent, channel, criterion, end, eventBased, eventSubProcess, flow, gateway, message, replace, scope, start, userWork,
+  variable, wired, withEventSubProcessStart, writer,
 } from "./admission-refusal-support.ts";
 import type { Json } from "./admission-refusal-support.ts";
 
-const wait = (id: string, name: string): Json => catchEvent(id, message({ ...channel(), correlation: [criterion("OrderKey", variable(name))] }));
+const keyed = (name: string): Json => message({ ...channel(), correlation: [criterion("OrderKey", variable(name))] });
+const wait = (id: string, name: string): Json => catchEvent(id, keyed(name));
 const variables = ["orderId", "other", "first", "second"];
 
 /** `Start -> T -> End`, `T` a catch of `M` on Operation `O` of Interface `I` keyed by the variable `name`. */
@@ -81,6 +83,23 @@ test("an arm of an Event-Based Gateway is held to its key as a catch is", () => 
   }));
   assert.deepEqual(run(forked, null, begin({ orderId: string("o-7") })), refused("correlation-key-unbound"));
   committed(run(forked, null, begin({ orderId: string("o-7"), other: string("x") })));
+});
+
+test("a key on a boundary or an Event Sub-Process start, which admission refuses, is held to its value all the same", () => {
+  const work = (boundaries: Json[]): Json => activity("T", userWork(), { boundaries });
+  const shapes = [
+    { ...base(), elements: [start("S"), work([boundary("B", keyed("orderId"), { outgoing: ["f3"] })]), end("E"), end("E2")],
+      flows: [flow("f1", "S", "T"), flow("f2", "T", "E"), flow("f3", "B", "E2")] },
+    withEventSubProcessStart({ ...base(), elements: [start("S"), work([]), end("E"), scope("H", eventSubProcess(keyed("orderId"), false), {}, { incoming: [], outgoing: [] })] }, "H"),
+  ];
+  for (const [at, shape] of shapes.entries()) {
+    const decoded = decodeProgram(wired({ ...shape, variables }));
+    assert.ok(decoded.ok, decoded.ok ? "" : decoded.refusal);
+    assert.equal(admit(decoded.value), "message.correlation", `shape ${String(at)}`);
+    for (const [value, code] of outside) assert.deepEqual(run(decoded.value, null, begin(value === null ? {} : { orderId: value })), refused(code));
+    const state = committed(run(decoded.value, null, begin({ orderId: string("o-7") })));
+    assert.deepEqual(run(decoded.value, state, unset("orderId")), refused("correlation-key-unbound"));
+  }
 });
 
 test("a step that takes the key of a standing wait is refused and one that gives it another usable key is not", () => {
