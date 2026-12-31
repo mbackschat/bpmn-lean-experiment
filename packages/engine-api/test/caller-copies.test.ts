@@ -109,14 +109,17 @@ async function refusal(host: TestHost, key: string, bytes: Uint8Array, under: En
   return result.failure;
 }
 
-test("a program that is too large only with the called process is refused for its size", async () => {
+test("a program that is too large only with the processes it calls is refused with the share of each", async () => {
   const host = testHost();
   const large = (key: string, ...more: readonly string[]) => model(key, [...Array.from({ length: 130 }, (_, index) => user(`${key}_${String(index)}`)), ...more]);
   await deployed(await version(host, "Check", 1, large("Check"), profile));
   await deployed(await version(host, "Alone", 1, large("Alone"), profile));
-  const refused = await refusal(host, "Order", large("Order", call("Check")));
+  await deployed(await version(host, "Pay", 1, model("Pay", [call("Check")]), profile));
+  const refused = await refusal(host, "Order", large("Order", call("Pay")));
   assert.equal(refused.code, "host.capacity.program");
-  assert.match(refused.evidence, /The processes it calls are part of it: `Check`\.$/u);
+  const told = /^`Order` and the processes it calls need (\d+) KiB; the engine takes 192 KiB\. `Order`: (\d+) KiB\. `Pay` version 1: 2 KiB\. `Check` version 1 \(called by `Pay`\): (\d+) KiB\. Split a process, or call fewer\.$/u.exec(refused.evidence);
+  const [whole, own, called] = (told ?? assert.fail(refused.evidence)).slice(1).map(Number) as [number, number, number];
+  assert.ok(whole > 192 && own > called && Math.abs(whole - own - called - 2) <= 2, refused.evidence);
 });
 
 test("an identifier that is too long only as a part of the caller is refused with its process and what to do", async () => {

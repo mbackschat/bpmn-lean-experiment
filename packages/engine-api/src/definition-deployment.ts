@@ -29,7 +29,7 @@ import {
 } from "@bpmn-lean/temporal-host/host";
 
 import {
-  calledElsewhere, calledProcessMissingCode, callerProgram, callsOthers, declaredProcesses, engineBoundCalls, identifierRefusal, toldOfCopies, type CallerProgram,
+  calledProcessMissingCode, callerProgram, callsOthers, declaredProcesses, engineBoundCalls, identifierRefusal, kibibytes, sharesOf, toldOfCopies, type CallerProgram,
   type EngineBoundCall, type EngineProcessVersion, type EngineUnboundCall, type UnboundCaller,
 } from "./caller-program.js";
 import {
@@ -279,13 +279,12 @@ async function passedBy({ host, compiled }: Registration, follows: number | null
 /** Why a document assembled with the processes it calls is no program to register, told by the names of those processes; `null` admits it. */
 async function callerRejection(host: EngineHost, read: ReadDefinition, { program, assembledFor: { deploymentId, versions } }: CallerProgram):
   Promise<EngineRejectedDefinitionCompilation | null> {
+  const registered = { deploymentId, versions, program: program as KernelJson };
   const oversized = programCapacityRefusal(program);
   if (oversized !== null) {
-    const called = new Intl.ListFormat("en").format(calledElsewhere(read.program).map((key) => `\`${key}\``));
-    return rejected(read.source, oversized.code, null, `${oversized.evidence} The processes it calls are part of it: ${called}.`);
+    return rejected(read.source, oversized.code, null, `${sharesOf(registered)}${decisionTablesShare(program)}`);
   }
   const assembled = withProgram(read, program);
-  const registered = { deploymentId, versions, program: program as KernelJson };
   const unnamed = identifierRefusal(registered, assembled.decoded);
   if (unnamed !== null) return rejected(read.source, unnamed.code, null, unnamed.evidence);
   const rejection = await admissionRejection(assembled, admissionWaitMs, (error) => { reportUnanswered(host, error); });
@@ -401,10 +400,12 @@ function decided(answer: DeploymentAnswer): Registered {
 export function programCapacityRefusal(program: JsonValue): EngineFailure | null {
   if (canonicalBytes(program) <= chainCapacity.programBytes) return null;
   const code = capacityCode(CapacityBound.Program);
+  return { code, evidence: `The program exceeds the host's ${String(chainCapacity.programBytes)}-byte bound (${code}).${decisionTablesShare(program)}` };
+}
+
+function decisionTablesShare(program: JsonValue): string {
   const files = member(program, "decisionResources");
-  const tables = Array.isArray(files) && files.length > 0
-    ? ` Its decision tables take ${String(Math.ceil(canonicalBytes(files as JsonValue) / 1_024))} KiB of ${String(Math.ceil(canonicalBytes(program) / 1_024))}.` : "";
-  return { code, evidence: `The program exceeds the host's ${String(chainCapacity.programBytes)}-byte bound (${code}).${tables}` };
+  return Array.isArray(files) && files.length > 0 ? ` Its decision tables take ${kibibytes(canonicalBytes(files as JsonValue))} KiB of ${kibibytes(canonicalBytes(program))}.` : "";
 }
 
 /** The code of a registration not taken because another deployment changed what the version calls at each try (`callerTries`). */

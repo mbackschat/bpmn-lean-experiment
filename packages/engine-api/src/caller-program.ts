@@ -8,7 +8,7 @@ import {
   CallBindingKind, UnboundCause, boundCalls, callAt, carriedId, openCalls, programWithCalled, type KernelJson, type MessageHolder, type OpenCall, type ProcessVersion, type RegisteredProgram, type UnboundCall,
 } from "@bpmn-lean/bpmn-source";
 import { elementEnvelope, elementHeader, nameWithinBound, publishedNameCharacters, publishedNames, publishedReferences, type Program } from "@bpmn-lean/kernel";
-import { CapacityBound, capacityCode, chainCapacity, populationCapacity, type AssembledFor } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, populationCapacity, type AssembledFor } from "@bpmn-lean/temporal-host/host";
 
 import type { EngineFailure, JsonValue } from "./common.js";
 import type { EngineHost } from "./host.js";
@@ -169,6 +169,40 @@ export function identifierRefusal({ deploymentId, versions, program }: Registere
     ? `The identifier ${long} has ${String(long.length)} characters. The engine takes at most ${String(chainCapacity.elementIdentifierBytes)}.`
     : `The identifier ${author} in the file of \`${process.key}\` version ${String(process.version)} has ${String(author.length)} characters. In a file that others call it can have at most ` +
       `${String(calledIdentifierLength)}. Shorten it, deploy \`${process.key}\` again, then \`${root}\`.` };
+}
+
+/** A size in words, in whole KiB and never less than it is. */
+export const kibibytes = (bytes: number): string => String(Math.ceil(bytes / 1_024));
+
+/**
+ * What the caller and each process it calls add to a program that is too large, since the author of the caller need not know how large
+ * the others are. The parts of a copy are known by the identifiers they carry (`carriedId`); all else is the caller's own.
+ */
+export function sharesOf(registered: RegisteredProgram): string {
+  const program = registered.program as { readonly identity: { readonly processId: string }; readonly elements: readonly JsonValue[]; readonly flows: readonly JsonValue[] };
+  const root = program.identity.processId;
+  const copied = new Map<number, number>();
+  for (const part of [...program.elements, ...program.flows]) {
+    const [, from] = /@(\d+)$/u.exec(identifierOf(part)) ?? [];
+    if (from !== undefined) copied.set(Number(from), (copied.get(Number(from)) ?? 0) + canonicalBytes(part));
+  }
+  const whole = canonicalBytes(registered.program as JsonValue);
+  const own = whole - [...copied.values()].reduce((sum, bytes) => sum + bytes, 0);
+  const told = new Set<number>();
+  const shares = boundCalls(registered).flatMap(({ caller, called, within }) => {
+    if (within || told.has(called.deploymentId)) return [];
+    told.add(called.deploymentId);
+    const through = caller.deploymentId === registered.deploymentId ? "" : ` (called by \`${caller.key}\`)`;
+    return [` \`${called.key}\` version ${String(called.version)}${through}: ${kibibytes(copied.get(called.deploymentId) ?? 0)} KiB.`];
+  });
+  return `\`${root}\` and the processes it calls need ${kibibytes(whole)} KiB; the engine takes ${kibibytes(chainCapacity.programBytes)} KiB. ` +
+    `\`${root}\`: ${kibibytes(own)} KiB.${shares.join("")} Split a process, or call fewer.`;
+}
+
+/** The identifier of a flow, or of an element, which its kind stands around. */
+function identifierOf(part: JsonValue): string {
+  const [first] = Object.values(part as Readonly<Record<string, unknown>>) as readonly [string | { readonly header: { readonly id: string } }];
+  return typeof first === "string" ? (part as { readonly id: string }).id : first.header.id;
 }
 
 /**
