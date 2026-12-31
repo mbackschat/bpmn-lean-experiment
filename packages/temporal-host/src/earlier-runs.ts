@@ -17,6 +17,7 @@ import type { PublicationReading } from "./process-port.js";
 import { publicationQuery } from "./protocol.js";
 import { PageKind, type PublicationPage } from "./publication.js";
 import { firstRunEvent, workflowInput } from "./run-history.js";
+import { sendingForAll } from "./send-limit.js";
 
 type AvailablePage = Extract<PublicationPage, { readonly kind: PageKind.Available }>;
 
@@ -287,7 +288,8 @@ export class EarlierRuns {
       const { promise: read, resolve: settle } = Promise.withResolvers<void>();
       this.#wanted.set(name, { workflowId, runId, after, end, read, settle });
     }
-    void this.#readWanted();
+    // Whoever asks next gets the part, so it does not end with this reader, whose attempt may be shorter than one Query takes.
+    void sendingForAll(() => this.#readWanted());
     return this.#wanted.get(name) ?? null;
   }
 

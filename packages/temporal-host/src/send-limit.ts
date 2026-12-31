@@ -7,7 +7,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const limits = new AsyncLocalStorage<number>();
-const withoutRepeats = new AsyncLocalStorage<true>();
+const withoutRepeats = new AsyncLocalStorage<true | undefined>();
 
 /**
  * Runs `work`, which sends nothing from `epochMs` on. The innermost time holds: `Infinity` within work that has one is for
@@ -32,4 +32,9 @@ export async function sendingOnce<T>(work: () => Promise<T>): Promise<T> {
 
 export function isSentOnce(): boolean {
   return withoutRepeats.getStore() ?? false;
+}
+
+/** Runs `work`, which serves others than the caller it began with, so nothing that this caller set for its own requests holds for it. */
+export async function sendingForAll<T>(work: () => Promise<T>): Promise<T> {
+  return await limits.run(Infinity, () => withoutRepeats.run(undefined, work));
 }
