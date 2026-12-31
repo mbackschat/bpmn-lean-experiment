@@ -21,6 +21,9 @@ const holed: StoredHistory = {
   gaps: long.batches.filter((_, index) => index % 2 === 1).map(({ fromRevision, throughRevision }) => ({ afterRevision: fromRevision, throughRevision, noticedAtEpochMs: 5_000 })),
 };
 
+/** `long` with a text whose bytes are more than its characters. */
+const worded: StoredHistory = { headRevision: 250, batches: long.batches.map((batch, index) => index === 150 ? { ...batch, commandId: "command-Prüfung-🚀" } : batch) };
+
 /** The bytes of the export of `history` as the file format has them. */
 function whole({ batches, headRevision, gaps = [], instance = {} }: StoredHistory): Uint8Array {
   const current: CurrentCommittedExecution = longExecution(headRevision).current!;
@@ -62,6 +65,7 @@ test("the download is byte for byte the whole export, read a hundred batches at 
     ["a gap at every second step", holed, [0, 200]],
     ["gaps without a batch", gapsAlone, [0]],
     ["released", { ...long, instance: { status: "released" } }, [0, 100, 200]],
+    ["a text beyond ASCII", worded, [0, 100, 200]],
   ] as const) {
     const { database, recorded, answer } = await download(history);
     const response = await answer();

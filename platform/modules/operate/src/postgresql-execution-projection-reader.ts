@@ -184,6 +184,9 @@ const inFirstRow = (expression: string): string => `CASE WHEN row_number() OVER 
  * of the history. No writer stores a record past the head or in a gap; no batch looks such a one up, so `stray_record` does.
  *
  * The registrations are counted only where the instance is not found, which is where `decodeRead` asks: each count reads all.
+ *
+ * An export is told the bytes of its batch texts in UTF-8 before it begins, within the time limit of one statement. In a
+ * database of that encoding `octet_length` takes the number from where a long text is held, without unpacking it.
  */
 const executionReadSql = `
   WITH statement_clock AS MATERIALIZED (
@@ -259,7 +262,8 @@ const executionReadSql = `
         LIMIT 1)
     )`)} AS stray_record,
     ${inFirstRow(`CASE WHEN $4::boolean THEN (
-      SELECT jsonb_build_array(count(*)::text, COALESCE(sum(octet_length(convert_to(h.batch_json, 'UTF8'))), 0)::text,
+      SELECT jsonb_build_array(count(*)::text, COALESCE(sum(CASE WHEN getdatabaseencoding() = 'UTF8' THEN octet_length(h.batch_json)
+          ELSE octet_length(convert_to(h.batch_json, 'UTF8')) END), 0)::text,
         COALESCE(sum(h.through_revision - h.from_revision), 0)::text)
       FROM bpmn_platform.operate_execution_publication_batches AS h
       WHERE h.process_instance_id = p.process_instance_id AND h.from_revision < e.head_revision

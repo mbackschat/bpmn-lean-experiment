@@ -1,5 +1,6 @@
 /** How PostgreSQL reads one page of a long history: the records of the batches it reads, however long the history is. */
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { after, before, test } from "node:test";
 
 import { publicationIdentityForPublicProcessInstance, serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
@@ -15,9 +16,12 @@ const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 const [batches, perBatch, lost] = [2_000, 10, 1_500];
 const head = batches * perBatch;
 const records = "operate_execution_publication_records";
+/** So many batches of an instance whose texts are each so long that PostgreSQL holds it apart from its row. */
+const [longBatches, longBytes] = [40, 100_000];
 
 type PlanNode = Readonly<{
   "Node Type": string; "Relation Name"?: string; "Actual Rows": number; "Actual Loops": number; "Rows Removed by Filter"?: number; Plans?: readonly PlanNode[];
+  "Shared Hit Blocks"?: number; "Shared Read Blocks"?: number;
 }>;
 /** The scans of a plan that ran, each with its table and the rows it looked at. */
 const scansOf = (node: PlanNode): readonly (readonly [string, string, number])[] => [
@@ -64,9 +68,25 @@ if (baseUrl === undefined) {
       batch.transitions.map((transition) => [key, transition.revision, batch.fromRevision, text(transition)])));
   }
 
+  /** An instance whose export counts the bytes of long batch texts. Only their lengths are read here, so any text does. */
+  async function storeLongTexts(id: string): Promise<void> {
+    const publication = processPublication(id);
+    await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed(publication);
+    const key = Buffer.from(id);
+    const identity = serializeCanonicalExecutionPublicationValue(publicationIdentityForPublicProcessInstance(publication.instance));
+    await insert("operate_execution_publications", "process_instance_id, identity_json, status, head_revision, producer_head_revision",
+      [[key, new TextDecoder().decode(identity), "healthy", longBatches, longBatches]]);
+    const revisions = Array.from({ length: longBatches }, (_, from) => from);
+    // Random text, which PostgreSQL does not compress.
+    await insert("operate_execution_publication_batches", "process_instance_id, from_revision, through_revision, command_id, batch_json",
+      revisions.map((from) => [key, from, from + 1, Buffer.from(`command-${String(from)}`), randomBytes(longBytes * 3 / 4).toString("base64")]));
+    await insert(records, "process_instance_id, revision, batch_from_revision, record_json", revisions.map((from) => [key, from + 1, from, "{}"]));
+  }
+
   before(async () => {
     await database.createMigrated();
     for (const id of ["asked", "beside"]) await store(id);
+    await storeLongTexts("long");
     await runtime.query({ text: "ANALYZE" });
   });
   after(async () => { await database.drop(); });
@@ -96,6 +116,8 @@ if (baseUrl === undefined) {
     rows: number;
     /** The records looked at, where the plan settles that: of a page one more, the first record after the gap. */
     records?: number;
+    /** A bound of them, where the plan settles no number: far below all of the history. */
+    atMostRecords?: number;
     registrations: number;
     kind: "available" | "unavailable";
     read: (reader: PostgresqlExecutionProjectionReader) => Promise<Readonly<{ kind: unknown; cause?: unknown }>>;
@@ -111,12 +133,12 @@ if (baseUrl === undefined) {
     // What an export tells before it answers: one row, whatever the length. It counts the records, which no plan has to fetch.
     "for the export": { rows: 1, registrations: 1, kind: "unavailable", read: async (reader) => await reader.export("asked") },
     "for a portion of the export": {
-      rows: 100 * perBatch, records: 100 * perBatch, registrations: 0, kind: "available",
+      rows: 100 * perBatch, atMostRecords: 2 * 100 * perBatch, registrations: 0, kind: "available",
       read: async (reader) => await reader.exportPortion({ definition, processInstanceId, headRevision: head }, 0),
     },
   };
 
-  for (const [name, { rows: answered, records: looked, registrations, kind, read }] of Object.entries(reads)) {
+  for (const [name, { rows: answered, records: looked, atMostRecords: most, registrations, kind, read }] of Object.entries(reads)) {
     test(`${name}: of the records only those of the batches read are looked at`, async (context) => {
       const sent: PostgresqlQuery[] = [];
       const over = { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime;
@@ -131,10 +153,31 @@ if (baseUrl === undefined) {
         // One row says what is said of the instance, also where no record is answered.
         assert.equal(plan["Actual Rows"], answered, known);
         if (looked !== undefined) assert.equal(lookedAt(records), looked, known);
+        if (most !== undefined) assert.ok(lookedAt(records) <= most, `${known}: ${String(lookedAt(records))} records looked at`);
         // The instance's own registration is looked up, and counting them would scan the table a second time.
         assert.equal(of("operate_process_instances").length, registrations, known);
         if (name === "at the head") assert.equal(lookedAt("operate_execution_publication_batches"), 0, known);
       }
     });
   }
+
+  test("an export tells its size without unpacking the long batch texts", async (context) => {
+    const sent: PostgresqlQuery[] = [];
+    const over = { query: async <Row extends PostgresqlRow>(query: PostgresqlQuery) => { sent.push(query); return await runtime.query<Row>(query); } } as unknown as PostgresqlRuntime;
+    await new PostgresqlExecutionProjectionReader({ runtime: over, maxAgeMs: 60_000 }).export("long");
+    assert.equal(sent.length, 1);
+    const buffers = async (query: PostgresqlQuery) => {
+      const plan = await explain(query, "SELECT 1");
+      return (plan["Shared Hit Blocks"] ?? 0) + (plan["Shared Read Blocks"] ?? 0);
+    };
+    const told = await buffers(sent[0]!);
+    const unpacked = await buffers({
+      text: "SELECT sum(octet_length(convert_to(batch_json, 'UTF8'))) FROM bpmn_platform.operate_execution_publication_batches WHERE process_instance_id = $1",
+      values: [Buffer.from("long")],
+    });
+    context.diagnostic(`buffers: ${String(told)} for the export, ${String(unpacked)} to unpack the texts`);
+    // The texts fill some hundreds of pages, each of which unpacking reads.
+    assert.ok(unpacked > 300, String(unpacked));
+    assert.ok(told < unpacked / 3, `${String(told)} of ${String(unpacked)}`);
+  });
 }

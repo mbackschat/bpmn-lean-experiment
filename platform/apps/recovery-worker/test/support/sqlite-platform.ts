@@ -74,7 +74,8 @@ const documents: ReadonlySet<string> = new Set(["later_actions", "execution_batc
 export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
   const database = new DatabaseSync(":memory:");
   database.function("now_ms", () => BigInt(Date.now()));
-  // The bytes of a text in UTF-8, whose number the export is told.
+  // The bytes of a text in UTF-8, whose number the export is told. SQLite holds its texts in that encoding.
+  database.function("getdatabaseencoding", () => "UTF8");
   database.function("convert_to", (value, _encoding) => value === null ? null : Buffer.from(String(value)));
   database.function("encode", (value, _form) => Buffer.from(value as Uint8Array).toString("hex"));
   database.function("starts_with", (value, start) => value === null || start === null ? null : Number(String(value).startsWith(String(start))));

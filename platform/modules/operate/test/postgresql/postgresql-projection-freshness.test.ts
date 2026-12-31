@@ -621,7 +621,8 @@ function longerPages(count: number): Readonly<{ execution: ExecutionPublicationP
   const head = count + 1;
   const range = { requestedAfterRevision: 3, pageThroughRevision: head, headRevision: head };
   const suffix = Array.from({ length: count - 2 }, (_, index) => (
-    { commandId: `command-${String(index)}`, fromRevision: 3 + index, throughRevision: 4 + index }));
+    // One with more bytes than characters: the export tells its length in bytes, which the database sums.
+    { commandId: index === 10 ? "command-Prüfung-🚀" : `command-${String(index)}`, fromRevision: 3 + index, throughRevision: 4 + index }));
   return {
     execution: { ...last, ...range, current: { ...last.current!, revision: head },
       batches: suffix.map((batch) => ({ ...batch, transitions: [{ ...last.batches[0]!.transitions[0]!, revision: batch.throughRevision }] })) },
