@@ -908,6 +908,21 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     },
   });
 
+  const mayApply = (): boolean => arrivals.length > 0 && halt === null && !ended();
+  /**
+   * Resolves in the next entry into this Workflow's code of the same activation. The SDK gives each entry 5 s, with all the
+   * microtasks it leaves, and enters once more for the conditions that hold until none does (1.27.0, `src/workflow/vm-shared.ts`,
+   * `tryUnblockConditionsAndMicrotasks`). It writes no Event, and a replay enters as often. So one arrival has those 5 s,
+   * however many came with it, and what they have together is the time of the Workflow Task.
+   */
+  const ownEntry = (): Promise<void> => {
+    let entered = false;
+    const next = condition(() => entered);
+    // A condition that holds when it is made resolves at once, in the entry under way.
+    entered = true;
+    return next;
+  };
+
   const rolloverDue = (): boolean => chainRolloverDue(taken, usage(), budget);
   const successor = (current: { readonly state: S; readonly view: HostView }): RunProcessArgs => {
     // Only the main loop registers, and it calls this between registrations, so none crosses into the next Run.
@@ -969,7 +984,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     }
     await condition(() => arrivals.length > 0 || commits !== reconciled || halt !== null || offerDue() ||
       (draining ? effects.size === 0 : rolloverDue()));
-    while (arrivals.length > 0 && halt === null && !ended()) {
+    while (mayApply()) {
+      await ownEntry();
+      if (!mayApply()) break;
       const [arrival] = arrivals.splice(nextArrival(arrivals), 1);
       if (arrival === undefined || instance === null) break;
       taken += 1;
