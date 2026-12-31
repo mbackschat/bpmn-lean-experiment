@@ -31,21 +31,40 @@ export function useUnknownInstances(api: Pick<IncidentOperationsApi, "readUnknow
 }
 
 /** Which of the shown instances a release takes, at the time `now`. */
-export type ReleaseChoice = Readonly<{ now: number; isTaken: (processInstanceId: string) => boolean; toggle: (processInstanceId: string) => void }>;
+export type ReleaseChoice = Readonly<{
+  now: number;
+  isTaken: (processInstanceId: string) => boolean;
+  toggle: (processInstanceId: string) => void;
+  /** Those that can be released by now and are left out only because they could not when they were first shown. */
+  late: readonly string[];
+  takeInLate: () => void;
+}>;
+
+type Choice = "takenIn" | "leftOut" | "late";
 
 /**
  * What is due when it is first shown is taken until somebody leaves it out. What was shown before its date is left out until somebody takes it
- * in, so that nothing joins a final release by itself. A page keeps this outside the section, which a reading that fails takes away.
+ * in, so that nothing that was shown joins a final release by itself. A page keeps this outside the section, which a reading that fails takes away.
  */
 export function useReleaseChoice(view: UnknownInstancesView): ReleaseChoice {
   const listed = view === null || view === "unknown" ? [] : view.instances;
   const now = useNowAmong(listed.map(({ releasableFrom }) => Date.parse(releasableFrom)));
-  const [taken, setTaken] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const isTaken = (id: string): boolean => taken.get(id) ?? true;
-  const early = listed.filter(({ instance, releasableFrom }) => Date.parse(releasableFrom) > now && isTaken(instance.processInstanceId));
+  const [choices, setChoices] = useState<ReadonlyMap<string, Choice>>(new Map());
+  const choiceOf = (id: string): Choice => choices.get(id) ?? "takenIn";
+  const ids = (isDue: boolean, choice: Choice): readonly string[] => listed
+    .filter(({ instance, releasableFrom }) => Date.parse(releasableFrom) <= now === isDue && choiceOf(instance.processInstanceId) === choice)
+    .map(({ instance }) => instance.processInstanceId);
+  const choose = (chosen: readonly string[], choice: Choice): void => { setChoices((earlier) => new Map([...earlier, ...chosen.map((id) => [id, choice] as const)])); };
+  const early = ids(false, "takenIn");
   // Set while drawing and not in an effect, so that no drawing at the date can come first.
-  if (early.length > 0) setTaken(new Map([...taken, ...early.map(({ instance }) => [instance.processInstanceId, false] as const)]));
-  return { now, isTaken, toggle: (id) => { setTaken((earlier) => new Map(earlier).set(id, !(earlier.get(id) ?? true))); } };
+  if (early.length > 0) choose(early, "late");
+  const late = ids(true, "late");
+  return {
+    now, late,
+    isTaken: (id) => choiceOf(id) === "takenIn",
+    toggle: (id) => { choose([id], choiceOf(id) === "takenIn" ? "leftOut" : "takenIn"); },
+    takeInLate: () => { choose(late, "takenIn"); },
+  };
 }
 
 export type InstanceReleases = Readonly<{
@@ -148,6 +167,20 @@ function Unknown({ view, releases, openInstance }: Readonly<{ view: PublicUnknow
           />
           {unreadable === 0 ? null : <p role="alert">{number(unreadable)} of them cannot be shown or released here, because what the platform stored of {unreadable === 1 ? "it" : "them"} cannot be read. The log of the platform server names {unreadable === 1 ? "it" : "them"}.</p>}
           {more <= 0 ? null : <p>And {unknown >= maximumCountedHistories ? "at least " : ""}{number(more)} more. They follow here once these are released.</p>}
+          {choice.late.length === 0 ? null : (
+            <>
+              <p role="status">
+                {choice.late.length === 1
+                  ? "1 Process instance is left out: it could not be released yet when this page first showed it, and now it can."
+                  : `${instances(choice.late.length)} are left out: they could not be released yet when this page first showed them, and now they can.`}
+              </p>
+              <div>
+                <Button variant={ButtonVariant.Secondary} onPress={choice.takeInLate}>
+                  {choice.late.length === 1 ? "Take in this Process instance" : `Take in these ${instances(choice.late.length)}`}
+                </Button>
+              </div>
+            </>
+          )}
           <div>
             <Button isDisabled={releases.busy || releases.notice?.resubmit === true || chosen.length === 0} variant={ButtonVariant.Danger} onPress={() => { setAsked(chosen); }}>
               {chosen.length === 0 ? "Release" : `Release ${instances(chosen.length)}`}
