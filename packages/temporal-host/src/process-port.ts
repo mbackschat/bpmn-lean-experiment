@@ -101,13 +101,14 @@ export class EndedUnreadableError extends Error {
 export const changeMarkMember = "changeMark";
 
 /**
- * The mark that the Run `runId` with `memo` shows: another one than before tells that the chain made a step since, or continues in
- * another Run, and the same one that it did not. Marks have no order. A Run that has made no step yet, as a new one for a moment,
- * has a mark of its own too. `null` where the memo is none that a chain leaves.
+ * The mark that the Run `runId` with `memo` shows, `run:number`: another one than before tells that the chain made a step since, or
+ * continues in another Run, and the same one that it did not. Within one Run the greater number is the later step; marks of two Runs
+ * have no order. A Run that has made no step yet, as a new one for a moment, has the number 0. `null` where the memo is none that a
+ * chain leaves.
  */
 export function changeMark(runId: string, memo: Readonly<Record<string, JsonValue>> | null): string | null {
   const step = memo === null ? null : memo[changeMarkMember] ?? 0;
-  return typeof step === "number" ? `${runId}:${String(step)}` : null;
+  return Number.isSafeInteger(step) && (step as number) >= 0 ? `${runId}:${String(step)}` : null;
 }
 
 /** A chain as Temporal retains it. */

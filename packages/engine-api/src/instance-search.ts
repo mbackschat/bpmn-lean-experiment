@@ -13,8 +13,9 @@ import { retainedInstanceId, retainedMemo } from "./start-dispatch.js";
 
 /**
  * One instance and when the last section of it began. A caller's start retains its `definition`. One the engine made itself, by a
- * Signal, a condition, a Message or a Timer, retains only the number its version was registered under, and `definition` is `null`. `mark` changes with every step of the instance
- * and with nothing else, and only whether two are equal means anything; the list shows a new one mostly within seconds. `null` where it shows none.
+ * Signal, a condition, a Message or a Timer, retains only the number its version was registered under, and `definition` is `null`. `mark` is
+ * `run:number`, a safe integer from 0 on, and changes with every step of the instance and with nothing else: within one Run the greater number
+ * is the later step, and marks of two Runs have no order. The list shows a new one mostly within seconds. `null` where it shows none.
  */
 export type EngineListedInstance = Readonly<{
   processInstanceId: string;

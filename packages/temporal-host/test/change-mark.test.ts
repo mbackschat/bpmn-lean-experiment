@@ -10,9 +10,18 @@ import { bundleOfRelease } from "./fixtures/other-release.ts";
 import { programOf } from "./fixtures/programs.ts";
 import { flows, model, service, timer as timerEvent } from "./fixtures/service-tasks.ts";
 
+const { changeMark } = await import(new URL("../dist/process-port.js", import.meta.url).href) as typeof import("../src/process-port.ts");
 const { stepsOfRun } = await import(new URL("../dist/change-mark.js", import.meta.url).href) as typeof import("../src/change-mark.ts");
 const { EngineWorker } = await import(new URL("../dist/engine-worker.js", import.meta.url).href) as typeof import("../src/engine-worker.ts");
 const { loadWorkflowBundle, replayHistory } = await import(new URL("../dist/worker.js", import.meta.url).href) as typeof import("../src/worker.ts");
+
+// Product 2 compares the numbers of two marks of one Run in its database (`lacksSql` in `postgresql-instance-readings.ts`).
+test("a mark is the Run and a whole number from 0 on, without any other sign, and what is no such number makes none", () => {
+  const run = "0190f5c2-7c1f-7c3e-9d62-5d1f0c1e8a11";
+  const marks = ([null, {}, { changeMark: 4 }, { changeMark: Number.MAX_SAFE_INTEGER }, { changeMark: -1 }, { changeMark: 1.5 }, { changeMark: 1e21 }, { changeMark: "4" }] as const)
+    .map((memo) => changeMark(run, memo));
+  assert.deepEqual(marks, [null, `${run}:0`, `${run}:4`, `${run}:9007199254740991`, null, null, null, null]);
+});
 
 const [query, update, timer, resolved, begin] = [{ queryWorkflow: {} }, { doUpdate: {} }, { fireTimer: {} }, { resolveActivity: {} }, { initializeWorkflow: {} }];
 const [told, refused, accepted, completed] = [{ respondToQuery: {} }, { updateResponse: { rejected: {} } }, { updateResponse: { accepted: {} } }, { updateResponse: { completed: {} } }];
