@@ -92,7 +92,7 @@ test("instances whose reading is to come keep the page from calling itself empty
 });
 
 test("an incident says that it may be over only where something was done in its instance since", () => {
-  const line = "Something was done in this Process instance just now, so this may be over.";
+  const line = "Something was done in this Process instance since this was read, so this may be over.";
   assert.ok(render({ incidents: [{ ...incident, mayBeOver: true }] }).includes(line));
   assert.doesNotMatch(render({ incidents: [incident] }), /may be over/u);
 });

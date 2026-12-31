@@ -22,11 +22,11 @@ const render = (over: Partial<PublicUntakenSteps>, openInstance?: (id: string) =
 }));
 
 test("a line says in how many of its instances something was done since, so that their steps may be over", () => {
-  const single = "Something was done in this Process instance just now, so this may be over.";
+  const single = "Something was done in this Process instance since this was read, so this may be over.";
   assert.ok(render({ handlers: [line({ mayBeOverInstances: 1 })] }).includes(single));
   const [all, some] = [2, 1].map((mayBeOverInstances) => render({ handlers: [line({ steps: 4, instances: 2, mayBeOverInstances })] }));
-  assert.ok(all!.includes("Something was done in 2 of these Process instances just now, so their steps may be over."));
-  assert.ok(some!.includes("Something was done in 1 of these Process instances just now, so its steps may be over."));
+  assert.ok(all!.includes("Something was done in 2 of these Process instances since they were read, so their steps may be over."));
+  assert.ok(some!.includes("Something was done in 1 of these Process instances since it was read, so its steps may be over."));
   assert.doesNotMatch(render({ handlers: [line()] }), /may be over/u);
 });
 

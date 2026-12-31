@@ -4,8 +4,8 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import type { IncidentActionResult, PublicHeldStep, PublicIncidentSnapshot, PublicListedHeldStep } from "@bpmn-lean/platform-contracts";
-import { createElement } from "react";
-import type { ComponentType } from "react";
+import { createElement, isValidElement } from "react";
+import type { ComponentType, ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
@@ -14,6 +14,7 @@ import type { HeldStepReleaseNotice } from "../src/held-step-release.ts";
 import type { HeldStepReleases } from "../src/held-steps.tsx";
 import { IncidentActionOperation, auditedIncidentActionLabel, auditedSubjectLabel } from "../src/incident-action-operation.ts";
 import { IncidentOperationsApiError } from "../src/incident-operations-api.ts";
+import { pageOf } from "./hook-page.ts";
 
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
 const HeldSteps = await loadSection();
@@ -49,10 +50,49 @@ test("a held step shows its Process, step, time, reason and what had arrived, wi
 });
 
 test("a held step says that it may be over only where something was done in its instance since", () => {
-  const line = "Something was done in this Process instance just now, so this may be over.";
+  const line = "Something was done in this Process instance since this was read, so this may be over.";
   const html = render([held, { ...heldStep(2), mayBeOver: true }]);
   assert.equal(html.split(line).length, 2);
   assert.ok(html.indexOf(line) > html.lastIndexOf("Charge</code>"));
+});
+
+test("a question about a step that leaves the list is closed and told, and never comes back by itself", () => {
+  const nothing = () => undefined;
+  const released: PublicHeldStep[] = [];
+  let entries: readonly PublicListedHeldStep[] = [held];
+  const page = pageOf(() => (HeldSteps as (props: Section) => ReactElement | null)({
+    entries, releases: { notice: null, busy: false, allowed: () => false, release: (step) => { released.push(step); }, resubmit: nothing },
+  }));
+  const show = (next: readonly PublicListedHeldStep[]) => { entries = next; page.draw(); };
+  const ask = (index: number) => {
+    const { columns, rows } = part("columns");
+    columns!.at(-1)!.cell(rows![index]!).props.onPress!();
+    page.draw();
+  };
+  const part = (name: keyof Part) => partsOf(page.result).find((props) => props[name] !== undefined)!;
+  const isAsked = () => partsOf(page.result).some(({ isOpen }) => isOpen === true);
+  const line = "The question about step Charge was closed, because the list does not show this hold any more. No further attempt was asked for.";
+  const text = () => page.result === null ? "" : renderToStaticMarkup(page.result);
+
+  ask(0);
+  show([held, heldStep(2)]);
+  assert.ok(isAsked(), "the same hold in a new list is still the one that was asked for");
+  show([]);
+  assert.ok(!isAsked());
+  assert.ok(text().includes(line), "the section stays to say it, also where no other step is held");
+  show([heldStep(2)]);
+  assert.ok(!isAsked(), "another step brings no question about the first");
+  show([held, heldStep(2)]);
+  assert.ok(!isAsked(), "nor does the first one, held in the list again");
+  ask(1);
+  assert.ok(isAsked());
+  assert.ok(!text().includes(line), "a new question ends what was said of the old one");
+  part("onConfirm").onConfirm!();
+  page.draw();
+  assert.deepEqual([released.map(({ heldStep: { id } }) => id.number), isAsked()], [[2], false]);
+  show([held]);
+  assert.ok(!text().includes(line), "a question that was answered is not told as closed");
+  page.leave();
 });
 
 test("a hold whose permission was given offers no second one, and an uncertain release closes every other", () => {
@@ -162,6 +202,16 @@ async function collected(course: AsyncIterable<HeldStepReleaseNotice>): Promise<
   const all: HeldStepReleaseNotice[] = [];
   for await (const notice of course) all.push(notice);
   return all;
+}
+
+type Part = Readonly<{
+  children?: ReactNode; isOpen?: boolean; onConfirm?: () => void; onPress?: () => void;
+  columns?: readonly Readonly<{ cell: (row: PublicListedHeldStep) => ReactElement<Part> }>[]; rows?: readonly PublicListedHeldStep[];
+}>;
+
+function partsOf(node: ReactNode): readonly Part[] {
+  if (Array.isArray(node)) return node.flatMap(partsOf);
+  return isValidElement<Part>(node) ? [node.props, ...partsOf(node.props.children)] : [];
 }
 
 type Section = Readonly<{ entries: readonly PublicListedHeldStep[]; releases: HeldStepReleases }>;
