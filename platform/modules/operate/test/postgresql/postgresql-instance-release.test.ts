@@ -65,6 +65,7 @@ if (baseUrl === undefined) {
       return row === undefined ? [0, 0, 0, 0] : Object.values(row).map(Number);
     },
     damage: async (id) => { await ask("UPDATE bpmn_platform.operate_process_instances SET public_identity_json = '{}' WHERE process_instance_id = $1", Buffer.from(id)); },
+    damageRelease: async (id) => { await ask("UPDATE bpmn_platform.operate_instance_releases SET recorded_at_epoch_ms = 9007199254740991 WHERE release_id = $1", id); },
     found: async (processInstanceId) => (await instances.search({ processInstanceId, limit: 1 }))[0]!.released,
     stored: async (id) => {
       const execution = await readExecution(runtime, id);

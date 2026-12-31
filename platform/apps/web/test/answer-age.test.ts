@@ -5,7 +5,7 @@ import type { TestContext } from "node:test";
 
 import { projectionFreshnessResponseHeaders } from "@bpmn-lean/platform-contracts";
 
-import { readAgainWhileFresh, thisInstant, useHasPassed, useOldSince, withAge } from "../src/answer-age.ts";
+import { readAgainWhileFresh, thisInstant, useHasPassed, useNowAmong, useOldSince, withAge } from "../src/answer-age.ts";
 import type { AnswerAge } from "../src/answer-age.ts";
 import { pageOf } from "./hook-page.ts";
 
@@ -124,6 +124,23 @@ test("a date that passes while nothing else changes on the page is told a second
   date = undefined;
   page.draw();
   assert.equal(page.result, false);
+  page.leave();
+});
+
+test("a page with several dates is drawn again as each of them passes, and not for one that passed before", async (t) => {
+  const clock = clocks(t);
+  const from = Date.now();
+  const dates = [from + 60_000, from - 5_000, from + 30_000];
+  let drawn = 0;
+  const page = pageOf(() => { drawn += 1; return useNowAmong(dates); });
+  const passed = () => dates.filter((date) => date <= page.result).length;
+  assert.deepEqual([passed(), drawn], [1, 1]);
+  for (const [ms, count] of [[29_999, 1], [1, 2], [29_999, 2], [1, 3], [90_000, 3]] as const) {
+    clock.pass(ms);
+    await page.settle();
+    assert.equal(passed(), count, `after ${String(ms)} more`);
+  }
+  assert.ok(drawn <= 5, "nothing is drawn between two dates");
   page.leave();
 });
 

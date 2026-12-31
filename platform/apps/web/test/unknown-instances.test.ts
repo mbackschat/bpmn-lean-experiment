@@ -20,7 +20,7 @@ const [past, future] = ["2026-12-28T10:00:00.000Z", "2999-01-01T00:00:00.000Z"];
 const entry = (id: string, over: Partial<PublicUnknownInstance> = {}): PublicUnknownInstance => ({
   instance: { processInstanceId: id, definition: { processId: "Order", version: 3 } } as PublicUnknownInstance["instance"], cause: "expected", unknownSince: past, lastReadAt: past, releasableFrom: past, ...over,
 });
-const none: PublicUnknownInstances = { population: "same", olderSince: null, withoutEnd: 0, unknown: 0, tooEarly: 0, instances: [], unreadable: 0, releases: [], runningAgain: { count: 0, first: [] } };
+const none: PublicUnknownInstances = { population: "same", olderSince: null, withoutEnd: 0, unknown: 0, tooEarly: 0, instances: [], unreadable: 0, releases: [], unreadableReleases: 0, runningAgain: { count: 0, first: [] } };
 const some: PublicUnknownInstances = { ...none, withoutEnd: 214, unknown: 3, tooEarly: 1, instances: [entry("early", { cause: "tooEarly" }), entry("late"), entry("recent", { releasableFrom: future })] };
 const releaseId = "0d9f6b54-6f0e-4a5b-9a53-0c1d2e3f4a5b";
 const render = (view: unknown, notice: InstanceReleaseNotice | null = null, busy = false): string => renderToStaticMarkup(createElement(UnknownInstancesSection, {
@@ -73,16 +73,24 @@ test("an operator reads before the release what it changes, that it is final, an
   assert.deepEqual(releaseOf([entry("a")], true), { processInstanceIds: ["a"], temporalPutBack: true });
 });
 
+const release = { releaseId, actorId: "A. Example", recordedAt: past, instances: 37, temporalPutBack: true };
+
 test("past releases and released instances that run again are told, and nothing without either", () => {
   for (const view of [null, none]) assert.equal(render(view), "");
   assert.match(render("unknown"), /is not known: the platform could not find out/u);
-  const release = { releaseId, actorId: "A. Example", recordedAt: past, instances: 37, temporalPutBack: true };
   const html = render({ ...none, releases: [release], runningAgain: { count: 2, first: [entry("a").instance, entry("b").instance] } });
   assert.match(plain(html), /2 Process instances that were released ran in Temporal after all when the platform last asked\. Their tasks and incidents are not shown here\. End them in Temporal, or ask who is working on them\./u);
   assert.match(plain(html), /37 Process instances released at [^<]+ by A\. Example\. It was confirmed that Temporal had been put back on purpose\./u);
   assert.match(html, /Show the last releases/u);
   const damaged = plain(render({ ...none, runningAgain: { count: 1, first: [], unnamed: 1 } }));
   assert.match(damaged, /1 Process instance that was released ran in Temporal after all[\s\S]*1 Process instance is missing here, because the platform cannot read its record\./u);
+});
+
+test("a past release whose record cannot be read is told as one that took place", () => {
+  const one = plain(render({ ...none, unreadableReleases: 1 }));
+  assert.match(one, /1 of the last releases is missing here, because the platform cannot read its record\. It took place all the same, and its Process instances stay released\. Tell whoever runs the platform/u);
+  const two = plain(render({ ...none, releases: [release], unreadableReleases: 2 }));
+  assert.match(two, /37 Process instances released at[\s\S]*2 of the last releases are missing here, because the platform cannot read their records\. They took place all the same, and their Process instances stay released\./u);
 });
 
 test("each answer to a release has its own sentence, and only one that never came asks to send the same release again", async () => {

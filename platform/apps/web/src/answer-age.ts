@@ -46,6 +46,14 @@ export function useHasPassed(epochMs: number | undefined): boolean {
   return useIsOver(epochMs, leftUntil);
 }
 
+/** The present by the computer's date, on a page that is drawn again as soon as the next of `dates` has passed. */
+export function useNowAmong(dates: readonly number[]): number {
+  const now = Date.now();
+  const next = Math.min(...dates.filter((date) => date > now));
+  useHasPassed(next === Number.POSITIVE_INFINITY ? undefined : next);
+  return now;
+}
+
 /** Whether nothing is left of the time that `left` tells of `timed`. Once it is told as over it stays so. `left` must be the same function at every drawing. */
 function useIsOver<Timed>(timed: Timed | undefined, left: (timed: Timed) => number): boolean {
   const [told, setTold] = useState<Timed | null>(null);

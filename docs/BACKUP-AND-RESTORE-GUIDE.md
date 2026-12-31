@@ -133,7 +133,7 @@ The instance itself runs on, with its tasks and incidents, since the engine does
 
 ## If a single record cannot be read
 
-A page says that something “is missing here, because the platform cannot read its record”, or a line in the log names the title of this section. Then Product 2 has a row that it cannot read. Everything else goes on. The log of the server or of the recovery Worker names each such record once after its start. The names are in `entry`, with the kind of the record, the process, the version and the planned start, as far as they can be read, or in `processInstanceId`. A page only counts them.
+A page says that something “is missing here, because the platform cannot read its record”, or a line in the log names the title of this section. Then Product 2 has a row that it cannot read. Everything else goes on. The log of the server or of the recovery Worker names each such record once after its start. The names are in `entry`, with the kind of the record, the process, the version, the planned start or the release, as far as they can be read, or in `processInstanceId`. A page only counts them.
 
 A failing disk can be the reason, and a mistake in a new release as well. From inside the two look the same, so keep to this order:
 
@@ -150,6 +150,7 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 | `plannedStart` | The start can still start its instance on its date. Nobody can see or cancel it here. | [Take it away](#taking-a-planned-start-away), and plan it again under another ID if it is still needed. |
 | `callsOfVersion` | Nothing. The page of a called process counts this caller without its name, or cannot say what to deploy. | Deploy the file of the caller again. Its older version stays counted among the older ones. |
 | `processInstanceId`, and the line speaks of the record for the operations or for the tasks, or of the stored identity | Nothing changes for the instance in the engine, whether it runs or has ended. Tasks or incidents of a running one can be missing here, and its history and the step metrics of its version may not be available. Each list that would name it counts it without its name, and an unknown one cannot be released. | Nothing here repairs such a record alone. Report the line, which names the instance. |
+| `instanceRelease` | Nothing. The release took place and its instances stay released. The Incidents page counts it among the last releases without telling who released them and when. The export of the operator history of these instances may not be available. | Nothing here repairs it. Report the line. |
 | `processInstanceId`, and the line speaks of the search | An instance found without a record is not taken up. The lists go on saying that instances are missing. | [Begin the search anew](#beginning-the-search-for-instances-anew). |
 
 In local mode, stop the server first and copy the data directory. The tables are in `definitions.sqlite`, without `bpmn_platform.` before their names, and that of the search is `instance_search` in `operate.sqlite`. Write `'Check'` for `convert_to('Check', 'UTF8')`, `host_schedule_id` for `convert_from(host_schedule_id, 'UTF8')` and `0` for `false`.

@@ -62,6 +62,17 @@ test("each entry that cannot be read has one line that names it by its identity 
   assert.deepEqual(told().map(({ error }) => error.cause?.entry), [{ kind: "definitionVersion", processId: "Order", version: 4 }]);
 });
 
+test("a past release that cannot be read has one line, by its ID", () => {
+  const { clock, report, told } = reporter();
+  const release = (entry: DamagedEntry) => new DiagnosedFailure(FailureDiagnosis.InstanceReleaseDamaged, { entry });
+  const entry = { kind: DamagedEntryKind.InstanceRelease, releaseId: "0d9f6b54-6f0e-4a5b-9a53-000000000001" };
+  report("a", release({ ...entry, actorId: "the customer" } as DamagedEntry));
+  clock.now += 5 * minute;
+  report("a", release(entry));
+  report("a", release({ ...entry, releaseId: 5 } as unknown as DamagedEntry));
+  assert.deepEqual(told().map(({ error }) => error.entry), [entry, { kind: "instanceRelease" }]);
+});
+
 test("a part of an identity of another form is left out, and an unknown kind names nothing", () => {
   const { report, told } = reporter();
   report("a", damaged({ kind: DamagedEntryKind.TimerStart, processId: 5, version: "the customer" } as unknown as DamagedEntry));

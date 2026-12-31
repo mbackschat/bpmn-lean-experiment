@@ -5,6 +5,7 @@ import type { PublicHistoryInstances, PublicHistoryLosses } from "@bpmn-lean/pla
 import { Button, ButtonVariant, DataTable, DataTableCardWidth, DataTableResponsiveMode, InlineDisclosure } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
+import { useHasPassed } from "./answer-age.ts";
 import styles from "./history-losses.module.css";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import { usePagePart } from "./page-part.ts";
@@ -77,7 +78,7 @@ function AtRisk({ atRisk: { instances: count, oldestReadAt }, retentionMs }: AtR
   const kept = retentionMs ?? assumedRetentionMs;
   // The section that was open at the last reading may have ended right after it, and is deleted this long after its end.
   const lostFrom = oldestReadAt === null ? null : new Date(Date.parse(oldestReadAt) + kept);
-  const passed = lostFrom !== null && lostFrom.getTime() <= Date.now();
+  const passed = useHasPassed(lostFrom?.getTime());
   return (
     <>
       <p role="status">

@@ -1,4 +1,4 @@
-import { maximumCountedHistories, maximumNamedHistories, maximumNamedReleases, maximumReleasedInstances, serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
+import { UndecodableValueError, maximumCountedHistories, maximumNamedHistories, maximumNamedReleases, maximumReleasedInstances, serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
 import type { InstanceReleaseAudit } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow, PostgresqlRuntime, PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
@@ -10,7 +10,7 @@ import { namedInstanceSql, readHistoryInstances, readNamedInstances } from "./hi
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { byVersion, readingNotedWithinMs, refusedRelease, releasedAskedAgainMs, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
 import type { InstanceEndReading, InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
-import { heldKind, readReleaseAudit, readReleaseRow, readUnknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
+import { heldKind, readReleaseAudit, readReleaseRow, readReleases, readUnknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
 import { lockEnginePopulation } from "./postgresql-engine-population-repository.js";
 import { loseFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
 import { historyFaultsTable } from "./postgresql-instance-history-state.js";
@@ -82,7 +82,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
         const one = JSON.parse(encoded) as Readonly<Record<string, unknown>>;
         return { processInstanceId: decodeExactText(Buffer.from(String(one.process_instance_id), "hex")), row: one };
       })),
-      releases: last.map((stored) => readReleaseRow(withActor(stored))),
+      ...readReleases(last, (stored) => readReleaseRow(withActor(stored))),
       runningAgain: readHistoryInstances(whole(row.running_again), readNamedInstances(row.first_running_again)),
     };
   }
@@ -298,7 +298,15 @@ async function readStored(session: Reader, releaseId: string): Promise<StoredIns
 }
 
 function withActor(row: PostgresqlRow): PostgresqlRow {
-  return { ...row, actor_id: decodeExactText(row.actor_id as Uint8Array) };
+  return { ...row, actor_id: actorText(row.actor_id as Uint8Array) };
+}
+
+function actorText(stored: Uint8Array): string {
+  try {
+    return decodeExactText(stored);
+  } catch (error: unknown) {
+    throw new UndecodableValueError("a stored release has an actor that is no text", { cause: error });
+  }
 }
 
 function list(value: unknown): readonly string[] {

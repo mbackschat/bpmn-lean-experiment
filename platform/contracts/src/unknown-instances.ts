@@ -8,6 +8,7 @@ import { EnginePopulationLook } from "./engine-population.js";
 import { decodePublicHistoryInstances, maximumCountedHistories, type PublicHistoryInstances } from "./history-losses.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-identity-decoder.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 import { requireBoolean } from "./work-task-snapshot-decoders.js";
 
 /** How many instances one release takes, and how many the list names. */
@@ -59,7 +60,10 @@ export type PublicUnknownInstances = DeepReadonly<{
   instances: PublicUnknownInstance[];
   /** How many would stand among `instances` and are left out, because what is stored of them cannot be read; 0 unless `population` is `same`. */
   unreadable: number;
+  /** At most `maximumNamedReleases` together with the `unreadableReleases`, the last one first. */
   releases: PublicInstanceRelease[];
+  /** How many would stand among `releases` and are left out, because their record cannot be read. They took place all the same. */
+  unreadableReleases: number;
   /** Released instances that Temporal knows again and that run there. */
   runningAgain: PublicHistoryInstances;
 }>;
@@ -204,25 +208,25 @@ export function decodeInstanceReleaseApiResponse(
 export function decodePublicUnknownInstances(value: unknown): PublicUnknownInstances {
   const label = "unknown instances";
   requireObject(value, label);
-  requireExactKeys(value, label, ["instances", "olderSince", "population", "releases", "runningAgain", "tooEarly", "unknown", "unreadable", "withoutEnd"]);
+  requireExactKeys(value, label, ["instances", "olderSince", "population", "releases", "runningAgain", "tooEarly", "unknown", "unreadable", "unreadableReleases", "withoutEnd"]);
   const population = decodeLook(readOwn(value, "population"), `${label}.population`);
   const count = (key: string): number => {
     const counted = requireNonnegativeSafeInteger(readOwn(value, key), `${label}.${key}`);
     if (counted > maximumCountedHistories) throw new TypeError(`${label}.${key} is higher than the platform counts`);
     return counted;
   };
-  const [withoutEnd, unknown, tooEarly, unreadable] = [count("withoutEnd"), count("unknown"), count("tooEarly"), count("unreadable")];
+  const [withoutEnd, unknown, tooEarly, unreadable, unreadableReleases] = [count("withoutEnd"), count("unknown"), count("tooEarly"), count("unreadable"), count("unreadableReleases")];
   if (tooEarly > unknown || unknown > withoutEnd) throw new TypeError(`${label} counts more than there are`);
   const instances = requireList(readOwn(value, "instances"), `${label}.instances`).map((entry, index) => decodeUnknownInstance(entry, `${label}.instances[${index}]`));
   if (instances.length + unreadable !== (population === EnginePopulationLook.Same ? Math.min(unknown, maximumReleasedInstances) : 0)) {
     throw new TypeError(`${label}.instances does not name the instances it counts`);
   }
-  const releases = requireList(readOwn(value, "releases"), `${label}.releases`).map((entry, index) => decodeRelease(entry, `${label}.releases[${index}]`));
-  if (releases.length > maximumNamedReleases) throw new TypeError(`${label}.releases names too many`);
+  const releases = requireList(readOwn(value, "releases"), `${label}.releases`).map((entry, index) => decodePublicInstanceRelease(entry, `${label}.releases[${index}]`));
+  if (releases.length + unreadableReleases > maximumNamedReleases) throw new TypeError(`${label}.releases names too many`);
   const olderSince = readOwn(value, "olderSince");
   return {
     population, olderSince: olderSince === null ? null : decodeCanonicalUtcInstant(olderSince, `${label}.olderSince`),
-    withoutEnd, unknown, tooEarly, instances, unreadable, releases, runningAgain: decodePublicHistoryInstances(readOwn(value, "runningAgain"), `${label}.runningAgain`),
+    withoutEnd, unknown, tooEarly, instances, unreadable, releases, unreadableReleases, runningAgain: decodePublicHistoryInstances(readOwn(value, "runningAgain"), `${label}.runningAgain`),
   };
 }
 
@@ -239,7 +243,7 @@ export function decodeUnknownInstanceCause(value: unknown, label: string): Unkno
 }
 
 export function requireReleaseId(value: unknown, label: string): string {
-  if (typeof value !== "string" || !canonicalUuid.test(value)) throw new TypeError(`${label} must be a canonical UUID`);
+  if (typeof value !== "string" || !canonicalUuid.test(value)) throw new UndecodableValueError(`${label} must be a canonical UUID`);
   return value;
 }
 
@@ -256,7 +260,7 @@ function decodeUnknownInstance(value: unknown, label: string): PublicUnknownInst
   };
 }
 
-function decodeRelease(value: unknown, label: string): PublicInstanceRelease {
+export function decodePublicInstanceRelease(value: unknown, label: string): PublicInstanceRelease {
   requireObject(value, label);
   requireExactKeys(value, label, ["actorId", "instances", "recordedAt", "releaseId", "temporalPutBack"]);
   return {
@@ -284,7 +288,7 @@ function decodeLook(value: unknown, label: string): EnginePopulationLook {
 
 function requireReleasedCount(value: unknown, label: string): number {
   const count = requirePositiveSafeInteger(value, label);
-  if (count > maximumReleasedInstances) throw new TypeError(`${label} is higher than one release takes`);
+  if (count > maximumReleasedInstances) throw new UndecodableValueError(`${label} is higher than one release takes`);
   return count;
 }
 

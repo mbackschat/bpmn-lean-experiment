@@ -31,6 +31,7 @@ export const FailureDiagnosis = {
   InstanceListSlow: "Temporal gives its list of running instances so slowly that the platform sees each of them again only after more than 30 seconds, so the lists of tasks and incidents say that they are old, and pages of instances and step metrics are unavailable now and then; see what keeps Temporal's store busy, as many steps at once on the SQLite store of the evaluation distribution do; with very many running instances set PLATFORM_PROJECTION_MAX_AGE_MS of the servers higher",
   InstanceReadingFails: "What the engine told of a Process instance could not be worked up, twice in a row or because the shared database refuses it, so the lists of tasks and incidents tell the instance as one that could not be read; it is read again all the same; the line before this one of the same instance or family says what failed; report it to the maintainers with the file of the model",
   InstanceRecordDamaged: "The record for the operations or the one for the tasks of a Process instance cannot be read or contradicts its confirmed start; everything else goes on, and nothing changes for the instance in the engine, whether it runs or has ended, but the lists that need the record only count the instance, without its name; the backup and restore guide says under \"If a single record cannot be read\" what to do",
+  InstanceReleaseDamaged: "The platform cannot read what it stored of a release of Process instances that Temporal did not know, which entry names, so the page Incidents only counts it among the last releases; the release took place all the same and its instances stay released; this line comes once for each such release since the start; the backup and restore guide says under \"If a single record cannot be read\" what to do",
   InstanceSearchDamaged: "This release cannot read what the search for instances without a record stored of a Process instance, so that instance is not taken up and the lists go on saying that instances are missing; the search goes on with all others; this line comes once for each instance since the start; the backup and restore guide says under \"If a single record cannot be read\" what to do",
   InstanceStartDamaged: "The confirmed start of a Process instance contradicts its records for the operations and for the tasks, which agree with each other, so they are taken as right and the instance is shown and used as before; check the disk; with the local databases, stop the server and copy the whole data directory",
   LocalDefinitionsSchema: "The local definitions database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together",
@@ -64,11 +65,13 @@ export const DamagedEntryKind = {
   CallsOfVersion: "callsOfVersion",
   PlannedStart: "plannedStart",
   TimerStart: "timerStart",
+  /** An operator's release of instances that the engine did not know. */
+  InstanceRelease: "instanceRelease",
 } as const;
 export type DamagedEntryKind = typeof DamagedEntryKind[keyof typeof DamagedEntryKind];
 
 /** Which stored entry cannot be read, by its identity alone; a part of it that cannot be read itself is absent. */
-export type DamagedEntry = Readonly<{ kind: DamagedEntryKind; processId?: string; version?: number; scheduleId?: string }>;
+export type DamagedEntry = Readonly<{ kind: DamagedEntryKind; processId?: string; version?: number; scheduleId?: string; releaseId?: string }>;
 
 /** A failure whose message the operator log shows, with the Process instance or the stored entry it concerns. */
 export class DiagnosedFailure extends Error {

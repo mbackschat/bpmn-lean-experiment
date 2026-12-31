@@ -25,7 +25,7 @@ type InstanceReleaseHttpRoutesOptions = Readonly<{
   actors: ActorResolver;
   authorization: Pick<OperationsAuthorizationPolicy, "decide">;
   releases: Pick<InstanceReleaseService, "list" | "release">;
-  /** Told at every reading of each released instance that runs again and is only counted, since its record cannot be read. */
+  /** Told at every reading of each past release, and of each released instance that runs again, that is only counted, since its record cannot be read. */
   reportDamaged(failure: DiagnosedFailure): void;
   reportInternalFailure: InternalFailureReporter;
 }>;
@@ -75,9 +75,11 @@ export class InstanceReleaseHttpRoutes {
     for (const error of failures) this.#report(request, error);
     const sameSinceEpochMs = look === EnginePopulationLook.Same ? known?.sameSinceEpochMs ?? null : null;
     if (look === EnginePopulationLook.Same && sameSinceEpochMs === null) throw new Error("the engine is found and nobody knows since when");
+    for (const failure of reading.unreadableReleases) this.options.reportDamaged(failure);
     return decodePublicUnknownInstances({
       ...reading,
       runningAgain: publicHistoryInstances(reading.runningAgain, this.options.reportDamaged),
+      unreadableReleases: reading.unreadableReleases.length,
       population: look,
       olderSince: look === EnginePopulationLook.Same ? instant(known?.olderSinceEpochMs ?? null) : null,
       unreadable: sameSinceEpochMs === null ? 0 : reading.unreadable.length,

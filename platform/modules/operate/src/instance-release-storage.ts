@@ -1,5 +1,5 @@
 import type { InstanceReleaseAudit, PublicInstanceRelease } from "@bpmn-lean/platform-contracts";
-import { decodeUnknownInstanceCause, DiagnosedFailure, FailureDiagnosis, parseStoredJson, UndecodableValueError } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, decodePublicInstanceRelease, decodeUnknownInstanceCause, DiagnosedFailure, FailureDiagnosis, parseStoredJson, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 
 import type { FoundProcessInstance } from "./contracts.js";
 import type { InstanceEndReading, UnknownInstanceReading, UnknownInstancesReading } from "./instance-release.js";
@@ -34,12 +34,30 @@ export function readUnknownInstances(rows: readonly Readonly<{ processInstanceId
 function readUnknownInstance(row: Row): UnknownInstanceReading {
   return {
     instance: decodeStoredProcessInstanceIdentity(text(row.public_identity_json)),
-    unknownSinceEpochMs: whole(row.unknown_since_epoch_ms), lastReadAtEpochMs: wholeOrNull(row.last_read_at_epoch_ms),
+    unknownSinceEpochMs: time(row.unknown_since_epoch_ms), lastReadAtEpochMs: row.last_read_at_epoch_ms === null ? null : time(row.last_read_at_epoch_ms),
   };
 }
 
+/** The releases of `rows` as `read` gives them. A damaged one is left out and told, since a release that took place must not look as if it never had. */
+export function readReleases<Stored extends Row>(rows: readonly Stored[], read: (row: Stored) => PublicInstanceRelease): Pick<UnknownInstancesReading, "releases" | "unreadableReleases"> {
+  const releases: PublicInstanceRelease[] = [];
+  const unreadableReleases: DiagnosedFailure[] = [];
+  for (const row of rows) {
+    try {
+      releases.push(read(row));
+    } catch (cause: unknown) {
+      if (!(cause instanceof UndecodableValueError)) throw cause;
+      const { release_id: releaseId } = row;
+      unreadableReleases.push(new DiagnosedFailure(FailureDiagnosis.InstanceReleaseDamaged, {
+        entry: { kind: DamagedEntryKind.InstanceRelease, ...(typeof releaseId === "string" ? { releaseId } : {}) }, cause,
+      }));
+    }
+  }
+  return { releases, unreadableReleases };
+}
+
 export function readReleaseRow(row: Row): PublicInstanceRelease {
-  return { ...readRelease(row), instances: whole(row.instances) };
+  return decodePublicInstanceRelease({ ...readRelease(row), instances: whole(row.instances) }, "a stored release");
 }
 
 export function readReleaseAudit(row: Row): InstanceReleaseAudit {
@@ -48,7 +66,7 @@ export function readReleaseAudit(row: Row): InstanceReleaseAudit {
 
 function readRelease(row: Row): Omit<PublicInstanceRelease, "instances"> {
   return {
-    releaseId: text(row.release_id), actorId: text(row.actor_id), recordedAt: new Date(whole(row.recorded_at_epoch_ms)).toISOString(),
+    releaseId: text(row.release_id), actorId: text(row.actor_id), recordedAt: new Date(time(row.recorded_at_epoch_ms)).toISOString(),
     temporalPutBack: row.temporal_put_back === true || row.temporal_put_back === 1,
   };
 }
@@ -57,7 +75,7 @@ function readRelease(row: Row): Omit<PublicInstanceRelease, "instances"> {
 export function readReleasedAt(encoded: unknown): FoundProcessInstance["released"] {
   if (encoded === null) return null;
   const [recordedAt, lastReadAt] = parseStoredJson(text(encoded), "a stored release") as readonly unknown[];
-  return { recordedAtEpochMs: whole(recordedAt), lastReadAtEpochMs: wholeOrNull(lastReadAt) };
+  return { recordedAtEpochMs: time(recordedAt), lastReadAtEpochMs: lastReadAt === null ? null : time(lastReadAt) };
 }
 
 export function wholeOrNull(value: unknown): number | null {
@@ -71,7 +89,14 @@ export function whole(value: unknown): number {
   return number;
 }
 
+/** A time that an answer can tell, which ends with the year 9999. */
+function time(value: unknown): number {
+  const epochMs = whole(value);
+  if (epochMs > Date.UTC(9999, 11, 31, 23, 59, 59, 999)) throw new UndecodableValueError("a stored release has a time that is no date");
+  return epochMs;
+}
+
 function text(value: unknown): string {
-  if (typeof value !== "string" || value.length === 0) throw new TypeError("a stored release has a value that is no text");
+  if (typeof value !== "string" || value.length === 0) throw new UndecodableValueError("a stored release has a value that is no text");
   return value;
 }

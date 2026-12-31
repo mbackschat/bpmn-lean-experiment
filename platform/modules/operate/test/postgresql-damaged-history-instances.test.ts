@@ -31,3 +31,20 @@ test("a damaged record leaves only its own instance out of the released ones tha
   const { runningAgain, instances } = await repository.read(null);
   assert.deepEqual([told(runningAgain), instances.length], [passedOver, 1]);
 });
+
+test("a past release whose actor or time cannot be read leaves only itself out, and a mistake in the program fails the reading", async () => {
+  const id = (last: number) => `0d9f6b54-6f0e-4a5b-9a53-${String(last).padStart(12, "0")}`;
+  const release = (last: number, over: object = {}) =>
+    ({ release_id: id(last), actor_id: Buffer.from("olga"), recorded_at_epoch_ms: "1000", temporal_put_back: false, instances: "2", ...over });
+  const read = async (last: readonly object[]) => await new PostgresqlInstanceReleaseRepository({ query: async ({ text }: { text: string }) => ({
+    rows: text.includes("running_again") ? [{ known: "0", unknown: "0", too_early: "0", instances: [], running_again: "0", first_running_again: [] }] : last,
+  }) } as never).read(null);
+  const { releases, unreadableReleases } = await read([
+    release(1), release(2, { actor_id: Buffer.from([0xff]) }), release(3, { recorded_at_epoch_ms: "9007199254740991" }), release(4, { instances: "201" }), release(5),
+  ]);
+  assert.deepEqual(releases.map(({ releaseId }) => releaseId), [id(1), id(5)]);
+  assert.deepEqual(unreadableReleases.map(({ diagnosis, entry }) => [diagnosis, entry]),
+    [2, 3, 4].map((last) => [FailureDiagnosis.InstanceReleaseDamaged, { kind: "instanceRelease", releaseId: id(last) }]));
+  const mistake = new RangeError("a mistake in a decoder");
+  await assert.rejects(read([Object.defineProperty(release(1), "instances", { enumerable: true, get: () => { throw mistake; } })]), mistake);
+});

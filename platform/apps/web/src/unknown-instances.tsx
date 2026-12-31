@@ -6,12 +6,14 @@ import type { InstanceReleaseRequest, PublicInstanceRelease, PublicUnknownInstan
 import { Button, ButtonVariant, ConfirmationDialog, DataTable, DataTableCardWidth, DataTableResponsiveMode, InlineDisclosure } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
+import { useNowAmong } from "./answer-age.ts";
 import { InstanceList } from "./history-losses.tsx";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import { usePagePart } from "./page-part.ts";
 import type { PartView } from "./page-part.ts";
 import { releaseOf, submitInstanceRelease } from "./unknown-instance-release.ts";
 import type { InstanceReleaseNotice } from "./unknown-instance-release.ts";
+import { UnnamedEntries } from "./unnamed-entries.tsx";
 import styles from "./unknown-instances.module.css";
 
 const heading = "Instances Temporal does not know";
@@ -71,7 +73,7 @@ export function UnknownInstancesSection({ view, releases, openInstance }: Unknow
   const { notice, busy, resubmit } = releases;
   if (view === null) return null;
   const told = view === "unknown" ? null : view;
-  if (told !== null && !tellsUnknownInstance(told) && told.releases.length === 0 && notice === null) return null;
+  if (told !== null && !tellsUnknownInstance(told) && told.releases.length + told.unreadableReleases === 0 && notice === null) return null;
   return (
     <section className={styles.unknown} data-ui="unknown-instances" aria-label={heading}>
       <h3>{heading}</h3>
@@ -89,6 +91,9 @@ export function UnknownInstancesSection({ view, releases, openInstance }: Unknow
       {notice?.resubmit === true ? <div><Button isDisabled={busy} onPress={resubmit}>Ask again</Button></div> : null}
       {told === null || told.unknown === 0 ? null : <Unknown view={told} releases={releases} openInstance={openInstance} />}
       {told === null || told.releases.length === 0 ? null : <Releases releases={told.releases} />}
+      <UnnamedEntries count={told === null || told.unreadableReleases === 0 ? undefined : told.unreadableReleases} one="of the last releases" many="of the last releases">
+        {told?.unreadableReleases === 1 ? "It took place all the same, and its Process instances stay released." : "They took place all the same, and their Process instances stay released."}
+      </UnnamedEntries>
     </section>
   );
 }
@@ -97,7 +102,7 @@ function Unknown({ view, releases, openInstance }: Readonly<{ view: PublicUnknow
   const { population, olderSince, withoutEnd, unknown, tooEarly, instances: listed, unreadable } = view;
   const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(new Set());
   const [asked, setAsked] = useState<readonly PublicUnknownInstance[] | null>(null);
-  const now = Date.now();
+  const now = useNowAmong(listed.map(({ releasableFrom }) => Date.parse(releasableFrom)));
   const chosen = listed.filter(({ instance, releasableFrom }) => Date.parse(releasableFrom) <= now && !leftOut.has(instance.processInstanceId));
   const more = unknown - listed.length - unreadable;
   return (

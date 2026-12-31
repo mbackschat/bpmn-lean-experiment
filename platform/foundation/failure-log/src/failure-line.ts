@@ -116,10 +116,10 @@ function diagnosisOf(error: Error): Pick<RenderedFailure, "message" | "processIn
 const entryKinds: ReadonlySet<unknown> = new Set(Object.values(DamagedEntryKind));
 
 /** Its identity alone, whatever else the value carries. */
-function identityOf({ kind, processId, version, scheduleId }: DamagedEntry): DamagedEntry {
+function identityOf({ kind, processId, version, scheduleId, releaseId }: DamagedEntry): DamagedEntry {
   return {
     kind, ...(typeof processId === "string" ? { processId } : {}), ...(Number.isSafeInteger(version) ? { version: version! } : {}),
-    ...(typeof scheduleId === "string" ? { scheduleId } : {}),
+    ...(typeof scheduleId === "string" ? { scheduleId } : {}), ...(typeof releaseId === "string" ? { releaseId } : {}),
   };
 }
 

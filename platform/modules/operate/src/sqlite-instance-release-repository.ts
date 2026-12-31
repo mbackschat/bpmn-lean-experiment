@@ -12,7 +12,7 @@ import { readHistoryInstances } from "./history-instances.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { readingNotedWithinMs, refusedRelease, releasedAskedAgainMs, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
 import type { InstanceEndReading, InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
-import { heldKind, readReleaseAudit, readReleaseRow, readUnknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
+import { heldKind, readReleaseAudit, readReleaseRow, readReleases, readUnknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 import { decodeRegistrationRow } from "./sqlite-process-instance-repository.js";
 import { sqliteStepStatisticsTables } from "./sqlite-step-statistics.js";
@@ -65,7 +65,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
       return {
         withoutEnd, unknown: unknown.length, tooEarly: unknown.filter((row) => row.too_early === 1).length,
         ...readUnknownInstances(unknown.slice(0, maximumReleasedInstances).map((row) => ({ processInstanceId: String(row.process_instance_id), row }))),
-        releases: this.#database.prepare(`SELECT * FROM instance_releases ORDER BY recorded_at_epoch_ms DESC, release_id LIMIT ${String(maximumNamedReleases)}`).all().map(readReleaseRow),
+        ...readReleases(this.#database.prepare(`SELECT * FROM instance_releases ORDER BY recorded_at_epoch_ms DESC, release_id LIMIT ${String(maximumNamedReleases)}`).all(), readReleaseRow),
         runningAgain: readHistoryInstances(again.length, again.slice(0, maximumNamedHistories)
           .map((row) => ({ processInstanceId: String(row.process_instance_id), identityJson: row.public_identity_json }))),
       };

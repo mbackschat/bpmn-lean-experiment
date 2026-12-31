@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DiagnosedFailure, FailureDiagnosis, instanceReleaseBodyByteLimit, instanceReleasePath, unknownInstancesPath } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, instanceReleaseBodyByteLimit, instanceReleasePath, unknownInstancesPath } from "@bpmn-lean/platform-contracts";
 import { recordingInternalFailures } from "@bpmn-lean/platform-contracts/testing";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import { InstanceReleaseHttpRoutes } from "@bpmn-lean/platform-operate";
@@ -19,7 +19,7 @@ const instance = (processInstanceId: string) => ({ ...registration.instance, pro
 const listed: List = {
   finding: { look: "same", bound: true, known: { ...knownEngine, sameSinceEpochMs: now - 3 * hour, olderSinceEpochMs: now - 4 * hour }, failure: null },
   reading: {
-    withoutEnd: 5, unknown: 2, tooEarly: 1, releases: [], unreadable: [], runningAgain: { count: 1, first: [instance("again")] },
+    withoutEnd: 5, unknown: 2, tooEarly: 1, releases: [], unreadable: [], unreadableReleases: [], runningAgain: { count: 1, first: [instance("again")] },
     instances: [
       { instance: instance("early"), unknownSinceEpochMs: now - hour, lastReadAtEpochMs: now - 2 * hour },
       { instance: instance("late"), unknownSinceEpochMs: now - 9 * hour, lastReadAtEpochMs: now - 3 * day },
@@ -43,7 +43,7 @@ function routes({ list = listed as List | Error, answer = { kind: "released", re
       list: async () => { if (list instanceof Error) throw list; return list; },
       release: async (...of) => { calls.push(of); if (answer instanceof Error) throw answer; return answer; },
     },
-    reportDamaged: ({ processInstanceId }) => { damaged.push(processInstanceId); },
+    reportDamaged: ({ processInstanceId, entry }) => { damaged.push(processInstanceId ?? entry); },
     reportInternalFailure: internal.reporter,
   });
   const ask = async (path: string, init: RequestInit = {}) => {
@@ -61,7 +61,7 @@ test("the list tells the cause of each unknown instance and from when on it can 
   const answer = await ask(unknownInstancesPath());
   assert.equal(answer?.status, 200);
   assert.deepEqual(answer.body, {
-    population: "same", olderSince: "2026-12-28T08:00:00.000Z", withoutEnd: 5, unknown: 2, tooEarly: 1, unreadable: 0, releases: [], runningAgain: { count: 1, first: [instance("again")] },
+    population: "same", olderSince: "2026-12-28T08:00:00.000Z", withoutEnd: 5, unknown: 2, tooEarly: 1, unreadable: 0, releases: [], unreadableReleases: 0, runningAgain: { count: 1, first: [instance("again")] },
     instances: [
       { instance: instance("early"), cause: "tooEarly", unknownSince: "2026-12-28T11:00:00.000Z", lastReadAt: "2026-12-28T10:00:00.000Z", releasableFrom: "2026-12-28T12:00:00.000Z" },
       { instance: instance("late"), cause: "expected", unknownSince: "2026-12-28T03:00:00.000Z", lastReadAt: "2026-12-25T12:00:00.000Z", releasableFrom: "2026-12-28T10:00:00.000Z" },
@@ -76,6 +76,15 @@ test("a released instance that runs again and whose record cannot be read is cou
   const answer = await ask(unknownInstancesPath());
   assert.deepEqual([answer?.status, answer?.body.runningAgain, (answer?.body.instances as unknown[]).length], [200, { count: 2, first: [instance("again")], unnamed: 1 }, 2]);
   assert.deepEqual([damaged, reports.length], [["cut"], 0]);
+});
+
+test("a past release whose record cannot be read is counted and told beside the others", async () => {
+  const entry = { kind: DamagedEntryKind.InstanceRelease, releaseId: releaseId(7) };
+  const unreadableReleases = [new DiagnosedFailure(FailureDiagnosis.InstanceReleaseDamaged, { entry })];
+  const { ask, damaged, reports } = routes({ list: { ...listed, reading: { ...listed.reading, unreadableReleases } } });
+  const answer = await ask(unknownInstancesPath());
+  assert.deepEqual([answer?.status, answer?.body.unreadableReleases, answer?.body.releases], [200, 1, listed.reading.releases]);
+  assert.deepEqual([damaged, reports.length], [[entry], 0]);
 });
 
 test("while the engine of the store is not found the list counts, names no instance and reports why", async () => {

@@ -814,6 +814,8 @@ type PublicUnknownInstances = DeepReadonly<{
   /** How many are left out of `instances` because their stored identity cannot be read. The log of the platform server names each once. */
   unreadable: number;
   releases: { releaseId: string; actorId: string; recordedAt: string; instances: number; temporalPutBack: boolean }[];
+  /** How many of the last 20 releases are left out of `releases` because their record cannot be read. They took place all the same. */
+  unreadableReleases: number;
   runningAgain: PublicHistoryInstances;
 }>;
 ```

@@ -27,6 +27,8 @@ export type InstanceReleaseStore = Readonly<{
   totals(version: number): Promise<readonly number[]>;
   /** Stores an identity of the instance that nobody can read. */
   damage(processInstanceId: string): Promise<void>;
+  /** Stores a time of the release that is no date. */
+  damageRelease(releaseId: string): Promise<void>;
   /** What the search tells of its release. */
   found(processInstanceId: string): Promise<Readonly<{ recordedAtEpochMs: number; lastReadAtEpochMs: number | null }> | null>;
   /** What is stored of the instance: its registration, the execution with its head, and the occurrences with theirs. */
@@ -47,7 +49,7 @@ const named = (processInstanceId: string, version = 1) => ({ ...registration.ins
 /** Which instances are unknown: every one without a stored end, the ones missing too early first. */
 export async function exerciseUnknownInstances(store: InstanceReleaseStore): Promise<void> {
   const { repository } = store;
-  assert.deepEqual(await repository.read(day), { withoutEnd: 0, unknown: 0, tooEarly: 0, instances: [], unreadable: [], releases: [], runningAgain: nobody });
+  assert.deepEqual(await repository.read(day), { withoutEnd: 0, unknown: 0, tooEarly: 0, instances: [], unreadable: [], releases: [], unreadableReleases: [], runningAgain: nobody });
   const now = await store.now();
   for (const id of ["known", "early", "late", "border", "unread", "searched", "finished", "outside"]) await store.register(id);
   for (const id of ["known", "early", "late", "border"]) await store.observe(id, "running");
@@ -177,6 +179,12 @@ export async function exerciseRelease(store: InstanceReleaseStore): Promise<void
   assert.deepEqual([await repository.stored(releaseId(2)), await store.stored("beside")], [null, besideNow], "nothing is released together with one that cannot be read");
   await store.watch("read", now, now);
   assert.ok((await repository.dueReleased(10)).includes("read"), "the engine is still asked for it");
+  assert.equal((await repository.release(write(["beside"], { releaseId: releaseId(2) }))).kind, "released");
+  await store.damageRelease(releaseId(1));
+  const { releases, unreadableReleases } = await repository.read(day);
+  assert.deepEqual([releases.map(({ releaseId: id, instances }) => [id, instances]), unreadableReleases.map(({ diagnosis, entry }) => [diagnosis, entry])],
+    [[[releaseId(2), 1]], [[FailureDiagnosis.InstanceReleaseDamaged, { kind: "instanceRelease", releaseId: releaseId(1) }]]], "a damaged release hides itself alone");
+  assert.equal((await store.stored("unread"))[1], "released", "its instances stay released");
   await repository.noteReleased(["other", "read"], [], []);
   assert.deepEqual((await repository.read(day)).runningAgain, nobody);
 }

@@ -47,6 +47,8 @@ export type UnknownInstancesReading = Readonly<{
   /** One failure for each that would stand among them and whose stored identity cannot be read. */
   unreadable: readonly DiagnosedFailure[];
   releases: readonly PublicInstanceRelease[];
+  /** One failure for each that would stand among them and whose record cannot be read. */
+  unreadableReleases: readonly DiagnosedFailure[];
   runningAgain: HistoryInstancesReading;
 }>;
 
