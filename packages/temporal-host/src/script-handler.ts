@@ -6,8 +6,10 @@
  * The Script runs in Node's built-in `vm` under a timeout, as one classic script in a fresh context whose global
  * object holds the effect's arguments and the ECMAScript 2021 intrinsics: the built-ins of later editions that
  * `removed` lists, and every host object, are taken out, so a Script calling one fails as it does on CIB's GraalJS
- * `21.3.12`. The arguments are writable globals built from JSON inside the context, so that no host prototype, and
- * through it no host `Function`, is reachable, and an assignment stays in the context, which is discarded. The `vm` is
+ * `21.3.12`. The arguments are writable globals built from JSON inside the context. The global object is the context's
+ * own as well (`DONT_CONTEXTIFY`): one handed in from outside would inherit from this process's `Object.prototype`,
+ * where a Script could leave something for the next one. So whatever a Script writes to is discarded with its context,
+ * and as the callbacks of a `FinalizationRegistry` never run, none of its code runs once it is evaluated. The `vm` is
  * no security boundary: Scripts are trusted model content. What the profile cannot represent (a read of a variable it
  * leaves out, a reference to `execution` or `Java`, a result outside the portable domain) is `unsupported`; a throw, the
  * timeout or a variable whose name JavaScript keeps for itself is the effect's technical failure, which the profile turns
@@ -126,13 +128,16 @@ function resultValue(value: unknown, { textBytes, canonicalBytes }: ScriptSource
  * replaces the accessor with a plain value, since the Script then reads its own value, not the variable. A variable may
  * have the name of any built-in, so what is used once the first is defined, by the guards too, is taken before. The
  * global object refuses to redefine `undefined`, `NaN` and `Infinity`, which `bound` then tells.
+ *
+ * `FinalizationRegistry` gives way to one that never calls back, which ECMAScript allows, since it does not promise that
+ * any object is ever collected: Node would run the callbacks after the evaluation, without a time limit (Node 26.14.0).
  */
 const prepare = `(function (text) {
   "use strict";
   const iterators = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
   const typed = Object.getPrototypeOf(Uint8Array).prototype;
   const removed = [
-    [globalThis, ["console", "WebAssembly", "Temporal", "Iterator", "DisposableStack", "AsyncDisposableStack", "SuppressedError", "Float16Array"]],
+    [globalThis, ["FinalizationRegistry", "console", "WebAssembly", "Temporal", "Iterator", "DisposableStack", "AsyncDisposableStack", "SuppressedError", "Float16Array"]],
     [Array.prototype, ["at", "findLast", "findLastIndex", "toReversed", "toSorted", "toSpliced", "with"]],
     [typed, ["at", "findLast", "findLastIndex", "toReversed", "toSorted", "with"]],
     [String.prototype, ["at", "isWellFormed", "toWellFormed"]],
@@ -154,9 +159,29 @@ const prepare = `(function (text) {
     [Symbol, ["dispose", "asyncDispose"]],
   ];
   for (const [owner, names] of removed) for (const name of names) Reflect.deleteProperty(owner, name);
-  const [scope, numberOf, NoValue] = [globalThis, Number, ReferenceError];
+  const [scope, numberOf, NoValue, Refused, Tokens] = [globalThis, Number, ReferenceError, TypeError, WeakSet];
   const { create, freeze } = Object;
-  const { defineProperty } = Reflect;
+  const { apply, defineProperty } = Reflect;
+  const { add, delete: remove } = Tokens.prototype;
+  const isObject = (value) => typeof value === "object" ? value !== null : typeof value === "function";
+  class FinalizationRegistry {
+    #tokens = new Tokens();
+    constructor(cleanup) { if (typeof cleanup !== "function") throw new Refused("the cleanup callback is no function"); }
+    register(target, held) {
+      const token = arguments[2];
+      const tokens = this.#tokens;
+      if (!isObject(target) || target === held) throw new Refused("the target is no object, or is the held value");
+      if (isObject(token)) apply(add, tokens, [token]);
+      else if (token !== undefined) throw new Refused("the unregister token is no object");
+    }
+    unregister(token) {
+      const tokens = this.#tokens;
+      if (!isObject(token)) throw new Refused("the unregister token is no object");
+      return apply(remove, tokens, [token]);
+    }
+  }
+  defineProperty(FinalizationRegistry.prototype, Symbol.toStringTag, { value: "FinalizationRegistry", configurable: true });
+  defineProperty(scope, "FinalizationRegistry", { value: FinalizationRegistry, writable: true, configurable: true });
   const build = (form) => {
     if (form === null || typeof form !== "object") return form;
     if (form[0] === "n") return numberOf(form[1]);
@@ -212,7 +237,7 @@ export function evaluateScript(request: ScriptRequest, options: ScriptOptions): 
       throw error;
     }
   }));
-  const context = vm.createContext({}, { codeGeneration: { strings: true, wasm: false }, microtaskMode: "afterEvaluate" });
+  const context = vm.createContext(vm.constants.DONT_CONTEXTIFY, { codeGeneration: { strings: true, wasm: false }, microtaskMode: "afterEvaluate" });
   const { access: probe, bound } = (vm.runInContext(prepare, context) as
     (text: string) => { readonly access: () => string | null; readonly bound: boolean })(argumentsText);
   // CIB hands every variable to GraalJS before it runs the Script, which throws for such a name (CIB-EXT-0048).

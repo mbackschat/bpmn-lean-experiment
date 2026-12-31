@@ -47,6 +47,10 @@ export class ScriptBroken extends Error {
   }
 }
 
+/** Every process of this Worker that has not ended yet. They end with it: one that is busy would hear only later that it is gone. */
+const living = new Set<ChildProcess>();
+process.on("exit", () => { for (const child of living) child.kill("SIGKILL"); });
+
 /** The signals by which a process ends itself, V8's own end at the heap limit (`SIGABRT`) among them. */
 const ownEnds: ReadonlySet<string | null> = new Set([null, "SIGABRT", "SIGTRAP", "SIGILL", "SIGSEGV", "SIGBUS", "SIGFPE"]);
 
@@ -179,6 +183,7 @@ export class ScriptProcesses {
       clearTimeout(place.timer);
     };
     this.#places.add(place);
+    living.add(child);
     this.#starting += 1;
     child.stderr?.on("data", (text: Buffer) => { place.told = (place.told + text.toString()).slice(-65_536); });
     child.on("message", (reply: ScriptReply) => {
@@ -188,6 +193,7 @@ export class ScriptProcesses {
     });
     const ended = (reason: Error): void => {
       if (!this.#places.delete(place)) return;
+      living.delete(child);
       clearTimeout(place.timer);
       const at = this.#idle.indexOf(place);
       if (at >= 0) this.#idle.splice(at, 1);
@@ -214,8 +220,7 @@ export class ScriptProcesses {
     hold(place, false);
     place.timer = setTimeout(() => {
       this.#idle.splice(this.#idle.indexOf(place), 1);
-      // It ends itself then, as it does without the Worker.
-      place.child.disconnect();
+      place.child.kill("SIGKILL");
     }, this.#limits.idleMs).unref();
     this.#goOn();
   }
