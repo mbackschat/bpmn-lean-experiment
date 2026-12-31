@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 
 import { PostgresqlAuditRepository, PostgresqlIncidentAuditRepository } from "@bpmn-lean/platform-audit";
@@ -11,7 +12,7 @@ const wait = { limitMs: 200, intervalMs: 5 };
 const limits = { maxEvents: 10, maxStoredBytes: 100_000 };
 
 type Heads = Readonly<{ source: number; sink: number }>;
-type Damage = Readonly<{ page_events?: string; source_sum?: string; sink_sum?: string }>;
+type Damage = Readonly<{ page_ordinals?: string; source_sum?: string; sink_sum?: string }>;
 type Look = (database: PostgresqlRuntime, signal?: AbortSignal) => Promise<readonly string[]>;
 
 /** Each look of a server at the two streams, with what the statement returns for the events 1 to `head`. */
@@ -67,8 +68,8 @@ for (const [name, look, rows] of looks) {
     assert.deepEqual(asked, [null]);
   });
 
-  test(`${name} is unavailable where it did not get each event that it asked for, or where an event stands twice for a missing one`, async () => {
-    for (const damage of [{ page_events: "1" }, { page_events: "3" }, { source_sum: "2" }, { sink_sum: "4" }]) {
+  test(`${name} is unavailable where it did not get the very events that it asked for, or where an event stands twice for a missing one`, async () => {
+    for (const damage of [...[[1], [1, 2, 3], [1, 3], [2, 1]].map((asked) => ({ page_ordinals: digest(asked) })), { source_sum: "2" }, { sink_sum: "4" }]) {
       const { database, asked } = databaseWith(rows, [{ source: 2, sink: 2 }], undefined, damage);
       await assert.rejects(look(database), /unavailable/u);
       assert.deepEqual(asked, [null]);
@@ -96,11 +97,16 @@ function databaseWith(
       source_count: String(covered ? source : 0), source_first: covered ? "1" : null, source_last: covered ? String(source) : null,
       sink_count: String(covered ? sink : 0), sink_first: covered ? "1" : null, sink_last: covered ? String(sink) : null,
       source_sum: covered ? sumThrough(source) : null, sink_sum: covered ? sumThrough(sink) : null,
-      exact_coverage: true, filter_contradicted: false, page_events: String(events.length), ...damage,
+      exact_coverage: true, filter_contradicted: false, page_ordinals: digest(events.map(({ ordinal }) => Number(ordinal))), ...damage,
     };
     return { rows: events.length === 0 ? [{ ...status, ordinal: null }] : events.map((event) => ({ ...status, ...event })), rowCount: null };
   };
   return { asked, database: { query } as unknown as PostgresqlRuntime };
+}
+
+/** What PostgreSQL gives of the ordinals that a page asks for. */
+function digest(ordinals: readonly number[]): string {
+  return createHash("sha256").update(JSON.stringify(ordinals)).digest("hex");
 }
 
 function sumThrough(head: number): string {

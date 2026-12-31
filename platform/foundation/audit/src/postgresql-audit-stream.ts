@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
@@ -52,7 +53,7 @@ type Status = Readonly<{
   sink_sum: unknown;
   exact_coverage: unknown;
   filter_contradicted: unknown;
-  page_events: unknown;
+  page_ordinals: unknown;
 }>;
 
 /**
@@ -81,7 +82,7 @@ export async function readPostgresqlAuditStream<Row extends PostgresqlRow>(
     if (heads.sink >= throughHead) {
       requireWhole(stream, heads, status);
       const selected = status.ordinal === null ? [] : rows;
-      requireEverySelected(stream, status, selected.length);
+      requireEverySelected(stream, status, selected);
       return selected;
     }
     const leftMs = endsAtMs - performance.now();
@@ -93,7 +94,7 @@ export async function readPostgresqlAuditStream<Row extends PostgresqlRow>(
 /**
  * Each table is read once and by itself: how many events it holds, which, a sum of their contents' hashes, and in the sink also
  * whether the columns by which `filters` select agree with the event, and the ordinals of the page. Only these totals are
- * compared, and only the page's events are then read by their key.
+ * compared, and only the page's events are then read by their key, which must lead to those very ordinals.
  *
  * A join of the two tables compares the same and is what this avoids: PostgreSQL decides by its estimates how to carry one out,
  * and wrote each event text to temporary files for it (5.0 s for 1,000,000 events, hosted, PostgreSQL 18, 2026-12-29). Here no
@@ -138,16 +139,18 @@ function readSql(stream: PostgresqlAuditStream, { filters, limit, ...order }: Au
       SELECT sink_count, sink_first, sink_last, sink_sum, sink_events, sink_identities, filter_contradicted,
         ARRAY(SELECT unnest(asked) AS asked_ordinal ORDER BY asked_ordinal ${direction} LIMIT ${pageLimit}::bigint) AS page
       FROM sink_scan
+    ), pages AS MATERIALIZED (
+      SELECT page, encode(sha256(convert_to(to_json(page)::text, 'UTF8')), 'hex') AS page_ordinals FROM sink_totals
     )
     SELECT heads.source_head::text AS source_head, heads.sink_head::text AS sink_head,
       source_count, source_first, source_last, source_sum, sink_count, sink_first, sink_last, sink_sum,
       source_events IS NOT DISTINCT FROM sink_events AND source_identities IS NOT DISTINCT FROM sink_identities AS exact_coverage,
-      filter_contradicted, cardinality(page)::text AS page_events, selected.*
-    FROM heads CROSS JOIN source_totals CROSS JOIN sink_totals
+      filter_contradicted, page_ordinals, selected.*
+    FROM heads CROSS JOIN source_totals CROSS JOIN sink_totals CROSS JOIN pages
     LEFT JOIN LATERAL (
       SELECT ordinal AS order_ordinal, ordinal::text AS ordinal, ${stream.columnsSql}
       FROM ${stream.sink} AS sink
-      WHERE sink.ordinal = ANY (sink_totals.page)
+      WHERE sink.ordinal = ANY (pages.page)
     ) AS selected ON true
     ORDER BY selected.order_ordinal ${direction} NULLS LAST
   `;
@@ -189,13 +192,11 @@ function isPrefix(head: number, count: unknown, first: unknown, last: unknown, s
       sum === String(BigInt(head) * (BigInt(head) + 1n) / 2n);
 }
 
-function requireEverySelected(stream: PostgresqlAuditStream, status: Status, selected: number): void {
-  try {
-    if (decodeAuditInteger(status.page_events, "audit page event count") !== selected) {
-      throw new TypeError(`the key of the ${stream.name} does not lead to every event`);
-    }
-  } catch (error: unknown) {
-    throw stream.unavailable(error);
+/** A damaged index of the key can miss an event, or lead to another one than the one asked for. */
+function requireEverySelected(stream: PostgresqlAuditStream, status: Status, selected: readonly Readonly<{ ordinal: unknown }>[]): void {
+  const ordinals = JSON.stringify(selected.map(({ ordinal }) => Number(ordinal)));
+  if (status.page_ordinals !== createHash("sha256").update(ordinals).digest("hex")) {
+    throw stream.unavailable(new TypeError(`the key of the ${stream.name} does not lead to each event it was asked for`));
   }
 }
 
