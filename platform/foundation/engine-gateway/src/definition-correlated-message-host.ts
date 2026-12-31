@@ -14,6 +14,8 @@ import {
   EnginePopulationResolutionKind,
   engineHostRefusalCodes,
   publishEngineMessage,
+  registeredCorrelatedChannels,
+  type EngineAcceptedDefinitionCompilation,
   type EngineDefinitionCapabilities,
   type EnginePopulationCommandAnswer,
   type EngineResourceSelection,
@@ -198,9 +200,9 @@ const unserved: DefinitionCorrelationUnavailable = {
  * Every correlated catch on an operation channel with exactly one criterion, the shape admission admits
  * (`message.correlation.channel`, `message.correlation.keys`); `null` when the engine publishes another.
  */
-function correlatedMessages(capabilities: EngineDefinitionCapabilities): DefinitionCorrelatedMessageCapability[] | null {
+function correlatedMessages(correlatedChannels: EngineDefinitionCapabilities["correlatedChannels"]): DefinitionCorrelatedMessageCapability[] | null {
   const messages: DefinitionCorrelatedMessageCapability[] = [];
-  for (const { channel, catches } of capabilities.correlatedChannels) {
+  for (const { channel, catches } of correlatedChannels) {
     for (const { elementId, criteria } of catches) {
       const [criterion] = criteria;
       if (channel.kind !== "operationMessage" || criterion === undefined || criteria.length !== 1) return null;
@@ -280,7 +282,7 @@ export class BpmnDefinitionCorrelatedMessageGateway implements DefinitionCorrela
       return { status: DefinitionCorrelatedMessageCapabilityStatus.IntegrityFailure, evidence: resolved.evidence };
     }
     if (!this.#context.host.served.messages) return { status: DefinitionCorrelatedMessageCapabilityStatus.Unavailable, ...unserved };
-    const messages = correlatedMessages(resolved.compilation.capabilities);
+    const messages = correlatedMessages(await this.#channels(resolved.compilation, request.definition.version));
     if (messages === null) {
       return {
         status: DefinitionCorrelatedMessageCapabilityStatus.IntegrityFailure,
@@ -290,13 +292,23 @@ export class BpmnDefinitionCorrelatedMessageGateway implements DefinitionCorrela
     return { status: DefinitionCorrelatedMessageCapabilityStatus.Available, messages };
   }
 
+  /**
+   * The document tells the channels of its own processes. Of one that it calls from another file the instances run in those of this
+   * version, so its channels are here and not at the called version. A version whose program Temporal lost keeps its own.
+   */
+  async #channels({ calledElsewhere, capabilities, definition }: EngineAcceptedDefinitionCompilation, version: number) {
+    const registered = calledElsewhere.length === 0 ? null
+      : await registeredCorrelatedChannels(this.#context.host, { ...definition, ref: { ...definition.ref, version } });
+    return registered ?? capabilities.correlatedChannels;
+  }
+
   async publish(request: DefinitionCorrelatedMessagePublishRequest): Promise<DefinitionCorrelatedMessagePublicationResult> {
     const resolved = await recompileStoredDefinition(
       this.#context, request.bytes, request.sourceOverlay ?? null, request.resources, request.definition);
     if (resolved.kind === "integrityFailure") {
       return { status: DefinitionCorrelatedMessagePublicationStatus.IntegrityFailure, evidence: resolved.evidence };
     }
-    const messages = correlatedMessages(resolved.compilation.capabilities) ?? [];
+    const messages = correlatedMessages(await this.#channels(resolved.compilation, request.definition.version)) ?? [];
     if (!messages.some((message) => message.catchEventId === request.message.catchEventId &&
         message.correlationKeyId === request.message.correlationKeyId &&
         message.channel.messageId === request.message.channel.messageId &&

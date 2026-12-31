@@ -59,6 +59,7 @@ import {
   compilationLimitCodes,
   compiledDefinition,
   engineAdmissionNoVerdictCode,
+  programCapabilities,
   readDefinition,
   rejected,
   storedCompilationFailure,
@@ -72,6 +73,7 @@ import {
   type EngineRejectedDefinitionCompilation,
   type ReadDefinition,
 } from "./definition.js";
+import type { EngineCorrelatedChannel } from "./definition-capabilities.js";
 import { engineDeploymentRequestId, reportUnanswered, type EngineHost } from "./host.js";
 
 /** A start or publication naming a definition version no registration holds (the kernel's selector refusal). */
@@ -555,9 +557,24 @@ export async function runnableProgram(host: EngineHost, compiled: CompiledDefini
 export async function registeredProgram(host: EngineHost, deploymentId: number): Promise<RunnableProgram | null> {
   const registered = await host.population.registered(deploymentId);
   if (registered === null) return null;
-  const program = decodeProgram(registered.program);
+  return { program: registered.program, requirements: hostRequirements(decodedRegistered(registered.program)) };
+}
+
+function decodedRegistered(registered: JsonValue): Program {
+  const program = decodeProgram(registered);
   if (!program.ok) throw new TypeError(`a registered program decodes: ${program.refusal}`);
-  return { program: registered.program, requirements: hostRequirements(program.value) };
+  return program.value;
+}
+
+/**
+ * The channels on which instances of the registered version `definition` can wait for a correlated Message, those in the processes it
+ * calls from other files included; `null` where the version is not registered or Temporal no longer answers for its program.
+ */
+export async function registeredCorrelatedChannels(host: EngineHost, definition: EngineDefinitionIdentity):
+  Promise<readonly EngineCorrelatedChannel[] | null> {
+  const deployment = await engineDeployment(host, definition);
+  const registered = "code" in deployment ? null : await host.population.registered(deployment.deploymentId);
+  return registered === null ? null : programCapabilities(decodedRegistered(registered.program)).correlatedChannels;
 }
 
 /**

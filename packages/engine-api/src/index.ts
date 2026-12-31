@@ -141,6 +141,7 @@ export {
   engineDeploymentScope,
   engineProgramChangedCode,
   registerEngineDeployment,
+  registeredCorrelatedChannels,
   type EngineDeployableCompilation,
   type EngineDeploymentRequest,
   type EngineDeploymentResult,
