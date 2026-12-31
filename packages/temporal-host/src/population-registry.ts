@@ -164,7 +164,7 @@ const entryBytes = (entry: unknown, count: number): number => canonicalBytes(ent
  * across Continue-As-New with `host.capacity.continuation`. A removal or a registration holding fewer keys is never refused.
  */
 export function shardRegister(frame: RegistryShardFrame, state: RegistryShardState, registration: KeyedRegistration,
-  admitsNew: boolean, refusedNew: string, keyRoom: number): readonly [RegistryShardState, ShardRegistered] {
+  admitsNew: boolean, refusedNew: RegistrationRefusalCode, keyRoom: number): readonly [RegistryShardState, ShardRegistered] {
   const as = (next: RegistryShardState, verdict: RegistrationVerdict = { kind: "current" }): readonly [RegistryShardState, ShardRegistered] =>
     [next, { count: next.registrations.length, keys: next.keys, version: next.version, verdict }];
   const refused = (code: RegistrationRefusalCode): readonly [RegistryShardState, ShardRegistered] => as(state, { kind: "refused", code });
