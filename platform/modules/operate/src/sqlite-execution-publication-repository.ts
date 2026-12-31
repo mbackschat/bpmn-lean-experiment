@@ -35,6 +35,7 @@ import {
   applyExecutionPublicationPages,
   createEmptyExecutionPublicationProjection,
   isFinal,
+  isStopped,
   markedExecutionPublication,
   projectionIdentityFromRegistration,
   readOnWithGaps,
@@ -390,6 +391,8 @@ export class SqliteExecutionPublicationRepository
       image.producerHeadRevision,
       image.current === null ? null : canonicalText(image.current),
     );
+    if (isStopped(image)) this.#database.prepare("INSERT INTO noticed_stops VALUES (?, ?) ON CONFLICT DO NOTHING").run(id, this.#now());
+    else this.#database.prepare("DELETE FROM noticed_stops WHERE process_instance_id = ?").run(id);
   }
 
   /** Stores the gap, and ends the occurrences for good at what is stored of them, which can be less than the execution before it. */

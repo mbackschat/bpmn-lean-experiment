@@ -1,38 +1,22 @@
-import { useCallback, useRef, useState } from "react";
-
-import type { PublicStoppedInstance, PublicStoppedInstances } from "@bpmn-lean/platform-contracts";
+import type { PublicStoppedInstance } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant, DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import styles from "./failing-instances.module.css";
-import type { IncidentOperationsApi } from "./incident-operations-api.ts";
-import { LatestRequest } from "./latest-request.ts";
 import { processStopLabels, stopReasonText } from "./process-stop-label.ts";
+import type { OlderStoppedInstances, StoppedInstancesView } from "./use-stopped-instances.ts";
 
 const heading = "Stopped Process instances";
 
-/** The last answer, `"unknown"` where it did not come, `null` before the first one. */
-export type StoppedInstancesView = PublicStoppedInstances | "unknown" | null;
-
-/** Reads the stopped instances beside the incidents: neither reading waits for the other or fails with it. */
-export function useStoppedInstances(api: Pick<IncidentOperationsApi, "listStoppedInstances">) {
-  const [view, setView] = useState<StoppedInstancesView>(null);
-  const requests = useRef(new LatestRequest());
-  const load = useCallback(async (): Promise<void> => {
-    const generation = requests.current.begin();
-    let next: StoppedInstancesView;
-    try {
-      next = await api.listStoppedInstances();
-    } catch {
-      next = "unknown";
-    }
-    if (requests.current.isCurrent(generation)) setView(next);
-  }, [api]);
-  return { view, load };
-}
+type StoppedInstancesSectionProps = Readonly<{
+  view: StoppedInstancesView;
+  older?: OlderStoppedInstances;
+  loadOlder?: () => void;
+  openInstance?: (processInstanceId: string) => void;
+}>;
 
 /** The instances that go on no more although their Process did not end, which no other list has. Nothing resumes one, so nothing is offered. */
-export function StoppedInstancesSection({ view, openInstance }: Readonly<{ view: StoppedInstancesView; openInstance?: (processInstanceId: string) => void }>) {
+export function StoppedInstancesSection({ view, older = "idle", loadOlder, openInstance }: StoppedInstancesSectionProps) {
   if (view === "unknown") {
     return (
       <section className={styles.failing} data-ui="stopped-instances" aria-label={heading}>
@@ -41,9 +25,18 @@ export function StoppedInstancesSection({ view, openInstance }: Readonly<{ view:
       </section>
     );
   }
-  if (view === null || view.count === 0) return null;
-  const { count, named, everyInstance } = view;
-  const more = count - named.length;
+  if (view === null || (view.count === 0 && view.everyInstance)) return null;
+  const { count, named, nextCursor, everyInstance } = view;
+  const learns = everyInstance ? null : <p>In local mode, the platform learns that an instance stopped only when somebody opens its page or the metrics of its Process.</p>;
+  if (count === 0) {
+    return (
+      <section className={styles.failing} data-ui="stopped-instances" aria-label={heading}>
+        <h3>{heading}</h3>
+        <p>The platform knows of no stopped instance.</p>
+        {learns}
+      </section>
+    );
+  }
   return (
     <section className={styles.failing} data-ui="stopped-instances" aria-label={heading}>
       <h3>{heading}</h3>
@@ -55,17 +48,25 @@ export function StoppedInstancesSection({ view, openInstance }: Readonly<{ view:
         Nothing resumes a stopped instance. Open it to see how far it came, and start the work again if it is still needed.
         If this page also warns above that the engine takes no further waiting instance, or soon will not, first make room as it says there, or the new one may be stopped as well.
       </p>
-      {named.length === 0 ? null : (
-        <DataTable
-          aria-label={heading}
-          columns={columnsFor(openInstance)}
-          responsiveMode={DataTableResponsiveMode.Cards}
-          rowId={({ instance }) => instance.processInstanceId}
-          rows={named}
-        />
+      <DataTable
+        aria-label={heading}
+        columns={columnsFor(openInstance)}
+        responsiveMode={DataTableResponsiveMode.Cards}
+        rowId={({ instance }) => instance.processInstanceId}
+        rows={named}
+      />
+      {nextCursor === null ? null : (
+        <>
+          <p>The {named.length.toLocaleString("en")} that {named.length === 1 ? "was" : "were"} noticed last {named.length === 1 ? "is" : "are"} shown.</p>
+          {older === "failed" ? <p role="alert">The platform could not read the older ones. Try again.</p> : null}
+          {loadOlder === undefined ? null : (
+            <div>
+              <Button variant={ButtonVariant.Secondary} isPending={older === "reading"} onPress={loadOlder}>{older === "reading" ? "Loading…" : "Load more"}</Button>
+            </div>
+          )}
+        </>
       )}
-      {more === 0 ? null : <p role="status">{named.length === 0 ? "None of them can be named here" : `${more.toLocaleString("en")} more are not named here`}: only the newest instances are searched for them.</p>}
-      {everyInstance ? null : <p>In local mode, the platform learns that an instance stopped when somebody opens its page or the metrics of its Process.</p>}
+      {learns}
     </section>
   );
 }
@@ -74,6 +75,9 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
   return [{
     id: "process", header: "Process", responsiveLabel: "Process",
     cell: ({ instance: { definition: { processId, version } } }) => <><code>{processId}</code> version {version}</>,
+  }, {
+    id: "noticed", header: "Noticed", responsiveLabel: "Noticed",
+    cell: ({ noticedAt }) => <time dateTime={noticedAt}>{new Date(noticedAt).toLocaleString()}</time>,
   }, {
     id: "stopped", header: "What happened", responsiveLabel: "What happened",
     cell: ({ stopped }) => processStopLabels[stopped],

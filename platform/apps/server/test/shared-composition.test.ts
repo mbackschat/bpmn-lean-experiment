@@ -128,7 +128,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
         query: async (asked) => {
           const answer = await readiness.query(asked);
           if (asked.text.includes("AS with_gap")) return { rows: [{ with_gap: "0", first_with_gap: [], refused: "0", first_refused: [], at_risk: "2", oldest_read_at: String(302_400_000 - Number(asked.values?.[0])) }], rowCount: 1 } as never;
-          if (asked.text.includes("AS stopped_count")) return { rows: [{ stopped_count: "3", public_identity_json: null, stopped: null, stop_reason: null }], rowCount: 1 } as never;
+          if (asked.text.includes("AS stopped_count")) return { rows: [{ stopped_count: "3", process_instance_id: null, public_identity_json: null, stopped: null, stop_reason: null }], rowCount: 1 } as never;
           if (asked.text.includes("operate_engine_population")) return { rows: [], rowCount: 1 };
           return asked.text.includes("confirmed_process_instances") ? { rows: [], rowCount: 0 } : answer as never;
         },
@@ -153,7 +153,7 @@ test("shared composition tells the instances the engine keeps failing at, and as
     });
     assert.equal(statements.length, 2);
     const stopped = await fetch(`${origin}${stoppedInstancesPath()}`, { signal: AbortSignal.timeout(2_000) });
-    assert.deepEqual(decodePublicStoppedInstances(await stopped.json()), { count: 3, named: [], everyInstance: true });
+    assert.deepEqual(decodePublicStoppedInstances(await stopped.json()), { count: 3, named: [], nextCursor: null, everyInstance: true });
     const engineOf = await fetch(`${origin}${enginePopulationPath()}`, { signal: AbortSignal.timeout(2_000) });
     assert.deepEqual([engineOf.status, decodePublicEnginePopulation(await engineOf.json()).look], [200, "ended"]);
   } finally {
@@ -203,7 +203,7 @@ function fakeDatabase(statements: string[], events: string[]): PostgresqlRuntime
         rows: [{
           server_major: 18,
           epoch_rows: 1,
-          schema_epoch: 48,
+          schema_epoch: 49,
         } as unknown as Row],
         rowCount: 1,
       };

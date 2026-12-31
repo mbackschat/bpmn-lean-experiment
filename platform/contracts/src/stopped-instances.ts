@@ -2,30 +2,35 @@ import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import { readOwn, requireExactKeys, requireNonnegativeSafeInteger, requireObject } from "./decoder-primitives.js";
 import { decodePublicApiErrorResponse } from "./definition-decoders.js";
+import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
 import { PublicApiErrorCode, type PublicApiErrorResponse } from "./definitions.js";
 import { decodeProcessStop } from "./execution-publication-decoders.js";
 import type { ProcessStop, ProcessStopReason } from "./execution-publications.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
-/** How many stopped instances are named at most. */
+/** How many stopped instances one answer names at most; `nextCursor` leads to the ones before them. */
 export const maximumNamedStoppedInstances = 50;
-
-/** How many of the newest instances are searched for them, over all definition versions with a stopped one. */
-export const searchedStoppedInstances = 10_000;
 
 /** `stopReason` is `null` where the engine gave none, where the platform read the stop before it kept reasons, and for every other `stopped`. */
 export type PublicStoppedInstance = DeepReadonly<{
   instance: PublicProcessInstanceIdentity;
   stopped: ProcessStop;
   stopReason: ProcessStopReason | null;
+  /**
+   * When the platform read for the first time that it stopped, which is later than the stop itself: moments where recovery Workers
+   * follow each instance, and else when somebody looked.
+   */
+  noticedAt: string;
 }>;
 
 /** The instances that go on no more although their Process did not end, since the platform began. */
 export type PublicStoppedInstances = DeepReadonly<{
   count: number;
-  /** The ones that were found, the instance that began last first; `count` may tell of more. */
+  /** The one that was noticed last first. */
   named: PublicStoppedInstance[];
+  /** Names the ones noticed before these, `null` where there are none. */
+  nextCursor: string | null;
   /** Whether the platform follows each instance by itself. Local mode learns of a stop when somebody opens the instance or its metrics. */
   everyInstance: boolean;
 }>;
@@ -39,28 +44,40 @@ export const StoppedInstancesApiErrorCodes = [
 
 const stoppedInstancesBasePath = "/api/v1/stopped-instances";
 
-export function stoppedInstancesPath(): string {
-  return stoppedInstancesBasePath;
+/** The newest ones, or those after `cursor`, which an answer gave as its `nextCursor`. */
+export function stoppedInstancesPath(cursor?: string): string {
+  return cursor === undefined ? stoppedInstancesBasePath : `${stoppedInstancesBasePath}?cursor=${requireCursor(cursor, "cursor")}`;
 }
 
-/** Whether the path is the collection's; a query on it is refused. */
-export function matchStoppedInstancesPath(pathAndQuery: string): boolean {
-  const [pathname, query] = pathAndQuery.split("?", 2);
-  if (pathname !== stoppedInstancesBasePath) return false;
-  if (query !== undefined) throw new TypeError("the stopped instances take no query");
-  return true;
+/** The request of the collection's path, `null` for another path; `TypeError` for any query but one cursor. */
+export function matchStoppedInstancesPath(pathAndQuery: string): Readonly<{ cursor: string | null }> | null {
+  const at = pathAndQuery.indexOf("?");
+  if ((at < 0 ? pathAndQuery : pathAndQuery.slice(0, at)) !== stoppedInstancesBasePath) return null;
+  if (at < 0) return { cursor: null };
+  const query = pathAndQuery.slice(at + 1);
+  if (!query.startsWith("cursor=")) throw new TypeError("the stopped instances take a cursor alone");
+  return { cursor: requireCursor(query.slice("cursor=".length), "cursor") };
+}
+
+/** Opaque to its reader, and in letters that a path takes as they are. */
+function requireCursor(value: unknown, label: string): string {
+  if (typeof value !== "string" || !/^v1\.[A-Za-z0-9_-]+$/u.test(value)) throw new TypeError(`${label} is no cursor of the stopped instances`);
+  return value;
 }
 
 export function decodePublicStoppedInstances(value: unknown): PublicStoppedInstances {
   const label = "stopped instances";
   requireObject(value, label);
-  requireExactKeys(value, label, ["count", "everyInstance", "named"]);
+  requireExactKeys(value, label, ["count", "everyInstance", "named", "nextCursor"]);
   const count = requireNonnegativeSafeInteger(readOwn(value, "count"), `${label}.count`);
   const items = readOwn(value, "named");
   if (!Array.isArray(items) || items.length > Math.min(count, maximumNamedStoppedInstances)) throw new TypeError(`${label}.named names more than it counts or may name`);
   const everyInstance = readOwn(value, "everyInstance");
   if (typeof everyInstance !== "boolean") throw new TypeError(`${label}.everyInstance must be a boolean`);
-  return { count, named: items.map((item: unknown, index) => decodeStoppedInstance(item, `${label}.named[${index}]`)), everyInstance };
+  const named = items.map((item: unknown, index) => decodeStoppedInstance(item, `${label}.named[${index}]`));
+  if (named.some(({ noticedAt }, index) => index > 0 && named[index - 1]!.noticedAt < noticedAt)) throw new TypeError(`${label}.named must begin with the one noticed last`);
+  const next = readOwn(value, "nextCursor");
+  return { count, named, nextCursor: next === null ? null : requireCursor(next, `${label}.nextCursor`), everyInstance };
 }
 
 export function decodeStoppedInstancesApiResponse(
@@ -73,8 +90,11 @@ export function decodeStoppedInstancesApiResponse(
 
 function decodeStoppedInstance(value: unknown, label: string): PublicStoppedInstance {
   requireObject(value, label);
-  requireExactKeys(value, label, ["instance", "stopReason", "stopped"]);
+  requireExactKeys(value, label, ["instance", "noticedAt", "stopReason", "stopped"]);
   const reason = readOwn(value, "stopReason");
   const { stopped, stopReason } = decodeProcessStop(readOwn(value, "stopped"), reason === null ? undefined : reason, label);
-  return { instance: decodePublicProcessInstanceIdentity(readOwn(value, "instance"), `${label}.instance`), stopped, stopReason: stopReason ?? null };
+  return {
+    instance: decodePublicProcessInstanceIdentity(readOwn(value, "instance"), `${label}.instance`), stopped, stopReason: stopReason ?? null,
+    noticedAt: decodeCanonicalUtcInstant(readOwn(value, "noticedAt"), `${label}.noticedAt`),
+  };
 }

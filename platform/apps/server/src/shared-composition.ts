@@ -621,7 +621,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
   const stoppedInstanceRoutes = new StoppedInstancesHttpRoutes({
     actors,
     authorization: operationsAuthorization,
-    read: async () => await readPostgresqlStoppedInstances(database),
+    read: async (after) => await readPostgresqlStoppedInstances(database, after),
     everyInstance: true,
     reportInternalFailure,
   });

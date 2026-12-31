@@ -196,6 +196,7 @@ export { HistoryLossesHttpRoutes, type HistoryInstancesReading, type HistoryLoss
 export { readPostgresqlHistoryLosses } from "./postgresql-history-losses.js";
 export { StoppedInstancesHttpRoutes, type StoppedInstancesReading } from "./stopped-instances-http-routes.js";
 export { readPostgresqlStoppedInstances } from "./postgresql-stopped-instances.js";
+export { stoppedInstancesPosition, type StoppedInstancesPosition } from "./stopped-instance-row.js";
 export { IncidentHttpRoutes } from "./incident-http-routes.js";
 export { ProcessInstanceSearchService } from "./process-instance-search-service.js";
 export { SqliteProcessInstanceRepository } from "./sqlite-process-instance-repository.js";

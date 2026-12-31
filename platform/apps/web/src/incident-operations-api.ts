@@ -138,8 +138,8 @@ export class IncidentOperationsApiClient implements IncidentOperationsApi {
     return decoded;
   }
 
-  async listStoppedInstances(): Promise<PublicStoppedInstances> {
-    const response = await this.#get(stoppedInstancesPath());
+  async listStoppedInstances(cursor?: string): Promise<PublicStoppedInstances> {
+    const response = await this.#get(stoppedInstancesPath(cursor));
     const decoded = await decodeJson(response, decodeStoppedInstancesApiResponse, "Stopped instances response");
     if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, auditErrorStatus);
     requireStatus(response.status, 200, "Stopped instances");

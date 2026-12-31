@@ -325,8 +325,9 @@ async function insertExecution(
         status,
         head_revision,
         producer_head_revision,
-        current_json
-      ) VALUES ($1, '{}', $2, 0, 0, NULL)
+        current_json,
+        stop_noticed_at_epoch_ms
+      ) VALUES ($1, '{}', $2::text, 0, 0, NULL, CASE WHEN $2::text = 'endedOutside' THEN 0 END)
     `,
     values: [Buffer.from(processInstanceId, "utf8"), status],
   });

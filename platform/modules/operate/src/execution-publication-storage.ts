@@ -26,6 +26,7 @@ import type {
   ExecutionPublicationProjectionImage,
 } from "./execution-publication-contracts.js";
 import {
+  isStopped,
   projectionIdentityFromRegistration,
 } from "./execution-publication-projection.js";
 import type { ExecutionPublicationAddition } from "./execution-publication-projection.js";
@@ -223,7 +224,10 @@ export async function writeAppliedExecutionPublication(
   await insertExecutionPublicationBatches(session, head.identity.processInstanceId, batches);
 }
 
-/** Writes the header, stamped with the database's time exactly where `image` is whole. */
+/**
+ * Writes the header, stamped with the database's time exactly where `image` is whole. Where the instance stopped, the time of
+ * the first header that says so stays.
+ */
 export async function writeExecutionPublicationHeader(
   session: PostgresqlSession,
   image: ExecutionPublicationHead,
@@ -233,13 +237,14 @@ export async function writeExecutionPublicationHeader(
       INSERT INTO bpmn_platform.operate_execution_publications (
         process_instance_id, identity_json, status, head_revision,
         producer_head_revision, current_json, last_complete_observed_at_epoch_ms,
-        current_process_status, current_stopped
+        current_process_status, current_stopped, stop_noticed_at_epoch_ms
       ) VALUES (
         $1, $2, $3, $4, $5, $6,
         CASE WHEN $7 THEN
           floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint
         ELSE NULL END,
-        $8, $9
+        $8, $9,
+        CASE WHEN $10 THEN floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint ELSE NULL END
       )
       ON CONFLICT (process_instance_id) DO UPDATE SET
         identity_json = excluded.identity_json,
@@ -249,7 +254,9 @@ export async function writeExecutionPublicationHeader(
         current_json = excluded.current_json,
         last_complete_observed_at_epoch_ms = excluded.last_complete_observed_at_epoch_ms,
         current_process_status = excluded.current_process_status,
-        current_stopped = excluded.current_stopped
+        current_stopped = excluded.current_stopped,
+        stop_noticed_at_epoch_ms = CASE WHEN excluded.stop_noticed_at_epoch_ms IS NULL THEN NULL
+          ELSE COALESCE(operate_execution_publications.stop_noticed_at_epoch_ms, excluded.stop_noticed_at_epoch_ms) END
     `,
     values: [
       encodeByteText(image.identity.processInstanceId),
@@ -261,6 +268,7 @@ export async function writeExecutionPublicationHeader(
       isWhole(image),
       image.current?.state.status ?? null,
       image.current?.stopped ?? null,
+      isStopped(image),
     ],
   });
 }

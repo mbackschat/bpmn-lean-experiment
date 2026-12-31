@@ -1,11 +1,55 @@
-import { decodeProcessStop, decodePublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import { Buffer } from "node:buffer";
+
+import { decodeProcessStop, decodePublicProcessInstanceIdentity, maximumNamedStoppedInstances } from "@bpmn-lean/platform-contracts";
 import type { PublicStoppedInstance } from "@bpmn-lean/platform-contracts";
 
-/** A stopped instance as either database keeps it. */
-export function storedStoppedInstance(identityJson: unknown, stopped: unknown, stopReason: unknown): PublicStoppedInstance {
+import type { StoppedInstancesReading } from "./stopped-instances-http-routes.js";
+
+/** One stopped instance as either database gives it. */
+export type StoppedInstanceRow = Readonly<{ processInstanceId: string; identityJson: unknown; stopped: unknown; stopReason: unknown; noticedAtEpochMs: number }>;
+
+/** Where an answer ended: the instance named last, by when its stop was noticed and then by its identity. */
+export type StoppedInstancesPosition = Readonly<{ noticedAtEpochMs: number; processInstanceId: string }>;
+
+/** A cursor that no answer of the stopped instances gave. */
+export class StoppedInstancesCursorError extends TypeError {
+  constructor(options?: ErrorOptions) {
+    super("the cursor names no position among the stopped instances", options);
+    this.name = "StoppedInstancesCursorError";
+  }
+}
+
+export function stoppedInstancesPosition(cursor: string): StoppedInstancesPosition {
+  let value: unknown;
+  try {
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(cursor.slice("v1.".length), "base64url")));
+  } catch (error: unknown) {
+    throw new StoppedInstancesCursorError({ cause: error });
+  }
+  if (!Array.isArray(value) || value.length !== 2) throw new StoppedInstancesCursorError();
+  const [noticedAtEpochMs, processInstanceId] = value as readonly unknown[];
+  if (typeof noticedAtEpochMs !== "number" || !Number.isSafeInteger(noticedAtEpochMs) || noticedAtEpochMs < 0
+    || typeof processInstanceId !== "string" || processInstanceId.length === 0 || !processInstanceId.isWellFormed()) throw new StoppedInstancesCursorError();
+  const position = { noticedAtEpochMs, processInstanceId };
+  if (cursorOf(position) !== cursor) throw new StoppedInstancesCursorError();
+  return position;
+}
+
+function cursorOf({ noticedAtEpochMs, processInstanceId }: StoppedInstancesPosition): string {
+  return `v1.${Buffer.from(JSON.stringify([noticedAtEpochMs, processInstanceId])).toString("base64url")}`;
+}
+
+/** The answer of `count` stopped instances and `rows`, which holds one more than an answer names where there is one. */
+export function stoppedInstancesPage(count: number, rows: readonly StoppedInstanceRow[]): StoppedInstancesReading {
+  const page = rows.slice(0, maximumNamedStoppedInstances);
+  const last = page.at(-1);
+  return { count, named: page.map(storedStoppedInstance), nextCursor: last === undefined || rows.length === page.length ? null : cursorOf(last) };
+}
+
+function storedStoppedInstance({ identityJson, stopped, stopReason, noticedAtEpochMs }: StoppedInstanceRow): PublicStoppedInstance {
   const how = decodeProcessStop(stopped, stopReason ?? undefined, "stored stopped instance");
   return {
     instance: decodePublicProcessInstanceIdentity(JSON.parse(String(identityJson)), "stored stopped instance.instance"),
-    stopped: how.stopped, stopReason: how.stopReason ?? null,
+    stopped: how.stopped, stopReason: how.stopReason ?? null, noticedAt: new Date(noticedAtEpochMs).toISOString(),
   };
 }

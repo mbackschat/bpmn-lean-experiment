@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
+import { maximumNamedStoppedInstances } from "@bpmn-lean/platform-contracts";
 import {
   ExecutionPublicationProjectionStatus,
   ExecutionPublicationReconciliationService,
@@ -15,8 +16,9 @@ import {
   SqliteFlowNodeOccurrenceRepository,
   SqliteProcessInstanceRepository,
   SqliteStepStatisticsRepository,
+  stoppedInstancesPosition,
 } from "@bpmn-lean/platform-operate";
-import type { OperateProcessRegistration } from "@bpmn-lean/platform-operate";
+import type { OperateProcessRegistration, StoppedInstancesPosition, StoppedInstancesReading } from "@bpmn-lean/platform-operate";
 
 import { completedPage, current, firstPage, headOnlyPage, pageOf as of, registration, secondPage } from "./execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "./flow-node-occurrence-fixture.ts";
@@ -36,7 +38,8 @@ async function withStore(run: (store: Awaited<ReturnType<typeof open>>) => Promi
 
 async function open(databaseFile: string) {
   const instances = new SqliteProcessInstanceRepository(databaseFile);
-  const executions = new SqliteExecutionPublicationRepository(databaseFile);
+  const clock = { now: 1 };
+  const executions = new SqliteExecutionPublicationRepository(databaseFile, 5_000, () => clock.now);
   const occurrences = new SqliteFlowNodeOccurrenceRepository(databaseFile, executions);
   const statistics = new SqliteStepStatisticsRepository(databaseFile);
   let asked = 0;
@@ -52,7 +55,7 @@ async function open(databaseFile: string) {
     return (await instances.getRegistration(id))!;
   };
   return {
-    instances, executions, occurrences, statistics, start,
+    instances, executions, occurrences, statistics, start, clock,
     /** An instance with its task done, retained to its end. */
     finish: async (id: string) => {
       const started = await start(id);
@@ -138,26 +141,56 @@ test("the reason of a stop that arrives after the last step brings the instance 
   });
 });
 
-test("every stopped instance is counted and named with its reason, the one that began last first", async () => {
-  await withStore(async ({ start, finish, executions, occurrences, statistics, execute }) => {
-    assert.deepEqual(await statistics.stoppedInstances(), { count: 0, named: [] });
-    const stop = async (id: string, over: object) => {
+test("every stopped instance is counted and named with its reason and the time it was noticed, the last one first", async () => {
+  await withStore(async ({ start, finish, executions, occurrences, statistics, clock }) => {
+    assert.deepEqual(await statistics.stoppedInstances(), { count: 0, named: [], nextCursor: null });
+    const stopped = (id: string, over: object) => of({ ...headOnlyPage(2, false), current: { ...current(2), ...over } }, id);
+    const begin = async (id: string) => {
       const one = await start(id);
       await executions.applyPage(one, of(firstPage(), id));
       await occurrences.applyPage(one, of(occurrenceFirstPage(), id));
-      await executions.applyPage(one, of({ ...headOnlyPage(2, false), current: { ...current(2), ...over } }, id));
+      return one;
     };
-    await stop("full", { stopped: "stoppedByEngine", stopReason: "waitingInstancesFull" });
-    await stop("without", { stopped: "stoppedByEngine" });
+    const oldest = await begin("began first, stopped last");
+    const stop = async (at: number, id: string, over: object) => {
+      clock.now = at;
+      await executions.applyPage(await begin(id), stopped(id, over));
+    };
+    await stop(1_000, "without", { stopped: "stoppedByEngine" });
+    await stop(2_000, "ended\u0000", { stopped: "endedOutsideEngine" });
     await finish("done");
     await start("running");
-    await stop("ended\u0000", { stopped: "endedOutsideEngine" });
-    const named = async () => (await statistics.stoppedInstances()).named.map(({ instance, stopped, stopReason }) => [instance.processInstanceId, stopped, stopReason]);
-    assert.equal((await statistics.stoppedInstances()).count, 3);
-    assert.deepEqual(await named(), [["ended\u0000", "endedOutsideEngine", null], ["without", "stoppedByEngine", null], ["full", "stoppedByEngine", "waitingInstancesFull"]]);
-    execute("UPDATE step_population_totals SET stopped_by_engine = 70");
-    const { count, named: some } = await statistics.stoppedInstances();
-    assert.deepEqual([count, some.length], [71, 3], "one that is not found is counted all the same");
+    clock.now = 3_000;
+    await executions.applyPage(oldest, stopped("began first, stopped last", { stopped: "stoppedByEngine" }));
+    const { count, named } = await statistics.stoppedInstances();
+    assert.deepEqual([count, named.map(({ instance, stopped: how, stopReason, noticedAt }) => [instance.processInstanceId, how, stopReason, Date.parse(noticedAt)])], [3, [
+      ["began first, stopped last", "stoppedByEngine", null, 3_000], ["ended\u0000", "endedOutsideEngine", null, 2_000], ["without", "stoppedByEngine", null, 1_000]]]);
+    clock.now = 9_000;
+    await executions.applyPage(oldest, stopped("began first, stopped last", { stopped: "stoppedByEngine", stopReason: "waitingInstancesFull" }));
+    assert.deepEqual((await statistics.stoppedInstances()).named.map(({ stopReason, noticedAt }) => [stopReason, Date.parse(noticedAt)])[0], ["waitingInstancesFull", 3_000],
+      "a reason that is learned later keeps the time");
+  });
+});
+
+test("each of many stopped instances is named, page by page, and one that can be read again leaves the list", async () => {
+  await withStore(async ({ start, executions, statistics, clock }) => {
+    const ids = Array.from({ length: 2 * maximumNamedStoppedInstances + 1 }, (_, index) => `stopped-${String(index).padStart(3, "0")}`);
+    for (const [index, id] of ids.entries()) {
+      clock.now = Math.floor(index / 3);
+      await executions.mark(await start(id), ExecutionPublicationProjectionStatus.EndedOutside);
+    }
+    const named: string[] = [];
+    let after: StoppedInstancesPosition | null = null;
+    for (;;) {
+      const page: StoppedInstancesReading = await statistics.stoppedInstances(after);
+      assert.equal(page.count, ids.length);
+      named.push(...page.named.map(({ instance }) => instance.processInstanceId));
+      if (page.nextCursor === null) break;
+      after = stoppedInstancesPosition(page.nextCursor);
+    }
+    assert.deepEqual(named, [...ids].reverse());
+    await executions.applyPage(await start(ids[0]!), of(firstPage(), ids[0]!));
+    assert.equal((await statistics.stoppedInstances()).count, ids.length - 1);
   });
 });
 

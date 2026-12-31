@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { PostgresqlProcessInstanceRepository, readPostgresqlStoppedInstances } from "@bpmn-lean/platform-operate";
+import { maximumNamedStoppedInstances } from "@bpmn-lean/platform-contracts";
 import type { CurrentCommittedExecution } from "@bpmn-lean/platform-contracts";
+import { ExecutionPublicationProjectionStatus, PostgresqlProcessInstanceRepository, readPostgresqlStoppedInstances, stoppedInstancesPosition } from "@bpmn-lean/platform-operate";
+import type { StoppedInstancesPosition, StoppedInstancesReading } from "@bpmn-lean/platform-operate";
+
+import { createEmptyExecutionPublicationProjection, projectionIdentityFromRegistration } from "../../src/execution-publication-projection.ts";
+import { writeExecutionPublicationHeader } from "../../src/execution-publication-storage.ts";
 
 import { completedPage, current, firstPage, headOnlyPage, pageOf, registration } from "../execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "../flow-node-occurrence-fixture.ts";
@@ -30,9 +35,15 @@ if (baseUrl === undefined) {
     await observeExecution(runtime, await start(id), pageOf({ ...headOnlyPage(2, false), current: { ...current(2), ...over } }, id));
   };
 
-  test("every stopped instance is counted and named with its reason, the one that began last first", async () => {
+  const noticed = async (id: string, at: number) => {
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_execution_publications SET stop_noticed_at_epoch_ms = $2 WHERE process_instance_id = $1", values: [Buffer.from(id), at] });
+  };
+
+  test("every stopped instance is counted and named with its reason and the time it was noticed, the last one first", async () => {
     await resetOperateDatabase(runtime);
-    assert.deepEqual(await readPostgresqlStoppedInstances(runtime), { count: 0, named: [] });
+    assert.deepEqual(await readPostgresqlStoppedInstances(runtime), { count: 0, named: [], nextCursor: null });
+    const from = Number(await runtime.databaseClockEpochMs());
+    const oldest = await start("began first, stopped last");
     await stop("full", { stopped: "stoppedByEngine", stopReason: "waitingInstancesFull" });
     await stop("without", { stopped: "stoppedByEngine" });
     const done = await start("done");
@@ -40,12 +51,67 @@ if (baseUrl === undefined) {
     await observeOccurrence(runtime, done, pageOf(occurrenceSecondPage(), "done"));
     await start("running");
     await stop("ended\u0000", { stopped: "endedOutsideEngine" });
-    const { count, named } = await readPostgresqlStoppedInstances(runtime);
-    assert.deepEqual([count, named.map(({ instance, stopped, stopReason }) => [instance.processInstanceId, stopped, stopReason])],
-      [3, [["ended\u0000", "endedOutsideEngine", null], ["without", "stoppedByEngine", null], ["full", "stoppedByEngine", "waitingInstancesFull"]]]);
+    await observeExecution(runtime, oldest, pageOf({ ...headOnlyPage(2, false), current: { ...current(2), stopped: "stoppedUnknown" } }, "began first, stopped last"));
+    const { named } = await readPostgresqlStoppedInstances(runtime);
+    for (const { noticedAt } of named) assert.ok(Date.parse(noticedAt) >= from && Date.parse(noticedAt) <= Number(await runtime.databaseClockEpochMs()), noticedAt);
+    for (const [index, id] of ["full", "without", "ended\u0000", "began first, stopped last"].entries()) await noticed(id, 1_000 * (index + 1));
+    const later = await readPostgresqlStoppedInstances(runtime);
+    assert.deepEqual([later.count, later.nextCursor, later.named.map(({ instance, stopped, stopReason, noticedAt }) => [instance.processInstanceId, stopped, stopReason, Date.parse(noticedAt)])], [4, null, [
+      ["began first, stopped last", "stoppedUnknown", null, 4_000], ["ended\u0000", "endedOutsideEngine", null, 3_000],
+      ["without", "stoppedByEngine", null, 2_000], ["full", "stoppedByEngine", "waitingInstancesFull", 1_000]]]);
+  });
 
-    await runtime.query({ text: "UPDATE bpmn_platform.operate_step_population_totals SET stopped_by_engine = 70" });
-    const more = await readPostgresqlStoppedInstances(runtime);
-    assert.deepEqual([more.count, more.named.length], [71, 3], "one that is not found is counted all the same");
+  test("each of many stopped instances is named, page by page, and one that is written again keeps its time", async () => {
+    await resetOperateDatabase(runtime);
+    const ids = Array.from({ length: 2 * maximumNamedStoppedInstances + 1 }, (_, index) => `stopped-${String(index).padStart(3, "0")}`);
+    for (const [index, id] of ids.entries()) {
+      const instance = { ...registration.instance, processInstanceId: id };
+      const ordinal = await new PostgresqlProcessInstanceRepository(runtime).recordConfirmed({ instance, locator: registration.locator });
+      const image = { ...createEmptyExecutionPublicationProjection(projectionIdentityFromRegistration({ instance })), status: ExecutionPublicationProjectionStatus.EndedOutside };
+      await writeExecutionPublicationHeader(runtime, image);
+      await noticed(id, Math.floor(index / 3));
+      if (index === 0) await writeExecutionPublicationHeader(runtime, image);
+      assert.ok(ordinal > 0);
+    }
+    const named: string[] = [];
+    let last = "";
+    let after: StoppedInstancesPosition | null = null;
+    for (;;) {
+      const page: StoppedInstancesReading = await readPostgresqlStoppedInstances(runtime, after);
+      assert.equal(page.count, ids.length);
+      named.push(...page.named.map(({ instance }) => instance.processInstanceId));
+      last = page.named.at(-1)!.noticedAt;
+      if (page.nextCursor === null) break;
+      after = stoppedInstancesPosition(page.nextCursor);
+    }
+    assert.deepEqual([named, Date.parse(last)], [[...ids].reverse(), 0]);
+    // The mark of an instance ended outside goes with a later reading, and the time with it.
+    const instance = { ...registration.instance, processInstanceId: ids[0]! };
+    await writeExecutionPublicationHeader(runtime, createEmptyExecutionPublicationProjection(projectionIdentityFromRegistration({ instance })));
+    assert.equal((await readPostgresqlStoppedInstances(runtime)).count, ids.length - 1);
+  });
+
+  test("a stopped instance whose history was not whole can still be released, and is a stopped one no more", async () => {
+    await resetOperateDatabase(runtime);
+    await stop("gapped", { stopped: "stoppedByEngine" });
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_execution_publications SET status = 'gap'" });
+    assert.equal((await readPostgresqlStoppedInstances(runtime)).count, 1);
+    await runtime.query({ text: "UPDATE bpmn_platform.operate_execution_publications SET status = 'released', stop_noticed_at_epoch_ms = NULL" });
+    assert.deepEqual(await readPostgresqlStoppedInstances(runtime), { count: 0, named: [], nextCursor: null });
+  });
+
+  test("the names and the count of the stopped ones come from their own index, whatever the number of the others", async () => {
+    const [text, values] = await new Promise<readonly [string, readonly unknown[]]>((resolve, reject) => {
+      const session = { query: async (asked: { text: string; values?: readonly unknown[] }) => { resolve([asked.text, asked.values ?? []]); return { rows: [], rowCount: 0 }; } };
+      readPostgresqlStoppedInstances(session as never, { noticedAtEpochMs: 9, processInstanceId: "z" }).catch(() => undefined).finally(() => { reject(new Error("nothing was asked")); });
+    });
+    // Empty tables would be read whole, however large they grow later.
+    const plan = await runtime.transaction(async (session) => {
+      await session.query({ text: "SET LOCAL enable_seqscan = off" });
+      return (await session.query({ text: `EXPLAIN (COSTS OFF) ${text}`, values })).rows.map((row) => String(row["QUERY PLAN"])).join("\n");
+    });
+    assert.equal(plan.match(/operate_execution_publications_stop_noticed_at_idx/gu)?.length, 2, plan);
+    assert.match(plan, /Index Cond: \(ROW\(/u, plan);
+    assert.doesNotMatch(plan, /Seq Scan/u, plan);
   });
 }

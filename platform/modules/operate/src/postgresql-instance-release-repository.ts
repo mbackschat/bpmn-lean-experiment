@@ -167,7 +167,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
     await session.query({
       text: `
         INSERT INTO ${executions} (process_instance_id, identity_json, status, head_revision) VALUES ($1, $2, $3, 0)
-        ON CONFLICT (process_instance_id) DO UPDATE SET status = excluded.status, last_complete_observed_at_epoch_ms = NULL
+        ON CONFLICT (process_instance_id) DO UPDATE SET status = excluded.status, last_complete_observed_at_epoch_ms = NULL, stop_noticed_at_epoch_ms = NULL
       `,
       values: [id, new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(projectionIdentityFromRegistration(registration))), ExecutionPublicationProjectionStatus.Released],
     });

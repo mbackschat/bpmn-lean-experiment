@@ -32,35 +32,46 @@ export function WaitingRoomSection({ view }: Readonly<{ view: FailingInstancesVi
       <h3>{heading}</h3>
       <p role="alert">
         {number(instances.held)} of at most {number(instances.limit)} Process instances wait for a Message or a Signal,
-        for {number(addresses.held)} of at most {number(addresses.limit)} different names and correlation values.
+        together at {number(addresses.held)} of at most {number(addresses.limit)} waiting points.
         {isFull ? " One of these limits is reached. " : " Once one of these limits is reached, "}
         {isFull ? "The engine stops" : "the engine stops"} each further instance that comes to such a wait, for good and however long it has run.
       </p>
       <p>
-        Those that wait already go on. An open task counts too if a Message or a Signal can interrupt it or go with it; a Timer does not count.
-        To make room, have waiting instances finish: complete such tasks, let the Messages come, or end an instance that is not needed any more
-        with Cancel Process on its page under Operations, Process instances. The two numbers here then fall. Until then, start nothing that will
-        wait. No setting raises the limits.
+        An instance that waits already is safe only until it goes on: when it comes to its next wait, or to a step with more waiting points,
+        it can be stopped as well. So not only new instances are concerned, and those that have run long are at risk first.
+      </p>
+      <p>
+        A waiting point is one Message or Signal that one instance waits for. Two instances that wait for the same Signal count as two. An open
+        task counts too if a Message or a Signal can interrupt it or go with it; a Timer does not count.
+      </p>
+      <p>
+        Only an instance that ends surely makes room. End one that is not needed any more with Cancel Process on its page under Operations,
+        Process instances. Completing a task or sending a Message makes room only where the instance then comes to no further wait; otherwise it
+        can be stopped there. The two numbers here then fall. Until then, start nothing that will wait. No setting raises the limits.
       </p>
     </section>
   );
 }
 
-/** The Signals that left waiting instances out, which neither their sender nor anybody else was told. */
+/** The Signals that left somebody out, which neither their sender nor anybody else was told. */
 export function CutSignalsSection({ view, openInstance }: Readonly<{ view: FailingInstancesView; openInstance?: (processInstanceId: string) => void }>) {
   if (view === null || view === "unknown") return null;
   const shown = view.engine.ingress.cutSignals.filter(({ at }) => Date.now() - Date.parse(at) < cutSignalShownMs);
   if (shown.length === 0) return null;
-  const heading = "Signals that did not reach every waiting instance";
+  const heading = "Signals that did not reach everybody";
   return (
     <section className={styles.failing} data-ui="cut-signals" aria-label={heading}>
       <h3>{heading}</h3>
       <p>
-        A Signal that an instance sends reaches about 1,000 waiting instances at most. Each one below left others out that waited for it.
-        How many is not known. The instance that sent it was told nothing and went on.
+        A Signal that an instance sends reaches about 1,000 waiting instances at most, together with the Signals that those send in turn. Each one
+        below left somebody out. How many is not known. The instance that sent it was told nothing and went on.
       </p>
       <p>
-        Those left out still wait. These pages cannot send a Signal: only an instance that comes to the sending step does. Starting the Process of
+        A waiting instance that was left out still waits. But a Process that the Signal starts may not have begun, and nothing begins it later:
+        start it yourself if its work is needed and it has a start of its own beside the Signal.
+      </p>
+      <p>
+        These pages cannot send a Signal: only an instance that comes to the sending step does. Starting the Process of
         such an instance again therefore helps only where all its steps may happen twice. The Signal then reaches the next ones, about 1,000 at
         most again. A Process that it starts, or a step that reacts to it each time, then begins once more as well.
       </p>

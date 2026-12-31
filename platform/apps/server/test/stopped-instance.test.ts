@@ -145,7 +145,7 @@ test("an instance ended outside the engine keeps its last state with a mark, and
     const processInstanceId = await start();
     assert.deepEqual(await metrics(), { population: { processInstances: 1, stopped: running, withoutSteps: 0, notYetCounted: 0, withGap: 0, released: 0 }, review: review({ running: 1 }) });
     const listed = async () => decodePublicStoppedInstances((await send("GET", stoppedInstancesPath())).body);
-    assert.deepEqual(await listed(), { count: 0, named: [], everyInstance: false });
+    assert.deepEqual(await listed(), { count: 0, named: [], nextCursor: null, everyInstance: false });
     assert.equal(decodeWorkTaskSnapshot((await send("GET", workTasksPath())).body).tasks.length, 1);
 
     engine("endedOutside");
@@ -164,7 +164,7 @@ test("an instance ended outside the engine keeps its last state with a mark, and
 });
 
 test("an instance that was ended and can be read no more keeps no statistics from its version, and says where its steps are missing", async () => {
-  await withPlatform(async ({ engine, start, metrics }) => {
+  await withPlatform(async ({ engine, send, start, metrics }) => {
     await start();
     assert.deepEqual((await metrics())?.review, review({ running: 1 }));
     await start();
@@ -179,9 +179,11 @@ test("an instance that was ended and can be read no more keeps no statistics fro
       assert.deepEqual(await metrics(), ended, later);
     }
 
+    assert.equal(decodePublicStoppedInstances((await send("GET", stoppedInstancesPath())).body).count, 2);
     engine("open");
     assert.deepEqual(await metrics(), { population: { processInstances: 2, stopped: running, withoutSteps: 0, notYetCounted: 0, withGap: 0, released: 0 }, review: review({ frequency: 2, running: 2 }) },
       "a later reading replaces the mark");
+    assert.equal(decodePublicStoppedInstances((await send("GET", stoppedInstancesPath())).body).count, 0, "and the instances are no stopped ones");
   });
 });
 

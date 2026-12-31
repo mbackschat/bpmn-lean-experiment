@@ -4,6 +4,8 @@ import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from 
 import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
 
 import { requireBodylessGet } from "./bodyless-get.js";
+import { stoppedInstancesPosition } from "./stopped-instance-row.js";
+import type { StoppedInstancesPosition } from "./stopped-instance-row.js";
 
 /** What the platform's store tells of the instances that stopped without a BPMN end. */
 export type StoppedInstancesReading = Omit<PublicStoppedInstances, "everyInstance">;
@@ -11,7 +13,8 @@ export type StoppedInstancesReading = Omit<PublicStoppedInstances, "everyInstanc
 type StoppedInstancesHttpRoutesOptions = Readonly<{
   actors: ActorResolver;
   authorization: Pick<OperationsAuthorizationPolicy, "decide">;
-  read(): Promise<StoppedInstancesReading>;
+  /** The ones noticed last, or those before `after`. */
+  read(after: StoppedInstancesPosition | null): Promise<StoppedInstancesReading>;
   /** Whether recovery Workers follow each instance, so that no stop waits for somebody to look. */
   everyInstance: boolean;
   reportInternalFailure: InternalFailureReporter;
@@ -23,8 +26,11 @@ export class StoppedInstancesHttpRoutes {
 
   async handle(request: Request): Promise<Response | null> {
     const url = new URL(request.url);
+    let after: StoppedInstancesPosition | null;
     try {
-      if (!matchStoppedInstancesPath(`${url.pathname}${url.search}`)) return null;
+      const matched = matchStoppedInstancesPath(`${url.pathname}${url.search}`);
+      if (matched === null) return null;
+      after = matched.cursor === null ? null : stoppedInstancesPosition(matched.cursor);
     } catch {
       return invalidRequest();
     }
@@ -45,7 +51,7 @@ export class StoppedInstancesHttpRoutes {
       return invalidRequest();
     }
     try {
-      return jsonResponse(200, decodePublicStoppedInstances({ ...await this.options.read(), everyInstance: this.options.everyInstance }));
+      return jsonResponse(200, decodePublicStoppedInstances({ ...await this.options.read(after), everyInstance: this.options.everyInstance }));
     } catch (error: unknown) {
       return this.#internalFailure(request, error);
     }

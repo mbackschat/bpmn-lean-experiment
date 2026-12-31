@@ -61,6 +61,12 @@ export function withRelease(current: CurrentCommittedExecution, isReleased: bool
   return isReleased && !isOver(current) ? { ...current, released: true } : current;
 }
 
+/** Whether the instance goes on no more although its Process did not end, as far as the engine told it. One that an operator released is told as that. */
+export function isStopped({ status, current }: Pick<ExecutionPublicationHead, "status" | "current">): boolean {
+  const { EndedOutside, Released } = ExecutionPublicationProjectionStatus;
+  return status === EndedOutside || (status !== Released && current?.stopped !== undefined);
+}
+
 /** Whether `image` holds all of an instance that is over, so that no later reading of the engine adds to it. */
 export function isFinal(image: ExecutionPublicationHead): boolean {
   return image.status === ExecutionPublicationProjectionStatus.Healthy && image.current !== null &&

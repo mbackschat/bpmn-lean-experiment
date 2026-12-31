@@ -597,7 +597,7 @@ async function createLocalPlatformServer(
     const stoppedInstanceRoutes = new StoppedInstancesHttpRoutes({
       actors,
       authorization: operationsAuthorization,
-      read: async () => await stepStatisticsRepository.stoppedInstances(),
+      read: async (after) => await stepStatisticsRepository.stoppedInstances(after),
       everyInstance: false,
       reportInternalFailure,
     });
