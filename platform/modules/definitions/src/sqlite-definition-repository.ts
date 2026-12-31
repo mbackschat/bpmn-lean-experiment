@@ -1,9 +1,9 @@
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
 import { definitionDecisionFilesTableSql, definitionEngineDeploymentsTableSql, definitionEngineRegistrationsTableSql, definitionProcessesTableSql, definitionVersionsTableSql } from "./definition-sqlite-tables.js";
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
-import { afterCaller, callersInForceSql, isNewer, newestProcessesSql, olderCallersSql, sqliteCalls, reachedByNewestSql, registeredProcessesSql } from "./definition-calls-sql.js";
+import { afterCaller, callersInForceSql, isNewer, newestProcessesSql, olderCallersSql, sqliteCalls, reachedByNewestSql, registeredProcessesSql, replacingFileSql, savedOrderSql } from "./definition-calls-sql.js";
 import {
-  decodeCaller, decodeCallerInForce, decodeNewest, decodeProcesses, decodeReached, decodeRefusal, decodeRegistered, processesOf, processesSqlValues, refusalSqlValue, registeredSqlValues, storedName,
+  decodeCaller, decodeCallerInForce, decodeFileProcess, decodeNewest, decodeProcesses, decodeReached, decodeRefusal, decodeRegistered, noCallsSqlValue, processesOf, processesSqlValues, refusalSqlValue, registeredSqlValues, storedName,
 } from "./definition-processes.js";
 import type { RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 import { withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
@@ -39,6 +39,7 @@ import type {
   RegisteredProcesses,
   StoredCaller,
   StoredDecisionFile,
+  StoredFileProcess,
   StoredNumbers,
   StoredProcesses,
   UnregisteredVersion,
@@ -58,6 +59,9 @@ import {
 } from "./database-schema-epoch.js";
 
 const defaultBusyTimeoutMs = 5_000;
+
+/** Why the engine did not take a version for its calls, or the platform's words for the end of one. */
+const callRefusalSql = "UPDATE definition_processes SET refusal_json = ? WHERE process_id = ? AND version = ?";
 
 const metadataColumns = `
   definition.process_id,
@@ -201,8 +205,10 @@ export class SqliteDefinitionRepository implements
         this.#database.prepare(`INSERT INTO definition_decision_files (process_id, version, ${decisionFileSqlColumns}) VALUES (?, ?, ?, ?, ?, ?)`)
           .run(metadata.processId, version, ...file);
       }
-      this.#database.prepare("INSERT INTO definition_processes (process_id, version, declared_json, called_json) VALUES (?, ?, ?, ?)")
-        .run(metadata.processId, version, ...names);
+      this.#database.prepare(`
+        INSERT INTO definition_processes (process_id, version, declared_json, called_json, saved_order)
+        VALUES (?1, ?2, ?3, ?4, (${savedOrderSql(sqliteCalls, { next: "(SELECT COALESCE(MAX(saved_order), 0) + 1 FROM definition_processes)", processId: "?1", version: "?2" })}))
+      `).run(metadata.processId, version, ...names);
       insertSqliteTimerStart(this.#database, metadata, version, timerStart);
       this.#database.exec("COMMIT");
       return {
@@ -306,13 +312,18 @@ export class SqliteDefinitionRepository implements
     });
   }
 
+  async replacingFile({ processId, version }: DefinitionReference, declared: readonly string[]): Promise<StoredFileProcess | null> {
+    const row = this.#database.prepare(replacingFileSql(sqliteCalls, { declared: "?1", processId: "?2", version: "?3" })).get(namesParameter(declared), processId, version);
+    return row === undefined ? null : decodeFileProcess(row, requireStringField(row, "process_id"));
+  }
+
   async recordCallRefusal({ processId, version }: DefinitionReference, refusal: CallRefusal | null): Promise<void> {
-    this.#database.prepare("UPDATE definition_processes SET refusal_json = ? WHERE process_id = ? AND version = ?").run(refusalSqlValue(refusal), processId, version);
+    this.#database.prepare(callRefusalSql).run(refusalSqlValue(refusal), processId, version);
   }
 
   async engineRegistration({ processId, version }: DefinitionReference): Promise<DefinitionEngineRegistration | null> {
     return decodeEngineRegistration(this.#database.prepare(
-      "SELECT state, refusal_code FROM definition_engine_registrations WHERE process_id = ? AND version = ?",
+      "SELECT state, refusal_code, refusal_json FROM definition_engine_registrations LEFT JOIN definition_processes USING (process_id, version) WHERE process_id = ? AND version = ?",
     ).get(processId, version));
   }
 
@@ -327,8 +338,11 @@ export class SqliteDefinitionRepository implements
   ): Promise<void> {
     requirePositiveSafeInteger(reference.version, "version");
     const declared = processesSqlValues({ declared: registered?.numbers.map((number) => number.processId) ?? [], called: [] });
-    const told = registered === null ? null : registeredSqlValues(registered);
+    const told = registered === null ? null : registeredSqlValues(reference, registered);
     immediately(this.#database, () => {
+      if (registration.state === "refused" && registration.evidence !== undefined) {
+        this.#database.prepare(callRefusalSql).run(refusalSqlValue({ code: registration.code, evidence: registration.evidence }), reference.processId, reference.version);
+      }
       this.#database.prepare(`
         INSERT INTO definition_engine_registrations (process_id, version, state, refusal_code)
         VALUES (?, ?, ?, ?)
@@ -345,13 +359,26 @@ export class SqliteDefinitionRepository implements
       this.#database.prepare(`
         INSERT INTO definition_processes (process_id, version, declared_json, called_json, engine_versions_json, calls_json, direct_json) VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (process_id, version) DO UPDATE
-        SET engine_versions_json = excluded.engine_versions_json, calls_json = excluded.calls_json, direct_json = excluded.direct_json, refusal_json = NULL
+        SET declared_json = COALESCE(declared_json, excluded.declared_json), engine_versions_json = excluded.engine_versions_json, calls_json = excluded.calls_json,
+          direct_json = excluded.direct_json, refusal_json = NULL
       `).run(reference.processId, reference.version, ...declared, told.numbers, told.calls, told.direct);
       const newest = this.#database.prepare(`
         INSERT INTO definition_newest_processes AS held (name, number, process_id, version) VALUES (?, ?, ?, ?)
         ON CONFLICT (name) DO UPDATE SET number = excluded.number, process_id = excluded.process_id, version = excluded.version WHERE ${isNewer}
       `);
       for (const number of told.newest) newest.run(...number, reference.processId, reference.version);
+      const known = this.#database.prepare(`
+        INSERT INTO definition_processes AS held (process_id, version, called_json, engine_versions_json, calls_json, direct_json)
+        SELECT process_id, version, '[]', ?4, ?5, '[]' FROM definition_versions INNER JOIN definition_engine_registrations AS registration USING (process_id, version)
+        WHERE process_id = ?1 AND version = ?2 AND source_sha256 = ?3 AND registration.state = 'registered'
+        ON CONFLICT (process_id, version) DO UPDATE SET engine_versions_json = (
+          SELECT json_group_array(json(number.value)) FROM (SELECT value FROM json_each(held.engine_versions_json) UNION SELECT value FROM json_each(excluded.engine_versions_json)) AS number
+        ) WHERE held.declared_json IS NULL
+      `);
+      for (const { file, numbers, newest: processes } of told.otherFiles) {
+        if (known.run(file.processId, file.version, file.sourceSha256, numbers, noCallsSqlValue).changes === 0) continue;
+        for (const number of processes) newest.run(...number, file.processId, file.version);
+      }
       const reached = this.#database.prepare(`
         INSERT INTO definition_reached_processes (process_id, version, caller, caller_number, called, called_number) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
       `);
@@ -400,6 +427,13 @@ export class SqliteDefinitionRepository implements
       const row = stored.get(reference.processId, reference.version);
       return row === undefined ? [] : [[versionKey(reference), requireStringField(row, "source_sha256")] as const];
     }));
+  }
+
+  async versionOfSource(processId: string, sourceSha256: string): Promise<DefinitionReference | null> {
+    const row = this.#database.prepare(`
+      SELECT version FROM definition_versions WHERE process_id = ? AND source_sha256 = ? ORDER BY human_task_catalog_json IS NULL, version DESC LIMIT 1
+    `).get(processId, sourceSha256);
+    return row === undefined ? null : { processId, version: Number(row.version) };
   }
 
   async versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionMetadata | null> {

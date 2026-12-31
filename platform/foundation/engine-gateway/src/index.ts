@@ -151,7 +151,10 @@ export type DefinitionCompilationResult =
     }>;
 
 /** The notices of a source and its User Tasks, as an accepted compilation holds them. */
-export type DefinitionNoticesReading = Pick<Extract<DefinitionCompilationResult, { status: EngineDefinitionCompilationStatus.Accepted }>, "notices" | "userTasks">;
+export type DefinitionNoticesReading = Pick<Extract<DefinitionCompilationResult, { status: EngineDefinitionCompilationStatus.Accepted }>, "notices" | "userTasks"> & Readonly<{
+  /** The processes of the source, its own first. */
+  declared: readonly string[];
+}>;
 
 /** An engine start result in Product 2's terms: the source and definition identity as Product 2 names them. */
 type PlatformStart<R> = R extends Readonly<{ definition: unknown }>
@@ -334,7 +337,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
     const profile = resolveProfile(this.#context, request.semanticProfile);
     if (profile === null) return null;
     const read = await readDefinitionNotices(this.#compilationRequest(request, profile));
-    return "notices" in read ? { notices: read.notices, userTasks: read.userTasks.map(definitionUserTask) } : null;
+    return "notices" in read ? { notices: read.notices, userTasks: read.userTasks.map(definitionUserTask), declared: read.declaredProcesses } : null;
   }
 
   async registerDefinitionVersion(request: DefinitionVersionRegistrationRequest): Promise<DefinitionVersionRegistrationResult> {

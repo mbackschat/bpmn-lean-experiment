@@ -1,7 +1,8 @@
 import type { DefinitionCall, EngineNumberedProcess, RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 
 import { CalledWays, endOf, type NumberedProcess } from "./called-ways.js";
-import type { CallRefusal, CallerInForce, NewestProcess, RegisteredProcesses, StoredCaller, StoredProcesses } from "./contracts.js";
+import { versionKey } from "./contracts.js";
+import type { CallRefusal, CallerInForce, DefinitionReference, NewestProcess, RegisteredProcesses, StoredCaller, StoredFileProcess, StoredProcesses } from "./contracts.js";
 
 /**
  * A name as the stores' JSON holds it. PostgreSQL reads no text with a null character out of JSON, which a process identifier here may
@@ -29,23 +30,41 @@ export type RegisteredSqlValues = Readonly<{
   newest: readonly (readonly [name: string, number: number])[];
   /** Every version that a process of the file reaches in another file (`CalledWays.from`). */
   reached: readonly (readonly [caller: string, callerNumber: number, called: string, calledNumber: number])[];
+  /**
+   * The other files that the engine names with the calls, with its numbers of their processes there. A file from before the store kept
+   * these has no row of its own, and who calls it would be told of none of its processes.
+   */
+  otherFiles: readonly Readonly<{ file: Readonly<{ processId: string; version: number; sourceSha256: string }>; numbers: string; newest: RegisteredSqlValues["newest"] }>[];
 }>;
 
-export function registeredSqlValues({ numbers, calls }: RegisteredDefinition): RegisteredSqlValues {
+/** The calls of a version from before the store kept them: none, since its deployment would have been refused. */
+export const noCallsSqlValue = encodeCalls([]);
+
+export function registeredSqlValues(reference: DefinitionReference, { numbers, calls }: RegisteredDefinition): RegisteredSqlValues {
   const newest = numbers.map(({ processId, version }) => [storedName(processId), requireNumber(version)] as const);
   const own = new Set(numbers.map(({ processId, version }) => `${String(version)} ${processId}`));
   const direct = new Map((calls ?? []).filter(({ caller, within }) => !within && own.has(`${String(caller.version)} ${caller.processId}`))
     .map(({ called: { processId, version } }) => [`${String(version)} ${processId}`, [storedName(processId), requireNumber(version)]]));
   const ways = new CalledWays(calls ?? []);
+  const named = new Map((calls ?? []).flatMap(({ caller, called }) => [caller, called]).flatMap((process) => {
+    const { deployedAs } = process;
+    return deployedAs === null || versionKey(deployedAs) === versionKey(reference) ? [] : [[JSON.stringify([deployedAs, process.processId, process.version]), { ...process, deployedAs }] as const];
+  }));
   return {
-    numbers: JSON.stringify(newest.map(([processId, version]) => ({ processId, version }))),
+    numbers: encodeNumbers(newest),
     calls: calls === null ? null : encodeCalls(calls),
     direct: calls === null ? null : JSON.stringify([...direct.values()].flat()),
     newest: newest.toSorted(([left], [right]) => left < right ? -1 : 1),
     reached: numbers.flatMap((caller) => ways.from(caller).map(endOf)
       .map((called) => [storedName(caller.processId), caller.version, storedName(called.processId), requireNumber(called.version)] as const)),
+    otherFiles: [...Map.groupBy(named.values(), ({ deployedAs }) => JSON.stringify([deployedAs.processId, deployedAs.version, deployedAs.sourceSha256])).values()].map((processes) => {
+      const own = processes.map(({ processId, version }) => [storedName(processId), requireNumber(version)] as const);
+      return { file: processes[0]!.deployedAs, numbers: encodeNumbers(own), newest: own };
+    }),
   };
 }
+
+const encodeNumbers = (numbers: readonly (readonly [name: string, number: number])[]): string => JSON.stringify(numbers.map(([processId, version]) => ({ processId, version })));
 
 /** The calls, with each file and each process written once: a version can reach the same ones by many ways. */
 type StoredCalls = Readonly<{
@@ -83,13 +102,14 @@ type Row = Readonly<Record<string, unknown>>;
 /** The rows of the queries in `definition-calls-sql.ts`; `processId` is the row's process as its database gives it. */
 export const decodeRegistered = (row: Row, processId: string): RegisteredProcesses => ({
   reference: { processId, version: requireNumber(Number(row.version)) },
+  isWhole: row.declared_json !== null,
   numbers: (JSON.parse(String(row.engine_versions_json)) as RegisteredDefinition["numbers"]).map(({ processId: name, version }) => ({ processId: readName(name), version: requireNumber(version) })),
   calls: row.calls_json === null ? null : decodeCalls(row.calls_json),
 });
 
 export const decodeNewest = (row: Row, processId: string): NewestProcess => ({
   processId: readName(String(row.name)), version: requireNumber(Number(row.number)),
-  file: { reference: { processId, version: requireNumber(Number(row.version)) }, declared: decodeNames(row.declared_json), direct: row.direct_json === null ? null : decodeDirect(row.direct_json) },
+  file: { reference: { processId, version: requireNumber(Number(row.version)) }, declared: decodeProcesses(processId, row.declared_json, "[]").declared, direct: row.direct_json === null ? null : decodeDirect(row.direct_json) },
 });
 
 function decodeDirect(json: unknown): readonly NumberedProcess[] {
@@ -106,6 +126,9 @@ export const decodeCaller = (row: Row, processId: string): StoredCaller => ({
   processId: readName(String(row.caller)), version: requireNumber(Number(row.caller_number)), file: { processId, version: requireNumber(Number(row.version)) },
 });
 export const decodeCallerInForce = (row: Row, processId: string): CallerInForce => ({ ...decodeCaller(row, processId), isBehind: Number(row.behind) === 1 });
+
+export const decodeFileProcess = (row: Row, processId: string): StoredFileProcess =>
+  ({ processId: readName(String(row.name)), file: { processId, version: requireNumber(Number(row.version)) } });
 
 export const refusalSqlValue = (refusal: CallRefusal | null): string | null => refusal === null ? null : JSON.stringify([refusal.code, refusal.evidence]);
 

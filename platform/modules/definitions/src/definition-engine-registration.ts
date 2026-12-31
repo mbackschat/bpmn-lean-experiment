@@ -52,7 +52,7 @@ export async function registerRetainedDefinitionVersion(
   retained: RetainedDefinitionArtifacts,
   unproducible: UnproducibleVersion,
 ): Promise<EngineAnswer> {
-  const refused = (code: string): EngineAnswer => ({ registration: { state: "refused", code }, registered: null });
+  const refused = (code: string, evidence?: string): EngineAnswer => ({ registration: { state: "refused", code, ...evidence === undefined ? {} : { evidence } }, registered: null });
   const result = await registrar.registerDefinitionVersion({
     bytes: retained.bytes,
     sourceId: definition.source.id,
@@ -78,7 +78,8 @@ export async function registerRetainedDefinitionVersion(
       throw new DefinitionRegistrationUndecidedError(definition, result.failure.code, undecidedDiagnosis(result.failure.code));
     // The engine has a later version than any that this store knows of, as after the store was put back to an older state.
     case DefinitionRegistrationStatus.Passed:
-      return refused(versionReplacedCode);
+      return refused(versionReplacedCode, result.by === definition.version ? `The engine has another file of \`${definition.processId}\` under this number already.`
+        : `The engine has version ${String(result.by)} of \`${definition.processId}\` already.`);
     case DefinitionRegistrationStatus.NotTaken:
       throw new DefinitionRegistrationNotTakenError(definition, result.code);
   }

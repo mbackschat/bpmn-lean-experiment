@@ -8,7 +8,7 @@ type Dialect = Readonly<{
 export const sqliteCalls: Dialect = { schema: "", names: (place) => `SELECT value FROM json_each(${place})` };
 export const postgresqlCalls: Dialect = { schema: "bpmn_platform.", names: (place) => `SELECT unnest(${place}::text[])` };
 
-const registeredColumns = "processes.process_id, processes.version, processes.engine_versions_json, processes.calls_json";
+const registeredColumns = "processes.process_id, processes.version, processes.declared_json, processes.engine_versions_json, processes.calls_json";
 
 /** The versions that `isAsked` accepts, among those that the engine has. */
 export const registeredProcessesSql = ({ schema }: Dialect, isAsked: string): string => `
@@ -38,11 +38,11 @@ export const callersInForceSql = ({ schema, names }: Dialect, { called, isAfter,
   WITH in_force AS MATERIALIZED (
     SELECT reached.caller, reached.caller_number, reached.process_id, reached.version,
       MAX(CASE WHEN reached.called_number < asked.number THEN 1 ELSE 0 END) AS behind
-    FROM ${schema}definition_newest_processes AS asked
-    INNER JOIN ${schema}definition_reached_processes AS reached ON reached.called = asked.name
+    FROM ${schema}definition_reached_processes AS reached
+    LEFT JOIN ${schema}definition_newest_processes AS asked ON asked.name = reached.called
     INNER JOIN ${schema}definition_newest_processes AS newest
       ON newest.name = reached.caller AND newest.process_id = reached.process_id AND newest.version = reached.version
-    WHERE asked.name IN (${names(called)})
+    WHERE reached.called IN (${names(called)})
     GROUP BY reached.caller, reached.caller_number, reached.process_id, reached.version
   ), counted AS (
     SELECT COUNT(*) AS total, COALESCE(SUM(behind), 0) AS total_behind FROM in_force
@@ -61,6 +61,27 @@ export const olderCallersSql = ({ schema, names }: Dialect, { called, limit }: R
       WHERE newest.name = reached.caller AND newest.process_id = reached.process_id AND newest.version = reached.version
     )
   ) AS older ORDER BY caller ASC, caller_number DESC, version DESC LIMIT ${limit}
+`;
+
+/** The questions of `replacingFile`; `declared`, `processId` and `version` are the places of its parameters. */
+export const replacingFileSql = ({ schema, names }: Dialect, { declared, processId, version }: Readonly<Record<"declared" | "processId" | "version", string>>): string => `
+  SELECT newest.name, newest.process_id, newest.version FROM ${schema}definition_newest_processes AS newest
+  INNER JOIN ${schema}definition_processes AS later ON later.process_id = newest.process_id AND later.version = newest.version
+  WHERE newest.name IN (${names(declared)}) AND newest.process_id <> ${processId} AND later.saved_order > COALESCE((
+    SELECT own.saved_order FROM ${schema}definition_processes AS own WHERE own.process_id = ${processId} AND own.version = ${version}
+  ), 0)
+  ORDER BY later.saved_order DESC, newest.name ASC LIMIT 1
+`;
+
+/**
+ * The place in the order of saving of a version about to be stored: the next one, or for a lost version that comes back the place of its
+ * successors, which it stood before. It is empty where those are from before the platform kept the order.
+ */
+export const savedOrderSql = ({ schema }: Dialect, { next, processId, version }: Readonly<Record<"next" | "processId" | "version", string>>): string => `
+  SELECT CASE WHEN COUNT(*) = 0 THEN ${next} WHEN COUNT(*) = COUNT(processes.saved_order) THEN MIN(processes.saved_order) END
+  FROM ${schema}definition_versions AS successor LEFT JOIN ${schema}definition_processes AS processes
+    ON processes.process_id = successor.process_id AND processes.version = successor.version
+  WHERE successor.process_id = ${processId} AND successor.version > ${version}
 `;
 
 /** Of two versions with one number, as after Temporal was put back to an older state, the later one counts. */

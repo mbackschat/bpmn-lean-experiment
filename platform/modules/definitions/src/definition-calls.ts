@@ -9,7 +9,7 @@ import type {
 import { CalledWays, endOf, type CalledWay, type NumberedProcess } from "./called-ways.js";
 import { versionKey } from "./contracts.js";
 import type {
-  CallerPlace, DefinitionCallRepository, DefinitionEngineRegistrationRepository, DefinitionReference, DefinitionRepository, RegisteredFile, RegisteredProcesses, StoredCaller,
+  CallerPlace, DefinitionCallRepository, DefinitionEngineRegistration, DefinitionEngineRegistrationRepository, DefinitionReference, DefinitionRepository, RegisteredFile, RegisteredProcesses, StoredCaller,
 } from "./contracts.js";
 import { NewestFiles } from "./newest-files.js";
 import { PendingVersions } from "./pending-versions.js";
@@ -23,18 +23,23 @@ export type DefinitionCallOwners = Pick<DefinitionRepository, "get"> & Pick<Defi
 /** Raised for a cursor that no answer gave. */
 export class DefinitionCallersCursorError extends Error {}
 
+/** The processes of a stored version's file, read from the file itself; `null` where it cannot be read as the platform is set up now. */
+export type ReadDeclared = (reference: DefinitionReference) => Promise<readonly string[] | null>;
+
 /**
  * What one stored version calls and who calls the processes of its file, in any version of them; `null` for a version not stored. It
- * reads and computes no more than it lists: any person opens this page, and the server has one thread for all of them.
+ * reads and computes no more than it lists: any person opens this page, and the server has one thread for all of them. Only of a version
+ * from before the store kept the processes of a file does it read the file: who calls a second one of them is known, but not its name.
  */
-export async function readDefinitionCalls(owners: DefinitionCallOwners, reference: DefinitionReference): Promise<DefinitionCallsResponse | null> {
+export async function readDefinitionCalls(owners: DefinitionCallOwners, reference: DefinitionReference, readDeclared: ReadDeclared): Promise<DefinitionCallsResponse | null> {
   const { processId, version } = reference;
   if (await owners.get(reference) === null) return null;
   const registration = await owners.engineRegistration(reference);
   const pending = registration === null ? new PendingVersions(await owners.pendingProcesses()) : null;
   const waits = pending?.waitsFor(processId, version) ?? null;
   const own = await owners.registeredProcesses(reference);
-  const names = pending?.declaredBy(processId, version) ?? declaredBy(processId, own);
+  const declared = pending !== null ? pending.declaredBy(processId, version) : await declaredIn(reference, own, registration, readDeclared);
+  const names = declared ?? declaredBy(processId, own);
   const newest = new NewestFiles(owners);
   const inForce = await readInForce(owners, names, null);
   const older = await owners.olderCallers(names, listed);
@@ -50,9 +55,10 @@ export async function readDefinitionCalls(owners: DefinitionCallOwners, referenc
   return {
     processId, version,
     state: registration === null ? DefinitionEngineState.Pending : registration.state === "registered" ? DefinitionEngineState.Registered : DefinitionEngineState.Refused,
-    refusal: registration?.state === "refused" ? { code: registration.code, evidence: null } : waits === null ? pending?.refusal(processId, version) ?? null : null,
+    refusal: registration?.state === "refused" ? { code: registration.code, evidence: registration.evidence ?? null } : waits === null ? pending?.refusal(processId, version) ?? null : null,
     waitsFor: waits === null ? null : { processId: waits.called, file: waits.by.processId, version: waits.by.version },
     pendingCallers: part(waiting.flatMap((one) => one.version === null ? [] : [{ processId: one.processId, version: one.version }]), listed),
+    areProcessesKnown: declared !== null,
     numbers: own?.numbers.map((number) => ({ ...number, newest: Math.max(number.version, newest.newest(number.processId)?.version ?? 0) })) ?? [],
     calls: own !== null && own.calls === null ? null : {
       listed: shownCalls.map(({ caller, way }) => ({ caller: { ...caller, upload: reference }, path: way.map(named), available: newest.available(endOf(way)) })),
@@ -68,10 +74,11 @@ export async function readDefinitionCalls(owners: DefinitionCallOwners, referenc
 }
 
 /** The callers in force after `cursor`, in the order of `readDefinitionCalls`, whose first part it goes on with; `null` for a version not stored. */
-export async function readDefinitionCallers(owners: DefinitionCallOwners, reference: DefinitionReference, cursor: string | null): Promise<DefinitionCallersResponse | null> {
+export async function readDefinitionCallers(owners: DefinitionCallOwners, reference: DefinitionReference, cursor: string | null, readDeclared: ReadDeclared): Promise<DefinitionCallersResponse | null> {
   if (await owners.get(reference) === null) return null;
   const { processId, version } = reference;
-  const names = declaredBy(processId, await owners.registeredProcesses(reference));
+  const own = await owners.registeredProcesses(reference);
+  const names = await declaredIn(reference, own, await owners.engineRegistration(reference), readDeclared) ?? declaredBy(processId, own);
   const inForce = await readInForce(owners, names, cursor === null ? null : placeOf(cursor));
   const newest = new NewestFiles(owners);
   await newest.read(names);
@@ -81,6 +88,13 @@ export async function readDefinitionCallers(owners: DefinitionCallOwners, refere
 }
 
 const declaredBy = (processId: string, own: RegisteredProcesses | null): readonly string[] => [...new Set([processId, ...own?.numbers.map((number) => number.processId) ?? []])];
+
+/** The processes of the file of an answered version: what the store kept with it, or what the file tells of an earlier one that the engine took. */
+async function declaredIn(
+  reference: DefinitionReference, own: RegisteredProcesses | null, registration: DefinitionEngineRegistration | null, readDeclared: ReadDeclared,
+): Promise<readonly string[] | null> {
+  return own?.isWhole === true || registration?.state !== "registered" ? declaredBy(reference.processId, own) : await readDeclared(reference);
+}
 
 type OwnCall = Readonly<{ caller: NumberedProcess; way: CalledWay }>;
 
@@ -169,16 +183,20 @@ function placeOf(cursor: string): CallerPlace {
 /**
  * The stored version whose file brought `called`, which the engine names with an open task, into the program of `hosting`; `null` where
  * the platform does not have that file. The calls stored with `hosting` name each file by its checksum, so two files under one number, as
- * after a store was put back to an older state, are never taken for each other. The process can be another one of the called file.
+ * after a store was put back to an older state, are never taken for each other, and a lost file is found under the number it has since
+ * it was sent again. The process can be another one of the called file.
  */
 export async function readCalledDefinition(
-  owners: Pick<DefinitionRepository, "get"> & Pick<DefinitionCallRepository, "registeredProcesses">,
+  owners: Pick<DefinitionRepository, "get"> & Pick<DefinitionCallRepository, "registeredProcesses" | "versionOfSource">,
   hosting: DefinitionReference, called: PublicCalledProcess,
 ): Promise<HumanTaskCatalogBindingIdentityV1 | null> {
   const files = ((await owners.registeredProcesses(hosting))?.calls ?? []).flatMap(({ called: { processId, version, deployedAs } }) =>
     deployedAs?.sourceSha256 === called.sourceSha256 ? [{ deployedAs, isNamed: processId === called.processId && version === called.version }] : []);
   const file = (files.find(({ isNamed }) => isNamed) ?? files[0])?.deployedAs;
-  const stored = file === undefined ? null : await owners.get({ processId: file.processId, version: file.version });
+  if (file === undefined) return null;
+  const named = await owners.get({ processId: file.processId, version: file.version });
+  const other = named?.source.sha256 === called.sourceSha256 ? null : await owners.versionOfSource(file.processId, called.sourceSha256);
+  const stored = other === null ? named : await owners.get(other);
   return stored?.source.sha256 !== called.sourceSha256 ? null
     : { processId: stored.processId, version: stored.version, sourceSha256: stored.source.sha256, semanticProfile: stored.semanticProfile };
 }

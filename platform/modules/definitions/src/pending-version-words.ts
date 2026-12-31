@@ -4,32 +4,41 @@ import { definitionCalledOvertakenCode } from "@bpmn-lean/platform-engine-gatewa
 import {
   DefinitionArtifactIntegrityError, DefinitionCallsUnfitError, DefinitionRegistrationNotTakenError, DefinitionRegistrationUndecidedError, PendingVersionUnreadableError,
 } from "./contracts.js";
-import type { DefinitionReference, DefinitionVersionPendingError, PendingDefinitionReference } from "./contracts.js";
+import type { DefinitionReference, DefinitionVersionPendingError, PendingDefinitionReference, StoredFileProcess } from "./contracts.js";
 
 /** What the sender of a version is told that is stored and has no answer of the engine's yet: what holds it up, and what ends that. */
 export function pendingVersionWords({ definition, cause }: DefinitionVersionPendingError): string {
   const saved = `Version ${String(definition.version)} of \`${definition.processId}\` is saved.`;
-  const again = "It is tried again by itself; do not send the file again.";
+  const again = "It is tried again by itself; do not send the file again. This can take up to five minutes.";
+  const needsOperator = "waiting alone does not change that: whoever operates this platform has to look at its log. Do not send the file again.";
   const which = heldVersion(definition, cause);
   if (cause instanceof DefinitionCallsUnfitError) {
     const { unfit } = cause;
     if (unfit.kind === "refused") {
-      return `${saved} The engine cannot take it with the processes it calls. ${unfit.evidence} Version ${String(definition.version)} need not be sent again: the platform asks for it by itself.`;
+      return `${saved} The engine cannot take it with the processes it calls. ${unfit.evidence} Version ${String(definition.version)} need not be sent again: the platform asks for it by itself. This can take up to five minutes.`;
     }
     const version = unfit.by.version === null ? "a version" : `version ${String(unfit.by.version)}`;
     const file = unfit.by.processId === unfit.called ? "" : `, in the file of \`${unfit.by.processId}\``;
-    return `${saved} It calls the process \`${unfit.called}\`, of which the engine has not taken ${version}${file} yet, and waits for it. ${again} ` +
+    return `${saved} It calls the process \`${unfit.called}\`, of which the engine has not taken ${version}${file} yet, and waits for it` +
+      `${isForOperator(unfit.failure) ? `, and ${needsOperator}` : `. ${again}`} ` +
       `The page of version ${String(definition.version)} tells how it stands.`;
   }
   if (cause instanceof DefinitionRegistrationNotTakenError) {
     const reason = cause.code === definitionCalledOvertakenCode ? "because other files were deployed at the same time" : "because it has no room for it at the moment";
     return `${saved} The engine has not taken ${which} yet, ${reason}. ${again}`;
   }
-  const isPopulationGone = cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.EnginePopulationGone;
-  if (isPopulationGone || cause instanceof DefinitionRegistrationUndecidedError || cause instanceof DefinitionArtifactIntegrityError || cause instanceof PendingVersionUnreadableError) {
-    return `${saved} The engine has not taken ${which} yet, and waiting alone does not change that: whoever operates this platform has to look at its log. Do not send the file again.`;
-  }
+  if (isForOperator(cause)) return `${saved} The engine has not taken ${which} yet, and ${needsOperator}`;
   return `${saved} Whether the engine has taken it is not known yet. ${again}`;
+}
+
+/** Whether no repetition ends what kept the engine from taking a version. */
+const isForOperator = (cause: unknown): boolean => (cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.EnginePopulationGone) ||
+  cause instanceof DefinitionRegistrationUndecidedError || cause instanceof DefinitionArtifactIntegrityError || cause instanceof PendingVersionUnreadableError;
+
+/** Why a pending version of `processId` came into use no more: which later file brought one of its processes into force. */
+export function replacedByWords(processId: string, { processId: name, file }: StoredFileProcess): string {
+  const later = `Version ${String(file.version)} of \`${file.processId}\``;
+  return file.processId === processId ? `${later}, which was sent later, is in use already.` : `${later}, which was sent later and contains \`${name}\`, is in use already.`;
 }
 
 /** A version of a called process that no caller waits for, since the engine refused it for its own calls. */

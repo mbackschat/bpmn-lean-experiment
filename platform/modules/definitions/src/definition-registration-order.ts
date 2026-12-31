@@ -4,17 +4,17 @@ import type { DefinitionVersionRegistrar } from "@bpmn-lean/platform-engine-gate
 
 import { DefinitionCallsUnfitError, PendingVersionUnreadableError, versionReplacedCode } from "./contracts.js";
 import type {
-  CallRefusal, DefinitionEngineRegistrationRepository, DefinitionMetadata, DefinitionNumberRepository, DefinitionReference, DefinitionRepository, PendingDefinitionReference,
+  CallRefusal, DefinitionEngineRegistrationRepository, DefinitionMetadata, DefinitionNumberRepository, DefinitionReference, DefinitionRepository, PendingDefinitionReference, StoredFileProcess,
 } from "./contracts.js";
 import { readPendingVersion, type EngineAnswer } from "./definition-engine-registration.js";
 import { PendingVersions } from "./pending-versions.js";
-import { heldBackWords } from "./pending-version-words.js";
+import { heldBackWords, replacedByWords } from "./pending-version-words.js";
 
 /** How long the engine has to tell whether it has a version that a later one passed. */
 const recordAskedMs = 5_000;
 
 export type RegistrationOrderOwners = Readonly<{
-  definitions: Pick<DefinitionRepository, "get"> & Pick<DefinitionEngineRegistrationRepository, "listPendingEngineRegistrations" | "pendingProcesses"> &
+  definitions: Pick<DefinitionRepository, "get"> & Pick<DefinitionEngineRegistrationRepository, "listPendingEngineRegistrations" | "pendingProcesses" | "replacingFile"> &
     Pick<DefinitionNumberRepository, "storedNumbers">;
   engine: Pick<DefinitionVersionRegistrar, "recordedVersion">;
   /** Asks the engine for one version (`registerRetainedDefinitionVersion`). */
@@ -31,7 +31,8 @@ export type RegistrationOrderOwners = Readonly<{
  *
  * A version kept back by what it calls holds up no later one: its sender may have sent that very one to be rid of the call. Once a later
  * one is registered the earlier can come no more, as it would take its place, so it ends as refused (`versionReplacedCode`), and only
- * then. `beforeEach` is told each version before its turn.
+ * then. So it is with a file of another process saved later that has brought one of its processes into force: the order of saving counts
+ * for every process of a file (`replacingFile`). `beforeEach` is told each version before its turn.
  */
 export async function registerInVersionOrder(
   { definitions, engine, ask, record, keepBack }: RegistrationOrderOwners, processId: string, through?: number, beforeEach: (version: PendingDefinitionReference) => void = () => undefined,
@@ -57,8 +58,10 @@ export async function registerInVersionOrder(
     beforeEach(reference);
     const definition = await readable(reference);
     const { version } = definition;
-    if (version < newest) {
-      await record(definition, await answerOfPassed(engine, ask, definition));
+    const declared = waiting.declaredBy(processId, version);
+    const by = version < newest ? { processId, file: { processId, version: newest } } : await definitions.replacingFile(definition, declared);
+    if (by !== null) {
+      await record(definition, await answerOfPassed(engine, ask, definition, by));
       continue;
     }
     try {
@@ -75,7 +78,7 @@ export async function registerInVersionOrder(
   for (const [version, { definition }] of kept) {
     if (version > newest) continue;
     kept.delete(version);
-    await record(definition, await answerOfPassed(engine, ask, definition));
+    await record(definition, await answerOfPassed(engine, ask, definition, { processId, file: { processId, version: newest } }));
   }
   const left = new Map<number, DefinitionCallsUnfitError>();
   for (const [version, { definition, error }] of kept) {
@@ -102,11 +105,11 @@ function withHeldBack({ code, evidence }: CallRefusal, called: readonly string[]
   return { code, evidence: words.reduce((all, one) => `${all} ${one}`, evidence) };
 }
 
-/** What to record for a version that a later registered one passed: the engine's own answer where it has one, as after a lost one. */
+/** What to record for a version that the later registered one `by` passed: the engine's own answer where it has one, as after a lost one. */
 async function answerOfPassed(
-  engine: RegistrationOrderOwners["engine"], ask: RegistrationOrderOwners["ask"], definition: DefinitionMetadata,
+  engine: RegistrationOrderOwners["engine"], ask: RegistrationOrderOwners["ask"], definition: DefinitionMetadata, by: StoredFileProcess,
 ): Promise<EngineAnswer> {
   const { processId, version, semanticProfile, sourceOverlay, source } = definition;
   const recorded = await engine.recordedVersion({ processId, version, semanticProfile, sourceOverlay, sourceSha256: source.sha256 }, Date.now() + recordAskedMs);
-  return recorded === null ? { registration: { state: "refused", code: versionReplacedCode }, registered: null } : await ask(definition);
+  return recorded === null ? { registration: { state: "refused", code: versionReplacedCode, evidence: replacedByWords(processId, by) }, registered: null } : await ask(definition);
 }

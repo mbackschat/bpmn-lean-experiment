@@ -57,7 +57,7 @@ test("the notices of a source and its tasks are read whatever admission says, an
     ({ bytes, resources: [], sourceId: "s", semanticProfile, expectedSha256: undefined });
   assert.equal((await gateway().compileDefinition(request(refused))).status, DefinitionCompilationStatus.Rejected);
   const read = await gateway().readDefinitionNotices(request(refused));
-  assert.deepEqual([read?.notices, read?.userTasks.map(({ elementId }) => elementId)], [[], ["Review"]]);
+  assert.deepEqual([read?.notices, read?.userTasks.map(({ elementId }) => elementId), read?.declared.length], [[], ["Review"], 1]);
   assert.equal(await gateway().readDefinitionNotices(request(new TextEncoder().encode("<definitions/>"))), null);
   assert.equal(await gateway().readDefinitionNotices(request(refused, "unknown")), null);
 });

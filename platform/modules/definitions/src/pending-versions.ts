@@ -1,5 +1,5 @@
 /** The versions that the engine has not taken: which of them waits for which, and which it refused for what they call. */
-import type { CallRefusal, PendingDefinitionReference, PendingProcesses, UnfitCall } from "./contracts.js";
+import type { CallRefusal, DefinitionReference, PendingDefinitionReference, PendingProcesses, UnfitCall } from "./contracts.js";
 
 type Wait = Extract<UnfitCall, { kind: "pending" }>;
 
@@ -15,6 +15,10 @@ export class PendingVersions {
   waitsFor(processId: string, version: number): Wait | null {
     const own = this.#find(processId, version);
     return own === undefined ? null : this.#waitOf(own);
+  }
+
+  has(processId: string, version: number): boolean {
+    return this.#find(processId, version) !== undefined;
   }
 
   /** Why the engine did not take a pending version when it was last asked. */
@@ -44,6 +48,36 @@ export class PendingVersions {
   heldBack(processId: string, called: string): PendingDefinitionReference | null {
     const one = this.#declaring(processId, called).filter((each) => this.#isHeldBack(each)).at(-1);
     return one === undefined ? null : referenceOf(one);
+  }
+
+  /**
+   * The pending versions that a file of `processId` with calls to `called` leads to, by their process with the latest one, each after
+   * those that it calls itself. Of versions that call each other one goes first.
+   */
+  behind(processId: string, called: readonly string[]): readonly DefinitionReference[] {
+    const latest = new Map<string, number>();
+    const seen = new Set<PendingProcesses>();
+    const visit = (from: string, names: readonly string[]): void => {
+      for (const one of names.flatMap((name) => this.#declaring(from, name))) {
+        if (seen.has(one) || one.processId === processId) continue;
+        seen.add(one);
+        visit(one.processId, one.called);
+        if (one.version !== null) latest.set(one.processId, Math.max(one.version, latest.get(one.processId) ?? 0));
+      }
+    };
+    visit(processId, called);
+    return [...latest].map(([each, version]) => ({ processId: each, version }));
+  }
+
+  /** The pending version at the end of the way on which `by` waits, `by` itself where it waits for none. */
+  lastWaitedFor(by: PendingDefinitionReference): PendingDefinitionReference {
+    const passed = new Set<string>();
+    for (let last = by; ;) {
+      const next = last.version === null || passed.has(last.processId) ? null : this.waitsFor(last.processId, last.version);
+      if (next === null) return last;
+      passed.add(last.processId);
+      last = next.by;
+    }
   }
 
   #find(processId: string, version: number): PendingProcesses | undefined {

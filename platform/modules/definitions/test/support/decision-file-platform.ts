@@ -50,7 +50,7 @@ class ReservedInstances extends InMemoryConfirmedProcessInstanceRepository {
 export const standardReading = "standard-reading";
 
 /** `engineHost` is another platform's, for two stores over one engine; `Gateway` the double that takes files which call processes of others. */
-export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ taskQueue: "decision-files", now: () => 1_000 }).host, Gateway = BpmnEngineGateway) {
+export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ taskQueue: "decision-files", now: () => 1_000 }).host, Gateway = BpmnEngineGateway, databaseFile = ":memory:") {
   const content = new Map<string, Uint8Array>();
   const artifacts: ExactArtifactStore = {
     put: async ({ sha256: digest, bytes }) => { content.set(digest, Uint8Array.from(bytes)); return { status: "stored" }; },
@@ -66,7 +66,7 @@ export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ ta
       for (const { sha256: digest } of version[2] ?? []) assert.ok(content.has(digest), "the bytes of a file are stored before its version");
       return await super.allocateNext(...version);
     }
-  }(":memory:");
+  }(databaseFile);
   const deployment = new DefinitionDeploymentService(engine, artifacts, definitions, null, async (delayMs) => { await sleep(delayMs / 10); });
   const deploy = async (bytes: Uint8Array, decisionFiles: readonly Readonly<{ name: string; bytes: Uint8Array }>[] = files) =>
     await deployment.deploy({ bytes, decisionFiles, sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined });

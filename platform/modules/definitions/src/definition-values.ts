@@ -12,6 +12,7 @@ import type {
   PendingDefinitionReference,
   StoredNumbers,
 } from "./contracts.js";
+import { decodeRefusal } from "./definition-processes.js";
 import {
   cloneDefinitionStartCapabilities,
   equalDefinitionStartCapabilities,
@@ -106,8 +107,9 @@ export async function storedVersionRegistration(
 export function decodeEngineRegistration(row: Readonly<Record<string, unknown>> | undefined): DefinitionEngineRegistration | null {
   if (row === undefined) return null;
   const { state, refusal_code: code } = row;
+  const own = decodeRefusal(row.refusal_json);
   if (state === "registered" && code === null) return { state };
-  if (state === "refused" && typeof code === "string" && code.length > 0) return { state, code };
+  if (state === "refused" && typeof code === "string" && code.length > 0) return { state, code, ...own?.code === code ? { evidence: own.evidence } : {} };
   throw new TypeError("a stored engine registration is invalid");
 }
 

@@ -7,6 +7,7 @@ import {
   requireNonnegativeSafeInteger,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import { requireBoolean } from "./work-task-snapshot-decoders.js";
 import { definitionVersionPath } from "./definition-routes.js";
 
 /**
@@ -80,6 +81,11 @@ export type DefinitionCallsResponse = Readonly<{
   refusal: PublicVersionRefusal | null;
   /** For a pending version, the pending versions of other files that wait for it. */
   pendingCallers: PublicPart<PublicUpload>;
+  /**
+   * False for a version from before the platform kept the processes of a file, where the file cannot be read any more: if it holds a second
+   * process, neither its number nor who calls it is told.
+   */
+  areProcessesKnown: boolean;
   /** The engine's numbers of the processes of the file; empty where they were not kept, as for a version from before they were. */
   numbers: readonly Readonly<{ processId: string; version: number; newest: number }>[];
   /** What the version calls; `null` where the engine lost it. */
@@ -116,7 +122,7 @@ export function decodeDefinitionCallersResponse(value: unknown): DefinitionCalle
 
 export function decodeDefinitionCallsResponse(value: unknown): DefinitionCallsResponse {
   requireObject(value, "calls");
-  requireExactKeys(value, "calls", ["callersInForce", "calls", "numbers", "olderCallers", "pendingCallers", "processId", "refusal", "state", "version", "waitsFor"]);
+  requireExactKeys(value, "calls", ["areProcessesKnown", "callersInForce", "calls", "numbers", "olderCallers", "pendingCallers", "processId", "refusal", "state", "version", "waitsFor"]);
   const calls = readOwn(value, "calls");
   return {
     ...decodeNumber(value, "calls"),
@@ -127,6 +133,7 @@ export function decodeDefinitionCallsResponse(value: unknown): DefinitionCallsRe
       requireExactKeys(entry, label, ["processId", "version"]);
       return decodeNumber(entry, label);
     }),
+    areProcessesKnown: requireBoolean(readOwn(value, "areProcessesKnown"), "areProcessesKnown"),
     numbers: requireArray(readOwn(value, "numbers"), "numbers").map((entry, index) => {
       const label = `numbers[${String(index)}]`;
       requireObject(entry, label);

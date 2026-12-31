@@ -222,7 +222,7 @@ export class DefinitionHttpRoutes {
         return errorResponse(409, PublicApiErrorCode.EngineDeploymentsFull, noMoreDeployments(error.definition));
       }
       if (error instanceof DefinitionEngineRegistrationError && error.code === versionReplacedCode) {
-        return errorResponse(409, PublicApiErrorCode.Conflict, replacedVersion(error.definition));
+        return errorResponse(409, PublicApiErrorCode.Conflict, replacedVersion(error));
       }
       if (error instanceof DefinitionVersionPendingError) {
         return pendingVersion(error);
@@ -620,8 +620,8 @@ function noMoreDeployments({ processId, version }: DefinitionReference): string 
     "New versions need another installation with an engine of its own: ask the operator of this one.";
 }
 
-function replacedVersion({ processId, version }: DefinitionReference): string {
-  return `Another file of ${processId} was deployed before the engine took version ${version}, which can therefore not come into use any more and is not listed. ` +
+function replacedVersion({ definition: { processId, version }, evidence }: DefinitionEngineRegistrationError): string {
+  return `Version ${version} of ${processId} cannot come into use any more and is not listed. ${evidence ?? `Another file of ${processId} was deployed before the engine took it.`} ` +
     "Look at the current version first; if yours is to be the current one, send the file again.";
 }
 

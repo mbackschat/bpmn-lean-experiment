@@ -1,6 +1,10 @@
 /** Versions that call processes of other files: what their sender is told, and in which order the engine gets them. */
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test, type TestContext } from "node:test";
 
 import { DiagnosedFailure, FailureDiagnosis, decodeDefinitionCallersResponse, decodeDefinitionCallsResponse, decodeDefinitionDeployResult, decodeDefinitionVersionListResponse, definitionCallersPath, definitionCallsPath, definitionVersionsPath } from "@bpmn-lean/platform-contracts";
 import type { DefinitionCallsResponse, DeploymentNotice, PublicCallersInForce, PublicProcessVersion } from "@bpmn-lean/platform-contracts";
@@ -8,25 +12,12 @@ import { CallerGateway } from "@bpmn-lean/platform-engine-gateway/testing";
 import { DefinitionRegistrationStatus, definitionCalledOvertakenCode } from "@bpmn-lean/platform-engine-gateway";
 import { DefinitionHttpRoutes, DefinitionStartService, readCalledDefinition, versionReplacedCode } from "@bpmn-lean/platform-definitions";
 
-import { decisionPlatform, profile, standardReading, text } from "./support/decision-file-platform.ts";
-
-type Process = Readonly<{ id: string; calls?: readonly string[] }>;
-
-function file(...processes: readonly Process[]): Uint8Array {
-  const body = processes.map(({ id, calls = [] }) => {
-    const calling = calls.map((called, at) => `<callActivity id="${id}_C${String(at)}" calledElement="${called}"/>`);
-    const nodes = [`<startEvent id="${id}_S"/>`, ...calling, `<endEvent id="${id}_E"/>`];
-    const ids = [`${id}_S`, ...calls.map((_called, at) => `${id}_C${String(at)}`), `${id}_E`];
-    const flows = ids.slice(1).map((target, at) => `<sequenceFlow id="${id}_F${String(at)}" sourceRef="${ids[at]!}" targetRef="${target}"/>`);
-    return `<process id="${id}" isExecutable="true">${[...nodes, ...flows].reduce((all, one) => all + one)}</process>`;
-  }).reduce((all, one) => all + one);
-  return text(`<?xml version="1.0" encoding="UTF-8"?><definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" ` +
-    `id="D" targetNamespace="urn:t">${body}</definitions>`);
-}
+import { callingFile as file, type CallingProcess as Process } from "./support/calling-files.ts";
+import { decisionPlatform, profile, standardReading } from "./support/decision-file-platform.ts";
 
 /** A platform whose engine fails the next registrations of a process in the ways given, and what its senders and its operator are told. */
-function platform(engineHost?: Parameters<typeof decisionPlatform>[0]) {
-  const { deployment, engine, definitions, starts, host } = decisionPlatform(engineHost, CallerGateway);
+function platform(engineHost?: Parameters<typeof decisionPlatform>[0], databaseFile?: string) {
+  const { deployment, engine, definitions, starts, host } = decisionPlatform(engineHost, CallerGateway, databaseFile);
   const failing = new Map<string, (() => never)[]>();
   const asked: string[] = [];
   const register = engine.registerDefinitionVersion.bind(engine);
@@ -66,6 +57,8 @@ function platform(engineHost?: Parameters<typeof decisionPlatform>[0]) {
   };
   return { deployment, engine, definitions, routes, calls, callers, answer, deploy, state, failing, asked, reported, down, host };
 }
+/** The recorded end of a version that something later replaced. */
+const replaced = (evidence: string) => ({ state: "refused", code: versionReplacedCode, evidence });
 const unreported = { reportFailure: (error: unknown): never => { throw error; } };
 
 test("a caller of a process that is not deployed is refused with the way out, and stored under no number", async () => {
@@ -87,17 +80,17 @@ test("a deployment tells the versions that it calls for good, by the engine's nu
 
 test("a caller waits for a pending version of what it calls, is told so without troubling the operator, and is taken after it", async () => {
   const { deploy, deployment, state, failing, asked, reported, down } = platform();
-  failing.set("Check", [down]);
+  failing.set("Check", [down, down]);
   assert.deepEqual(await deploy(file({ id: "Check" })),
-    [409, "versionPending: Version 1 of `Check` is saved. Whether the engine has taken it is not known yet. It is tried again by itself; do not send the file again."]);
+    [409, "versionPending: Version 1 of `Check` is saved. Whether the engine has taken it is not known yet. It is tried again by itself; do not send the file again. This can take up to five minutes."]);
   assert.equal(reported.length, 1);
   assert.deepEqual(await deploy(file({ id: "Order", calls: ["Check"] })),
     [409, "versionPending: Version 1 of `Order` is saved. It calls the process `Check`, of which the engine has not taken version 1 yet, and waits for it. " +
-      "It is tried again by itself; do not send the file again. The page of version 1 tells how it stands."]);
-  assert.deepEqual([reported.length, asked], [1, ["Check/1"]]);
+      "It is tried again by itself; do not send the file again. This can take up to five minutes. The page of version 1 tells how it stands."]);
+  assert.deepEqual([reported.length, asked], [1, ["Check/1", "Check/1"]], "it is asked for once more first");
   await deployment.reconcileAll(unreported);
   assert.deepEqual([await state("Check", 1), await state("Order", 1)], [{ state: "registered" }, { state: "registered" }]);
-  assert.deepEqual(asked, ["Check/1", "Check/1", "Order/1"]);
+  assert.deepEqual(asked, ["Check/1", "Check/1", "Check/1", "Order/1"]);
 });
 
 test("a version stored while the engine's population ended is no matter of waiting", async () => {
@@ -121,7 +114,7 @@ test("a process that is neither deployed nor on its way is refused at once, also
 async function heldBack(isFirst: boolean) {
   const made = platform();
   if (isFirst) assert.equal((await made.deploy(file({ id: "Check" })))[0], 201);
-  made.failing.set("Score", [made.down]);
+  made.failing.set("Score", [made.down, made.down]);
   await made.deploy(file({ id: "Score" }), standardReading);
   assert.equal((await made.deploy(file({ id: "Check", calls: ["Score"] })))[0], 409);
   const told: unknown[] = [];
@@ -159,7 +152,7 @@ test("a caller of a process whose only version is held back is refused with the 
 
 test("a version that waits is told on the page of the one it waits for, also through another", async () => {
   const { deploy, calls, failing, down, deployment, state } = platform();
-  failing.set("Check", [down]);
+  failing.set("Check", [down, down, down]);
   await deploy(file({ id: "Check" }));
   await deploy(file({ id: "Order", calls: ["Check"] }));
   await deploy(file({ id: "Shop", calls: ["Order"] }));
@@ -180,7 +173,7 @@ test("a version that a later one passed while a round asked for it comes into fo
     return await register(request);
   };
   await deployment.reconcileAll(unreported);
-  assert.deepEqual([await state("Order", 1), await state("Order", 2)], [{ state: "refused", code: versionReplacedCode }, { state: "registered" }]);
+  assert.deepEqual([await state("Order", 1), await state("Order", 2)], [replaced("The engine has version 2 of `Order` already."), { state: "registered" }]);
   assert.deepEqual(await deploy(file({ id: "Shop", calls: ["Order"] })), [201, "Shop version 1 calls Order version 1 (your upload 2)"]);
 });
 
@@ -194,7 +187,7 @@ test("a version still pending in a restored store, whose engine has a later one,
   const recorded: unknown[] = [];
   definitions.recordEngineRegistration = async ({ processId, version }, registration) => { recorded.push([processId, version, registration]); };
   await deployment.reconcileAll(unreported);
-  assert.deepEqual(recorded, [["Order", 1, { state: "refused", code: versionReplacedCode }]]);
+  assert.deepEqual(recorded, [["Order", 1, replaced("The engine has version 2 of `Order` already.")]]);
 });
 
 test("a version that the platform lost comes back with the calls it has, also where the process that it calls no longer fits it", async () => {
@@ -214,14 +207,14 @@ test("a version overtaken by other deployments is told as saved", async () => {
   engine.registerDefinitionVersion = async () => ({ status: DefinitionRegistrationStatus.NotTaken, code: definitionCalledOvertakenCode });
   assert.deepEqual(await deploy(file({ id: "Order" })),
     [409, "versionPending: Version 1 of `Order` is saved. The engine has not taken it yet, because other files were deployed at the same time. " +
-      "It is tried again by itself; do not send the file again."]);
+      "It is tried again by itself; do not send the file again. This can take up to five minutes."]);
   assert.equal(await state("Order", 1), null);
 });
 
 /** A pending caller whose called process then came with other profile options, which the engine refuses for that alone. */
 async function unfitCaller() {
   const made = platform();
-  made.failing.set("Check", [made.down]);
+  made.failing.set("Check", [made.down, made.down]);
   await made.deploy(file({ id: "Check" }), standardReading);
   assert.equal((await made.deploy(file({ id: "Order", calls: ["Check"] })))[0], 409);
   await made.deployment.reconcileAll({ reportFailure: () => undefined });
@@ -242,7 +235,7 @@ test("a version that keeps the call is refused with the reason, and one without 
     [422, "host.call.crossDeployment: `Check` version 1 was deployed with other profile options than `Order` has now. Deploy `Check` again with the profile of `Order`, then `Order`."]);
   assert.equal(await state("Order", 1), null, "no refusal is recorded for it");
   assert.deepEqual(await deploy(file({ id: "Order" })), [201, ""]);
-  assert.deepEqual([await state("Order", 1), await state("Order", 2)], [{ state: "refused", code: versionReplacedCode }, { state: "registered" }]);
+  assert.deepEqual([await state("Order", 1), await state("Order", 2)], [replaced("Version 2 of `Order`, which was sent later, is in use already."), { state: "registered" }]);
   asked.length = 0;
   await deployment.reconcileAll(unreported);
   assert.deepEqual(asked, [], "it is never sent after the version that passed it");
@@ -415,7 +408,7 @@ test("a called version whose file this platform does not have is told as unknown
 
 test("a version that waits tells for what, one whose calls the engine lost says so, and one not stored is not found", async () => {
   const { calls, deploy, definitions, failing, down, routes, deployment } = platform();
-  failing.set("Check", [down]);
+  failing.set("Check", [down, down]);
   await deploy(file({ id: "Check" }));
   await deploy(file({ id: "Order", calls: ["Check"] }));
   const { state, waitsFor, calls: none } = await calls("Order", 1);
@@ -475,4 +468,123 @@ test("the version that the engine names with a called task leads to the file it 
   await deploy(file({ id: "Return", calls: ["Rate"] }));
   const credit = (await definitions.get({ processId: "Credit", version: 1 }))!;
   assert.deepEqual(await readCalledDefinition(definitions, { processId: "Return", version: 1 }, named("Rate", 1, credit.source.sha256)), identityOf(credit));
+});
+
+test("a caller sent right after the way was cleared calls the version that was held back until then", async () => {
+  const { deploy, state, asked } = await heldBack(true);
+  assert.equal((await deploy(file({ id: "Score" })))[0], 201);
+  asked.length = 0;
+  assert.deepEqual(await deploy(file({ id: "Order", calls: ["Check"] })), [201, "Order version 1 calls Check version 2"]);
+  assert.deepEqual([asked, await state("Check", 2)], [["Check/2", "Order/1"], { state: "registered" }]);
+});
+
+test("without an older version such a caller is taken instead of being refused, after every version on the way in its order", async () => {
+  const { deploy, deployment, failing, down, asked } = platform();
+  failing.set("Score", [down, down, down]);
+  await deploy(file({ id: "Score" }), standardReading);
+  assert.equal((await deploy(file({ id: "Check", calls: ["Score"] })))[0], 409);
+  assert.equal((await deploy(file({ id: "Order", calls: ["Score", "Check"] })))[0], 409);
+  await deployment.reconcileAll({ reportFailure: () => undefined });
+  assert.equal((await deploy(file({ id: "Score" })))[0], 201);
+  asked.length = 0;
+  assert.equal((await deploy(file({ id: "Shop", calls: ["Order"] })))[0], 201);
+  assert.deepEqual(asked, ["Check/1", "Order/1", "Shop/1"]);
+});
+
+test("a caller that waits behind a version which only an operator can help is told that", async () => {
+  const { deploy, failing } = platform();
+  const gone = (): never => { throw new DiagnosedFailure(FailureDiagnosis.EnginePopulationGone); };
+  failing.set("Check", [gone, gone, gone]);
+  assert.equal((await deploy(file({ id: "Check" })))[0], 409);
+  const words = (caller: string, called: string) => `versionPending: Version 1 of \`${caller}\` is saved. It calls the process \`${called}\`, of which the engine has not taken version 1 yet, and waits for it, ` +
+    "and waiting alone does not change that: whoever operates this platform has to look at its log. Do not send the file again. The page of version 1 tells how it stands.";
+  assert.deepEqual(await deploy(file({ id: "Order", calls: ["Check"] })), [409, words("Order", "Check")]);
+  assert.deepEqual(await deploy(file({ id: "Shop", calls: ["Order"] })), [409, words("Shop", "Order")], "also behind another that waits");
+});
+
+test("a version held back ends once a file sent later has brought one of its processes into force, and names that file", async () => {
+  const { deploy, state, calls, round, asked } = await heldBack(false);
+  assert.equal((await deploy(file({ id: "Bundle" }, { id: "Check" })))[0], 201);
+  assert.equal((await deploy(file({ id: "Score" })))[0], 201);
+  asked.length = 0;
+  await round();
+  const evidence = "Version 1 of `Bundle`, which was sent later and contains `Check`, is in use already.";
+  assert.deepEqual([asked, await state("Check", 1)], [[], replaced(evidence)]);
+  const page = await calls("Check", 1);
+  assert.deepEqual([page.state, page.refusal], ["refused", { code: versionReplacedCode, evidence }]);
+  assert.deepEqual(await deploy(file({ id: "Shop", calls: ["Check"] })), [201, "Shop version 1 calls Check version 1 (your upload 1 of Bundle)"]);
+});
+
+test("a file sent earlier with one of its processes ends no version held back", async () => {
+  const made = platform();
+  assert.equal((await made.deploy(file({ id: "Bundle" }, { id: "Check" })))[0], 201);
+  made.failing.set("Score", [made.down, made.down]);
+  await made.deploy(file({ id: "Score" }), standardReading);
+  assert.equal((await made.deploy(file({ id: "Check", calls: ["Score"] })))[0], 409);
+  await made.deployment.reconcileAll({ reportFailure: () => undefined });
+  assert.equal((await made.deploy(file({ id: "Score" })))[0], 201);
+  await made.deployment.reconcileAll(unreported);
+  assert.deepEqual(await made.state("Check", 1), { state: "registered" });
+  assert.deepEqual(await made.deploy(file({ id: "Shop", calls: ["Check"] })), [201, "Shop version 1 calls Check version 2 (your upload 1)"]);
+});
+
+/** A platform whose versions so far are from before it kept their processes, over the engine that has them. */
+async function updated(context: TestContext, ...files: readonly (readonly Process[])[]) {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-calls-update-"));
+  context.after(async () => { await rm(root, { recursive: true, force: true }); });
+  const made = platform(undefined, join(root, "definitions.sqlite"));
+  for (const processes of files) assert.equal((await made.deploy(file(...processes)))[0], 201);
+  const store = new DatabaseSync(join(root, "definitions.sqlite"));
+  store.exec("DELETE FROM definition_reached_processes; DELETE FROM definition_newest_processes; DELETE FROM definition_processes");
+  store.close();
+  return made;
+}
+
+test("a process from before the update shows a caller deployed after it, as one from after it does", async (context) => {
+  const { deploy, calls } = await updated(context, [{ id: "Check" }]);
+  const empty = await calls("Check", 1);
+  assert.deepEqual([empty.numbers, empty.callersInForce.total, empty.areProcessesKnown], [[], 0, true]);
+  assert.deepEqual(await deploy(file({ id: "Order", calls: ["Check"] })), [201, "Order version 1 calls Check version 1"]);
+  const { numbers, calls: own, callersInForce } = await calls("Check", 1);
+  assert.deepEqual([numbers, own?.listed, callersInForce.total, callersInForce.behind, callersInForce.listed.map(({ path }) => way(path))],
+    [[{ processId: "Check", version: 1, newest: 1 }], [], 1, 0, ["Check 1"]]);
+  assert.equal((await deploy(file({ id: "Check" })))[0], 201);
+  assert.deepEqual([(await calls("Check", 1)).numbers, (await calls("Check", 2)).callersInForce.behind], [[{ processId: "Check", version: 1, newest: 2 }], 1]);
+});
+
+test("the callers of a second process are told on every version from before the update, unless its file cannot be read any more", async (context) => {
+  const { deploy, calls, callers } = await updated(context, [{ id: "Credit" }, { id: "Score" }], [{ id: "Credit" }, { id: "Score" }]);
+  assert.equal((await deploy(file({ id: "Order", calls: ["Score"] })))[0], 201);
+  assert.equal((await deploy(file({ id: "Shop", calls: ["Credit"] })))[0], 201);
+  for (const version of [2, 1]) {
+    const { callersInForce, areProcessesKnown } = await calls("Credit", version);
+    assert.deepEqual([callersInForce.listed.map(({ caller }) => caller.processId), areProcessesKnown], [["Order", "Shop"], true], String(version));
+    assert.equal((await callers("Credit", version, null)).total, 2);
+  }
+  assert.deepEqual((await calls("Credit", 2)).numbers.map(({ processId, version }) => [processId, version]).toSorted(), [["Credit", 2], ["Score", 2]], "one caller after the other tells its number");
+  const unreadable = await updated(context, [{ id: "Credit" }, { id: "Score" }]);
+  unreadable.engine.readDefinitionNotices = async () => null;
+  assert.equal((await unreadable.deploy(file({ id: "Order", calls: ["Score"] })))[0], 201);
+  assert.deepEqual([(await unreadable.calls("Credit", 1)).areProcessesKnown, (await unreadable.calls("Order", 1)).areProcessesKnown], [false, true]);
+});
+
+test("a process identifier that makes too long ones is refused with the reason, and nothing is stored", async () => {
+  const { deploy, definitions, reported } = platform();
+  const id = "P".repeat(254);
+  assert.deepEqual(await deploy(file({ id })), [422, `host.capacity.elementIdentifier: The identifier ${id}_S has 256 characters. The engine takes at most 255.`]);
+  assert.deepEqual([[...(await definitions.storedNumbers(id)).all], reported], [[], []]);
+});
+
+test("a called file that was lost and sent again as a new version still gives a task its form", async () => {
+  const { deploy, host, definitions } = platform();
+  assert.equal((await deploy(file({ id: "Check" })))[0], 201);
+  assert.equal((await deploy(file({ id: "Order", calls: ["Check"] })))[0], 201);
+  const restored = platform(host);
+  assert.equal((await restored.deploy(file({ id: "Order", calls: ["Check"] })))[0], 201);
+  const lost = (await definitions.get({ processId: "Check", version: 1 }))!;
+  const called = { processId: "Check", version: 1, sourceSha256: lost.source.sha256 };
+  const hosting = { processId: "Order", version: 1 };
+  assert.equal(await readCalledDefinition(restored.definitions, hosting, called), null);
+  const stored = await restored.definitions.allocateNext(lost, null, [], 2);
+  assert.deepEqual([stored.version, (await readCalledDefinition(restored.definitions, hosting, called))?.version], [3, 3]);
 });

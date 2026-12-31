@@ -1,11 +1,14 @@
 -- What a stored version declares and calls, why the engine last refused it for its calls, and once it is registered the engine's own
 -- numbers of its processes and the versions its calls reach. A version stored before this migration has no row: it calls no process of
--- another file, since its deployment would have been refused. The platform knows no number of its processes either: where its file has
--- two of them, the page of that version does not show who calls the second one until the file is deployed again.
+-- another file, since its deployment would have been refused. It gets one with the first later version that calls it, from what the engine
+-- tells of that call: its number and those of the called processes, but no declared_json, which stays empty then. saved_order tells across
+-- all processes which version was stored after which; a version from before this migration has none and counts as stored before the others.
+CREATE SEQUENCE bpmn_platform.definition_saved_order;
 CREATE TABLE bpmn_platform.definition_processes (
   process_id bytea NOT NULL,
   version bigint NOT NULL,
-  declared_json text NOT NULL CHECK (jsonb_typeof(declared_json::jsonb) = 'array'),
+  saved_order bigint CHECK (saved_order > 0),
+  declared_json text CHECK (jsonb_typeof(declared_json::jsonb) = 'array'),
   called_json text NOT NULL CHECK (jsonb_typeof(called_json::jsonb) = 'array'),
   engine_versions_json text CHECK (jsonb_typeof(engine_versions_json::jsonb) = 'array'),
   calls_json text CHECK (jsonb_typeof(calls_json::jsonb) = 'object'),

@@ -65,9 +65,10 @@ export function useCallsOfVersion(api: Pick<DefinitionApiClient, "getCalls">, de
 }
 
 export function CallsOfVersion({ answer, again, further }: Readonly<{ answer: DefinitionCallsResponse; again: ReactNode; further: FurtherCallers }>) {
-  const { processId, version, state, numbers, calls, callersInForce, olderCallers } = answer;
+  const { processId, version, state, refusal, areProcessesKnown, numbers, calls, callersInForce, olderCallers } = answer;
   const isCalled = callersInForce.listed.length + olderCallers.listed.length > 0;
-  if (state !== DefinitionEngineState.Pending && calls !== null && calls.listed.length === 0 && !isCalled) return null;
+  const replaced = state === DefinitionEngineState.Refused ? refusal?.evidence ?? null : null;
+  if (state !== DefinitionEngineState.Pending && calls !== null && calls.listed.length === 0 && !isCalled && areProcessesKnown && replaced === null) return null;
   const otherNumbers = numbers.filter((number) => number.processId !== processId || number.version !== version);
   return (
     <section className={styles.panel} aria-labelledby="definition-calls-heading">
@@ -78,6 +79,10 @@ export function CallsOfVersion({ answer, again, further }: Readonly<{ answer: De
           {again}
         </>
       ) : null}
+      {replaced === null ? null : <p>This version cannot come into use any more. <strong>{replaced}</strong> If this one is to be the current one, send its file again.</p>}
+      {areProcessesKnown ? null : (
+        <p>This version is from before an update of the platform, and its file cannot be read any more. If it contains a second process, who calls that one is not known.</p>
+      )}
       {otherNumbers.length === 0 ? null : (
         <p>The engine counts every file with a process in it, so its numbers can differ from those of your uploads. In the engine this upload is {listOf(otherNumbers.map(
           (number) => <><code>{number.processId}</code> version {number.version}</>))}.</p>
@@ -102,7 +107,7 @@ function PendingVersion({ answer: { processId, waitsFor, refusal, pendingCallers
     <>
       <p>
         The engine has not taken this version yet, so it cannot be started or called.
-        {refusal !== null ? <> It cannot be taken with the processes it calls as they are now.</> : <> The platform asks for it again by itself.</>}
+        {refusal !== null ? <> It cannot be taken with the processes it calls as they are now.</> : <> The platform asks for it again by itself. This can take up to five minutes.</>}
         {waitsFor === null ? null : <> It waits for <code>{waitsFor.processId}</code>, which it calls: {waitsFor.version === null
           ? <>a file of <code>{waitsFor.file}</code></> : <>version {waitsFor.version} of <code>{waitsFor.file}</code></>} was sent earlier and is not taken yet either.</>}
       </p>

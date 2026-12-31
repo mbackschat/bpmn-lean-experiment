@@ -28,14 +28,15 @@ import type {
   RegisteredProcesses,
   StoredCaller,
   StoredDecisionFile,
+  StoredFileProcess,
   StoredNumbers,
   StoredProcesses,
   UnregisteredVersion,
 } from "./contracts.js";
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
-import { afterCaller, callersInForceSql, isNewer, newestProcessesSql, olderCallersSql, postgresqlCalls, reachedByNewestSql, registeredProcessesSql } from "./definition-calls-sql.js";
+import { afterCaller, callersInForceSql, isNewer, newestProcessesSql, olderCallersSql, postgresqlCalls, reachedByNewestSql, registeredProcessesSql, replacingFileSql, savedOrderSql } from "./definition-calls-sql.js";
 import {
-  decodeCaller, decodeCallerInForce, decodeNewest, decodeProcesses, decodeReached, decodeRefusal, decodeRegistered, processesOf, processesSqlValues, refusalSqlValue, registeredSqlValues, storedName,
+  decodeCaller, decodeCallerInForce, decodeFileProcess, decodeNewest, decodeProcesses, decodeReached, decodeRefusal, decodeRegistered, noCallsSqlValue, processesOf, processesSqlValues, refusalSqlValue, registeredSqlValues, storedName,
 } from "./definition-processes.js";
 import type { NewTimerStart } from "./definition-timer-start-contracts.js";
 import { decodeEngineRegistration, storedNumbersOf, storedVersionNumber, unplacedFirst } from "./definition-values.js";
@@ -154,7 +155,10 @@ export class PostgresqlDefinitionRepository implements
         });
       }
       await session.query({
-        text: "INSERT INTO bpmn_platform.definition_processes (process_id, version, declared_json, called_json) VALUES ($1, $2, $3, $4)",
+        text: `
+          INSERT INTO bpmn_platform.definition_processes (process_id, version, declared_json, called_json, saved_order)
+          VALUES ($1::bytea, $2::bigint, $3, $4, (${savedOrderSql(postgresqlCalls, { next: "nextval('bpmn_platform.definition_saved_order')", processId: "$1::bytea", version: "$2::bigint" })}))
+        `,
         values: [encodePostgresqlText(exact.processId), version, ...names],
       });
       await insertPostgresqlTimerStart(session, exact, version, timerStart);
@@ -260,13 +264,24 @@ export class PostgresqlDefinitionRepository implements
     });
   }
 
+  async replacingFile({ processId, version }: DefinitionReference, declared: readonly string[]): Promise<StoredFileProcess | null> {
+    const { rows: [row] } = await this.#runtime.query({
+      text: replacingFileSql(postgresqlCalls, { declared: "$1", processId: "$2::bytea", version: "$3::bigint" }),
+      values: [declared.map(storedName), encodePostgresqlText(processId), version],
+    });
+    return row === undefined ? null : decodeFileProcess(row, requireNonemptyByteText(row, "process_id"));
+  }
+
   async recordCallRefusal(reference: DefinitionReference, refusal: CallRefusal | null): Promise<void> {
     await recordPostgresqlCallRefusal(this.#runtime, reference, refusal);
   }
 
   async engineRegistration({ processId, version }: DefinitionReference): Promise<DefinitionEngineRegistration | null> {
     const { rows } = await this.#runtime.query({
-      text: "SELECT state, refusal_code FROM bpmn_platform.definition_engine_registrations WHERE process_id = $1 AND version = $2",
+      text: `
+        SELECT state, refusal_code, refusal_json FROM bpmn_platform.definition_engine_registrations
+        LEFT JOIN bpmn_platform.definition_processes USING (process_id, version) WHERE process_id = $1 AND version = $2
+      `,
       values: [encodePostgresqlText(processId), version],
     });
     return decodeEngineRegistration(rows[0]);
@@ -339,6 +354,17 @@ export class PostgresqlDefinitionRepository implements
     return new Map(rows.map((row) => [
       versionKey({ processId: requireNonemptyByteText(row, "process_id"), version: requirePositiveSafeInteger(row, "version") }), String(row.source_sha256),
     ]));
+  }
+
+  async versionOfSource(processId: string, sourceSha256: string): Promise<DefinitionReference | null> {
+    const { rows: [row] } = await this.#runtime.query({
+      text: `
+        SELECT version FROM bpmn_platform.definition_versions WHERE process_id = $1 AND source_sha256 = $2
+        ORDER BY human_task_catalog_json IS NULL, version DESC LIMIT 1
+      `,
+      values: [encodePostgresqlText(processId), sourceSha256],
+    });
+    return row === undefined ? null : { processId, version: requirePositiveSafeInteger(row, "version") };
   }
 
   async versionOfDeployment(engineRunId: string, deploymentId: number): Promise<DefinitionMetadata | null> {
@@ -464,7 +490,10 @@ export async function recordPostgresqlCallRefusal(session: PostgresqlSession, { 
   });
 }
 
-/** Records a version's engine registration answer in `session`, with what it told, as one statement; an answer once recorded is kept. */
+/**
+ * Records a version's engine registration answer in `session`, with what it told, as one statement; an answer once recorded is kept. The
+ * platform's words for a refusal of its own go before it in one of their own: without the answer the version is still pending.
+ */
 export async function recordPostgresqlEngineRegistration(
   session: PostgresqlSession,
   reference: DefinitionReference,
@@ -477,11 +506,15 @@ export async function recordPostgresqlEngineRegistration(
     ON CONFLICT (process_id, version) DO NOTHING
   `;
   const values = [encodePostgresqlText(reference.processId), reference.version, registration.state, registration.state === "refused" ? registration.code : null];
+  if (registration.state === "refused" && registration.evidence !== undefined) {
+    await recordPostgresqlCallRefusal(session, reference, { code: registration.code, evidence: registration.evidence });
+  }
   if (registered === null) {
     await session.query({ text: record, values });
     return;
   }
-  const { numbers, calls, direct, newest, reached } = registeredSqlValues(registered);
+  const { numbers, calls, direct, newest, reached, otherFiles } = registeredSqlValues(reference, registered);
+  const ofOtherFiles = otherFiles.flatMap(({ file, newest: processes }) => processes.map(([name, number]) => ({ name, number, file })));
   // A version stored before the table was has no row in it yet. The names go in one order, so that two registrations wait and never lock each other.
   await session.query({
     text: `
@@ -493,10 +526,29 @@ export async function recordPostgresqlEngineRegistration(
         INSERT INTO bpmn_platform.definition_processes (process_id, version, declared_json, called_json, engine_versions_json, calls_json, direct_json)
         SELECT $1, $2, $5::text, $6::text, $7::text, $8::text, $9::text FROM kept
         ON CONFLICT (process_id, version) DO UPDATE
-        SET engine_versions_json = excluded.engine_versions_json, calls_json = excluded.calls_json, direct_json = excluded.direct_json, refusal_json = NULL
+        SET declared_json = COALESCE(definition_processes.declared_json, excluded.declared_json), engine_versions_json = excluded.engine_versions_json,
+          calls_json = excluded.calls_json, direct_json = excluded.direct_json, refusal_json = NULL
+      ), earlier AS (
+        SELECT named.process_id, named.version, named.numbers FROM kept, unnest($16::bytea[], $17::bigint[], $18::text[], $19::text[]) AS named (process_id, version, sha256, numbers)
+        INNER JOIN bpmn_platform.definition_versions AS stored ON stored.process_id = named.process_id AND stored.version = named.version AND stored.source_sha256 = named.sha256
+        INNER JOIN bpmn_platform.definition_engine_registrations AS registration
+          ON registration.process_id = named.process_id AND registration.version = named.version AND registration.state = 'registered'
+        LEFT JOIN bpmn_platform.definition_processes AS processes ON processes.process_id = named.process_id AND processes.version = named.version
+        WHERE processes.declared_json IS NULL
+      ), known AS (
+        INSERT INTO bpmn_platform.definition_processes AS held (process_id, version, called_json, engine_versions_json, calls_json, direct_json)
+        SELECT process_id, version, '[]', numbers, $20::text, '[]' FROM earlier ORDER BY process_id, version
+        ON CONFLICT (process_id, version) DO UPDATE SET engine_versions_json = (
+          SELECT jsonb_agg(DISTINCT number)::text FROM jsonb_array_elements(held.engine_versions_json::jsonb || excluded.engine_versions_json::jsonb) AS number
+        ) WHERE held.declared_json IS NULL
       ), newest AS (
         INSERT INTO bpmn_platform.definition_newest_processes AS held (name, number, process_id, version)
-        SELECT told.name, told.number, $1, $2 FROM kept, unnest($10::text[], $11::bigint[]) AS told (name, number) ORDER BY told.name COLLATE "C"
+        SELECT DISTINCT ON (told.name) told.name, told.number, told.process_id, told.version FROM (
+          SELECT own.name COLLATE "C" AS name, own.number, $1::bytea AS process_id, $2::bigint AS version FROM kept, unnest($10::text[], $11::bigint[]) AS own (name, number)
+          UNION ALL
+          SELECT other.name, other.number, earlier.process_id, earlier.version
+          FROM earlier INNER JOIN unnest($21::text[], $22::bigint[], $23::bytea[], $24::bigint[]) AS other (name, number, process_id, version) USING (process_id, version)
+        ) AS told ORDER BY told.name, told.number DESC, told.version DESC
         ON CONFLICT (name) DO UPDATE SET number = excluded.number, process_id = excluded.process_id, version = excluded.version WHERE ${isNewer}
       )
       INSERT INTO bpmn_platform.definition_reached_processes (process_id, version, caller, caller_number, called, called_number)
@@ -508,6 +560,10 @@ export async function recordPostgresqlEngineRegistration(
       ...values, ...processesSqlValues({ declared: registered.numbers.map(({ processId }) => processId), called: [] }), numbers, calls, direct,
       newest.map(([name]) => name), newest.map(([, number]) => number),
       reached.map(([caller]) => caller), reached.map(([, number]) => number), reached.map(([, , called]) => called), reached.map(([, , , number]) => number),
+      otherFiles.map(({ file }) => encodePostgresqlText(file.processId)), otherFiles.map(({ file }) => file.version), otherFiles.map(({ file }) => file.sourceSha256),
+      otherFiles.map((one) => one.numbers), noCallsSqlValue,
+      ofOtherFiles.map(({ name }) => name), ofOtherFiles.map(({ number }) => number),
+      ofOtherFiles.map(({ file }) => encodePostgresqlText(file.processId)), ofOtherFiles.map(({ file }) => file.version),
     ],
   });
 }

@@ -388,7 +388,8 @@ test("a deployment without notices shows no list", () => {
 });
 
 const noCalls: DefinitionCallsResponse = {
-  processId: "Check", version: 3, state: "registered", waitsFor: null, refusal: null, pendingCallers: { listed: [], more: 0 }, numbers: [{ processId: "Check", version: 3, newest: 3 }],
+  processId: "Check", version: 3, state: "registered", waitsFor: null, refusal: null, pendingCallers: { listed: [], more: 0 }, areProcessesKnown: true,
+  numbers: [{ processId: "Check", version: 3, newest: 3 }],
   calls: { listed: [], more: 0, changes: { listed: [], more: 0 }, steps: { listed: [], more: 0, cycle: null } },
   callersInForce: { listed: [], total: 0, behind: 0, nextCursor: null }, olderCallers: { listed: [], more: 0 },
 };
@@ -509,6 +510,12 @@ test("an older version gives no advice, a waiting one says for what it waits, an
   assert.doesNotMatch(callsText({ numbers: [{ processId: "Check", version: 3, newest: 5 }, { processId: "Util", version: 1, newest: 1 }], calls }), /Deploy/u, "a neighbour in force changes nothing");
   const waiting = callsText({ state: "pending", numbers: [], waitsFor: { processId: "Score", file: "Score", version: 1 } });
   assert.match(waiting, /The engine has not taken this version yet[\s\S]*It waits for Score, which it calls: version 1 of Score was sent earlier and is not taken yet either\./u);
+  assert.match(waiting, /The platform asks for it again by itself\. This can take up to five minutes\./u);
+  const evidence = "Version 1 of `Bundle`, which was sent later and contains `Check`, is in use already.";
+  assert.equal(callsText({ state: "refused", numbers: [], refusal: { code: "platform.version.replaced", evidence } }),
+    `Calls between processes\nThis version cannot come into use any more. ${evidence} If this one is to be the current one, send its file again.\n`);
+  assert.equal(callsText({ state: "refused", refusal: { code: "x", evidence: null } }), "", "a refusal of the engine is told to its sender alone");
+  assert.match(callsText({ numbers: [], areProcessesKnown: false }), /If it contains a second process, who calls that one is not known\./u);
   assert.match(callsText({ calls: null }), /The engine no longer tells which versions this one calls\./u);
   const numbered = callsText({ numbers: [{ processId: "Check", version: 5, newest: 5 }], callersInForce: inForce({
     caller: { ...process("Order", 2), upload: { processId: "Credit", version: 1 } }, path: [{ ...process("Check", 5), upload: { processId: "Check", version: 3 } }], available: null, changes: all(), steps: steps() }) });
