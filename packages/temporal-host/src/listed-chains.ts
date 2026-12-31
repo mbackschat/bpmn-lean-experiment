@@ -22,9 +22,14 @@ export async function listChains(client: Client, taskQueue: string, sinceMs: num
   const { namespace } = client.options;
   const query = onTaskQueue(taskQueue, `WorkflowType = "${workflowType}"`, running ? 'ExecutionStatus = "Running"' : 'ExecutionStatus != "ContinuedAsNew"',
     ...sinceMs === null ? [] : [`StartTime >= "${new Date(sinceMs).toISOString()}"`]);
+  const askedMs = performance.now();
+  const told = (got: number | null, failed: unknown = null) => {
+    console.log(JSON.stringify({ event: "trialPage", atEpochMs: Date.now(), running, first: page === null, pageSize: listedChainsAtOnce, got, tookMs: Math.round(performance.now() - askedMs), failed: failed === null ? null : String(failed).slice(0, 120) }));
+  };
   const { executions, nextPageToken } = await client.workflowService.listWorkflowExecutions({
     namespace, query, pageSize: listedChainsAtOnce, nextPageToken: page === null ? null : Buffer.from(page, "base64"),
-  }).catch((error: unknown): never => { throw isRefused(error) ? new ListRefusedError(error) : error; });
+  }).catch((error: unknown): never => { told(null, error); throw isRefused(error) ? new ListRefusedError(error) : error; });
+  told((executions ?? []).length);
   const own = (executions ?? []).filter((listed) => listed.taskQueue === taskQueue);
   const chains = await Promise.all(own.map(async ({ execution, startTime, memo: listed }): Promise<ListedChain> => {
     const { workflowId, runId } = execution ?? {};

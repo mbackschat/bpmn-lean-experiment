@@ -126,6 +126,8 @@ export class InstanceReading {
   ): Promise<RecoveryHandlerOutcome> {
     const { database, family, engine, tasks, incidents, history, reportFailure } = this.#options;
     const processInstanceId = decodeOperateRecoveryCandidateKey(itemKey);
+    const trial = { event: "trialReading", atEpochMs: Date.now(), beforeMs: 0, engineMs: 0 };
+    const trialFromMs = performance.now();
     // Before the question, so that whatever is done meanwhile counts as later than the answer.
     const before = await foundInstance(database, processInstanceId);
     const operate = await incidents.registered(database, processInstanceId);
@@ -171,6 +173,7 @@ export class InstanceReading {
     const afterRevision = stored === null ? 0 : askedAfter(stored);
     let answer;
     const askedAtMs = this.#nowMs();
+    trial.beforeMs = Math.round(performance.now() - trialFromMs);
     try {
       answer = await answerWithinAttempt(async () => await engine.read({
         locator: asked.locator, ...publicationIdentityForPublicProcessInstance(asked.instance), afterRevision, limit: historyBatchesAtOnce,
@@ -180,6 +183,7 @@ export class InstanceReading {
     } finally {
       this.#readingTakesMs += (this.#nowMs() - askedAtMs - this.#readingTakesMs) * lastReadingShare;
     }
+    trial.engineMs = Math.round(performance.now() - trialFromMs) - trial.beforeMs;
     const { work: answeredTasks } = answer;
     if (answeredTasks.status === "unavailable" || answer.incidents.status === "unavailable") return unanswered(null);
 
@@ -204,6 +208,7 @@ export class InstanceReading {
       apply: async (session) => {
         // Temporal tells of an end and of an unknown instance by itself.
         if (byWorker) await endSilence(session, family);
+        console.log(JSON.stringify({ ...trial, untilStoreMs: Math.round(performance.now() - trialFromMs) }));
         const isStored = await storeReading(session, {
           processInstanceId, readAtEpochMs: before.nowEpochMs, mark: answer.mark === null || answer.running ? answer.mark : endedMark, listedMark: before.listedMark,
           lookAgainAtEpochMs, actionHeads: before.actionHeads,

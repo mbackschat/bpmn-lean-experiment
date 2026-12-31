@@ -1,0 +1,10 @@
+# Temporal's development server as shipped, but SQLite writes ahead to a log and forces it to the disk less often. Nothing else differs.
+services:
+  temporal:
+    command:
+      - >-
+        chown temporal:temporal /var/lib/temporal &&
+        exec su temporal -s /bin/sh -c
+        'exec temporal server start-dev --ip 0.0.0.0 --headless --metrics-port 9000
+        --db-filename /var/lib/temporal/temporal.db
+        --sqlite-pragma journal_mode=WAL --sqlite-pragma synchronous=NORMAL'
