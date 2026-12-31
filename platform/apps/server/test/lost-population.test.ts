@@ -1,4 +1,4 @@
-/** What a request is told once the engine's population has ended, which nobody but whoever runs the platform can cure. */
+/** What a request is told once the engine has no population, which nobody but whoever runs the platform can cure. */
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -25,7 +25,7 @@ test("without the engine's population no answer asks for a repeat that cannot he
     const published = await send("PUT", definitionCorrelatedMessagePublicationPath(processId, version, "first"),
       JSON.stringify({ channel, correlationKeyId, payload: { kind: "string", value: "ref-1" } }));
     assert.equal(published.status, 503);
-    assert.deepEqual((published.body as DefinitionCorrelatedMessagePublication).resolution, { kind: "notAccepted", commandId: "first", code: "host.population.ended" });
+    assert.deepEqual((published.body as DefinitionCorrelatedMessagePublication).resolution, { kind: "notAccepted", commandId: "first", code: "host.population.absent" });
 
     const start = await send("PUT", definitionVersionStartPath(processId, version, "first"), JSON.stringify({ initialVariables: [] }));
     const messageStart = await send("PUT", messageStartPublicationPath("first"),
