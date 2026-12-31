@@ -15,7 +15,7 @@ test("a deployed application's line names its own files and those of its depende
     await writeFile(join(installed, "package.json"), '{"type":"module"}');
     await mkdir(join(modules, "platform-contracts"), { recursive: true });
     await writeFile(join(modules, "platform-contracts/package.json"), '{"type":"module","exports":"./index.js"}');
-    await writeFile(join(modules, "platform-contracts/index.js"), "export class DiagnosedFailure extends Error {}\nexport const DamagedEntryKind = {};\nexport const FailureDiagnosis = {};\n");
+    await writeFile(join(modules, "platform-contracts/index.js"), "export class DiagnosedFailure extends Error {}\nexport const DamagedEntryKind = {};\nexport const FailureDiagnosis = {};\nexport const LocalStoreFile = {};\n");
     const thrower = "export const fail = () => new Error('stored value');\n";
     await mkdir(join(root, "app/dist"));
     await writeFile(join(root, "app/package.json"), '{"type":"module"}');
@@ -42,6 +42,22 @@ test("a line of facts is one JSON line, and a sink that fails changes nothing", 
   writeFactLine({ event: "completionRefused", code: null, elementId: "a\nb", activation: 1 }, (line) => { lines.push(line); });
   assert.deepEqual(lines, ['{"event":"completionRefused","code":null,"elementId":"a\\nb","activation":1}\n']);
   assert.doesNotThrow(() => { writeFactLine({ event: "x" }, () => { throw new Error("closed"); }); });
+});
+
+test("a line says that a local file is damaged and which one, and quotes neither SQLite's message nor any other name", async () => {
+  const { writeFailureLine } = await import("@bpmn-lean/platform-failure-log");
+  const { FailureDiagnosis, LocalStoreFile } = await import("@bpmn-lean/platform-contracts");
+  const told = (given: object) => {
+    const lines: string[] = [];
+    writeFailureLine({ event: "test" }, Object.assign(new Error("malformed database schema (stored value)"), { code: "ERR_SQLITE_ERROR" }, given), (line) => { lines.push(line); });
+    const { message, file } = (JSON.parse(lines.join()) as { error: { message?: string; file?: string } }).error;
+    return [message, file];
+  };
+  const { LocalFileDamaged } = FailureDiagnosis;
+  // 779 is SQLITE_CORRUPT_INDEX, an extended code of 11.
+  for (const errcode of [11, 26, 779]) assert.deepEqual(told({ errcode, file: LocalStoreFile.Work }), [LocalFileDamaged, "work.sqlite"]);
+  for (const file of [undefined, "/somewhere/work.sqlite", "stored value", {}]) assert.deepEqual(told({ errcode: 11, file }), [LocalFileDamaged, undefined]);
+  for (const given of [{ errcode: 5 }, { errcode: "11" }, { errcode: 11, code: "XX001" }]) assert.deepEqual(told({ ...given, file: LocalStoreFile.Work }), [undefined, undefined]);
 });
 
 test("a line says how a process ended, by its number and its signal alone, and nothing else an error calls so", async () => {

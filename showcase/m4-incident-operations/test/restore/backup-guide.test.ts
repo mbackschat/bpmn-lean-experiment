@@ -119,6 +119,19 @@ test("the guide's commands take a used database to a server without the roles, a
     await untilTasksOf(platform, []);
   });
 
+  // What the guide has done before every repair, with the delivered file, on a version that lost its name.
+  const onFresh = async (statements: string): Promise<string> => (await inside(fresh, `psql -X --dbname="$DATABASE" --set=ON_ERROR_STOP=1 <<'SQL'\n${statements}\nSQL`)).output;
+  const look = async (): Promise<string> => (await inside(fresh, (await printedBlocks(text, "Before every repair")).find((block) => block.startsWith("psql "))!)).output;
+  assert.match(await onFresh("SET session_replication_role = replica;\nUPDATE bpmn_platform.definition_versions SET process_id = set_byte(process_id, 0, 255) WHERE version = 2;"), /^UPDATE 1$/mu);
+  assert.equal((await onFresh((await printedBlocks(text, "Before every repair", "sql"))[0]!)).match(/^REINDEX$/gmu)?.length, 5);
+  const found = await look();
+  const repair = /^repair +\| (UPDATE .*;) *$/mu.exec(found)?.[1];
+  assert.match(found, /^database +\| bpmn_platform *$/mu);
+  assert.match(found, /^answer +\| UPDATE 1 *$/mu);
+  assert.ok(repair?.includes(`'${processId}'`), repair);
+  assert.match(await onFresh(repair), /^UPDATE 1$/mu);
+  assert.match(await look(), /^record +\| *$/mu);
+
   assert.match(await query(old, "What the copy tells of the timers", '"${DATABASE}_$BEFORE"'), new RegExp(`^ *${processId} +\\| +2 `, "mu"));
   assert.match(await query(fresh, "A start that was cancelled since the backup", '"$DATABASE"'), /^ *process +\| version +\| schedule +\| due_at/mu);
   assert.match(await guide(old, ["Removing what was kept"]), new RegExp(`^ *bpmn_platform_${settings.BEFORE} +\\| \\d+ `, "mu"));
@@ -234,7 +247,7 @@ async function startPostgresql(name: string, options: readonly string[], command
   containers.push(container);
   const started = await docker([
     "run", "--detach", "--name", container, "-e", "POSTGRES_USER=bpmn_admin", "-e", "POSTGRES_PASSWORD=postgres",
-    "-p", "127.0.0.1::5432", "-v", `${directory}:/backups`, ...options, image, ...command,
+    "-p", "127.0.0.1::5432", "-v", `${directory}:/backups`, "-v", `${fileURLToPath(new URL("deploy/repair", root))}:/deploy/repair:ro`, ...options, image, ...command,
   ]);
   assert.equal(started.code, 0, started.output);
   // While the image sets the database up, its server listens on no address yet.

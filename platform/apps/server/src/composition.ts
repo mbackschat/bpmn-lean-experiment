@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { FileArtifactStore } from "@bpmn-lean/platform-artifact-store";
-import { incidentsPath, isUnreadableAuditEvent, workTasksPath } from "@bpmn-lean/platform-contracts";
+import { incidentsPath, isUnreadableAuditEvent, LocalStoreFile, workTasksPath } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReporter } from "@bpmn-lean/platform-contracts";
 import {
   BpmnAutoLayoutPresentationAdapter,
@@ -148,7 +148,8 @@ import { startBusinessKeyRounds } from "./local-business-keys.js";
 import { startInstanceSearch } from "./local-instance-search.js";
 import { engineRoundEveryMs, startRegistrationRounds } from "./local-registrations.js";
 import { startTimerRounds } from "./local-timer-starts.js";
-import { requireReadableLocalStores } from "./local-store-epochs.js";
+import { localStore } from "./local-store-damage.js";
+import { requireSoundLocalStores } from "./local-store-epochs.js";
 import {
   NodePlatformServerRuntime,
   closeAfterFailure,
@@ -252,74 +253,39 @@ async function createLocalPlatformServer(
   const artifacts = new FileArtifactStore(
     join(snapshot.dataDirectory, "artifacts"),
   );
-  const databaseFile = join(snapshot.dataDirectory, "definitions.sqlite");
-  const processInstanceDatabaseFile = join(
-    snapshot.dataDirectory,
-    "process-instances.sqlite",
-  );
-  const workDatabaseFile = join(snapshot.dataDirectory, "work.sqlite");
-  const auditDatabaseFile = join(snapshot.dataDirectory, "audit.sqlite");
-  const incidentAuditDatabaseFile = join(
-    snapshot.dataDirectory,
-    "incident-audit.sqlite",
-  );
   const resources: CloseableResource[] = [engineRuntime];
   try {
-    requireReadableLocalStores([
-      [databaseFile, definitionSqliteStore],
-      [processInstanceDatabaseFile, operateSqliteStore],
-      [workDatabaseFile, workSqliteStore],
-      [auditDatabaseFile, workAuditSqliteStore],
-      [incidentAuditDatabaseFile, incidentAuditSqliteStore],
+    requireSoundLocalStores(snapshot.dataDirectory, [
+      [LocalStoreFile.Definitions, definitionSqliteStore],
+      [LocalStoreFile.ProcessInstances, operateSqliteStore],
+      [LocalStoreFile.Work, workSqliteStore],
+      [LocalStoreFile.Audit, workAuditSqliteStore],
+      [LocalStoreFile.IncidentAudit, incidentAuditSqliteStore],
     ]);
-    const repository = new SqliteDefinitionRepository(databaseFile);
-    resources.push(repository);
-    const presentationRepository = new SqliteDefinitionPresentationRepository(
-      databaseFile,
-    );
-    resources.push(presentationRepository);
-    const scheduleRepository = new SqliteDefinitionScheduleRepository(databaseFile);
-    resources.push(scheduleRepository);
-    const timerStartRepository = new SqliteDefinitionTimerStartRepository(databaseFile);
-    resources.push(timerStartRepository);
-    const publicationRepository = new SqliteMessageStartPublicationRepository(
-      databaseFile,
-    );
-    resources.push(publicationRepository);
-    const confirmedRepository = new SqliteConfirmedProcessInstanceRepository(
-      databaseFile,
-    );
-    resources.push(confirmedRepository);
-    const processInstanceRepository = new SqliteProcessInstanceRepository(
-      processInstanceDatabaseFile,
-    );
-    resources.push(processInstanceRepository);
-    const executionPublicationRepository =
-      new SqliteExecutionPublicationRepository(processInstanceDatabaseFile, undefined, now);
-    resources.push(executionPublicationRepository);
-    const flowNodeOccurrenceRepository =
-      new SqliteFlowNodeOccurrenceRepository(
-        processInstanceDatabaseFile,
-        executionPublicationRepository,
-        undefined,
-        now,
-        processInstanceRepository,
-      );
-    resources.push(flowNodeOccurrenceRepository);
-    const stepStatisticsRepository = new SqliteStepStatisticsRepository(processInstanceDatabaseFile, undefined, processInstanceRepository);
-    resources.push(stepStatisticsRepository);
-    const enginePopulationRepository = new SqliteEnginePopulationRepository(processInstanceDatabaseFile, now);
-    resources.push(enginePopulationRepository);
+    const open = <Store extends CloseableResource>(file: LocalStoreFile, make: (path: string) => Store): Store => {
+      const store = localStore(file, () => make(join(snapshot.dataDirectory, file)));
+      resources.push(store);
+      return store;
+    };
+    const repository = open(LocalStoreFile.Definitions, (file) => new SqliteDefinitionRepository(file));
+    const presentationRepository = open(LocalStoreFile.Definitions, (file) => new SqliteDefinitionPresentationRepository(file));
+    const scheduleRepository = open(LocalStoreFile.Definitions, (file) => new SqliteDefinitionScheduleRepository(file));
+    const timerStartRepository = open(LocalStoreFile.Definitions, (file) => new SqliteDefinitionTimerStartRepository(file));
+    const publicationRepository = open(LocalStoreFile.Definitions, (file) => new SqliteMessageStartPublicationRepository(file));
+    const confirmedRepository = open(LocalStoreFile.Definitions, (file) => new SqliteConfirmedProcessInstanceRepository(file));
+    const processInstanceRepository = open(LocalStoreFile.ProcessInstances, (file) => new SqliteProcessInstanceRepository(file));
+    const executionPublicationRepository = open(LocalStoreFile.ProcessInstances, (file) => new SqliteExecutionPublicationRepository(file, undefined, now));
+    const flowNodeOccurrenceRepository = open(LocalStoreFile.ProcessInstances, (file) => new SqliteFlowNodeOccurrenceRepository(file, executionPublicationRepository, undefined, now, processInstanceRepository));
+    const stepStatisticsRepository = open(LocalStoreFile.ProcessInstances, (file) => new SqliteStepStatisticsRepository(file, undefined, processInstanceRepository));
+    const enginePopulationRepository = open(LocalStoreFile.ProcessInstances, (file) => new SqliteEnginePopulationRepository(file, now));
     const enginePopulation = new EnginePopulationService({
       repository: enginePopulationRepository,
       engine: engineRuntime.processOperations,
       hasRegisteredVersion: async () => await repository.hasRegisteredVersion(),
       ...enginePopulationLines(snapshot, writeEngineLine),
     });
-    const instanceSearchRepository = new SqliteInstanceSearchRepository(processInstanceDatabaseFile, now);
-    resources.push(instanceSearchRepository);
-    const instanceReleases = new SqliteInstanceReleaseRepository(processInstanceDatabaseFile, now, undefined, processInstanceRepository);
-    resources.push(instanceReleases);
+    const instanceSearchRepository = open(LocalStoreFile.ProcessInstances, (file) => new SqliteInstanceSearchRepository(file, now));
+    const instanceReleases = open(LocalStoreFile.ProcessInstances, (file) => new SqliteInstanceReleaseRepository(file, now, undefined, processInstanceRepository));
     const instanceReleaseService = new InstanceReleaseService({ repository: instanceReleases, population: enginePopulation, engine: engineRuntime.processOperations });
     const processInstances = new ProcessInstanceSearchService(
       processInstanceRepository,
@@ -331,19 +297,11 @@ async function createLocalPlatformServer(
       hasUnrecordedInstances: async () => await instanceSearch.hasUnrecorded(),
       reportUnread: (error) => reportInternalFailure({ route: "incidentList", method: "GET", path: incidentsPath(), error }),
     });
-    const incidentActions = new SqliteIncidentActionRepository(
-      processInstanceDatabaseFile,
-    );
-    resources.push(incidentActions);
-    const work = new SqliteWorkRepository(workDatabaseFile);
-    resources.push(work);
-    const auditRepository = new SqliteAuditRepository(auditDatabaseFile);
-    resources.push(auditRepository);
+    const incidentActions = open(LocalStoreFile.ProcessInstances, (file) => new SqliteIncidentActionRepository(file));
+    const work = open(LocalStoreFile.Work, (file) => new SqliteWorkRepository(file));
+    const auditRepository = open(LocalStoreFile.Audit, (file) => new SqliteAuditRepository(file));
     const auditSearch = new AuditSearchService(auditRepository);
-    const incidentAuditRepository = new SqliteIncidentAuditRepository(
-      incidentAuditDatabaseFile,
-    );
-    resources.push(incidentAuditRepository);
+    const incidentAuditRepository = open(LocalStoreFile.IncidentAudit, (file) => new SqliteIncidentAuditRepository(file));
     const incidentAuditSearch = new IncidentAuditSearchService(
       incidentAuditRepository,
     );

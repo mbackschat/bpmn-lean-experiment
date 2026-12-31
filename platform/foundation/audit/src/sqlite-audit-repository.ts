@@ -37,6 +37,7 @@ const schemaEpoch = 3;
 /** What this release can open of an earlier Work audit store, and how it refuses another. */
 export const workAuditSqliteStore = Object.freeze({
   readableEpochs: Object.freeze([schemaEpoch]),
+  filledWhenMade: Object.freeze(["work_audit_sink_head"]),
   resetRequired: () => new AuditSchemaResetRequiredError(),
 });
 const defaultBusyTimeoutMs = 5_000;

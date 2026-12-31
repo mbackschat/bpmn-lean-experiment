@@ -11,16 +11,22 @@ import { guide, printedBlocks } from "../../../../../scripts/backup-guide-comman
 import { knownEngine } from "./engine-population-repository-contract.ts";
 import { orderVersion } from "./instance-search-repository-contract.ts";
 
+/** Where a store keeps the name of an instance: in the row and once more in an index of the table, of which a failing disk can hit one alone. */
+export type DamagedPlace = "index" | "table" | "index and table";
+
 export type SearchedStore = Readonly<{
   repository: InstanceSearchRepository;
   /** Runs one statement in the words of the guide, which are those of PostgreSQL. */
   run(statement: string): Promise<void>;
+  /** Changes the first byte of the name of an instance that was found to one of no text. */
+  damage?(processInstanceId: string, place: DamagedPlace): Promise<void>;
   close(): Promise<void>;
 }>;
 
-export function registerSearchAnewContract(name: string, open: () => Promise<SearchedStore>): void {
-  test(`${name}: a search begun anew takes up the instance whose row could not be read, finds the others again and takes up none twice`, async () => {
-    const { repository, run, close } = await open();
+/** `places` are those that `damage` of this store can change. */
+export function registerSearchAnewContract(name: string, open: () => Promise<SearchedStore>, places: readonly DamagedPlace[] = []): void {
+  for (const place of [null, ...places]) test(`${name}: a search begun anew takes up the instance whose ${place === null ? "row could not be read" : `name is damaged in its ${place}`}, finds the others again and takes up none twice`, async () => {
+    const { repository, run, damage, close } = await open();
     try {
       const { nowEpochMs } = await repository.read();
       const day = 86_400_000;
@@ -58,10 +64,12 @@ export function registerSearchAnewContract(name: string, open: () => Promise<Sea
         return [looking, missing.map(({ version, instances }) => [version, instances])];
       };
       await service.step(Date.now() + 60_000);
-      await run("UPDATE bpmn_platform.operate_unrecorded_instances SET definition_json = '{' WHERE process_instance_id = convert_to('cut', 'UTF8')");
-      await round();
-      assert.deepEqual([takenUp, await service.hasUnrecorded()], [["waits"], true]);
-      assert.deepEqual([...new Set(damaged.map(({ diagnosis, processInstanceId }) => `${String(diagnosis === FailureDiagnosis.InstanceSearchDamaged)} ${String(processInstanceId)}`))], ["true cut"]);
+      if (place === null) await run("UPDATE bpmn_platform.operate_unrecorded_instances SET definition_json = '{' WHERE process_instance_id = convert_to('cut', 'UTF8')");
+      else await damage!("cut", place);
+      // A name that a row and its index do not share ends each round with an error of the database.
+      await round().catch((error: unknown) => { if (place === null) throw error; });
+      if (place === null) assert.deepEqual([takenUp, await service.hasUnrecorded()], [["waits"], true]);
+      if (place === null) assert.deepEqual([...new Set(damaged.map(({ diagnosis, processInstanceId }) => `${String(diagnosis === FailureDiagnosis.InstanceSearchDamaged)} ${String(processInstanceId)}`))], ["true cut"]);
 
       const [anew, ...others] = await printedBlocks(guide, "Beginning the search for instances anew", "sql");
       assert.equal(others.length, 0);
@@ -72,7 +80,7 @@ export function registerSearchAnewContract(name: string, open: () => Promise<Sea
       await service.step(Date.now() + 60_000);
       assert.equal(await service.hasUnrecorded(), true, "the task list says so as well once the first is found");
       await round();
-      assert.deepEqual([listedFrom[0], takenUp, damaged], [null, ["waits", "cut"], []]);
+      assert.deepEqual([listedFrom[0], takenUp.toSorted(), damaged], [null, ["cut", "waits"], []]);
       assert.deepEqual(await told(), [false, [[6, 1]]]);
     } finally {
       await close();

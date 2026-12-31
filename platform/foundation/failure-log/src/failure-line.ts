@@ -4,7 +4,7 @@ import { constants } from "node:os";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, LocalStoreFile } from "@bpmn-lean/platform-contracts";
 import type { DamagedEntry } from "@bpmn-lean/platform-contracts";
 
 export type FailureFacts = Readonly<Record<string, string | number>>;
@@ -14,6 +14,7 @@ export type RenderedFailure = Readonly<{
   message?: string;
   processInstanceId?: string;
   entry?: DamagedEntry;
+  file?: LocalStoreFile;
   code?: string | number;
   errcode?: number;
   exitCode?: number;
@@ -66,7 +67,7 @@ const errorBudget = 9;
  *
  * A message can quote stored business data, as `JSON.parse` and PostgreSQL quote the value they refuse, and a stack
  * repeats the message. So the line holds only the error's class, a code of the lists below, how a process ended, locations in
- * installed files and Node's modules, and the message of a {@link DiagnosedFailure}. The throw site leads to the message that is left out.
+ * installed files and Node's modules, the message of a {@link DiagnosedFailure}, and of a damaged local store a text of ours and the file's name. The throw site leads to the message that is left out.
  */
 export function renderFailure(error: unknown, budget = errorBudget): RenderedFailure {
   try {
@@ -74,6 +75,7 @@ export function renderFailure(error: unknown, budget = errorBudget): RenderedFai
     return {
       name: className(error),
       ...diagnosisOf(error),
+      ...localDamageOf(error),
       ...codesOf(error),
       ...processEndOf(error),
       stack: throwSites(error),
@@ -104,13 +106,36 @@ function className(error: Error): string {
 
 const diagnoses: ReadonlySet<unknown> = new Set(Object.values(FailureDiagnosis));
 
-function diagnosisOf(error: Error): Pick<RenderedFailure, "message" | "processInstanceId" | "entry"> {
+function diagnosisOf(error: Error): Pick<RenderedFailure, "message" | "processInstanceId" | "entry" | "file"> {
   if (!(error instanceof DiagnosedFailure) || !diagnoses.has(error.diagnosis)) return {};
   return {
     message: error.diagnosis,
     ...(error.processInstanceId === undefined ? {} : { processInstanceId: error.processInstanceId }),
     ...(error.entry === undefined || !entryKinds.has(error.entry.kind) ? {} : { entry: identityOf(error.entry) }),
+    ...localFileOf(error),
   };
+}
+
+/** SQLITE_CORRUPT and SQLITE_NOTADB (https://sqlite.org/rescode.html), which an extended code holds in its last eight bits. */
+const damageCodes: ReadonlySet<unknown> = new Set([11, 26]);
+
+/** Whether SQLite says that the file itself is damaged, or is no database at all. */
+export function isLocalDamage(error: unknown): error is Error {
+  if (!(error instanceof Error)) return false;
+  const { code, errcode } = error as Readonly<{ code?: unknown; errcode?: unknown }>;
+  return code === "ERR_SQLITE_ERROR" && typeof errcode === "number" && damageCodes.has(errcode & 0xff);
+}
+
+/** In place of SQLite's own message, which can quote stored names; the file is named where the server noted it on the error. */
+function localDamageOf(error: Error): Pick<RenderedFailure, "message" | "file"> {
+  return isLocalDamage(error) ? { message: FailureDiagnosis.LocalFileDamaged, ...localFileOf(error) } : {};
+}
+
+const localFiles: ReadonlySet<unknown> = new Set(Object.values(LocalStoreFile));
+
+function localFileOf(error: Error): Pick<RenderedFailure, "file"> {
+  const { file } = error as Readonly<{ file?: unknown }>;
+  return localFiles.has(file) ? { file: file as LocalStoreFile } : {};
 }
 
 const entryKinds: ReadonlySet<unknown> = new Set(Object.values(DamagedEntryKind));

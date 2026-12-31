@@ -2,6 +2,12 @@ import { readFile } from "node:fs/promises";
 
 export const guide = new URL("../docs/BACKUP-AND-RESTORE-GUIDE.md", import.meta.url);
 
+/** The query that the guide has run before every repair, in the words of PostgreSQL and in those of the files of the local mode. */
+export const damagedRecordsQuery = {
+  shared: new URL("../deploy/repair/find-damaged-records.sql", import.meta.url),
+  local: new URL("../deploy/repair/find-damaged-records.local.sql", import.meta.url),
+} as const;
+
 /** The headings whose commands the hosted guide test runs on servers of its own. */
 export const headingsRunOnServers: readonly string[] = [
   "What the copy tells of the timers", "A start that was cancelled since the backup", "Taking a backup", "Seeing that nobody is connected",
@@ -19,7 +25,7 @@ export const headingsRunWithCompose: readonly string[] = [
 ];
 
 /** The headings whose statements repair one record of the definitions, which a contract runs on both stores. */
-export const headingsOfDefinitionRepairs: readonly string[] = ["Bringing a waiting version on", "Giving a waiting version its process back", "Having a timer read anew", "Taking a planned start away"];
+export const headingsOfDefinitionRepairs: readonly string[] = ["Before every repair", "Bringing a waiting version on", "Having a timer read anew", "Taking a planned start away"];
 
 export type PrintedBlock = Readonly<{ heading: string; language: string; text: string }>;
 
@@ -52,11 +58,12 @@ export async function printedBlocks(file: URL, heading: string, language = "sh")
   return blocks.map(({ text }) => text);
 }
 
-/** A statement of the guide for one damaged record, written for the files of the local mode as the guide's text says below its table. */
+/** A statement of the guide for one damaged record, written for the files of the local mode as the guide's text says below its table; also a statement that stands in another one. */
 export function inLocalMode(statement: string): string {
   return statement.replaceAll("bpmn_platform.operate_", "").replaceAll("bpmn_platform.", "")
     .replace(/convert_(?:to|from)\(('[^']*'|[\w.]+), 'UTF8'\)/gu, "$1")
-    .replace(/encode\(([\w.]+), 'hex'\)/gu, "lower(hex($1))").replace(/encode\(([\w.]+), 'escape'\)/gu, "$1").replace("REINDEX TABLE ", "REINDEX ").replace(/\bfalse\b/gu, "0");
+    .replace(/encode\(([\w.]+), ('{1,2})hex\2\)/gu, "lower(hex($1))").replace(/(?:en|de)code\(([\w.]+|'[^']*'|''' \|\| \w+ \|\| '''), ('{1,2})escape\2\)/gu, "$1")
+    .replaceAll("current_database()", "(SELECT file FROM pragma_database_list WHERE name = 'main')").replaceAll("REINDEX TABLE ", "REINDEX ").replace(/\bfalse\b/gu, "0");
 }
 
 /** The blocks that `file` prints under `headings` and that stand in none of `scripts`; a block that only sets values is a reader's own. */
