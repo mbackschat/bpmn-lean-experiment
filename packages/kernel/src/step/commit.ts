@@ -471,7 +471,7 @@ function boundIdentities(bound: number, state: State): Outcome {
  * in the codes' string order (`compareStrings`, Lean's `String` order), so the code a scan of open items reports never
  * depends on the order it scans them in. Of two refusals with one code the first is kept, which only a scan's refusal
  * kinds could tell apart, and a scan refuses only as `unsupported` (Lean's `leastRefusal`). Generic over the refusal's
- * form, so the hosted driver orders its chains' refusals by this one rule.
+ * form for the hosted driver, which reaches it as `publicationRefusal`.
  */
 export function leastRefusal<R>(refusals: readonly R[], code: (refusal: R) => string | null): R | null {
   const request = refusals.find((refusal) => code(refusal) === null);
