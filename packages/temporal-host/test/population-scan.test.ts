@@ -321,7 +321,7 @@ function scriptedScan(pages: number, budget: number, start: number, mayRoll: boo
       held -= bytes;
     }
   };
-  const run = { holding, room: (bytes: number) => held + used + bytes <= budget, mayRoll: () => mayRoll, silent: () => [], ahead: () => [snapshotAction(0)] };
+  const run = { holding, room: (bytes: number) => held + used + bytes <= budget, mayRoll: () => mayRoll, silent: () => ({ silent: [] }), ahead: () => [snapshotAction(0)] };
   return { read, readers, run };
 }
 

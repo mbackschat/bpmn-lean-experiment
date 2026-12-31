@@ -13,10 +13,11 @@
  */
 import { canonicalBytes } from "./capacity.js";
 import type { Action } from "./population.js";
-import { isCount, isRecord, type Attempt } from "./population-attempt.js";
+import { isCount, isRecord, type NotingAttempt } from "./population-attempt.js";
 import { bothLost, mostLost, type AskedDeployments, type LostDeployments } from "./population-lost.js";
-import { scanPageBytes, scanReceivers, unpackScanAnswer } from "./population-scan.js";
+import { scanPageBytes, scanReceivers, unpackScanAnswer, widestPassedOver } from "./population-scan.js";
 import { openShardsBytes } from "./population-shards.js";
+import { bothPassed, type AskedInstances, type PassedOver, type Silent } from "./population-silent.js";
 import { isSnapshotPlace, type SnapshotCursor, type SnapshotPage, type SnapshotPlace } from "./population-snapshot.js";
 
 type SnapshotAction = Extract<Action, { readonly kind: "scanSnapshot" }>;
@@ -25,7 +26,7 @@ type SnapshotAction = Extract<Action, { readonly kind: "scanSnapshot" }>;
 export type ThrownSignal = Pick<SnapshotAction, "lookup" | "address" | "variables" | "emitter">;
 
 /** Which of `signals`, in the order the cascade takes them, reaches a receiver first, and which one. */
-export interface ClosingRequest {
+export interface ClosingRequest extends Pick<Silent, "lately"> {
   readonly population: string;
   readonly deployments: readonly number[];
   readonly signals: readonly ThrownSignal[];
@@ -38,10 +39,12 @@ export interface ClosingAnswer {
   readonly first: SnapshotPage["answer"] | null;
   /** The deployments of the Signal that could not ask the most of them (`mostLost`). */
   readonly lost: LostDeployments | null;
+  /** The instances that were passed over for any of the Signals; left out for none. */
+  readonly passedOver?: PassedOver;
 }
 
-/** How far a closing read came: the next page of the Signal `passed`, how far that came, and the lost deployments of its pages so far. */
-export interface ClosingPlace {
+/** How far a closing read came: the next page of the Signal `passed`, how far that came, the lost deployments of its pages so far, and the instances passed over by then. */
+export interface ClosingPlace extends AskedInstances {
   readonly passed: number;
   readonly from: SnapshotCursor | null;
   readonly asked: AskedDeployments;
@@ -52,27 +55,31 @@ export interface ClosingPlace {
 /** Whether `left` has the shape of such a place of `request` (`isSnapshotPlace`). */
 export const isClosingPlace = ({ signals }: ClosingRequest) => (left: unknown): left is ClosingPlace =>
   isRecord(left) && isCount(left["passed"]) && left["passed"] <= signals.length && isRecord(left["asked"]) &&
-  (left["from"] === null || isRecord(left["from"])) && (left["lost"] === null || isRecord(left["lost"])) && (left["page"] === null || isSnapshotPlace(left["page"]));
+  (left["from"] === null || isRecord(left["from"])) && (left["lost"] === null || isRecord(left["lost"])) && (left["page"] === null || isSnapshotPlace(left["page"])) &&
+  (left["passedOver"] === undefined || isRecord(left["passedOver"]));
 
 /**
  * The first receiver of `request`'s Signals, read page by page with `page`, a snapshot that wants one receiver. The place
  * is left within a page and after it.
  */
 export async function firstReceiver(request: ClosingRequest,
-  page: (action: SnapshotAction, from: SnapshotCursor | null, attempt: Attempt<SnapshotPlace>) => Promise<SnapshotPage>,
-  { left, leave }: Attempt<ClosingPlace>): Promise<ClosingAnswer> {
+  page: (action: SnapshotAction, from: SnapshotCursor | null, lately: boolean, attempt: NotingAttempt<SnapshotPlace>) => Promise<SnapshotPage>,
+  { left, leave, note }: NotingAttempt<ClosingPlace>): Promise<ClosingAnswer> {
   let { passed, from, asked, lost, page: begun }: ClosingPlace = left ?? { passed: 0, from: null, asked: {}, lost: null, page: null };
+  let over: AskedInstances = left?.passedOver === undefined ? {} : { passedOver: left.passedOver };
+  const at = (page: SnapshotPlace | null): ClosingPlace => ({ passed, from, asked, lost, page, ...over });
   while (passed < request.signals.length) {
     const { answer, next } = await page({ kind: "scanSnapshot", ...request.signals[passed]!, deployments: request.deployments, reach: 0 }, from,
-      { left: begun, leave: (place) => { leave({ passed, from, asked, lost, page: place }); } });
+      request.lately === true || over.passedOver !== undefined, { left: begun, leave: (place) => { leave(at(place)); }, note: (place) => { note(at(place)); } });
     begun = null;
     asked = bothLost(asked, answer);
-    if (scanReceivers(unpackScanAnswer(answer)) > 0) return { passed, first: answer, lost: mostLost(lost, asked) };
+    over = bothPassed(over, answer);
+    if (scanReceivers(unpackScanAnswer(answer)) > 0) return { passed, first: answer, lost: mostLost(lost, asked), ...over };
     if (next === null) [passed, from, asked, lost] = [passed + 1, null, {}, mostLost(lost, asked)];
     else from = next;
-    leave({ passed, from, asked, lost, page: null });
+    leave(at(null));
   }
-  return { passed, first: null, lost };
+  return { passed, first: null, lost, ...over };
 }
 
 /** The bytes of Signals one part holds: with a chain's carry more, which the widest Signal takes, below the 2 MB of a payload. */
@@ -103,22 +110,24 @@ export function closingParts(signals: readonly ThrownSignal[]): readonly (readon
 /** What the requests of a closing read of `signals` record, and the answers of its parts that hold no receiver. */
 export function closingBytes(population: string, deployments: readonly number[], signals: readonly ThrownSignal[]): number {
   if (signals.length === 0) return 0;
-  const shell = canonicalBytes({ population, deployments: [], signals: [] }) + openShardsBytes + bytesOf(deployments) + emptyAnswerBytes();
+  const shell = canonicalBytes({ population, deployments: [], signals: [], lately: true } satisfies ClosingRequest) + openShardsBytes + bytesOf(deployments) + emptyAnswerBytes();
   return closingParts(signals).length * shell + signals.reduce((total, signal) => total + bytesOf(signal) + 1, 0);
 }
 
 const emptyAnswerBytes = (): number => canonicalBytes({ passed: Number.MAX_SAFE_INTEGER, first: null,
-  lost: { count: Number.MAX_SAFE_INTEGER, first: Number.MAX_SAFE_INTEGER } } satisfies ClosingAnswer);
+  lost: { count: Number.MAX_SAFE_INTEGER, first: Number.MAX_SAFE_INTEGER } } satisfies ClosingAnswer) + widestPassedOver;
 
-/** The closing read of `signals`, part after part until one holds a receiver. */
-export async function closed(population: string, deployments: readonly number[], signals: readonly ThrownSignal[],
+/** The closing read of `signals`, part after part until one holds a receiver; `lately` as a look is told it (`Silent`). */
+export async function closed(population: string, deployments: readonly number[], signals: readonly ThrownSignal[], lately: boolean,
   read: (request: ClosingRequest) => Promise<ClosingAnswer>): Promise<ClosingAnswer> {
   let [passed, lost]: [number, LostDeployments | null] = [0, null];
+  let over: AskedInstances = {};
   for (const part of closingParts(signals)) {
-    const answer = await read({ population, deployments, signals: part });
+    const answer = await read({ population, deployments, signals: part, ...lately || over.passedOver !== undefined ? { lately: true } : {} });
     passed += answer.passed;
     lost = mostLost(lost, answer.lost === null ? {} : { lost: answer.lost });
-    if (answer.first !== null) return { passed, first: answer.first, lost };
+    over = bothPassed(over, answer);
+    if (answer.first !== null) return { passed, first: answer.first, lost, ...over };
   }
-  return { passed, first: null, lost };
+  return { passed, first: null, lost, ...over };
 }

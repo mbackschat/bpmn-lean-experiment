@@ -133,7 +133,7 @@ test("two versions that failed at one Event are two lines that can be told apart
 test("a corrected version is advised only where a step of the Process failed, not where its name, its version or an operator was the cause", () => {
   const advised = (...reasons: readonly SignalFailureReason[]) => render(FailedSignalsSection, saying({ failedSignals: reasons.map((reason) => failed({ last: new Date().toISOString(), receiver: beginning, reason })) }))
     .includes("deploy a corrected version, so that the next Signal starts it");
-  const outside = [SignalFailureReason.InstanceFull, SignalFailureReason.NoIdentity, SignalFailureReason.VersionLost, SignalFailureReason.EndedFromOutside];
+  const outside = [SignalFailureReason.InstanceFull, SignalFailureReason.NoIdentity, SignalFailureReason.VersionLost, SignalFailureReason.EndedFromOutside, SignalFailureReason.NoAnswer];
   for (const reason of Object.values(SignalFailureReason)) assert.equal(advised(reason), !outside.includes(reason as typeof outside[number]), reason);
   assert.equal(advised(...outside), false);
   assert.equal(advised(SignalFailureReason.NoIdentity, SignalFailureReason.DataMissing), true);
@@ -169,6 +169,18 @@ test("a lost version that a Signal could not ask is told as a Process that may n
   const html = render(FailedSignalsSection, saying({ failedSignals: [failed({ last: new Date().toISOString(), elementId: null, process: null, reason: SignalFailureReason.VersionLost, receiver: { kind: "mayStart" } })] }));
   for (const text of ["A Process whose version the engine lost may not have been started", "which Signals start that Process", "Everybody else was reached", "Deploy it again, so that later Signals start it"]) assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /was left waiting|was not started|These pages cannot change its data/u);
+});
+
+test("an instance that did not answer is told as one that may have missed the Signal, with how long the engine asks and what helps", () => {
+  const line = (over: Parameters<typeof failed>[0] = {}) => failed({ last: new Date().toISOString(), elementId: null, process: null, reason: SignalFailureReason.NoAnswer, receiver: { kind: "mayWait", instance }, ...over });
+  const html = render(FailedSignalsSection, saying({ failedSignals: [line({ count: 3 })] }), () => undefined);
+  for (const text of ["Open Process instance order-1", "did not answer and may have missed it", "nobody knows whether it waited for it", "for at least ten minutes, longer if there are many", "gives up others after two failed attempts for an hour",
+    "An instance with nothing wrong can be among them", "broken instances beside it took the time", "counts how often an instance was left out", "names the last one alone", "these pages cannot tell the others", "it needs the Signal once more", "3 times since", "The instance did not answer the engine in time",
+    "Nothing sends the Signal again", "a Process that it starts begins once more as well"]) assert.ok(html.includes(text), text);
+  assert.doesNotMatch(html, /was left waiting|was not started|These pages cannot change its data|The version named here/u);
+  assert.ok(render(FailedSignalsSection, saying({ failedSignals: [line({ receiver: { kind: "mayWait", instance: null } })] })).includes("An instance that the platform cannot name did not answer"));
+  const note = renderToStaticMarkup(createElement(SignalFailureNotes, { view: saying({ failedSignals: [line()] }), processInstanceId: "order-1" })).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");
+  for (const text of ["a Signal from <code>invoice-7</code> may have been for this instance and changed nothing. The instance did not answer", "The Incidents page tells what can be done"]) assert.ok(note.includes(text), note);
 });
 
 test("the page of an instance tells of a failed Signal that names it, and of none that names another one or a start", (context) => {

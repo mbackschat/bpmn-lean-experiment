@@ -101,6 +101,8 @@ export const SignalFailureReason = {
   VersionLost: "versionLost",
   /** The new instance was ended in the engine before it took a step. */
   EndedFromOutside: "endedFromOutside",
+  /** The instance gave the engine no answer in time, so nobody knows whether it waited for the Signal. */
+  NoAnswer: "noAnswer",
   /** Anything else that a step after the Event failed with. */
   StepFailed: "stepFailed",
 } as const;
@@ -109,8 +111,9 @@ export type SignalFailureReason = typeof SignalFailureReason[keyof typeof Signal
 
 /**
  * A cause for which Signals of instances failed at the Event `elementId`: the instance that waited there waits on, or the
- * Process that it starts was not started. Whoever threw them went on and was told nothing. `elementId` is `null` for a
- * Process that may have had to start alone: the engine lost its version, so nobody knows which Signals start it.
+ * Process that it starts was not started. Whoever threw them went on and was told nothing. `elementId` is `null` alone for a
+ * Process that may have had to start, since the engine lost its version and nobody knows which Signals start it, and for an
+ * instance that may have waited, since it gave the engine no answer.
  */
 export type PublicFailedSignal = DeepReadonly<{
   elementId: string | null;
@@ -122,7 +125,7 @@ export type PublicFailedSignal = DeepReadonly<{
   first: string;
   last: string;
   /** The last of them; its instance is `null` where the platform has no record of it, and its Process where the engine did not keep the name. */
-  receiver: { kind: "waits"; instance: PublicProcessInstanceIdentity | null } | { kind: "start"; processId: string | null } | { kind: "mayStart" };
+  receiver: { kind: "waits" | "mayWait"; instance: PublicProcessInstanceIdentity | null } | { kind: "start"; processId: string | null } | { kind: "mayStart" };
   /** The instance whose Signal the last one failed at, `null` where the platform has no record of it. */
   sender: PublicProcessInstanceIdentity | null;
 }>;
@@ -312,7 +315,9 @@ function decodeFailedSignal(value: unknown, label: string): PublicFailedSignal {
   if (last < first) throw new TypeError(`${label}.last must not be before its first`);
   const receiver = decodeSignalReceiver(readOwn(value, "receiver"), `${label}.receiver`);
   const elementId = readOwn(value, "elementId");
-  if ((elementId === null) !== (receiver.kind === "mayStart")) throw new TypeError(`${label}.elementId must be missing for a version alone that the engine lost`);
+  if ((elementId === null) !== (receiver.kind === "mayStart" || receiver.kind === "mayWait")) {
+    throw new TypeError(`${label}.elementId must be missing for a version that the engine lost and an instance that gave no answer alone`);
+  }
   return {
     elementId: elementId === null ? null : requireString(elementId, `${label}.elementId`), process: decodeProcessVersion(readOwn(value, "process"), `${label}.process`), reason, first, last,
     count: requirePositiveSafeInteger(readOwn(value, "count"), `${label}.count`),
@@ -330,16 +335,17 @@ function decodeProcessVersion(value: unknown, label: string): PublicFailedSignal
 
 function decodeSignalReceiver(value: unknown, label: string): PublicFailedSignal["receiver"] {
   requireObject(value, label);
-  if (readOwn(value, "kind") === "waits") {
+  const kind = readOwn(value, "kind");
+  if (kind === "waits" || kind === "mayWait") {
     requireExactKeys(value, label, ["instance", "kind"]);
-    return { kind: "waits", instance: decodeNamed(readOwn(value, "instance"), `${label}.instance`) };
+    return { kind, instance: decodeNamed(readOwn(value, "instance"), `${label}.instance`) };
   }
-  if (readOwn(value, "kind") === "mayStart") {
+  if (kind === "mayStart") {
     requireExactKeys(value, label, ["kind"]);
     return { kind: "mayStart" };
   }
   requireExactKeys(value, label, ["kind", "processId"]);
-  if (readOwn(value, "kind") !== "start") throw new TypeError(`${label}.kind is not public`);
+  if (kind !== "start") throw new TypeError(`${label}.kind is not public`);
   const processId = readOwn(value, "processId");
   return { kind: "start", processId: processId === null ? null : requireString(processId, `${label}.processId`) };
 }

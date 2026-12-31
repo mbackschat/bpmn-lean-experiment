@@ -170,6 +170,8 @@ function argumentBytes(frame: IngressFrame, carriedBytes: number): number {
     rolloverEvents: canonicalBytes(frame.rolloverEvents),
     continuationBytes: canonicalBytes(loweredContinuation(frame)),
     historyBytes: canonicalBytes(loweredHistory(frame.historyBytes)),
+    // Counted whether or not the Run has one to tell, so that no silence takes the room of what was admitted.
+    silentMs: canonicalBytes(Number.MAX_SAFE_INTEGER),
     carried: carriedBytes,
   });
 }

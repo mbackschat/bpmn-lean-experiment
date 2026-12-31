@@ -23,7 +23,7 @@ export interface NotingAttempt<Place> extends Attempt<Place> {
 }
 
 /** An attempt that has all the time it needs, as a reader without an Activity has. */
-export const unhurried = <Place>(): Attempt<Place> => ({ left: null, leave: () => undefined });
+export const unhurried = <Place>(): NotingAttempt<Place> => ({ left: null, leave: () => undefined, note: () => undefined });
 
 /**
  * The Workflows one step asks side by side. The Worker's native connection ends a call after 30 s

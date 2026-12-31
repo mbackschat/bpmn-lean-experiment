@@ -29,7 +29,7 @@ import type { OwedEmit } from "./population-contract.js";
 import { firstHeld, firstSettled, heldCommand, lookedUpRecord, repeated, type CommandRecord, type SettledCommand, type Unrecorded } from "./population-record.js";
 import type { ShardCount } from "./population-registration.js";
 import { noShards, shardLostCode, type OpenShards } from "./population-shards.js";
-import { receiverUnansweredCode } from "./population-silent.js";
+import { receiverUnansweredCode, type AskedInstances } from "./population-silent.js";
 import type { RegistryLookup } from "./population-registry.js";
 import { scanReceivers, unpackScanAnswer } from "./population-scan.js";
 import { noNotices, withCutSignals, withFailedSignal, type SignalNotices } from "./signal-notices.js";
@@ -401,7 +401,7 @@ export type Answer =
   /** The first receiver of a cascade whose snapshot that budget cut short, over every Signal it had still to look up. */
   | { readonly kind: "closed" } & ClosingAnswer;
 
-export interface SignalScan extends AskedDeployments {
+export interface SignalScan extends AskedDeployments, AskedInstances {
   readonly kind: "signalScan";
   readonly chains: readonly ChainSignals[];
   readonly starts: readonly DeploymentSignals[];
@@ -800,6 +800,16 @@ function withUnasked<M>(state: IngressState<M>, senderId: string | null, { lost 
     atMs: inFlight(state).atMs, senderId, receiver: { kind: "mayStart" } }) };
 }
 
+/**
+ * `state` with the Signal of the instance `senderId` among its notices if its look passed over instances that did not answer.
+ * Whether any of them waited for it nobody knows, so their step is not told either.
+ */
+function withPassedOver<M>(state: IngressState<M>, senderId: string | null, { passedOver }: AskedInstances): IngressState<M> {
+  if (passedOver === undefined || senderId === null) return state;
+  return { ...state, notices: withFailedSignal(state.notices, { deploymentId: null, elementId: null, code: receiverUnansweredCode,
+    atMs: inFlight(state).atMs, senderId, receiver: { kind: "mayWait", processInstanceId: passedOver.instanceId }, times: passedOver.count }) };
+}
+
 /** The action a fan-out needs next, or the finished item; `limit` is the most its answer may grow the ingress. */
 function fanOutAction<P, S, M>(port: PopulationPort<P, S, M>, held: IngressState<M>, limit: number): readonly [IngressState<M>, Action | null] {
   let state = held;
@@ -971,7 +981,7 @@ const unreachedScans: ReadonlySet<Phase<unknown>["kind"]> = new Set(["messageSca
  * at the receiver it would reach first. The `passed` Signals before that receiver's reach nobody; without `first` none of
  * those it had still to look up does, and it stops at the next receiver it already held, or ended if it held none.
  */
-function closedCascade<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, { passed, first, lost }: ClosingAnswer): IngressState<M> {
+function closedCascade<P, S, M>(port: PopulationPort<P, S, M>, state: IngressState<M>, { passed, first, lost, ...over }: ClosingAnswer): IngressState<M> {
   const phase = inFlight(state).phase;
   if (phase.kind !== "fanOut") throw new TypeError(`a ${phase.kind} step is no cascade`);
   // The cascade would ask for the same snapshot again without end.
@@ -980,8 +990,9 @@ function closedCascade<P, S, M>(port: PopulationPort<P, S, M>, state: IngressSta
   let machine = stopped.machine;
   for (let index = 0; index < passed; index += 1) machine = port.fanOutSnapshot(machine, []);
   const asked = lost === null ? {} : { lost };
-  // Which of the Signals it looked up lacked the most the read does not tell; the one in turn stands for them.
-  const noted = withUnasked(state, port.fanOutThrown(phase.machine)[0]?.emitter ?? null, asked);
+  // Which of the Signals it looked up lacked the most or passed instances over the read does not tell; the one in turn stands for them.
+  const senderId = port.fanOutThrown(phase.machine)[0]?.emitter ?? null;
+  const noted = withPassedOver(withUnasked(state, senderId, asked), senderId, over);
   if (first === null) return withPhase(noted, snapshotTaken(port, noted, stopped, machine, asked));
   const found = unpackScanAnswer(first);
   if (found.kind !== "signalScan") throw new TypeError("a snapshot answers a Signal scan");
@@ -1161,7 +1172,7 @@ function answered<P, S, M>(port: PopulationPort<P, S, M>, frame: IngressFrame, s
     case "fanOut": {
       const next = port.fanOutNext(phase.machine);
       if (next.kind === "snapshot" && given.kind === "signalScan") {
-        const [snapshot, read] = signalSnapshot(port, withUnasked(state, next.emitter, given), given, true);
+        const [snapshot, read] = signalSnapshot(port, withPassedOver(withUnasked(state, next.emitter, given), next.emitter, given), given, true);
         return withPhase(read, snapshotTaken(port, read, phase, port.fanOutSnapshot(phase.machine, snapshot), given));
       }
       if (next.kind !== "reach" || given.kind !== "reached") break;

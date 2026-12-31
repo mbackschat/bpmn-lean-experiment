@@ -86,6 +86,7 @@ async function run({ population: name, receivers, throws, wide = 0, used, waits 
       lookup: async (_shard, after) => ({ chains: waiting !== undefined && after === null ? [[`w-${waiting}`, waiting]] : [], more: false }),
       chain: async (workflowId) => ({ workflowId, instanceId: waiting!, refusesVariables: false, receivers: packReceivers(receiversOf(waiting!) as unknown as readonly JsonValue[]) }),
       deployment: async (deploymentId) => ({ deploymentId, receivers: [], refusesVariables: false, summary: null }),
+      ranOut: () => false,
     }, action.deployments.slice(0, asks), from, want);
   };
   const readers = {
@@ -211,10 +212,12 @@ test("a read of more than one Activity's request may hold goes in parts, in orde
   const found = { kind: "signalScan", chains: [], starts: [] } as const;
   const lost = { count: 2, first: 1 };
   let recorded = 0;
+  const told: unknown[] = [];
   const read = (answers: readonly import("../src/population-closing.ts").ClosingAnswer[]) => {
     let asked = 0;
-    return closed("P", deployments, wide, async (request) => {
+    return closed("P", deployments, wide, false, async (request) => {
       const answer = answers[asked]!;
+      told.push(request.lately);
       asked += 1;
       const bytes = canonicalBytes(request);
       assert.ok(bytes < 2_000_000, `${String(bytes)} B in one payload`);
@@ -222,8 +225,11 @@ test("a read of more than one Activity's request may hold goes in parts, in orde
       return answer;
     }).then((answer) => [asked, answer]);
   };
-  assert.deepEqual(await read([{ passed: 3, first: null, lost: { count: 1, first: 3 } }, { passed: 3, first: null, lost }, { passed: 3, first: null, lost: null }]),
-    [3, { passed: 9, first: null, lost }]);
+  // Instances passed over for any of the Signals are counted together, and the last is named by names as wide as any.
+  const over = (count: number, name: string) => ({ passedOver: { count, workflowId: name.repeat(1_000), instanceId: name.repeat(1_024) } });
+  assert.deepEqual(await read([{ passed: 3, first: null, lost: { count: 1, first: 3 }, ...over(2, "\u0001") }, { passed: 3, first: null, lost, ...over(1, "\u0002") },
+    { passed: 3, first: null, lost: null, ...over(1, "\u0003") }]), [3, { passed: 9, first: null, lost, ...over(4, "\u0003") }]);
+  assert.deepEqual(told, [undefined, true, true], "from the first one on nobody is waited for as long");
   const held = closingBytes("P", deployments, wide);
   assert.ok(recorded <= held && recorded > held - 1_000, `${String(recorded)} B recorded of ${String(held)} B held`);
   assert.deepEqual(await read([{ passed: 3, first: null, lost: null }, { passed: 1, first: found, lost: null }]), [2, { passed: 4, first: found, lost: null }]);
