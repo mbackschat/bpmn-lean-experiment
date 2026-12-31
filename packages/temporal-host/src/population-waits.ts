@@ -21,7 +21,7 @@ export enum WaitEnd {
 export const waitEnds: Readonly<Record<Action["kind"], WaitEnd>> = {
   readRecord: WaitEnd.NoInstance,
   writeRecord: WaitEnd.NoInstance,
-  // Its history tells what it threw (`thrownBy`), but for a hand-off that a refused delivery named and no offer did: that waits for the instance.
+  // Its history tells what it threw (`thrownBy`), but for a hand-off that a refused delivery named and no offer did: that waits for the instance, which operators hear after two minutes (`silent-places.ts`).
   readIntents: WaitEnd.NoInstance,
   // A Signal, which the server takes for the chain.
   settleEmit: WaitEnd.NoInstance,

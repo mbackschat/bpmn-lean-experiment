@@ -90,7 +90,7 @@ import { answerIn } from "./chain-candidate.js";
 import { populationPort, readFailure } from "./population-port.js";
 import { TimerVerdictKind, type JsonValue, type ReachOutcome } from "./port.js";
 import { populationStartMemo } from "./process-port.js";
-import type { ReadPlaces } from "./run-history.js";
+import type { HistoryPlace, ReadPlaces } from "./run-history.js";
 import { judgedDeployment } from "./run-verdict.js";
 import { timerDates } from "./timer-dates.js";
 import { updatesSpent } from "./transmissions.js";
@@ -691,12 +691,19 @@ async function continued<Place, Answer>(clock: () => number, readable: (left: un
   }
 }
 
-/** The places an Activity's attempts leave for the next one in their heartbeats, which the server keeps. Each ends itself as a page's does (`continued`). */
-function heartbeats(clock: () => number): ReadPlaces {
+/** How far the history of an instance was read for the Signals it threw, and the instance once neither it nor its history told them, for whoever looks from outside (`silent-places.ts`). */
+type IntentsPlace = Partial<HistoryPlace> & { readonly workflowId?: string; readonly seenMs?: number };
+
+/** The places the attempts of `readPopulationIntents` leave for the next one in their heartbeats, which the server keeps. Each ends itself as a page's does (`continued`). */
+function intentsPlaces(clock: () => number): ReadPlaces & { readonly left: IntentsPlace; readonly unanswered: (workflowId: string) => void } {
   const context = Context.current();
   const begun = clock();
-  return { left: context.info.heartbeatDetails, leave: (place) => {
-    context.heartbeat(place);
+  const { heartbeatDetails, currentAttemptScheduledTimestampMs: seenMs } = context.info;
+  const left: IntentsPlace = isRecord(heartbeatDetails) ? heartbeatDetails : {};
+  let place = left;
+  const note = (more: IntentsPlace): void => { context.heartbeat(place = { ...place, ...more }); };
+  return { left, unanswered: (workflowId) => { note({ workflowId, seenMs }); }, leave: (read) => {
+    note(read);
     unlessCancelled();
     if (halfGone(clock, begun)) throw goesOnInNext();
   } };
@@ -906,15 +913,32 @@ export function createPopulationActivities(clock: () => number = () => performan
       return ofClosed(await recordedStart(client, workflowId) ?? { kind: "identityInUse" });
     },
     readPopulationIntents: async (request) => {
-      const { client, info } = Context.current();
-      const handle = client.workflow.getHandle(request.workflowId);
-      const places = heartbeats(clock);
-      return unlessAbsent(client, request.workflowId, async () => {
-        const held = await thrownBy(client, { workflowId: request.workflowId, askedMs: info.scheduledTimestampMs, reading: places.left != null },
-          async () => await readPages((from) => handle.query(pendingIntentsQuery, request.revision, from)) as HeldIntents | null,
-          (run) => intentsRecorded(run, request.revision, places), historyRead(request.workflowId));
-        return held === null || await settledSinceClosed(client, request) ? null : held;
-      });
+      const { client, info, log, cancellationSignal } = Context.current();
+      const { workflowId, revision } = request;
+      const handle = client.workflow.getHandle(workflowId);
+      const places = intentsPlaces(clock);
+      let silence: unknown;
+      try {
+        const told = await unlessAbsent(client, workflowId, async () => {
+          const held = await thrownBy(client, { workflowId, askedMs: info.scheduledTimestampMs, reading: places.left.runId !== undefined },
+            async () => {
+              try {
+                return await readPages((from) => handle.query(pendingIntentsQuery, revision, from)) as HeldIntents | null;
+              } catch (error) {
+                silence = error;
+                throw error;
+              }
+            }, (run) => intentsRecorded(run, revision, places), historyRead(workflowId));
+          return { owed: held === null || await settledSinceClosed(client, request) ? null : held };
+        });
+        // Nobody can read them any more, and whoever threw them went on long ago, so only this line tells of it.
+        if (told === null) log.warn("Temporal holds an instance no more whose Signals were to be delivered; any not delivered before are lost", { workflowId, revision });
+        return told?.owed ?? null;
+      } catch (error) {
+        // The Query's own failure is thrown only where the history did not tell the Signals either (`thrownBy`), so the instance alone can.
+        if (error === silence && !cancellationSignal.aborted) places.unanswered(workflowId);
+        throw error;
+      }
     },
     settlePopulationEmit: async (request) => {
       const { client } = Context.current();

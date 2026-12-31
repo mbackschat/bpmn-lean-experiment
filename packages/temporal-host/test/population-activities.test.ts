@@ -19,6 +19,7 @@ import { overQueryService, type QueryAnswer, type ServedQuery } from "./fixtures
 
 const { createPopulationActivities, pageContinues } = await import(new URL("../dist/population-activities.js", import.meta.url).href) as
   typeof import("../src/population-activities.ts");
+const { silentIn } = await import(new URL("../dist/silent-places.js", import.meta.url).href) as typeof import("../src/silent-places.ts");
 const { textPage } = await import(new URL("../dist/capacity.js", import.meta.url).href) as typeof import("../src/capacity.ts");
 const { deliveryUpdateId, deploymentWorkflowId, keyShardWorkflowId, registryShardWorkflowId } = await import(new URL("../dist/population-address.js", import.meta.url).href) as
   typeof import("../src/population-address.ts");
@@ -510,11 +511,22 @@ test("the Signals of a last Run's commit are read from their first offer backwar
   assert.deepEqual([nothing.answer, nothing.pages, nothing.asked], [failures[0], [0, 1, 2, 3], 1]);
   const again = await attempt(nothing.places.at(-1), { read: silent });
   assert.deepEqual([again.answer, again.pages, again.asked], [failures[0], [3], 1]);
+  // Nothing but the instance can tell then, so an operator hears which one it is, also while the next attempt still reads.
+  const { workflowId } = requests.readPopulationIntents;
+  const namedBy = (places: readonly unknown[], nowMs = 1) => places.map((place) => silentIn("readPopulationIntents", place, nowMs)?.workflowId ?? null);
+  assert.deepEqual([namedBy(nothing.places), namedBy(again.places)], [[null, null, null, workflowId], [workflowId]]);
+  assert.deepEqual(namedBy(nothing.places, 3_600_000), [null, null, null, null], "nobody asked it for an hour");
+  assert.deepEqual([...namedBy(whole.places), ...namedBy(cut.places)].filter((name) => name !== null), [], "one whose history tells what it threw is not named");
+  const reading = await attempt(nothing.places.at(-1), { read: [startedWith(byCaller), completed, ...Array.from({ length: 6 }, () => ({}))], until: 1 });
+  assert.deepEqual(namedBy(reading.places), [workflowId]);
+  const { answer, asked: queries } = await attempt({ workflowId, seenMs: 1 });
+  assert.deepEqual([answer, queries], [held, 1], "a name is no place in the history, so the instance is asked first");
 });
 
 // The server keeps a Signal that comes during a Workflow Task out of the history until that Task ends (Server 1.31.2, `closeTransactionPrepareEvents`).
 test("the history of a chain whose Workflow Task began before the ingress asked is read once that Task ended, since the settlement may have come meanwhile", async () => {
   const taskStates = { scheduled: 1, started: 2 };
+  const left: unknown[] = [];
   const read = (state: number, startedMs: number) => {
     const client = closedChain({ lastRun: new Map(), ledger: { get: () => { throw failures[0]!; } } as unknown as ReadonlyMap<string, unknown> }, "RUNNING");
     const { getHandle } = client.workflow;
@@ -523,9 +535,12 @@ test("the history of a chain whose Workflow Task began before the ingress asked 
       describe: async () => ({ ...await getHandle(workflowId).describe(), raw: { pendingWorkflowTask: { state, startedTime: state === taskStates.started ? startedTime : null } } }) }) });
     Object.assign(client.workflowService, { getWorkflowExecutionHistory: async () => ({ history: { events: [startedWith(handed), completed] }, nextPageToken: null }),
       getWorkflowExecutionHistoryReverse: async () => ({ history: { events: [completed] }, nextPageToken: null }) });
-    return new MockActivityEnvironment({ scheduledTimestampMs: 10_500 }, { client }).run(createPopulationActivities().readPopulationIntents, requests.readPopulationIntents);
+    const environment = new MockActivityEnvironment({ scheduledTimestampMs: 10_500 }, { client });
+    environment.on("heartbeat", (place: unknown) => { left.push(place); });
+    return environment.run(createPopulationActivities().readPopulationIntents, requests.readPopulationIntents);
   };
   await assert.rejects(read(taskStates.started, 10_500), failures[0]);
+  assert.deepEqual(left, [{ workflowId: requests.readPopulationIntents.workflowId, seenMs: 1 }]);
   assert.deepEqual([await read(taskStates.started, 10_501), await read(taskStates.scheduled, 0)], [held, held]);
 });
 
@@ -560,6 +575,19 @@ test("a Query's failure is logged when the server's records answer in its place"
     logger: { log: silent, trace: silent, debug: silent, info: silent, warn, error: silent } as never });
   assert.deepEqual(await environment.run(createPopulationActivities().deliverInOrder, requests.deliverInOrder), alone(committed));
   assert.deepEqual(told, [["a closed chain answered no Query; the server's records of its last Run answer in its place", requests.deliverInOrder.workflowId, failure]]);
+});
+
+test("the log names an instance that Temporal removed before the ingress asked for its Signals, since they reach nobody", async () => {
+  const told: unknown[] = [];
+  const silent = () => undefined;
+  const absent = () => Promise.reject(new WorkflowNotFoundError("workflow not found", "chain", undefined));
+  const client = { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), options: { namespace: "default" },
+    workflow: { getHandle: () => ({ query: absent, describe: absent }) }, workflowService: { describeWorkflowExecution: () => Promise.reject(notHeld()) } } as unknown as Client;
+  const environment = new MockActivityEnvironment(undefined, { client,
+    logger: { log: silent, trace: silent, debug: silent, info: silent, warn: (message: string, about: Readonly<Record<string, unknown>>) => { told.push([message, about["workflowId"], about["revision"]]); }, error: silent } as never });
+  assert.equal(await environment.run(createPopulationActivities().readPopulationIntents, requests.readPopulationIntents), null);
+  const { workflowId, revision } = requests.readPopulationIntents;
+  assert.deepEqual(told, [["Temporal holds an instance no more whose Signals were to be delivered; any not delivered before are lost", workflowId, revision]]);
 });
 
 test("the log says which mark an instance had passed that refused a delivery, and nothing where the delivery came to nothing or failed by itself", async () => {

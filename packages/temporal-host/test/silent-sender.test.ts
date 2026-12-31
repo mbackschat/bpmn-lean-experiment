@@ -7,11 +7,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { PopulationStandCause, type PopulationStand } from "@bpmn-lean/temporal-host/host";
+
 import type { EmitRequest } from "../src/population-contract.ts";
 import { chainOf, hosted, reached, waitsAt } from "./fixtures/hosted-population.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
+const { PopulationClient } = await load("client") as typeof import("../src/client.ts");
 const { populationCapacity } = await load("population") as { populationCapacity: { ledger: number } };
 const { populationEmitUpdate } = await load("protocol") as typeof import("../src/protocol.ts");
 
@@ -24,6 +27,15 @@ const offered = ({ temporal }: World) => {
   const [, [request]] = temporal.run(R)!.scheduled.find(([name]) => name === "offerEmit") ?? assert.fail("R offered its Signals");
   return (request as EmitRequest).reference;
 };
+
+/** Why the population stands, as an operator hears it. */
+async function stands({ temporal }: World): Promise<readonly PopulationStand[]> {
+  let told: readonly PopulationStand[] | undefined;
+  void temporal.as("an operator", () => new PopulationClient(temporal.client(), "P", { scheduling: "external" as never, historyEventBudget: null }).standing())
+    .then((answered) => { told = answered.stands; });
+  await temporal.settle(() => told !== undefined, { limit: 2_000 });
+  return told ?? assert.fail("the population tells nothing of itself");
+}
 
 /** `R` throws a Signal and no Worker can replay it from the moment the ingress asks what it threw. */
 async function brokenOwing({ temporal, deliver, answer, holds }: World): Promise<void> {
@@ -58,7 +70,7 @@ test("so does one that an earlier Run of the instance threw", async () => {
 });
 
 // Nothing but a replay tells a hand-off that no offer brought, and to take it for none would lose its Signals.
-test("the ingress waits for a silent instance whose history does not tell what it threw, until a Worker can replay it", async () => {
+test("the ingress waits for a silent instance whose history does not tell what it threw, until a Worker can replay it, and an operator hears which one it is", async () => {
   const world = await hosted();
   const { temporal, publish, answer } = world;
   const { scheduled } = temporal.run(R)!;
@@ -67,8 +79,11 @@ test("the ingress waits for a silent instance whose history does not tell what i
   assert.ok(offers.length > scheduled.length);
   const behind = publish("behind", "Z");
   await assert.rejects(answer(behind), { name: "PopulationStandsError", code: "host.population.receiverUnanswered" });
+  const silent = (await stands(world)).find((stand) => stand.cause === PopulationStandCause.InstanceSilent);
+  assert.deepEqual([silent?.chain.workflowId, silent?.others], [R, 0]);
   temporal.mends(R);
   assert.deepEqual(reached(await answer(publish("behind", "Z"))), ["committed", "L", undefined]);
+  assert.deepEqual(await stands(world), []);
 });
 
 test("the refusal of a registration holds up nobody beside an instance that no Worker can replay, which halts once one can", async () => {

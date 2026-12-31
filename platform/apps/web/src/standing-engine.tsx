@@ -148,6 +148,8 @@ function Stand({ stand, openInstance }: Readonly<{ stand: PublicEngineStand; ope
       <p>
         If a Message from outside asks the instance, it waits as well, and is refused once the engine gives the instance up: send it again as a new one once the instance answers.
         If it is a Signal that an instance sent, it then goes to all others, and this page names the last instance that may have missed it.
+        There is one thing that the engine never gives up: Signals that the instance sent itself and that nobody else can name. If this page still names the same
+        instance alone after an hour, the platform’s backup and restore guide says what helps.
       </p>
       <p>
         If the present release cannot continue the instance, the log of the engine Worker says so. That happens where the release was changed and the engine kept with
