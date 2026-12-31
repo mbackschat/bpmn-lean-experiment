@@ -396,5 +396,6 @@ function messageRow() {
     workflow_id: text("workflow:described-publication"),
     intent_protocol: text("message-start-v1"),
     intent_sha256: "c".repeat(64),
+    business_key: null,
   };
 }
