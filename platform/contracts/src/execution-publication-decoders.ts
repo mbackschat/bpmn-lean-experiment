@@ -338,7 +338,7 @@ function requireState(value: unknown, processInstanceId: string, label: string):
     exact(wait, itemLabel, ["id", "definition", "input", "detail"]);
     requireOccurrenceId(readOwn(wait, "id"), `${itemLabel}.id`);
     const definition = readOwn(wait, "definition");
-    if (definition !== null) requirePublicJsonObject(definition, `${itemLabel}.definition`);
+    if (definition !== null) requireNonemptyString(readOwn(requirePublicJsonObject(definition, `${itemLabel}.definition`), "key"), `${itemLabel}.definition.key`);
     const input = readOwn(wait, "input");
     if (input !== null) requireNonemptyString(input, `${itemLabel}.input`);
     requireKinded(readOwn(wait, "detail"), `${itemLabel}.detail`);
