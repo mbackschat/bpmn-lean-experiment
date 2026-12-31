@@ -48,9 +48,9 @@ export const chainCapacity = {
   updatesPerRun: 1_500,
   /**
    * The Updates at which a Run turns its population away too (`populationFence`). The 100 that are left of the 2,000 Temporal
-   * takes (`history.maxTotalUpdates`) are for what ends the instance or withdraws an Activity under way, whoever sends it and at most 32, for a
-   * refused registration, the answer to a population start and a delivery that an earlier Run took and the ingress repeats:
-   * each few in a Run. A caller's repeat takes none of them, since it is turned away from `updatesPerRun` on.
+   * takes (`history.maxTotalUpdates`) are for what ends the instance or withdraws an Activity under way, whoever sends it and at most 32, for the
+   * answer to a population start and a delivery that an earlier Run took and the ingress repeats: each few in a Run. A
+   * caller's repeat takes none of them, since it is turned away from `updatesPerRun` on.
    */
   populationUpdatesPerRun: 1_900,
   /**

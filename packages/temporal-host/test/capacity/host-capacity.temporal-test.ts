@@ -744,10 +744,10 @@ test("standing: Temporal repeats a call the service refuses as invalid without a
   const parts = workerParts({ taskQueue: queue, effects: [], scriptTimeoutMs: 1_000 });
   const activities = parts.engine.activities as PopulationActivities;
   let refused = false;
-  // The server refuses an Update ID beyond `limit.maxIDLength`, and the Activity makes of it what it makes of any such refusal. A
-  // Workflow ID of that length is no such case: an Update to it never failed for good (Verify 52244615738).
+  // The server refuses a Signal beyond `limit.blobSize.error`, 2 MiB, and the Activity makes of it what it makes of any such refusal. A
+  // Workflow ID beyond `limit.maxIDLength` is no such case: an Update to it never failed for good (Verify 52244615738).
   const registerAtShard: PopulationActivities["registerAtShard"] = async (request) => {
-    if (refused) await activities.refuseRegistration({ workflowId: id, refusal: { revision: "1".repeat(2_000) as unknown as number, code: "host.population.registrationCapacity" } });
+    if (refused) await activities.refuseRegistration({ workflowId: id, refusal: { revision: "1".repeat(2 * 1_048_576) as unknown as number, code: "host.population.registrationCapacity" } });
     return activities.registerAtShard(request);
   };
   const connection = environment.nativeConnection;

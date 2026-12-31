@@ -128,7 +128,7 @@ A version holds the processes of other files that it calls, as they were when th
 
 ## If a stored history is damaged
 
-A failing disk, or rows deleted by hand, can damage the stored history of an instance. Nothing searches for that. The page of the instance and its export say that the history is not available as soon as somebody reads the damaged part, and never show it as right. They say the same for a short time where the history was not read yet, so look again after some minutes. A failing disk mostly shows itself as an error in the log of the PostgreSQL server, and a backup with `pg_dump` can then fail at the same place.
+A failing disk, or rows deleted by hand, can damage the stored history of an instance. Nothing searches for that. The page of the instance and its export say that the history is not available as soon as somebody reads the damaged part, and never show it as right. With the shared database the export is sent in parts: where only a later part is damaged, the download breaks off instead, and the reason is in the server's log. They say the same for a short time where the history was not read yet, so look again after some minutes. A failing disk mostly shows itself as an error in the log of the PostgreSQL server, and a backup with `pg_dump` can then fail at the same place.
 
 The instance itself runs on, with its tasks and incidents, since the engine does not need this history. You have two choices:
 
@@ -406,6 +406,31 @@ SELECT operations.settled_losses AS settled_for_operations, tasks.settled_losses
 FROM operations, tasks;
 COMMIT;
 ```
+
+## If the engine waits for one instance without an end
+
+The Incidents page names an instance that the engine waits for and that does not answer. If the page says that the instance does not confirm a Message, a Signal or its start, this section is not for you: go on [here](../platform/apps/server/README.md#an-instance-that-does-not-answer). Of the others the engine gives most up by itself, after at least ten minutes. It does not give up Signals that this instance sent itself and that only the instance can still name. To go on without them would lose them, and nobody would hear of it. Until this is settled nothing goes on for anybody: no Message, no Signal, no Timer start and no new deployment. It is rare, since the release has to change in the moment in which the instance sends.
+
+It is this case if the page still names the same instance, and no other beside it, after an hour, and the log of the engine Worker has the line “an instance does not say which Signals it threw; its history is read for them”. The line names the Workflow of the instance.
+
+1. **Let the release that the instance ran under before serve it once.** Stop all engine Workers of the present release first, then start those of the one before, and never run both at once. As soon as the page names the instance no more, its Signals are on their way, and you can change back in the same order. If the page says instead that the engine gave no answer, its server is newer than these Workers and cannot tell. Then look in Temporal: the Signals are on their way once the Workflow `runPopulationIngress` has no pending Activity `readPopulationIntents` any more. Nothing is lost so.
+2. **Only if that is not possible, delete the instance in Temporal.** What is lost for good: the instance with its open tasks and its history in Temporal, and the Signals that it still owes. Whoever waits for them goes on waiting. To terminate it is not enough, since the engine then still finds what is left of it and waits on. Delete no other Workflow, above all none of the engine's own, since [nothing takes their place](TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#what-the-ingress-says-of-itself).
+
+   - Take the Workflow ID from that line of the log, and the address and the Namespace that the engine Workers use. With TLS, an API key or Compose the commands need [a little more](../platform/apps/server/README.md#a-start-whose-outcome-stays-unknown).
+   - See that it is the instance that the page names, since the log can name others too. The page shows another ID: `temporal workflow describe --output json` with the options below tells it in the memo, as `processInstanceId`.
+   - The command asks once, `Delete Workflow "…"? y/N`. This is the last look at the Workflow ID: compare it with that line, and type `y` only if it is the same. Without a `y` nothing is deleted.
+
+   ```sh
+   temporal workflow delete --address ADDRESS --namespace NAMESPACE --workflow-id 'WORKFLOW ID'
+   ```
+
+   Temporal takes the order at once and carries it out later, mostly within a minute. It is done once this answers that the Workflow was not found:
+
+   ```sh
+   temporal workflow describe --address ADDRESS --namespace NAMESPACE --workflow-id 'WORKFLOW ID'
+   ```
+
+   The engine goes on within some minutes after that, and its log says that Temporal holds the instance no more. In Product 2 it is then one that [Temporal does not know](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-temporal-does-not-know), and can be released there.
 
 ## Timer starts
 
@@ -858,7 +883,7 @@ Then repeat [the block that puts back](#putting-the-backup-back).
 psql -X --dbname=postgres --set=ON_ERROR_STOP=1 --command="SELECT datname AS database, pg_size_pretty(pg_database_size(datname)) AS size FROM pg_database WHERE datname ~ '_(before|unfinished)_[0-9]{8}_[0-9]{6}\$' ORDER BY 1"
 ```
 
-PostgreSQL's own program [`dropdb`](https://www.postgresql.org/docs/18/app-dropdb.html) removes one of them for good. Give it one full name from this list, typed out, with the time in it. A name without a time is a database in use.
+PostgreSQL's own program [`dropdb`](https://www.postgresql.org/docs/18/app-dropdb.html) removes one of them for good, and does not ask before. Give it one full name from this list, typed out, with the time in it. A name without a time is a database in use.
 
 ### With Compose
 
@@ -1102,7 +1127,7 @@ docker compose exec -T temporal sh -c 'du -sh /var/lib/temporal/before_* /var/li
 docker compose exec -T postgresql sh -c 'du -sh /var/lib/postgresql/before_* /var/lib/postgresql/incoming_* || true'
 ```
 
-In `docker compose exec --user root postgresql`, `dropdb --username=bpmn_admin` with one full name removes a database and `rm -r` with one full path a folder; for the folders of Temporal it is `docker compose exec --user root temporal`. A database or a folder named here is in nobody's use, and everything else is.
+In `docker compose exec --user root postgresql`, `dropdb --username=bpmn_admin` with one full name removes a database and `rm -r` with one full path a folder, both without asking; for the folders of Temporal it is `docker compose exec --user root temporal`. A database or a folder named here is in nobody's use, and everything else is.
 
 ## When the disk is full
 

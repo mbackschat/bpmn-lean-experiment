@@ -4,14 +4,15 @@
  */
 import type { Client } from "@temporalio/client";
 import type { NativeConnection, WorkerOptions } from "@temporalio/worker";
+import { EvictionReason } from "@temporalio/worker/lib/replay";
 import type { Workflow } from "@temporalio/worker/lib/workflow/interface";
 import type { WorkflowCodecRunner } from "@temporalio/worker/lib/workflow-codec-runner";
 
 import { programAdmission } from "./admission-service.js";
 import { runEnd } from "./closed-chain.js";
 import { workflowType, type ProgramVerdict } from "./host-contract.js";
-import { GateEvent, RebuildGate, type Attempt, type Leave, type Rebuild } from "./rebuild-gate.js";
-import { programVerdict } from "./run-verdict.js";
+import { GateEvent, GivenBack, RebuildGate, type Attempt, type Leave, type Rebuild } from "./rebuild-gate.js";
+import { UnfitRelease, programVerdict } from "./run-verdict.js";
 import { DiscardableWorker } from "./sdk-worker.js";
 import { isServersNotFound } from "./status-detail.js";
 import type { OpenedWorker } from "./worker-group.js";
@@ -23,9 +24,85 @@ type Init = NonNullable<NonNullable<Activation["jobs"]>[number]["initializeWorkf
 /** How long opening waits for the first answer of the admission's process; a new one took about 0.1 s (2026-12-31). */
 const readyMs = 20_000;
 
+/** How far apart two lines on one Workflow and cause stand at least: its Task is repeated twice a minute at first, and fails the same way. */
+const toldAgainMs = 600_000;
+
+/** What the log says of a step that cannot be carried out: the Workflow and the kind of cause, never the error, whose message can hold a value of the instance. */
+export interface StepFault {
+  readonly workflowId: string;
+  readonly runId: string;
+  readonly cause: "this release cannot continue it" | "the step failed";
+}
+
+/** What ends a line or steers a terminal; `JSON.stringify` escapes only a part of it. */
+const unprintable = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
+
+/** The message itself holds the Workflow ID, since the SDK's logger spreads what stands beside it over further lines. A caller can have chosen the ID, so it is quoted. */
+export function faultLine({ workflowId, cause }: Pick<StepFault, "workflowId" | "cause">): string {
+  const quoted = JSON.stringify(workflowId).replace(unprintable, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return `The engine cannot carry out a step of the Workflow ${quoted}: ${cause}`;
+}
+
+/**
+ * Which Workflows fail at their step and were not merely given back, for the log. sdk-core writes of a failed Workflow Task at its first
+ * attempt alone (1.27.0, `worker/workflow/mod.rs`, `handle_activation_failed`), so nothing would name an instance that lost that one in
+ * the line of the rebuilds. At a first attempt both write: only the core's line has the error, and only this one the Workflow ID.
+ * The Worker itself can be at fault too, as where the check of programs does not run. A Run dropped as `FATAL` is not told: an
+ * answer too large for Temporal ends so, but so does each healthy Run while the server is away.
+ */
+export class StepFaults {
+  readonly #tell: (fault: StepFault) => void;
+  readonly #clock: () => number;
+  /** The Runs that are in memory or being built, and what their building threw. */
+  readonly #runs = new Map<string, Readonly<{ workflowId: string; threw?: unknown }>>();
+  readonly #toldMs = new Map<string, number>();
+
+  constructor(tell: (fault: StepFault) => void, clock: () => number) {
+    this.#tell = tell;
+    this.#clock = clock;
+  }
+
+  builds(workflowId: string, runId: string): void { this.#runs.set(runId, { workflowId }); }
+
+  threw(runId: string, threw: unknown): void {
+    const run = this.#runs.get(runId);
+    if (run !== undefined) this.#runs.set(runId, { ...run, threw });
+  }
+
+  /** The core lets go of a Run for `reason`, as it does after each failed attempt at a step. */
+  dropped(runId: string, reason: EvictionReason | null | undefined): void {
+    const run = this.#runs.get(runId);
+    this.#runs.delete(runId);
+    if (run === undefined || run.threw instanceof GivenBack || (reason !== EvictionReason.NONDETERMINISM && reason !== EvictionReason.LANG_FAIL)) return;
+    const { workflowId, threw } = run;
+    const cause = reason === EvictionReason.NONDETERMINISM || threw instanceof UnfitRelease ? "this release cannot continue it" : "the step failed";
+    const now = this.#clock();
+    for (const [told, atMs] of this.#toldMs) if (now - atMs >= toldAgainMs) this.#toldMs.delete(told);
+    const key = JSON.stringify([workflowId, cause]);
+    if (this.#toldMs.has(key)) return;
+    this.#toldMs.set(key, now);
+    this.#tell({ workflowId, runId, cause });
+  }
+}
+
 class JudgingWorker extends DiscardableWorker {
   readonly #stopping = new AbortController();
+  readonly #faults = this.#listening();
   readonly #gate = new RebuildGate(this.#stopping.signal, (event, rebuild, cause) => { this.#tell(event, rebuild, cause); });
+
+  /**
+   * The SDK tells why the core lets go of a Run by this emitter alone, which its own `runReplayHistories` reads as well (`@temporalio/worker` 1.27.0,
+   * `src/worker.ts`, `handleActivation`); it is protected, so `engine-worker.test.ts` has a version without it noticed. The core
+   * would say the same by its log at DEBUG, with the error.
+   */
+  #listening(): StepFaults {
+    const faults = new StepFaults((fault) => { this.logger.warn(faultLine(fault), { workflowId: fault.workflowId, runId: fault.runId }); }, () => performance.now());
+    this.evictionsEmitter.on("eviction", ({ runId, evictJob }: Readonly<{ runId: string; evictJob: Readonly<{ reason?: EvictionReason | null }> }>) => {
+      // What fails as the Worker stops says nothing of the Workflow, and the next Worker repeats it.
+      if (!this.#stopping.signal.aborted) faults.dropped(runId, evictJob.reason);
+    });
+    return faults;
+  }
 
   /**
    * The SDK builds each Workflow here, in the Worker's own thread, asynchronously and outside the 5 s it gives a Workflow's
@@ -35,6 +112,17 @@ class JudgingWorker extends DiscardableWorker {
    * An interceptor of the Workflow runs inside those 5 s, and an Activity interceptor sees no Workflow Task.
    */
   protected override async createWorkflow(activation: Activation, init: Init, codec: WorkflowCodecRunner) {
+    const runId = activation.runId ?? "";
+    this.#faults.builds(init.workflowId ?? "", runId);
+    try {
+      return await this.#judged(activation, init, codec);
+    } catch (error) {
+      this.#faults.threw(runId, error);
+      throw error;
+    }
+  }
+
+  async #judged(activation: Activation, init: Init, codec: WorkflowCodecRunner) {
     if (init.workflowType === workflowType) {
       const [first] = init.arguments ?? [];
       const verdict = await programVerdict({

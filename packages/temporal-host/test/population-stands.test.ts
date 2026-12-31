@@ -34,7 +34,9 @@ test("an ingress that has nothing to do stands for nothing, however long, and th
 
 test("an ingress tells how many instances wait and for how many addresses, against what it takes of each", async () => {
   const { settled, calling, population } = await withInstance();
-  assert.deepEqual(await settled(calling(() => population.standing())), { stands: [], notices: { cut: [], failed: [] },
+  const { unanswered: { sinceMs, messages }, ...told } = await settled(calling(() => population.standing()));
+  assert.deepEqual([typeof sinceMs, messages], ["number", []]);
+  assert.deepEqual(told, { stands: [], notices: { cut: [], failed: [] },
     waiting: { instances: { held: 1, limit: 8_192 }, addresses: { held: 1, limit: 65_536 } } });
 });
 
@@ -134,5 +136,5 @@ test("a population whose ingress ended, or that nobody created, is told as gone,
   const gone = [{ cause: PopulationStandCause.Gone, sinceMs: null }];
   assert.deepEqual(await stands(host), gone);
   const { calling, settled, temporal } = host;
-  assert.deepEqual(await settled(calling(() => new PopulationClient(temporal.client(), "never created", config).standing())), { stands: gone, waiting: null, notices: { cut: [], failed: [] } });
+  assert.deepEqual(await settled(calling(() => new PopulationClient(temporal.client(), "never created", config).standing())), { stands: gone, waiting: null, notices: { cut: [], failed: [] }, unanswered: { sinceMs: null, messages: [] } });
 });

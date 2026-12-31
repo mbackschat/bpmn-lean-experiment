@@ -294,7 +294,7 @@ export class DefinitionScheduleHttpRoutes {
     const reference = scheduleReference(route);
     const schedule = await this.#schedules.delete(reference);
     return schedule === null
-      ? notFound("The definition schedule was not found.")
+      ? notFound("The definition schedule was not found. A request to plan it may still be under way: ask again before you rely on it.")
       : jsonResponse(200, toPublicSchedule(schedule));
   }
 }

@@ -10,7 +10,7 @@
  * way, by the life, the number and the occurrence it names.
  */
 import { scriptProtocol } from "@bpmn-lean/kernel";
-import { CapacityBound, NotTakenError, PopulationStandCause, capacityCode, scriptFailureReason, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type ScriptFailureReason, type UntakenReading, type WaitingRoom, type WaitingSteps } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, NotTakenError, PopulationStandCause, capacityCode, scriptFailureReason, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type InstanceAsk, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type ScriptFailureReason, type UntakenReading, type WaitingRoom, type WaitingSteps } from "@bpmn-lean/temporal-host/host";
 
 import { commandIdentifierRefusal } from "./command-identifier.js";
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
@@ -146,13 +146,29 @@ export type EngineFailingPart = Readonly<{ part: FailingPart["part"]; reason: Fa
  */
 export type EngineCutSignal = Readonly<{ atEpochMs: number; processInstanceId: string | null; reached: number }>;
 
+/** A Message by the version it was sent to, `null` for one sent to every current one, and its ID in the model, `null` for one sent by its name. */
+export type EngineToldMessage = Readonly<{ deploymentId: number | null; messageId: string | null }>;
+
 /**
- * One cause. An instance that does not answer the engine is named, `null` for one that the engine did not start, with how many
- * more it knows by now not to answer.
+ * How often a Message was refused because an instance did not answer, `processInstanceId` `null` for one that the engine did not
+ * start. `answeredEpochMs` tells when the engine got past it, `null` while it did not since the last refusal.
+ */
+export type EngineUnansweredMessage = EngineToldMessage & Readonly<{
+  processInstanceId: string | null;
+  refused: number;
+  firstEpochMs: number;
+  lastEpochMs: number;
+  answeredEpochMs: number | null;
+}>;
+
+/**
+ * One cause. An instance that does not answer the engine is named, `null` for one that the engine did not start, with what the
+ * engine wants of it, how many more it knows by now not to answer, and the Message that waits for it, `null` where a
+ * Signal, a Timer or a Condition is the cause.
  */
 export type EngineStand =
   | Readonly<{ cause: Exclude<PopulationStand["cause"], PopulationStandCause.InstanceSilent>; sinceEpochMs: number | null }>
-  | Readonly<{ cause: PopulationStandCause.InstanceSilent; sinceEpochMs: number; processInstanceId: string | null; others: number }>;
+  | Readonly<{ cause: PopulationStandCause.InstanceSilent; sinceEpochMs: number; asked: InstanceAsk; processInstanceId: string | null; others: number; message: EngineToldMessage | null }>;
 
 /**
  * What the engine says of itself (`PopulationHost.standing`); `known` is false where it gave no answer, and the rest then empty.
@@ -167,6 +183,9 @@ export type EngineIngressReading = Readonly<{
   cutSignals: readonly EngineCutSignal[];
   /** The newest causes, the one that was silent longest first, of Signals that instances threw. */
   failedSignals: readonly EngineFailedSignal[];
+  /** The Messages refused for an instance that did not answer since `unansweredSinceEpochMs`, `null` where nobody counts them, the newest last. */
+  unansweredMessages: readonly EngineUnansweredMessage[];
+  unansweredSinceEpochMs: number | null;
 }>;
 
 export type EngineFailing = Readonly<{
@@ -197,22 +216,26 @@ export async function failingEngineInstances(host: EngineHost): Promise<EngineFa
 
 async function ingressReading(host: EngineHost): Promise<EngineIngressReading> {
   try {
-    const { stands, waiting, notices } = await host.population.standing();
+    const { stands, waiting, notices, unanswered } = await host.population.standing();
     return {
       known: true, stands: stands.map(engineStand), waiting,
       cutSignals: notices.cut.map(({ processInstanceId, atMs, reached }) => ({ atEpochMs: atMs, processInstanceId, reached })),
       failedSignals: notices.failed.map(engineFailedSignal),
+      unansweredSinceEpochMs: unanswered.sinceMs,
+      unansweredMessages: unanswered.messages.map(({ chain, deploymentId, messageId, refused, firstMs, lastMs, answeredMs }) => ({
+        processInstanceId: retainedInstanceId(chain.memo), deploymentId, messageId, refused, firstEpochMs: firstMs, lastEpochMs: lastMs, answeredEpochMs: answeredMs,
+      })),
     };
   } catch (error) {
     reportUnanswered(host, error);
-    return { known: false, stands: [], waiting: null, cutSignals: [], failedSignals: [] };
+    return { known: false, stands: [], waiting: null, cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSinceEpochMs: null };
   }
 }
 
 function engineStand(stand: PopulationStand): EngineStand {
   if (stand.cause !== PopulationStandCause.InstanceSilent) return { cause: stand.cause, sinceEpochMs: stand.sinceMs };
-  const { cause, sinceMs, chain, others } = stand;
-  return { cause, sinceEpochMs: sinceMs, processInstanceId: retainedInstanceId(chain.memo), others };
+  const { cause, sinceMs, asked, chain, others, message } = stand;
+  return { cause, sinceEpochMs: sinceMs, asked, processInstanceId: retainedInstanceId(chain.memo), others, message };
 }
 
 /**

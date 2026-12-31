@@ -69,11 +69,14 @@ const booleans: ReadonlySet<string> = new Set([
   "has_begun", "fresh", "known_absent", "outage", "delivered", "is_closed", "is_unknown", "is_note_due", "is_over", "is_lost", "is_execution_whole", "are_steps_whole", "is_step_open_after_end",
   "is_execution_given_up", "are_steps_given_up", "is_unknown_to_engine", "lies_around",
 ]);
-const documents: ReadonlySet<string> = new Set(["later_actions", "execution_batches", "execution_records", "open_occurrence_rows", "execution_gaps"]);
+const documents: ReadonlySet<string> = new Set(["later_actions", "execution_batches", "execution_records", "open_occurrence_rows", "execution_gaps", "export_size"]);
 
 export async function sqlitePlatform(): Promise<PostgresqlRuntime> {
   const database = new DatabaseSync(":memory:");
   database.function("now_ms", () => BigInt(Date.now()));
+  // The bytes of a text in UTF-8, whose number the export is told. SQLite holds its texts in that encoding.
+  database.function("getdatabaseencoding", () => "UTF8");
+  database.function("convert_to", (value, _encoding) => value === null ? null : Buffer.from(String(value)));
   database.function("encode", (value, _form) => Buffer.from(value as Uint8Array).toString("hex"));
   database.function("starts_with", (value, start) => value === null || start === null ? null : Number(String(value).startsWith(String(start))));
   for (const [name, choose] of [["greatest", Math.max], ["least", Math.min]] as const) {
@@ -166,7 +169,7 @@ function inSqlite(text: string): string {
     .replaceAll(/(?:statement|clock)_timestamp\(\)/gu, "now_ms()")
     // SQLite knows no such subquery and needs none: it finds the rows by their key.
     .replaceAll(/LEFT JOIN LATERAL \(SELECT \* FROM (\S+) AS (\w+) WHERE ([^()]*) OFFSET 0\) AS \2 ON true/gu, "LEFT JOIN $1 AS $2 ON $3")
-    .replaceAll("strpos(", "instr(").replaceAll("jsonb_agg(", "json_group_array(").replaceAll("jsonb_build_object(", "json_object(")
+    .replaceAll("strpos(", "instr(").replaceAll("jsonb_agg(", "json_group_array(").replaceAll("jsonb_build_object(", "json_object(").replaceAll("jsonb_build_array(", "json_array(")
     .replaceAll(/\bFOR (?:UPDATE|(?:KEY )?SHARE)\b(?: OF [a-z_]+)?(?: SKIP LOCKED)?/gu, "");
 }
 

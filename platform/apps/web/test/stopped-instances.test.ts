@@ -1,4 +1,4 @@
-/** What an operator reads on the Incidents page of instances that stopped, of the room for waiting ones, and of Signals that left some out. */
+/** What an operator reads on the Incidents page of instances that stopped, of the room for waiting ones, of Signals that left some out, and of Messages refused for an instance that did not answer. */
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -18,13 +18,14 @@ const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contrac
 const { StoppedInstancesSection } = await loadModule<{ StoppedInstancesSection: Section<PublicStoppedInstances> }>("stopped-instances.tsx");
 const { WaitingRoomSection, CutSignalsSection } = await loadModule<Record<"WaitingRoomSection" | "CutSignalsSection", Section<PublicFailingInstances>>>("engine-limits.tsx");
 const { FailedSignalsSection } = await loadModule<{ FailedSignalsSection: Section<PublicFailingInstances> }>("failed-signals.tsx");
+const { UnansweredMessagesSection } = await loadModule<{ UnansweredMessagesSection: Section<PublicFailingInstances> }>("unanswered-messages.tsx");
 const { SignalFailureNotes } = await loadModule<{ SignalFailureNotes: ComponentType<Readonly<{ view: PublicFailingInstances | "unknown" | null; processInstanceId: string }>> }>("signal-failure-note.tsx");
 
 const instance = { processInstanceId: "order-1", definition: { processId: "Order", version: 3 } } as unknown as Named["instance"];
 const stopped = (count: number, named: readonly Named[] = [], everyInstance = true): PublicStoppedInstances => ({ count, named, nextCursor: named.length < count ? "v1.W10" : null, everyInstance });
 const noticedAt = "2026-12-30T10:00:00.000Z";
 const saying = (over: Partial<Ingress>): PublicFailingInstances =>
-  ({ instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], ...over } } });
+  ({ instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSince: null, ...over } } });
 const room = (instances: number, addresses = 0): PublicFailingInstances =>
   saying({ waiting: { instances: { held: instances, limit: 8_192 }, addresses: { held: addresses, limit: 65_536 } } });
 function render<View>(section: Section<View>, view: View | "unknown" | null, openInstance?: (id: string) => void): string {
@@ -51,6 +52,62 @@ test("those that are not shown yet can be loaded, and a failure to load them say
   assert.match(read("idle"), /1,200 Process instances go on no more.*order-1.*The 1 that was noticed last is shown\..*Load more/u);
   assert.match(read("reading"), /order-1.*Loading…/u);
   assert.match(read("failed"), /order-1.*role="alert">[^<]*could not read.*Load more/u);
+});
+
+test("a Message refused for an instance that did not answer is told with that instance, since when, and whether the engine is past it", () => {
+  const [since, first, last, answered] = ["2026-12-31T08:00:00.000Z", "2026-12-31T09:00:00.000Z", "2026-12-31T10:00:00.000Z", "2026-12-31T11:00:00.000Z"];
+  const line = { instance, process: { processId: "Order", version: 3 }, messageId: "Message_Paid", refused: 4, first, last, answered: null };
+  const told = (...unansweredMessages: readonly Ingress["unansweredMessages"][number][]) => saying({ unansweredSince: since, unansweredMessages });
+  const time = (at: string) => `<time dateTime="${at}">${new Date(at).toLocaleString()}</time>`;
+  const open = render(UnansweredMessagesSection, told(line), () => undefined);
+  for (const text of ["Messages refused because an instance did not answer", "nobody can tell who waits, so the Message is refused and nothing changes.", `The engine counts since ${time(since)}; it forgets the lines when it starts a new count.`,
+    "Open Process instance order-1", `did not answer. Message <code>Message_Paid</code> of <code>Order</code> version 3 was refused 4 times, last at ${time(last)}. Further ones are refused too until it answers or is ended.`,
+    "Each refusal names only the first such instance, and others may stand behind it."]) assert.ok(open.includes(text), `${text} in ${open}`);
+  assert.doesNotMatch(open, /no longer holds|broken|More than one/u);
+  const past = render(UnansweredMessagesSection, told({ ...line, messageId: null, refused: 1, answered }, { ...line, instance: null, process: null, answered }));
+  for (const text of [`A Message of <code>Order</code> version 3 was refused once, last at ${time(last)}. Since ${time(answered)} it no longer holds this Message up: whoever sent the Messages can send them again as new ones.`,
+    "An instance that the platform cannot name did not answer. Message <code>Message_Paid</code> was refused 4 times"]) assert.ok(past.includes(text), `${text} in ${past}`);
+  assert.doesNotMatch(past, /<ol>|refused too|broken|More than one/u);
+  assert.doesNotMatch(open, /only the newest/u);
+  assert.match(render(UnansweredMessagesSection, told(...Array.from({ length: 16 }, () => line))), /The engine keeps only the newest 16 lines, so there may be more instances\./u);
+  const old = { ...line, first: "2026-01-01T00:00:00.000Z", last: "2026-01-01T00:00:00.000Z" };
+  assert.match(render(UnansweredMessagesSection, told(old)), /refused too until it answers or is ended/u, "it still holds them up");
+  for (const quiet of [null, "unknown" as const, saying({}), saying({ unansweredSince: since }), told({ ...old, answered: old.last })]) assert.equal(render(UnansweredMessagesSection, quiet), "");
+});
+
+test("whoever reads of a silent instance is led to its cause first, and to terminating one last", () => {
+  const at = "2026-12-31T10:00:00.000Z";
+  const line = { instance, process: { processId: "Order", version: 3 }, messageId: "Message_Paid", refused: 1, first: at, last: at, answered: null };
+  const html = render(UnansweredMessagesSection, saying({ unansweredSince: at, unansweredMessages: [line] }));
+  const advice = html.slice(html.indexOf("<ol>"));
+  const steps = [...advice.matchAll(/<li>(.*?)<\/li>/gu)].map(([, step]) => step!.trim());
+  assert.equal(steps.length, 4);
+  assert.match(steps[0]!, /^Wait\. .*an hour or longer.*Once its page shows its status, it answers again\. If the release was just changed, do step 2 first\.$/u);
+  assert.match(steps[1]!, /“Steps the engine fails to carry out”.*then for “this release cannot continue it” in the engine Worker’s log since its last start\.$/u);
+  assert.match(steps[2]!, /^If the release was changed since the instance began, terminate none\. Go back to the release before if the log says of it “this release cannot continue it”, or after more than an hour\.$/u);
+  assert.match(steps[3]!, /^Only if it never was, and the log has that line for it, .*can terminate it.*Its work is then lost\.$/u);
+  assert.match(advice, /One that Temporal shows as closed needs nothing\. With any other line, or none, terminate nothing\. The README of the server tells more under “An instance that does not answer”\./u);
+  assert.ok(steps.join(" ").split(" ").length <= 120, "a person in trouble reads it");
+  assert.doesNotMatch(html, /end (it|none|no|one)\b|ended in Temporal/u, "Temporal calls it Terminate, and such an instance takes no Cancel");
+});
+
+test("a Message can be sent again only where no other instance holds it up, and two at one Message are told as more than one", () => {
+  const at = "2026-12-31T10:00:00.000Z";
+  const line = { instance, process: { processId: "Order", version: 3 }, messageId: "Message_Paid", refused: 1, first: at, last: at, answered: at };
+  const read = (...unansweredMessages: readonly Ingress["unansweredMessages"][number][]) => render(UnansweredMessagesSection, saying({ unansweredSince: at, unansweredMessages }));
+  const held = read(line, { ...line, answered: null });
+  assert.match(held, /it no longer holds this Message up, but another instance in this list still does not answer\./u);
+  assert.match(held, /More than one instance did not answer for the same Message, as happens after a change of the release\./u);
+  assert.doesNotMatch(held, /send them again/u);
+  for (const other of [{ messageId: "Message_Other" }, { process: { processId: "Order", version: 4 } }]) {
+    const apart = read(line, { ...line, ...other, answered: null });
+    assert.match(apart, /send them again as new ones/u);
+    assert.doesNotMatch(apart, /More than one|another instance in this list/u);
+  }
+  for (const unknown of [{ messageId: null }, { process: null }]) {
+    const unclear = read(line, { ...line, ...unknown, answered: null });
+    assert.doesNotMatch(unclear, /send them again|More than one/u, "nobody knows whether it is the same Message");
+  }
 });
 
 test("those that cannot be named are told of beside the others", () => {

@@ -76,7 +76,7 @@ test("an instance, a start and the ingress the engine fails to carry on are told
     return decodePublicFailingInstances(read.body);
   };
   const idOf = (body: unknown) => (body as Readonly<{ instance: Readonly<{ processInstanceId: string }> }>).instance.processInstanceId;
-  const ingress = { known: true, stands: [], waiting: { instances: { held: 0, limit: 8_192 }, addresses: { held: 0, limit: 65_536 } }, cutSignals: [], failedSignals: [] };
+  const ingress = { known: true, stands: [], waiting: { instances: { held: 0, limit: 8_192 }, addresses: { held: 0, limit: 65_536 } }, cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSince: null };
   try {
     await runtime.listen();
     const deployed = await send("POST", `/api/v1/definitions?sourceId=failing.bpmn&semanticProfile=${profile}`, Uint8Array.from(source), "application/bpmn+xml");

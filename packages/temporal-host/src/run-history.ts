@@ -47,7 +47,7 @@ export async function firstRunEvent(client: Client, workflowId: string, runId: s
 }
 
 /** How far a Run's history was read backwards: the token of the page to read next, in base64. */
-interface HistoryPlace {
+export interface HistoryPlace {
   readonly runId: string;
   readonly page: string;
 }

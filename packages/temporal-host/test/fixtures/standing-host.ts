@@ -37,13 +37,21 @@ export async function hosted() {
   let broken: { readonly name: Name; readonly late: boolean } | null = null;
   let failures = 0;
   let lastFailure = "";
-  const before = new Map<string, () => void>();
+  const timed = new Set<Name>();
+  /** `attempt` of the Activity `name`, which the server ends after its minute if `name` is `timed`; the stand-in ends none (`temporal-stand-in.ts`). */
+  const withinItsTime = async <T>(name: string, attempt: Promise<T>): Promise<T> => {
+    if (!timed.has(name as Name)) return await attempt;
+    let over = (): void => undefined;
+    const ended = new Promise<never>((_, reject) => { over = temporal.after(60_000, name, `the time of ${name} is over`, () => { reject(new Error("the attempt's time is over")); }); });
+    return await Promise.race([attempt, ended]).finally(() => { over(); });
+  };
+  const before = new Map<string, (request: unknown) => void>();
   const real = createHostActivities({ effects: async () => { throw new Error("no effect runs"); }, scriptTimeoutMs: 1_000 });
   const breakable = Object.fromEntries(Object.entries(real).map(([name, activity]) => [name, async (...given: unknown[]) => {
     const first = before.get(name);
     before.delete(name);
-    first?.();
-    const answered = broken?.name === name && !broken.late ? undefined : await (activity as (...args: unknown[]) => Promise<unknown>)(...given)
+    first?.(given[0]);
+    const answered = broken?.name === name && !broken.late ? undefined : await withinItsTime(name, (activity as (...args: unknown[]) => Promise<unknown>)(...given))
       .catch((error: unknown) => { lastFailure = `${name}: ${error instanceof Error ? error.message : String(error)}`; throw error; });
     if (broken?.name !== name) return answered;
     failures += 1;
@@ -74,8 +82,10 @@ export async function hosted() {
     lastFailure: () => lastFailure,
     breaks: (name: Name, late = false) => { broken = { name, late }; },
     mends: () => { broken = null; },
+    /** Ends each further attempt of the Activity `name` after a minute, as the server does. */
+    ends: (name: Name) => { timed.add(name); },
     /** Has `happens` happen right before the next attempt of the Activity `name`. */
-    before: (name: Name, happens: () => void) => { before.set(name, happens); },
+    before: (name: Name, happens: (request: unknown) => void) => { before.set(name, happens); },
     /** Lets time pass until the Activity has failed `count` times in all, and everything that needs no time after it. */
     failed: async (count: number) => {
       assert.ok(await temporal.settle(() => failures >= count, { limit: 5_000 }));

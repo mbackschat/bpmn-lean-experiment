@@ -16,7 +16,17 @@ export const failingReasonText: Readonly<Record<FailingInstanceReason, string>> 
   otherRelease: "The engine failed at this step at least five times in a row. The first time, its release could not continue what an earlier one began.",
 };
 
-const heading = "Steps the engine fails to carry out";
+/** Of an instance the same reason can have a harmless cause, which Temporal tells from no other. The engine's own Workflows wait in no such line. */
+const instanceReasonText: typeof failingReasonText = {
+  ...failingReasonText,
+  notFinished: "An engine Worker did not finish this step in time, at least five times in a row. That is no proof of a fault: after a start of the engine Workers an instance can wait for an hour or longer until others are rebuilt. The log of the engine Worker names most that fail by a cause of their own, but none over which the Worker itself died.",
+};
+
+export const failingStepsHeading = "Steps the engine fails to carry out";
+const heading = failingStepsHeading;
+
+/** Said wherever the page tells that an instance can be terminated, since each one that a change of the release broke can be saved; one that only waits needs no way back. */
+export const keepAfterChange = "If the release was changed since the instance began, terminate none. Go back to the release before if the log says of it “this release cannot continue it”, or after more than an hour.";
 
 export type FailingInstancesView = PartView<PublicFailingInstances>;
 
@@ -47,11 +57,13 @@ export function FailingInstancesSection({ view, openInstance }: Readonly<{ view:
       <h3>{heading}</h3>
       <p>
         These Process instances stand still, and Cancel Process does not reach them. The engine tries each step again by itself,
-        at the latest after ten minutes, so an instance goes on once the engine is repaired. The log of the engine Worker tells the cause.
-        Which step it is cannot be told, since only the instance knows it. Until then, an instance can only be ended in Temporal.
+        at the latest after ten minutes, so an instance goes on once the engine is repaired, or once its turn comes if it only waits for others
+        to be rebuilt. The log of the engine Worker tells the cause; terminate none before the log names it.
+        Which step it is cannot be told, since only the instance knows it. Until then, an instance can
+        only be terminated in Temporal, and its work is then lost. {keepAfterChange}
       </p>
       <p>
-        An instance whose start is not confirmed goes on too, so a new start would give a second one. Ending it in Temporal is no way out:
+        An instance whose start is not confirmed goes on too, so a new start would give a second one. Terminating it in Temporal is no way out:
         its start can then stay open for good.
       </p>
       {instances.length === 0 ? null : (
@@ -80,7 +92,7 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
     cell: ({ instance: { definition: { processId, version } } }) => <><code>{processId}</code> version {version}</>,
   }, {
     id: "reason", header: "Reason", responsiveLabel: "Reason", cardWidth: DataTableCardWidth.Full,
-    cell: ({ reason }) => failingReasonText[reason],
+    cell: ({ reason }) => instanceReasonText[reason],
   }, {
     id: "since", header: "Since", responsiveLabel: "Since",
     cell: ({ since }) => since === null ? "Not known" : <time dateTime={since}>{new Date(since).toLocaleString()}</time>,

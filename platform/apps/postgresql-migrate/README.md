@@ -54,7 +54,7 @@ Set the new version up as a second installation and let the first one finish **w
 
 - Give the second one a Namespace and an empty database of its own. Deploy the current files there, and send new starts and Messages there.
 - Hold the timers of the first one, delete the starts planned for a date there, and let it run with its own servers and Workers until its last instance has ended. Nothing moves an instance, a task or a list from one to the other.
-- **Never let Workers of two versions poll one Task Queue.** That includes the queue of the Scripts and those of your own handlers. The engine names all of these after its own Task Queue, so two engines on different Task Queues, or in different Namespaces, never share one. Run your own handlers once for each of the two engines, built with its version.
+- **Never let Workers of two versions poll one Task Queue.** That includes the queue of the Scripts and those of your own handlers. The engine names all of these after its own Task Queue, so two engines on different Task Queues, or in different Namespaces, never share one. Run your own handlers once for each of the two engines, built with its version. Workers of the version before and of this one side by side can keep every Message, Signal and Timer start waiting without an end: one tells an instance something in a way that the other does not understand.
 - A Task Queue of its own in the same Namespace is enough as well, with one exception. A program that plans starts for a date must not use one `scheduleId` in both installations for the same process and version number: Temporal holds only one of them, and the later installation tells its own as [`idTaken`](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#taken-schedule-id), and it starts nothing. Neither stops or deletes the Schedule of the other. The other one deletes its own after the date or a cancellation, if it still runs then; so let its planned starts pass or cancel them before you take it away. One that it left behind you can delete in Temporal. A Task Queue that is renamed on purpose makes the installation another one in this sense too: what the engine holds under the old name stays there, and a start that is still planned fires on the old queue and waits without a Worker, so let the planned starts pass or cancel them before you rename it.
 
 ### If you go on all the same
@@ -390,6 +390,8 @@ The Incidents page now names the steps whose service is called again and again [
 
 `PUT` of a start, and `PUT` and `GET` of a Message start, that get no answer within 30 seconds are answered 503 `startUndecided` with `Retry-After`. They were 500 `internalFailure` before, whose message said that the start may still take effect. The same request again cannot start a second instance, so a program should send it again after the seconds of `Retry-After`. No migration belongs to it.
 
+`GET` of a Message start whose `PUT` the same server still works on is answered 503 `startUndecided` too. It was 404 `notFound`. With several servers, a 404 can still come from one that does not know of the `PUT`: send the same `PUT` again.
+
 ### Completions of an instance that waits for a service
 
 The `engineResult` of a refused completion with the kind `notTaken` can have the new member `waitsForService`, which is always `true`: the instance takes the completion only after all its services have answered. A strict reader of the former answer refuses it. No migration belongs to it, and refusals stored before keep their words. Replace all servers and recovery Workers together, since one of the version before takes a completion stored with the new member for damaged. So does the version before if you go back to it, which therefore needs the [backup from before the update](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#taking-a-backup). Reload the pages that are open.
@@ -403,6 +405,13 @@ Migration 0053 adds a column for the due steps of an instance that wait, each wi
 ### A look at the action history that cannot be answered
 
 `GET` of the incident audit and of the Work audit answer 503 `operatorNeeded` where the history lacks something that was done before, with a shared database after two seconds, and where it is damaged or says something else than the stored actions. That was 500 `internalFailure`. In local mode claims, releases and completions no longer get this 503. No migration belongs to it.
+
+### Messages refused because an instance did not answer
+
+The Incidents page names [the instance and the Message](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-the-engine-fails-to-carry-out), and says what to do. No migration belongs to it.
+
+- Replace the engine Workers first and the servers last. A new server beside an old engine Worker says that the engine gave no answer, whether Messages and new starts go on or not, until the Workers are replaced.
+- `GET /api/v1/failing-instances` has new members in `engine.ingress`: `unansweredMessages`, `unansweredSince`, and `asked` and `message` where the engine waits for an instance. A strict reader of the former answer refuses the new one.
 
 ## Tests
 

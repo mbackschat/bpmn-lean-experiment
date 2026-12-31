@@ -3,14 +3,16 @@
  * fifth failure in a row on and takes back with the next success, so a task that merely waits for a Worker is never told.
  */
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 
-import type { Client } from "@temporalio/client";
+import { defaultPayloadConverter, type Client } from "@temporalio/client";
 
 import { FailingReason, PopulationPart, failingChainsShown, sendLimitEpochMs } from "@bpmn-lean/temporal-host/host";
 
 const { failingReason, partOf, readFailingChains } = await import(new URL("../dist/failing-chains.js", import.meta.url).href) as
   typeof import("../src/failing-chains.ts");
+const { GateEvent, RebuildGate } = await import(new URL("../dist/rebuild-gate.js", import.meta.url).href) as typeof import("../src/rebuild-gate.ts");
 
 const marked = (...problems: string[]) => ({ TemporalReportedProblems: problems });
 const failed = marked("category=WorkflowTaskFailed", "cause=WorkflowTaskFailedCauseWorkflowWorkerUnhandledFailure");
@@ -118,6 +120,50 @@ test("an instance that completed its last step went on since it was listed, and 
   const { client } = server([{ workflowId: "went on", searchAttributes: failed }, { workflowId: "stands", searchAttributes: failed }],
     { "went on": [other(41), completed(40), other(39), scheduled(30)], stands: [failure(12), scheduled(10)] });
   assert.deepEqual((await readFailingChains(client, "q")).chains.map(({ workflowId }) => workflowId), ["stands"]);
+});
+
+/** The SDK's own, which this package reaches only through a package that it names. */
+const { DefaultFailureConverter } = createRequire(createRequire(import.meta.url).resolve("@temporalio/worker"))("@temporalio/common") as {
+  readonly DefaultFailureConverter: new () => { errorToFailure(error: unknown, payloads: typeof defaultPayloadConverter): object };
+};
+/** The Event of a Task that a Worker reports as failed by `error`, as the SDK writes it. */
+const reported = (seconds: number, error: unknown) => ({ ...at(seconds),
+  workflowTaskFailedEventAttributes: { failure: new DefaultFailureConverter().errorToFailure(error, defaultPayloadConverter) } });
+
+/** What the gate of a Worker that stops fails the Task of an instance in its line with. */
+async function turnedAway(): Promise<unknown> {
+  const stopping = new AbortController();
+  const heard: string[] = [];
+  const gate = new RebuildGate(stopping.signal, (event) => { heard.push(event); });
+  const asks = (runId: string) => gate.enter({ workflowId: runId, runId, taskMs: 30_000, attempt: async () => ({ number: 1, startedMs: 0 }) });
+  const leave = await asks("ahead");
+  const behind = asks("behind").then(() => assert.fail("it had its turn"), (error: unknown) => error);
+  stopping.abort();
+  const error = await behind;
+  leave(false);
+  assert.ok(heard.includes(GateEvent.TurnedAway));
+  return error;
+}
+
+test("an instance that a Worker gave back before its turn is told as not finished in time, as those whose time ran out in the line, unless something else failed too", async () => {
+  const own = await turnedAway();
+  const broken = new Error("it is broken");
+  const stories: Readonly<Record<string, readonly object[]>> = {
+    waits: [reported(12, own), other(11), scheduled(10), completed(2)],
+    "waits again": [reported(32, own), scheduled(30), other(20), reported(12, own), scheduled(10)],
+    broken: [reported(12, broken), scheduled(10)],
+    "waited, and is broken": [reported(32, broken), scheduled(30), reported(12, own), scheduled(10)],
+    "waited before": [reported(12, broken), scheduled(10), completed(9), reported(5, own), scheduled(4)],
+    "went on": [completed(13), reported(12, own), scheduled(10)],
+  };
+  const { client } = server(Object.keys(stories).map((workflowId) => ({ workflowId, searchAttributes: failed })), stories);
+  assert.deepEqual((await readFailingChains(client, "q")).chains.map(({ workflowId, reason }) => [workflowId, reason]), [
+    ["waits", FailingReason.NotFinished], ["waits again", FailingReason.NotFinished], ["broken", FailingReason.Failed],
+    ["waited, and is broken", FailingReason.Failed], ["waited before", FailingReason.Failed],
+  ]);
+  // The mark names what this release cannot replay, whatever stands before it.
+  const replayed = marked("category=WorkflowTaskFailed", "cause=WorkflowTaskFailedCauseNonDeterministicError");
+  assert.deepEqual((await readFailingChains(server([{ workflowId: "waits", searchAttributes: replayed }], stories).client, "q")).chains.map(({ reason }) => reason), [FailingReason.OtherRelease]);
 });
 
 test("the population's own Workflows are told apart from the instances, the ingress before all others", async () => {

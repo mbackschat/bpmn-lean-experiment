@@ -344,10 +344,9 @@ test("returns 404 for missing schedule items and exact Allow headers for wrong m
     (await missing.routes.handle(scheduleRequest("GET")))?.status,
     404,
   );
-  assert.equal(
-    (await missing.routes.handle(scheduleRequest("DELETE")))?.status,
-    404,
-  );
+  const absent = await missing.routes.handle(scheduleRequest("DELETE"));
+  assert.deepEqual([absent?.status, await absent?.json()], [404, { error: { code: "notFound",
+    message: "The definition schedule was not found. A request to plan it may still be under way: ask again before you rely on it." } }]);
 
   const itemWrong = await createFixture().routes.handle(scheduleRequest("POST"));
   assert.equal(itemWrong?.status, 405);

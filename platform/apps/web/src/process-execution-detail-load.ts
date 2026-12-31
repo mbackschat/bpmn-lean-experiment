@@ -1,3 +1,4 @@
+import { LocalExecutionHistoryTooLongMessage } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { LatestRequest } from "./latest-request.ts";
@@ -51,7 +52,10 @@ export function failedLoad(
     message: cause instanceof Error ? cause.message : "Unknown execution publication failure",
     requested,
     asked,
-    again: cause instanceof ProcessExecutionUnavailableError ? { failures: failures + 1, seenRevision } : null,
+    // A history too long for local mode stays too long, so the page does not read it again by itself.
+    again: cause instanceof ProcessExecutionUnavailableError && cause.message !== LocalExecutionHistoryTooLongMessage
+      ? { failures: failures + 1, seenRevision }
+      : null,
   };
 }
 

@@ -201,6 +201,7 @@ export {
 export {
   MessageStartPublicationConflictError,
   MessageStartPublicationDeliveryUnavailableError,
+  MessageStartPublicationUnderWayError,
   MessageStartPublicationIntegrityError,
   MessageStartPublicationNotFoundError,
   MessageStartPublicationState,

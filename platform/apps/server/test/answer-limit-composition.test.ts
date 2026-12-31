@@ -32,7 +32,7 @@ const settlementMessage = {
 /** What the entries are told that can be repeated without a second effect. */
 const unansweredWith: Readonly<Record<string, readonly [number, object]>> = {
   start: [503, { error: { code: "startUndecided", message: "It cannot be confirmed yet whether the instance was started; it may already exist. Wait, then repeat this request to exactly the same URL with the same body: that cannot create a second instance. Another version or another startId can." } }],
-  "Message start": [503, { error: { code: "startUndecided", message: "It cannot be confirmed yet whether this publication started an instance; one may already exist. Wait, then send exactly the same request again: that cannot start a second instance. Another publication ID can." } }],
+  "Message start": [503, { error: { code: "startUndecided", message: "It cannot be confirmed yet whether this publication started an instance; one may already exist. Wait, then send exactly the same PUT again: that cannot start a second instance. Another publication ID can." } }],
   "correlated Message": [503, { error: { code: "engineUnanswered", message: "The request got no answer in time, and the Message may still be delivered. Send exactly the same request again: the answer then tells what became of it, and it is not delivered twice." } }],
 };
 
@@ -76,6 +76,9 @@ test("every entry is answered in time while the engine answers nothing, and the 
       for (const deadline = Date.now() + 5_000; engine.unanswered() === asked && Date.now() < deadline;) await setTimeout(10);
       assert.ok(engine.unanswered() > asked, `${entry} asked the engine nothing`);
     }
+    // The Message start goes on without its row, so nobody may read that there is none.
+    const looked = await send("GET", entries["Message start"]![1]);
+    assert.deepEqual([looked.status, looked.body], unansweredWith["Message start"]);
     assert.equal(failures.reports.length, Object.keys(entries).length);
 
     // One request still waits when the server is told to close, as at a signal.

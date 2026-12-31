@@ -38,6 +38,7 @@ function compareWebBuild(answer: Response): void {
  * The page's one way to the server. A reading that hears nothing for so long is ended, and so fails. A connection that dies without a
  * word, as when a laptop changes networks, else leaves it open for good, and whoever waits for it neither asks again nor tells that
  * what is shown is old. The limit is one of silence, so a long answer on a slow line arrives.
+ * A reading also ends when the signal it was handed says so, and then fails with that signal's reason.
  *
  * Whatever is no reading waits as long as the browser does: ending a claim or an action here would only leave open what became of it.
  */
@@ -48,14 +49,18 @@ export const browserFetch: typeof fetch = async (input, init) => {
     return answer;
   }
   const silence = new AbortController();
+  // Whichever ends the reading first gives the reason, so the caller's own end is never told as silence.
+  const end = init?.signal ? AbortSignal.any([init.signal, silence.signal]) : silence.signal;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const heard = (): void => {
     clearTimeout(timer);
-    timer = setTimeout(() => { silence.abort(new Error(`The server has not answered for ${String(silenceLimitMs / 1_000)} seconds.`)); }, silenceLimitMs);
+    // A part may still pass the pipe after the end, and would leave a limit that nobody waits for.
+    if (!end.aborted) timer = setTimeout(() => { silence.abort(new Error(`The server has not answered for ${String(silenceLimitMs / 1_000)} seconds.`)); }, silenceLimitMs);
   };
+  end.addEventListener("abort", () => { clearTimeout(timer); });
   heard();
   try {
-    const response = await globalThis.fetch(input, { ...init, signal: silence.signal });
+    const response = await globalThis.fetch(input, { ...init, signal: end });
     compareWebBuild(response);
     if (response.body === null) {
       clearTimeout(timer);
@@ -68,7 +73,7 @@ export const browserFetch: typeof fetch = async (input, init) => {
         answer.enqueue(part);
       },
       flush: () => { clearTimeout(timer); },
-    }), { signal: silence.signal });
+    }), { signal: end });
     return new Response(body, response);
   } catch (error: unknown) {
     clearTimeout(timer);

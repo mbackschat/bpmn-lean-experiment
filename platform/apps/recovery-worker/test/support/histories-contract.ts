@@ -277,7 +277,6 @@ export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRunt
     const ofInstance = ["public_identity_json", "identity_json", "current_json", "execution_gaps", "occurrence_identity_json", "occurrence_open_count"];
     const sentOfInstance = () => ofInstance.map((column) => sent.filter((row) => row[column] !== null).length);
     for (const [name, read, shown, state] of [
-      ["the export", async () => await reader.export("once"), [0, 1, 2], history.current],
       ["a page", async () => await reader.page("once", { afterRevision: 0 }), [0, 1, 2], history.current],
       ["a page that its limit ends", async () => await reader.page("once", { afterRevision: 4, limit: 1 }), [1], null],
     ] as const) {
@@ -290,6 +289,17 @@ export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRunt
       assert.deepEqual(timesSent(), history.batches.map((_, index) => (shown as readonly number[]).includes(index) ? 1 : 0), name);
       assert.deepEqual(sentOfInstance(), ofInstance.map(() => 1), name);
     }
+    // An export is sent what is said of the instance first, without a text, and then each batch's text once with its portion.
+    sent.length = 0;
+    const head = await reader.export("once");
+    if (head.kind !== "available") return assert.fail(JSON.stringify(head));
+    const { batchCount, envelope } = head.read.value;
+    assert.deepEqual([batchCount, envelope.current, envelope.gaps.map(({ afterRevision, throughRevision }) => [afterRevision, throughRevision])], [3, history.current, [[8, 9]]]);
+    assert.deepEqual([timesSent(), sentOfInstance()], [[0, 0, 0], ofInstance.map(() => 1)]);
+    sent.length = 0;
+    const portion = await reader.exportPortion(envelope, 0);
+    assert.ok(portion.kind === "available");
+    assert.deepEqual([portion.portion.map(({ batch }) => batch), timesSent()], [history.batches, [1, 1, 1]]);
     sent.length = 0;
     await assert.rejects(reader.page("once", { afterRevision: 2 }), ExecutionPublicationCursorError);
     assert.deepEqual([timesSent(), sentOfInstance()], [[1, 1, 1], ofInstance.map(() => 1)], "a cursor inside a batch reads that batch too");

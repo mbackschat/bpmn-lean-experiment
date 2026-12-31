@@ -18,7 +18,7 @@ const incident = {
   incident: { id: { generation: 1, effectId: { processInstanceId: "order-1", elementId: "Charge", activation: 1 } }, effect: { descriptor: { protocol: "activity", operation: "charge" } } },
   hostingInstance: instance, availableInteractions: [],
 };
-const engine = { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [] } };
+const engine = { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSince: null } };
 const failing = { instances: [{ instance, start: false, reason: "failed", since: null }], unnamed: 0, more: false, engine };
 
 const render = (over: object): string => renderToStaticMarkup(createElement(IncidentsOverview, {
@@ -37,7 +37,7 @@ test("old losses are no incident, and what an operator can still act on is not p
 });
 
 test("an engine that soon takes no waiting instance is told first, and stopped instances and cut Signals behind what goes wrong now", () => {
-  const ingress = { known: true, stands: [], waiting: { instances: { held: 7_000, limit: 8_192 }, addresses: { held: 1, limit: 65_536 } }, cutSignals: [{ at: new Date().toISOString(), instance: null, reached: 1_000 }],
+  const ingress = { ...engine.ingress, waiting: { instances: { held: 7_000, limit: 8_192 }, addresses: { held: 1, limit: 65_536 } }, cutSignals: [{ at: new Date().toISOString(), instance: null, reached: 1_000 }],
     failedSignals: [{ elementId: "Paid", reason: "dataMissing", count: 1, first: new Date().toISOString(), last: new Date().toISOString(), process: null, receiver: { kind: "start", processId: "Shipping" }, sender: null }] };
   const scarce = { ...failing, instances: [], engine: { ...engine, ingress } };
   const stopped = { count: 1, named: [{ instance, stopped: "stoppedByEngine", stopReason: null, noticedAt: "2026-12-30T10:00:00.000Z" }], nextCursor: null, everyInstance: true };
@@ -47,6 +47,19 @@ test("an engine that soon takes no waiting instance is told first, and stopped i
   const past = "2026-01-01T00:00:00.000Z";
   for (const told of [signals(ingress.cutSignals, []), signals([], ingress.failedSignals)]) assert.doesNotMatch(render({ failing: told }), /No current incidents\./u);
   assert.match(render({ failing: signals([{ ...ingress.cutSignals[0], at: past }], [{ ...ingress.failedSignals[0], first: past, last: past }]) }), /No current incidents\./u);
+  const refused = [{ instance: null, process: null, messageId: "Paid", refused: 1, first: past, last: past, answered: null }];
+  const unanswered = render({ failing: { ...scarce, engine: { ...engine, ingress: { ...engine.ingress, unansweredMessages: refused, unansweredSince: past } } }, incidents: [incident] });
+  assert.ok(0 < unanswered.indexOf("Messages refused because") && unanswered.indexOf("Messages refused because") < unanswered.indexOf("Charge"));
+  assert.doesNotMatch(render({ failing: { ...scarce, engine: { ...engine, ingress: { ...engine.ingress, unansweredMessages: refused, unansweredSince: past } } } }), /No current incidents\./u);
+  const none = { ...scarce, engine: { ...engine, ingress: { ...engine.ingress, unansweredMessages: [], unansweredSince: past } } };
+  assert.match(render({ failing: none }), /No current incidents\./u);
+  for (const incidents of [[], [incident]]) {
+    // The fact alone: a Message that was refused before may have been sent again since, and once more would deliver it twice.
+    assert.match(render({ failing: none, incidents }), /<p[^>]*>Since <time[^>]*>[^<]*<\/time> the engine refused no Message because an instance did not answer\. Earlier refusals are not listed\.<\/p><\/section>$/u);
+  }
+  for (const over of [{ unansweredSince: null }, { unansweredMessages: [{ ...refused[0], answered: past }] }]) {
+    assert.doesNotMatch(render({ failing: { ...none, engine: { ...engine, ingress: { ...none.engine.ingress, ...over } } } }), /the engine refused no Message/u);
+  }
   const html = render({ failing: { ...scarce, instances: failing.instances }, stopped, incidents: [incident] });
   const places = ["The engine soon takes no further waiting instance", "Charge", "Steps the engine fails to carry out", "Stopped Process instances", "Signals that did not reach everybody", "Signals that failed at their receiver"].map((text) => html.indexOf(text));
   assert.ok(places[0]! > 0);

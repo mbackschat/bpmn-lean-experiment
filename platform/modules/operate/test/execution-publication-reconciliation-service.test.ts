@@ -627,6 +627,7 @@ async function withService(
         mark: (value, status, askedFrom) => publications.mark(value, status, askedFrom),
         page: (processInstanceId, request) => publications.page(processInstanceId, request),
         export: (processInstanceId) => publications.export(processInstanceId),
+        headRevision: (processInstanceId) => publications.headRevision(processInstanceId),
       },
       gateway: {
         async observe(request) {

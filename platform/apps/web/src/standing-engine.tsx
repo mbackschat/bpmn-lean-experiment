@@ -1,12 +1,14 @@
-import { EngineStandCause } from "@bpmn-lean/platform-contracts";
+import { EngineStandCause, InstanceAsk } from "@bpmn-lean/platform-contracts";
 import type { EnginePart, PublicEngineStand, PublicStandingEnginePart } from "@bpmn-lean/platform-contracts";
 import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
+import type { ReactNode } from "react";
 
 import styles from "./failing-instances.module.css";
-import { failingReasonText } from "./failing-instances.tsx";
+import { failingReasonText, failingStepsHeading } from "./failing-instances.tsx";
 import type { FailingInstancesView } from "./failing-instances.tsx";
 import { NamedInstance } from "./named-instance.tsx";
+import { ToldMessage } from "./unanswered-messages.tsx";
 
 const heading = "Messages and new starts stand still";
 
@@ -49,7 +51,9 @@ const standText: Readonly<Record<Exclude<EngineStandCause, typeof EngineStandCau
   },
 };
 
-const anotherRelease: ReadonlySet<EngineStandCause> = new Set(["instanceSilent", "stepWaits", "deploymentWaits"]);
+/** Whether the section itself tells how to change the release. Of an instance that confirms nothing the README does, behind what comes first. */
+const mayNeedAnotherRelease = (stand: PublicEngineStand): boolean => stand.cause === EngineStandCause.InstanceSilent ? stand.asked === InstanceAsk.Look
+  : stand.cause === EngineStandCause.StepWaits || stand.cause === EngineStandCause.DeploymentWaits;
 
 /** Whether the view tells that the engine stands, so that the page is not empty. */
 export function tellsStandingEngine(view: FailingInstancesView): boolean {
@@ -100,7 +104,7 @@ export function StandingEngineSection({ view, openInstance }: Readonly<{ view: F
           after ten minutes, so everything goes on once a release runs that can do the work.
         </p>
       )}
-      {parts.length === 0 && !stands.some(({ cause }) => anotherRelease.has(cause)) ? null : (
+      {parts.length === 0 && !stands.some(mayNeedAnotherRelease) ? null : (
         <p>
           To change the release, first stop all engine Workers of the present one. Then start those of the release that fits: the one that this
           environment was running before, or a repaired one. Never run both at once. An instance that the present release has begun may then fail in its turn.
@@ -133,12 +137,13 @@ function Stand({ stand, openInstance }: Readonly<{ stand: PublicEngineStand; ope
     const { what, then } = standText[stand.cause];
     return <p><strong>{what}</strong>{began} {then}</p>;
   }
-  const { instance, others } = stand;
+  if (stand.asked !== InstanceAsk.Look) return <Unconfirmed stand={stand} began={began} {...(openInstance === undefined ? {} : { openInstance })} />;
+  const { instance, others, message } = stand;
   return (
     <>
       <p>
         <strong>The engine waits for an instance that does not answer:</strong> <NamedInstance instance={instance} {...(openInstance === undefined ? {} : { openInstance })} />
-        {others === 0 ? null : `, and at least ${others.toLocaleString("en")} more that ${others === 1 ? "does" : "do"} not answer`}.{began}
+        {others === 0 ? null : `, and at least ${others.toLocaleString("en")} more that ${others === 1 ? "does" : "do"} not answer`}.{began}{message === null ? null : <> <ToldMessage message={message} /> waits for this.</>}
       </p>
       <p>
         First wait: an instance also answers late after a new start of the engine Workers, or while they have much to do. The engine goes on by itself once the instance
@@ -149,11 +154,55 @@ function Stand({ stand, openInstance }: Readonly<{ stand: PublicEngineStand; ope
       <p>
         If a Message from outside asks the instance, it waits as well, ten minutes at most for each silent instance and so longer if there are many, and is refused once the engine gives one up: send it again as a new one once the instance answers.
         If it is a Signal that an instance sent, it then goes to all others, and this page names the last instance that may have missed it.
+        The engine does not give up Signals that the instance sent itself and that nobody else can name. If this page still names the same
+        instance alone after an hour, the platform’s backup and restore guide says what helps.
       </p>
       <p>
         If the present release cannot continue the instance, the log of the engine Worker says so. That happens where the release was changed and the engine kept with
         its instances, which is not supported. Only then go back to the release before, as told below. If the new one changed the database, the servers of the one before
         need the copy from before the change.
+      </p>
+    </>
+  );
+}
+
+type SilentStand = Extract<PublicEngineStand, { cause: typeof EngineStandCause.InstanceSilent }>;
+
+/**
+ * An instance that did not confirm an input or its start. Nobody can tell whether it took it, so nothing here says to send or begin anything again.
+ * One that is to confirm its start mostly has no name here: the platform records it once it began, and holds a record before only where
+ * the engine lost what it knew since, as when Temporal was put back from a backup.
+ */
+function Unconfirmed({ stand: { asked, instance, message }, began, openInstance }: Readonly<{ stand: SilentStand; began: ReactNode; openInstance?: OpenInstance }>) {
+  const named = <NamedInstance instance={instance} {...(openInstance === undefined ? {} : { openInstance })} />;
+  if (asked === InstanceAsk.Start) {
+    return (
+      <>
+        <p>
+          <strong>The engine began an instance that does not confirm its start{instance === null ? "." : ":"}</strong>{instance === null ? null : <> {named}.</>}{began}{" "}
+          {message === null ? "A Signal, a Timer or a Condition starts it." : <><ToldMessage message={message} /> starts it.</>}
+          {instance === null ? " The platform has no record of it yet, so it cannot name it." : null}
+        </p>
+        <p>
+          Look at once: everything behind it waits, and the engine does not give it up by itself.{" "}
+          {instance === null
+            ? <>In Temporal the pending Activity <code>startPopulation</code> of the Workflow <code>runPopulationIngress</code> tells which one it is: its last heartbeat holds the Workflow ID.</>
+            : <>“{failingStepsHeading}” may name it with a reason.</>}{" "}
+          Give its ID and the log of the engine Worker, which may tell the cause, to whoever maintains the engine. Wait only if the engine Workers were just started, or if their
+          log says that others are being rebuilt. Nobody can tell yet whether the instance began, so do not start another in its place, and do not terminate it.
+        </p>
+      </>
+    );
+  }
+  return (
+    <>
+      <p><strong>The engine handed something to an instance that does not confirm it:</strong> {named}.{began} It is {message === null ? "a Signal" : <ToldMessage message={message} />}.</p>
+      <p>
+        Look at once: everything behind it waits, and the engine does not give it up by itself. “{failingStepsHeading}” may name it with a reason.
+        Wait only if the engine Workers were just started, or if their log says that others are being rebuilt: a healthy instance can then take an hour or longer.
+        This line goes once it confirms. Nobody can tell yet whether it took
+        the {message === null ? "Signal" : "Message"}, so do not send it again. Go on as the README of the server says under “An instance that does not answer”. Until
+        it answers, Cancel Process on its page gets no answer either.
       </p>
     </>
   );

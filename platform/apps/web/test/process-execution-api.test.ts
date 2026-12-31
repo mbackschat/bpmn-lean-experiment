@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  decodeCanonicalExecutionPublicationExport,
   executionPublicationExportFormat,
   projectionFreshnessResponseHeaders,
   publicationIdentityForPublicProcessInstance,
@@ -20,6 +19,7 @@ import type {
 import {
   ProcessExecutionApiClient,
   ProcessExecutionApiError,
+  ProcessExecutionIncompleteDownloadError,
   ProcessExecutionProtocolError,
   ProcessExecutionSupersededError,
   ProcessExecutionUnavailableError,
@@ -253,31 +253,64 @@ test("tells the reason that the server gives for an unavailable publication", as
   }
 });
 
-test("validates canonical export metadata while returning untouched exact bytes", async () => {
-  const publication = {
-    format: executionPublicationExportFormat,
-    ...identity,
-    headRevision: 2,
-    batches: [startBatch],
-    gaps: [],
-    current,
-  } as const;
-  const bytes = serializeExecutionPublicationExport(publication, identity);
-  assert.deepEqual(decodeCanonicalExecutionPublicationExport(bytes, identity), publication);
-  const body = new ArrayBuffer(bytes.byteLength);
-  new Uint8Array(body).set(bytes);
-  const api = new ProcessExecutionApiClient("https://platform.test", async () => new Response(body, {
-    status: 200,
-    headers: {
-      "content-type": "application/json; charset=utf-8",
-      "content-disposition": 'attachment; filename="execution-Instance_1.json"',
-    },
-  }));
+const exportHeaders = { "content-type": "application/json; charset=utf-8", "content-disposition": 'attachment; filename="execution-Instance_1.json"' };
+
+/** How a whole file of `Instance_1` ends, with whatever stands before it here. */
+const wholeEnd = '"headRevision":2,"processInstanceId":"Instance_1"}';
+
+test("an export is saved as it arrived, since the server checked each part of the history that it sent", async () => {
+  const sent = `{ "as": "sent", ${wholeEnd}`;
+  const api = new ProcessExecutionApiClient("https://platform.test", async () =>
+    new Response(sent, { status: 200, headers: { ...exportHeaders, "content-length": String(sent.length) } }));
 
   const download = await api.getExport(instance);
 
   assert.equal(download.filename, "execution-Instance_1.json");
-  assert.deepEqual(download.bytes, bytes);
+  assert.equal(await download.file.text(), sent);
+});
+
+test("an export that did not arrive whole is no file", async () => {
+  const answering = (answer: () => Response) => new ProcessExecutionApiClient("https://platform.test", async () => answer()).getExport(instance);
+  const brokenOff = () => new Response(new ReadableStream({ start: (controller) => { controller.error(new TypeError("terminated")); } }), { headers: exportHeaders });
+  const short = () => new Response(`{${wholeEnd}`, { headers: { ...exportHeaders, "content-length": "200" } });
+  for (const answer of [brokenOff, short]) await assert.rejects(answering(answer), ProcessExecutionIncompleteDownloadError);
+
+  // A proxy may drop the length and end the answer by closing the connection. Only the end of the file tells then.
+  for (const cut of [
+    "",
+    '{"batches":[',
+    // Each occurrence of the instance ends as the file does, but for the head revision before it.
+    '{"batches":[{"id":{"activation":1,"elementId":"Task_1","processInstanceId":"Instance_1"}',
+    '{"batches":[],"headRevision":2,"processInstanceId":"Instance_2"}',
+  ]) {
+    for (const headers of [exportHeaders, { ...exportHeaders, "content-encoding": "gzip" }]) {
+      await assert.rejects(answering(() => new Response(cut, { headers })), ProcessExecutionIncompleteDownloadError, cut);
+    }
+  }
+
+  // Behind a compressing proxy the length is that of what was sent, and the browser hands over what that held.
+  const unpacked = await answering(() => new Response(`{${wholeEnd}`, { headers: { ...exportHeaders, "content-encoding": "gzip", "content-length": "22" } }));
+  assert.equal(await unpacked.file.text(), `{${wholeEnd}`);
+});
+
+test("a download that its owner ends is ended at the server too, before the answer's head and within its body", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let answered: Response | null = null;
+  let asked: AbortSignal | null | undefined;
+  t.mock.method(globalThis, "fetch", async (_input: unknown, init: RequestInit) => {
+    asked = init.signal;
+    return answered ?? await new Promise<Response>((_resolve, reject) => { asked!.addEventListener("abort", () => { reject(asked!.reason); }); });
+  });
+  for (const body of [null, new ReadableStream<Uint8Array>()]) {
+    answered = body === null ? null : new Response(body, { headers: exportHeaders });
+    const owner = new AbortController();
+    // The client fetches as the shipped page does, through its one way to the server.
+    const download = new ProcessExecutionApiClient("https://platform.test").getExport(instance, owner.signal);
+    await new Promise(setImmediate);
+    owner.abort();
+    assert.equal(asked?.aborted, true);
+    await assert.rejects(download, (error: Error) => (body === null ? error : error.cause) === owner.signal.reason);
+  }
 });
 
 test("a delayed response cannot satisfy a superseded complete-history request", async () => {
@@ -328,7 +361,7 @@ for (const firstKind of ["publication", "export"] as const) {
     const [snapshot, exported] = await results;
     assert.equal(snapshot.headRevision, 2);
     assert.equal(exported.filename, "execution-Instance_1.json");
-    assert.equal(decodeCanonicalExecutionPublicationExport(exported.bytes, identity).headRevision, 2);
+    assert.equal(await exported.file.text(), await exportResponse().text());
   });
 }
 

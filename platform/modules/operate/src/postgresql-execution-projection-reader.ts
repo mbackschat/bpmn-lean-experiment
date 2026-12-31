@@ -3,7 +3,6 @@ import { Buffer } from "node:buffer";
 import {
   DiagnosedFailure,
   FailureDiagnosis,
-  decodeExecutionPublicationExport,
   decodeExecutionPublicationPage,
   decodePublicExecutionPublicationPage,
   decodeExecutionPublicationRequest,
@@ -15,7 +14,6 @@ import {
 import type {
   CommittedTransitionBatch,
   ExecutionHistoryGap,
-  ExecutionPublicationExport,
   PublicExecutionPublicationPage,
   ExecutionPublicationRequest,
   PublicationIdentity,
@@ -31,6 +29,7 @@ import {
   ExecutionPublicationCursorError,
   ExecutionPublicationProjectionStatus,
 } from "./execution-publication-contracts.js";
+import type { ExecutionExportHead, ExecutionExportPortionRead } from "./execution-publication-export-stream.js";
 import { isOver, readOnWithGaps, withRelease } from "./execution-publication-projection.js";
 import { decodeExecutionGaps, decodeRetainedCurrent, executionGapsSql } from "./execution-publication-storage.js";
 import { FlowNodeOccurrenceProjectionStatus, occurrenceIdentityText } from "./flow-node-occurrence-projection.js";
@@ -48,6 +47,8 @@ import type { PostgresqlReadingWishes } from "./postgresql-reading-wishes.js";
 
 /** The batches of a page whose caller names no limit, which `decodeExecutionPublicationPage` applies as well. */
 const defaultPageLimit = 50;
+/** So many batches of an export are held at a time. */
+const exportPortionBatches = 100;
 
 /** Configuration for current E1 reads from shared PostgreSQL storage. */
 export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
@@ -63,7 +64,8 @@ export type PostgresqlExecutionProjectionReaderOptions = Readonly<{
  * Reads one complete aligned E1 and occurrence projection from one statement snapshot. Occurrences that stopped for good at a
  * gap (`FlowNodeOccurrenceProjectionStatus.Lost`) are not waited for: the execution then counts alone.
  *
- * `page` and `export` return `NotFound` only when the exact registered instance is absent.
+ * `page` and `export` return `NotFound` only when the exact registered instance is absent. `export` reads no batch: it judges that
+ * the batches and gaps cover the head, by their numbers, and `exportPortion` judges each batch as a page does.
  * Everything else that cannot be served fails closed as `Unavailable`. It carries no cause where a later observation ends
  * it, but says why: a projection that is absent, behind, or confirmed too long ago (`requireConfirmedState`). It carries one where nothing does: a stored gap, a row no writer leaves, a lost batch or
  * record, or drift between redundant values. That is judged first, so it is reported also while the projection is not
@@ -95,10 +97,31 @@ export class PostgresqlExecutionProjectionReader {
 
   async export(
     processInstanceId: string,
-  ): Promise<PostgresqlProjectionRead<ExecutionPublicationExport>> {
+  ): Promise<PostgresqlProjectionRead<ExecutionExportHead>> {
     const processId = exactText(processInstanceId, "processInstanceId");
     return await this.#read(processId, { afterRevision: 0 }, true) as
-      PostgresqlProjectionRead<ExecutionPublicationExport>;
+      PostgresqlProjectionRead<ExecutionExportHead>;
+  }
+
+  /**
+   * The next batches of an export from `fromRevision` on, below the head that `export` told. It asks nothing of how current the
+   * instance is: what lies below a head is not changed any more.
+   */
+  async exportPortion(
+    { definition, processInstanceId, headRevision }: Pick<ExecutionExportHead["envelope"], "definition" | "processInstanceId" | "headRevision">,
+    fromRevision: number,
+  ): Promise<ExecutionExportPortionRead> {
+    const { rows } = await this.#runtime.query<ExecutionReadRow>({
+      text: executionExportPortionSql,
+      values: [Buffer.from(processInstanceId, "utf8"), fromRevision, headRevision, exportPortionBatches],
+    });
+    try {
+      const batches = decodeBatches(rows, { definition, processInstanceId }, headRevision);
+      const texts = rows.flatMap((row) => typeof row.batch_json === "string" ? [row.batch_json] : []);
+      return { kind: PostgresqlProjectionReadKind.Available, portion: batches.map((batch, index) => ({ batch, text: texts[index]! })) };
+    } catch (error: unknown) {
+      return unavailableProjectionRead(error);
+    }
   }
 
   async #read(
@@ -106,7 +129,7 @@ export class PostgresqlExecutionProjectionReader {
     request: ExecutionPublicationRequest,
     exported: boolean,
   ): Promise<
-    PostgresqlProjectionRead<PublicExecutionPublicationPage | ExecutionPublicationExport>
+    PostgresqlProjectionRead<PublicExecutionPublicationPage | ExecutionExportHead>
   > {
     const result = await this.#runtime.query<ExecutionReadRow>({
       text: executionReadSql,
@@ -161,6 +184,9 @@ const inFirstRow = (expression: string): string => `CASE WHEN row_number() OVER 
  * of the history. No writer stores a record past the head or in a gap; no batch looks such a one up, so `stray_record` does.
  *
  * The registrations are counted only where the instance is not found, which is where `decodeRead` asks: each count reads all.
+ *
+ * An export is told the bytes of its batch texts in UTF-8 before it begins, within the time limit of one statement. In a
+ * database of that encoding `octet_length` takes the number from where a long text is held, without unpacking it.
  */
 const executionReadSql = `
   WITH statement_clock AS MATERIALIZED (
@@ -182,9 +208,9 @@ const executionReadSql = `
     SELECT b.*
     FROM bpmn_platform.operate_execution_publication_batches AS b
     WHERE b.process_instance_id = $1
-      AND ($4::boolean OR b.from_revision >= $2)
+      AND NOT $4::boolean AND b.from_revision >= $2
     ORDER BY b.from_revision
-    LIMIT CASE WHEN $4::boolean THEN NULL::bigint ELSE $3::bigint END
+    LIMIT $3::bigint
   ),
   around_batch AS MATERIALIZED (
     SELECT b.*
@@ -235,6 +261,17 @@ const executionReadSql = `
           WHERE s.process_instance_id = p.process_instance_id AND s.revision > g.after_revision ORDER BY s.revision LIMIT 1)
         LIMIT 1)
     )`)} AS stray_record,
+    ${inFirstRow(`CASE WHEN $4::boolean THEN (
+      SELECT jsonb_build_array(count(*)::text, COALESCE(sum(CASE WHEN getdatabaseencoding() = 'UTF8' THEN octet_length(h.batch_json)
+          ELSE octet_length(convert_to(h.batch_json, 'UTF8')) END), 0)::text,
+        COALESCE(sum(h.through_revision - h.from_revision), 0)::text)
+      FROM bpmn_platform.operate_execution_publication_batches AS h
+      WHERE h.process_instance_id = p.process_instance_id AND h.from_revision < e.head_revision
+    ) END`)} AS export_size,
+    ${inFirstRow(`CASE WHEN $4::boolean THEN (
+      SELECT count(*)::text FROM bpmn_platform.operate_execution_publication_records AS h
+      WHERE h.process_instance_id = p.process_instance_id AND h.revision <= e.head_revision
+    ) END`)} AS export_records,
     ${inFirstRow("o.identity_json")} AS occurrence_identity_json,
     o.status AS occurrence_status,
     o.head_revision::text AS occurrence_head_revision,
@@ -268,12 +305,33 @@ const executionReadSql = `
   ORDER BY b.from_revision ASC NULLS LAST, x.revision ASC NULLS LAST
 `;
 
+/** The batches of one portion of an export with their records, in the columns that `decodeBatches` reads. */
+const executionExportPortionSql = `
+  SELECT
+    b.from_revision::text,
+    b.through_revision::text,
+    b.command_id,
+    CASE WHEN row_number() OVER (PARTITION BY b.from_revision ORDER BY x.revision) = 1 THEN b.batch_json END AS batch_json,
+    x.revision::text,
+    x.batch_from_revision::text,
+    x.record_json
+  FROM (
+    SELECT * FROM bpmn_platform.operate_execution_publication_batches
+    WHERE process_instance_id = $1 AND from_revision >= $2 AND from_revision < $3
+    ORDER BY from_revision
+    LIMIT $4::bigint
+  ) AS b
+  ${joinByKeySql("bpmn_platform.operate_execution_publication_records", "x",
+    "x.process_instance_id = b.process_instance_id AND x.revision > b.from_revision AND x.revision <= b.through_revision AND x.batch_from_revision = b.from_revision")}
+  ORDER BY b.from_revision, x.revision
+`;
+
 function decodeRead(
   rows: readonly ExecutionReadRow[],
   request: ExecutionPublicationRequest,
   exported: boolean,
   maxAgeMs: number,
-): PostgresqlProjectionRead<PublicExecutionPublicationPage | ExecutionPublicationExport> {
+): PostgresqlProjectionRead<PublicExecutionPublicationPage | ExecutionExportHead> {
   const first = rows[0];
   if (first === undefined) throw new TypeError("projection read returned no context");
   const nowEpochMs = nonnegative(first.now_epoch_ms, "statement clock");
@@ -314,8 +372,8 @@ function decodeRead(
     producerHeadRevision: first.occurrence_producer_head_revision,
   }, true);
   // So are the batches: damage to what the statement selected lasts, however old the projection or behind it is.
-  const { batches, gaps, throughRevision, refusesCursor } = decodeSelection(
-    rows, identity, request, exported, first.head_revision === null ? 0 : nonnegative(first.head_revision, "execution head"));
+  const retainedHead = first.head_revision === null ? 0 : nonnegative(first.head_revision, "execution head");
+  const selection = exported ? decodeExportSelection(first, retainedHead) : decodeSelection(rows, identity, request, retainedHead);
   if (execution === null) throw new ProjectionNotCurrentError("The platform has not read this Process instance yet.");
   if (occurrence === null && !lost) throw new ProjectionNotCurrentError("The platform has not read the steps of this Process instance yet.");
   const { headRevision } = execution;
@@ -330,26 +388,28 @@ function decodeRead(
   if (terminal && !lost && current.stopped === undefined && nonnegative(first.occurrence_open_count, "open occurrence count") !== 0) {
     throw new ProjectionNotCurrentError("This Process instance has ended, and the platform has not read the end of each of its steps yet.");
   }
-  if (refusesCursor) throw new ExecutionPublicationCursorError();
   const shown = withRelease(current, isReleased);
-  const value = exported
-    ? decodeExecutionPublicationExport({
-        format: executionPublicationExportFormat,
-        ...identity,
-        headRevision,
-        batches,
-        current: shown,
-        gaps,
-      }, identity)
-    : decodePublicExecutionPublicationPage({
-        ...identity,
-        requestedAfterRevision: request.afterRevision,
-        pageThroughRevision: throughRevision,
-        headRevision,
-        batches,
-        current: throughRevision === headRevision ? shown : null,
-        gaps,
-      }, { ...identity, ...request });
+  let value: PublicExecutionPublicationPage | ExecutionExportHead;
+  if ("batchCount" in selection) {
+    const { batchCount, batchBytes, gaps } = selection;
+    // The state is judged as the page at the head judges it, which holds no batch.
+    decodePublicExecutionPublicationPage({
+      ...identity, requestedAfterRevision: headRevision, pageThroughRevision: headRevision, headRevision, batches: [], current: shown, gaps: [],
+    }, { ...identity, afterRevision: headRevision });
+    value = { envelope: { format: executionPublicationExportFormat, ...identity, headRevision, current: shown, gaps }, batchCount, batchBytes };
+  } else {
+    const { batches, gaps, throughRevision, refusesCursor } = selection;
+    if (refusesCursor) throw new ExecutionPublicationCursorError();
+    value = decodePublicExecutionPublicationPage({
+      ...identity,
+      requestedAfterRevision: request.afterRevision,
+      pageThroughRevision: throughRevision,
+      headRevision,
+      batches,
+      current: throughRevision === headRevision ? shown : null,
+      gaps,
+    }, { ...identity, ...request });
+  }
   return {
     kind: PostgresqlProjectionReadKind.Available,
     read: {
@@ -364,6 +424,28 @@ function decodeRead(
 }
 
 /**
+ * What an export tells before its batches are read. Batches and gaps cover every revision up to the head and each revision of a
+ * batch has its record, so a number that falls short is damage.
+ */
+function decodeExportSelection(
+  first: ExecutionReadRow, headRevision: number,
+): Readonly<{ batchCount: number; batchBytes: number; gaps: readonly ExecutionHistoryGap[] }> {
+  const gaps = decodeExecutionGaps(first.execution_gaps);
+  requireNoStrayRecord(first);
+  if (!Array.isArray(first.export_size)) throw new TypeError("the size of the retained execution batches is not told");
+  const [batchCount, batchBytes, covered] = first.export_size.map((value: unknown) => nonnegative(value, "export size")) as [number, number, number];
+  if (gaps.reduce((total, gap) => total + gap.throughRevision - gap.afterRevision, covered) !== headRevision) {
+    throw new TypeError("the retained execution batches do not end at the head");
+  }
+  if (nonnegative(first.export_records, "export records") !== covered) throw new TypeError("execution record count drifted");
+  return { batchCount, batchBytes, gaps };
+}
+
+function requireNoStrayRecord(first: ExecutionReadRow): void {
+  if ((first.stray_record ?? null) !== null) throw new TypeError("an execution record lies in no batch");
+}
+
+/**
  * The retained batches that answer the request, or that its cursor starts none of them, which a projection that is not
  * current cannot blame on the caller. Batches and gaps cover every revision up to the head, so what they leave out is damage.
  */
@@ -371,14 +453,13 @@ function decodeSelection(
   rows: readonly ExecutionReadRow[],
   identity: PublicationIdentity,
   { afterRevision, limit }: ExecutionPublicationRequest,
-  exported: boolean,
   headRevision: number,
 ): Readonly<{
   batches: readonly CommittedTransitionBatch[]; gaps: readonly ExecutionHistoryGap[]; throughRevision: number; refusesCursor: boolean;
 }> {
   const batches = decodeBatches(rows.filter((row) => row.lies_around === false), identity, headRevision);
   const gaps = decodeExecutionGaps(rows[0]!.execution_gaps);
-  if ((rows[0]!.stray_record ?? null) !== null) throw new TypeError("an execution record lies in no batch");
+  requireNoStrayRecord(rows[0]!);
   const refused = { batches: [], gaps: [], throughRevision: afterRevision, refusesCursor: true };
   if (afterRevision > headRevision || gaps.some((gap) => gap.afterRevision < afterRevision && afterRevision < gap.throughRevision)) return refused;
   const around = afterRevision < headRevision && batches[0]?.fromRevision !== afterRevision &&
@@ -386,7 +467,7 @@ function decodeSelection(
     ? batchAround(rows.filter((row) => row.lies_around === true), identity, afterRevision, headRevision)
     : null;
   const { throughRevision, passed } = readOnWithGaps(around?.throughRevision ?? afterRevision, batches, gaps);
-  if (throughRevision !== headRevision && (exported || throughRevision > headRevision || batches.length !== (limit ?? defaultPageLimit))) {
+  if (throughRevision !== headRevision && (throughRevision > headRevision || batches.length !== (limit ?? defaultPageLimit))) {
     throw new TypeError("the retained execution batches do not end at the head");
   }
   return around === null ? { batches, gaps: passed, throughRevision, refusesCursor: false } : refused;

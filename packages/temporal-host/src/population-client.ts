@@ -71,9 +71,10 @@ import {
   type RegistrationAnswer,
   type TakenCommand,
 } from "./population-contract.js";
-import { PopulationStandCause, type PopulationStand, type PopulationStanding } from "./failing-step.js";
+import { PopulationStandCause, type PopulationStand, type PopulationStanding, type RefusedMessage } from "./failing-step.js";
 import type { JsonValue } from "./port.js";
 import { noNotices } from "./signal-notices.js";
+import { noUnanswered, type ToldMessage, type UnansweredMessage } from "./unanswered-messages.js";
 import { requireIngress } from "./population-creation.js";
 import { PopulationGoneError, PopulationStandsError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
 import { nextRunCode } from "./population.js";
@@ -83,7 +84,7 @@ import { receiverUnansweredCode, silenceLimit, silenceToldAfterMs } from "./popu
 import { askByShard, keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
 import { decodedPayload, runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
 import { sendingBefore } from "./send-limit.js";
-import { isLook, silentIn } from "./silent-places.js";
+import { asksInstances, silentIn } from "./silent-places.js";
 import { isServersNotFound } from "./status-detail.js";
 import type { PopulationHost, PopulationSighting } from "./process-port.js";
 import { populationSighting } from "./population-sighting.js";
@@ -610,7 +611,7 @@ export class PopulationClient implements PopulationHost {
 
   private async toldOfItself(): Promise<PopulationStanding> {
     try {
-      const { standing, stepSinceMs, deploymentSinceMs, waiting, notices } = await this.asked(() => this.ingress().query(populationStandingQuery));
+      const { standing, stepSinceMs, deploymentSinceMs, waiting, notices, looksFor, unanswered } = await this.asked(() => this.ingress().query(populationStandingQuery));
       const waits = (cause: PopulationStandCause.StepWaits | PopulationStandCause.DeploymentWaits, sinceMs: number | null): readonly PopulationStand[] =>
         sinceMs !== null && Date.now() - sinceMs >= standsAfterMs() ? [{ cause, sinceMs }] : [];
       const codes = standing.map((code): PopulationStand =>
@@ -618,11 +619,13 @@ export class PopulationClient implements PopulationHost {
       // A step may wait for what a code tells or for something else, which nobody could tell apart here.
       const silent = stepSinceMs === null || Date.now() - stepSinceMs < silenceToldAfterMs() ? []
         // Whatever keeps the server from showing it, what the ingress told already matters more than the name.
-        : await this.silentInstance(stepSinceMs).catch(() => []);
-      const stands = [...codes, ...silent, ...waits(PopulationStandCause.StepWaits, stepSinceMs), ...waits(PopulationStandCause.DeploymentWaits, deploymentSinceMs)];
-      return { stands, waiting, notices };
+        : await this.silentInstance(stepSinceMs, looksFor).catch(() => []);
+      // An instance that is named says why the step takes so long.
+      const step = silent.length > 0 ? [] : waits(PopulationStandCause.StepWaits, stepSinceMs);
+      const stands = [...codes, ...silent, ...step, ...waits(PopulationStandCause.DeploymentWaits, deploymentSinceMs)];
+      return { stands, waiting, notices, unanswered: { sinceMs: unanswered.sinceMs, messages: await this.withChains(unanswered.messages) } };
     } catch (error) {
-      if (error instanceof PopulationGoneError) return { stands: [{ cause: PopulationStandCause.Gone, sinceMs: null }], waiting: null, notices: noNotices };
+      if (error instanceof PopulationGoneError) return { stands: [{ cause: PopulationStandCause.Gone, sinceMs: null }], waiting: null, notices: noNotices, unanswered: noUnanswered };
       throw error;
     }
   }
@@ -631,19 +634,26 @@ export class PopulationClient implements PopulationHost {
    * The instance that the ingress's step, under way since `sinceMs`, waits for, as the server shows its pending Activity; nothing
    * where that names none.
    */
-  private async silentInstance(sinceMs: number): Promise<readonly PopulationStand[]> {
+  private async silentInstance(sinceMs: number, message: ToldMessage | null): Promise<readonly PopulationStand[]> {
     const { workflowService, options: { namespace } } = this.client;
     const { pendingActivities } = await workflowService.describeWorkflowExecution({ namespace, execution: { workflowId: populationIngressWorkflowId(this.population) } });
     for (const { activityType, heartbeatDetails } of pendingActivities ?? []) {
       const [payload] = heartbeatDetails?.payloads ?? [];
-      if (payload === undefined || !isLook(activityType?.name)) continue;
+      if (payload === undefined || !asksInstances(activityType?.name)) continue;
       const left = await decodedPayload<unknown>(this.client, { type: "activity", namespace, isLocal: false }, payload);
       const found = silentIn(activityType.name, left, Date.now());
       if (found === null) continue;
-      const { workflowId, others } = found;
-      return [{ cause: PopulationStandCause.InstanceSilent, sinceMs, chain: { workflowId, memo: await this.memoOf(workflowId) }, others }];
+      const { asked, workflowId, others } = found;
+      return [{ cause: PopulationStandCause.InstanceSilent, sinceMs, asked, chain: { workflowId, memo: await this.memoOf(workflowId) }, others, message }];
     }
     return [];
+  }
+
+  /** `messages` with their instances, each asked for once. */
+  private async withChains(messages: readonly UnansweredMessage[]): Promise<readonly RefusedMessage[]> {
+    const chains = new Map(await Promise.all([...new Set(messages.map(({ workflowId }) => workflowId))].map(async (workflowId) =>
+      [workflowId, { workflowId, memo: await this.memoOf(workflowId) }] as const)));
+    return messages.map(({ workflowId, ...message }) => ({ ...message, chain: chains.get(workflowId)! }));
   }
 
   /** The memo of the chain `workflowId`, `null` where it has none or the server does not show it, so that the chain goes without the name of its instance. */

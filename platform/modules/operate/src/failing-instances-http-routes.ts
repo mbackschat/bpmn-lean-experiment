@@ -6,10 +6,12 @@ import {
   decodePublicFailingInstances,
   matchFailingInstancesPath,
   reportInternalFailure,
+  unansweredMessagesShown,
 } from "@bpmn-lean/platform-contracts";
 import type {
   EnginePart,
   FailingInstanceReason,
+  InstanceAsk,
   InternalFailureReporter,
   PublicApiErrorResponse,
   PublicEngineIngress,
@@ -28,6 +30,8 @@ import { SharedReading } from "@bpmn-lean/platform-postgresql-runtime/shared-rea
 
 import { requireBodylessGet } from "./bodyless-get.js";
 
+type ToldMessageReading = Readonly<{ deploymentId: number | null; messageId: string | null }>;
+
 /** What the engine tells: the instances whose step it fails to carry out again and again, and its own parts that stand so. */
 export type FailingInstancesReading = Readonly<{
   instances: readonly Readonly<{ processInstanceId: string; reason: FailingInstanceReason; sinceEpochMs: number | null }>[];
@@ -37,7 +41,7 @@ export type FailingInstancesReading = Readonly<{
       known: boolean;
       stands: readonly (
         | Readonly<{ cause: Exclude<EngineStandCause, typeof EngineStandCause.InstanceSilent>; sinceEpochMs: number | null }>
-        | Readonly<{ cause: typeof EngineStandCause.InstanceSilent; sinceEpochMs: number; processInstanceId: string | null; others: number }>
+        | Readonly<{ cause: typeof EngineStandCause.InstanceSilent; sinceEpochMs: number; asked: InstanceAsk; processInstanceId: string | null; others: number; message: ToldMessageReading | null }>
       )[];
       waiting: PublicWaitingRoom | null;
       cutSignals: readonly Readonly<{ atEpochMs: number; processInstanceId: string | null; reached: number }>[];
@@ -51,10 +55,12 @@ export type FailingInstancesReading = Readonly<{
         receiver: Readonly<{ kind: "waits" | "mayWait"; processInstanceId: string | null }> | Readonly<{ kind: "start"; processId: string | null }> | Readonly<{ kind: "mayStart" }>;
         senderId: string | null;
       }>[];
+      unansweredMessages: readonly (ToldMessageReading & Readonly<{ processInstanceId: string | null; refused: number; firstEpochMs: number; lastEpochMs: number; answeredEpochMs: number | null }>)[];
+      unansweredSinceEpochMs: number | null;
     }> }>;
 }>;
 
-/** For how long the engine is asked which version a line of a failed Signal is about. */
+/** For how long the engine is asked which versions the lines are about. */
 const versionsAskedMs = 5_000;
 
 type FailingInstancesHttpRoutesOptions = Readonly<{
@@ -133,7 +139,7 @@ export class FailingInstancesHttpRoutes {
     });
   }
 
-  async #ingress(request: Request, { known, stands, waiting, cutSignals, failedSignals }: FailingInstancesReading["engine"]["ingress"]): Promise<PublicEngineIngress> {
+  async #ingress(request: Request, { known, stands, waiting, cutSignals, failedSignals, unansweredMessages, unansweredSinceEpochMs }: FailingInstancesReading["engine"]["ingress"]): Promise<PublicEngineIngress> {
     const named = async (processInstanceId: string | null) => processInstanceId === null ? null : (await this.#find(request, processInstanceId))?.instance ?? null;
     const cuts = await Promise.all(newestFirst(cutSignals, ({ atEpochMs }) => atEpochMs).map(async ({ atEpochMs, processInstanceId, reached }) =>
       ({ at: new Date(atEpochMs).toISOString(), instance: await named(processInstanceId), reached })));
@@ -154,11 +160,17 @@ export class FailingInstancesHttpRoutes {
       receiver: "processInstanceId" in receiver ? { kind: receiver.kind, instance: await named(receiver.processInstanceId) } : receiver,
       sender: await named(senderId),
     })));
+    const refusals = unansweredMessages.map((line) => ({ ...line, lastEpochMs: Math.max(line.firstEpochMs, line.lastEpochMs) }));
+    const refused = await Promise.all(newestFirst(refusals, ({ lastEpochMs }) => lastEpochMs).slice(0, unansweredMessagesShown).map(async ({ processInstanceId, deploymentId, messageId, refused: times, firstEpochMs, lastEpochMs, answeredEpochMs }) => ({
+      instance: await named(processInstanceId), process: await versionOf(deploymentId), messageId, refused: times, first: new Date(firstEpochMs).toISOString(), last: new Date(lastEpochMs).toISOString(),
+      answered: answeredEpochMs === null ? null : new Date(Math.max(lastEpochMs, answeredEpochMs)).toISOString(),
+    })));
     const standing = await Promise.all(stands.map(async (stand): Promise<PublicEngineStand> => stand.cause === EngineStandCause.InstanceSilent
-      ? { cause: stand.cause, since: new Date(stand.sinceEpochMs).toISOString(), instance: await named(stand.processInstanceId), others: stand.others }
+      ? { cause: stand.cause, since: new Date(stand.sinceEpochMs).toISOString(), asked: stand.asked, instance: await named(stand.processInstanceId), others: stand.others,
+        message: stand.message === null ? null : { process: await versionOf(stand.message.deploymentId), messageId: stand.message.messageId } }
       : { cause: stand.cause, since: instant(stand.sinceEpochMs) }));
     return { known, waiting, stands: standing,
-      cutSignals: cuts, failedSignals: failures };
+      cutSignals: cuts, failedSignals: failures, unansweredMessages: refused, unansweredSince: instant(unansweredSinceEpochMs) };
   }
 
   /** A record that cannot be read hides its own instance's name alone. */

@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import { ProcessStatus } from "@bpmn-lean/platform-contracts";
+import { LocalExecutionHistoryTooLongMessage, localExecutionRevisionLimit, ProcessStatus } from "@bpmn-lean/platform-contracts";
 import type {
   ProcessInstanceSearchPage,
   PublicCommittedExecution,
-  ExecutionPublicationExport,
   PublicProcessInstanceIdentity,
   StateInstanceFailure,
   StateOccurrenceId,
@@ -392,6 +391,9 @@ function demonstrationStatus({ state: { status }, stopped, released }: PublicCom
   }
 }
 
+/** From here on local mode warns of its limit, while the history can still be saved. */
+const warnFromRevision = 12_000;
+
 export function ExecutionOverview({
   download,
   instance,
@@ -399,7 +401,7 @@ export function ExecutionOverview({
 }: Readonly<{
   download: Pick<ExecutionDownload, "hasFailed" | "why" | "isPending" | "start">;
   instance: PublicProcessInstanceIdentity;
-  publication: ExecutionPublicationExport;
+  publication: ShownExecution;
 }>) {
   return (
     <section className={styles.overview} data-ui="execution-overview" aria-labelledby="execution-overview-heading">
@@ -432,13 +434,17 @@ export function ExecutionOverview({
         current={publication.current}
         definition={instance.definition}
       />
+      {publication.inLocalMode && publication.headRevision >= warnFromRevision && isCancellable(publication.current) ? (
+        <p className={styles.status}>Above {localExecutionRevisionLimit.toLocaleString("en-US")} revisions local mode no longer shows this history here; you can download it now.</p>
+      ) : null}
       <div className={styles.actions}>
         <Button isPending={download.isPending} onPress={download.start}>Download execution history</Button>
       </div>
       {download.hasFailed ? (
         <p className={styles.error} role="alert">
-          The execution history was not downloaded. {download.why === null ? null : `${download.why} `}What this page shows is not affected, and you can read the history in the
-          History tab. Try the download again later. For a very long history it may fail each time.
+          The execution history was not downloaded. {download.why === null ? null : `${download.why} `}{download.why === LocalExecutionHistoryTooLongMessage
+            ? "The History tab keeps what this page has read until the page is read again."
+            : "What this page shows is not affected, and you can read the history in the History tab. Try the download again later. For a very long history it may fail each time."}
         </p>
       ) : null}
     </section>

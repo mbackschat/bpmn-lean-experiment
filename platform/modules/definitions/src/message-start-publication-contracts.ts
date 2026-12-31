@@ -273,6 +273,14 @@ export class MessageStartPublicationProgramChangedError extends Error {
   }
 }
 
+/** A look at a publication that is not stored, while this process works on a request for it: no failure, and no proof that there is none. */
+export class MessageStartPublicationUnderWayError extends Error {
+  constructor() {
+    super("a request for this Message Start publication is still under way");
+    this.name = "MessageStartPublicationUnderWayError";
+  }
+}
+
 export class MessageStartPublicationDeliveryUnavailableError extends Error {
   constructor() {
     super("Message Start publication delivery evidence is unavailable");

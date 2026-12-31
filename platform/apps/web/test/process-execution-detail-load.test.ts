@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ExecutionPublicationUnavailableMessage } from "@bpmn-lean/platform-contracts";
+import { ExecutionPublicationUnavailableMessage, LocalExecutionHistoryTooLongMessage } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 
 import { ProcessExecutionApiClient, ProcessExecutionApiError, ProcessExecutionProtocolError, ProcessExecutionSupersededError, ProcessExecutionUnavailableError } from "../src/process-execution-api.ts";
@@ -53,6 +53,12 @@ test("a publication unavailable at the moment is read again until it is there, w
 test("a publication that becomes unavailable while the page polls is read again", async () => {
   const states = await shown(answering(publicationAt(1), new ProcessExecutionUnavailableError(), publicationAt(2, "completed")), 5, true);
   assert.deepEqual(states.map((state) => state?.kind), ["pending", "current", "failed", "current"]);
+});
+
+test("a history too long for local mode is not read again by the page itself, since it only grows", async () => {
+  const tooLong = new ProcessExecutionUnavailableError(LocalExecutionHistoryTooLongMessage);
+  assert.equal(rereadDelay(failedLoad(instance, tooLong, { asked: true }), true), null);
+  assert.deepEqual((await shown(answering(tooLong), 3)).map((state) => state?.kind), ["pending", "failed"]);
 });
 
 test("every other failure stands until the reader asks again", async () => {
