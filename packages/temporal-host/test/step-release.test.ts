@@ -260,6 +260,21 @@ test("a release that names another life, number or step changes nothing, and one
   assert.deepEqual([run.holds(), run.schedules(key), run.calls.length], [[step], [1], 2]);
 });
 
+test("a release nested past the codec's depth is refused, and its instance goes on", async () => {
+  const { run, step, key } = await heldSlow(() => success);
+  // Few enough bytes for an Update, too many levels for `canonicalJson`. The client could not even name it, so it comes past the client.
+  const nested = JSON.parse(`${'{"a":'.repeat(9_000)}0${"}".repeat(9_000)}`) as HeldStep["occurrence"];
+  const release: HoldRelease = { life: run.temporal.run("W")!.info.firstExecutionRunId, number: step.number, occurrence: nested, commandId: "deep" };
+  const refused = run.temporal.as("another client", () => run.temporal.client().workflow.getHandle("W").executeUpdate("releaseHold", { args: [release], updateId: "deep" }))
+    .then(() => null, refusalOf);
+  await run.quiet();
+  assert.deepEqual([run.holds(), run.schedules(key), run.calls.length], [[step], [1], 2]);
+  assert.equal(await refused, "malformed-release");
+  const levels = run.release(step, "201 levels", { occurrence: JSON.parse(`${"[".repeat(201)}${"]".repeat(201)}`) as HeldStep["occurrence"] });
+  await run.quiet();
+  assert.deepEqual(levels.answer, { kind: "refused", code: "malformed-release" });
+});
+
 test("a step that fails the same way again is held under the next number, which later Runs count on from", async () => {
   const { run, step } = await heldSlow(() => unreadable);
   run.release(step);

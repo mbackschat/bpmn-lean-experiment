@@ -587,13 +587,14 @@ function publicJob(program: Program, element: ElementId, view: WaitView): WaitVi
   return { ...view, job: { ...view.job, phase: jobPhaseMapFlows((flow) => publicFlow(program, element, flow), view.job.phase) } };
 }
 
-/** Lean's `Host.waitRef`: the published identity of the open item `item`. */
-function waitRef(program: Program, state: State, item: OpenItem): OccurrenceRef {
+/** Lean's `Host.waitRef`: the published identity of the open item `item`, whose process instance has the identifier `processInstanceId`. */
+function waitRef(program: Program, state: State, item: OpenItem, processInstanceId: string): OccurrenceRef {
+  const occurrence = occurrenceOf(state, item.id.occurrence);
   return publicRef(program, {
-    processInstanceId: instanceText(instanceOf(state, item.scope)),
+    processInstanceId,
     element: item.element,
-    activation: issueNumber(occurrenceOf(state, item.id.occurrence)?.activation ?? 0),
-    ...roleMember(occurrenceOf(state, item.id.occurrence)?.role ?? ActivationRole.Element),
+    activation: issueNumber(occurrence?.activation ?? 0),
+    ...roleMember(occurrence?.role ?? ActivationRole.Element),
   });
 }
 
@@ -628,7 +629,7 @@ function replacedBy(program: Program, element: ElementId, name: string): string 
 export function taskValues(program: Program, state: State, task: OccurrenceRef, names: readonly string[]): readonly Binding[] | null {
   const item = itemList(state.openItems).find((open) => {
     if (openKindView(open.kind).userTask === null) return false;
-    const ref = waitRef(program, state, open);
+    const ref = waitRef(program, state, open, instanceText(instanceOf(state, open.scope)));
     return ref.processInstanceId === task.processInstanceId && ref.element === task.element && ref.activation === task.activation &&
       spelledRole(ref) === spelledRole(task);
   });
@@ -641,10 +642,35 @@ export function taskValues(program: Program, state: State, task: OccurrenceRef, 
   });
 }
 
-function openWait(program: Program, state: State, definitions: OrderedMap<ScopeOccurrenceId, DefinitionRef | null>, item: OpenItem): OpenWait {
+/** The process instance that a wait stands in: its published identifier and its called definition. */
+type WaitInstance = Readonly<{ id: string; definition: DefinitionRef | null }>;
+
+/**
+ * Lean's `instanceOf` and `definitionsByRoot` for the scope occurrences of one view's waits, each searched once: a search
+ * compares long keys at every level of a tree, and a host takes a view after every step of a rebuilt instance. With 200 open
+ * tasks that and one search for each occurrence took two fifths off a view's time (2026-12-31).
+ */
+function instancesOfWaits(state: State): (scope: ScopeOccurrenceId) => WaitInstance {
+  const definitions = definitionsByRoot(state);
+  const byRoot = new Map<ScopeOccurrenceId, WaitInstance>();
+  const byScope = new Map<ScopeOccurrenceId, WaitInstance>();
+  return (scope) => {
+    let instance = byScope.get(scope);
+    if (instance === undefined) {
+      const at = instanceRoot(state, scope);
+      instance = byRoot.get(at) ??
+        { id: instanceText(instanceOf(state, at)), definition: orderedGet(definitions, at, compareScopeOccurrenceId) ?? null };
+      byRoot.set(at, instance);
+      byScope.set(scope, instance);
+    }
+    return instance;
+  };
+}
+
+function openWait(program: Program, state: State, instance: WaitInstance, item: OpenItem): OpenWait {
   return {
-    id: waitRef(program, state, item),
-    definition: orderedGet(definitions, instanceRoot(state, item.scope), compareScopeOccurrenceId) ?? null,
+    id: waitRef(program, state, item, instance.id),
+    definition: instance.definition,
     view: publicJob(program, item.element, currentInputs(state, item, openKindView(item.kind))),
   };
 }
@@ -709,9 +735,9 @@ export function publishedDecisions(program: Program, state: State): DecisionFact
 
 export function hostView(program: Program, state: State): View {
   // A committed state holds committed positions only, which every unit order orders alike.
-  const definitions = definitionsByRoot(state);
+  const instanceAt = instancesOfWaits(state);
   const openWaits = itemsInOrder((left, right) => issueNotAfter(breadthUnitKey, state.issued, left, right), state.openItems)
-    .map((item) => openWait(program, state, definitions, item));
+    .map((item) => openWait(program, state, instanceAt(item.scope), item));
   return {
     status: state.status,
     failure: state.failure === null ? null : publicFailure(program, state.failure),

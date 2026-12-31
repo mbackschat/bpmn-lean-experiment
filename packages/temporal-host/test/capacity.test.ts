@@ -32,6 +32,18 @@ test("UTF-8 bytes are counted as an encoder writes them, and an object's bytes f
   assert.equal(capacity.objectBytes({ a: 1, absent: undefined }), capacity.canonicalBytes({ a: 1 }));
 });
 
+test("the canonical bytes are counted without sorting any object's names, which the length does not depend on", (context) => {
+  const names = { "10": 1, "9": 2, é: "ü", a: undefined, "a\"b": null };
+  for (const value of [{ b: [1, "ü", undefined, { z: 1, y: [{ x: "😀", w: "\ud800" }] }], a: null, [""]: names }, [names, []], "€", 0, false, null,
+    { toJSON: () => ({ b: 1, a: 2 }) }, JSON.parse('{"b":1,"__proto__":{"d":1,"c":2}}')]) {
+    assert.equal(capacity.canonicalBytes(value), Buffer.byteLength(canonicalJson(value)), canonicalJson(value));
+  }
+  // `canonicalJson` builds a sorted copy of every object by this function.
+  const copies = context.mock.method(Object, "fromEntries");
+  assert.equal(capacity.canonicalBytes({ b: { d: 1, c: 2 }, a: 3 }), 25);
+  assert.equal(copies.mock.callCount(), 0);
+});
+
 const fitting: import("../src/capacity.ts").ChainMeasures = {
   stateBytes: chainCapacity.stateBytes,
   batchBytes: chainCapacity.publicationBatchBytes,
