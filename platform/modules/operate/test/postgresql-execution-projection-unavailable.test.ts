@@ -9,7 +9,7 @@ import {
 } from "@bpmn-lean/platform-operate";
 
 import { firstPage, registration, secondPage } from "./execution-publication-fixture.ts";
-import { canonical, context, headAt, rowsOf } from "./projection-rows-fixture.ts";
+import { asAnswered, canonical, context, headAt, rowsOf } from "./projection-rows-fixture.ts";
 import type { Row } from "./projection-rows-fixture.ts";
 
 const path = "/api/v1/process-instances/Instance_1/execution";
@@ -38,7 +38,7 @@ async function answer(rows: readonly Row[], target: string): Promise<readonly [s
   const response = await new ExecutionPublicationHttpRoutes({
     actors: { resolveActor: () => ({ id: "operator-1", groups: [] }) },
     authorization: { decide: () => "permitted" },
-    projectedReads: new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows }) } as never, maxAgeMs: 1_000 }),
+    projectedReads: new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows: asAnswered(rows) }) } as never, maxAgeMs: 1_000 }),
     reportInternalFailure: recorded.reporter,
   } as never).handle(new Request(`http://platform.test${target}`));
   return [response?.status, recorded.reports.length];
@@ -225,7 +225,7 @@ test("reports damaged batches and records of a projection that is not current, a
 });
 
 const freshnessOf = async (changed: Row) => {
-  const reader = new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows: rowsOf([first!, second!], changed) }) } as never, maxAgeMs: 1_000 });
+  const reader = new PostgresqlExecutionProjectionReader({ runtime: { query: async () => ({ rows: asAnswered(rowsOf([first!, second!], changed)) }) } as never, maxAgeMs: 1_000 });
   const read = await reader.export(registration.instance.processInstanceId);
   return read.kind === "available" ? read.read.freshness : read;
 };

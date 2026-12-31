@@ -153,6 +153,8 @@ function inSqlite(text: string): string {
     // PostgreSQL gives 64 bits as text, and a cast column keeps its name.
     .replaceAll(/^(\s*(?:[a-z_]+\.)?([a-z_]+)::text)(?=,?$)/gmu, "$1 AS $2")
     .replaceAll(/\b((?:[a-z_]+\.)?[a-z_]+)::text\b/gu, "CAST($1 AS TEXT)")
+    // SQLite takes no NULL as a limit, and reads a negative one as none.
+    .replaceAll(/\bLIMIT CASE WHEN (\S+) THEN NULL::bigint ELSE\b/gu, "LIMIT CASE WHEN $1 THEN -1 ELSE")
     .replaceAll(/::[a-z]+(?:\[\])?/gu, "").replaceAll(/\bposition\(('[^']*') in ([a-z_.]+)\)/gu, "instr($2, $1)")
     .replaceAll(/floor\(extract\(epoch FROM (?:statement|clock)_timestamp\(\)\) \* 1000\)/gu, "now_ms()")
     .replaceAll(/(?:statement|clock)_timestamp\(\)/gu, "now_ms()")
@@ -165,7 +167,7 @@ function inSqlite(text: string): string {
 function asPostgresql(name: string, value: unknown): unknown {
   if (value instanceof Uint8Array) return Buffer.from(value);
   if (value !== null && booleans.has(name)) return value === 1;
-  if (!documents.has(name)) return value;
+  if (value === null || !documents.has(name)) return value;
   const document = JSON.parse(String(value)) as unknown;
   // A truth value of a table is a number here, also within a document.
   return name === "execution_gaps" ? (document as { early: unknown }[]).map((gap) => ({ ...gap, early: gap.early === 1 })) : document;

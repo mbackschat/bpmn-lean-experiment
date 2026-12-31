@@ -7,7 +7,7 @@ import { identity, registration, secondPage } from "./execution-publication-fixt
 export const canonical = (value: unknown) => new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(value));
 
 const { instance } = registration;
-/** The columns one row repeats, of a healthy instance whose head is at revision 3. */
+/** The columns that tell of the instance, a healthy one whose head is at revision 3. */
 export const context = {
   now_epoch_ms: "1000",
   population_head: "1",
@@ -43,7 +43,7 @@ const noBatch = {
 
 export type Row = Readonly<Record<string, unknown>>;
 
-/** The rows the statement gives for the batches it selects: one for each transition, or one without a batch. */
+/** The rows the statement joins for the batches it selects, with every column in each: one for each transition, or one without a batch. */
 export function rowsOf(batches: ExecutionPublicationPage["batches"], changed: Row = {}): readonly Row[] {
   const rows = batches.flatMap((batch) => batch.transitions.map((transition) => ({
     lies_around: false,
@@ -58,6 +58,26 @@ export function rowsOf(batches: ExecutionPublicationPage["batches"], changed: Ro
   return (rows.length === 0 ? [noBatch] : rows).map((row) => ({ ...context, ...row, ...changed }));
 }
 
+/** What the statement says of the instance, which it says in its first row alone. */
+const ofInstance = [
+  "public_identity_json", "identity_json", "current_json", "wished_at_epoch_ms", "confirmed_at_epoch_ms", "execution_gaps",
+  "occurrence_identity_json", "occurrence_open_count",
+] as const;
+
+/** `rows` as the statement answers them: what is said of the instance in the first row alone, a batch's text in that batch's first row. */
+export function asAnswered(rows: readonly Row[]): readonly Row[] {
+  const told = new Set<unknown>();
+  return rows.map((row, index) => {
+    const answered = {
+      ...row,
+      ...index === 0 ? {} : Object.fromEntries(ofInstance.map((column) => [column, null])),
+      ...told.has(row.from_revision) ? { batch_json: null } : {},
+    };
+    told.add(row.from_revision);
+    return answered;
+  });
+}
+
 /** The columns of a head at `revision`. */
 export function headAt(revision: number): Row {
   const head = String(revision);
@@ -67,5 +87,5 @@ export function headAt(revision: number): Row {
 
 /** The rows of an export of `image`, whose occurrences are read as far. */
 export function projectionRows({ batches, headRevision }: ExecutionPublicationProjectionImage): readonly Row[] {
-  return rowsOf(batches, headAt(headRevision));
+  return asAnswered(rowsOf(batches, headAt(headRevision)));
 }

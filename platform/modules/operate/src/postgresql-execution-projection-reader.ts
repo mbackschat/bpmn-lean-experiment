@@ -144,11 +144,17 @@ export class PostgresqlExecutionProjectionReader {
   }
 }
 
+/** `expression` in the first row of the answer, where `decodeRead` reads what is said of the instance, and in no other. */
+const inFirstRow = (expression: string): string => `CASE WHEN row_number() OVER answer_order = 1 THEN ${expression} END`;
+
 /**
  * Registration membership, both projection authorities, the selected suffix, and the database clock
  * belong to one MVCC statement. Splitting them into separate reads would allow a committed population
  * or producer-head advance to be presented as a coherent older result. `around_batch` is the last batch before a cursor
- * that starts none; whether the cursor lies in it takes its payload and records too (`liesInRetainedBatch`).
+ * that starts none; whether the cursor lies in it takes its payload and records too (`batchAround`).
+ *
+ * It answers one row for each record, and a history has many. What is long or takes a subquery stands in one of them alone, so
+ * that it is made and sent once: what is said of the instance in the first row, a batch's text in the first row of that batch.
  */
 const executionReadSql = `
   WITH statement_clock AS MATERIALIZED (
@@ -199,35 +205,35 @@ const executionReadSql = `
     p.process_id,
     p.definition_version::text,
     p.source_sha256,
-    p.public_identity_json,
+    ${inFirstRow("p.public_identity_json")} AS public_identity_json,
     p.process_locator,
     p.observation,
     p.unknown_to_engine_since_epoch_ms IS NOT NULL AS is_unknown_to_engine,
-    (SELECT wish.asked_at_epoch_ms::text FROM ${readingWishesTable} AS wish WHERE wish.process_instance_id = p.process_instance_id) AS wished_at_epoch_ms,
-    e.identity_json,
+    ${inFirstRow(`(SELECT wish.asked_at_epoch_ms::text FROM ${readingWishesTable} AS wish WHERE wish.process_instance_id = p.process_instance_id)`)} AS wished_at_epoch_ms,
+    ${inFirstRow("e.identity_json")} AS identity_json,
     e.status,
     e.head_revision::text,
     e.producer_head_revision::text,
-    e.current_json,
+    ${inFirstRow("e.current_json")} AS current_json,
     e.current_process_status,
     e.current_stopped,
-    ${historyConfirmedAtSql("p")}::text AS confirmed_at_epoch_ms,
-    ${executionGapsSql("p.process_instance_id")} AS execution_gaps,
-    o.identity_json AS occurrence_identity_json,
+    ${inFirstRow(`${historyConfirmedAtSql("p")}::text`)} AS confirmed_at_epoch_ms,
+    ${inFirstRow(executionGapsSql("p.process_instance_id"))} AS execution_gaps,
+    ${inFirstRow("o.identity_json")} AS occurrence_identity_json,
     o.status AS occurrence_status,
     o.head_revision::text AS occurrence_head_revision,
     o.producer_head_revision::text AS occurrence_producer_head_revision,
-    (
+    ${inFirstRow(`(
       SELECT count(*)
       FROM bpmn_platform.operate_flow_node_occurrences AS n
       WHERE n.hosting_process_instance_id = p.process_instance_id
         AND ${isOpenOccurrenceSql("n")}
-    )::text AS occurrence_open_count,
+    )::text`)} AS occurrence_open_count,
     b.lies_around,
     b.from_revision::text,
     b.through_revision::text,
     b.command_id,
-    b.batch_json,
+    CASE WHEN row_number() OVER (PARTITION BY b.from_revision ORDER BY x.revision) = 1 THEN b.batch_json END AS batch_json,
     x.revision::text,
     x.batch_from_revision::text,
     x.record_json
@@ -243,6 +249,7 @@ const executionReadSql = `
   LEFT JOIN bpmn_platform.operate_execution_publication_records AS x
     ON x.process_instance_id = b.process_instance_id
       AND x.batch_from_revision = b.from_revision
+  WINDOW answer_order AS (ORDER BY b.from_revision ASC NULLS LAST, x.revision ASC NULLS LAST)
   ORDER BY b.from_revision ASC NULLS LAST, x.revision ASC NULLS LAST
 `;
 

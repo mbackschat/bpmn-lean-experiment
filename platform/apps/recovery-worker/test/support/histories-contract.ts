@@ -1,10 +1,15 @@
 /** How the one reading of an instance brings its stored history on, and what becomes of the lists meanwhile, over SQLite and over the real database. */
 import assert from "node:assert/strict";
 
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
-import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
+import {
+  DiagnosedFailure, FailureDiagnosis, publicationIdentityForPublicProcessInstance, serializeCanonicalExecutionPublicationValue,
+} from "@bpmn-lean/platform-contracts";
+import type { CommittedTransitionBatch, CurrentCommittedExecution } from "@bpmn-lean/platform-contracts";
+import { ExecutionPublicationCursorError, PostgresqlExecutionProjectionReader, PostgresqlExecutionRecoveryStep } from "@bpmn-lean/platform-operate";
+import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 import { RecoveryHandlerOutcomeKind } from "@bpmn-lean/platform-recovery-runtime";
 
+import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
 import { maxAgeMs, openLists } from "./open-lists.ts";
 import type { OpenLists } from "./open-lists.ts";
 
@@ -44,6 +49,39 @@ async function rest(p: OpenLists): Promise<void> {
     await p.pass(maxAgeMs / 2);
     assert.equal(await p.look(), null);
   }
+}
+
+/**
+ * Stores, as recovery stores what the engine tells, the whole history of an instance that completed: two batches of four records, a gap of
+ * one step and a batch of three. It returns those batches and the state.
+ */
+async function storeHistory(runtime: PostgresqlRuntime, id: string) {
+  await openLists(runtime).start(id);
+  const identity = publicationIdentityForPublicProcessInstance(processPublication(id).instance);
+  const batch = (fromRevision: number, throughRevision: number) => ({
+    commandId: `command-${String(fromRevision)}`, fromRevision, throughRevision,
+    transitions: Array.from({ length: throughRevision - fromRevision }, (_, index) => ({
+      revision: fromRevision + index + 1, element: "Task_1", sourceType: "userTask",
+      role: index === 0 ? { kind: "input", input: "command" } : { kind: "arrive", flow: "Flow_1" },
+    })),
+  }) as unknown as CommittedTransitionBatch;
+  const batches = [batch(0, 4), batch(4, 8), batch(9, 12)] as const;
+  const current: CurrentCommittedExecution = {
+    revision: 12, state: { kind: "state", instanceId: id, status: "completed", logicalTimeMs: 0, variables: [], scopes: [], openWaits: [] },
+  } as CurrentCommittedExecution;
+  const page = (requestedAfterRevision: number, of: readonly CommittedTransitionBatch[], state: CurrentCommittedExecution | null) => ({
+    kind: "available", page: { ...identity, requestedAfterRevision, pageThroughRevision: of.at(-1)!.throughRevision, headRevision: 12, batches: of, current: state },
+  });
+  const told = new Map<number, unknown>([
+    [0, page(0, batches.slice(0, 2), null)], [8, { kind: "gap", retainedAfterRevision: 9, early: false }], [9, page(9, batches.slice(2), current)],
+  ]);
+  const step = new PostgresqlExecutionRecoveryStep({ runtime, gateway: { observe: async ({ afterRevision }) => told.get(afterRevision) as never } });
+  for (let pages = 0; pages < 2; pages += 1) {
+    const prepared = await step.prepare(Buffer.from(id));
+    if (!("apply" in prepared) || prepared.apply === undefined) return assert.fail(JSON.stringify(prepared));
+    await runtime.transaction(async (session) => { await prepared.apply!(session); });
+  }
+  return { batches, current };
 }
 
 export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRuntime) => Promise<void>>> = {
@@ -222,5 +260,35 @@ export const historiesContract: Readonly<Record<string, (runtime: PostgresqlRunt
     p.engine.states.delete("absurd");
     await p.turn();
     assert.deepEqual(await current(p), ["absurd", "good"]);
+  },
+
+  "a page and the export are sent each batch's text, the state and the instance once, however many records a batch has": async (runtime) => {
+    const history = await storeHistory(runtime, "once");
+    const sent: PostgresqlRow[] = [];
+    const reader = new PostgresqlExecutionProjectionReader({
+      maxAgeMs,
+      runtime: { query: async (query: PostgresqlQuery) => { const result = await runtime.query(query); sent.push(...result.rows); return result; } } as PostgresqlRuntime,
+    });
+    const text = (value: unknown) => new TextDecoder().decode(serializeCanonicalExecutionPublicationValue(value));
+    const timesSent = () => history.batches.map((batch) => sent.flatMap((row) => Object.values(row)).filter((value) => value === text(batch)).length);
+    const ofInstance = ["public_identity_json", "identity_json", "current_json", "execution_gaps", "occurrence_identity_json", "occurrence_open_count"];
+    const sentOfInstance = () => ofInstance.map((column) => sent.filter((row) => row[column] !== null).length);
+    for (const [name, read, shown, state] of [
+      ["the export", async () => await reader.export("once"), [0, 1, 2], history.current],
+      ["a page", async () => await reader.page("once", { afterRevision: 0 }), [0, 1, 2], history.current],
+      ["a page that its limit ends", async () => await reader.page("once", { afterRevision: 4, limit: 1 }), [1], null],
+    ] as const) {
+      sent.length = 0;
+      const answer = await read();
+      if (answer.kind !== "available") return assert.fail(JSON.stringify(answer));
+      const { value } = answer.read;
+      assert.deepEqual([value.batches, value.current, value.gaps?.map(({ afterRevision, throughRevision }) => [afterRevision, throughRevision])],
+        [shown.map((index) => history.batches[index]), state, [[8, 9]]], name);
+      assert.deepEqual(timesSent(), history.batches.map((_, index) => (shown as readonly number[]).includes(index) ? 1 : 0), name);
+      assert.deepEqual(sentOfInstance(), ofInstance.map(() => 1), name);
+    }
+    sent.length = 0;
+    await assert.rejects(reader.page("once", { afterRevision: 2 }), ExecutionPublicationCursorError);
+    assert.deepEqual([timesSent(), sentOfInstance()], [[1, 1, 1], ofInstance.map(() => 1)], "a cursor inside a batch reads that batch too");
   },
 };
