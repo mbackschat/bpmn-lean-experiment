@@ -34,6 +34,20 @@ test("writes exactly one JSON line per report with the error's class, codes and 
   assert.match((rendered.stack as readonly string[])[0]!, /^file:.*internal-failure-stderr-reporter\.test\.ts:\d+:\d+$/u);
 });
 
+test("the backup guide has every section that a text of ours names, and the notes of the migrations quote our texts as they are", () => {
+  const read = (file: string) => readFileSync(new URL(`../../../../${file}`, import.meta.url), "utf8");
+  const headings = new Set(read("docs/BACKUP-AND-RESTORE-GUIDE.md").split("\n").flatMap((line) => /^#+ (.+)$/u.exec(line)?.[1] ?? []));
+  const named = Object.entries(FailureDiagnosis).flatMap(([name, text]) =>
+    [...text.matchAll(/the backup and restore guide says under "([^"]+)"/gu)].map(([, heading]) => [name, heading!] as const));
+  assert.deepEqual(named.filter(([, heading]) => !headings.has(heading)), []);
+  const single = named.filter(([, heading]) => heading === "If a single record cannot be read").map(([name]) => name);
+  for (const name of ["IncidentsUnreadable", "OpenTasksUnreadable"]) assert.ok(single.includes(name), name);
+
+  const quoted = [...read("platform/apps/postgresql-migrate/README.md").matchAll(/names it once with "([^"]+)"/gu)].map(([, quotation]) => quotation!);
+  assert.equal(quoted.length, 2);
+  for (const quotation of quoted) assert.ok(Object.values(FailureDiagnosis).some((text) => text.startsWith(quotation)), quotation);
+});
+
 test("renders the cause chain with our own diagnosis, so a wrapped failure is still told", () => {
   const lines: string[] = [];
   const reporter = createStderrInternalFailureReporter((line) => lines.push(line));
@@ -49,9 +63,9 @@ test("renders the cause chain with our own diagnosis, so a wrapped failure is st
   type Rendered = { name?: string; message?: string; processInstanceId?: string; cause?: Rendered };
   const rendered = (JSON.parse(lines[0]!) as { error: Rendered }).error;
   assert.deepEqual([rendered.name, rendered.message, rendered.processInstanceId], [
-    "DiagnosedFailure", "The Process instance has open tasks that cannot be read", "host-1",
+    "DiagnosedFailure", FailureDiagnosis.OpenTasksUnreadable, "host-1",
   ]);
-  assert.equal(rendered.cause?.message, "The Process instance has incidents that cannot be read");
+  assert.equal(rendered.cause?.message, FailureDiagnosis.IncidentsUnreadable);
   assert.equal(rendered.cause.processInstanceId, undefined);
   let depth = 0;
   for (let link: Rendered | undefined = rendered; link !== undefined; link = link.cause) depth += 1;
