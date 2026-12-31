@@ -15,6 +15,7 @@ import { requests } from "./fixtures/population-requests.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { ProcessClient } = await load("client") as typeof import("../src/client.ts");
+const { sendingBefore } = await load("send-limit") as typeof import("../src/send-limit.ts");
 const { textPage } = await load("capacity") as typeof import("../src/capacity.ts");
 const { NotTakenError } = await load("not-taken") as typeof import("../src/not-taken.ts");
 const { createPopulationActivities } = await load("population-activities") as typeof import("../src/population-activities.ts");
@@ -125,10 +126,13 @@ test("a skipped input is told as not taken only where no earlier transmission ca
     (error: Error) => !(error instanceof NotTakenError) && /still owed/u.test(error.message));
 });
 
-test("nothing is sent again once the caller's time is over", async () => {
+test("nothing is sent again once the time of the caller, or of the work it belongs to, is over", async () => {
   const { client, sent } = skipping(Infinity, committed);
   await assert.rejects(new ProcessClient(client, "q").command("W", stimulus, "a name", Date.now() + 90), notTaken);
   oneUpdate(sent, 1, "command");
+  const within = skipping(Infinity, committed);
+  await assert.rejects(sendingBefore(Date.now() + 90, () => new ProcessClient(within.client, "q").command("W", stimulus, "a name")), notTaken);
+  oneUpdate(within.sent, 1, "the time of the work it belongs to");
 });
 
 test("a start whose question was skipped asks the Run it began again, and starts nothing a second time", async () => {

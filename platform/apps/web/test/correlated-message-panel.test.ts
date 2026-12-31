@@ -207,7 +207,7 @@ test("an instance that went on or is full, a key without a value and a busy engi
   const { NotTaken, NotAccepted, Held, Indeterminate } = DefinitionCorrelatedMessageResolutionKind;
   const commandId = "command/42";
   const busy = told({ kind: NotTaken, commandId, code: "host.population.queueFull" });
-  assert.match(busy, /No Process changed\. The engine had no room for the Message at that moment\. Send it again after a while, with the same command ID and Message value\./u);
+  assert.match(busy, /No Process changed\. The engine did not take the Message at that moment\. Send it again after a while, with the same command ID and Message value\./u);
   const notAccepted = told({ kind: NotAccepted, commandId, code: "definition-not-deployed" });
   assert.match(notAccepted, /tell whoever runs the platform.*<code>definition-not-deployed<\/code>/u);
   const held = told({ kind: Held, commandId, code: "host.population.actionFailed" });

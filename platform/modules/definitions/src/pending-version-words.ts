@@ -24,7 +24,7 @@ export function pendingVersionWords({ definition, cause }: DefinitionVersionPend
       `The page of version ${String(definition.version)} tells how it stands.`;
   }
   if (cause instanceof DefinitionRegistrationNotTakenError && !isForOperator(cause)) {
-    const reason = cause.code === definitionCalledOvertakenCode ? "because other files were deployed at the same time" : "because it has no room for it at the moment";
+    const reason = cause.code === definitionCalledOvertakenCode ? "because other files were deployed at the same time" : "because it could not take it at the moment";
     return `${saved} The engine has not taken ${which} yet, ${reason}. ${again}`;
   }
   if (hidesProcess(cause)) return `${saved} No version that waits comes into use at the moment, because the platform cannot read which process one of them belongs to, and ${needsOperator}`;

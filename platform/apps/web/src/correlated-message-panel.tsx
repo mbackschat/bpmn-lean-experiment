@@ -342,7 +342,7 @@ export function CorrelatedMessagePublicationResult({
     case DefinitionCorrelatedMessageResolutionKind.NotTaken:
       return (
         <ResultFrame publication={publication} tone="rejected" title="Not taken at this moment">
-          <p>No Process changed. The engine had no room for the Message at that moment. Send it again after a while, with the same command ID and Message value. The engine&apos;s code is <code>{resolution.code}</code>.</p>
+          <p>No Process changed. The engine did not take the Message at that moment. Send it again after a while, with the same command ID and Message value. The engine&apos;s code is <code>{resolution.code}</code>.</p>
         </ResultFrame>
       );
     case DefinitionCorrelatedMessageResolutionKind.NotAccepted:
