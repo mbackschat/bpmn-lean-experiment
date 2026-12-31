@@ -73,6 +73,12 @@ test("the step metrics of each version that a held-back instance may belong to a
   for (const number of [1, 2]) await assert.rejects(statistics.cut(version(number)), ({ cause }: Error) => cause === contradicts);
   assert.deepEqual(await counted(3), [0, ["other"]]);
 
+  await store.register("cut", 7);
+  ask("UPDATE process_instances SET public_identity_json = '{' WHERE process_instance_id = ?", "cut");
+  assert.deepEqual(await counted(8), [0, []], "the record itself names no version but in its columns");
+  instances.refuse("cut", contradicts, [version(8)]);
+  for (const number of [7, 8]) await assert.rejects(statistics.cut(version(number)), ({ cause }: Error) => cause === contradicts);
+
   instances.refuse("never recorded", mistake, [version(3)]);
   await assert.rejects(statistics.cut(version(3)), mistake);
 
