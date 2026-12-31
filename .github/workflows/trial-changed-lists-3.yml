@@ -1,10 +1,10 @@
-# Trial, never to land: why Temporal's list comes late beside many steps, with its shipped SQLite store, with SQLite's write-ahead log and with PostgreSQL.
-name: Trial changed lists 2
+# Trial, never to land: the lists among 5,000 open instances where a look and its pause take half the permitted age, with Temporal on SQLite and on PostgreSQL.
+name: Trial changed lists 3
 
 on:
   push:
     branches:
-      - measure/changed-lists-2
+      - measure/changed-lists-3
 
 permissions:
   contents: read
@@ -13,31 +13,20 @@ jobs:
   measure:
     name: ${{ matrix.side }} on ${{ matrix.store }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
         include:
           - { side: changed, store: sqlite }
-          - { side: changed, store: wal }
           - { side: changed, store: postgresql }
-          - { side: today, store: sqlite }
-          - { side: today, store: postgresql }
     steps:
       - name: Check out this branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check out the release of today
-        if: matrix.side == 'today'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: 67f3d86aa2ec56ab71cc0f08641408e7c0dd282f
-          path: today
-
       - name: Say which distribution is measured
         run: |
           distribution="$GITHUB_WORKSPACE"
-          if [ "${{ matrix.side }}" = today ]; then distribution="$GITHUB_WORKSPACE/today"; fi
           files="$distribution/compose.yaml:$GITHUB_WORKSPACE/trial/measured.compose.yaml"
           if [ "${{ matrix.store }}" != sqlite ]; then files="$files:$GITHUB_WORKSPACE/trial/temporal-${{ matrix.store }}.compose.yaml"; fi
           echo "COMPOSE_FILE=$files" >> "$GITHUB_ENV"

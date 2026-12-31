@@ -1,31 +1,32 @@
 /**
- * Trial, never to land. Why Temporal's list of running instances comes so late beside many steps, on the shipped evaluation distribution on one
- * machine. Sides: `changed` is this branch, whose recovery Worker reads an instance once the list shows a step of it; `today` is the release of
- * 31 December 2026, which reads all of them again and again. Stores of Temporal: `sqlite` is its development server as shipped, one file, one
- * connection for everything (`SetMaxOpenConns(1)`), a journal beside the file and every commit forced to the disk; `wal` is the same with a
- * write-ahead log forced less often; `postgresql` is the same server version with a PostgreSQL of its own and the same single shard.
+ * Trial, never to land: the lists among 5,000 open instances after the change of 31 December 2026 that a look at Temporal's list and its pause
+ * together take 15 seconds where that leaves the list alone for as long as it was read, with Temporal on its shipped SQLite store and on a
+ * PostgreSQL of its own. The recovery Worker reads an instance once the list shows a step of it.
  *
- * The first trial of the day (run 52937589410, `changed` on `sqlite`): 20 steps a second among 5,000 were shown after 57 s in the median, the
- * oldest line was 79 s old, and at 495 at rest 209 instances were behind for some seconds, 72 s after the filling had ended.
+ * Before the change (trial 2, runs of the same day on machines of the same size):
  *
- * Expected, written before the run. "Derived" follows from the code or that run, "guess" does not.
+ * | 5,000 open | sqlite | postgresql |
+ * |---|---|---|
+ * | 20 steps a second shown after, median / 95 % / longest | 38 / 74 / 95 s | 79 / 138 / 180 s |
+ * | the engine answers a step after, median / 95 % / longest | 0.1 / 1.5 / 3.5 s | not looked at |
+ * | Temporal's processors at rest / 10 / 20 steps a second | 0.37 / 0.59 / 0.76 | 0.24 / 0.42 / 0.61 and 0.13 / 0.19 / 0.27 of its PostgreSQL |
  *
- * | What | sqlite | wal | postgresql |
- * |---|---|---|---|
- * | A page of 500 at rest, 5,000 | 0.2 to 0.3 s (derived) | the same (derived: it is reading) | 0.05 to 0.15 s (guess) |
- * | A page of 500 beside 20 steps a second, median and 95 % | 1 and 5 s (derived: 90 pages in 224 s with a pause of four times as long) | 0.4 and 1 s (guess) | under 0.2 and 0.5 s (guess) |
- * | Oldest line beside 20 steps a second, median | 60 to 100 s (derived) | 15 to 30 s (guess) | under 15 s (guess) |
- * | Pages that fail | some (derived) | none (guess) | none (guess) |
- * | Temporal's own tasks for the list that needed a second attempt | many in the filling, as each has 3 s and waits for the one connection (derived) | few (guess) | none (guess) |
+ * Expected, written before the run; all of it is derived from page times of 0.25 s on SQLite at rest, 0.46 beside 20 steps and 0.6 on
+ * PostgreSQL, but for what is called a guess:
  *
- * What each outcome means:
- * - `postgresql` keeps every line under 30 s beside 20 steps and `sqlite` does not: the store is the cause. If `wal` does too, the forced writes are, and the evaluation distribution can be cured by two options of its command.
- * - `postgresql` is as late as `sqlite`: the cause is ours, the whole look or its pause, or the machine.
- * - Instances are behind while Temporal's list has their step: the platform's look is late. While the list lacks it: Temporal is.
- * - The part of a reading's time that the engine takes tells whether the engine or the platform limits the readings.
+ * | What | sqlite | postgresql |
+ * |---|---|---|
+ * | a look every, at rest | 13 s | 14 to 15 s |
+ * | the oldest line at rest, longest | 17 s | 22 s |
+ * | 20 steps a second shown after, median / longest | 10 / 25 s | 15 / 35 s (guess) |
+ * | the share of the time in which a page is under way, beside 20 steps | a third | under a half |
+ * | the engine answers a step under way beside a page, against one that is not | later by about half a page, 0.2 s (guess) | the same (guess) |
  *
- * The driver, its calls of `psql` and Docker run on the same cores. The driver asks Temporal's list for single instances and, in one part alone,
- * for pages of its own. The times of statements are elapsed times inside PostgreSQL.
+ * The criteria are those from before: no line and no refused list older than 30 s at rest, at 10 and at 20 steps a second. The last part has no
+ * recovery Worker: against it stands what looks and readings cost the engine together. The steps beside a page tell what the page costs alone.
+ *
+ * The driver, its calls of `psql` and Docker run on the same cores. The times of statements are elapsed times inside PostgreSQL. Temporal
+ * answers 100 list questions a second here and not the 10 of a server as it is installed; the recovery Worker asks 3 at most in both.
  */
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -40,8 +41,8 @@ const store = process.argv[3]!;
 const release = new URL(isChanged ? "../" : "../today/", import.meta.url);
 const origin = "http://127.0.0.1:3000";
 const beganMs = performance.now();
-/** After this no part begins, so that the last ones are printed before the job is cut off after 75 minutes. */
-const lastPartMs = 55 * 60_000;
+/** After this no part begins, so that the last ones are printed before the job is cut off after 35 minutes. */
+const lastPartMs = 27 * 60_000;
 const permittedAgeMs = 30_000;
 
 const execute = promisify(execFile);
@@ -56,6 +57,10 @@ const spread = (values: readonly number[]) => ({ count: values.length, medianS: 
 const psql = async (sql: string) => (await docker("compose", "exec", "-T", "postgresql", "psql", "-U", "bpmn_admin", "-d", "bpmn_platform", "-AtF", "\t", "-c", sql)).trimEnd().split("\n").filter((line) => line !== "").map((line) => line.split("\t"));
 const failures = new Map<string, number>();
 const fail = (what: string) => { failures.set(what, (failures.get(what) ?? 0) + 1); };
+
+/** Every step that the engine answered in the part under way, and for the end what each part comes to. */
+let steps: Readonly<{ askedAtEpochMs: number; tookMs: number }>[] = [];
+const verdicts: object[] = [];
 
 type Answer = Readonly<{ status: number; ageMs: number | null; body: any }>;
 async function request(method: string, path: string, body?: Uint8Array | object, type = "application/json"): Promise<Answer> {
@@ -159,6 +164,15 @@ async function ofRecoveryWorker(name: string, fromEpochMs: number, tookMs: numbe
   for (const { failed } of pages) if (failed != null) why.set(failed, (why.get(failed) ?? 0) + 1);
   told(`${name}: pages of the look`, { pages: pages.length, looksBegun: pages.filter(({ first }) => first).length, pageSize: pages[0]?.pageSize, tookMs: { median: at(good.map((page) => page.tookMs!), 0.5), p95: at(good.map((page) => page.tookMs!), 0.95), longest: at(good.map((page) => page.tookMs!), 1) }, failed: Object.fromEntries(why), failedAfterMs: at(pages.filter(({ failed }) => failed != null).map((page) => page.tookMs!), 0.5) });
   told(`${name}: every page of the look, asked at s, took ms, instances or the failure`, JSON.stringify(pages.map((page) => [Number(((page.atEpochMs! - page.tookMs! - fromEpochMs) / 1_000).toFixed(1)), page.tookMs, page.failed === null ? page.got : "x"])).replaceAll('"', ""));
+  const intervals = pages.map((page) => [page.atEpochMs! - page.tookMs!, page.atEpochMs!] as const).toSorted(([left], [right]) => left - right);
+  let [coveredMs, coveredTo] = [0, 0];
+  for (const [from, to] of intervals) { coveredMs += Math.max(0, to - Math.max(from, coveredTo)); coveredTo = Math.max(coveredTo, to); }
+  told(`${name}: share of the time in which a page was under way`, Number((coveredMs / tookMs).toFixed(3)));
+  if (steps.length > 0) {
+    const beside = (step: (typeof steps)[number]) => intervals.some(([from, to]) => step.askedAtEpochMs < to && step.askedAtEpochMs + step.tookMs > from);
+    const inMs = (some: typeof steps) => { const took = some.map((step) => step.tookMs); return { count: took.length, medianMs: Math.round(at(took, 0.5)), p95Ms: Math.round(at(took, 0.95)), longestMs: Math.round(at(took, 1)), meanMs: Math.round(took.reduce((sum, each) => sum + each, 0) / Math.max(1, took.length)) }; };
+    told(`${name}: the engine answered a step after`, { besideAPage: inMs(steps.filter(beside)), withoutOne: inMs(steps.filter((step) => !beside(step))) });
+  }
   const readings = lines.filter(({ event }) => event === "trialReading");
   const ms = (field: "beforeMs" | "engineMs" | "untilStoreMs") => ({ median: at(readings.map((each) => each[field]!), 0.5), p95: at(readings.map((each) => each[field]!), 0.95), mean: Math.round(readings.reduce((sum, each) => sum + each[field]!, 0) / Math.max(1, readings.length)) });
   told(`${name}: readings`, { count: readings.length, aSecond: Number((readings.length * 1_000 / tookMs).toFixed(1)), beforeTheQuestionMs: ms("beforeMs"), theEngineMs: ms("engineMs"), untilStoredMs: ms("untilStoreMs"), aLaneHadForEachMs: Math.round(4 * tookMs / Math.max(1, readings.length)) });
@@ -176,14 +190,18 @@ const lookSql = `SELECT now.ms - look.began_at_epoch_ms, greatest(look.rests_unt
   (SELECT count(*) FROM bpmn_platform.instance_readings WHERE behind_since_epoch_ms IS NOT NULL) FROM bpmn_platform.instance_look AS look CROSS JOIN (SELECT extract(epoch FROM clock_timestamp()) * 1000 AS ms) AS now`;
 const behindSql = `SELECT convert_from(process_instance_id, 'UTF8'), read_mark, round(now.ms - told_since_epoch_ms) FROM bpmn_platform.instance_readings CROSS JOIN (SELECT extract(epoch FROM clock_timestamp()) * 1000 AS ms) AS now
   WHERE behind_since_epoch_ms < now.ms - 10000 AND strpos(read_mark, ':') > 0 ORDER BY behind_since_epoch_ms LIMIT 3`;
+type Lateness = { asked: number; waitsForItsReading: number; theListIsNoNewer: number; theListLackedAStep: number; longestLackedS: number };
 /** Asks Temporal's list for single instances whose last step the platform read, but which its last look did not show: does the list have it by now? */
-async function whoIsLate(into: { asked: number; theListHadIt: number; theListLackedIt: number; longestLackedS: number }): Promise<void> {
+async function whoIsLate(into: Lateness): Promise<void> {
   for (const [id, mark, sinceMs] of await psql(behindSql)) {
     const workflowId = locators.engineProcessLocatorWorkflowId(engine.engineProcessLocatorForCanonicalProcess("bpmn-semantic", id));
     for await (const run of runtime.host.processes.client.workflow.list({ query: `WorkflowId = "${workflowId}" AND ExecutionStatus = "Running"`, pageSize: 1 })) {
       into.asked += 1;
-      if (`${run.runId}:${String(run.memo?.changeMark ?? 0)}` === mark) into.theListHadIt += 1;
-      else { into.theListLackedIt += 1; into.longestLackedS = Math.max(into.longestLackedS, Math.round(Number(sinceMs) / 1_000)); }
+      const [readRun, read] = [mark!.slice(0, mark!.lastIndexOf(":")), Number(mark!.slice(mark!.lastIndexOf(":") + 1))];
+      const listed = Number(run.memo?.changeMark ?? 0);
+      if (run.runId === readRun && listed < read) { into.theListLackedAStep += 1; into.longestLackedS = Math.max(into.longestLackedS, Math.round(Number(sinceMs) / 1_000)); }
+      else if (run.runId === readRun && listed === read) into.theListIsNoNewer += 1;
+      else into.waitsForItsReading += 1;
       break;
     }
   }
@@ -195,11 +213,12 @@ async function part(name: string, ms: number, during: () => Promise<object | voi
   told("part begins", name);
   await psql("SELECT pg_stat_statements_reset()").catch((error: unknown) => { fail(`statements: ${String(error).slice(0, 120)}`); });
   const [usedBefore, metricsBefore, diskBefore, busyBefore, fromMs, fromEpochMs] = [await processors(), await metrics(), await disk(), machineBusyMs(), performance.now(), Date.now()];
+  steps = [];
   let isOver = false;
   const lists = { tasks: { asked: 0, refused: 0, aged: 0, silentAboutAge: 0, ages: [] as number[], last: null as unknown }, incidents: { asked: 0, refused: 0, aged: 0, silentAboutAge: 0, ages: [] as number[], last: null as unknown } };
   const [unread, late, oldest, behind] = [[] as number[], [] as number[], [] as number[], [] as number[]];
   const looks: number[][] = [];
-  const lateness = { asked: 0, theListHadIt: 0, theListLackedIt: 0, longestLackedS: 0 };
+  const lateness: Lateness = { asked: 0, waitsForItsReading: 0, theListIsNoNewer: 0, theListLackedAStep: 0, longestLackedS: 0 };
   const every = async (delayMs: number, work: () => Promise<void>) => {
     while (!isOver) {
       const next = performance.now() + delayMs;
@@ -248,6 +267,7 @@ async function part(name: string, ms: number, during: () => Promise<object | voi
   for (const [list, { ages, ...said }] of Object.entries(lists)) told(`${name}: the list of ${list}`, { ...said, oldestLine: spread(ages) });
   if (isChanged) told(`${name}: readings, median and most`, { open: "all open instances", neverRead: [at(unread, 0.5), at(unread, 1)], olderThan30S: [at(late, 0.5), at(late, 1)], behind: [at(behind, 0.5), at(behind, 1)], oldestS: spread(oldest) });
   if (found !== undefined) told(`${name}: found`, found);
+  verdicts.push({ part: name, listsAsked: lists.tasks.asked + lists.incidents.asked, refused: lists.tasks.refused + lists.incidents.refused, saidToBeOld: lists.tasks.aged + lists.incidents.aged, silentAboutAge: lists.tasks.silentAboutAge + lists.incidents.silentAboutAge, oldestLineS: seconds(at([...lists.tasks.ages, ...lists.incidents.ages], 1)), ...found });
   for (const [order, limit] of [["ORDER BY 2 DESC", 8], ...(isChanged ? [["AND s.query LIKE '%candidate_key%' ORDER BY 3 DESC", 4] as const] : [])] as const) {
     for (const [calls, totalMs, eachMs, longestMs, rows, text] of await psql(`${statementsSql} ${order} LIMIT ${String(limit)}`).catch(() => [])) told(`${name}: statement`, { calls, totalMs, eachMs, longestMs, rows, text });
   }
@@ -336,7 +356,7 @@ if (engine !== null) {
   };
 }
 /** Wants `rate` steps a second for `ms`, each at an instance whose last one is shown, and never more than 200 under way. */
-async function takeSteps(rate: number, ms: number): Promise<object> {
+async function takeSteps(rate: number, ms: number, waitMs = 120_000): Promise<object> {
   const ids = [...activations.keys()];
   const underWay = new Map<string, Promise<void>>();
   const answered: number[] = [];
@@ -354,13 +374,13 @@ async function takeSteps(rate: number, ms: number): Promise<object> {
       if (id === undefined || underWay.size >= 200) { noRoom += 1; continue; }
       const askedMs = performance.now();
       const chosen = id;
-      underWay.set(chosen, completeAt!(chosen).then(() => { taken += 1; answered.push(performance.now() - askedMs); }, (error: unknown) => { fail(`step: ${String(error).slice(0, 140)}`); activations.delete(chosen); }).finally(() => { underWay.delete(chosen); }));
+      underWay.set(chosen, completeAt!(chosen).then(() => { taken += 1; const tookMs = performance.now() - askedMs; answered.push(tookMs); steps.push({ askedAtEpochMs: Date.now() - tookMs, tookMs }); }, (error: unknown) => { fail(`step: ${String(error).slice(0, 140)}`); activations.delete(chosen); }).finally(() => { underWay.delete(chosen); }));
     }
     await Promise.all(underWay.values());
     return performance.now() - fromMs;
   })();
-  const steps = await shown(work, 120_000);
-  return { wantedAS: rate, takenAS: Number((taken * 1_000 / await work).toFixed(1)), taken, noRoom, engineAnsweredAfter: spread(answered), ...steps };
+  const found = await shown(work, waitMs);
+  return { wantedAS: rate, takenAS: Number((taken * 1_000 / await work).toFixed(1)), taken, noRoom, engineAnsweredAfter: spread(answered), ...found };
 }
 
 // ---- the run
@@ -377,46 +397,16 @@ const deployed = await request("POST", "/api/v1/definitions?sourceId=waiting.bpm
 if (deployed.status !== 201 || deployed.body?.status !== "deployed") throw new Error(`not deployed: ${String(deployed.status)} ${JSON.stringify(deployed.body).slice(0, 500)}`);
 const definition: Readonly<{ processId: string; version: number }> = deployed.body.definition;
 
-/** Pages of the driver's own, one every two seconds, sizes and questions in turn, all of the whole list's first page. */
-async function pagesOfItsOwn(ms: number): Promise<object> {
-  const client = runtime.host.processes.client;
-  const [ofType, namespace] = ['TaskQueue = "bpmn-semantic" AND WorkflowType = "runProcess" AND ExecutionStatus = "Running"', "bpmn-evaluation"];
-  const most = [...activations].toSorted(([, left], [, right]) => right - left)[0]![0];
-  const longest = (await client.workflow.getHandle(locators.engineProcessLocatorWorkflowId(engine.engineProcessLocatorForCanonicalProcess("bpmn-semantic", most))).describe()).historyLength;
-  const questions = { "500": [500, ofType], "100": [100, ofType], "20": [20, ofType], "500 of those with the longest histories, by an index": [500, `${ofType} AND HistoryLength >= ${String(longest)}`] } as const;
-  const took = Object.fromEntries(Object.keys(questions).map((key) => [key, [] as number[]]));
-  const got: Record<string, number> = {};
-  const fromMs = performance.now();
-  while (performance.now() - fromMs < ms) {
-    for (const [key, [pageSize, query]] of Object.entries(questions)) {
-      const askedMs = performance.now();
-      try { got[key] = (await client.workflowService.listWorkflowExecutions({ namespace, query, pageSize })).executions?.length ?? 0; took[key]!.push(performance.now() - askedMs); }
-      catch (error: unknown) { fail(`page of its own, ${key}: ${String(error).slice(0, 100)}`); }
-      await pause(2_000);
-    }
-  }
-  return Object.fromEntries(Object.entries(took).map(([key, values]) => [key, { count: values.length, got: got[key], medianMs: Math.round(at(values, 0.5)), p95Ms: Math.round(at(values, 0.95)), longestMs: Math.round(at(values, 1)) }]));
-}
-
-await part("first filling to 495", 0, async () => await shown(fill(495, 180_000), 120_000));
-// Without a pause: in the first trial 209 instances were behind in this time.
-await part("at rest after the filling, 495", 120_000);
-await part("at rest, 495", 60_000);
-await part("20 steps a second among 495", 0, async () => await takeSteps(20, 90_000));
 await part("filling to 5,000", 0, async () => await shown(fill(5_000, 12 * 60_000), 180_000));
 await part("at rest after the filling, 5,000", 120_000);
 await part("at rest, 5,000", 120_000);
-await part("pages of the driver's own at rest, 5,000", 0, async () => await pagesOfItsOwn(60_000));
 await part("10 steps a second among 5,000", 0, async () => await takeSteps(10, 120_000));
 await part("20 steps a second among 5,000", 0, async () => await takeSteps(20, 180_000));
 await part("after 20 steps a second", 60_000);
-await part("20 steps a second among 5,000, with pages of the driver's own", 0, async () => {
-  const [steps, pages] = await Promise.all([takeSteps(20, 120_000), pagesOfItsOwn(110_000)]);
-  return { steps, pages };
-});
-await part("50 steps a second among 5,000", 0, async () => await takeSteps(50, 120_000));
-await part("after 50 steps a second", 60_000);
+await docker("compose", "stop", "platform-recovery-worker").catch((error: unknown) => { fail(`stop of the recovery Worker: ${String(error).slice(0, 160)}`); });
+await part("20 steps a second among 5,000 without a recovery Worker, shown to nobody", 0, async () => await takeSteps(20, 60_000, 0));
 await runtime.close();
 told("FAILED in all", Object.fromEntries(failures));
+for (const verdict of verdicts) told("IN SHORT", verdict);
 told("end");
 process.exit(0);
