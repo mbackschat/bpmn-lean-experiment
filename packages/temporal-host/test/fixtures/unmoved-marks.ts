@@ -17,14 +17,17 @@ async function readingOf(host: Readable, workflowId: string): Promise<Reading | 
 
 /** Remembers the reading of each chain it is asked to look at, and compares the next one of that chain with it. */
 export class UnmovedMarks {
+  readonly #host: Readable;
   readonly #last = new Map<string, Reading>();
   /** How many looks found a mark that had moved, and how many one that had not. */
   readonly looks = { moved: 0, unmoved: 0 };
 
-  constructor(private readonly host: Readable) {}
+  constructor(host: Readable) {
+    this.#host = host;
+  }
 
   async look(workflowId: string): Promise<void> {
-    const now = await readingOf(this.host, workflowId);
+    const now = await readingOf(this.#host, workflowId);
     const earlier = this.#last.get(workflowId);
     if (now === null) return;
     this.#last.set(workflowId, now);
