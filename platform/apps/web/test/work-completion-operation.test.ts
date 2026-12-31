@@ -50,6 +50,7 @@ test("each refusal of the engine tells the person what became of the task and wh
   const told = (engineResult: object) =>
     rejectedCompletionMessage({ state: "rejected", actionId: "7f3a", taskId, engineResult } as Parameters<typeof rejectedCompletionMessage>[0]);
   const semantic = (outcome: string, reason?: string) => told({ kind: "semantic", outcome, ...(reason === undefined ? {} : { reason }) });
+  assert.match(told({ kind: "processClosed" }), /^This task is over: its Process instance ended, was cancelled or was stopped\. Your completion was not taken\..*ask an operator if the work is still needed/u);
   const messages = [
     [semantic("rejected", "taskNotOpen"), /^This task is no longer open: .* Nothing you entered was taken\. Copy what you want to keep, then go back to the tasks/u],
     [semantic("rejected", "valueTooLarge"), /too long for the engine to store.*Shorten the longest texts/u],
@@ -84,7 +85,7 @@ for (const code of WorkApiErrorCodes) {
     assert.equal(closeDetail, false);
     if (view.kind === "notAccepted") {
       assert.equal(view.submitAgain, code === "workSnapshotUnavailable" || code === "payloadTooLarge");
-      assert.equal(view.message.includes("shorten the longest texts"), code === "payloadTooLarge");
+      assert.equal(view.message.includes("shorten your longest texts"), code === "payloadTooLarge");
       assert.equal(view.message.includes("try again in a moment"), code === "workSnapshotUnavailable");
     }
   });
@@ -107,6 +108,15 @@ for (const code of WorkApiErrorCodes) {
     });
   }
 }
+
+test("entries of a form that no request can carry are told by how many characters they are too long", async () => {
+  const { settle } = answering(errorAnswer(413, "payloadTooLarge"));
+  const form = { schemaVersion: "bpmn-lean-structured-task-form/v1", valueVersions: [] };
+  const fields = Object.fromEntries(Array.from({ length: 17 }, (_, index) => [`text${String(index)}`, "a".repeat(8_192)]));
+  const { view } = await settle(createRetainedCompletionOperation({ ...detail, form } as unknown as PublicTaskDetail, { resolutionActionId: "done", fields }, () => "action"));
+  assert.ok(view.kind === "notAccepted");
+  assert.match(view.message, /too long altogether, by about 73,9[0-9][0-9] characters\. Nothing was sent: shorten your longest texts/u);
+});
 
 const stopped = { status: 422, body: { error: { code: "formValidationFailed", message: "changed", issues: [{ code: "currentValueChanged", target: { kind: "field", key: "approved" } }] } } } as const;
 

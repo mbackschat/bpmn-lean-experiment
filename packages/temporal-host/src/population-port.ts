@@ -30,6 +30,7 @@ import {
   cascadeStopCode,
   channelToJson,
   criteriaRefusal,
+  defaultBounds,
   definitionCapabilities,
   deploymentSummary,
   elementActivity,
@@ -108,7 +109,7 @@ import { deploymentLostCode } from "./population-lost.js";
 import { fanOutCapacityCode, timerOccurrenceClosedCode } from "./population.js";
 import { TimerVerdictKind } from "./port.js";
 import type {
-  CommandView, FanOutStep, JsonValue, OccurrenceId, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, TimerVerdict, Wire,
+  CommandView, DerivedBytes, FanOutStep, JsonValue, OccurrenceId, PopulationPort, PopulationStep, ReceiverView, RefusalParts, ResolutionParts, SelectorView, TimerVerdict, Wire,
 } from "./port.js";
 import { fromWire, toWire } from "./wire-codec.js";
 
@@ -310,6 +311,16 @@ function stoppedAtBound(entries: readonly FanOutEntry[]): boolean {
     last.failure.code === cascadeStopCode();
 }
 
+/** The instances whose emissions the pending items still carry, first item first, each once. */
+function cutEmitters(machine: FanOutMachine): readonly string[] {
+  const emitters = new Set<string>();
+  for (let rest = machine.pending as Stack<Pending>; rest !== null; rest = rest.tail) {
+    const emitter = rest.head.tag === PendingTag.Intent ? rest.head.emitter : rest.head.emission?.emitter ?? null;
+    if (emitter !== null) emitters.add(emitter);
+  }
+  return [...emitters];
+}
+
 type SnapshotStep = Extract<FanOutStep, { readonly kind: "snapshot" }>;
 
 /** The step of each pending intent met, which every machine that still holds the intent shares. */
@@ -410,6 +421,37 @@ function evaluationOf(command: Wire): NonNullable<CommandPayloads["evaluation"]>
 function broadcastEmission(command: Wire): Emission {
   const sent = broadcastOf(command);
   return { address: sent.address, variables: sent.variables, businessKey: null, origin: null, emitter: null, issuer: sent.issuer };
+}
+
+/** What a committed state hands the population. A kind added here has to be measured by `derivedBytes` before it compiles. */
+const intentsOf = (program: Program, state: State): ReturnType<typeof hostView>["broadcasts"] => hostView(program, state).broadcasts;
+type Intent = ReturnType<typeof intentsOf>[number];
+
+type SentSignal = Pick<Emission, "address" | "variables" | "businessKey" | "issuer">;
+
+function signalDelivery(sent: SentSignal, target: OccurrenceRef): Wire {
+  return toWire({ signal: { address: sent.address, variables: sent.variables, issuer: sent.issuer, target } } satisfies Delivery);
+}
+
+function signalStart(sent: SentSignal, instanceId: string, startEvent: string): Wire {
+  return startRequest({
+    startEvent, instanceId, variables: [], businessKey: sent.businessKey,
+    trigger: { tag: StartTriggerTag.Signal, address: sent.address, variables: sent.variables }, issuer: sent.issuer,
+  });
+}
+
+/**
+ * The receiver whose identity takes the most canonical bytes: an instance identity may hold control characters, which
+ * JSON writes as six bytes each, and an element's identifier is an XML name, of which JSON escapes nothing.
+ */
+const widestReceiver: OccurrenceRef = {
+  processInstanceId: "\u0000".repeat(defaultBounds.instanceIdentityBytes), element: "x".repeat(chainCapacity.elementIdentifierBytes),
+  activation: Number.MAX_SAFE_INTEGER, role: ActivationRole.MultiInstanceBody,
+};
+
+function derivedBytes(intent: Intent): DerivedBytes {
+  const { processInstanceId, element } = widestReceiver;
+  return { delivery: canonicalBytes(signalDelivery(intent, widestReceiver)), start: canonicalBytes(signalStart(intent, processInstanceId, element)) };
 }
 
 function rootStart(program: Program, publicStart: string) {
@@ -579,6 +621,7 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     }));
   },
   fanOutThrown: thrownAhead,
+  fanOutCut: cutEmitters,
   fanOutSpent: (machine) => ({ ...machine, budget: 0 }),
   fanOutReach: (machine) => machine.budget,
   stopEntryBytes,
@@ -607,19 +650,8 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
     const publication = publicationOf(command);
     return toWire({ message: { target: decode<OccurrenceRef>(target), channel: decode<MessageChannel>(channel), publication } } satisfies Delivery);
   },
-  signalDelivery: (emission, target) => {
-    const sent = decode<Emission>(emission);
-    return toWire({
-      signal: { address: sent.address, variables: sent.variables, issuer: sent.issuer, target: decode<OccurrenceRef>(target) },
-    } satisfies Delivery);
-  },
-  signalStart: (emission, instanceId, startEvent) => {
-    const sent = decode<Emission>(emission);
-    return startRequest({
-      startEvent, instanceId, variables: [], businessKey: sent.businessKey,
-      trigger: { tag: StartTriggerTag.Signal, address: sent.address, variables: sent.variables }, issuer: sent.issuer,
-    });
-  },
+  signalDelivery: (emission, target) => signalDelivery(decode<Emission>(emission), decode<OccurrenceRef>(target)),
+  signalStart: (emission, instanceId, startEvent) => signalStart(decode<Emission>(emission), instanceId, startEvent),
   messageStart: (command, instanceId, startEvent, channel) => {
     const publication = publicationOf(command);
     return startRequest({
@@ -681,13 +713,15 @@ export const populationPort: PopulationPort<Program, State, FanOutMachine> = {
   },
   hostRefusal: (code) => toWire({ tag: FailureTag.Rejected, code } satisfies RecordedFailure),
   capacityFailure: (code) => toWire({ tag: FailureTag.Unsupported, code } satisfies RecordedFailure),
-  intentsOf: (program, state) => hostView(program, state).broadcasts.map(toWire),
+  intentsOf: (program, state) => intentsOf(program, state).map(toWire),
+  derivedBytes: (intent) => derivedBytes(decode<Intent>(intent)),
   instanceIdOf: (state) => state.instanceId,
   failureCode: (failure) => decode<RecordedFailure>(failure).code,
   signalStartReceivers: (program, deploymentId, address, variables) =>
     runSignalStartReceivers(deploymentId, program, decode<SignalAddress>(address), decode<readonly Binding[]>(variables)).map(toWire),
   emissionAddress: (emission) => toWire(decode<Emission>(emission).address),
   emissionVariables: (emission) => toWire(decode<Emission>(emission).variables),
+  emissionThrower: (emission) => decode<Emission>(emission).emitter,
   messageStartCandidates: (program, message) => {
     const starts = rootStarts(program);
     return messageStartCandidates(program, decode<Parameters<typeof messageStartCandidates>[1]>(message)).map(([startEvent, channel]) => {

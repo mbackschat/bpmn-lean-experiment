@@ -1208,14 +1208,14 @@ test("the bound guards fail a copy that disagrees with Lean's Bounds defaults an
   seeded(boundAgreementFindings, { ...copies, [platform]: (copies[platform] ?? "").replace(/engineValueMaximumBytes = [\d_]+/u, "engineValueMaximumBytes = 20_000") },
     /engine-value-bounds\.ts: canonicalBytes is 20000, Lean's Bounds default is 16384/u);
   const lean = "Kernel/IL/Types/Options.lean";
-  seeded(boundAgreementFindings, { ...copies, [lean]: (copies[lean] ?? "").replace("textBytes : Nat := 1024", "textBytes : Nat := 2048") },
-    /options\.ts: textBytes is 1024, Lean's Bounds default is 2048/u);
+  seeded(boundAgreementFindings, { ...copies, [lean]: (copies[lean] ?? "").replace("textBytes : Nat := 8192", "textBytes : Nat := 2048") },
+    /options\.ts: textBytes is 8192, Lean's Bounds default is 2048/u);
   assert.notDeepEqual(boundAgreementFindings(emptyFixture()), [], "an empty tree must fail");
   const owner = { [lean]: copies[lean] ?? "" };
   assert.deepEqual(strayBoundLiteralFindings(fixture(owner)), []);
   seeded(strayBoundLiteralFindings, { ...owner, "packages/kernel/src/feature/data.ts": "export const limit = 16_384;\n",
     "Kernel/Feature/Flow.lean": "module\ndef limit : Nat := 1024 -- 256 in a comment is no literal\n" },
-    /G8 Kernel\/Feature\/Flow\.lean:2: literal 1024 restates the textBytes or instanceIdentityBytes bound[\s\S]*G8 packages\/kernel\/src\/feature\/data\.ts:1: literal 16_384 restates the canonicalBytes bound/u);
+    /G8 Kernel\/Feature\/Flow\.lean:2: literal 1024 restates the keyBytes or instanceIdentityBytes bound[\s\S]*G8 packages\/kernel\/src\/feature\/data\.ts:1: literal 16_384 restates the canonicalBytes bound/u);
   assert.notDeepEqual(strayBoundLiteralFindings(emptyFixture()), [], "an empty tree must fail");
 });
 

@@ -357,6 +357,10 @@ items reach their variables without another check (`Kernel.Feature.MultiInstance
 def literal (bounds : Bounds) (value : Value) : Option String :=
   literalKind value <|> if inValueDomain bounds value then none else some "value.outsideDomain"
 
+/-- The bounds a literal that is a name, a business key, is held to: a String of at most `Bounds.keyBytes`. A computed one is
+held to them where it is evaluated (`Ctx.identifier`). -/
+def nameBounds (bounds : Bounds) : Bounds := { bounds with textBytes := min bounds.textBytes bounds.keyBytes }
+
 /-- A Multi-Instance loop expression or a User Task field under `Evaluator.juel`: JUEL, a variable read or text
 ([Multi-Instance level](../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#multi-instance-level),
 [Task fields level](../../docs/kernel/semantics/EXPRESSION-SEMANTICS-SPEC.md#task-fields-level)). CIB reads no declared
@@ -483,7 +487,7 @@ def keyTexts : ParameterNode → List String
 
 /-- A structured value whose static shape leaves the value domain under `bounds` (DATA-SEMANTICS-SPEC "Values"):
 containers nested deeper than `containerLevels`, a List with more than `containerMembers` items, a Map with more than
-`containerMembers` distinct key texts, or a key text over `textBytes` (`mapping.structuredParameter.bounds`). What a leaf
+`containerMembers` distinct key texts, or a key text over `keyBytes` (`mapping.structuredParameter.bounds`). What a leaf
 evaluates to is the run's data, so the built value is checked again (`Kernel.Feature.Data.construct`). -/
 def structuredBounds (bounds : Bounds) (entry : Mapping) : Option String :=
   match entry.source with
@@ -492,7 +496,7 @@ def structuredBounds (bounds : Bounds) (entry : Mapping) : Option String :=
     let depths := nodes.foldl (fun depths node => depths.push (containerDepth depths node)) #[]
     if depths.back?.getD 0 ≤ bounds.containerLevels &&
         nodes.all (fun node => members node ≤ bounds.containerMembers &&
-          (keyTexts node).all (·.utf8ByteSize ≤ bounds.textBytes)) then none
+          (keyTexts node).all (·.utf8ByteSize ≤ bounds.keyBytes)) then none
     else some "mapping.structuredParameter.bounds"
 
 /-- A mapping's source at `site`. Under `Evaluator.juel` a CIB mapping (`ioParameter`, `callVariable`) may be JUEL, and

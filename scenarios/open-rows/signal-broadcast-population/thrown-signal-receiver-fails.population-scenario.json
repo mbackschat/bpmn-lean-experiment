@@ -1,0 +1,119 @@
+{
+  "kind": "populationScenario",
+  "id": "signal-broadcast-population-thrown-signal-receiver-fails",
+  "profile": "cibseven-2.2.0",
+  "definitions": [
+    {
+      "definitionRef": "shift-catch-audit",
+      "bpmn": {
+        "id": "signal-broadcast-population-failing-shift-catch",
+        "relativePath": "scenarios/open-rows/signal-broadcast-population/failing-shift-catch.bpmn",
+        "sha256": "a1307e90b0ebb7fb59cc9e1e58a7a80a754566587f528752ab90f51544b8f2fb",
+        "sourceOverlay": null
+      }
+    },
+    {
+      "definitionRef": "shift-awaiting",
+      "bpmn": {
+        "id": "signal-broadcast-population-shift-awaiting",
+        "relativePath": "scenarios/open-rows/signal-broadcast-population/shift-awaiting.bpmn",
+        "sha256": "6b9fb58efd5b1faa90d1df17bdd787c308327f53d598c6a28538771f05b786fe",
+        "sourceOverlay": null
+      }
+    },
+    {
+      "definitionRef": "till-count",
+      "bpmn": {
+        "id": "signal-broadcast-population-till-count",
+        "relativePath": "scenarios/open-rows/signal-broadcast-population/till-count.bpmn",
+        "sha256": "7f94ca120e986fedf3b8f113a72d6a269d825ede5d6b9fc10d2916627467486e",
+        "sourceOverlay": null
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "instance",
+      "definitionRef": "shift-catch-audit",
+      "instanceId": "Audit_1",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s01-start-audit-1",
+        "instanceId": "Audit_1",
+        "variables": []
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "shift-awaiting",
+      "instanceId": "Reconcile_1",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s02-start-reconcile-1",
+        "instanceId": "Reconcile_1",
+        "variables": []
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "till-count",
+      "instanceId": "Count_1",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "s03-start-count-1",
+        "instanceId": "Count_1",
+        "variables": []
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "till-count",
+      "instanceId": "Count_1",
+      "at": 10,
+      "stimulus": {
+        "kind": "command",
+        "commandId": "s04-complete-CountTill-1",
+        "occurrence": {
+          "processInstanceId": "Count_1",
+          "elementId": "CountTill",
+          "activation": 1
+        },
+        "action": {
+          "kind": "completeUserTask",
+          "values": []
+        }
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.5.2",
+      "BPMN 2.0.2 Clause 10.5.4",
+      "BPMN 2.0.2 Clause 10.5.5",
+      "BPMN 2.0.2 Clause 13.2",
+      "BPMN 2.0.2 Clause 13.5.1",
+      "BPMN 2.0.2 Clause 13.5.2",
+      "BPMN 2.0.2 Table 10.84",
+      "BPMN 2.0.2 Table 10.89",
+      "BPMN 2.0.2 Table 10.100",
+      "BPMN 2.0.2 Clause 10.5.3",
+      "BPMN 2.0.2 Table 10.88",
+      "BPMN 2.0.2 Clause 10.6.2",
+      "BPMN 2.0.2 Clause 13.3.2",
+      "BPMN 2.0.2 Table 13.2"
+    ],
+    "cibRevision": "834a9874760de8a0107f7c1b32806e37f17fb017",
+    "cibRefs": [
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/parser/BpmnParse.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/deployer/BpmnDeployer.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/cmd/CompleteTaskCmd.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ThrowSignalEventActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/event/SignalEventHandler.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/bpmn/behavior/ExclusiveGatewayActivityBehavior.java",
+      "engine/src/main/java/org/cibseven/bpm/engine/impl/el/UelExpressionCondition.java"
+    ]
+  }
+}

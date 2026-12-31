@@ -41,14 +41,15 @@ export {
   type TimerFiringArgs,
 } from "./population-contract.js";
 export { PopulationGoneError, PopulationStandsError, populationAbsentCode, populationEndedCode } from "./population-gone.js";
-export { actionFailedCode } from "./population.js";
+export { actionFailedCode, chainGoneCode, instanceIdentityBoundCode, instanceIdentityInUseCode, startRefusalCodes } from "./population.js";
 export { shardLostCode } from "./population-shards.js";
 export { receiverUnansweredCode } from "./population-silent.js";
 export { configurationConflictCode, handOffsWaitingCode, populationCapacity, queueFullCode } from "./population.js";
-export { calledOvertakenCode, deploymentCapacityCode, deploymentRequestConflictCode, type AssembledFor, type DeploymentVersions } from "./population-registration.js";
+export { calledOvertakenCode, deploymentCapacityCode, deploymentRequestConflictCode, registrationCapacityCode, type AssembledFor, type DeploymentVersions, type WaitingRoom } from "./population-registration.js";
 export { deploymentLostCode } from "./population-lost.js";
 export { keyShardCapacity, type DeploymentRequestRecord, type NewestVersion } from "./population-keys.js";
-export { registryCapacity } from "./population-registry.js";
+export { addressKeyCapacityCode, registrationSupersededCode, registryCapacity, registryShardFullCode, type RegistrationRefusalCode } from "./population-registry.js";
+export { noNotices, type CutSignal, type FailedReceiver, type FailedSignal, type SignalNotices } from "./signal-notices.js";
 export { historyBudget } from "./population-history.js";
 export { inputUpdateId, processInstanceWorkflowId, timerDriverWorkflowId, timerFiringWorkflowId } from "./population-address.js";
 export { createHostClientRuntime, type HostClientOptions, type HostClientRuntime } from "./host-runtime.js";
@@ -62,7 +63,7 @@ export {
 } from "./untaken-steps.js";
 export {
   FailingReason, PopulationPart, PopulationStandCause, failingChainsShown,
-  type FailingChain, type FailingChains, type FailingPart, type PopulationStand,
+  type FailingChain, type FailingChains, type FailingPart, type PopulationStand, type PopulationStanding,
 } from "./failing-step.js";
 export { sendLimitEpochMs, sendingBefore } from "./send-limit.js";
 export {

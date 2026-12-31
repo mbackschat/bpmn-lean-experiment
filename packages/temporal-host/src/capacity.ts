@@ -9,6 +9,7 @@
  * never a meaning of the construct. Rollover triggers are no refusals: they make the Run continue as new.
  */
 import { canonicalJson } from "./canonical-json.js";
+import type { DerivedBytes } from "./port.js";
 
 const KiB = 1_024;
 const MiB = 1_024 * KiB;
@@ -48,6 +49,13 @@ export const chainCapacity = {
    * by the kernel's `nameWithinBound` instead.
    */
   elementIdentifierBytes: 255,
+  /**
+   * The UTF-8 bytes of a command's identifier, as many as an instance's identity takes (`Kernel.Bounds.keyBytes`). The names of
+   * the instances a command starts are derived of it, and each is hashed anew, so a long one makes one uninterrupted step of
+   * hundreds of starts last seconds. The engine API refuses a longer one (`command-identifier.ts`); the identifiers that the
+   * engine and the host form themselves are not judged, since one may hold an instance's identity beside other text.
+   */
+  commandIdentifierBytes: 1_024,
   startBytes: 64 * KiB,
   /** A caller's input, a population command, or a delivery or start the population derived. */
   stimulusBytes: 64 * KiB,
@@ -85,6 +93,7 @@ export const instanceTaskTimeout = "30s";
 export enum CapacityBound {
   Program = "program",
   ElementIdentifier = "elementIdentifier",
+  CommandIdentifier = "commandIdentifier",
   Start = "start",
   Stimulus = "stimulus",
   State = "state",
@@ -93,6 +102,8 @@ export enum CapacityBound {
   HandlerKey = "handlerKey",
   PendingTimers = "pendingTimers",
   EffectResult = "effectResult",
+  /** What a step throws to the population, as its receivers would be handed it: a delivery is a stimulus, a start a start. */
+  HandOff = "handOff",
   Continuation = "continuation",
   History = "history",
   Updates = "updates",
@@ -101,7 +112,7 @@ export enum CapacityBound {
 
 export const capacityCodePrefix = "host.capacity.";
 
-export function capacityCode(bound: CapacityBound): string {
+export function capacityCode<Bound extends CapacityBound>(bound: Bound): `${typeof capacityCodePrefix}${Bound}` {
   return `${capacityCodePrefix}${bound}`;
 }
 
@@ -122,6 +133,7 @@ export enum Refuser {
 export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.Program]: null,
   [CapacityBound.ElementIdentifier]: null,
+  [CapacityBound.CommandIdentifier]: null,
   [CapacityBound.Start]: null,
   [CapacityBound.Stimulus]: null,
   [CapacityBound.State]: null,
@@ -130,6 +142,7 @@ export const passingRefuser: Readonly<Record<CapacityBound, Refuser | null>> = {
   [CapacityBound.HandlerKey]: null,
   [CapacityBound.PendingTimers]: null,
   [CapacityBound.EffectResult]: null,
+  [CapacityBound.HandOff]: null,
   [CapacityBound.Continuation]: Refuser.Ingress,
   [CapacityBound.History]: Refuser.Chain,
   [CapacityBound.Updates]: Refuser.Chain,
@@ -175,6 +188,8 @@ export interface ChainMeasures {
   readonly activityRequestBytes: readonly number[];
   /** The effects among them whose handler no Worker can register (`handlerKeyRefusal`), over `handlerKeyBytes` or no text. */
   readonly unservableHandlers: number;
+  /** Of each Signal it throws to the population, the largest inputs that are derived of it. */
+  readonly handedOn: readonly DerivedBytes[];
   /** The durable Timers its open waits need, under durable scheduling; 0 otherwise. */
   readonly timers: number;
   readonly continuationBytes: number;
@@ -186,6 +201,7 @@ export function chainRefusal(measures: ChainMeasures): CapacityBound | null {
   if (measures.batchBytes > chainCapacity.publicationBatchBytes) return CapacityBound.PublicationBatch;
   if (measures.activityRequestBytes.some((bytes) => bytes > chainCapacity.effectRequestBytes)) return CapacityBound.EffectRequest;
   if (measures.unservableHandlers > 0) return CapacityBound.HandlerKey;
+  if (measures.handedOn.some(({ delivery, start }) => delivery > chainCapacity.stimulusBytes || start > chainCapacity.startBytes)) return CapacityBound.HandOff;
   if (measures.timers > chainCapacity.pendingTimers) return CapacityBound.PendingTimers;
   if (measures.continuationBytes > chainCapacity.continuationBytes) return CapacityBound.Continuation;
   return null;

@@ -24,6 +24,7 @@ import {
   DefinitionStartApiErrorCodes,
   definitionVersionSourcePath,
   LegacyPublicApiErrorCodes,
+  PublicApiErrorCode,
   lostDefinitionVersionsPath,
   parseWireJson,
   serializeDefinitionVersionStartCommand,
@@ -65,7 +66,7 @@ export type DefinitionDeploymentInput = Readonly<{
   timerStart?: TimerStartWish;
 }>;
 
-type ErrorCode = DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode;
+type ErrorCode = DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode | typeof PublicApiErrorCode.Forbidden;
 
 export class DefinitionApiError extends Error {
   readonly status: number;

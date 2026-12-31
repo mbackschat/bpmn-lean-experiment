@@ -225,7 +225,7 @@ const rows: Row[] = [
   },
   {
     code: "listener.execution.handlerTooLong",
-    description: "a handler listener whose attribute exceeds Bounds.textBytes",
+    description: "a handler listener whose attribute exceeds Bounds.keyBytes",
     mutate: taskWith({ listeners: [handlerWith({ family: "javaClass", text: "a".repeat(1025), delegateRoot: null })] }),
   },
   {

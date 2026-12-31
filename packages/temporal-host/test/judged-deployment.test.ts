@@ -204,7 +204,7 @@ test("a check that never ends is told as a deployment that waits, since its own 
   const began = temporal.now;
   const slow = await deploying("a", good);
   await ask(() => new Promise((resolve) => setTimeout(resolve, 16 * 60_000)));
-  const [stand, ...others] = await ask(() => population.standing());
+  const [stand, ...others] = await ask(async () => (await population.standing()).stands);
   assert.deepEqual([stand?.cause, others, slow.settled], ["deploymentWaits", [], false]);
   assert.ok(stand!.sinceMs! >= began && stand!.sinceMs! < began + 60_000);
 });

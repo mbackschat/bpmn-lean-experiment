@@ -364,3 +364,17 @@ function retargetAccepted(
     },
   };
 }
+
+test("a publication carries the business key it is given, and one that no start takes is refused before anything is sent", async () => {
+  const bodies: unknown[] = [];
+  const client = new MessageStartPublicationApiClient("https://platform.test/", async (_input, init) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return jsonResponse(201, accepted);
+  });
+  const [messageStart] = definition.startCapabilities.messageStarts;
+  assert.deepEqual(await client.publish(publicationId, definition, messageStart, { businessKey: "4711" }), accepted);
+  await client.publish(publicationId, definition, messageStart, {});
+  await assert.rejects(client.publish(publicationId, definition, messageStart, { businessKey: "x".repeat(256) }), /1 to 255 characters/u);
+  const target = { definition: { processId: definition.processId, version: definition.version }, messageStart };
+  assert.deepEqual(bodies, [{ ...target, businessKey: "4711" }, target]);
+});

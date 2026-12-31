@@ -6,7 +6,10 @@
  * with a gap. The caller names the definition and instance it expects; a chain that
  * retains another is an integrity failure, never a page.
  */
-import { ChainState, EndedUnreadableError, PageKind, type Batch, type ExecutionTransition, type OccurrenceTransition } from "@bpmn-lean/temporal-host/host";
+import {
+  CapacityBound, ChainState, EndedUnreadableError, PageKind, addressKeyCapacityCode, capacityCode, instanceIdentityBoundCode, registrationCapacityCode, registrationSupersededCode, registryShardFullCode,
+  type Batch, type ExecutionTransition, type OccurrenceTransition, type RegistrationRefusalCode,
+} from "@bpmn-lean/temporal-host/host";
 
 import { requireWireString, type EngineDefinitionIdentity } from "./common.js";
 import { reportUnanswered, type EngineHost } from "./host.js";
@@ -36,10 +39,41 @@ export enum EngineStop {
 }
 
 /**
- * The canonical state observation (`Kernel.Run.observationJson`) as committed at `revision`. `stopped` is there exactly
- * when the instance went no further without a BPMN end, and then the state is its last one.
+ * Why the engine stopped an instance (`EngineStop.StoppedByEngine`): it did not take note of what the instance waits for, and
+ * without that no Message or Signal would ever reach it. A step that fails, or whose result cannot be taken, stops none.
  */
-export type EngineCommittedState = Readonly<{ revision: number; state: EngineStateObservation; stopped?: EngineStop }>;
+export enum EngineStopReason {
+  /** As many instances as the engine takes were waiting for a Message or a Signal already (CIB-LIM-0143). */
+  WaitingInstancesFull = "waitingInstancesFull",
+  /** The waiting instances waited at as many addresses as the engine takes, each instance's own counted: two at one Signal are two. */
+  WaitedAddressesFull = "waitedAddressesFull",
+  /** The part of the engine's record this instance belongs to was full, although the whole was not: many identities fell into one part. */
+  RecordPartFull = "recordPartFull",
+  /** An earlier life of the same instance identity ended outside the engine and left an entry that is taken for a later one. */
+  EarlierEntry = "earlierEntry",
+  /** Its identity is longer than any deployed definition allows. */
+  IdentityTooLong = "identityTooLong",
+}
+
+const stopReasons: Readonly<Record<RegistrationRefusalCode, EngineStopReason>> = {
+  [registrationCapacityCode]: EngineStopReason.WaitingInstancesFull,
+  [addressKeyCapacityCode]: EngineStopReason.WaitedAddressesFull,
+  [registryShardFullCode]: EngineStopReason.RecordPartFull,
+  [capacityCode(CapacityBound.Continuation)]: EngineStopReason.RecordPartFull,
+  [registrationSupersededCode]: EngineStopReason.EarlierEntry,
+  [instanceIdentityBoundCode]: EngineStopReason.IdentityTooLong,
+};
+
+/** Of a halt that another release wrote, the code may be one that this one does not know. */
+const stopReasonOf = (code: string): EngineStopReason | undefined =>
+  Object.hasOwn(stopReasons, code) ? stopReasons[code as RegistrationRefusalCode] : undefined;
+
+/**
+ * The canonical state observation (`Kernel.Run.observationJson`) as committed at `revision`. `stopped` is there exactly
+ * when the instance went no further without a BPMN end, and then the state is its last one. `stopReason` is there for one the
+ * engine stopped, unless it gives a reason that this release does not know.
+ */
+export type EngineCommittedState = Readonly<{ revision: number; state: EngineStateObservation; stopped?: EngineStop; stopReason?: EngineStopReason }>;
 
 export type EnginePublicationResult<B, Head = Readonly<Record<never, never>>> =
   | (Readonly<{ status: EnginePublicationStatus.Available; headRevision: number; batches: readonly B[] }> & Head)
@@ -129,7 +163,8 @@ async function headState(
     : chain === ChainState.EndedOutside ? EngineStop.EndedOutsideEngine
     : chain === ChainState.Ended ? EngineStop.StoppedUnknown
     : null;
-  return { revision, state, ...(stopped === null ? {} : { stopped }) };
+  const stopReason = stopped === EngineStop.StoppedByEngine ? stopReasonOf(halt!.code) : undefined;
+  return { revision, state, ...(stopped === null ? {} : { stopped }), ...(stopReason === undefined ? {} : { stopReason }) };
 }
 
 async function observe<B>(

@@ -73,11 +73,13 @@ import type {
 import { continuationBound } from "./population-carry.js";
 import { historyBudget } from "./population-history.js";
 import type { DeploymentRequestRecord } from "./population-keys.js";
+import type { RegistrationRefusalCode } from "./population-registry.js";
 import { MemoryPopulation, type PopulationChain, type PopulationChains } from "./population-memory.js";
+import { noNotices } from "./signal-notices.js";
 import { MemoryTimers, type MemoryTimerHost } from "./timer-memory.js";
 import { populationPort } from "./population-port.js";
 import { configurationConflict, populationCapacity } from "./population.js";
-import { registeredDeploymentIds } from "./population-registration.js";
+import { registeredDeploymentIds, waitingRoom } from "./population-registration.js";
 
 export { admittingPort } from "./admitting-port.js";
 export { MemoryPopulation, heldChains, type PopulationChain, type PopulationChains } from "./population-memory.js";
@@ -342,8 +344,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
       result: async (commandId): Promise<PopulationResult> => {
         return held().driver.result(commandId);
       },
-      // It waits for nothing: a step that fails here throws to its caller.
-      standing: async () => [],
+      // It waits for nothing: a step that fails here throws to its caller. Asking creates no population.
+      standing: async () => {
+        const ingress = this.#populations.get(name)?.driver.ingress ?? null;
+        return { stands: [], waiting: ingress === null ? null : waitingRoom(ingress), notices: ingress?.notices ?? noNotices };
+      },
       // Its population lives and ends with the process, so one name is enough, and nothing it could lose is told.
       sighting: async () => this.#populations.has(name)
         ? { kind: PopulationSightingKind.Running, firstRunId: `memory:${name}`, runStartedMs: 0, historyLength: 1 }
@@ -443,7 +448,7 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
   }
 
   /** The code the chain halted with, that of a registration its population refused. */
-  #halt(workflowId: string, chain: Chain<P, S>): string | null {
+  #halt(workflowId: string, chain: Chain<P, S>): RegistrationRefusalCode | null {
     const scope = chain.population;
     return scope === null ? null : this.#populations.get(scope.population)?.driver.halts.get(workflowId) ?? null;
   }
@@ -501,11 +506,11 @@ class MemoryHost<P, S, I, M> implements MemoryProcessHost {
           instance: null, log: openLog(initialCursor), holds: noHolds, inputs: [], carry: noCarry,
         };
         const judged = this.#judge(workflowId, chain, origin, commandId, entry.state, this.port.hostView(chain.program, entry.state));
-        if (!judged.committed) return judged.code;
+        if (!judged.committed) return { kind: "failed", failure: this.populationPort.capacityFailure(judged.code) };
         this.#chains.set(workflowId, chain);
         this.#startedMs.set(workflowId, this.now());
         this.#commit(chain, judged);
-        return null;
+        return judged.answer;
       },
       refused: (workflowId, deploymentId, program, origin, input) =>
         derivedRefusal(this.#frame(this.#chains.get(workflowId) ?? made(deploymentId, program)), origin, input),

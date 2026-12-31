@@ -42,6 +42,7 @@ type ProcessInstanceSearchRequest = Readonly<{
   processId?: string;
   version?: number;
   sourceSha256?: string;
+  businessKey?: string;
   cursor?: string;
   limit?: number;
 }>;
@@ -52,6 +53,8 @@ type ProcessInstanceSearchPage = Readonly<{
   takenUp: ReadonlyArray<string>;
   /** Those on this page that an operator released, each once; `lastReadAt` is `null` where that is not known. */
   released: ReadonlyArray<Readonly<{ processInstanceId: string; releasedAt: string; lastReadAt: string | null }>>;
+  /** Only for the operations group: the keys of those on this page that have one, each instance once. */
+  businessKeys?: ReadonlyArray<Readonly<{ processInstanceId: string; businessKey?: string; called?: PublicInstanceBusinessKey }>>;
   nextCursor: string | null;
 }>;
 ```
@@ -62,13 +65,27 @@ All nested fields are compile-time immutable. Strict unknown decoders reject mis
 
 ## Search and cursor semantics
 
-`GET /api/v1/process-instances` is the only new route. It accepts each of `processInstanceId`, `processId`, `version`, `sourceSha256`, `cursor`, and `limit` at most once and rejects every unknown query key.
+`GET /api/v1/process-instances` is the only new route. It accepts each of `processInstanceId`, `processId`, `version`, `sourceSha256`, `businessKey`, `cursor`, and `limit` at most once and rejects every unknown query key.
 
-The first four filters are optional exact matches. `sourceSha256` is exactly 64 lowercase hexadecimal characters. There is no substring, fuzzy, normalized, case-insensitive, variable, task, status, timestamp, payload, origin, or full-text search. `version` is a positive safe integer. `limit` defaults to 50 and is bounded to 1 through 100.
+The first five filters are optional exact matches; the one for the business key has [rules of its own](#searching-by-a-business-key). `sourceSha256` is exactly 64 lowercase hexadecimal characters. There is no substring, fuzzy, normalized, case-insensitive, variable, task, status, timestamp, payload, origin, or full-text search. `version` is a positive safe integer. `limit` defaults to 50 and is bounded to 1 through 100.
 
 Results use one private positive safe insertion ordinal, newest first. The public cursor is an opaque versioned encoding of the last returned ordinal. A later request returns only records with smaller ordinals. New insertions therefore do not duplicate or skip older rows already behind a cursor. Rows are append-only and never deleted by this increment. The response exposes neither the ordinal nor a total count.
 
 A cursor may be combined with any filter because it means one global insertion boundary, not a digest of the prior request. The client preserves filters while paging, but the server contract remains well-defined if an external client changes them.
+
+### Searching by a business key
+
+Added on 2026-12-31, after the closure target above. `businessKey` finds every started instance that has exactly this [business key](BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys) or holds a called instance that has it, at any depth. A task names the key of its own instance, so a person who searches by it finds the instance that the platform lists.
+
+- **Who may.** Everybody can search the instances, but the keys lie in the steps, which only the operations group sees. For that group every page has the member `businessKeys`, with or without a key in it: the instance's own key, and with the filter the `called` instance it was found by, the first of several. For everybody else the member is missing in every answer, and a request with the filter gets 403 `forbidden` before anything is read, the same for a key that exists and for one that does not.
+- **What is compared.** The key as it was sent, spaces and capital letters included. The page leaves out the spaces before and after what was typed, as the start form does, because one that came along with a copied text would find nothing. A key that a caller of the API or a Call Activity gave with such a space is therefore found through the API only.
+- **How long.** 1,024 bytes in UTF-8, the longest key an instance can have. A longer one is refused in words before anything is sent, and by the API with 400.
+- **Nothing found.** The page says that capital and small letters count, and "Process instances started before the update have no business key here.", because no key was kept of those. It also says that the key of a called process is found once [the steps are read](BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys).
+- **The field.** Only the platform knows who belongs to the group, so the page asks for one instance when it opens and shows the field once an answer has the member. Where that request fails, the field comes with the next search.
+- **Logs.** The platform's own logs name the path of a request without its query, so no key gets into them. A proxy in front of it may log the whole address, as with every other filter.
+- **Keys that cannot be read.** The list goes on without them, and the server's log says so.
+
+PostgreSQL finds the instances by an index over the key's SHA-256 digest and then compares the key itself. A local database has no index for it.
 
 ## Durable index and integrity
 
@@ -109,7 +126,7 @@ The `operate` module owns the search service, SQLite repository, and Fetch-compa
 
 The HTTP-only React client owns strict route construction, decoding, filter-to-response checks, duplicate Process-instance refusal across pages, and cursor-preserving pagination. The global Process-instance panel exposes exact Process-instance, Process ID, version, source ID and digest, and semantic profile. It labels the list as confirmed starts and does not display a running/completed badge or inferred time.
 
-The UI provides exact filters for Process-instance ID, Process ID, version, and source digest, plus search and load-more actions. Definition links may use existing public routes, but instance detail, diagram overlay, task state, and history remain absent.
+The UI provides exact filters for Process-instance ID, Process ID, version, source digest and, for the operations group, the business key, plus search and load-more actions. Definition links may use existing public routes, but instance detail, diagram overlay, task state, and history remain absent.
 
 ## Temporal hosting and refinement preflight
 

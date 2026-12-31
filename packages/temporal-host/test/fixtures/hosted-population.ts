@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 import type { HostConfig } from "../../src/host-contract.ts";
 import type { CommandAnswer, PopulationRefusal } from "../../src/population-contract.ts";
-import type { KeyedRegistration, RegistrationVerdict } from "../../src/population-registry.ts";
+import type { KeyedRegistration, RegistrationRefusalCode, RegistrationVerdict } from "../../src/population-registry.ts";
 import type { JsonValue } from "../../src/port.ts";
 import { TemporalStandIn, inOrder, type Move } from "../temporal-stand-in.ts";
 import { startedBy } from "./boundary-sequence.ts";
@@ -38,7 +38,7 @@ type AtShard = readonly [workflowId: string, revision: number, addresses: number
  */
 export async function hosted(asReceiver: JsonValue = receiver, { config = external, unserved = [] }: { readonly config?: HostConfig; readonly unserved?: readonly string[] } = {}) {
   let registering: ((make: () => Promise<RegistrationVerdict>) => Promise<RegistrationVerdict>) | null = null;
-  let refusing: (registration: KeyedRegistration) => string | null | Promise<string | null> = () => null;
+  let refusing: (registration: KeyedRegistration) => RegistrationRefusalCode | null | Promise<RegistrationRefusalCode | null> = () => null;
   const atShard: AtShard[] = [];
   let rolling: string | null = null;
   let held: (move: Move) => boolean = () => false;

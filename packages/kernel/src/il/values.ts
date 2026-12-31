@@ -111,9 +111,9 @@ export function canonicalDecimal(coefficient: bigint, scale: bigint): boolean {
   return scale >= 0n && scale <= 6n && BigInt.asIntN(64, coefficient) === coefficient && (scale === 0n || coefficient % 10n !== 0n);
 }
 
-/** Map keys of at most `bounds.textBytes` UTF-8 bytes, in strictly increasing Unicode-scalar order. */
+/** Map keys of at most `bounds.keyBytes` UTF-8 bytes, in strictly increasing Unicode-scalar order. */
 function keysInDomain(bounds: Bounds, entries: readonly Binding[]): boolean {
-  return entries.every(([key], index) => utf8ByteSize(key) <= bounds.textBytes &&
+  return entries.every(([key], index) => utf8ByteSize(key) <= bounds.keyBytes &&
     (index === 0 || compareStrings(entries[index - 1]?.[0] ?? "", key) < 0));
 }
 
@@ -129,7 +129,7 @@ export function portableInteger(value: number | bigint): boolean {
  * The value nodes of `value`, the root included, when every node lies in the portable domain under `bounds` and no
  * container is nested deeper than `bounds.containerLevels` counting from `depth` containers above it; `null` otherwise.
  * Integers of any class, every Double its type can hold (`KeptDouble`), a Date of the years 1 to 9999, which its text can
- * name (`withinYears`), and an opaque value's digest within `bounds.textBytes`. A String List is outside the portable arms
+ * name (`withinYears`), and an opaque value's digest within `bounds.keyBytes`. A String List is outside the portable arms
  * at every depth, and so is a typed null until Product 2's forms deliver one, so every input carrying one is rejected
  * (`value-outside-domain`).
  */
@@ -160,7 +160,7 @@ function domainNodes(bounds: Bounds, value: Value, depth: number): number | null
         ? memberNodes(bounds, value.entries.map(([, member]) => member), depth + 1)
         : null;
     case ValueTag.Opaque:
-      return utf8ByteSize(value.value.digest) <= bounds.textBytes ? 1 : null;
+      return utf8ByteSize(value.value.digest) <= bounds.keyBytes ? 1 : null;
   }
   return assertNever(value);
 }

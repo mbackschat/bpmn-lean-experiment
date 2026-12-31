@@ -11,6 +11,7 @@ import {
 } from "./incident-detail-load.tsx";
 import type { IncidentDetailSelection } from "./incident-detail-load.tsx";
 import { FailingInstancesSection, tellsFailingInstance, useFailingInstances } from "./failing-instances.tsx";
+import { FailedSignalsSection, tellsSignal } from "./failed-signals.tsx";
 import type { FailingInstancesView } from "./failing-instances.tsx";
 import { EnginePopulationSection, tellsForeignEngine, useEnginePopulation } from "./engine-population.tsx";
 import type { EnginePopulationView } from "./engine-population.tsx";
@@ -24,6 +25,10 @@ import { HeldSteps, useHeldStepReleases } from "./held-steps.tsx";
 import { RefreshNote } from "./refresh-note.tsx";
 import type { HeldStepReleases } from "./held-steps.tsx";
 import { StandingEngineSection, tellsStandingEngine } from "./standing-engine.tsx";
+import { CutSignalsSection, WaitingRoomSection, scarceWaitingRoom } from "./engine-limits.tsx";
+import { StoppedInstancesSection } from "./stopped-instances.tsx";
+import { useStoppedInstances } from "./use-stopped-instances.ts";
+import type { OlderStoppedInstances, StoppedInstancesView } from "./use-stopped-instances.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { IncidentCollection } from "./incident-collection.tsx";
 import { incidentKey, namedIncidentOf } from "./incident-key.ts";
@@ -83,6 +88,7 @@ export function IncidentsPanel({
 
   const { view: failing, load: loadFailing, loadAgain: loadFailingAgain } = useFailingInstances(api);
   const { view: losses, load: loadLosses, loadAgain: loadLossesAgain } = useHistoryLosses(api);
+  const { view: stopped, isAged: isStoppedAged, older: olderStopped, load: loadStopped, loadAgain: loadStoppedAgain, loadOlder: loadOlderStopped } = useStoppedInstances(api);
   const { view: engine, load: loadEngine, loadAgain: loadEngineAgain } = useEnginePopulation(api);
   const { view: search, load: loadSearch, loadAgain: loadSearchAgain } = useInstanceSearch(api);
   const { view: unknown, load: loadUnknown } = useUnknownInstances(api);
@@ -106,6 +112,7 @@ export function IncidentsPanel({
     setLoading(true);
     void loadFailing();
     void loadLosses();
+    void loadStopped();
     void loadEngine();
     void loadSearch();
     void loadUnknown();
@@ -122,7 +129,7 @@ export function IncidentsPanel({
     } finally {
       if (requests.current.isCurrent(generation)) setLoading(false);
     }
-  }, [api, loadEngine, loadFailing, loadLosses, loadSearch, loadUnknown, show]);
+  }, [api, loadEngine, loadFailing, loadLosses, loadSearch, loadStopped, loadUnknown, show]);
   const releases = useHeldStepReleases(api, loadCollection);
   // The list of the unknown instances last, so that its answer is awaited and no other reading takes its place.
   const instanceReleases = useInstanceReleases(api, useCallback(async () => { await Promise.all([loadCollection(), loadUnknown()]); }, [loadCollection, loadUnknown]));
@@ -170,11 +177,16 @@ export function IncidentsPanel({
     isOn: isOpen, readAtMs, afterMs: awaitsReadings(unread) || aged !== null ? readAgainAfterMs.waiting : readAgainAfterMs.quiet,
     read: useCallback(async () => {
       const generation = requests.current.begin();
-      const snapshot = await api.listIncidents();
-      if (!requests.current.isCurrent(generation)) return;
-      show(snapshot);
-      setError(null);
-    }, [api, show]),
+      try {
+        const snapshot = await api.listIncidents();
+        if (!requests.current.isCurrent(generation)) return;
+        show(snapshot);
+        setError(null);
+      } finally {
+        // An instance that stops takes its entries out of the list, so they are not to be gone without a word.
+        await loadStoppedAgain();
+      }
+    }, [api, loadStoppedAgain, show]),
   });
   useReadAgain({
     isOn: isOpen, readAtMs: null, afterMs: readAgainAfterMs.quiet,
@@ -282,7 +294,7 @@ export function IncidentsPanel({
 
   return (
     <IncidentsOverview
-      incidents={incidents} unsupported={unsupported} held={held} untaken={untaken} unread={unread} aged={aged} lostRecords={lostRecords} lostTaskRecords={lostTaskRecords} omitted={omitted} failing={failing} losses={losses} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
+      incidents={incidents} unsupported={unsupported} held={held} untaken={untaken} unread={unread} aged={aged} lostRecords={lostRecords} lostTaskRecords={lostTaskRecords} omitted={omitted} failing={failing} losses={losses} stopped={stopped} olderStopped={olderStopped} isStoppedAged={isStoppedAged} loadOlderStopped={() => { void loadOlderStopped(); }} engine={engine} search={search} unknown={unknown} instanceReleases={instanceReleases}
       loading={loading} shown={readAtMs !== null} notReadSinceMs={isFailing && error === null ? readAtMs : null} error={error} announcement={announcement} heading={heading} releases={releases}
       {...(navigation === undefined ? {} : { openInstance: (instance: string) => { navigation.navigate({ instance }); } })}
       onSelect={(incident) => {
@@ -317,6 +329,10 @@ type IncidentsOverviewProps = Readonly<{
   omitted: OmittedCounts;
   failing: FailingInstancesView;
   losses: HistoryLossesView;
+  stopped: StoppedInstancesView;
+  olderStopped?: OlderStoppedInstances;
+  isStoppedAged?: boolean;
+  loadOlderStopped?: () => void;
   engine: EnginePopulationView;
   search: InstanceSearchView;
   unknown: UnknownInstancesView;
@@ -337,7 +353,7 @@ type IncidentsOverviewProps = Readonly<{
 
 /** All that asks for an operator, on one page. Of an empty page it says so, unless something else on it does. */
 export function IncidentsOverview({
-  incidents, unsupported, held, untaken, unread, aged, lostRecords, lostTaskRecords, omitted, failing, losses, engine, search, unknown, instanceReleases, loading, shown, notReadSinceMs, error, announcement, heading, releases, openInstance, onSelect, rowRef,
+  incidents, unsupported, held, untaken, unread, aged, lostRecords, lostTaskRecords, omitted, failing, losses, stopped, olderStopped = "idle", isStoppedAged = false, loadOlderStopped, engine, search, unknown, instanceReleases, loading, shown, notReadSinceMs, error, announcement, heading, releases, openInstance, onSelect, rowRef,
 }: IncidentsOverviewProps) {
   const opening = openInstance === undefined ? {} : { openInstance };
   const urgent = mayLoseSteps(losses);
@@ -369,17 +385,21 @@ export function IncidentsOverview({
       <LostRecords count={lostRecords} entries="incidents, held steps and untaken steps may be missing here">{lostTaskRecords === null ? lossHelp : null}</LostRecords>
       <LostRecords count={lostTaskRecords} entries="tasks may be missing on the Work page">{lossHelp}</LostRecords>
       {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps and untaken steps" />}
-      {(shown || !loading) && error === null && isEmpty && unread === null && lostRecords === null && !tellsFailingInstance(failing) && !tellsStandingEngine(failing) && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
+      {(shown || !loading) && error === null && isEmpty && unread === null && lostRecords === null && !tellsFailingInstance(failing) && !tellsSignal(failing) && !tellsStandingEngine(failing) && scarceWaitingRoom(failing) === null && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
         ? <p className={styles.empty}>{aged === null ? "No current incidents." : "There were no incidents then."}</p>
         : null}
       {tellsForeignEngine(engine) ? <EnginePopulationSection view={engine} /> : null}
       {tellsUnrecordedInstance(search) ? <InstanceSearchSection view={search} /> : null}
       {tellsUnknownInstance(unknown) ? unknownSection : null}
       <StandingEngineSection view={failing} />
+      <WaitingRoomSection view={failing} />
       {urgent ? lossesSection : null}
       {incidents.length === 0 ? null : <IncidentCollection incidents={incidents} onSelect={onSelect} rowRef={rowRef} />}
       <NewInstances unread={unread} entries="incidents, held steps and untaken steps" isEmpty={isEmpty} />
       <FailingInstancesSection view={failing} {...opening} />
+      <StoppedInstancesSection view={stopped} isAged={isStoppedAged} older={olderStopped} {...(loadOlderStopped === undefined ? {} : { loadOlder: loadOlderStopped })} {...opening} />
+      <CutSignalsSection view={failing} {...opening} />
+      <FailedSignalsSection view={failing} {...opening} />
       {urgent ? null : lossesSection}
       {tellsUnknownInstance(unknown) ? null : unknownSection}
       <HeldSteps entries={held} releases={releases} />

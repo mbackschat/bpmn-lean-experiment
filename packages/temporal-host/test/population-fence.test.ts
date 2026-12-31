@@ -21,6 +21,7 @@ const { noShards } = await load("population-shards") as typeof import("../src/po
 const population = await load("population") as typeof import("../src/population.ts");
 const { withRegistered } = await load("population-registration") as typeof import("../src/population-registration.ts");
 const carry = await load("population-carry") as typeof import("../src/population-carry.ts");
+const { noNotices, noticesKept, widestNotices, withCutSignals, withFailedSignal } = await load("signal-notices") as typeof import("../src/signal-notices.ts");
 const { RunFence, countedDigits, loads, receiverLoad, updateBudget } = await load("population-fence") as typeof import("../src/population-fence.ts");
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 const { fanOutCapacityCode, historyBudgetCode, populationCapacity } = population;
@@ -68,17 +69,21 @@ function scanned(identityLength: number, workflowIdLength: number, count: number
   return population.answer(port, frame, scanning(identityLength), { kind: "signalScan", chains, starts: [] }, populationCapacity.receivers);
 }
 
-/** Signal starts of `count` deployments. */
-const startsOf = (count: number) => Array.from({ length: count }, (_, index) => {
+const startEvent = (index: number): string => `Start${String(index).padStart(3, "0")}`;
+/** The identifier of a command whose starts have names of 255 bytes, the longest a started instance has. */
+const longestStarts = "c".repeat(255 - `start:000::1:1:8:${startEvent(0)}`.length);
+
+/** Signal starts of `count` deployments, at `events` start Events of each. */
+const startsOf = (count: number, events = 1) => Array.from({ length: count }, (_, index) => {
   const registered = port.registerSummary(port.emptyRegistry, index + 1, port.deploymentSummary(program), 0);
   assert.ok("summary" in registered);
-  return { deploymentId: index + 1, refusesVariables: false, summary: registered.summary, receivers: [port.startReceiver(index + 1, "Start")] };
+  return { deploymentId: index + 1, refusesVariables: false, summary: registered.summary, receivers: Array.from({ length: events }, (_, at) => port.startReceiver(index + 1, startEvent(at))) };
 });
 
-const snapshotOf = (deployments: number) => ({ kind: "signalScan", chains: [], starts: startsOf(deployments) }) as const;
+const snapshotOf = (deployments: number, events = 1) => ({ kind: "signalScan", chains: [], starts: startsOf(deployments, events) }) as const;
 
 /** The ingress once the broadcast's first receiver, of `identityLength` bytes, threw a Signal, before `behind`, and `snapshot` answered it. */
-function cascading(identityLength: number, snapshot: ReturnType<typeof snapshotOf> | Extract<import("../src/population.ts").Answer, { readonly kind: "closed" }>,
+function cascading(identityLength: number, snapshot: import("../src/population.ts").SignalScan | Extract<import("../src/population.ts").Answer, { readonly kind: "closed" }>,
   behind: readonly ReturnType<typeof waiting>[] = []): State {
   const thrower = "A".repeat(identityLength);
   const thrown = { address: { tag: SignalAddressTag.Named, name: "orders-recalled" }, variables: [], businessKey: null,
@@ -152,12 +157,20 @@ for (const [identityLength, workflowIdLength] of [[36, 85], [36, 1_000], [100, 4
   });
 }
 
+/** `count` instances of 36 bytes that wait in an instance they called, whose name is not the one they were started under. */
+const calledIn = (count: number) => ({ kind: "signalScan", starts: [], chains: Array.from({ length: count }, (_, index) => {
+  const instanceId = String(index).padStart(36, "I");
+  return { ...waiting(`call:36:${instanceId}:4:Call:1`, String(index).padEnd(85, "w")), instanceId };
+}) }) as const;
+
 const heldBytes = (state: State) => canonicalBytes(carry.carriedState(port, state).current);
 
 for (const [name, begin] of [
   ["instances that wait", () => scanned(36, 85)],
   ["starts a thrower of 36 bytes cascades to", () => cascading(36, snapshotOf(900))],
+  ["starts a thrower of 200 bytes cascades to", () => cascading(200, snapshotOf(900))],
   ["starts a thrower of 700 bytes cascades to", () => cascading(700, snapshotOf(900))],
+  ["called instances that a thrower of 36 bytes cascades to", () => cascading(36, calledIn(900))],
 ] as const) {
   test(`${name}: the walk tells what the fan-out weighs once each receiver was reached, and where it fits the ingress can carry it`, () => {
     let state = begin();
@@ -181,10 +194,10 @@ for (const [name, begin] of [
 }
 
 test("a cascade that outgrows what the ingress can carry needs the receivers until it shrank again, those behind it included", () => {
-  let state = cascading(700, snapshotOf(100), Array.from({ length: 100 }, (_, index) => waiting(String(index).padStart(36, "I"), String(index).padEnd(1_200, "w"))));
+  let state = cascading(200, snapshotOf(2, 200), Array.from({ length: 100 }, (_, index) => waiting(String(index).padStart(36, "I"), String(index).padEnd(1_200, "w"))));
   const fence = fenceOf(state);
   const told = [needed(fence, state)];
-  while (told.length <= 200) {
+  while (told.length <= 500) {
     state = reached(fence, state);
     told.push(needed(fence, state));
   }
@@ -208,20 +221,22 @@ test("a cascade stopped for its Run's history at a start needs no receiver more"
 const variablesOf = (bytes: number) => Array.from({ length: Math.ceil(bytes / 900) }, (_, index) =>
   ({ name: `v${String(index).padStart(3, "0")}`, value: { kind: "string", value: "x".repeat(860) } }));
 
-/** The broadcast of `bytes` of variables that starts an instance of each of `count` deployments, its identifier long, once scanned. */
-function starting(count: number, bytes: number): State {
-  return population.answer(port, frame, scanning(1_024, { ...recall, commandId: "c".repeat(980), variables: variablesOf(bytes) }), snapshotOf(count), populationCapacity.receivers);
+/** The starts of `starting`, whose entries outweigh what each frees while its deployment still owes others. */
+const startCount = 500;
+
+/** The broadcast of `bytes` of variables that starts `startCount` instances of four deployments, their names long, once scanned. */
+function starting(bytes: number): State {
+  return population.answer(port, frame, scanning(1_024, { ...recall, commandId: longestStarts, variables: variablesOf(bytes) }), snapshotOf(4, startCount / 4), populationCapacity.receivers);
 }
 
 for (const taken of [0, 1_780, 1_840]) {
   test(`starts that lengthen the carry past the bound again are all reached, though the Run took ${String(taken)} Updates before`, async () => {
-    const count = 160;
-    let state = starting(count, 36_000);
+    let state = starting(36_000);
     let fence = fenceOf(state);
     await accept(fence, taken);
     assert.equal(fence.lacks(state, 0, noLoad, "receiver"), null, "not refused");
     let [runs, longest] = [1, 0];
-    for (let index = 0; index < count; index += 1) {
+    for (let index = 0; index < startCount; index += 1) {
       // What the ingress does before each receiver.
       if (fence.rollsBefore(state) || (fence.spent && fence.fits(state))) {
         assert.notEqual(carry.fittedIngress(port, frame, state), null);
@@ -233,13 +248,13 @@ for (const taken of [0, 1_780, 1_840]) {
       state = reached(fence, state);
       if (!fence.fits(state)) assert.equal(fence.lacks(state, 0, noLoad, "receiver"), null, `lacking after ${String(index + 1)}`);
     }
-    assert.ok(longest > 50 && longest < count, String(longest));
+    assert.ok(longest > 50 && longest < startCount, String(longest));
     assert.equal(runs, taken === 0 ? 1 : 2);
   });
 }
 
 test("a broadcast is refused only when a fresh Run could not hold the longest stretch it cannot be carried in", () => {
-  const state = starting(160, 36_000);
+  const state = starting(36_000);
   const lacksIn = (historyBytes: number) => new RunFence(port, { ...frame, historyBytes }, state, () => noLoad).lacks(state, 0, noLoad, "receiver");
   let [refused, held] = [0, historyBudget.bytes];
   while (held - refused > 1) {
@@ -250,7 +265,7 @@ test("a broadcast is refused only when a fresh Run could not hold the longest st
   assert.equal(lacksIn(refused), historyBudgetCode);
   const each = receiverLoad.each.bytes + canonicalBytes(state.current!.item);
   const receivers = (held - record.bytes - receiverLoad.addresses - frame.continuationBytes - 1_024) / each;
-  assert.ok(Number.isInteger(receivers) && receivers > 50 && receivers < 100, String(receivers));
+  assert.ok(Number.isInteger(receivers) && receivers > 50 && receivers < startCount, String(receivers));
 });
 
 test("receivers that fail free less than told, and the need is that of a walk begun after them", () => {
@@ -265,16 +280,16 @@ test("receivers that fail free less than told, and the need is that of a walk be
   assert.ok(Math.abs(most - needed(fenceOf(state), state)) <= 1);
 });
 
-/** The evaluation under a long identifier that asks `count` starts, once scanned. */
-const evaluating = (count: number): State => population.answer(port, frame,
-  scanning(1_024, { kind: "evaluateConditions", commandId: "c".repeat(980), variables: variablesOf(20_000) }, "evaluateConditions"),
-  { kind: "conditionalStarts", starts: startsOf(count).map(({ deploymentId, summary }) => ({ deploymentId, summary, startEvents: ["Start"] })) },
+/** The evaluation that asks `events` starts of each of two deployments, their names long, once scanned. */
+const evaluating = (events: number): State => population.answer(port, frame,
+  scanning(1_024, { kind: "evaluateConditions", commandId: longestStarts, variables: variablesOf(20_000) }, "evaluateConditions"),
+  { kind: "conditionalStarts", starts: startsOf(2).map(({ deploymentId, summary }) => ({ deploymentId, summary, startEvents: Array.from({ length: events }, (_, at) => startEvent(at)) })) },
   populationCapacity.receivers);
 
 // A walk takes every receiver for one that commits, so it ends where that many entries fill the answer.
 for (const [name, begin, short, first] of [
   ["an evaluation whose first 200 starts pass", () => evaluating(400), 200, { kind: "passed" }],
-  ["a cascade whose first 150 starts fail", () => cascading(700, snapshotOf(500)), 150, { kind: "identityInUse" }],
+  ["a cascade whose first 150 starts fail", () => cascading(200, snapshotOf(2, 400)), 150, { kind: "identityInUse" }],
 ] as const) {
   test(`${name} goes on past the end of its walk, and the fence tells after every receiver whether the ingress can carry it`, () => {
     let state = begin();
@@ -289,8 +304,8 @@ for (const [name, begin, short, first] of [
       state = next;
       const fits = fence.fits(state);
       outcomes.add(fits);
-      // The fence counts each shard at its widest and spares a few bytes for digits.
-      const wide = { ...state, registered };
+      // The fence counts each shard and what the ingress remembers of thrown Signals at their widest, and spares a few bytes for digits.
+      const wide = { ...state, registered, notices: widestNotices as unknown as State["notices"] };
       const carried = carry.fittedIngress(port, fits ? frame : { ...frame, continuationBytes: frame.continuationBytes - 3 * countedDigits }, fits ? state : wide);
       assert.equal(carried !== null, fits, `after ${String(count + 1)}`);
     }
@@ -299,14 +314,25 @@ for (const [name, begin, short, first] of [
   });
 }
 
+test("what the ingress comes to remember of failed receivers and cut Signals while a fan-out goes on lengthens nothing that was judged before", () => {
+  const state = scanned(36, 85);
+  const failure = { deploymentId: 1, code: "unknown-variable", atMs: 1, senderId: "S".repeat(300), receiver: { kind: "waits" as const, processInstanceId: "R".repeat(300) } };
+  const failed = Array.from({ length: noticesKept }, (_, index) => ({ ...failure, elementId: `Catch_${String(index)}` })).reduce(withFailedSignal, noNotices);
+  const beside = (notices: typeof failed) => carry.besideFanOutBytes(frame, { ...state, notices }, state.registered);
+  assert.equal(beside(failed), beside(noNotices));
+  assert.equal(beside(withCutSignals(failed, ["C".repeat(900)], 1, [])), beside(noNotices));
+  assert.ok(carry.ingressContinuationBytes(port, frame, { ...state, notices: failed }) - carry.ingressContinuationBytes(port, frame, state) > 4_000, "they lengthen the carry");
+});
+
 test("the next Run begins while the room of a deployment under way is still left", async () => {
   const held = 9_000;
   const admission = { ...frame, continuationBytes: frame.continuationBytes - held };
-  let state = starting(160, 36_000);
+  // The queue stops short of the room of the Signals the ingress may come to remember, so this command is as much larger.
+  let state = starting(38_000);
   const fence = fenceOf(state);
   await accept(fence, 1_780);
   const rolls = { plain: -1, held: -1 };
-  for (let index = 0; index < 160 && rolls.plain < 0; index += 1) {
+  for (let index = 0; index < startCount && rolls.plain < 0; index += 1) {
     if (rolls.held < 0 && fence.rollsBefore(state, admission)) {
       rolls.held = index;
       assert.notEqual(carry.fittedIngress(port, admission, state), null, "it can still carry the state once the deployment landed");

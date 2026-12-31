@@ -107,7 +107,7 @@ test("the started process's Work shows its task, reads its detail and completes 
   const stimulus = { kind: "completeUserTaskInstance", commandId: "complete-1", taskId, submittedValues: [] } as const;
   const complete = (commandId: string, changed: Partial<ProcessWorkCompletionRequest["stimulus"]> = {}) =>
     work.completeWork({ locator, hostingProcessInstanceId: processInstanceId, stimulus: { ...stimulus, commandId, ...changed } }, Infinity);
-  const reason = { value: { kind: "string", value: "a".repeat(1_025) }, name: "reason" } as const;
+  const reason = { value: { kind: "string", value: "a".repeat(8_193) }, name: "reason" } as const;
   assert.deepEqual(await complete("too-long", { submittedValues: [reason] }),
     { kind: "semantic", commandId: "too-long", outcome: "rejected", reason: CompletionRefusalReason.ValueTooLarge });
   assert.deepEqual(await complete("gone", { taskId: { ...taskId, activation: taskId.activation + 1 } }),

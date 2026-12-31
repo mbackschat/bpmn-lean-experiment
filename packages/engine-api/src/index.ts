@@ -236,6 +236,7 @@ export { UntakenReason as EngineUntakenReason, type UntakenElement as EngineUnta
 export {
   engineComputedValueCodes, engineEntriesExpectedCode, engineTaskNotOpenCode, engineTooManyStepsCodes, engineTooManyTimersCode, engineTooMuchDataCodes, engineValueTooLargeCodes,
 } from "./completion-refusal.js";
+export { engineCommandIdentifierTooLongCode } from "./command-identifier.js";
 export {
   EngineOpenWorkStatus,
   EngineWorkDetailStatus,
@@ -251,6 +252,7 @@ export {
   type EngineWorkDetailRequest,
   type EngineWorkDetailResult,
 } from "./process-work.js";
+export { EngineSignalFailureReason, type EngineFailedSignal } from "./failed-signals.js";
 export {
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
@@ -264,6 +266,7 @@ export {
   submitEngineIncidentOperation,
   type EngineFailing,
   type EngineFailingInstance,
+  type EngineCutSignal,
   type EngineFailingPart,
   type EngineIngressReading,
   type EngineHoldReleaseRequest,
@@ -293,6 +296,7 @@ export {
 export {
   EnginePublicationStatus,
   EngineStop,
+  EngineStopReason,
   observeEngineProcessExecution,
   observeEngineProcessFlowNodeOccurrences,
   type EngineCommittedState,

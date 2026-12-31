@@ -48,13 +48,18 @@ export class ConfirmedProcessInstancePublicationService {
     this.#waitForSenderMs = dependencies.waitForSenderMs ?? 5_000;
   }
 
+  /**
+   * Stores and delivers an instance that another start than a direct one began. Its `businessKey` is not kept with the confirmation, so
+   * a delivery that fails here and is made later goes without it, and Operate then has the key from the instance's steps.
+   */
   async publishConfirmed(
     publication: ConfirmedProcessInstancePublication,
+    businessKey?: string,
   ): Promise<PublicProcessInstanceIdentity> {
     const { record } = await this.#repository.confirm(
       snapshotPublication(publication),
     );
-    return await this.#deliver(record);
+    return await this.#deliver(record, businessKey);
   }
 
   /**
@@ -435,6 +440,7 @@ export class ConfirmedProcessInstancePublicationService {
 
   async #deliver(
     initial: ConfirmedProcessInstanceRecord,
+    businessKey?: string,
   ): Promise<PublicProcessInstanceIdentity> {
     let record = initial;
     if (record.state !== ConfirmedProcessInstanceState.Confirmed) {
@@ -444,7 +450,7 @@ export class ConfirmedProcessInstancePublicationService {
       );
     }
     if (record.operatePending) {
-      await this.#operate.recordConfirmedProcessInstance(operatePublication(record));
+      await this.#operate.recordConfirmedProcessInstance({ ...operatePublication(record), ...(businessKey === undefined ? {} : { businessKey }) });
       record = (await this.#repository.acknowledge(
         record,
         "operate",

@@ -75,6 +75,7 @@ import {
   enginePopulationLines,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
+  StoppedInstancesHttpRoutes,
   IncidentHttpRoutes,
   IncidentMutationDeliveryMode,
   IncidentMutationService,
@@ -86,6 +87,7 @@ import {
   PostgresqlExecutionProjectionReader,
   flowNodeMetricsAnswer,
   readPostgresqlHistoryLosses,
+  readPostgresqlStoppedInstances,
   PostgresqlFlowNodeMetricsReader,
   PostgresqlIncidentActionRepository,
   PostgresqlIncidentLookup,
@@ -566,10 +568,12 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     dependencies.correlatedMessageService,
     reportInternalFailure,
   );
-  const processRoutes = new ProcessInstanceHttpRoutes(
-    dependencies.processInstances,
+  const processRoutes = new ProcessInstanceHttpRoutes({
+    actors,
+    authorization: operationsAuthorization,
+    search: dependencies.processInstances,
     reportInternalFailure,
-  );
+  });
   const executionRoutes = new ExecutionPublicationHttpRoutes({
     actors,
     authorization: operationsAuthorization,
@@ -617,6 +621,13 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     authorization: operationsAuthorization,
     engine: dependencies.processOperations,
     read: async (atRiskAfterMs) => await readPostgresqlHistoryLosses(database, atRiskAfterMs),
+    reportInternalFailure,
+  });
+  const stoppedInstanceRoutes = new StoppedInstancesHttpRoutes({
+    actors,
+    authorization: operationsAuthorization,
+    read: async (after) => await readPostgresqlStoppedInstances(database, after),
+    everyInstance: true,
     reportInternalFailure,
   });
   const failingInstanceRoutes = new FailingInstancesHttpRoutes({
@@ -695,6 +706,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     (request: Request) => incidentRoutes.handle(request),
     (request: Request) => failingInstanceRoutes.handle(request),
     (request: Request) => historyLossRoutes.handle(request),
+    (request: Request) => stoppedInstanceRoutes.handle(request),
     (request: Request) => enginePopulationRoutes.handle(request),
     (request: Request) => instanceSearchRoutes.handle(request),
     (request: Request) => instanceReleaseRoutes.handle(request),

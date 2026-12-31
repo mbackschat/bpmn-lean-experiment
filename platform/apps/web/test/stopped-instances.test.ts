@@ -1,0 +1,182 @@
+/** What an operator reads on the Incidents page of instances that stopped, of the room for waiting ones, and of Signals that left some out. */
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+
+import { ProcessStop, ProcessStopReason, SignalFailureReason } from "@bpmn-lean/platform-contracts";
+import type { PublicFailingInstances, PublicStoppedInstances } from "@bpmn-lean/platform-contracts";
+import { createElement } from "react";
+import type { ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { build } from "vite";
+
+type Section<View> = ComponentType<Readonly<{ view: View | "unknown" | null; isAged?: boolean; openInstance?: (id: string) => void; older?: "idle" | "reading" | "failed"; loadOlder?: () => void }>>;
+type Ingress = PublicFailingInstances["engine"]["ingress"];
+type Named = PublicStoppedInstances["named"][number];
+
+const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
+const { StoppedInstancesSection } = await loadModule<{ StoppedInstancesSection: Section<PublicStoppedInstances> }>("stopped-instances.tsx");
+const { WaitingRoomSection, CutSignalsSection } = await loadModule<Record<"WaitingRoomSection" | "CutSignalsSection", Section<PublicFailingInstances>>>("engine-limits.tsx");
+const { FailedSignalsSection } = await loadModule<{ FailedSignalsSection: Section<PublicFailingInstances> }>("failed-signals.tsx");
+const { SignalFailureNotes } = await loadModule<{ SignalFailureNotes: ComponentType<Readonly<{ view: PublicFailingInstances | "unknown" | null; processInstanceId: string }>> }>("signal-failure-note.tsx");
+
+const instance = { processInstanceId: "order-1", definition: { processId: "Order", version: 3 } } as unknown as Named["instance"];
+const stopped = (count: number, named: readonly Named[] = [], everyInstance = true): PublicStoppedInstances => ({ count, named, nextCursor: named.length < count ? "v1.W10" : null, everyInstance });
+const noticedAt = "2026-12-30T10:00:00.000Z";
+const saying = (over: Partial<Ingress>): PublicFailingInstances =>
+  ({ instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], ...over } } });
+const room = (instances: number, addresses = 0): PublicFailingInstances =>
+  saying({ waiting: { instances: { held: instances, limit: 8_192 }, addresses: { held: addresses, limit: 65_536 } } });
+function render<View>(section: Section<View>, view: View | "unknown" | null, openInstance?: (id: string) => void): string {
+  return renderToStaticMarkup(createElement(section, { view, ...(openInstance === undefined ? {} : { openInstance }) })).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");
+}
+
+test("a stopped instance is named with what happened, why, and what an operator can do, and nothing offers to resume it", () => {
+  const html = render(StoppedInstancesSection, stopped(1, [{ instance, stopped: ProcessStop.StoppedByEngine, stopReason: ProcessStopReason.WaitingInstancesFull, noticedAt }]), () => undefined);
+  for (const text of ["1 Process instance goes on no more, although its Process did not end.", "What they did stays done", "Nobody who had one of their tasks is told", "Nothing resumes a stopped instance.", "start the work again", "If this page also warns above",
+    "while as many instances waited as the engine takes", "Open Process instance order-1", "Noticed", `<time dateTime="${noticedAt}">${new Date(noticedAt).toLocaleString()}</time>`]) assert.ok(html.includes(text), text);
+  assert.doesNotMatch(html, /not shown|Load more|local mode|Temporal/u);
+});
+
+test("each reason and each stop without one has its own words", () => {
+  const read = (how: ProcessStop, stopReason: ProcessStopReason | null) => render(StoppedInstancesSection, stopped(1, [{ instance, stopped: how, stopReason, noticedAt }]));
+  const texts = [...Object.values(ProcessStopReason).map((reason) => read(ProcessStop.StoppedByEngine, reason)), ...Object.values(ProcessStop).map((how) => read(how, null))];
+  assert.equal(new Set(texts).size, texts.length);
+  for (const text of texts) assert.doesNotMatch(text, /undefined|host\./u);
+});
+
+test("those that are not shown yet can be loaded, and a failure to load them says so beside the ones that stay", () => {
+  const view = stopped(1_200, [{ instance, stopped: ProcessStop.StoppedUnknown, stopReason: null, noticedAt }]);
+  const read = (older: "idle" | "reading" | "failed") => renderToStaticMarkup(createElement(StoppedInstancesSection, { view, older, loadOlder: () => undefined })).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");
+  assert.match(read("idle"), /1,200 Process instances go on no more.*order-1.*The 1 that was noticed last is shown\..*Load more/u);
+  assert.match(read("reading"), /order-1.*Loading…/u);
+  assert.match(read("failed"), /order-1.*role="alert">[^<]*could not read.*Load more/u);
+});
+
+test("a question without an answer is told as such, and none as nothing where the platform would know of one", () => {
+  assert.match(render(StoppedInstancesSection, "unknown"), /could not read it/u);
+  for (const quiet of [null, stopped(0)]) assert.equal(render(StoppedInstancesSection, quiet), "");
+});
+
+test("local mode says that it learns of a stop only when somebody looks, also while it knows of none", () => {
+  const none = render(StoppedInstancesSection, stopped(0, [], false));
+  assert.match(none, /The platform knows of no stopped instance\..*In local mode.*opens its page or the metrics of its Process/u);
+  assert.doesNotMatch(none, /Nothing resumes|goes on no more/u);
+  assert.match(render(StoppedInstancesSection, stopped(1, [{ instance, stopped: ProcessStop.StoppedUnknown, stopReason: null, noticedAt }], false)), /goes on no more.*In local mode/u);
+});
+
+test("a list that could not be read again says so and stays", () => {
+  const view = stopped(1, [{ instance, stopped: ProcessStop.StoppedUnknown, stopReason: null, noticedAt }]);
+  const shown = (isAged: boolean) => renderToStaticMarkup(createElement(StoppedInstancesSection, { view, isAged }));
+  assert.match(shown(true), /could not read this list again.*order-1/su);
+  assert.doesNotMatch(shown(false), /could not read this list again/u);
+});
+
+test("the room for waiting instances warns from four fifths of either limit on, and says when it is reached", () => {
+  for (const quiet of [null, "unknown" as const, saying({}), room(6_553, 52_428)]) assert.equal(render(WaitingRoomSection, quiet), "");
+  for (const near of [room(6_554), room(0, 52_429)]) assert.match(render(WaitingRoomSection, near), /soon takes no further waiting instance.*Once one of these limits is reached, the engine stops each/u);
+  assert.match(render(WaitingRoomSection, room(6_554, 7)), /6,554 of at most 8,192 Process instances.*together at 7 of at most 65,536 waiting points/u);
+  for (const text of ["An open task counts too if a Message or a Signal can interrupt it or go with it", "Two instances that wait for the same Signal count as two", "Cancel Process on its page under Operations, Process instances", "The two numbers here then fall"]) assert.ok(render(WaitingRoomSection, room(6_554)).includes(text), text);
+  for (const full of [room(8_192), room(1, 65_536)]) assert.match(render(WaitingRoomSection, full), /stops every further instance that comes to wait.*One of these limits is reached\. The engine stops each/u);
+});
+
+test("the warning calms nobody about an instance that waits already: its next wait can stop it, and only its end makes room surely", () => {
+  for (const view of [room(6_554), room(8_192)]) {
+    const html = render(WaitingRoomSection, view);
+    assert.doesNotMatch(html, /Those that wait already go on/u);
+    for (const text of ["An instance that waits already is safe only until it goes on", "its next wait", "more waiting points", "those that have run long are at risk first", "Only an instance that ends surely makes room", "can be stopped there"]) assert.ok(html.includes(text), text);
+  }
+});
+
+test("a Signal that left somebody out tells how many it reached, who waits still or did not begin, and what sending it again does", (context) => {
+  context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-30T00:00:00.000Z") });
+  const cut = { at: "2026-12-01T00:00:00.000Z", instance, reached: 1_000 };
+  const html = render(CutSignalsSection, saying({ cutSignals: [cut, { ...cut, instance: null }] }));
+  for (const text of ["reaches about 1,000 waiting instances at most", "together with the Signals that those send in turn", "How many is not known", "A waiting instance that was left out still waits", "a Process that the Signal starts may not have begun", "start it yourself",
+    "These pages cannot send a Signal", "only where all its steps may happen twice", "then begins once more as well", "1,000, and left others out", "Only the newest are kept, eight at most", "<code>Order</code> version 3", "An instance that the platform cannot name"]) assert.ok(html.includes(text), text);
+  for (const quiet of [null, "unknown" as const, saying({}), saying({ cutSignals: [{ ...cut, at: "2026-11-30T00:00:00.000Z" }] })]) assert.equal(render(CutSignalsSection, quiet), "");
+});
+
+const failed = (over: Partial<Ingress["failedSignals"][number]> = {}): Ingress["failedSignals"][number] => ({ elementId: "Paid", process: { processId: "Order", version: 3 }, reason: SignalFailureReason.DataMissing, count: 1,
+  first: "2026-12-20T00:00:00.000Z", last: "2026-12-29T00:00:00.000Z", receiver: { kind: "waits", instance }, sender: { ...instance, processInstanceId: "invoice-7" }, ...over });
+const beginning = { kind: "start", processId: "Shipping" } as const;
+const shipping = (version: number) => ({ processId: "Shipping", version });
+
+test("a Signal whose receiver failed tells what it was for, why, how often, and what can be done about each kind", (context) => {
+  context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-30T00:00:00.000Z") });
+  const told = (...lines: Ingress["failedSignals"]) => render(FailedSignalsSection, saying({ failedSignals: lines }), () => undefined);
+  const both = told(failed({ count: 1_200 }), failed({ receiver: beginning, process: shipping(2), elementId: "Begin" }));
+  for (const text of ["was told nothing and went on", "names the last of them", "Only the newest causes are kept, eight at most", "1,200 times since", "was left waiting at <code>Paid</code>",
+    "<code>Shipping</code> version 2 was not started at <code>Begin</code>", "every instance of the same version that waits at the same step may be one of the others", "reaches those who wait for it, about 1,000 at most", "reads data that is not there", "Open Process instance order-1", "Open Process instance invoice-7",
+    "Nothing sends the Signal again, and these pages cannot", "only where all its steps may happen twice"]) assert.ok(both.includes(text), text);
+  const [waits, begins] = [/These pages cannot change its data.*complete that task first.*Cancel Process on its page/u, /deploy a corrected version, so that the next Signal starts it.*start it yourself/u];
+  assert.match(told(failed()), waits);
+  assert.doesNotMatch(told(failed()), begins);
+  assert.doesNotMatch(told(failed()), /times since/u);
+  assert.match(told(failed({ receiver: beginning })), begins);
+  assert.doesNotMatch(told(failed({ receiver: beginning })), waits);
+  const unnamed = told(failed({ receiver: { kind: "waits", instance: null } }), failed({ receiver: { kind: "waits", instance: null }, process: null }), failed({ receiver: { kind: "start", processId: null }, process: null, sender: null }));
+  for (const text of ["An instance that the platform cannot name, of <code>Order</code> version 3, was left waiting", "An instance that the platform cannot name was left waiting", "A Process that the platform cannot name was not started"]) assert.ok(unnamed.includes(text), text);
+});
+
+test("two versions that failed at one Event are two lines that can be told apart, also where the engine lost one", () => {
+  const html = render(FailedSignalsSection, saying({ failedSignals: [2, 3, null].map((version) =>
+    failed({ last: new Date().toISOString(), receiver: beginning, elementId: "Begin", process: version === null ? null : shipping(version) })) }));
+  for (const text of ["<code>Shipping</code> version 2 was not started", "<code>Shipping</code> version 3 was not started", "<code>Shipping</code>, of a version that nobody can tell, was not started"]) assert.ok(html.includes(text), text);
+});
+
+test("a corrected version is advised only where a step of the Process failed, not where its name, its version or an operator was the cause", () => {
+  const advised = (...reasons: readonly SignalFailureReason[]) => render(FailedSignalsSection, saying({ failedSignals: reasons.map((reason) => failed({ last: new Date().toISOString(), receiver: beginning, reason })) }))
+    .includes("deploy a corrected version, so that the next Signal starts it");
+  const outside = [SignalFailureReason.NoIdentity, SignalFailureReason.VersionLost, SignalFailureReason.EndedFromOutside];
+  for (const reason of Object.values(SignalFailureReason)) assert.equal(advised(reason), !outside.includes(reason as typeof outside[number]), reason);
+  assert.equal(advised(...outside), false);
+  assert.equal(advised(SignalFailureReason.NoIdentity, SignalFailureReason.DataMissing), true);
+});
+
+test("a lost version that a Signal could not ask is told as a Process that may not have started, never as one that did not", () => {
+  const html = render(FailedSignalsSection, saying({ failedSignals: [failed({ last: new Date().toISOString(), elementId: null, process: null, reason: SignalFailureReason.VersionLost, receiver: { kind: "mayStart" } })] }));
+  for (const text of ["A Process whose version the engine lost may not have been started", "which Signals start that Process", "Everybody else was reached", "Deploy it again, so that later Signals start it"]) assert.ok(html.includes(text), text);
+  assert.doesNotMatch(html, /was left waiting|was not started|These pages cannot change its data/u);
+});
+
+test("the page of an instance tells of a failed Signal that names it, and of none that names another one or a start", (context) => {
+  context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-30T00:00:00.000Z") });
+  const notes = (...lines: Ingress["failedSignals"]) => renderToStaticMarkup(createElement(SignalFailureNotes, { view: saying({ failedSignals: lines }), processInstanceId: instance.processInstanceId })).replaceAll("<!-- -->", "").replaceAll(/\s+/gu, " ");
+  const html = notes(failed(), failed({ elementId: "Checked", sender: null }));
+  for (const text of ["a Signal from <code>invoice-7</code> came", "a Signal came", "<code>Paid</code> and changed nothing", "<code>Checked</code>", "reads data that is not there", "The Incidents page tells what can be done"]) assert.ok(html.includes(text), text);
+  assert.equal(notes(failed({ receiver: beginning }), failed({ elementId: null, process: null, receiver: { kind: "mayStart" } }), failed({ receiver: { kind: "waits", instance: null } }), failed({ last: "2026-11-30T00:00:00.000Z" }),
+    failed({ receiver: { kind: "waits", instance: { ...instance, processInstanceId: "order-2" } } })), "");
+  for (const quiet of [null, "unknown" as const]) assert.equal(renderToStaticMarkup(createElement(SignalFailureNotes, { view: quiet, processInstanceId: "order-1" })), "");
+});
+
+test("each reason of a failed Signal has words of its own, and what is older than thirty days or not known shows nothing", (context) => {
+  context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-30T00:00:00.000Z") });
+  const reasons = Object.values(SignalFailureReason);
+  assert.equal(new Set(reasons.map((reason) => render(FailedSignalsSection, saying({ failedSignals: [failed({ reason })] })))).size, reasons.length);
+  for (const quiet of [null, "unknown" as const, saying({}), saying({ failedSignals: [failed({ first: "2026-10-01T00:00:00.000Z", last: "2026-11-30T00:00:00.000Z" })] })]) assert.equal(render(FailedSignalsSection, quiet), "");
+});
+
+async function loadModule<Module>(name: string): Promise<Module> {
+  const built = await build({
+    configFile: false,
+    logLevel: "silent",
+    build: {
+      minify: false,
+      ssr: fileURLToPath(new URL(`../src/${name}`, import.meta.url)),
+      target: "esnext",
+      write: false,
+      rollupOptions: { external: (id) => dependencies.includes(id as typeof dependencies[number]) },
+    },
+  });
+  if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected section build result.");
+  const chunk = built.output.find((entry) => entry.type === "chunk");
+  if (chunk === undefined) throw new Error("The section's test bundle is missing.");
+  let runnable = chunk.code;
+  for (const dependency of dependencies) {
+    for (const quote of ["'", '"']) {
+      runnable = runnable.replaceAll(`${quote}${dependency}${quote}`, JSON.stringify(import.meta.resolve(dependency)));
+    }
+  }
+  return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Module;
+}

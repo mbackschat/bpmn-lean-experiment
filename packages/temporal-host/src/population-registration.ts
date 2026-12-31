@@ -8,7 +8,7 @@
 import { utf8Bytes } from "./capacity.js";
 import { admittedAtRest, ingressContinuationCode, type IngressFrame } from "./population-carry.js";
 import { noRecords, registryWrites, type DeploymentRequestRecord, type NewestVersion, type KeyWrites, type RegistryRecords } from "./population-keys.js";
-import type { WaitAddress } from "./population-registry.js";
+import type { RegistrationRefusalCode, WaitAddress } from "./population-registry.js";
 import { withoutDeployments } from "./population-timers.js";
 import { instanceIdentityBoundCode, populationCapacity, readingsOf, type IngressState } from "./population.js";
 import type { PopulationPort, Wire } from "./port.js";
@@ -224,7 +224,7 @@ export function registeredDeploymentIds<M>(state: IngressState<M>): readonly num
  * The refusal of a chain's registration before its shard is asked: an identity past the population's identity bound
  * (`instanceIdentityBoundCode`). A registration that removes the chain is never refused.
  */
-export function registrationRefusal<M>(state: IngressState<M>, registration: { readonly processInstanceId: string; readonly addresses: readonly unknown[] }): string | null {
+export function registrationRefusal<M>(state: IngressState<M>, registration: { readonly processInstanceId: string; readonly addresses: readonly unknown[] }): RegistrationRefusalCode | null {
   if (registration.addresses.length === 0) return null;
   return utf8Bytes(registration.processInstanceId) > state.identityBytes ? instanceIdentityBoundCode : null;
 }
@@ -278,6 +278,28 @@ export interface ShardCount {
 /** The chain registrations the registry shards hold. */
 export function registeredChains<M>(state: IngressState<M>): number {
   return state.registered.reduce((sum, shard) => sum + shard.count, 0);
+}
+
+/** How many the population holds of what it takes only so many of. */
+export interface Room {
+  readonly held: number;
+  readonly limit: number;
+}
+
+/**
+ * What stops an instance that begins to wait once either is full (CIB-LIM-0143): the instances that wait for a Message or a
+ * Signal, and the addresses each of them waits at, together: two instances at one address count two.
+ */
+export interface WaitingRoom {
+  readonly instances: Room;
+  readonly addresses: Room;
+}
+
+export function waitingRoom<M>(state: IngressState<M>): WaitingRoom {
+  return {
+    instances: { held: registeredChains(state), limit: populationCapacity.registrations },
+    addresses: { held: registeredAddressKeys(state), limit: populationCapacity.addressKeys },
+  };
 }
 
 /** `state` with shard `shard`'s count, unless the ingress already holds a later one. */

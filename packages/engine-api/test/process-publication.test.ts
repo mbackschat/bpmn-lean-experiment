@@ -9,6 +9,7 @@ import {
   EngineDefinitionStartStatus,
   EnginePublicationStatus,
   EngineStop,
+  EngineStopReason,
   engineProcessLocatorForCanonicalProcess,
   observeEngineProcessExecution,
   observeEngineProcessFlowNodeOccurrences,
@@ -94,11 +95,17 @@ test("the state at the head tells why an instance stopped without an end, and no
     const read = await observeEngineProcessExecution({
       host: { ...host, processes: shown }, locator, definition, processInstanceId: "published", afterRevision: 0 });
     if (read.status !== EnginePublicationStatus.Available || read.current === null) return assert.fail(read.status);
-    return [read.current.state.status, read.current.stopped];
+    return [read.current.state.status, read.current.stopped, ...(read.current.stopReason === undefined ? [] : [read.current.stopReason])];
   };
   assert.deepEqual(await stopped(ChainState.Running), ["running", undefined]);
-  assert.deepEqual(await stopped(ChainState.Running, halt), ["running", EngineStop.StoppedByEngine], "its chain runs on for the Signals it owes");
-  assert.deepEqual(await stopped(ChainState.EndedOutside, halt), ["running", EngineStop.StoppedByEngine]);
+  assert.deepEqual(await stopped(ChainState.Running, halt), ["running", EngineStop.StoppedByEngine, EngineStopReason.WaitingInstancesFull], "its chain runs on for the Signals it owes");
+  assert.deepEqual(await stopped(ChainState.EndedOutside, halt), ["running", EngineStop.StoppedByEngine, EngineStopReason.WaitingInstancesFull]);
+  for (const [code, reason] of [["host.population.addressKeyCapacity", EngineStopReason.WaitedAddressesFull], ["host.population.registryShardFull", EngineStopReason.RecordPartFull],
+    ["host.capacity.continuation", EngineStopReason.RecordPartFull], ["host.population.registrationSuperseded", EngineStopReason.EarlierEntry],
+    ["host.population.instanceIdentityBound", EngineStopReason.IdentityTooLong]] as const) {
+    assert.deepEqual((await stopped(ChainState.Ended, { ...halt, code })).slice(1), [EngineStop.StoppedByEngine, reason], code);
+  }
+  for (const code of ["of a later release", "toString"]) assert.deepEqual(await stopped(ChainState.Ended, { ...halt, code }), ["running", EngineStop.StoppedByEngine]);
   assert.deepEqual(await stopped(ChainState.EndedOutside), ["running", EngineStop.EndedOutsideEngine]);
   assert.deepEqual(await stopped(ChainState.Ended), ["running", EngineStop.StoppedUnknown]);
   const work = { host, locator, hostingProcessInstanceId: "published" };

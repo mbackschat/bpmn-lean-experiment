@@ -107,7 +107,7 @@ test("a deployment that nobody can replay carries no mark, and the ingress tells
   const population = await createdPopulation(environment.client, queue, `standing-mute-${randomUUID()}`, config);
   await servedBy(environment.nativeConnection, queue, [], async () => {
     assert.ok("deploymentId" in await population.registerDeployment({ deploymentRequestId: "receiver", label: null, digest: "receiver", program: await startedBy("message", "N") }));
-    assert.deepEqual(await population.standing(), []);
+    assert.deepEqual((await population.standing()).stands, []);
   });
   // A step counts as standing after one and a half times as long, fifteen minutes in earnest.
   const usual = silenceLimit.ms;
@@ -117,7 +117,7 @@ test("a deployment that nobody can replay carries no mark, and the ingress tells
     await brokenDuring(queue, async () => {
       // Its caller may hear that the population stands; what became of the Message its record tells.
       population.command("publish", { commandId: "m1", address: { name: "N" }, criteria: [], variables: [], mode: "any" }).catch(() => undefined);
-      const [stand, ...others] = await listed("the step that waits", () => population.standing(), (told) => told.length > 0, 60_000);
+      const [stand, ...others] = await listed("the step that waits", async () => (await population.standing()).stands, (told) => told.length > 0, 60_000);
       assert.deepEqual([stand?.cause, others], [PopulationStandCause.StepWaits, []]);
       assert.ok(stand!.sinceMs! >= began - 1_000 && stand!.sinceMs! < began + 20_000, String(stand!.sinceMs! - began));
       assert.deepEqual((await processes.failing(queue)).population.parts, [], "a failed Query is no failed Task");
@@ -127,7 +127,7 @@ test("a deployment that nobody can replay carries no mark, and the ingress tells
       assert.ok(told.kind === "settled");
       const { kind, entries } = told.answer.resolution as { readonly kind: string; readonly entries: readonly { readonly kind: string; readonly deploymentId: number }[] };
       assert.deepEqual([kind, entries.map((entry) => [entry.kind, entry.deploymentId])], ["fanOut", [["started", 1]]], "it started one instance of what was broken");
-      assert.deepEqual(await population.standing(), []);
+      assert.deepEqual((await population.standing()).stands, []);
     });
   } finally {
     silenceLimit.ms = usual;

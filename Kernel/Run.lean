@@ -30,8 +30,10 @@ which the host does not read.
 [engine-population result](../contracts/schemas/engine-population-result.schema.json) for a
 [population scenario](../contracts/schemas/engine-population-scenario.schema.json), one deployment source per
 deployment in deploy order (`Kernel.Run.Population`) and one digest of its content per step, which the
-harness computes so that the kernel never reimplements canonical JSON or SHA-256. Its entry lives here because this is the one module that may import both
-registries; `Kernel.Run.Population` reads the scenario and renders the result. A source the reader or admission
+harness computes: a digest of a scenario's content needs its canonical JSON, which the kernel does not hold. The one
+digest the kernel computes itself is that of a long started instance's name (`Kernel.Population.InstanceNames`). Its
+entry lives here because this is the one module that may import both registries; `Kernel.Run.Population` reads the
+scenario and renders the result. A source the reader or admission
 refuses is a refused deployment, a result; a malformed population scenario is a harness error with a stable code.
 
 `kernelRun --decode <program.json>...` prints, per program in argument order, `{fixture, refusal}`: `null` when the strict
@@ -697,6 +699,7 @@ def fixtureAnswer (fixture : Json) : Except String Json := do
   | "linearizeReceivers" => linearizedAnswer input
   | "fanOut" => fanOutScript input
   | "instanceId" => instanceIdAnswer input
+  | "nameDigest" => nameDigestAnswer input
   | "listenerKeys" => pure listenerKeysAnswer
   | "signalAddress" => signalAddressJson <$> Codec.signalAddressFromJson (← input.getObjVal? "address")
   | "conditionChoices" =>

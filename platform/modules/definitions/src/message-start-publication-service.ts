@@ -105,13 +105,15 @@ export class MessageStartPublicationService {
     const definition = await this.#loadDefinition(request);
     const messageStart = this.#requireSelectedMessageStart(definition, request);
     const identity = messageStartPrivateIdentity(publicationId, this.#dependencies.identities);
-    const prepared = await this.#prepare({ definition, messageStart, identity });
+    const { businessKey } = request;
+    const target = { definition, messageStart, identity, ...(businessKey === undefined ? {} : { businessKey }) };
+    const prepared = await this.#prepare(target);
     if ("refused" in prepared) {
       throw prepared.refused === "rejected"
         ? new MessageStartPublicationValidationError(prepared.evidence)
         : new MessageStartPublicationIntegrityError(prepared.evidence);
     }
-    return { start: { publicationId, definition, messageStart, identity, intent: prepared.intent }, request: prepared.request };
+    return { start: { publicationId, ...target, intent: prepared.intent }, request: prepared.request };
   }
 
   /** The publication as far as it can be told now; one whose address another start holds is none. */
@@ -215,10 +217,10 @@ export class MessageStartPublicationService {
   }
 
   async #prepare(
-    { definition, messageStart, identity }: Pick<MessageStartPublicationRecord, "definition" | "messageStart" | "identity">,
+    target: Pick<MessageStartPublicationRecord, "definition" | "messageStart" | "businessKey" | "identity">,
   ): Promise<PreparedStart | Readonly<{ refused: "rejected" | "integrityFailure"; evidence: string }>> {
-    const retained = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, this.#dependencies.definitions, definition);
-    const request = () => messageStartPublicationHostRequest(retained, definition, messageStart, identity);
+    const retained = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, this.#dependencies.definitions, target.definition);
+    const request = () => messageStartPublicationHostRequest(retained, target);
     const preparation = await this.#dependencies.host.prepare(request());
     switch (preparation.status) {
       case "admitted":
@@ -233,10 +235,10 @@ export class MessageStartPublicationService {
   }
 
   async #hostRequest(
-    { definition, messageStart, identity }: Pick<MessageStartPublicationRecord, "definition" | "messageStart" | "identity">,
+    target: Pick<MessageStartPublicationRecord, "definition" | "messageStart" | "businessKey" | "identity">,
   ): Promise<MessageStartPublicationHostRequest> {
-    const retained = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, this.#dependencies.definitions, definition);
-    return messageStartPublicationHostRequest(retained, definition, messageStart, identity);
+    const retained = await readRetainedDefinitionArtifacts(this.#dependencies.artifacts, this.#dependencies.definitions, target.definition);
+    return messageStartPublicationHostRequest(retained, target);
   }
 
   async #loadDefinition(
@@ -424,7 +426,7 @@ export class MessageStartPublicationService {
         definition: toPublicDefinition(record.definition),
       },
       locator: this.#dependencies.locators.canonicalLocator(record.identity.processInstanceId),
-    });
+    }, record.businessKey);
     return record;
   }
 
@@ -470,7 +472,7 @@ export class MessageStartPublicationService {
 function asksFor(record: MessageStartPublicationRecord, request: PutMessageStartPublicationRequest): boolean {
   return record.definition.processId === request.definition.processId &&
     record.definition.version === request.definition.version &&
-    equalMessageStart(record.messageStart, request.messageStart);
+    equalMessageStart(record.messageStart, request.messageStart) && record.businessKey === request.businessKey;
 }
 
 /** The refusal of a new publication, thrown before it is stored, as a refused preparation is. */

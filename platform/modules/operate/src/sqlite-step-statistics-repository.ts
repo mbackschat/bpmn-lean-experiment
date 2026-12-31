@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate as nextTurn } from "node:timers/promises";
 
-import { decodeDeployedDefinitionVersion, ProcessStop } from "@bpmn-lean/platform-contracts";
+import { decodeDeployedDefinitionVersion, maximumNamedStoppedInstances, ProcessStop } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
 import { ProcessInstanceStoredValueError } from "./contracts.js";
@@ -16,6 +16,9 @@ import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 import { decodeRegistrationRow } from "./sqlite-process-instance-repository.js";
 import { settleSqliteStepContribution, sqliteStepStatisticsTables } from "./sqlite-step-statistics.js";
 import { stoppedColumns } from "./step-contribution.js";
+import { stoppedInstancesPage } from "./stopped-instance-row.js";
+import type { StoppedInstancesPosition } from "./stopped-instance-row.js";
+import type { StoppedInstancesReading } from "./stopped-instances-http-routes.js";
 
 const { contributions, population, steps } = sqliteStepStatisticsTables;
 const uncountedPerCut = 100;
@@ -84,6 +87,25 @@ export class SqliteStepStatisticsRepository {
         return registration;
       }),
     }));
+  }
+
+  /** The stopped instances of all versions, as `readPostgresqlStoppedInstances` counts and names them. */
+  async stoppedInstances(after: StoppedInstancesPosition | null = null): Promise<StoppedInstancesReading> {
+    const rows = this.#database.prepare(`
+      SELECT stop.process_instance_id, stop.noticed_at_epoch_ms, process.public_identity_json,
+        coalesce(json_extract(execution.current_json, '$.stopped'), 'endedOutsideEngine') AS stopped,
+        json_extract(execution.current_json, '$.stopReason') AS stop_reason
+      FROM noticed_stops AS stop
+      JOIN execution_publications AS execution USING (process_instance_id)
+      JOIN process_instances AS process USING (process_instance_id)
+      ${after === null ? "" : "WHERE (stop.noticed_at_epoch_ms, stop.process_instance_id) < (?, ?)"}
+      ORDER BY stop.noticed_at_epoch_ms DESC, stop.process_instance_id DESC LIMIT ?
+    `).all(...(after === null ? [] : [after.noticedAtEpochMs, after.processInstanceId]), maximumNamedStoppedInstances + 1);
+    const count = requireNonnegative(this.#database.prepare("SELECT count(*) AS stopped FROM noticed_stops").get()?.stopped, "stopped");
+    return stoppedInstancesPage(count, rows.map((row) => ({
+      processInstanceId: String(row.process_instance_id), identityJson: row.public_identity_json, stopped: row.stopped, stopReason: row.stop_reason,
+      noticedAtEpochMs: requireNonnegative(row.noticed_at_epoch_ms, "noticed_at_epoch_ms"),
+    })));
   }
 
   #totals(exact: readonly [string, number, string]): StepTotals {

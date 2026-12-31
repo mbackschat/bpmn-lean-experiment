@@ -1,5 +1,6 @@
 import {
   decodePutMessageStartPublicationRequest,
+  InvalidBusinessKeyError,
   matchMessageStartPublicationPath,
   MessageStartPublicationStatus,
   parseWireJson,
@@ -31,13 +32,15 @@ import {
 import {
   HttpRequestFailure,
   readBoundedBody,
+  requireCallerIdentifier,
   requireEmptyRequestBody,
 } from "./http-request.js";
 import type {
   MessageStartPublicationService,
 } from "./message-start-publication-service.js";
 
-const publicationRequestBodyLimit = 4_096;
+/** 4,096 for the target and 3,072 for a business key of 255 characters, each written as an escape of twelve bytes. */
+const publicationRequestBodyLimit = 7_168;
 
 type PublicationOperations = Pick<
   MessageStartPublicationService,
@@ -139,6 +142,7 @@ export class MessageStartPublicationHttpRoutes {
     url: URL,
   ): Promise<Response> {
     requireNoQuery(request, url);
+    requireCallerIdentifier(publicationId, "publicationId");
     const input = await readPublicationRequest(request);
     const result = await this.#publications.put(publicationId, input);
     return jsonResponse(
@@ -173,7 +177,7 @@ async function readPublicationRequest(
   }
   const bytes = await readBoundedBody(request, publicationRequestBodyLimit, {
     empty: "The Message Start publication request body must not be empty.",
-    tooLarge: "The Message Start publication request exceeds 4096 bytes.",
+    tooLarge: "The Message Start publication request exceeds 7168 bytes.",
   });
   let value: unknown;
   try {
@@ -186,6 +190,7 @@ async function readPublicationRequest(
   try {
     return decodePutMessageStartPublicationRequest(value);
   } catch (error: unknown) {
+    if (error instanceof InvalidBusinessKeyError) throw new HttpRequestFailure(422, PublicApiErrorCode.InvalidRequest, error.message);
     if (error instanceof TypeError) {
       throw invalidRequest(
         "The Message Start publication request shape is invalid.",
@@ -198,7 +203,7 @@ async function readPublicationRequest(
 function heldPublicationMessage(held: HeldStartAddress): string {
   switch (held) {
     case HeldStartAddress.OtherStart:
-      return "The publication identity already belongs to another start. Nothing was started now.";
+      return "The publication identity already belongs to another start, which may differ in its business key alone. Nothing was started now. Use a new publication identity.";
     case HeldStartAddress.OtherDefinition:
       return "The publication identity belongs to a start made when the definition version had another file, semantic profile or overlay. Nothing was started now. Use a new publication identity to start the present version.";
     case HeldStartAddress.Gone:

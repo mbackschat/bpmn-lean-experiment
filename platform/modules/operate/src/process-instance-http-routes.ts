@@ -7,9 +7,11 @@ import {
 import type {
   InternalFailureReporter,
   ProcessInstanceSearchRequest,
-  PublicApiErrorCode as PublicApiErrorCodeValue,
   PublicApiErrorResponse,
 } from "@bpmn-lean/platform-contracts";
+
+import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
+import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
 
 import type {
   ProcessInstanceSearchService,
@@ -17,23 +19,19 @@ import type {
 
 const canonicalNonnegativeInteger = /^[0-9]+$/u;
 
-type SearchOperations = Pick<
-  ProcessInstanceSearchService,
-  "searchProcessInstances"
->;
+export type ProcessInstanceHttpRoutesOptions = Readonly<{
+  actors: ActorResolver;
+  authorization: Pick<OperationsAuthorizationPolicy, "decide">;
+  search: Pick<ProcessInstanceSearchService, "searchProcessInstances">;
+  reportInternalFailure: InternalFailureReporter;
+}>;
 
-/** Fetch-compatible identity-only search boundary over confirmed starts. */
+/**
+ * Fetch-compatible search boundary over confirmed starts. Everybody may search the identities, only the operations group their business
+ * keys: another person gets no member for them, and a filter for one is refused before anything is read.
+ */
 export class ProcessInstanceHttpRoutes {
-  readonly #search: SearchOperations;
-  readonly #reportInternalFailure: InternalFailureReporter;
-
-  constructor(
-    search: SearchOperations,
-    reportInternalFailure: InternalFailureReporter,
-  ) {
-    this.#search = search;
-    this.#reportInternalFailure = reportInternalFailure;
-  }
+  constructor(private readonly options: ProcessInstanceHttpRoutesOptions) {}
 
   async handle(request: Request): Promise<Response | null> {
     let searchRequest: ProcessInstanceSearchRequest | null;
@@ -64,8 +62,13 @@ export class ProcessInstanceHttpRoutes {
     }
 
     try {
+      const seesKeys = this.options.authorization.decide(this.options.actors.resolveActor(), OperationsAuthorizationSurface.BusinessKeys)
+        === OperationsAuthorizationDecision.Permitted;
+      if (!seesKeys && searchRequest.businessKey !== undefined) {
+        return errorResponse(403, PublicApiErrorCode.Forbidden, "Only the operations group can see business keys and search by them.");
+      }
       const page = decodeProcessInstanceSearchPage(
-        await this.#search.searchProcessInstances(searchRequest),
+        await this.options.search.searchProcessInstances(searchRequest, seesKeys ? { reportUnread: (failure) => { this.#report(request, failure); } } : undefined),
       );
       return jsonResponse(200, page);
     } catch (error: unknown) {
@@ -74,13 +77,12 @@ export class ProcessInstanceHttpRoutes {
   }
 
   #internalFailure(request: Request, error: unknown): Response {
-    reportInternalFailure(
-      this.#reportInternalFailure,
-      "ProcessInstanceHttpRoutes",
-      request,
-      error,
-    );
+    this.#report(request, error);
     return internalFailure();
+  }
+
+  #report(request: Request, error: unknown): void {
+    reportInternalFailure(this.options.reportInternalFailure, "ProcessInstanceHttpRoutes", request, error);
   }
 }
 
@@ -148,14 +150,11 @@ function jsonResponse(status: number, value: unknown): Response {
 
 function errorResponse(
   status: number,
-  code: PublicApiErrorCodeValue,
+  code: PublicApiErrorResponse["error"]["code"] | typeof PublicApiErrorCode.Forbidden,
   message: string,
   headers: Readonly<Record<string, string>> = {},
 ): Response {
-  const body = {
-    error: { code, message },
-  } as const satisfies PublicApiErrorResponse;
-  return new Response(JSON.stringify(body), {
+  return new Response(JSON.stringify({ error: { code, message } }), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",

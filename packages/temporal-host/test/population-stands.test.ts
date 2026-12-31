@@ -18,7 +18,7 @@ const { keyShardOf } = await load("population-keys") as typeof import("../src/po
 
 const minute = 60_000;
 type Host = Awaited<ReturnType<typeof hosted>>;
-const stands = ({ settled, calling, population }: Host): Promise<readonly PopulationStand[]> => settled(calling(() => population.standing()));
+const stands = ({ settled, calling, population }: Host): Promise<readonly PopulationStand[]> => settled(calling(async () => (await population.standing()).stands));
 const passes = async ({ temporal }: Host, minutes: number): Promise<void> => {
   const until = temporal.now + minutes * minute;
   await temporal.settle(() => temporal.now >= until, { limit: 50_000 });
@@ -30,6 +30,12 @@ test("an ingress that has nothing to do stands for nothing, however long, and th
   const events = host.run().info.historyLength;
   assert.deepEqual(await stands(host), []);
   assert.equal(host.run().info.historyLength, events);
+});
+
+test("an ingress tells how many instances wait and for how many addresses, against what it takes of each", async () => {
+  const { settled, calling, population } = await withInstance();
+  assert.deepEqual(await settled(calling(() => population.standing())), { stands: [], notices: { cut: [], failed: [] },
+    waiting: { instances: { held: 1, limit: 8_192 }, addresses: { held: 1, limit: 65_536 } } });
 });
 
 test("an ingress one of whose calls fails for good says so at once, and no more once it succeeds", async () => {
@@ -128,5 +134,5 @@ test("a population whose ingress ended, or that nobody created, is told as gone,
   const gone = [{ cause: PopulationStandCause.Gone, sinceMs: null }];
   assert.deepEqual(await stands(host), gone);
   const { calling, settled, temporal } = host;
-  assert.deepEqual(await settled(calling(() => new PopulationClient(temporal.client(), "never created", config).standing())), gone);
+  assert.deepEqual(await settled(calling(() => new PopulationClient(temporal.client(), "never created", config).standing())), { stands: gone, waiting: null, notices: { cut: [], failed: [] } });
 });

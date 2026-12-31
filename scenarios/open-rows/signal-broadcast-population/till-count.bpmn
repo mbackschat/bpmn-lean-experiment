@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             id="Definitions_TillCount" targetNamespace="urn:bpmn-lean:scenarios:signal-broadcast-population:till-count">
+  <signal id="Signal_ShiftClosed" name="shift-closed" />
+  <process id="Process_TillCount" name="Count the till and close the shift" isExecutable="true">
+    <startEvent id="StartCount" name="Count ordered" />
+    <userTask id="CountTill" name="Count the till" />
+    <intermediateThrowEvent id="ThrowShiftClosed" name="Shift closed">
+      <signalEventDefinition id="ThrowShiftClosed_Signal" signalRef="Signal_ShiftClosed" />
+    </intermediateThrowEvent>
+    <userTask id="FileCount" name="File the count" />
+    <endEvent id="CountFiled" name="Count filed" />
+    <sequenceFlow id="Flow_Ordered" sourceRef="StartCount" targetRef="CountTill" />
+    <sequenceFlow id="Flow_Counted" sourceRef="CountTill" targetRef="ThrowShiftClosed" />
+    <sequenceFlow id="Flow_Announced" sourceRef="ThrowShiftClosed" targetRef="FileCount" />
+    <sequenceFlow id="Flow_Filed" sourceRef="FileCount" targetRef="CountFiled" />
+  </process>
+</definitions>

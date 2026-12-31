@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { NamedRegistration } from "../src/population-contract.ts";
-import type { KeyedRegistration, RegistrationVerdict } from "../src/population-registry.ts";
+import type { KeyedRegistration, RegistrationRefusalCode, RegistrationVerdict } from "../src/population-registry.ts";
 import { forked } from "./fixtures/closed-receiver.ts";
 import { chainOf, hosted, reached, waitsAt } from "./fixtures/hosted-population.ts";
 
@@ -199,7 +199,8 @@ function order(kept = 2) {
   return { arrived, world, take, verdict: (workflowId: string, revision: number, addresses: number) => taken.verdict(named(workflowId, revision, addresses)) };
 }
 const [current, superseded]: readonly [RegistrationVerdict, RegistrationVerdict] = [{ kind: "current" }, { kind: "superseded" }];
-const refusal = (code: string): RegistrationVerdict => ({ kind: "refused", code });
+/** The order hands a refusal on as it is, whatever its code. */
+const refusal = (code: string): RegistrationVerdict => ({ kind: "refused", code: code as RegistrationRefusalCode });
 const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 const atShard = ({ arrived }: ReturnType<typeof order>): unknown => arrived.map(({ revision, addresses }) => [revision, addresses]);
 

@@ -149,9 +149,9 @@ test("decodes detached integer and string-list values with generic wire bounds",
     () => decodePublicFormValue({ kind: "stringList", value: Array(33).fill("x") }),
     /at most 32/u,
   );
-  assert.throws(() => decodePublicFormValue({ kind: "stringList", value: ["ä".repeat(513)] }), /at most 1024/u);
+  assert.throws(() => decodePublicFormValue({ kind: "stringList", value: ["ä".repeat(4_097)] }), /at most 8192/u);
   assert.throws(
-    () => decodePublicFormValue({ kind: "stringList", value: Array(32).fill("x".repeat(1_024)) }),
+    () => decodePublicFormValue({ kind: "stringList", value: Array(2).fill("x".repeat(8_192)) }),
     /16384 canonical bytes/u,
   );
   assert.throws(() => decodePublicFormValue({ kind: "unsupported", value: "125" }), /exactly/u);
@@ -256,7 +256,12 @@ test("decodes only the issue-first form validation error envelope", () => {
   assert.throws(() => decodeWorkApiErrorResponse({
     error: {
       ...response.error,
-      issues: [{ code: "computedPatchTooLarge", target: { kind: "field", key: "secret" } }],
+      issues: [{ code: "computedPatchTooLarge", target: { kind: "field", key: "secret" }, excessCharacters: 1 }],
     },
   }), /does not match its issue code/u);
+  const tooLarge = { code: "computedPatchTooLarge", target: { kind: "form" }, excessCharacters: 12 };
+  const withIssue = (issue: unknown) => ({ error: { ...response.error, issues: [issue] } });
+  assert.deepEqual(decodeWorkApiErrorResponse(withIssue(tooLarge)), withIssue(tooLarge));
+  for (const issue of [{ code: tooLarge.code, target: tooLarge.target }, { ...tooLarge, excessCharacters: 0 }, { ...tooLarge, excessCharacters: "12" },
+    { ...response.error.issues[0], excessCharacters: 12 }]) assert.throws(() => decodeWorkApiErrorResponse(withIssue(issue)), /excessCharacters|exactly its public fields/u);
 });

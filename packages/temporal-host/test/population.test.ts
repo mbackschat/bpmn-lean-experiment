@@ -517,7 +517,7 @@ function refusingAfter(commits: number) {
       taken: (workflowId: string) => chains.has(workflowId),
       get: (workflowId: string) => chains.get(workflowId),
       set: (workflowId: string, chain: PopulationChain<Program, State>) => {
-        if (stored >= commits) return "host.capacity.state";
+        if (stored >= commits) return { kind: "failed" as const, failure: binding.populationPort.capacityFailure("host.capacity.state") };
         stored += 1;
         chains.set(workflowId, chain);
         return null;
@@ -630,26 +630,26 @@ async function relayPopulation(identityBytes: number | null) {
   return { memory, answer, entries };
 }
 
-// Each instance a cascade starts takes an identity that embeds its emitter's (`cascadeInstanceId`, #126), so it grows
-// with the cascade's depth until a start would pass the identity bound (OD14).
-test("a cascade of Signal starts that rethrow their Signal stops at the identity bound, and the ingress goes on", async () => {
-  const { memory, entries } = await relayPopulation(null);
-  assert.deepEqual([entries.at(-1)?.kind, entries.at(-1)?.code], ["failed", population.instanceIdentityBoundCode]);
+async function takesTheNextCommand(memory: Awaited<ReturnType<typeof relayPopulation>>["memory"]) {
   const later = answerOf(memory.command("none", "evaluateConditions", { kind: "evaluateConditions", commandId: "none", variables: [] }, "n", 20)) as
     { resolution: { kind: string; code?: string } };
   assert.deepEqual(later.resolution, { kind: "rejected", code: "no-conditional-start" }, "the ingress takes the next command");
-});
+}
 
-// Under a bound of 16 KiB the answer, whose entries grow with the depth, reaches the Query bound first: about 900 KB at
-// 200 receivers (measured 2026-11-13).
+// The instances' names stay short however deep the cascade is (`derivedInstanceId`), so the room of its answer bounds it:
+// 753 instances (measured 2026-12-31).
 test("a cascade of Signal starts that rethrow their Signal stops at the Query bound, and the ingress goes on", async () => {
-  const { memory, answer, entries } = await relayPopulation(16_384);
+  const { memory, answer, entries } = await relayPopulation(null);
   assert.deepEqual([entries.at(-1)?.kind, entries.at(-1)?.code], ["failed", population.fanOutCapacityCode]);
   assert.ok(entries.length < populationCapacity.receivers, `the bytes stop it before the receiver cap (${String(entries.length)} entries)`);
   assert.ok(capacity.canonicalBytes({ kind: "settled", answer }) <= chainCapacity.queryBytes, "the answer fits the Query bound");
-  const later = answerOf(memory.command("none", "evaluateConditions", { kind: "evaluateConditions", commandId: "none", variables: [] }, "n", 20)) as
-    { resolution: { kind: string; code?: string } };
-  assert.deepEqual(later.resolution, { kind: "rejected", code: "no-conditional-start" }, "the ingress takes the next command");
+  await takesTheNextCommand(memory);
+});
+
+test("a cascade of Signal starts whose names pass a deployment's own identity bound stops there, and the ingress goes on", async () => {
+  const { memory, entries } = await relayPopulation(96);
+  assert.deepEqual([entries.at(-1)?.kind, entries.at(-1)?.code], ["failed", population.instanceIdentityBoundCode]);
+  await takesTheNextCommand(memory);
 });
 
 // The kernel refuses a broadcast's and a Conditional evaluation's form before anything else

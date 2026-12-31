@@ -9,7 +9,7 @@ import type {
   OperateProcessObservation,
   OperateProcessRegistration,
 } from "./incident-contracts.js";
-import type { BusinessKeyReading, HostedInstance } from "./business-keys.js";
+import type { BusinessKeyReading, HostedInstance, StoredBusinessKey } from "./business-keys.js";
 
 /** Private keyset row kept inside the Operate module. */
 export type StoredProcessInstance = Readonly<{
@@ -31,6 +31,8 @@ export type ProcessInstanceRepositoryQuery = Readonly<{
   processId?: string;
   version?: number;
   sourceSha256?: string;
+  /** The exact key of the instance or of one that it hosts. */
+  businessKey?: string;
   beforeOrdinal?: number;
   limit: number;
 }>;
@@ -48,6 +50,8 @@ export interface ProcessInstanceRepository {
   getRegistration(processInstanceId: string): Promise<OperateProcessRegistration | null>;
   /** The business keys of those of `instances` that have one. */
   readBusinessKeys(instances: readonly HostedInstance[]): Promise<BusinessKeyReading>;
+  /** For each of `hosts` that holds called instances with exactly this key, the first of them. */
+  findCalledWithBusinessKey(hosts: readonly string[], businessKey: string): Promise<readonly StoredBusinessKey[]>;
   /** At most `limit` registrations that are not closed, oldest first, from the one behind `after` on. */
   listNonclosed(limit: number, after?: OperateProcessRegistration): Promise<ReadonlyArray<OperateProcessRegistration>>;
   recordObservation(

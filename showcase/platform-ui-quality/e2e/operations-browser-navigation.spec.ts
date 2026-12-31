@@ -50,6 +50,11 @@ test("one filter submits once and an obsolete manual search cannot overwrite bro
   const delayed = Promise.withResolvers<Route>();
   let searches = 0;
   await page.route("**/api/v1/process-instances?**", async (route) => {
+    // The page also asks once for one instance, to learn whether the person may see business keys. That is no search.
+    if (new URL(route.request().url()).searchParams.get("limit") === "1") {
+      await route.fallback();
+      return;
+    }
     searches += 1;
     if (searches === 2) {
       delayed.resolve(route);

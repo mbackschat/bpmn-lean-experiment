@@ -6,6 +6,7 @@
  * the Run's fence makes once a scan encode the machine.
  */
 import { CapacityBound, canonicalBytes, capacityCode, chainCapacity, objectBytes } from "./capacity.js";
+import { widestNotices } from "./signal-notices.js";
 import type { HostConfig } from "./host-contract.js";
 import { entryBytes, roomFor, withEntry } from "./population-answer.js";
 import { loweredHistory } from "./population-history.js";
@@ -54,6 +55,8 @@ export function resumedState<P, S, M>(port: PopulationPort<P, S, M>, state: Ingr
   // An ingress of a version before shards were opened may have any of them, or have lost one: neither can be told, so it
   // fails its Workflow Task here and begins nothing.
   if (state.shards as unknown === undefined) throw new TypeError("the carried state does not tell which shards are open");
+  // Without them the first Signal that is cut or fails would fail the Workflow Task in the middle of its command.
+  if (state.notices as unknown === undefined) throw new TypeError("the carried state does not tell which Signals were cut or failed");
   // An entry of a version that listed single dates has no ranges. Read as one it would fail only at the start's next firing,
   // in the middle of a command, so it fails here as well.
   if (state.timers.some(([, , , , ranges]) => ranges as unknown === undefined)) {
@@ -193,7 +196,7 @@ export function ingressContinuationBytes<P, S, M>(port: PopulationPort<P, S, M>,
  */
 export function restingIngressBytes<M>(frame: IngressFrame, state: IngressState<M>): number {
   const queue = [...itemsInFlight(state), ...state.queue];
-  return argumentBytes(frame, canonicalBytes({ ...withoutAnswers(state), queue, current: null, registered: registeredAtMost }));
+  return argumentBytes(frame, canonicalBytes({ ...withoutAnswers(state), queue, current: null, registered: registeredAtMost, notices: widestNotices }));
 }
 
 /**
@@ -245,7 +248,7 @@ export function fanOutWalk<P, S, M>(port: PopulationPort<P, S, M>, frame: Ingres
   const starts = startsAhead(port, phase.machine);
   const lastStart = new Map([...starts].map(([index, deploymentId]) => [deploymentId, index]));
   const summaries = new Map(current.summaries);
-  const routes = new Map(current.routes);
+  const routes = new Map(current.routes.map((route) => [route[0], route]));
   let sum = 0;
   for (const [index, { receiver, emission, bytes: held }] of port.fanOutAhead(phase.machine).entries()) {
     if (receiver === null) continue;
@@ -260,7 +263,8 @@ export function fanOutWalk<P, S, M>(port: PopulationPort<P, S, M>, frame: Ingres
     const key = view.kind === "occurrence" ? occurrenceKey(view.occurrence) : null;
     const started = starts.get(index);
     sum += held - canonicalBytes(entry);
-    if (key !== null && routes.has(key)) sum += canonicalBytes([key, routes.get(key)]) + 1;
+    const route = key === null ? undefined : routes.get(key);
+    if (route !== undefined) sum += canonicalBytes(route) + 1;
     if (started !== undefined && lastStart.get(started) === index) sum += canonicalBytes([started, summaries.get(started) ?? null]) + 1;
     freed.push(sum);
   }
@@ -274,9 +278,13 @@ export function widestCounts<M>(state: IngressState<M>, registrations: number): 
     ({ count: registryCapacity.registrations, keys: populationCapacity.addressKeys, version }));
 }
 
-/** The bytes the ingress would carry beside its item in flight and its ledger, which yields, with `registered` for its shards' counts. */
+/**
+ * The bytes the ingress would carry beside its item in flight and its ledger, which yields, with `registered` for its shards'
+ * counts. What it remembers of thrown Signals counts at its widest: each receiver that fails adds to it, which no input judged
+ * before could know.
+ */
 export function besideFanOutBytes<M>(frame: IngressFrame, state: IngressState<M>, registered: readonly ShardCount[]): number {
-  return argumentBytes(frame, canonicalBytes({ ...withoutAnswers(state), ledger: [], current: null, registered })) - canonicalBytes(null);
+  return argumentBytes(frame, canonicalBytes({ ...withoutAnswers(state), ledger: [], current: null, registered, notices: widestNotices })) - canonicalBytes(null);
 }
 
 /**

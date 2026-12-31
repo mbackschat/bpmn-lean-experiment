@@ -6,6 +6,7 @@ import {
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import { withinIdentifierLimit } from "./caller-identifier.js";
 import { decodePublicWorkTaskId } from "./work-task-snapshot-decoders.js";
 import type {
   WorkAuditAction,
@@ -25,6 +26,7 @@ export {
 export {
   decodeCatalogIdentity,
   decodePublicFormValue,
+  decodeValueVersions,
   decodePublicTaskDetail,
   isFormOfTask,
   isPublicStringList,
@@ -44,7 +46,7 @@ export function decodeWorkClaimRequest(value: unknown): WorkClaimRequest {
   requireObject(value, "Work claim request");
   requireExactKeys(value, "Work claim request", ["actionId", "expectedGeneration"]);
   return {
-    actionId: requireNonemptyString(readOwn(value, "actionId"), "Work claim request.actionId"),
+    actionId: withinIdentifierLimit(requireNonemptyString(readOwn(value, "actionId"), "Work claim request.actionId"), "actionId"),
     expectedGeneration: requireNonnegativeSafeInteger(
       readOwn(value, "expectedGeneration"),
       "Work claim request.expectedGeneration",

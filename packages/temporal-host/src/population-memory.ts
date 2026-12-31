@@ -47,7 +47,7 @@ import {
 } from "./population-keys.js";
 import { populationResult, takeAnswer, type CommandRecord } from "./population-record.js";
 import {
-  emptyShard, registryCapacity, registryShardOf, shardLookupAll, shardRegister, type KeyedRegistration, type RegistrationVerdict, type RegistryLookup, type RegistryShardState,
+  emptyShard, registryCapacity, registryShardOf, shardLookupAll, shardRegister, type KeyedRegistration, type RegistrationRefusalCode, type RegistrationVerdict, type RegistryLookup, type RegistryShardState,
 } from "./population-registry.js";
 import type { IngressFrame } from "./population-carry.js";
 import type { PopulationResult, TakenCommand, UnsettledEmit } from "./population-contract.js";
@@ -63,13 +63,14 @@ export interface PopulationChain<P, S> {
 /**
  * Where the chains live. `set` is called only for a population input, a delivery or a start, which committed `state`
  * under the chain's input identifier `commandId`; a chain's own inputs are its holder's, reported through `committed`.
- * It answers the host's capacity refusal of the candidate, which leaves the chain as it was, or `null` once stored.
+ * It answers as the holder judged the candidate: with the answer it recorded, or with a refusal, which leaves the chain as
+ * it was. `null` is the answer of a holder that stores without judging.
  */
 export interface PopulationChains<P, S> {
   /** Whether a start used the Workflow ID, one that committed nothing or belongs to no population included. */
   taken(workflowId: string): boolean;
   get(workflowId: string): PopulationChain<P, S> | undefined;
-  set(workflowId: string, chain: PopulationChain<P, S>, commandId: string, origin: PopulationOrigin): string | null;
+  set(workflowId: string, chain: PopulationChain<P, S>, commandId: string, origin: PopulationOrigin): ReachOutcome | null;
   /** The answer of an `input` of `origin` to the Workflow ID over a bound of the holder, which the kernel then never sees; `null` for none. */
   refused(workflowId: string, deploymentId: number, program: P, origin: PopulationOrigin, input: Wire): ReachOutcome | null;
   /** Notes that a population start of the Workflow ID committed nothing, which uses the ID all the same. */
@@ -125,7 +126,7 @@ export class MemoryPopulation<P, S, M> {
   /** The emits the ingress deferred, in arrival order, as the Workflow's Run holds them until room frees. */
   private waiting: readonly EmitReference[] = [];
   /** The chains whose registration the ingress refused, with its code: as on Temporal, they halt after that commit. */
-  readonly halts = new Map<string, string>();
+  readonly halts = new Map<string, RegistrationRefusalCode>();
 
   constructor(
     private readonly port: PopulationPort<P, S, M>,
@@ -363,10 +364,10 @@ export class MemoryPopulation<P, S, M> {
       case "failed":
         return outcome;
       case "committed": {
-        const refused = this.chains.set(workflowId, { deploymentId, program, state: outcome.state }, commandId, origin);
-        if (refused !== null) return { kind: "failed", failure: this.port.capacityFailure(refused) };
+        const judged = this.chains.set(workflowId, { deploymentId, program, state: outcome.state }, commandId, origin);
+        if (judged?.kind === "failed") return judged;
         this.settle(workflowId, deploymentId, program, outcome.state);
-        return { kind: "committed", instanceId: this.port.instanceIdOf(outcome.state), intents: this.port.intentsOf(program, outcome.state) };
+        return judged ?? { kind: "committed", instanceId: this.port.instanceIdOf(outcome.state), intents: this.port.intentsOf(program, outcome.state) };
       }
     }
   }
@@ -444,10 +445,11 @@ export class MemoryPopulation<P, S, M> {
         const { workflowId, deliveryId, delivery } = action;
         const { deploymentId, program, state } = chain;
         const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
-        const outcome = this.chains.refused(workflowId, deploymentId, program, origin, delivery) ?? (() => {
+        const judged = this.chains.refused(workflowId, deploymentId, program, origin, delivery) ?? (() => {
           const step = port.populationReach(program, state, delivery, this.chains.instant(state, atMs));
           return step.kind === "skipped" ? step : this.reached(workflowId, deliveryId, origin, deploymentId, program, step);
         })();
+        const outcome = judged.kind === "failed" ? { ...judged, deploymentId } : judged;
         if (outcome.kind !== "committed") this.chains.answered(workflowId, deliveryId, outcome);
         return { kind: "reached", outcome };
       }

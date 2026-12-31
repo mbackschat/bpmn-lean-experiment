@@ -61,6 +61,12 @@ export function withRelease(current: CurrentCommittedExecution, isReleased: bool
   return isReleased && !isOver(current) ? { ...current, released: true } : current;
 }
 
+/** Whether the instance goes on no more although its Process did not end, as far as the engine told it. One that an operator released is told as that. */
+export function isStopped({ status, current }: Pick<ExecutionPublicationHead, "status" | "current">): boolean {
+  const { EndedOutside, Released } = ExecutionPublicationProjectionStatus;
+  return status === EndedOutside || (status !== Released && current?.stopped !== undefined);
+}
+
 /** Whether `image` holds all of an instance that is over, so that no later reading of the engine adds to it. */
 export function isFinal(image: ExecutionPublicationHead): boolean {
   return image.status === ExecutionPublicationProjectionStatus.Healthy && image.current !== null &&
@@ -293,15 +299,17 @@ function withBothReadings(retained: CurrentCommittedExecution, read: CurrentComm
   const { broadcasts: retainedBroadcasts, ...retainedState } = retained.state;
   const { broadcasts: readBroadcasts, ...readState } = read.state;
   if (!sameJson(retainedState, readState) || contradicts(retainedBroadcasts, readBroadcasts) ||
-      contradicts(retained.stopped, read.stopped)) {
+      contradicts(retained.stopped, read.stopped) || contradicts(retained.stopReason, read.stopReason)) {
     throw integrity("publication current state changed at an accepted revision");
   }
   const broadcasts = retainedBroadcasts ?? readBroadcasts;
   const stopped = retained.stopped ?? read.stopped;
+  const stopReason = retained.stopReason ?? read.stopReason;
   return {
     ...retained,
     state: { ...retainedState, ...(broadcasts === undefined ? {} : { broadcasts }) },
     ...(stopped === undefined ? {} : { stopped }),
+    ...(stopReason === undefined ? {} : { stopReason }),
   };
 }
 

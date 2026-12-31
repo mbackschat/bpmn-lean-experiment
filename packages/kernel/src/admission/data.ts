@@ -361,6 +361,12 @@ export function literal(bounds: Bounds, value: Value): string | null {
 }
 
 /**
+ * The bounds a literal that is a name, a business key, is held to: a String of at most `Bounds.keyBytes`. A computed one
+ * is held to them where it is evaluated (`ctxIdentifier` in `hooks.ts`).
+ */
+export const nameBounds = (bounds: Bounds): Bounds => ({ ...bounds, textBytes: Math.min(bounds.textBytes, bounds.keyBytes) });
+
+/**
  * A Multi-Instance loop expression or a User Task field under `Evaluator.juel`: JUEL, a variable read or text (the
  * Multi-Instance and Task fields levels). CIB reads no declared language at either (`BpmnParse.java:1824-1838`,
  * `:2829-2990`), so a declared one is refused; `counters` admits the counter names, which a completion condition and a
@@ -691,7 +697,7 @@ function containerDepths(nodes: readonly ParameterNode[]): readonly number[] {
 /**
  * A structured value whose static shape leaves the value domain under `bounds` (DATA-SEMANTICS-SPEC "Values"):
  * containers nested deeper than `containerLevels`, a List with more than `containerMembers` items, a Map with more
- * than `containerMembers` distinct key texts, or a key text over `textBytes` (`mapping.structuredParameter.bounds`).
+ * than `containerMembers` distinct key texts, or a key text over `keyBytes` (`mapping.structuredParameter.bounds`).
  * What a leaf evaluates to is the run's data, so the built value is checked again (`feature/data.ts` `construct`).
  */
 function structuredBounds(bounds: Bounds, entry: Mapping): string | null {
@@ -726,7 +732,7 @@ function structuredBounds(bounds: Bounds, entry: Mapping): string | null {
         return assertNever(node);
       };
       const within = (containerDepths(nodes).at(-1) ?? 0) <= bounds.containerLevels &&
-        nodes.every((node) => members(node) <= bounds.containerMembers && keys(node).every((key) => utf8ByteSize(key) <= bounds.textBytes));
+        nodes.every((node) => members(node) <= bounds.containerMembers && keys(node).every((key) => utf8ByteSize(key) <= bounds.keyBytes));
       return within ? null : "mapping.structuredParameter.bounds";
     }
   }

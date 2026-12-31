@@ -628,7 +628,7 @@ if (baseUrl === undefined) {
     const definition = await seedDefinition(runtime, artifacts);
     const publications = new PostgresqlMessageStartPublicationRepository(runtime);
     const confirmed = new PostgresqlConfirmedProcessInstanceRepository(runtime);
-    const record = messageRecord(definition, "message\u0000😀");
+    const record = { ...messageRecord(definition, "message\u0000😀"), businessKey: "4711" };
     await publications.reserve(record);
     let hostCalls = 0;
     let registryReadable = false;
@@ -644,6 +644,7 @@ if (baseUrl === undefined) {
           );
           assert.equal(request.definition.processId, definition.processId);
           assert.deepEqual(request.expectedIntent, record.intent);
+          assert.equal(request.businessKey, "4711");
           return {
             status: "ready",
             send: async () => {

@@ -258,6 +258,20 @@ function segments(id: string) {
   };
 }
 
+/** An identifier that names its instance by a digest (`derivedInstanceId`), of which no renaming can be read back. */
+class DigestedName extends Error {}
+
+/** `id`, spelled out with renamed parts, which the kernel would name by a digest once it is longer than 255 bytes. */
+function spelledName(id: string): string {
+  if (encoder.encode(id).length > 255) throw new DigestedName(id);
+  return id;
+}
+
+/** The scenarios that name an instance by a digest, so that the renaming cannot be judged on them. */
+const digestNamed: ReadonlySet<string> = new Set([
+  "scenarios/open-rows/signal-broadcast-population/kernel-names-of-255-and-256-bytes.population-scenario.json",
+]);
+
 const prefixed = (text: string): string => `${encoder.encode(text).length}:${text}`;
 
 /**
@@ -277,7 +291,8 @@ function renamedEmitter(key: string, names: ReadonlyMap<string, string>): string
  * A derived instance identifier with the element identifiers it embeds renamed, each length prefix recomputed: a
  * called instance's Call Activity, nested callers included (`calledInstanceId`); a started instance's start Event,
  * with a cascade's emitter key (`startedInstanceId`, `cascadeInstanceId`); a Timer-started one's start Event
- * (`timerInstanceId`). Any other identifier, a scenario's own among them, is returned as it is.
+ * (`timerInstanceId`). Any other identifier, a scenario's own among them, is returned as it is. A started instance
+ * named by a digest, before the renaming or after it, throws `DigestedName`.
  */
 function renamedInstance(id: string, names: ReadonlyMap<string, string>): string {
   const cursor = segments(id);
@@ -288,6 +303,7 @@ function renamedInstance(id: string, names: ReadonlyMap<string, string>): string
     return `call:${prefixed(renamedInstance(caller, names))}:${prefixed(names.get(call) ?? call)}${cursor.rest()}`;
   }
   if (cursor.literal("start:")) {
+    if (cursor.literal("sha256:")) throw new DigestedName(id);
     const command = cursor.segment();
     const deployment = command !== null && cursor.literal(":") ? cursor.segment() : null;
     const start = deployment !== null && cursor.literal(":") ? cursor.segment() : null;
@@ -296,9 +312,9 @@ function renamedInstance(id: string, names: ReadonlyMap<string, string>): string
     if (cursor.literal(":")) {
       const key = cursor.segment();
       const emitter = key === null ? null : renamedEmitter(key, names);
-      return emitter === null || cursor.rest() !== "" ? id : `${base}:${prefixed(emitter)}`;
+      return emitter === null || cursor.rest() !== "" ? id : spelledName(`${base}:${prefixed(emitter)}`);
     }
-    return cursor.rest() === "" ? base : id;
+    return cursor.rest() === "" ? spelledName(base) : id;
   }
   if (cursor.literal("timer:")) {
     const deployment = cursor.segment();
@@ -416,6 +432,7 @@ test("renaming and permuting every document of an admitted population and their 
   const files = (await Promise.all(differentialDiscoveryRoots.map(scenarioFiles))).flat().sort();
   const counts = { covered: 0, readerRefused: 0 };
   const findings: string[] = [];
+  const digested: string[] = [];
   for (const scenarioPath of files) {
     const document = JSON.parse(await readFile(path.join(projectRoot, scenarioPath), "utf8")) as PopulationScenarioDocument | { kind: string };
     if (document.kind !== "populationScenario") continue;
@@ -425,14 +442,20 @@ test("renaming and permuting every document of an admitted population and their 
       counts.readerRefused += 1;
       continue;
     }
-    counts.covered += 1;
     const xmls = await Promise.all(population.definitions.map((definition) => readFile(path.join(projectRoot, definition.bpmn.relativePath), "utf8")));
+    if (digestNamed.has(scenarioPath)) {
+      await assert.rejects(renamedPopulationDisagreement(scenarioPath, population, xmls), DigestedName);
+      digested.push(scenarioPath);
+      continue;
+    }
+    counts.covered += 1;
     for (const [twin, sources] of [["retained", xmls], ["declaration-reversed", xmls.map(declarationReversed)]] as const) {
       const finding = await renamedPopulationDisagreement(scenarioPath, population, sources);
       if (finding !== null) findings.push(`${scenarioPath} (${twin}): ${finding}`);
     }
   }
   assert.deepEqual(findings, [], JSON.stringify(counts));
+  assert.deepEqual(digested, [...digestNamed], "every scenario listed as named by a digest is one");
   assert.ok(counts.covered > counts.readerRefused, JSON.stringify(counts));
 });
 

@@ -214,12 +214,6 @@ test("a deployment near the engine's limit says how many it has taken, beside th
   assert.doesNotMatch(html, /about this model/u);
 });
 
-test("a form field that allows more text than the engine stores is told with the number that fits and what to do", () => {
-  const html = deployedWorkspace([{ code: "platform.formTextLimited", element: "ReviewException", detail: "resolutionReason" }]);
-  assert.match(html, /<strong>1 notice about this model<\/strong>/u);
-  assert.match(html, /<li>Task <code>ReviewException<\/code>: its form field <code>resolutionReason<\/code> allows more text than the engine stores, which is 1,024 plain letters and fewer with letters such as ä or é\. The form says while one types how much still fits, and takes no more\. For longer texts, spread them over several fields\.<\/li>/u);
-});
-
 test("a task without a group is told with what becomes of an instance there and what to do", () => {
   const html = deployedWorkspace([{ code: "platform.taskWithoutGroup", element: "Review", detail: "candidateGroups" }]);
   assert.match(html, /<li>Task <code>Review<\/code>: no group is named for it, so nobody can claim it in Tasks\. The instance then waits there until a program completes the task or an operator cancels the instance\. For people to do it in Tasks, it needs exactly one candidate group, no assignee, no candidate users, no form key and at most one form field[^<]*<\/li>/u);
@@ -240,7 +234,7 @@ test("a list that no repetition fills is told with what is stored instead, how t
   const html = deployedWorkspace([
     { code: "reader.outputCollectionIgnored", element: "Review", detail: "Results" }, { code: "reader.ignoredCollectionNamed", element: "Report", detail: "Results" },
   ]);
-  assert.match(html, /<li>Step <code>Review<\/code> is repeated and names the list <code>Results<\/code> for its results\. That list is not filled, by CIB Seven or by this engine\. Values that the repetitions store under one shared name replace each other, so only the last one stays\. To keep them all, repeat a Sub-Process and put the step into it, not repeated itself\. Give the step an input parameter for its result, such as <code>one<\/code>, and an output parameter that adds the result to a text that is there before the loop, such as <code>\$\{all\.concat\(one\)\}<\/code>\. All results together can have 1,024 plain letters\. Nothing limits a single result, so a long one can leave no room for the others: use this for short answers\.<\/li>/u);
+  assert.match(html, /<li>Step <code>Review<\/code> is repeated and names the list <code>Results<\/code> for its results\. That list is not filled, by CIB Seven or by this engine\. Values that the repetitions store under one shared name replace each other, so only the last one stays\. To keep them all, repeat a Sub-Process and put the step into it, not repeated itself\. Give the step an input parameter for its result, such as <code>one<\/code>, and an output parameter that adds the result to a text that is there before the loop, such as <code>\$\{all\.concat\(one\)\}<\/code>\. All results together can have 8,192 plain letters\. Nothing limits a single result, so a long one can leave no room for the others: use this for short answers\.<\/li>/u);
   // The step may be the one that fills the list, which the notice cannot tell.
   assert.match(html, /<li>Step <code>Report<\/code> names the list <code>Results<\/code>, which the repeated step does not fill\. If <code>Report<\/code> reads the list and nothing else fills it, it finds none: it can then wait without end, fail, or go on without it\.<\/li>/u);
 });

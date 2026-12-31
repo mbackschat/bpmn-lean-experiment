@@ -8,6 +8,7 @@ import {
   decodeEnginePopulationApiResponse,
   decodeInstanceSearchApiResponse,
   decodeHistoryLossesApiResponse,
+  decodeStoppedInstancesApiResponse,
   decodeInstanceReleaseApiResponse,
   decodeInstanceReleaseRequest,
   decodeUnknownInstancesApiResponse,
@@ -16,6 +17,7 @@ import {
   enginePopulationPath,
   instanceSearchPath,
   historyLossesPath,
+  stoppedInstancesPath,
   instanceReleasePath,
   incidentActionPath,
   incidentAuditPath,
@@ -42,6 +44,7 @@ import type {
   PublicEnginePopulation,
   PublicInstanceSearch,
   PublicHistoryLosses,
+  PublicStoppedInstances,
   PublicIncident,
   PublicIncidentSnapshot,
   PublicUnknownInstances,
@@ -55,6 +58,8 @@ export type IncidentOperationsApi = Readonly<{
   listFailingInstances(): Promise<PublicFailingInstances>;
   /** How many histories lack steps and how many may come to. */
   readHistoryLosses(): Promise<PublicHistoryLosses>;
+  /** The stopped instances noticed last, or those before `cursor`, which an answer gave. */
+  listStoppedInstances(cursor?: string): Promise<PublicStoppedInstances>;
   readEnginePopulation(): Promise<PublicEnginePopulation>;
   readInstanceSearch(): Promise<PublicInstanceSearch>;
   readUnknownInstances(): Promise<PublicUnknownInstances>;
@@ -133,6 +138,14 @@ export class IncidentOperationsApiClient implements IncidentOperationsApi {
     const decoded = await decodeJson(response, decodeHistoryLossesApiResponse, "History losses response");
     if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, auditErrorStatus);
     requireStatus(response.status, 200, "History losses");
+    return decoded;
+  }
+
+  async listStoppedInstances(cursor?: string): Promise<PublicStoppedInstances> {
+    const response = await this.#get(stoppedInstancesPath(cursor));
+    const decoded = await decodeJson(response, decodeStoppedInstancesApiResponse, "Stopped instances response");
+    if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, auditErrorStatus);
+    requireStatus(response.status, 200, "Stopped instances");
     return decoded;
   }
 

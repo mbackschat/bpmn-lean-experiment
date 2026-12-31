@@ -1,17 +1,28 @@
+import type { PublicInstanceBusinessKey } from "./instance-business-keys.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
-/** Optional exact-match filters and the opaque position for one search page. */
+/**
+ * Optional exact-match filters and the opaque position for one search page. `businessKey` finds the instances that have this key or
+ * hold a called instance that has it, and is for the operations group only.
+ */
 export type ProcessInstanceSearchRequest = Readonly<{
   processInstanceId?: string;
   processId?: string;
   version?: number;
   sourceSha256?: string;
+  businessKey?: string;
   cursor?: string;
   limit?: number;
 }>;
 
 /** When an instance was released, and when its history was last read whole, `null` where that is not known. */
 export type ReleasedProcessInstance = Readonly<{ processInstanceId: string; releasedAt: string; lastReadAt: string | null }>;
+
+/**
+ * The business keys of one listed instance: its own, and with a filter for a key that one called instance in it has, that one, the
+ * first of several. A page names no instance without either.
+ */
+export type ListedInstanceBusinessKeys = Readonly<{ processInstanceId: string; businessKey?: string; called?: PublicInstanceBusinessKey }>;
 
 /** One newest-first page of exact public Process-instance identities. */
 export type ProcessInstanceSearchPage = Readonly<{
@@ -23,5 +34,7 @@ export type ProcessInstanceSearchPage = Readonly<{
   takenUp: ReadonlyArray<string>;
   /** Which of `instances` an operator released, because the engine did not know them. How such an instance ended is not known. */
   released: ReadonlyArray<ReleasedProcessInstance>;
+  /** Present only for the operations group, with or without a key in it, so that its lack tells nobody else that there is one. */
+  businessKeys?: ReadonlyArray<ListedInstanceBusinessKeys>;
   nextCursor: string | null;
 }>;

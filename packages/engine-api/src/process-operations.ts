@@ -9,17 +9,21 @@
  * command, so no check here can go stale between a read and the command's arrival. The Workflow judges a release the same
  * way, by the life, the number and the occurrence it names.
  */
-import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type UntakenReading } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type UntakenReading, type WaitingRoom } from "@bpmn-lean/temporal-host/host";
 
+import { commandIdentifierRefusal } from "./command-identifier.js";
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
+import { engineFailedSignal, type EngineFailedSignal } from "./failed-signals.js";
 import { engineProcessWorkflowId, reportUnanswered, type EngineHost } from "./host.js";
 import {
   ObservedKind,
   closed,
+  confirmationLimitMs,
   observeProcess,
   requireOccurrence,
   submitCommand,
   untakenSteps,
+  within,
   type EngineCommandResult,
   type EngineHeldStep,
   type EngineHoldId,
@@ -95,12 +99,26 @@ export type EngineFailingInstance = Readonly<{ processInstanceId: string; reason
 export type EngineFailingPart = Readonly<{ part: FailingPart["part"]; reason: FailingReason; sinceEpochMs: number | null }>;
 
 /**
- * Why the engine takes no Message, Signal or new start although none of its steps fails (`PopulationHost.standing`): nothing
- * while it goes on, and `known` is false where it gave no answer.
+ * That Signals of an instance were not brought to everybody they were for (CIB-LIM-0144): to instances that wait on, or to a
+ * Process that one would have started. Its thrower was told nothing. `reached` counts everybody that was reached until then, by the
+ * Signals thrown before in the same cascade too; how many were left out nobody counted. `processInstanceId` is `null` for an
+ * identity too long to remember.
+ */
+export type EngineCutSignal = Readonly<{ atEpochMs: number; processInstanceId: string | null; reached: number }>;
+
+/**
+ * What the engine says of itself (`PopulationHost.standing`); `known` is false where it gave no answer, and the rest then empty.
  */
 export type EngineIngressReading = Readonly<{
   known: boolean;
+  /** Why it takes no Message, Signal or new start although none of its steps fails, nothing while it goes on. */
   stands: readonly Readonly<{ cause: PopulationStand["cause"]; sinceEpochMs: number | null }>[];
+  /** How near it is to stopping each further instance that begins to wait, `null` where it ended or was never created. */
+  waiting: WaitingRoom | null;
+  /** The newest ones, the oldest of them first. A broadcast from outside is not among them: its answer told its caller. */
+  cutSignals: readonly EngineCutSignal[];
+  /** The newest causes, the one that was silent longest first, of Signals that instances threw. */
+  failedSignals: readonly EngineFailedSignal[];
 }>;
 
 export type EngineFailing = Readonly<{
@@ -131,10 +149,15 @@ export async function failingEngineInstances(host: EngineHost): Promise<EngineFa
 
 async function ingressReading(host: EngineHost): Promise<EngineIngressReading> {
   try {
-    return { known: true, stands: (await host.population.standing()).map(({ cause, sinceMs }) => ({ cause, sinceEpochMs: sinceMs })) };
+    const { stands, waiting, notices } = await host.population.standing();
+    return {
+      known: true, stands: stands.map(({ cause, sinceMs }) => ({ cause, sinceEpochMs: sinceMs })), waiting,
+      cutSignals: notices.cut.map(({ processInstanceId, atMs, reached }) => ({ atEpochMs: atMs, processInstanceId, reached })),
+      failedSignals: notices.failed.map(engineFailedSignal),
+    };
   } catch (error) {
     reportUnanswered(host, error);
-    return { known: false, stands: [] };
+    return { known: false, stands: [], waiting: null, cutSignals: [], failedSignals: [] };
   }
 }
 
@@ -211,6 +234,8 @@ export async function releaseEngineHold(request: EngineHoldReleaseRequest, sendB
   if (!Number.isSafeInteger(hold.number) || hold.number < 1) throw new RangeError("hold.number must be a positive safe integer");
   const unknown = { kind: "processUnknown", commandId, processInstanceId } as const;
   if (workflowId !== engineProcessWorkflowId(host.population.population, processInstanceId)) return unknown;
+  const refusal = commandIdentifierRefusal(commandId);
+  if (refusal !== null) return { kind: "refused", commandId, code: refusal.code };
   let answer;
   try {
     answer = await host.processes.release(workflowId, { life, number: hold.number, occurrence, commandId }, sendBeforeEpochMs);

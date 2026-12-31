@@ -10,7 +10,7 @@ type SemanticRefusal = Extract<RejectedCompletion["engineResult"], { kind: "sema
 export function rejectedCompletionMessage({ actionId, engineResult }: RejectedCompletion, withoutEntries = false): string {
   switch (engineResult.kind) {
     case "processClosed":
-      return "Completion was rejected because the Process is closed.";
+      return `This task is over: its Process instance ended, was cancelled or was stopped. Your completion was not taken. ${withoutEntries ? "Ask" : "Copy what you entered if you want to keep it, and ask"} an operator if the work is still needed.`;
     case "notTaken":
       return "The Process instance is busy and did not take the completion. Nothing was changed; you can complete the task again.";
     case "semantic": {

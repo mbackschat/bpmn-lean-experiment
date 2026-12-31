@@ -589,6 +589,18 @@ export function registerDefinitionsRepositoryContract(
       assert.deepEqual(await messages.listForReconciliation((error) => { throw error; }), [first.publicationId]);
     });
   });
+
+  test(`${label}: a Message Start keeps its business key exactly, and has none where it was given none`, async () => {
+    await usingFixture(createFixture, async ({ definitions, messages }) => {
+      const definition = await definitions.allocateNext(messageMetadata(), null, []);
+      const named = { ...messagePublication(definition, "named", 1), businessKey: "\u0000 A 1 😀" };
+      const without = messagePublication(definition, "without", 2);
+      for (const record of [named, without]) {
+        assert.deepEqual((await messages.reserve(record)).record, { ...record, state: MessageStartPublicationState.Reserved });
+        assert.deepEqual(await messages.get(record.publicationId), { ...record, state: MessageStartPublicationState.Reserved });
+      }
+    });
+  });
 }
 
 export async function usingFixture(

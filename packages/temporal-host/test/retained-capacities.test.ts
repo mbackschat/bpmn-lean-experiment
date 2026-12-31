@@ -42,6 +42,7 @@ const retained = {
     updatesPerRun: [1_500, laterOnly],
     updatesInFlight: [8, laterOnly],
     pendingActivities: [32, laterOnly],
+    commandIdentifierBytes: [1_024, laterOnly],
     startBytes: [64 * KiB, laterOnly],
     stimulusBytes: [64 * KiB, laterOnly],
     publicationBatchBytes: [64 * KiB, nextStep],

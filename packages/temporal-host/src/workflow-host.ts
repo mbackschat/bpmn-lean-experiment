@@ -133,7 +133,7 @@ import {
   updateFence,
   type RunUsage,
 } from "./capacity.js";
-import { InputOrigin, answerIn, committedOutcome, derivedRefusal, heldOf, judgeCommitted, noCarry, startBound, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type PopulationOrigin } from "./chain-candidate.js";
+import { InputOrigin, answerIn, derivedRefusal, heldOf, judgeCommitted, noCarry, startBound, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type PopulationOrigin } from "./chain-candidate.js";
 import { givenBack, lend, linedUp, loanTerms, slotsOf, type Line, type Loan, type LoanTerms } from "./effect-slots.js";
 import { arrivalCause, carriedHolds, changesHeld, heldStepChanged, heldSteps, noHolds, openedHolds, openedLine, malformedRelease, readsAsRelease, releasedWork, rememberedReceipt, stillHeld, usableAnswer, withHold, withoutHold, type HoldCause, type Holds } from "./held-steps.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
@@ -209,7 +209,7 @@ import {
   type ProgramVerdict,
   type RunProcessArgs,
 } from "./protocol.js";
-import { distinctAddresses, registrationSupersededCode, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
+import { distinctAddresses, registrationSupersededCode, type RegistrationRefusalCode, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
 import { packMessageScan, packReceivers } from "./population-scan.js";
 import type { TaskObservation } from "./process-port.js";
 import { initialCursor, openLog, readPage } from "./publication.js";
@@ -410,7 +410,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     return { outcome, handOver: { reach, registration } };
   };
   /** Halts the instance for a registration refused with `code`: it never keeps a wait no command can reach. One that is over keeps none. */
-  const haltUnregistered = (code: string): void => {
+  const haltUnregistered = (code: RegistrationRefusalCode): void => {
     if (!over()) halt = { commandId: "host:population", outcome: "unsupported", code };
   };
   /**
@@ -545,7 +545,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     const judged = judgeCommitted(frame, log, held, origin, commandId, step.state, port.hostView(program, step.state));
     if (!judged.committed) return { kind: "failed", failure: populationPort.capacityFailure(judged.code) };
     commitJudged(judged);
-    return committedOutcome(frame, judged.state);
+    return judged.answer;
   };
   setHandler(populationDeliverUpdate, counted(async ({ reach, deliveryId, delivery }: PopulationDelivery) => {
     // One that is there before the start's verdict waits for it; a start that committed nothing leaves nobody to reach.
@@ -554,10 +554,11 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (known !== undefined) return told(known, reach);
     if (instance === null || over()) return alone({ kind: "skipped" });
     const origin = { kind: InputOrigin.Delivery, deliveryId } as const;
-    const outcome = derivedRefusal(frame, origin, delivery) ?? (() => {
+    const judged = derivedRefusal(frame, origin, delivery) ?? (() => {
       const step = populationPort.populationReach(program, instance.state, delivery, instant());
       return step.kind === "skipped" ? step : reached(deliveryId, step, origin);
     })();
+    const outcome = judged.kind === "failed" && scope !== null ? { ...judged, deploymentId: scope.deploymentId } : judged;
     if (outcome.kind !== "committed") held = withDelivery(held, deliveryId, outcome);
     return told(outcome, reach);
   }), {

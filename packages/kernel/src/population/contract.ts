@@ -4,6 +4,7 @@
  * ([specification](../../../../docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md)).
  */
 import { assertNever, utf8ByteSize, type JobDefinitionKey, type Program, type Value } from "../il/types.js";
+import { derivedInstanceId } from "./instance-names.js";
 import type {
   Binding,
   CorrelationMatch,
@@ -383,34 +384,46 @@ export interface Result {
   readonly withdrawals: readonly WithdrawalResult[];
 }
 
-/**
- * The identity of the instance a command starts at `startEvent` of a deployment
- * (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation): each part prefixed by its UTF-8 byte
- * length, as `calledInstanceId`, so a command starts at most one instance per deployment and start Event and a retried
- * command can never start a second one.
- */
-export function startedInstanceId(commandId: string, deploymentId: number, startEvent: string): string {
-  const deployment = String(deploymentId);
-  return `start:${utf8ByteSize(commandId)}:${commandId}:${utf8ByteSize(deployment)}:${deployment}:` +
-    `${utf8ByteSize(startEvent)}:${startEvent}`;
-}
+/** `part` after its UTF-8 byte length, `<len>:<part>`, as `calledInstanceId` writes a part. */
+const lengthPrefixed = (part: string): string => `${utf8ByteSize(part)}:${part}`;
 
 /**
- * The identity of the instance a thrown Signal's intent starts at `startEvent` of a deployment, in the cascade the
- * command `commandId` began (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts):
- * `startedInstanceId`'s parts, then the throw's own occurrence `emitter` as one length-prefixed key
- * `<len>:<processInstanceId>:<len>:<publicElementId>:<activation>`, written as `calledInstanceId` writes an occurrence,
- * and `:multiInstanceBody` after it for a body's identity, as the wire spells the element's own counter by absence, so
- * two throws of one cascade never start the same instance.
+ * What started the instance a command starts at `startEvent` of a deployment, spelled out:
+ * `start:<len>:<commandId>:<len>:<deploymentId>:<len>:<startEvent>`.
  */
-/** The suffix a body's identity adds to an emitter's key in `cascadeInstanceId`. */
+const startText = (commandId: string, deploymentId: number, startEvent: string): string =>
+  `start:${lengthPrefixed(commandId)}:${lengthPrefixed(String(deploymentId))}:${lengthPrefixed(startEvent)}`;
+
+/** The suffix a body's identity adds to an emitter's key in `emitterText`. */
 function roleSuffix(role: ActivationRole): string {
   const spelled = activationRoleSpelled(role);
   return spelled === null ? "" : `:${spelled}`;
 }
 
+/**
+ * What a throw adds to `startText`: its own occurrence `emitter` as one length-prefixed key
+ * `<len>:<processInstanceId>:<len>:<publicElementId>:<activation>`, written as `calledInstanceId` writes an occurrence,
+ * and `:multiInstanceBody` after it for a body's identity, as the wire spells the element's own counter by absence.
+ */
+const emitterText = (emitter: OccurrenceRef): string =>
+  `:${lengthPrefixed(`${lengthPrefixed(emitter.processInstanceId)}:${lengthPrefixed(emitter.element)}:${emitter.activation}${roleSuffix(spelledRole(emitter))}`)}`;
+
+/**
+ * The identity of the instance a command starts at `startEvent` of a deployment
+ * (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation): `startText`, by its digest when it is long
+ * (`derivedInstanceId`), so a command starts at most one instance per deployment and start Event and a retried command can
+ * never start a second one.
+ */
+export function startedInstanceId(commandId: string, deploymentId: number, startEvent: string): string {
+  return derivedInstanceId(startText(commandId, deploymentId, startEvent), deploymentId);
+}
+
+/**
+ * The identity of the instance a thrown Signal's intent starts at `startEvent` of a deployment, in the cascade the
+ * command `commandId` began (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts): `startText`, then the
+ * throw's own occurrence (`emitterText`), so two throws of one cascade never start the same instance; by its digest when
+ * it is long (`derivedInstanceId`), so a chain of instances that start one another goes on without end.
+ */
 export function cascadeInstanceId(commandId: string, deploymentId: number, startEvent: string, emitter: OccurrenceRef): string {
-  const key = `${utf8ByteSize(emitter.processInstanceId)}:${emitter.processInstanceId}:` +
-    `${utf8ByteSize(emitter.element)}:${emitter.element}:${emitter.activation}${roleSuffix(spelledRole(emitter))}`;
-  return `${startedInstanceId(commandId, deploymentId, startEvent)}:${utf8ByteSize(key)}:${key}`;
+  return derivedInstanceId(startText(commandId, deploymentId, startEvent) + emitterText(emitter), deploymentId);
 }

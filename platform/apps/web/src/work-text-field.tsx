@@ -3,6 +3,7 @@ import { useId } from "react";
 
 import { textFieldRoom } from "@bpmn-lean/platform-contracts";
 
+import { characters } from "./character-count.ts";
 import styles from "./work-inbox.module.css";
 
 export type WorkTextFieldProps = Readonly<{
@@ -51,8 +52,4 @@ function roomNote(value: string, room: number, maxLength = Number.POSITIVE_INFIN
   // Where even the widest characters fit up to the form's own maximum, the number is exact.
   const exact = textFieldRoom(value + "😀".repeat(room), maxLength) >= 0;
   return `Room for ${characters(room, "more ")}${exact ? "" : ", fewer with letters such as ä or é and with symbols"}.`;
-}
-
-function characters(count: number, more = ""): string {
-  return `${count.toLocaleString("en-US")} ${more}${count === 1 ? "character" : "characters"}`;
 }

@@ -3,7 +3,8 @@
  * find these seldom, so a push replays them; that each fails without its cure was seen once, with the cure taken back.
  */
 import { boundarySequence } from "../../temporal-host/test/fixtures/boundary-sequence.ts";
-import { nothing } from "./host-interleavings.ts";
+import { boundWith } from "../../temporal-host/test/fixtures/created-ingress.ts";
+import { config, nothing, population } from "./host-interleavings.ts";
 import type { Failing } from "./interleaving-shrink.ts";
 import { answeredAway, answeringEachOther, broadcast, complete, ownWorkload, publish, start, throwingInOrder } from "./interleaving-workloads.ts";
 
@@ -43,10 +44,10 @@ export const cured: readonly { readonly what: string; readonly failing: () => Pr
   {
     // The look for a command's record (`population-record.ts`).
     what: "a command sent again after the ledger yielded its answer and the ingress continued as new is answered as the first time",
-    // The bound leaves the ledger about 20,000 bytes beside the room every admission keeps for an answer.
+    // Room for the deployment and the last answer or two beside the one in flight.
     failing: async () => ({
       workload: ownWorkload("forgotten", await moving("message", true), [start("moving", "One"), publish("again"), start("moving", "Two"),
-        ...Array.from({ length: 12 }, (_, index) => publish(`other ${String(index)}`, `nobody ${String(index)}`)), publish("again")], 0, 0, { continuationBytes: 215_000 }),
+        ...Array.from({ length: 12 }, (_, index) => publish(`other ${String(index)}`, `nobody ${String(index)}`)), publish("again")], 0, 0, { continuationBytes: boundWith(850, config, population) }),
       plan: { ...nothing, suggested: ["task Ingress #50"] },
     }),
   },

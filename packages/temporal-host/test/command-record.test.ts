@@ -17,7 +17,7 @@ import type { SettledCommand, Unrecorded } from "../src/population-record.ts";
 import type { JsonValue, PopulationPort } from "../src/port.ts";
 import { boundarySequence, startedBy } from "./fixtures/boundary-sequence.ts";
 import { TemporalStandIn, inOrder, type Scheduler } from "./temporal-stand-in.ts";
-import { createdIngress } from "./fixtures/created-ingress.ts";
+import { boundWith, createdIngress } from "./fixtures/created-ingress.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const workflows = { ...await load("workflows") as object } as ConstructorParameters<typeof TemporalStandIn>[0]["workflows"];
@@ -25,7 +25,8 @@ const { createHostActivities } = await load("activities") as typeof import("../s
 const { ProcessClient, PopulationClient } = await load("client") as typeof import("../src/client.ts");
 const { createMemoryProcessHost } = await load("memory-host") as typeof import("../src/memory-host.ts");
 const { commandRecordWorkflowId, populationIngressWorkflowId } = await load("population-address") as typeof import("../src/population-address.ts");
-const { answerReserve, fittedIngress, ingressContinuationBytes, restingIngressBytes } = await load("population-carry") as typeof import("../src/population-carry.ts");
+const { fittedIngress, ingressContinuationBytes, restingIngressBytes } = await load("population-carry") as typeof import("../src/population-carry.ts");
+const { widestNotices } = await load("signal-notices") as typeof import("../src/signal-notices.ts");
 const driver = await load("population") as typeof import("../src/population.ts");
 const { emptyIngress, populationCapacity } = driver;
 const { historyBudget } = await load("population-history") as typeof import("../src/population-history.ts");
@@ -100,8 +101,7 @@ test("a command is not told that it conflicts with itself after a refusal of its
 });
 
 /** Room beside the answer in flight for the queue and the last command or two. */
-const smallLedger = restingIngressBytes({ population: "P", config, rolloverEvents: null, continuationBytes: 0, historyBytes: 0,
-  queryBytes: chainCapacity.queryBytes }, emptyIngress) + answerReserve({ queryBytes: chainCapacity.queryBytes } as never) + 1_200;
+const smallLedger = boundWith(1_200, config);
 
 /**
  * The host over the stand-in, `scheduler` deciding what is lost and which Workflow Task tells its Run to continue as new,
@@ -447,9 +447,9 @@ test("the widest answer waits for its record beside all the ingress admits, and 
     renderResolution: (parts: JsonValue) => parts, emptyRegistry: null } as unknown as PopulationPort<never, never, never>;
   type State = import("../src/population.ts").IngressState<never>;
   const queued = (state: State, commandId: string, pad: number) => driver.enqueueCommand(frame, state, commandId, "publish", { pad: "p".repeat(pad) }, digest, []);
-  // The counts of its 256 registry shards at their widest, as the at-rest measure holds room for them.
+  // The counts of its 256 registry shards and what it remembers of thrown Signals at their widest, as the at-rest measure holds room for them.
   const widestCount = { count: registryCapacity.registrations, keys: Number.MAX_SAFE_INTEGER, version: Number.MAX_SAFE_INTEGER };
-  let state: State = { ...emptyIngress, registered: Array.from({ length: 256 }, () => widestCount) };
+  let state: State = { ...emptyIngress, registered: Array.from({ length: 256 }, () => widestCount), notices: widestNotices as unknown as State["notices"] };
   for (let pad = 60_000, index = 0; pad >= 1;) {
     const next = queued(state, index === 0 ? "c" : `q${String(index)}`, pad);
     if ("state" in next) [state, index] = [next.state, index + 1];

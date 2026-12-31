@@ -43,8 +43,8 @@ const published: ReadonlyArray<readonly [value: EngineValue, shown: Tagged, fiel
   [...same(texts("high", "low")), ["multipleChoice"]],
   [...same(texts("low", "high")), []],
   [...same(texts()), ["multipleChoice"]],
-  [...same(texts("ä".repeat(512))), []],
-  [texts("ä".repeat(513)), unsupported, []],
+  [...same(texts("ä".repeat(4_096))), []],
+  [texts("ä".repeat(4_097)), unsupported, []],
   [texts(...Array<string>(32).fill("x".repeat(1_024))), unsupported, []],
   [{ kind: "decimal", coefficient: "125", scale: 1 }, unsupported, []],
   [{ kind: "decimal", coefficient: "5", scale: 0 }, unsupported, []],
@@ -159,7 +159,7 @@ for (const field of structuredFields) {
       const completion = computeStructuredFormCompletion(form.taskDefinition, form.fields, {
         schemaVersion: "bpmn-lean-structured-work-completion/v1", taskId: body.workTask.task.id,
         expectedClaimGeneration: 1, resolutionActionId: "approve", fields: {},
-      });
+      }, "action");
       const left = completion.kind === "accepted" ? completion.submittedValues.find(({ key }) => key === field.key)?.value : completion.issues;
       if (compatibility === "incompatible") assert.deepEqual(left, { kind: "kept" }, label);
     }

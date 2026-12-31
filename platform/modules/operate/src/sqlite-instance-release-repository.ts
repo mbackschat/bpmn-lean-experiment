@@ -114,6 +114,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
     const { processInstanceId: id } = instance;
     this.#database.prepare("UPDATE process_instances SET observation = 'closed' WHERE process_instance_id = ?").run(id);
     this.#database.prepare("DELETE FROM engine_readings WHERE process_instance_id = ?").run(id);
+    this.#database.prepare("DELETE FROM noticed_stops WHERE process_instance_id = ?").run(id);
     this.#database.prepare(`
       INSERT INTO execution_publications (process_instance_id, identity_json, status, head_revision) VALUES (?, ?, ?, 0)
       ON CONFLICT (process_instance_id) DO UPDATE SET status = excluded.status

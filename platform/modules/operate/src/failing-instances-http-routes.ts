@@ -12,10 +12,14 @@ import type {
   FailingInstanceReason,
   InternalFailureReporter,
   PublicApiErrorResponse,
+  PublicEngineIngress,
+  PublicFailedSignal,
   PublicFailingInstance,
   PublicFailingInstances,
   PublicProcessInstanceIdentity,
   PublicStandingEnginePart,
+  PublicWaitingRoom,
+  SignalFailureReason,
 } from "@bpmn-lean/platform-contracts";
 import { OperationsAuthorizationDecision, OperationsAuthorizationSurface } from "@bpmn-lean/platform-identity-policy";
 import type { ActorResolver, OperationsAuthorizationPolicy } from "@bpmn-lean/platform-identity-policy";
@@ -27,13 +31,35 @@ export type FailingInstancesReading = Readonly<{
   instances: readonly Readonly<{ processInstanceId: string; reason: FailingInstanceReason; sinceEpochMs: number | null }>[];
   more: boolean;
   engine: Readonly<{ parts: readonly Readonly<{ part: EnginePart; reason: FailingInstanceReason; sinceEpochMs: number | null }>[]; more: boolean;
-    ingress: Readonly<{ known: boolean; stands: readonly Readonly<{ cause: EngineStandCause; sinceEpochMs: number | null }>[] }> }>;
+    ingress: Readonly<{
+      known: boolean;
+      stands: readonly Readonly<{ cause: EngineStandCause; sinceEpochMs: number | null }>[];
+      waiting: PublicWaitingRoom | null;
+      cutSignals: readonly Readonly<{ atEpochMs: number; processInstanceId: string | null; reached: number }>[];
+      failedSignals: readonly Readonly<{
+        deploymentId: number | null;
+        elementId: string | null;
+        reason: SignalFailureReason;
+        count: number;
+        firstEpochMs: number;
+        lastEpochMs: number;
+        receiver: Readonly<{ kind: "waits"; processInstanceId: string | null }> | Readonly<{ kind: "start"; processId: string | null }> | Readonly<{ kind: "mayStart" }>;
+        senderId: string | null;
+      }>[];
+    }> }>;
 }>;
+
+/** For how long the engine is asked which version a line of a failed Signal is about. */
+const versionsAskedMs = 5_000;
 
 type FailingInstancesHttpRoutesOptions = Readonly<{
   actors: ActorResolver;
   authorization: Pick<OperationsAuthorizationPolicy, "decide">;
-  engine: Readonly<{ failingInstances(): Promise<FailingInstancesReading> }>;
+  engine: Readonly<{
+    failingInstances(): Promise<FailingInstancesReading>;
+    /** The version that the engine registered under a number, `null` where nobody can tell it. */
+    deployedVersion(deploymentId: number, sendBeforeEpochMs: number): Promise<Readonly<{ processId: string; version: number }> | null>;
+  }>;
   /** The platform's record of an instance, whose start may not be confirmed yet; `null` where it has none. */
   find(processInstanceId: string): Promise<Readonly<{ instance: PublicProcessInstanceIdentity; confirmed: boolean }> | null>;
   reportInternalFailure: InternalFailureReporter;
@@ -87,18 +113,53 @@ export class FailingInstancesHttpRoutes {
         instance: record.instance, start: !record.confirmed, reason, since: instant(sinceEpochMs),
       });
     }
-    const { known, stands } = engine.ingress;
     return decodePublicFailingInstances({
       instances: instances.sort(compareFailingInstances), unnamed, more,
       engine: { parts: standingParts(engine.parts), more: engine.more,
-        ingress: { known, stands: stands.map(({ cause, sinceEpochMs }) => ({ cause, since: instant(sinceEpochMs) })) } },
+        ingress: await this.#ingress(request, engine.ingress) },
     });
+  }
+
+  async #ingress(request: Request, { known, stands, waiting, cutSignals, failedSignals }: FailingInstancesReading["engine"]["ingress"]): Promise<PublicEngineIngress> {
+    const named = async (processInstanceId: string | null) => processInstanceId === null ? null : (await this.#find(request, processInstanceId))?.instance ?? null;
+    const cuts = await Promise.all(newestFirst(cutSignals, ({ atEpochMs }) => atEpochMs).map(async ({ atEpochMs, processInstanceId, reached }) =>
+      ({ at: new Date(atEpochMs).toISOString(), instance: await named(processInstanceId), reached })));
+    const askedUntil = Date.now() + versionsAskedMs;
+    const versions = new Map<number, Promise<PublicFailedSignal["process"]>>();
+    const versionOf = async (deploymentId: number | null): Promise<PublicFailedSignal["process"]> => {
+      if (deploymentId === null) return null;
+      const asked = versions.get(deploymentId) ?? this.#version(request, deploymentId, askedUntil);
+      versions.set(deploymentId, asked);
+      return await asked;
+    };
+    // The two times come from the engine's clocks, of which one can lag: that costs a line its later time, never the answer.
+    const timely = failedSignals.map((line) => ({ ...line, lastEpochMs: Math.max(line.firstEpochMs, line.lastEpochMs) }));
+    const failures = await Promise.all(newestFirst(timely, ({ lastEpochMs }) => lastEpochMs).map(async ({ deploymentId, elementId, reason, count, firstEpochMs, lastEpochMs, receiver, senderId }) => ({
+      elementId, reason, count, first: new Date(firstEpochMs).toISOString(), last: new Date(lastEpochMs).toISOString(),
+      // A lost version can no longer be asked for its number.
+      process: receiver.kind === "mayStart" ? null : await versionOf(deploymentId),
+      receiver: receiver.kind === "waits" ? { kind: receiver.kind, instance: await named(receiver.processInstanceId) } : receiver,
+      sender: await named(senderId),
+    })));
+    return { known, waiting, stands: stands.map(({ cause, sinceEpochMs }) => ({ cause, since: instant(sinceEpochMs) })),
+      cutSignals: cuts, failedSignals: failures };
   }
 
   /** A record that cannot be read hides its own instance's name alone. */
   async #find(request: Request, processInstanceId: string): ReturnType<FailingInstancesHttpRoutesOptions["find"]> {
     try {
       return await this.options.find(processInstanceId);
+    } catch (error: unknown) {
+      this.#report(request, error);
+      return null;
+    }
+  }
+
+  /** A version that the engine does not tell leaves its own line without it. */
+  async #version(request: Request, deploymentId: number, sendBeforeEpochMs: number): Promise<PublicFailedSignal["process"]> {
+    try {
+      const told = await this.options.engine.deployedVersion(deploymentId, sendBeforeEpochMs);
+      return told === null ? null : { processId: told.processId, version: told.version };
     } catch (error: unknown) {
       this.#report(request, error);
       return null;
@@ -113,6 +174,11 @@ export class FailingInstancesHttpRoutes {
   #report(request: Request, error: unknown): void {
     reportInternalFailure(this.options.reportInternalFailure, "FailingInstancesHttpRoutes", request, error);
   }
+}
+
+/** The engine tells the last one last. Two of the same instant keep that order. */
+function newestFirst<Told>(told: readonly Told[], at: (one: Told) => number): readonly Told[] {
+  return [...told].reverse().sort((left, right) => at(right) - at(left));
 }
 
 /** One line for all parts of a kind that stand for one reason: a release that breaks one shard breaks hundreds, which nobody can tell apart. */

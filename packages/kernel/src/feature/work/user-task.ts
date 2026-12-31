@@ -36,7 +36,7 @@ import {
   type UserTaskUpdate,
 } from "../../state.js";
 import {
-  EvaluationTag, MomentViewTag, NumberViewTag, TextViewTag, admitValues, arrayBytes, asMoment, asNumber, asText, collectionItems, decimalOfDouble, entriesBytes, type Ctx,
+  EvaluationTag, MomentViewTag, NumberViewTag, TextViewTag, admitValues, arrayBytes, asMoment, asNumber, asText, collectionItems, ctxIdentifier, decimalOfDouble, entriesBytes, type Ctx,
 } from "../../hooks.js";
 import { submissionNames } from "./call.js";
 
@@ -116,6 +116,14 @@ function textField(code: string): (value: Value) => Result<string | null> {
         return failed(FailureTag.RolledBack, code);
     }
     return assertNever(text.value);
+  };
+}
+
+/** The assignee: the text its field gives (`textField`), an identifier (`ctxIdentifier`). */
+function assigneeField(ctx: Ctx): (value: Value) => Result<string | null> {
+  return (value) => {
+    const user = textField("task-assignee-type")(value);
+    return user.ok && user.value !== null ? ctxIdentifier(ctx, user.value) : user;
   };
 }
 
@@ -241,7 +249,10 @@ function candidateField(value: Value): Result<readonly string[]> {
   return assertNever(text.value);
 }
 
-/** Every candidate entry's identifiers, in entry order. */
+/**
+ * Every candidate entry's identifiers, in entry order, each held to its own bound (`ctxIdentifier`): the text or List that
+ * names several is a value, bounded as one.
+ */
 function candidates(ctx: Ctx, context: EvalContext, entries: readonly ValueSource[]): Result<readonly string[]> {
   const found: string[] = [];
   for (const entry of entries) {
@@ -253,7 +264,12 @@ function candidates(ctx: Ctx, context: EvalContext, entries: readonly ValueSourc
   }
   // dynamic-only(interpretation CIB-LIM-0094): CIB publishes an empty entry as a candidate with the empty ID, which the canonical result cannot
   // hold, as for a literal (`work.user.emptyCandidate`, CIB-EXT-0011)
-  return found.some((name) => name.length === 0) ? failed(FailureTag.Unsupported, "task-candidate-empty") : committed(found);
+  if (found.some((name) => name.length === 0)) return failed(FailureTag.Unsupported, "task-candidate-empty");
+  for (const name of found) {
+    const identifier = ctxIdentifier(ctx, name);
+    if (!identifier.ok) return identifier;
+  }
+  return committed(found);
 }
 
 /**
@@ -274,7 +290,7 @@ export function userTaskDetail(ctx: Ctx, context: EvalContext, task: UserWork, i
   if (!followUpDate.ok) return followUpDate;
   const priority = declaredField(ctx, context, priorityField, task.priority);
   if (!priority.ok) return priority;
-  const assignee = declaredField(ctx, context, textField("task-assignee-type"), task.assignee);
+  const assignee = declaredField(ctx, context, assigneeField(ctx), task.assignee);
   if (!assignee.ok) return assignee;
   const candidateUsers = candidates(ctx, context, task.candidateUsers);
   if (!candidateUsers.ok) return candidateUsers;

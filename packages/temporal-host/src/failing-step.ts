@@ -1,4 +1,6 @@
 /** What is told of the Workflows whose step fails again and again (`failing-chains.ts` reads it from the server), without the Temporal SDK. */
+import type { SignalNotices } from "./signal-notices.js";
+import type { WaitingRoom } from "./population-registration.js";
 import type { JsonValue } from "./port.js";
 
 /** How the first failed attempt of a step ended. A Worker reports no later one, which runs out instead, whatever its cause. */
@@ -64,6 +66,16 @@ export enum PopulationStandCause {
 export interface PopulationStand {
   readonly cause: PopulationStandCause;
   readonly sinceMs: number | null;
+}
+
+/** What a population tells an operator of itself. */
+export interface PopulationStanding {
+  /** Why it does not go on, nothing while it does. */
+  readonly stands: readonly PopulationStand[];
+  /** How many instances wait and at how many addresses, `null` without an ingress. */
+  readonly waiting: WaitingRoom | null;
+  /** The newest thrown Signals that did not do what they were sent for. */
+  readonly notices: SignalNotices;
 }
 
 /** A release that breaks one instance mostly breaks many, and each one told costs a reading of its history. */

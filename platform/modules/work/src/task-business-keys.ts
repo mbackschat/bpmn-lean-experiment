@@ -64,7 +64,7 @@ function keyOf(hostingProcessInstanceId: string, processInstanceId: string): str
   return JSON.stringify([hostingProcessInstanceId, processInstanceId]);
 }
 
-/** A key that a Call Activity computes can be of any length, and many of them would make the list as long. */
+/** A key that a Call Activity computes can have 1,024 bytes, and many of them would make the list as long. */
 function shown(businessKey: string): string {
   const characters = [...businessKey];
   return characters.length <= maximumBusinessKeyLength ? businessKey : `${characters.slice(0, maximumBusinessKeyLength).join("")}…`;

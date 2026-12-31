@@ -67,6 +67,8 @@ export type FormValidationIssueTarget =
 export type FormValidationIssue = DeepReadonly<{
   code: FormValidationIssueCode;
   target: FormValidationIssueTarget;
+  /** With `computedPatchTooLarge` alone: how many characters have to go, counted from the end of the longest new text on. */
+  excessCharacters?: number;
 }>;
 
 export type WorkFormValidationErrorResponse = DeepReadonly<{

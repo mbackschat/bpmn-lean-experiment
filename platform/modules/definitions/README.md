@@ -6,7 +6,7 @@
 
 Deploy exact BPMN bytes, list and inspect versioned definitions, retrieve source or presentation, start an exact version, manage one-shot schedules, publish an addressed Message Start, publish a target-free correlated Message through exact-byte capability reconstruction, and recover confirmed starts without redispatching uncertain host work. Correlation capability is not persisted or reconstructed by Product 2: the engine gateway recompiles the immutable admitted source for discovery and again for content-bound publication. For a source that carries the structured Human Work rendering, deployment also projects and atomically retains the exact-source-bound Human Task catalog after engine admission.
 
-A start can name a [business key](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys) for its instance, which belongs to the stored command that a repeat is compared by. Delivery hands it to Operate, and Work asks there.
+A direct start and a start by a Message can name a [business key](../../../docs/BPM-PLATFORM-HUMAN-WORK-SPEC.md#business-keys) for their instance. It is stored with the start, and a repeat is compared by it. Delivery hands it to Operate, and Work asks there.
 
 A version with a Timer start [starts instances by itself](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#timers-that-start-instances-by-themselves) unless its timer is held; the deployment chooses in the part `timerStart`, and its answer tells the state and who decided it.
 

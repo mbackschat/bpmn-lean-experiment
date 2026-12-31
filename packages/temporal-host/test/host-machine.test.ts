@@ -134,7 +134,7 @@ test("a delivery wait needs no host work", () => {
 });
 
 test("a Script Task's effect is evaluated, with the effect's arguments as its read-only context", () => {
-  const script: ScriptSource = { format: "javascript", source: "price * 2", resultVariable: "total" };
+  const script: ScriptSource = { format: "javascript", source: "price * 2", resultVariable: "total", resultBounds: { textBytes: 8_192, canonicalBytes: 16_384 } };
   const scriptOf = (wait: WaitView): ScriptSource | null => wait.id.elementId === "Script_Total" ? script : null;
   const plan = machine.planHost(views.scriptOpen, nothingLive, scriptOf, true, now);
   const wait = views.scriptOpen.openWaits[0]!;

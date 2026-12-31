@@ -7,6 +7,7 @@ import {
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
 import { decodePublicAgedReadings } from "./aged-readings.js";
+import { decodeInstanceBusinessKey } from "./instance-business-keys.js";
 import { decodeListEntry } from "./later-action-mark.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import { decodePublicUnreadInstances } from "./unread-instances.js";
@@ -76,15 +77,7 @@ function decodeBusinessKeys(value: unknown, isCalled: boolean, label: string): N
   requireExactKeys(value, label, members);
   if (members.length === 0) throw new TypeError(`${label} must name a key`);
   if (!isCalled && members.includes("originalProcess")) throw new TypeError(`${label} names the original process of a task that belongs to it`);
-  return Object.fromEntries(members.map((member) => {
-    const named = readOwn(value, member);
-    requireObject(named, `${label}.${member}`);
-    requireExactKeys(named, `${label}.${member}`, ["businessKey", "processId"]);
-    return [member, {
-      processId: requireNonemptyString(readOwn(named, "processId"), `${label}.${member}.processId`),
-      businessKey: requireNonemptyString(readOwn(named, "businessKey"), `${label}.${member}.businessKey`),
-    }];
-  }));
+  return Object.fromEntries(members.map((member) => [member, decodeInstanceBusinessKey(readOwn(value, member), `${label}.${member}`)]));
 }
 
 /** Decodes the Work snapshot. The order of its tasks is the server's, which alone knows how long each one waits. */

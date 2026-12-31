@@ -30,14 +30,14 @@ test("a text above what the engine stores is told at its field while one types, 
   await page.goto("/");
   await page.getByRole("button", { name: "Edit task: Review 1", exact: true }).click();
   const field = page.getByRole("textbox", { name: "decision", exact: true });
-  await expect(field).toHaveAccessibleDescription(/Room for 1,024 more characters/u);
-  await field.fill("ä".repeat(513));
-  await expect(field).toHaveValue("ä".repeat(513));
+  await expect(field).toHaveAccessibleDescription(/Room for 8,192 more characters/u);
+  await field.fill("ä".repeat(4_097));
+  await expect(field).toHaveValue("ä".repeat(4_097));
   await expect(page.getByText("Too long by 1 character. Shorten the text.")).toBeVisible();
   await page.getByRole("button", { name: "Complete task", exact: true }).click();
   await expect(field).toBeFocused();
   expect(requests).toHaveLength(0);
-  await field.fill("ä".repeat(512));
+  await field.fill("ä".repeat(4_096));
   await expect(page.getByText("Room for 0 more characters.")).toBeVisible();
   await page.getByRole("button", { name: "Complete task", exact: true }).click();
   await expect.poll(() => requests.length).toBe(1);

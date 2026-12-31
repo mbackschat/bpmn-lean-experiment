@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 
+import type { PublicStoppedInstances } from "@bpmn-lean/platform-contracts";
 import type { ReactElement } from "react";
 
 import { pageOf, visibleBrowser } from "./hook-page.ts";
@@ -108,12 +109,41 @@ test("the other parts of the page are read every thirty seconds however often th
   page.leave();
 });
 
+test("an incident that goes because its instance stopped is followed by the stopped instance, also where its stop is stored later", async (t) => {
+  const page = await open(t, { incidents: [incident] });
+  page.state.snapshot = { incidents: [] };
+  await page.pass(30_000);
+  assert.deepEqual([page.props().incidents, page.props().stopped], [[], page.state.stopped]);
+  const stopped: PublicStoppedInstances = { count: 1, nextCursor: null, everyInstance: true, named: [{
+    instance: { processInstanceId: "order-1", definition: { processId: "Order", version: 1 } } as unknown as PublicStoppedInstances["named"][number]["instance"],
+    stopped: "stoppedByEngine", stopReason: "waitingInstancesFull", noticedAt: "2026-12-28T12:00:20.000Z",
+  }] };
+  page.state.stopped = stopped;
+  await page.pass(30_000);
+  assert.deepEqual(page.props().stopped, stopped, "nobody had to open the page again");
+  page.leave();
+});
+
+test("the stopped instances are read with each reading of the list, and are not known after two failures in a row", async (t) => {
+  const page = await open(t, { incidents: [], unread: awaited });
+  await page.pass(5_000);
+  await page.pass(5_000);
+  assert.deepEqual([page.state.lists, page.state.stoppedReadings], [3, 3]);
+  page.state.isAway = true;
+  await page.pass(5_000);
+  assert.deepEqual(page.props().stopped, page.state.stopped);
+  await page.pass(5_000);
+  assert.equal(page.props().stopped, "unknown", "a list that fails too takes this reading from nobody");
+  page.leave();
+});
+
 /** The page just opened, whose list the server has as `snapshot`. */
 async function open(t: TestContext, snapshot: object = { incidents: [] }, isAway = false) {
   t.mock.timers.reset();
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: opened });
   const browser = visibleBrowser(t);
-  const state = { snapshot, isAway, lists: 0, parts: 0, unknown: 0, part: { instances: [] } };
+  const stopped: PublicStoppedInstances = { count: 0, named: [], nextCursor: null, everyInstance: true };
+  const state = { snapshot, isAway, lists: 0, parts: 0, unknown: 0, part: { instances: [] }, stopped, stoppedReadings: 0 };
   let pending: Promise<void> | null = null;
   const answered = async <Answer>(answer: () => Answer): Promise<Answer> => {
     await pending;
@@ -123,6 +153,7 @@ async function open(t: TestContext, snapshot: object = { incidents: [] }, isAway
   const api = {
     listIncidents: async () => { state.lists += 1; return await answered(() => structuredClone(state.snapshot)); },
     listFailingInstances: async () => { state.parts += 1; return await answered(() => state.part); },
+    listStoppedInstances: async () => { state.stoppedReadings += 1; return await answered(() => state.stopped); },
     readHistoryLosses: async () => await answered(() => ({})),
     readEnginePopulation: async () => await answered(() => ({})),
     readInstanceSearch: async () => await answered(() => ({})),

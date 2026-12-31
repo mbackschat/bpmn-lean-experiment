@@ -167,6 +167,8 @@ export const definitionSchedulesTableSql = `
     ) STRICT
   `;
 
+export const messageStartBusinessKeySqliteColumn = "business_key TEXT CHECK (length(CAST(business_key AS BLOB)) > 0)";
+
 export const messageStartPublicationsTableSql = `
     CREATE TABLE IF NOT EXISTS message_start_publications (
       publication_id TEXT NOT NULL PRIMARY KEY,
@@ -202,7 +204,8 @@ export const messageStartPublicationsTableSql = `
       ),
       state TEXT NOT NULL CHECK (state IN (
         'reserved', 'starting', 'accepted', 'indeterminate', 'integrityFailure', 'addressTaken'
-      ))
+      )),
+      ${messageStartBusinessKeySqliteColumn}
     ) STRICT
   `;
 
@@ -217,7 +220,7 @@ export const definitionSqliteTables = [
   { name: "message_start_publications", sql: messageStartPublicationsTableSql },
 ] as const;
 
-/** Prior admission contained no overlay columns; all other table meaning is identical. */
+/** Prior admission contained no overlay columns and no business key; all other table meaning is identical. */
 export function priorDefinitionSqliteTableSql(currentSql: string): string {
-  return withoutAddressTaken(currentSql).replace(definitionSourceOverlaySqliteColumnsSql + ",", "");
+  return withoutAddressTaken(currentSql).replace(definitionSourceOverlaySqliteColumnsSql + ",", "").replace(`,\n      ${messageStartBusinessKeySqliteColumn}`, "");
 }

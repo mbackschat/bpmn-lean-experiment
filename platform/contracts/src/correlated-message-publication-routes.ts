@@ -1,3 +1,4 @@
+import { withinIdentifierLimit } from "./caller-identifier.js";
 import { definitionVersionsPath } from "./definition-routes.js";
 import { LegacyPublicApiErrorCodes, PublicApiErrorCode } from "./definitions.js";
 
@@ -74,7 +75,7 @@ export function matchDefinitionCorrelatedMessagePublicationPath(
         processId: decodeSegment(match[1] ?? "", "processId"),
         version: decodeVersionSegment(match[2] ?? ""),
         catchEventId: decodeSegment(match[3] ?? "", "catchEventId"),
-        commandId: decodeSegment(match[4] ?? "", "commandId"),
+        commandId: withinIdentifierLimit(decodeSegment(match[4] ?? "", "commandId"), "commandId"),
       };
 }
 

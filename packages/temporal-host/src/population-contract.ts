@@ -11,11 +11,12 @@ import type {
   EmitReference,
   IngressState,
 } from "./population.js";
-import type { AssembledFor, ChainRegistration, DeploymentAnswer } from "./population-registration.js";
+import type { SignalNotices } from "./signal-notices.js";
+import type { AssembledFor, ChainRegistration, DeploymentAnswer, WaitingRoom } from "./population-registration.js";
 import type { JsonValue, ReachOutcome, TimerVerdict, Wire } from "./port.js";
 import type { DeploymentRequestRecord, KeyShardState, KeyWrites, NewestVersion, RegistryAsk, RegistryRecords } from "./population-keys.js";
 import type { CommandAnswer, CommandRecord } from "./population-record.js";
-import type { KeyedRegistration, RegistrationVerdict, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
+import type { KeyedRegistration, RegistrationRefusalCode, RegistrationVerdict, RegistryLookup, RegistryShardState, ShardRegistered } from "./population-registry.js";
 import type { PackedReceivers, ScanCursor, ScanPage } from "./population-scan.js";
 import type { AtShard, ShardName } from "./population-shards.js";
 import type { ClosingAnswer, ClosingRequest } from "./population-closing.js";
@@ -178,6 +179,8 @@ export interface IngressStanding {
   readonly standing: readonly string[];
   readonly stepSinceMs: number | null;
   readonly deploymentSinceMs: number | null;
+  readonly waiting: WaitingRoom;
+  readonly notices: SignalNotices;
 }
 
 /**
@@ -241,7 +244,7 @@ export interface NamedRegistration {
 
 export interface RefusedRegistration {
   readonly revision: number;
-  readonly code: string;
+  readonly code: RegistrationRefusalCode;
 }
 
 export interface RegistrationRefusal {

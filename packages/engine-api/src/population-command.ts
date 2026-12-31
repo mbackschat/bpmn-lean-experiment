@@ -9,9 +9,13 @@
  * A command is answered once each receiver it reaches has its outcome. A receiver whose instance does not answer is never
  * taken for reached or gone: the command stays pending (`observeEnginePopulationResult`), and its call waits, until that
  * instance answers or is known to have ended.
+ *
+ * An identifier over the bound (`command-identifier.ts`) is refused for a new command. One the population already holds under
+ * such an identifier is answered when it is repeated.
  */
 import { NotTakenError, type CommandAnswer, type PopulationRefusal } from "@bpmn-lean/temporal-host/host";
 
+import { commandIdentifierRefusal } from "./command-identifier.js";
 import { requireWireString, type EngineDefinitionIdentity, type EngineFailure, type JsonValue } from "./common.js";
 import { engineDefinitionNotDeployedCode, engineDeployment } from "./definition-deployment.js";
 import type { EngineHost } from "./host.js";
@@ -86,6 +90,10 @@ export async function submitPopulationCommand(
   name: string,
   command: JsonValue & Readonly<{ commandId: string }>,
 ): Promise<EnginePopulationCommandAnswer> {
+  const tooLong = commandIdentifierRefusal(command.commandId);
+  if (tooLong !== null && (await host.population.result(command.commandId)).kind === "unknown") {
+    return { status: EnginePopulationCommandStatus.Refused, failure: { ...tooLong, evidence: `${tooLong.evidence} ${earlierEvidence({})}` } };
+  }
   const answer = await takenOrRefused(host.population.command(kind, command));
   if ("refused" in answer) {
     return {
@@ -100,7 +108,7 @@ export async function submitPopulationCommand(
     : { status: EnginePopulationCommandStatus.Resolved, result };
 }
 
-function earlierEvidence({ earlier }: PopulationRefusal): string {
+function earlierEvidence({ earlier }: Pick<PopulationRefusal, "earlier">): string {
   if (earlier === undefined) return "No earlier one is known.";
   return earlier.kind === "settled" ? "An earlier one settled, and its result stands." : "An earlier one waits for its result.";
 }

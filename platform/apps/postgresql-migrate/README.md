@@ -165,9 +165,15 @@ A start can give its instance a [business key](../../../docs/BPM-PLATFORM-HUMAN-
 - Instances that began before the update show no key, also where a Call Activity had given them one.
 - A recovery Worker stores the keys of called instances with their steps, in one more statement for a page of steps that has such keys.
 
+The operations group [searches the process instances by a business key](../../../docs/BPM-PLATFORM-PROCESS-INSTANCE-SEARCH-SPEC.md#searching-by-a-business-key). Migration 0050 builds an index over the keys for it, which reads them once and meanwhile holds up every write to them. It also gives the starts by a Message an empty column for their key, without rewriting the table. A platform with local data brings its file along when it opens it, and an earlier version of the platform then no longer reads it.
+
+- `GET /api/v1/process-instances` takes the new optional parameter `businessKey`, and answers 403 to everybody outside that group who sends it.
+- `PUT /api/v1/message-start-publications/{publicationId}` takes the new optional field `businessKey`. A start without it is what it was, and a repeat of one from before the update is still recognized; one that now names a key is answered with 409.
+- For the operations group the answer of the search has the new optional field `businessKeys`, which a strict reader of the former answer refuses.
+
 ### Calls to processes of other files
 
-Migration 0049 adds three empty tables: what a version declares and calls, with the engine's numbers of its processes and the last reason why the engine did not take it; which version of each process is the newest; and which versions in other files each version reaches. A version from before the update has no row there: it calls no process of another file. Where its file has two processes, the page of that version does not show who calls the second one until the file is deployed again. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch.
+Migration 0051 adds three empty tables: what a version declares and calls, with the engine's numbers of its processes and the last reason why the engine did not take it; which version of each process is the newest; and which versions in other files each version reaches. A version from before the update has no row there: it calls no process of another file. Where its file has two processes, the page of that version does not show who calls the second one until the file is deployed again. Stop all servers and recovery Workers, as always; an earlier server refuses to run on the new epoch. A platform with local data adds the tables when it opens its file, and an earlier version of the platform then no longer reads it.
 
 - `POST /api/v1/definitions` has the new error code `versionPending` with status 409, where it answered 500 `internalFailure` before: the version is stored, and the platform asks the engine for it again by itself. `error.definition` names its process and number.
 - `GET /api/v1/definitions/{processId}/versions` has the new field `pending` while the engine has not taken one of the versions listed.

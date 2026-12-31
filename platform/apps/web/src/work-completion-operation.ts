@@ -6,8 +6,12 @@ import type {
   WorkCompletionRequest,
   WorkCompletionResult,
 } from "@bpmn-lean/platform-contracts";
-import { completesWithoutEntries, FormValidationIssueCode, structuredWorkCompletionRequestSchemaVersion } from "@bpmn-lean/platform-contracts";
+import {
+  charactersToShorten, completesWithoutEntries, FormValidationIssueCode, structuredWorkCompletionRequestSchemaVersion, workCompletionCanonicalJsonByteLength,
+  workCompletionPatchByteLimit,
+} from "@bpmn-lean/platform-contracts";
 
+import { characters } from "./character-count.ts";
 import { refusesSubmission, submitOnce } from "./submission-refusal.ts";
 import { changedNeedsMessage, repeatChangedNeedsMessage } from "./work-refusal-without-entries.ts";
 import { WorkApiError } from "./work-tasks-api.ts";
@@ -242,7 +246,7 @@ export function resolveCompletionError(
       ? { kind: WorkCompletionViewKind.ValidationFailed, issues: error.issues }
       : needsChanged(operation, error)
       ? { kind: WorkCompletionViewKind.NotAccepted, message: changedNeedsMessage, submitAgain: true }
-      : { kind: WorkCompletionViewKind.NotAccepted, message: completionRefusalMessage(error), submitAgain: error.status === 503 || error.status === 413 },
+      : { kind: WorkCompletionViewKind.NotAccepted, message: completionRefusalMessage(error, operation.request), submitAgain: error.status === 503 || error.status === 413 },
   };
 }
 
@@ -260,13 +264,21 @@ function retainForRepeat(operation: RetainedCompletionOperation): RetainedComple
   return Object.freeze({ ...operation, submittedBefore: true });
 }
 
-function completionRefusalMessage(error: WorkApiError): string {
+/** By how much the entries of a form pass what one completion writes, which the server no longer reads of a request this long. */
+function excessNote(request: WorkCompletionRequest): string {
+  if (!("fields" in request)) return "";
+  const texts = Object.values(request.fields).filter((value) => typeof value === "string");
+  const excess = charactersToShorten(texts, workCompletionCanonicalJsonByteLength(request.fields) - workCompletionPatchByteLimit);
+  return excess === 0 ? "" : `, by about ${characters(excess)}`;
+}
+
+function completionRefusalMessage(error: WorkApiError, request: WorkCompletionRequest): string {
   switch (error.status) {
     case 404:
     case 409:
       return "Completion was not accepted because the task claim is no longer current.";
     case 413:
-      return "Completion was not accepted because all entries together are too long. Nothing was sent: shorten the longest texts and complete the task again.";
+      return `Completion was not accepted because what you entered is too long altogether${excessNote(request)}. Nothing was sent: shorten your longest texts and complete the task again.`;
     case 422:
       return "Completion was not accepted because the form value is no longer compatible.";
     case 503:

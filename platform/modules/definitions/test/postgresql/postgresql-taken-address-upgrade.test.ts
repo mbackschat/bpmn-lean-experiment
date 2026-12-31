@@ -72,6 +72,8 @@ if (baseUrl === undefined) {
   test("every start from before the upgrade is unchanged after it, and only then may one end with its address taken or be taken up without its command", async () => {
     const direct = new PostgresqlConfirmedProcessInstanceRepository(runtime);
     const messages = new PostgresqlMessageStartPublicationRepository(runtime);
+    // The repository writes the business key, which the table has only since migration 0050. Its column stands here until the upgrade.
+    await runtime.query({ text: "ALTER TABLE bpmn_platform.message_start_publications ADD COLUMN business_key bytea" });
     await new PostgresqlExactArtifactStore(runtime).put({ sha256: sourceSha256, bytes: sourceBytes });
     const definition = await storeAsBefore(messageMetadata());
 
@@ -97,7 +99,7 @@ if (baseUrl === undefined) {
     const stored = async () => (await runtime.query({
       text: `
         SELECT 'direct' AS kind, state, to_jsonb(one)::text AS stored FROM bpmn_platform.confirmed_process_instances AS one
-        UNION ALL SELECT 'message', state, (to_jsonb(one) - 'confirmation_stored')::text FROM bpmn_platform.message_start_publications AS one
+        UNION ALL SELECT 'message', state, (to_jsonb(one) - 'confirmation_stored' - 'business_key')::text FROM bpmn_platform.message_start_publications AS one
         ORDER BY kind, stored
       `,
     })).rows;
@@ -109,6 +111,7 @@ if (baseUrl === undefined) {
     await assert.rejects(messages.compareAndSet(messageOpen, "addressTaken"));
     await assert.rejects(direct.confirm(confirmedPublication("found"), intent));
 
+    await runtime.query({ text: "ALTER TABLE bpmn_platform.message_start_publications DROP COLUMN business_key" });
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
     assert.deepEqual(await stored(), earlier);
     assert.deepEqual((await runtime.query({

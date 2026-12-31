@@ -123,7 +123,7 @@ private theorem canonicalDecimal_sound {coefficient : Int} {scale : Nat}
 
 private theorem keysInDomain_sound {bounds : Bounds} {entries : List (String × Value)}
     (keys : keysInDomain bounds entries = true) :
-    entries.Pairwise (fun left right => left.1 < right.1) ∧ ∀ entry ∈ entries, entry.1.utf8ByteSize ≤ bounds.textBytes := by
+    entries.Pairwise (fun left right => left.1 < right.1) ∧ ∀ entry ∈ entries, entry.1.utf8ByteSize ≤ bounds.keyBytes := by
   unfold keysInDomain at keys
   simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at keys
   refine ⟨?_, keys.1⟩

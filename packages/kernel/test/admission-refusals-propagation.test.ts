@@ -322,7 +322,7 @@ export const rows: readonly Row[] = [
   },
   {
     // CIB-LIM-0198: a catcher's code variable would write the code as a String, which lies in the value domain only up
-    // to `Bounds.textBytes` (1,024 UTF-8 bytes by default).
+    // to the bound of a name, `Bounds.keyBytes` (1,024 UTF-8 bytes by default).
     code: "throw.error.textOutsideDomain",
     description: "an End Event throwing an Error whose code is longer than a String value may be",
     mutate: throwing({ error: { payload: { code: "c".repeat(1025), message: null } } }),
@@ -331,8 +331,8 @@ export const rows: readonly Row[] = [
   {
     code: "throw.error.textOutsideDomain",
     description: "an End Event throwing an Error whose literal message is longer than a String value may be",
-    mutate: throwing(errorThrow(text("m".repeat(1025)))),
-    control: throwing(errorThrow(text("m".repeat(1024)))),
+    mutate: throwing(errorThrow(text("m".repeat(8193)))),
+    control: throwing(errorThrow(text("m".repeat(8192)))),
   },
   {
     code: "throw.escalation.codeOutsideDomain",

@@ -80,6 +80,7 @@ import {
   enginePopulationLines,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
+  StoppedInstancesHttpRoutes,
   IncidentHttpRoutes,
   IncidentMutationService,
   OperatorAuditExportHttpRoutes,
@@ -546,10 +547,12 @@ async function createLocalPlatformServer(
       correlatedMessageService,
       reportInternalFailure,
     );
-    const processInstanceRoutes = new ProcessInstanceHttpRoutes(
-      processInstances,
+    const processInstanceRoutes = new ProcessInstanceHttpRoutes({
+      actors,
+      authorization: operationsAuthorization,
+      search: processInstances,
       reportInternalFailure,
-    );
+    });
     const executionPublicationRoutes = new ExecutionPublicationHttpRoutes({
       actors,
       authorization: operationsAuthorization,
@@ -587,6 +590,13 @@ async function createLocalPlatformServer(
       engine: engineRuntime.processOperations,
       // Without recovery Workers a history is read when somebody opens the instance, so nobody waits for one.
       read: async () => ({ withGap: await flowNodeOccurrenceRepository.listWithGap(), recovery: null }),
+      reportInternalFailure,
+    });
+    const stoppedInstanceRoutes = new StoppedInstancesHttpRoutes({
+      actors,
+      authorization: operationsAuthorization,
+      read: async (after) => await stepStatisticsRepository.stoppedInstances(after),
+      everyInstance: false,
       reportInternalFailure,
     });
     const failingInstanceRoutes = new FailingInstancesHttpRoutes({
@@ -736,6 +746,7 @@ async function createLocalPlatformServer(
         (request) => incidentRoutes.handle(request),
         (request) => failingInstanceRoutes.handle(request),
         (request) => historyLossRoutes.handle(request),
+        (request) => stoppedInstanceRoutes.handle(request),
         (request) => enginePopulationRoutes.handle(request),
         (request) => instanceSearchRoutes.handle(request),
         (request) => instanceReleaseRoutes.handle(request),

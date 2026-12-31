@@ -429,6 +429,19 @@ export function nameWithinBound(text: string): boolean {
 }
 
 /**
+ * A user's or group's identifier or a business key a run computed, held to `Bounds.keyBytes`: `text` itself, or
+ * `unsupported`. It is checked where the finished identifier stands, since the expression's own result check does not see
+ * a variable read (`ExpressionTag.Variable`), a List's member or an entry of a comma-separated text, and holds a text to
+ * `Bounds.textBytes`.
+ */
+export function ctxIdentifier(ctx: Ctx, text: string): Result<string> {
+  return utf8ByteSize(text) <= ctx.program.options.bounds.keyBytes
+    ? committed(text)
+    // dynamic-only(capacity CIB-LIM-0198): a computed identifier's length is the run's data; admission holds a stated one
+    : failed(FailureTag.Unsupported, "identifier-bound");
+}
+
+/**
  * Lean's `incidentCauseUnits`: the UTF-16 code units of an incident's cause at most. CIB keeps a failed job's or external
  * task's message to its first 666 Java `char`s (`StringUtil.java:47,178`, `JobEntity.java:523`,
  * `ExternalTaskEntity.java:67,306`).
@@ -868,7 +881,7 @@ export function ctxEvaluateMappingsWith(
 /**
  * A CIB business key, a Signal throw's (CIB-EXT-0040) or a called instance's (`camunda:in businessKey`): a String,
  * `null` being none; another type is CIB's failed cast (`CallableElement.getBusinessKey`), which rolls back with
- * `castFailure`. Features share it here because they never import each other.
+ * `castFailure`. A key is an identifier (`ctxIdentifier`). Features share it here because they never import each other.
  */
 export function ctxEvaluateBusinessKey(
   ctx: Ctx,
@@ -884,7 +897,7 @@ export function ctxEvaluateBusinessKey(
       if (!text.ok) return text;
       switch (text.value.tag) {
         case TextViewTag.Text:
-          return committed(text.value.value);
+          return ctxIdentifier(ctx, text.value.value);
         case TextViewTag.Null:
           return committed(null);
         case TextViewTag.Other:

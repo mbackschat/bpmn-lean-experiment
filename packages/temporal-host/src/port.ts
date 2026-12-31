@@ -175,6 +175,8 @@ export interface ScriptSource {
   readonly format: string;
   readonly source: string;
   readonly resultVariable: string | null;
+  /** What the program stores of a text the Script completes with (`ProfileOptions.bounds`). */
+  readonly resultBounds: { readonly textBytes: number; readonly canonicalBytes: number };
 }
 
 /** The update an input travels on, one per kernel input kind; `start` travels as the Workflow start. */
@@ -366,7 +368,14 @@ export type ReachOutcome =
   | { readonly kind: "skipped" }
   | { readonly kind: "passed" }
   | { readonly kind: "committed"; readonly instanceId: string; readonly intents: readonly Wire[] }
-  | { readonly kind: "failed"; readonly failure: Wire };
+  /** `deploymentId` is that of the instance a delivery failed in, which only the instance knows; whoever asks for a start names its own. */
+  | { readonly kind: "failed"; readonly failure: Wire; readonly deploymentId?: number };
+
+/** The canonical bytes of the largest delivery and of the largest start that the population derives of one intent, whoever receives it. */
+export interface DerivedBytes {
+  readonly delivery: number;
+  readonly start: number;
+}
 
 /**
  * Everything the population ingress and the Workflows that answer it ask of the kernel's population layer
@@ -498,6 +507,11 @@ export interface PopulationPort<P, S, M> {
    * receiver, or where that comes first, those behind it. The same machine's answers hold the same objects.
    */
   readonly fanOutThrown: (machine: M) => readonly Extract<FanOutStep, { readonly kind: "snapshot" }>[];
+  /**
+   * The instances whose Signals a fan-out that stops here has not brought to everybody, the one it stops at first. A caller's
+   * own broadcast is none of theirs: its answer tells the caller.
+   */
+  readonly fanOutCut: (machine: M) => readonly string[];
   /** The machine with no receiver left to spend, so its next step stops at its next receiver as at its bound. */
   readonly fanOutSpent: (machine: M) => M;
   /** The receivers the fan-out may still reach before it stops at the next. */
@@ -540,13 +554,21 @@ export interface PopulationPort<P, S, M> {
   readonly hostRefusal: (code: string) => Wire;
   /** A host capacity's refusal (`host.capacity.*`) as a kernel failure: `unsupported`, as the fan-out records its own bound. */
   readonly capacityFailure: (code: string) => Wire;
+  /** What the committed `state` hands the population. */
   readonly intentsOf: (program: P, state: S) => readonly Wire[];
+  /**
+   * The bytes of the largest inputs the population derives of `intent`, one of `intentsOf`: for a receiver whose instance
+   * and element identifiers take the most room that the population and the reader admit.
+   */
+  readonly derivedBytes: (intent: Wire) => DerivedBytes;
   readonly instanceIdOf: (state: S) => string;
   readonly failureCode: (failure: Wire) => string;
   // A deployment, over its program.
   readonly signalStartReceivers: (program: P, deploymentId: number, address: Wire, variables: Wire) => readonly Wire[];
   readonly emissionAddress: (emission: Wire) => Wire;
   readonly emissionVariables: (emission: Wire) => Wire;
+  /** The instance whose step threw it, `null` for a broadcast from outside. */
+  readonly emissionThrower: (emission: Wire) => string | null;
   /** The root Message starts `message` reaches, each as `[publicStart, channel]`. */
   readonly messageStartCandidates: (program: P, message: Wire) => readonly (readonly [string, Wire])[];
   readonly refusesSignalVariables: (program: P) => boolean;

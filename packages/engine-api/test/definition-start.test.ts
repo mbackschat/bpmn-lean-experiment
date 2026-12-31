@@ -91,7 +91,7 @@ test("a start without a business key keeps the intent it had before a start coul
     return prepared.intent.intentSha256;
   };
   const without = await intentOf({});
-  assert.equal(without, "7f4bac8898637c1a3d109a78dfdccdc3e2fa4d289a29fe718f0759afc2e64c1b");
+  assert.equal(without, "b274ff2da65135fa8d482d4dd6bacaa1f58595ef9f0f40dfd24013d746e8bff2");
   assert.equal(await intentOf({ businessKey: null }), without);
   const named = await intentOf({ businessKey: "4711" });
   assert.notEqual(named, without);
@@ -149,9 +149,9 @@ test("a start whose step fails again and again is described as failing, and one 
 
 test("a direct start the kernel refuses is retained yet described notCommitted, and its retry answers that refusal", async () => {
   const host = testHost();
-  // A text over 1,024 bytes is outside the value domain, which the kernel judges at the start and the preparation does not.
+  // A text over 8,192 bytes is outside the value domain, which the kernel judges at the start and the preparation does not.
   const refusedRequest = { ...await request(host, "refused-instance"),
-    initialVariables: [{ name: "requester", value: { kind: "string", value: "x".repeat(1_025) } }] } as const;
+    initialVariables: [{ name: "requester", value: { kind: "string", value: "x".repeat(8_193) } }] } as const;
   const prepared = await prepareBpmnDefinitionVersionStart(refusedRequest);
   if (prepared.status !== EngineDefinitionStartStatus.Admitted) throw new Error("not admitted");
   const refused = await startPreparedBpmnDefinitionVersion({ ...refusedRequest, expectedIntent: prepared.intent, deployment: prepared.deployment });
@@ -304,6 +304,6 @@ test("a start at the host's start bound is admitted, one byte more is refused be
 test("the forms a host reserves are those of every function that writes an identity from length-prefixed parts", () => {
   const sources = new URL("../../kernel/src/", import.meta.url);
   const written = readdirSync(sources, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts"))
-    .flatMap((file) => Array.from(readFileSync(new URL(file, sources), "utf8").matchAll(/`([a-z]+:)\$\{utf8ByteSize\(/gu), ([, form]) => form));
+    .flatMap((file) => Array.from(readFileSync(new URL(file, sources), "utf8").matchAll(/`([a-z]+:)\$\{(?:utf8ByteSize|lengthPrefixed)\(/gu), ([, form]) => form));
   assert.deepEqual(written.toSorted(), [...populationIdentityForms].toSorted());
 });

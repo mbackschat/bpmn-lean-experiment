@@ -5,14 +5,17 @@ import {
   requireObject,
 } from "./decoder-primitives.js";
 import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
+import { decodeInstanceBusinessKey, decodeSearchedBusinessKey } from "./instance-business-keys.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type {
+  ListedInstanceBusinessKeys,
   ProcessInstanceSearchPage,
   ProcessInstanceSearchRequest,
   ReleasedProcessInstance,
 } from "./process-instance-search.js";
 
 const requestFields = new Set([
+  "businessKey",
   "cursor",
   "limit",
   "processId",
@@ -52,6 +55,9 @@ export function decodeProcessInstanceSearchRequest(
     ...(Object.hasOwn(value, "sourceSha256")
       ? { sourceSha256: decodeSourceSha256(readOwn(value, "sourceSha256")) }
       : {}),
+    ...(Object.hasOwn(value, "businessKey")
+      ? { businessKey: decodeSearchedBusinessKey(readOwn(value, "businessKey")) }
+      : {}),
     ...(Object.hasOwn(value, "cursor")
       ? { cursor: decodeOpaqueCursor(readOwn(value, "cursor"), "cursor") }
       : {}),
@@ -66,7 +72,9 @@ export function decodeProcessInstanceSearchPage(
   value: unknown,
 ): ProcessInstanceSearchPage {
   requireObject(value, "process instance search page");
+  const hasKeys = Object.hasOwn(value, "businessKeys");
   requireExactKeys(value, "process instance search page", [
+    ...(hasKeys ? ["businessKeys"] : []),
     "instances",
     "nextCursor",
     "released",
@@ -95,10 +103,33 @@ export function decodeProcessInstanceSearchPage(
     instances: decoded,
     takenUp: [...takenUp],
     released,
+    ...(hasKeys ? { businessKeys: decodeListedBusinessKeys(readOwn(value, "businessKeys"), listed) } : {}),
     nextCursor: nextCursor === null
       ? null
       : decodeOpaqueCursor(nextCursor, "process instance search page.nextCursor"),
   };
+}
+
+function decodeListedBusinessKeys(value: unknown, listed: ReadonlySet<string>): readonly ListedInstanceBusinessKeys[] {
+  const label = "process instance search page.businessKeys";
+  if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
+  const keys = Array.from(value, (entry, index) => {
+    const own = `${label}[${index}]`;
+    requireObject(entry, own);
+    const members = (["businessKey", "called"] as const).filter((member) => Object.hasOwn(entry, member));
+    requireExactKeys(entry, own, [...members, "processInstanceId"]);
+    if (members.length === 0) throw new TypeError(`${own} must name a key`);
+    return {
+      processInstanceId: requireNonemptyString(readOwn(entry, "processInstanceId"), `${own}.processInstanceId`),
+      ...(members.includes("businessKey") ? { businessKey: requireNonemptyString(readOwn(entry, "businessKey"), `${own}.businessKey`) } : {}),
+      ...(members.includes("called") ? { called: decodeInstanceBusinessKey(readOwn(entry, "called"), `${own}.called`) } : {}),
+    };
+  });
+  const ids = keys.map(({ processInstanceId }) => processInstanceId);
+  if (new Set(ids).size !== ids.length || !ids.every((id) => listed.has(id))) {
+    throw new TypeError(`${label} must name instances of the page, each once`);
+  }
+  return keys;
 }
 
 function decodeReleased(value: unknown, label: string): ReleasedProcessInstance {

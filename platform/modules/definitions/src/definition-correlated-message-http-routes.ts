@@ -1,4 +1,5 @@
 import {
+  CallerIdentifierTooLongError,
   CorrelatedMessageApiErrorCodes,
   decodePutDefinitionCorrelatedMessagePublicationRequest,
   matchDefinitionCorrelatedMessagePublicationPath,
@@ -6,6 +7,7 @@ import {
   parseWireJson,
   PublicApiErrorCode,
   reportInternalFailure,
+  singleTextBodyByteLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
   InternalFailureReporter,
@@ -32,8 +34,6 @@ import {
   requireEmptyRequestBody,
 } from "./http-request.js";
 
-const publicationRequestBodyLimit = 4_096;
-
 /** Fetch-compatible boundary for definition-scoped target-free Message publication. */
 export class DefinitionCorrelatedMessageHttpRoutes {
   readonly #operations: DefinitionCorrelatedMessageOperations;
@@ -59,7 +59,7 @@ export class DefinitionCorrelatedMessageHttpRoutes {
         return errorResponse(
           400,
           PublicApiErrorCode.InvalidRequest,
-          "The correlated Message route identity is malformed.",
+          error instanceof CallerIdentifierTooLongError ? error.message : "The correlated Message route identity is malformed.",
         );
       }
       throw error;
@@ -140,9 +140,9 @@ async function readPublicationRequest(
       "Correlated Message publication requires application/json.",
     );
   }
-  const bytes = await readBoundedBody(request, publicationRequestBodyLimit, {
+  const bytes = await readBoundedBody(request, singleTextBodyByteLimit, {
     empty: "The correlated Message publication body must not be empty.",
-    tooLarge: "The correlated Message publication exceeds 4096 bytes.",
+    tooLarge: `The correlated Message publication exceeds ${singleTextBodyByteLimit} bytes.`,
   });
   let value: unknown;
   try {

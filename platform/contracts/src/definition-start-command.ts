@@ -54,10 +54,18 @@ export function decodeDefinitionVersionStartCommand(
   return value as DefinitionVersionStartCommand;
 }
 
-function requireBusinessKey(value: unknown): void {
-  if (typeof value !== "string" || !value.isWellFormed() || value.length === 0 || [...value].length > maximumBusinessKeyLength) {
-    throw new TypeError(`The business key must have 1 to ${maximumBusinessKeyLength} characters. Leave it out for an instance without one.`);
+/** A key that no start takes. The message is for the person who typed it, and names no value. */
+export class InvalidBusinessKeyError extends TypeError {
+  constructor() {
+    super(`The business key must have 1 to ${maximumBusinessKeyLength} characters. Leave it out for an instance without one.`);
   }
+}
+
+export function requireBusinessKey(value: unknown): string {
+  if (typeof value !== "string" || !value.isWellFormed() || value.length === 0 || [...value].length > maximumBusinessKeyLength) {
+    throw new InvalidBusinessKeyError();
+  }
+  return value;
 }
 
 /** Validates and emits the sole canonical UTF-8 representation of one start command. */

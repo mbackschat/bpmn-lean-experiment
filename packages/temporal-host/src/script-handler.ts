@@ -19,8 +19,7 @@ import { isJavascriptFormat } from "@bpmn-lean/kernel/admission";
 
 import { unsupportedScriptFormat } from "./host-contract.js";
 import type { ScriptRequest } from "./host-machine.js";
-import { defaultBounds } from "./kernel-port.js";
-import { EffectResultKind, type EffectResult, type JsonValue } from "./port.js";
+import { EffectResultKind, type EffectResult, type JsonValue, type ScriptSource } from "./port.js";
 
 export interface ScriptOptions {
   readonly timeoutMs: number;
@@ -95,7 +94,7 @@ function scriptForm(value: JsonValue): ScriptForm {
 }
 
 /** A completion value in the portable form (item 5), `null` for none to write, `undefined` when it has none. */
-function resultValue(value: unknown): JsonValue | null | undefined {
+function resultValue(value: unknown, { textBytes, canonicalBytes }: ScriptSource["resultBounds"]): JsonValue | null | undefined {
   switch (typeof value) {
     case "undefined": return null;
     case "boolean": return { kind: "boolean", value };
@@ -106,8 +105,11 @@ function resultValue(value: unknown): JsonValue | null | undefined {
       return Number.isInteger(value) && value >= minResultInteger && value <= maxResultInteger
         ? { kind: "integer", value: value + 0 }
         : { kind: "double", bits: bitsOf(value) };
-    case "string":
-      return value.isWellFormed() && Buffer.byteLength(value, "utf8") <= defaultBounds.textBytes ? { kind: "string", value } : undefined;
+    case "string": {
+      const result = { kind: "string", value };
+      return value.isWellFormed() && Buffer.byteLength(value, "utf8") <= textBytes &&
+        Buffer.byteLength(JSON.stringify(result), "utf8") <= canonicalBytes ? result : undefined;
+    }
     case "object": return value === null ? null : undefined;
     case "bigint": case "function": case "symbol": return undefined;
   }
@@ -208,7 +210,7 @@ export function evaluateScript(request: ScriptRequest, options: ScriptOptions): 
   if (access !== null) return unsupported(access);
   if (failed) return { kind: EffectResultKind.TechnicalFailure };
   if (resultVariable === null) return { kind: EffectResultKind.Success, outputs: [] };
-  const value = resultValue(completion);
+  const value = resultValue(completion, request.script.resultBounds);
   if (value === undefined) return unsupported("script-result-unrepresentable");
   return { kind: EffectResultKind.Success, outputs: value === null ? [] : [{ name: resultVariable, value }] };
 }

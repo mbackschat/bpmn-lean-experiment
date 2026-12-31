@@ -1,0 +1,137 @@
+{
+  "kind": "populationScenario",
+  "id": "signal-broadcast-population-kernel-names-of-255-and-256-bytes",
+  "profile": "cibseven-2.2.0",
+  "definitions": [
+    {
+      "definitionRef": "own-start-throw",
+      "bpmn": {
+        "id": "signal-broadcast-population-own-start-throw",
+        "relativePath": "scenarios/open-rows/signal-broadcast-population/own-start-throw.bpmn",
+        "sha256": "796192fc207d1800819f0f55319c0a73811ffab31e6785f14f238632d5353b7a",
+        "sourceOverlay": null
+      }
+    }
+  ],
+  "steps": [
+    {
+      "kind": "instance",
+      "definitionRef": "own-start-throw",
+      "instanceId": "Übergabe_1",
+      "at": 0,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "start-Übergabe_1",
+        "instanceId": "Übergabe_1",
+        "variables": [],
+        "startEvent": "StartSyncByHand"
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "own-start-throw",
+      "instanceId": "Übergabe_1",
+      "at": 10,
+      "stimulus": {
+        "kind": "command",
+        "commandId": "prepared-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "occurrence": {
+          "processInstanceId": "Übergabe_1",
+          "elementId": "Prepare",
+          "activation": 1
+        },
+        "action": {
+          "kind": "completeUserTask",
+          "values": []
+        }
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "own-start-throw",
+      "instanceId": "Übergabe_2",
+      "at": 20,
+      "stimulus": {
+        "kind": "start",
+        "commandId": "start-Übergabe_2",
+        "instanceId": "Übergabe_2",
+        "variables": [],
+        "startEvent": "StartSyncByHand"
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "own-start-throw",
+      "instanceId": "Übergabe_2",
+      "at": 30,
+      "stimulus": {
+        "kind": "command",
+        "commandId": "prepared-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "occurrence": {
+          "processInstanceId": "Übergabe_2",
+          "elementId": "Prepare",
+          "activation": 1
+        },
+        "action": {
+          "kind": "completeUserTask",
+          "values": []
+        }
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "own-start-throw",
+      "instanceId": "start:178:prepared-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:1:1:17:StartSyncOnSignal:38:11:Übergabe_1:18:ThrowSyncRequested:1",
+      "at": 40,
+      "stimulus": {
+        "kind": "command",
+        "commandId": "goes-on-spelled",
+        "occurrence": {
+          "processInstanceId": "start:178:prepared-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx:1:1:17:StartSyncOnSignal:38:11:Übergabe_1:18:ThrowSyncRequested:1",
+          "elementId": "Prepare",
+          "activation": 1
+        },
+        "action": {
+          "kind": "completeUserTask",
+          "values": []
+        }
+      }
+    },
+    {
+      "kind": "instance",
+      "definitionRef": "own-start-throw",
+      "instanceId": "start:sha256:d1c0ff709e9a6a52ac2c09d6d213e085a3e8d83a67becafb064f1e9c13ac14a4:1:1",
+      "at": 50,
+      "stimulus": {
+        "kind": "command",
+        "commandId": "goes-on-digested",
+        "occurrence": {
+          "processInstanceId": "start:sha256:d1c0ff709e9a6a52ac2c09d6d213e085a3e8d83a67becafb064f1e9c13ac14a4:1:1",
+          "elementId": "Prepare",
+          "activation": 1
+        },
+        "action": {
+          "kind": "completeUserTask",
+          "values": []
+        }
+      }
+    }
+  ],
+  "provenance": {
+    "normativeRefs": [
+      "BPMN 2.0.2 Clause 10.5.2",
+      "BPMN 2.0.2 Clause 10.5.4",
+      "BPMN 2.0.2 Clause 10.5.5",
+      "BPMN 2.0.2 Clause 13.2",
+      "BPMN 2.0.2 Clause 13.5.1",
+      "BPMN 2.0.2 Clause 13.5.2",
+      "BPMN 2.0.2 Table 10.84",
+      "BPMN 2.0.2 Table 10.89",
+      "BPMN 2.0.2 Table 10.100",
+      "BPMN 2.0.2 Clause 10.5.3",
+      "BPMN 2.0.2 Table 10.88"
+    ],
+    "cibRevision": "not-applicable",
+    "cibRefs": []
+  }
+}

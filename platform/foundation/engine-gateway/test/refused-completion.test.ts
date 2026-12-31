@@ -20,11 +20,11 @@ const flow = (from: string, to: string, condition = "") =>
 const task = (id = "Task", extension = "") => `<bpmn:userTask id="${id}">${extension}</bpmn:userTask>`;
 const text = (value: string): ProcessWorkCompletionValue => ({ kind: "string", value });
 
-/** An instance of the process with `body`, which begins at the event `Start`, and how one completes its tasks. */
-async function started(body: string) {
+/** An instance of the process with `body`, which begins at the event `Start` beside the `declared` root elements, and how one completes its tasks. */
+async function started(body: string, declared = "") {
   const bytes = new TextEncoder().encode(`<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
-  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions" targetNamespace="urn:refused">
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="Definitions" targetNamespace="urn:refused">${declared}
   <bpmn:process id="Refused" isExecutable="true"><bpmn:startEvent id="Start"/>${body}</bpmn:process></bpmn:definitions>`);
   const host = testHost();
   const gateway = new BpmnEngineGateway({ ...limits, host, profileRelations: () => relations });
@@ -54,16 +54,23 @@ const straight = task() + '<bpmn:endEvent id="End"/>' + flow("Start", "Task") + 
 
 test("a text too long to store and a task that is not open", async () => {
   const { complete } = await started(straight);
-  assert.equal(await complete("long", { note: text("a".repeat(1_025)) }), CompletionRefusalReason.ValueTooLarge);
+  assert.equal(await complete("long", { note: text("a".repeat(8_193)) }), CompletionRefusalReason.ValueTooLarge);
   assert.equal(await complete("gone", {}, "Task", 2), CompletionRefusalReason.TaskNotOpen);
-  assert.equal(await complete("fits", { note: text("a".repeat(1_024)) }), "committed");
+  assert.equal(await complete("fits", { note: text("a".repeat(8_192)) }), "committed");
 });
 
 test("two texts that each fit and that the model joins to one too long, which shorter ones complete", async () => {
   const { complete } = await started(straight.replace(task(), task("Task",
     '<bpmn:extensionElements><camunda:inputOutput><camunda:outputParameter name="both">${a}${b}</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements>')));
-  assert.equal(await complete("long", { a: text("a".repeat(600)), b: text("b".repeat(600)) }), CompletionRefusalReason.ResultNotStorable);
-  assert.equal(await complete("short", { a: text("a".repeat(500)), b: text("b".repeat(500)) }), "committed");
+  assert.equal(await complete("long", { a: text("a".repeat(4_097)), b: text("b".repeat(4_097)) }), CompletionRefusalReason.ResultNotStorable);
+  assert.equal(await complete("short", { a: text("a".repeat(4_096)), b: text("b".repeat(4_096)) }), "committed");
+});
+
+test("a text that the next task takes as its assignee, longer than a name can be, while every other text may have more", async () => {
+  const next = '<bpmn:userTask id="Next" camunda:assignee="${who}"/><bpmn:endEvent id="End"/>';
+  const { complete } = await started(task() + next + flow("Start", "Task") + flow("Task", "Next") + flow("Next", "End"));
+  assert.equal(await complete("long", { who: text("a".repeat(1_025)) }), CompletionRefusalReason.ResultNotStorable);
+  assert.equal(await complete("fits", { note: text("a".repeat(1_025)), who: text("a".repeat(1_024)) }), "committed");
 });
 
 test("an entry that leads into a loop without an end, which another entry avoids", async () => {
@@ -98,10 +105,20 @@ test("entries that would make the instance hold more data than the engine takes"
   assert.equal(answers.at(-1), CompletionRefusalReason.TooMuchData);
 });
 
+test("entries that a Signal would pass on with more data than the engine hands its receivers", async () => {
+  const { complete } = await started(`${task("First")}${task()}<bpmn:intermediateThrowEvent id="Throw"><bpmn:signalEventDefinition signalRef="Told">
+    <bpmn:extensionElements><camunda:in variables="all"/></bpmn:extensionElements></bpmn:signalEventDefinition></bpmn:intermediateThrowEvent>
+    <bpmn:endEvent id="End"/>${flow("Start", "First")}${flow("First", "Task")}${flow("Task", "Throw")}${flow("Throw", "End")}`, '<bpmn:signal id="Told" name="told"/>');
+  const texts = (letters: string) => Object.fromEntries([...letters].map((letter) => [letter, text(letter.repeat(8_192))]));
+  assert.equal(await complete("first", texts("abcd"), "First"), "committed");
+  assert.equal(await complete("eight", texts("efgh")), CompletionRefusalReason.TooMuchData, "whether an instance waits for the Signal or not");
+  assert.equal(await complete("seven", texts("efg")), "committed");
+});
+
 test("a refusal is told once with what an operator looks for, the engine's code included and no submitted value", async () => {
   const { complete, refused } = await started(straight);
-  await complete("action-1", { note: text(`secret${"a".repeat(1_025)}`) });
-  await complete("action-1", { note: text(`secret${"a".repeat(1_025)}`) });
+  await complete("action-1", { note: text(`secret${"a".repeat(8_193)}`) });
+  await complete("action-1", { note: text(`secret${"a".repeat(8_193)}`) });
   assert.deepEqual(refused, [{
     actionId: "action-1", hostingProcessInstanceId: "I", taskProcessInstanceId: "I", elementId: "Task", activation: 1,
     outcome: "rejected", code: "value-outside-domain", reason: "valueTooLarge",

@@ -2495,13 +2495,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/juel-core-table/string-over-limit.cibseven-evidence.json",
-    "firstDifference": "trace[1].outcome",
-    "owners": [
-      "CIB-LIM-0010"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/juel-core-table/substring-text-argument.cibseven-evidence.json",
     "firstDifference": "trace[1].outcome",
     "owners": [
@@ -3811,20 +3804,6 @@
     ]
   },
   {
-    "evidence": "scenarios/open-rows/scalar-types-in-multi-instance/string-over-bytes-human-completion.cibseven-evidence.json",
-    "firstDifference": "trace[5].outcome",
-    "owners": [
-      "CIB-LIM-0014"
-    ]
-  },
-  {
-    "evidence": "scenarios/open-rows/scalar-types-in-multi-instance/string-over-bytes-service-result.cibseven-evidence.json",
-    "firstDifference": "trace[3].outcome",
-    "owners": [
-      "CIB-LIM-0014"
-    ]
-  },
-  {
     "evidence": "scenarios/open-rows/scope-without-start/transaction-entry-rolls-back.cibseven-evidence.json",
     "firstDifference": "trace[0].outcome",
     "owners": [
@@ -4040,6 +4019,13 @@
     "firstDifference": "result.processStates[0].openWaits[0].detail.assignee",
     "owners": [
       "CIB-INT-0035"
+    ]
+  },
+  {
+    "evidence": "scenarios/open-rows/signal-broadcast-population/thrown-signal-receiver-fails.population-cibseven-evidence.json",
+    "firstDifference": "result.inputFailures",
+    "owners": [
+      "CIB-INT-0033"
     ]
   },
   {

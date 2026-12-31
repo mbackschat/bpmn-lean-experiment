@@ -49,6 +49,7 @@ export function rowRuntime(publications: MessageStartPublicationRepository, publ
         process_instance_id: bytes(record.identity.processInstanceId), command_id: bytes(record.identity.commandId),
         workflow_id: bytes(record.identity.workflowId), intent_protocol: bytes(record.intent.protocol),
         intent_sha256: record.intent.intentSha256, state: record.state,
+        business_key: record.businessKey === undefined ? null : bytes(record.businessKey),
       });
     },
   };
