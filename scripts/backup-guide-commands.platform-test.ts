@@ -37,6 +37,7 @@ const quickStartRunners: readonly Runner[] = [
   { file: "scripts/local-mode-quick-start.ts", headings: [
     "1. Install and build", "2. Write the settings into a file", "3. Start Temporal, in the first terminal",
     "4. Set the engine up once, then start its Worker, in the second terminal", "5. Start the server, in the third terminal", "Start again the next day",
+    "Long instances after a restart",
   ] },
 ];
 const notRun: Readonly<Record<string, string>> = {
