@@ -404,7 +404,7 @@ async function createLocalPlatformServer(
     );
     await new ConfirmedProcessInstanceOperateBootstrap({
       repository: confirmedRepository,
-      operate: processInstances,
+      stores: [processInstanceRepository, work],
     }).bootstrap({
       reportFailure: (error) => reportInternalFailure({
         route: "confirmedInstanceBootstrap",

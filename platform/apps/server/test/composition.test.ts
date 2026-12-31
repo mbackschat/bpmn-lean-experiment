@@ -731,13 +731,14 @@ test("a damaged record of one instance keeps the local server from nothing but t
     );
     const ask = async (path: string) => await fetch(`${origin}${path}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(5_000) });
     const tasks = decodeWorkTaskSnapshot(await (await ask(workTasksPath())).json());
+    // Only Operate's record of the first one contradicts its start.
     assert.deepEqual(tasks.tasks.map(({ hostingInstance }) => hostingInstance.processInstanceId).toSorted(), [moved, sound].toSorted());
     assert.equal(tasks.unread?.unnamed, 1);
     const incidents = decodePublicIncidentSnapshot(await (await ask(incidentsPath())).json());
-    assert.equal(incidents.unread?.unnamed, 1);
+    assert.equal(incidents.unread?.unnamed, 2);
     const page = decodeProcessInstanceSearchPage(await (await ask(processInstancesPath({}))).json());
-    assert.deepEqual([page.instances.map(({ processInstanceId }) => processInstanceId).toSorted(), page.unnamed], [[moved, sound].toSorted(), 1]);
-    assert.equal((await ask(processInstancesPath({ processInstanceId: cut }))).status, 500);
+    assert.deepEqual([page.instances.map(({ processInstanceId }) => processInstanceId).toSorted(), page.unnamed], [[sound], 2]);
+    for (const damaged of [moved, cut]) assert.equal((await ask(processInstancesPath({ processInstanceId: damaged }))).status, 500);
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });

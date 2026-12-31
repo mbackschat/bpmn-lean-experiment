@@ -64,6 +64,8 @@ const defaultBusyTimeoutMs = 5_000;
 /** Owns the M3 platform state and audit outbox, never semantic task truth. */
 export class SqliteWorkRepository {
   readonly #database: DatabaseSync;
+  /** What contradicts the confirmed start of an instance, by the ID, as the start of this process found it. */
+  readonly #contradicted = new Map<string, WorkRepositoryIntegrityError>();
 
   constructor(databaseFile: string, busyTimeoutMs = defaultBusyTimeoutMs) {
     requirePositiveSafeInteger(busyTimeoutMs, "busyTimeoutMs");
@@ -103,13 +105,30 @@ export class SqliteWorkRepository {
     });
   }
 
+  /**
+   * Compares the registration of an instance with its confirmed start and records nothing, which the delivery does. A registration
+   * that says something else could be read as right, so this object refuses it from then on like one that cannot be read.
+   */
+  async replayConfirmed({ instance, locator }: ConfirmedProcessWorkPublication): Promise<Readonly<{ damage: unknown }> | null> {
+    const exact = snapshotPublication({ instance, locator });
+    const { processInstanceId } = exact.instance;
+    const row = this.#registrationRow(processInstanceId);
+    if (row === undefined) return null;
+    const stored = this.#readRegistrationRow(row);
+    if ("cause" in stored) return { damage: stored.cause };
+    if (sameJson(stored.instance, exact.instance) && stored.locator === exact.locator) return null;
+    const damage = new WorkRepositoryIntegrityError(`Work registration ${processInstanceId} contradicts its confirmed start`);
+    this.#contradicted.set(processInstanceId, damage);
+    return { damage };
+  }
+
   /** At most `limit` registrations that are not closed and can be read, as they were registered, from the one behind `after` on. */
   async listNonclosed(limit: number, after?: WorkProcessRegistration): Promise<ReadonlyArray<WorkProcessRegistration>> {
     requirePositiveSafeInteger(limit, "limit");
     const readable: WorkProcessRegistration[] = [];
     // The limit counts what can be read, since a page that is not full is taken for the last one.
     for (const row of this.#nonclosedRows(after)) {
-      const read = readRegistrationRow(row);
+      const read = this.#readRegistrationRow(row);
       if ("cause" in read) continue;
       readable.push(read);
       if (readable.length === limit) break;
@@ -118,7 +137,7 @@ export class SqliteWorkRepository {
   }
 
   async listUnreadable(): Promise<ReadonlyArray<UnreadableRegistration>> {
-    return [...this.#nonclosedRows()].map(readRegistrationRow).filter((read) => "cause" in read);
+    return [...this.#nonclosedRows()].map((row) => this.#readRegistrationRow(row)).filter((read) => "cause" in read);
   }
 
   #nonclosedRows(after?: WorkProcessRegistration): Iterable<Record<string, SQLOutputValue>> {
@@ -130,13 +149,32 @@ export class SqliteWorkRepository {
     `).iterate(...(after === undefined ? [] : [after.instance.processInstanceId]));
   }
 
+  #registrationRow(processInstanceId: string): Record<string, SQLOutputValue> | undefined {
+    return this.#database.prepare(`
+      SELECT process_instance_id, public_instance_json, work_locator, observation FROM work_processes
+      WHERE process_instance_id = ?
+    `).get(processInstanceId);
+  }
+
+  #readRegistrationRow(row: Record<string, SQLOutputValue>): WorkProcessRegistration | UnreadableRegistration {
+    const { process_instance_id: key } = row;
+    try {
+      return this.#decodeRegistration(requireString(key, "process_instance_id"), row);
+    } catch (cause: unknown) {
+      return { processInstanceId: typeof key === "string" ? key : "", cause };
+    }
+  }
+
+  #decodeRegistration(processInstanceId: string, row: Record<string, SQLOutputValue>): WorkProcessRegistration {
+    const contradiction = this.#contradicted.get(processInstanceId);
+    if (contradiction !== undefined) throw contradiction;
+    return decodeRegistrationRow(processInstanceId, row);
+  }
+
   async getProcessRegistration(processInstanceId: string): Promise<WorkProcessRegistration | null> {
     const exactId = requireString(processInstanceId, "processInstanceId");
-    const row = this.#database.prepare(`
-      SELECT public_instance_json, work_locator, observation FROM work_processes
-      WHERE process_instance_id = ?
-    `).get(exactId);
-    return row === undefined ? null : decodeRegistrationRow(exactId, row);
+    const row = this.#registrationRow(exactId);
+    return row === undefined ? null : this.#decodeRegistration(exactId, row);
   }
 
   async recordObservation(
@@ -596,15 +634,6 @@ function decodeActionRow(
 }
 
 type UnreadableRegistration = Readonly<{ processInstanceId: string; cause: unknown }>;
-
-function readRegistrationRow(row: Record<string, SQLOutputValue>): WorkProcessRegistration | UnreadableRegistration {
-  const { process_instance_id: key } = row;
-  try {
-    return decodeRegistrationRow(requireString(key, "process_instance_id"), row);
-  } catch (cause: unknown) {
-    return { processInstanceId: typeof key === "string" ? key : "", cause };
-  }
-}
 
 function decodeRegistrationRow(processInstanceId: string, row: Record<string, SQLOutputValue>): WorkProcessRegistration {
   const instance = decodeStoredPublicInstance(row.public_instance_json);

@@ -72,6 +72,33 @@ test("a damaged registration, also one under an empty identity, is told beside t
   }
 });
 
+test("a readable registration that contradicts its confirmed start is refused like a damaged one, and none is recorded by the comparison", async () => {
+  const root = await mkdtemp(join(tmpdir(), "bpmn-lean-work-registration-"));
+  const file = join(root, "work.sqlite");
+  const repository = new SqliteWorkRepository(file, 1);
+  const database = new DatabaseSync(file);
+  try {
+    for (const id of ["sound", "wrong", "cut"]) await repository.recordConfirmedProcessInstance(confirmedPublication(id));
+    database.exec("UPDATE work_processes SET work_locator = 'another' WHERE process_instance_id = 'wrong'");
+    database.exec("UPDATE work_processes SET work_locator = '' WHERE process_instance_id = 'cut'");
+    assert.equal((await repository.getProcessRegistration("wrong"))?.locator, "another", "it can be read as right");
+    assert.ok((await repository.replayConfirmed(confirmedPublication("cut")))?.damage instanceof TypeError);
+
+    for (const id of ["sound", "absent"]) assert.equal(await repository.replayConfirmed(confirmedPublication(id)), null);
+    assert.match(String((await repository.replayConfirmed(confirmedPublication("wrong")))?.damage), /contradicts its confirmed start/u);
+    await assert.rejects(repository.getProcessRegistration("wrong"), /contradicts its confirmed start/u);
+    assert.deepEqual((await repository.listNonclosed(10)).map(({ instance }) => instance.processInstanceId), ["sound"]);
+    assert.deepEqual((await repository.listUnreadable()).map(({ processInstanceId }) => processInstanceId), ["wrong", "cut"]);
+
+    database.exec("BEGIN EXCLUSIVE");
+    await assert.rejects(repository.replayConfirmed(confirmedPublication("sound")), { code: "ERR_SQLITE_ERROR", errcode: 5 });
+  } finally {
+    database.close();
+    repository.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 async function assertClosedAbsorbs(
   delayed: "active" | "indeterminate",
 ): Promise<void> {

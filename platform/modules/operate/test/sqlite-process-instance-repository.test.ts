@@ -321,6 +321,69 @@ test("a row that cannot be read, or whose index copies contradict it, is told ap
   });
 });
 
+test("under a filter, a row counts as damaged that belongs to it by one of its copies or cannot say", async () => {
+  await withRepository(async (repository, databaseFile) => {
+    for (const id of ["sound", "column", "cut", "other"]) await repository.recordConfirmed(publication(instance(id, id === "other" ? 2 : 1, id === "other" ? "Beta" : "Alpha")));
+    const database = new DatabaseSync(databaseFile);
+    database.exec(`UPDATE process_instances SET process_id = 'another', definition_version = 7, source_sha256 = '${"b".repeat(64)}' WHERE process_instance_id = 'column'`);
+    database.exec("UPDATE process_instances SET public_identity_json = substr(public_identity_json, 1, 20) WHERE process_instance_id = 'cut'");
+    database.close();
+    const asked = async (query: Parameters<typeof repository.search>[0]) => {
+      const passedOver: string[] = [];
+      const found = await repository.search(query, ({ processInstanceId }) => { passedOver.push(processInstanceId); });
+      return [found.map(({ instance: { processInstanceId } }) => processInstanceId), passedOver];
+    };
+    for (const filter of [{ processId: "Alpha" }, { version: 1 }, { sourceSha256: "a".repeat(64), processId: "Alpha", version: 1 }]) {
+      assert.deepEqual(await asked({ ...filter, limit: 10 }), [["sound"], ["cut", "column"]], JSON.stringify(filter));
+    }
+    assert.deepEqual(await asked({ processId: "Beta", limit: 10 }), [["other"], ["cut"]]);
+    assert.deepEqual(await asked({ processId: "Beta", limit: 1 }), [["other"], []]);
+  });
+});
+
+test("a readable record that contradicts its confirmed start is refused like a damaged one, and only damage is told as such", async () => {
+  await withRepository(async (repository, databaseFile) => {
+    for (const id of ["sound", "wrong", "cut"]) await repository.recordConfirmed(publication(instance(id, 1)));
+    const database = new DatabaseSync(databaseFile);
+    try {
+      database.prepare("UPDATE process_instances SET definition_version = 2, public_identity_json = replace(public_identity_json, '\"version\":1', '\"version\":2') WHERE process_instance_id = 'wrong'").run();
+      database.exec("UPDATE process_instances SET public_identity_json = '{' WHERE process_instance_id = 'cut'");
+      assert.equal((await repository.getRegistration("wrong"))?.instance.definition.version, 2, "it can be read as right");
+
+      assert.equal(await repository.replayConfirmed(publication(instance("sound", 1))), null);
+      assert.ok((await repository.replayConfirmed(publication(instance("wrong", 1))))?.damage instanceof ProcessInstanceIdentityIntegrityError);
+      assert.ok((await repository.replayConfirmed(publication(instance("cut", 1))))?.damage instanceof ProcessInstanceStoredValueError);
+
+      await assert.rejects(repository.getRegistration("wrong"), ProcessInstanceStoredValueError);
+      assert.deepEqual((await repository.listNonclosed(10)).map(({ instance: { processInstanceId } }) => processInstanceId), ["sound"]);
+      assert.deepEqual(repository.listOpenOrBegunAfter(0).map(({ instance: { processInstanceId } }) => processInstanceId), ["sound"]);
+      assert.deepEqual((await repository.listUnreadable()).map(({ processInstanceId }) => processInstanceId), ["wrong", "cut"]);
+      for (const filter of [{}, { version: 1 }, { version: 2 }]) {
+        const passedOver: string[] = [];
+        await repository.search({ ...filter, limit: 10 }, ({ processInstanceId }) => { passedOver.push(processInstanceId); });
+        assert.deepEqual(passedOver, ["cut", "wrong"]);
+      }
+    } finally {
+      database.close();
+    }
+  });
+});
+
+test("a locked file is no damage: the replay fails with SQLite's own error", async () => {
+  await withDatabaseFile(async (databaseFile) => {
+    const repository = new SqliteProcessInstanceRepository(databaseFile, 1);
+    const other = new DatabaseSync(databaseFile);
+    try {
+      await repository.recordConfirmed(publication(instance("sound", 1)));
+      other.exec("BEGIN EXCLUSIVE");
+      await assert.rejects(repository.replayConfirmed(publication(instance("sound", 1))), { code: "ERR_SQLITE_ERROR", errcode: 5 });
+    } finally {
+      other.close();
+      repository.close();
+    }
+  });
+});
+
 async function withRepository(
   run: (
     repository: SqliteProcessInstanceRepository,

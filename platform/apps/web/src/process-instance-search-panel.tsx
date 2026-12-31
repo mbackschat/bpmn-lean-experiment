@@ -430,7 +430,7 @@ export function ProcessInstanceSearchPanel({
       </form>
 
       {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
-      <UnnamedInstances unnamed={unnamed} hasMore={nextCursor !== null} />
+      <UnnamedInstances unnamed={unnamed} hasMore={nextCursor !== null} isFiltered={activeRequest !== null && [activeRequest.processId, activeRequest.version, activeRequest.sourceSha256].some((filter) => filter !== undefined)} />
       {searched && instances.length === 0 && unnamed === 0 ? (
         <NothingFound request={activeRequest ?? {}} />
       ) : (
@@ -465,12 +465,13 @@ export function ProcessInstanceSearchPanel({
   );
 }
 
-/** What the list lacks. A person looking for one of these must not take it for one that never was. */
-export function UnnamedInstances({ unnamed, hasMore }: Readonly<{ unnamed: number; hasMore: boolean }>) {
+/** What the list lacks. A person looking for one of these must not take it for one that never was. Whether it matches a filter, nobody can say. */
+export function UnnamedInstances({ unnamed, hasMore, isFiltered }: Readonly<{ unnamed: number; hasMore: boolean; isFiltered: boolean }>) {
   if (unnamed === 0) return null;
+  const missing = isFiltered ? "may be missing" : unnamed === 1 ? "is missing" : "are missing";
   return (
     <p role="status">
-      {hasMore ? "So far, " : ""}{unnamed === 1 ? "1 Process instance is missing here, because its record is damaged." : `${unnamed} Process instances are missing here, because their records are damaged.`}
+      {hasMore ? "So far, " : ""}{unnamed === 1 ? `1 Process instance ${missing} here, because its record is damaged.` : `${unnamed} Process instances ${missing} here, because their records are damaged.`}
       {" "}The log of the platform server names {unnamed === 1 ? "it" : "them"}.
     </p>
   );

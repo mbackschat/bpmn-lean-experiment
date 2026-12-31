@@ -71,6 +71,8 @@ One instance whose stored record cannot be read keeps nobody from the others. Ad
 
 - **The page counts it in `unnamed`**, as the [lists of tasks and incidents](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) do, and the browser says above the list how many are missing. Nobody can say which they are, since that is what the record tells; the server's log names each once by the key it is stored under.
 - **It counts this page alone.** A damaged record takes the place of an instance on the page it belongs to, by its insertion ordinal, and is counted there and on no other. So a page can hold fewer instances than `limit`, or none, and still have a `nextCursor`; the browser adds the numbers of the pages it has loaded.
+- **A filter counts it too,** by process, version or file, where any copy of the record matches or its identity cannot be read, since nobody can say then that it does not belong there. The browser says that it “may be missing here”.
+- **A record that can be read but says something else than the confirmed start of its instance** is damaged as well. The local server compares the two when it starts, and shows and uses such a record nowhere in the lists, the search and the commands until it is repaired and the server started again. A file that cannot be read at all, such as one that another program has locked, is no damage: the server then does not start and says why.
 - **A look for exactly this instance**, by `processInstanceId`, gets 500 `internalFailure` and not an empty page, which would say that there is none.
 - **Shared mode does not do this yet.** There one damaged record still refuses every page it belongs on, with 500.
 
