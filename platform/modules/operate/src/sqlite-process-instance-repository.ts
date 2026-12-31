@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 import { UndecodableValueError, decodeDeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import { exactRows, iterateExactRows } from "@bpmn-lean/platform-recovery-runtime";
 
 import { findCalledWithSqliteBusinessKey, readSqliteBusinessKeys, storeSqliteBusinessKeys } from "./business-keys.js";
 import type { BusinessKeyReading, HostedInstance, StoredBusinessKey } from "./business-keys.js";
@@ -188,12 +189,12 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
   }
 
   #nonclosedRows(afterOrdinal?: number): Iterable<Record<string, SQLOutputValue>> {
-    return this.#database.prepare(`
+    return iterateExactRows(this.#database.prepare(`
       SELECT ordinal, process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation
       FROM process_instances
       WHERE observation != 'closed' ${afterOrdinal === undefined ? "" : "AND ordinal > ?"}
       ORDER BY ordinal
-    `).iterate(...(afterOrdinal === undefined ? [] : [afterOrdinal]));
+    `), ...(afterOrdinal === undefined ? [] : [afterOrdinal]));
   }
 
   /** The place of the registration made last, 0 before the first. */
@@ -203,12 +204,12 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
 
   /** The registrations that are not closed, and the closed ones behind `ordinal`, without those that cannot be read. */
   listOpenOrBegunAfter(ordinal: number): readonly OperateProcessRegistration[] {
-    return this.#database.prepare(`
+    return exactRows(this.#database.prepare(`
       SELECT ordinal, process_instance_id, process_id, definition_version, source_sha256, public_identity_json, process_locator, observation
       FROM process_instances
       WHERE observation != 'closed' OR ordinal > ?
       ORDER BY ordinal
-    `).all(ordinal).flatMap((row) => {
+    `), ordinal).flatMap((row) => {
       const read = this.#readRegistrationRow(row);
       return isUnreadable(read) ? [] : [read];
     });
@@ -262,7 +263,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
       parameters.push(query.beforeOrdinal);
     }
     parameters.push(query.limit);
-    return this.#database.prepare(`
+    return exactRows(this.#database.prepare(`
       SELECT
         ordinal,
         process_instance_id,
@@ -280,7 +281,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
       ${where}
       ORDER BY ordinal DESC
       LIMIT ?
-    `).all(...parameters).flatMap((row) => {
+    `), ...parameters).flatMap((row) => {
       try {
         return [{ ...decodeIdentityRow(this.#unrefused(row)), takenUp: row.taken_up === 1, released: storedValue(() => readReleasedAt(row.released_at)) }];
       } catch (cause: unknown) {
@@ -321,7 +322,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
   }
 
   #registrationRow(processInstanceId: string): Record<string, SQLOutputValue> | undefined {
-    return this.#database.prepare(`
+    return exactRows(this.#database.prepare(`
       SELECT
         ordinal,
         process_instance_id,
@@ -333,7 +334,7 @@ export class SqliteProcessInstanceRepository implements ProcessInstanceRepositor
         observation
       FROM process_instances
       WHERE process_instance_id = ?
-    `).get(processInstanceId);
+    `), processInstanceId)[0];
   }
 
   #transaction<T>(run: () => T): T {

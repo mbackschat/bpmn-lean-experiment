@@ -38,6 +38,6 @@ export async function readPostgresqlStoppedInstances(session: PostgresqlSession,
   });
   return stoppedInstancesPage(Number(rows[0]?.stopped_count), rows.flatMap((row) => row.process_instance_id === null ? [] : [{
     processInstanceId: storedKey(row), identityJson: row.public_identity_json,
-    stopped: row.stopped, stopReason: row.stop_reason, noticedAtEpochMs: Number(row.noticed_at),
+    stopped: row.stopped, stopReason: row.stop_reason, noticedAtEpochMs: row.noticed_at,
   }]));
 }

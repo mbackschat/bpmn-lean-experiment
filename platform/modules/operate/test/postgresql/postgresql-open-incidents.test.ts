@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
 import { PostgresqlIncidentSnapshotReader, PostgresqlProcessInstanceRepository } from "@bpmn-lean/platform-operate";
 import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
@@ -73,10 +75,10 @@ if (connectionString === undefined) {
         await storeIncidents(runtime, id, { incidents: [failedEffect(id, "Pay")] });
       }
       await runtime.query({ text: `${damage} WHERE process_instance_id = 'damaged'` });
-      const reported: unknown[] = [];
+      const reported: DiagnosedFailure[] = [];
       const [incidents] = await unreadIn(reported);
       const { unread } = (await reader({ reported: [] }).read()).value;
-      assert.deepEqual([incidents, unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), reported.length], [1, [["unreadable", 1]], 1], damage);
+      assert.deepEqual([incidents, unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), reported.map(({ diagnosis }) => diagnosis)], [1, [["unreadable", 1]], [FailureDiagnosis.IncidentsUnreadable]], damage);
     }
   });
 

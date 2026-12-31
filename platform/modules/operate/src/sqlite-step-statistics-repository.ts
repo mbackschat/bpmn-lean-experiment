@@ -3,6 +3,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { decodeDeployedDefinitionVersion, maximumNamedStoppedInstances, ProcessStop } from "@bpmn-lean/platform-contracts";
 import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+import { exactRows } from "@bpmn-lean/platform-recovery-runtime";
 
 import { ProcessInstanceStoredValueError } from "./contracts.js";
 import { maximumOpenInstances } from "./flow-node-metrics-aggregation-service.js";
@@ -92,7 +93,7 @@ export class SqliteStepStatisticsRepository {
 
   /** The stopped instances of all versions, as `readPostgresqlStoppedInstances` counts and names them. */
   async stoppedInstances(after: StoppedInstancesPosition | null = null): Promise<StoppedInstancesReading> {
-    const rows = this.#database.prepare(`
+    const rows = exactRows(this.#database.prepare(`
       SELECT stop.process_instance_id, stop.noticed_at_epoch_ms, process.public_identity_json,
         -- The extraction of a text that is no JSON would fail the whole list.
         CASE WHEN coalesce(json_valid(execution.current_json), 1) THEN coalesce(json_extract(execution.current_json, '$.stopped'), 'endedOutsideEngine') END AS stopped,
@@ -102,11 +103,11 @@ export class SqliteStepStatisticsRepository {
       JOIN process_instances AS process USING (process_instance_id)
       ${after === null ? "" : "WHERE (stop.noticed_at_epoch_ms, stop.process_instance_id) < (?, ?)"}
       ORDER BY stop.noticed_at_epoch_ms DESC, stop.process_instance_id DESC LIMIT ?
-    `).all(...(after === null ? [] : [after.noticedAtEpochMs, after.processInstanceId]), maximumNamedStoppedInstances + 1);
+    `), ...(after === null ? [] : [after.noticedAtEpochMs, after.processInstanceId]), maximumNamedStoppedInstances + 1);
     const count = requireNonnegative(this.#database.prepare("SELECT count(*) AS stopped FROM noticed_stops").get()?.stopped, "stopped");
     return stoppedInstancesPage(count, rows.map((row) => ({
       processInstanceId: String(row.process_instance_id), identityJson: row.public_identity_json, stopped: row.stopped, stopReason: row.stop_reason,
-      noticedAtEpochMs: requireNonnegative(row.noticed_at_epoch_ms, "noticed_at_epoch_ms"),
+      noticedAtEpochMs: row.noticed_at_epoch_ms,
     })), this.heldBack);
   }
 

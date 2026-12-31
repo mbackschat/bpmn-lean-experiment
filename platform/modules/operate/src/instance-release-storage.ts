@@ -120,7 +120,7 @@ export function whole(value: unknown): number {
 }
 
 /** A time that an answer can tell, which ends with the year 9999. */
-function time(value: unknown): number {
+export function time(value: unknown): number {
   const epochMs = whole(value);
   if (epochMs > Date.UTC(9999, 11, 31, 23, 59, 59, 999)) throw new UndecodableValueError("a stored release has a time that is no date");
   return epochMs;

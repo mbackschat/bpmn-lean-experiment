@@ -5,7 +5,13 @@ import type { SQLInputValue, SQLOutputValue, StatementSync } from "node:sqlite";
  * every row for one such integer, and a decoder refuses its own row alone.
  */
 export function exactRows(statement: StatementSync, ...values: readonly SQLInputValue[]): readonly Record<string, SQLOutputValue>[] {
+  return [...iterateExactRows(statement, ...values)];
+}
+
+/** `exactRows` for a reader that may stop before the last row. */
+export function* iterateExactRows(statement: StatementSync, ...values: readonly SQLInputValue[]): Generator<Record<string, SQLOutputValue>, void, undefined> {
   statement.setReadBigInts(true);
-  return statement.all(...values).map((row) => Object.fromEntries(Object.entries(row).map(([name, value]) =>
-    [name, typeof value === "bigint" && Number.isSafeInteger(Number(value)) ? Number(value) : value])));
+  for (const row of statement.iterate(...values)) {
+    yield Object.fromEntries(Object.entries(row).map(([name, value]) => [name, typeof value === "bigint" && Number.isSafeInteger(Number(value)) ? Number(value) : value]));
+  }
 }

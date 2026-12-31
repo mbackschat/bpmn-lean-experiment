@@ -382,14 +382,14 @@ export function sameJson(left: unknown, right: unknown): boolean {
 export function requirePositiveSafeInteger(value: unknown, label: string): number {
   const decoded = typeof value === "bigint" ? Number(value) : value;
   if (typeof decoded !== "number" || !Number.isSafeInteger(decoded) || decoded <= 0) {
-    throw new TypeError(`${label} must be a positive safe integer`);
+    throw new UndecodableValueError(`${label} must be a positive safe integer`);
   }
   return decoded;
 }
 
 export function requireNonemptyString(value: unknown, label: string): string {
   if (typeof value !== "string" || value.length === 0 || !isWellFormedUnicode(value)) {
-    throw new TypeError(`${label} must be a nonempty well-formed Unicode string`);
+    throw new UndecodableValueError(`${label} must be a nonempty well-formed Unicode string`);
   }
   return value;
 }

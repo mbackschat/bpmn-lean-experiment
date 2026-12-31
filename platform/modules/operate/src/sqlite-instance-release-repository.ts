@@ -3,6 +3,7 @@ import type { SQLInputValue, SQLOutputValue } from "node:sqlite";
 
 import { maximumCountedHistories, maximumNamedHistories, maximumNamedReleases, maximumReleasedInstances, serializeCanonicalExecutionPublicationValue } from "@bpmn-lean/platform-contracts";
 import type { InstanceReleaseAudit } from "@bpmn-lean/platform-contracts";
+import { exactRows } from "@bpmn-lean/platform-recovery-runtime";
 
 import { ProcessInstanceStoredValueError } from "./contracts.js";
 import { enginePopulationColumns, readEnginePopulationRow } from "./engine-population-storage.js";
@@ -63,13 +64,13 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
   async read(retentionMs: number | null): ReturnType<InstanceReleaseRepository["read"]> {
     return this.#transaction("DEFERRED", () => {
       const withoutEnd = this.#count(`SELECT count(*) AS count FROM (SELECT 1 ${instances} WHERE ${hasStoredEndSql} IS NOT TRUE LIMIT ${String(maximumCountedHistories)})`);
-      const unknown = this.#database.prepare(`
+      const unknown = exactRows(this.#database.prepare(`
         SELECT process.*, ${countedJsonSql} AS counted_json, COALESCE(execution.head_revision, 0) AS head_revision, reading.unknown_since_epoch_ms, reading.read_at_epoch_ms AS last_read_at_epoch_ms,
           COALESCE(reading.unknown_since_epoch_ms - reading.read_at_epoch_ms <= ? + ${String(readingNotedWithinMs)}, 1) AS too_early
         ${instances}
         WHERE reading.unknown_since_epoch_ms IS NOT NULL AND ${hasStoredEndSql} IS NOT TRUE
         ORDER BY too_early DESC, reading.unknown_since_epoch_ms, process.process_instance_id LIMIT ${String(maximumCountedHistories)}
-      `).all(retentionMs);
+      `), retentionMs);
       const again = this.#database.prepare(`
         SELECT released.process_instance_id, process.public_identity_json FROM released_instances AS released LEFT JOIN process_instances AS process USING (process_instance_id)
         WHERE released.running_since_epoch_ms IS NOT NULL ORDER BY released.running_since_epoch_ms DESC, process.ordinal DESC LIMIT ${String(maximumCountedHistories)}
@@ -80,7 +81,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
           requireNotHeldBack(this.heldBack, String(row.process_instance_id));
           return heldRegistration(row);
         }),
-        ...readReleases(this.#database.prepare(`SELECT * FROM instance_releases ORDER BY recorded_at_epoch_ms DESC, release_id LIMIT ${String(maximumNamedReleases)}`).all(), readReleaseRow),
+        ...readReleases(exactRows(this.#database.prepare(`SELECT * FROM instance_releases ORDER BY recorded_at_epoch_ms DESC, release_id LIMIT ${String(maximumNamedReleases)}`)), readReleaseRow),
         runningAgain: readHistoryInstances(again.length, again.slice(0, maximumNamedHistories)
           .map((row) => ({ processInstanceId: String(row.process_instance_id), identityJson: row.public_identity_json })), this.heldBack),
       };
@@ -197,7 +198,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
       ${instances} WHERE process.process_instance_id = ?
     `);
     return new Map(processInstanceIds.flatMap((id) => {
-      const row = read.get(id);
+      const [row] = exactRows(read, id);
       return row === undefined ? [] : [[id, heldInstance(() => heldKind({
         isReleased: row.execution_status === ExecutionPublicationProjectionStatus.Released, hasStoredEnd: row.has_stored_end === 1,
         unknownSinceEpochMs: wholeOrNull(row.unknown_since_epoch_ms), lastReadAtEpochMs: wholeOrNull(row.read_at_epoch_ms),
