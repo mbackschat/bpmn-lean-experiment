@@ -19,7 +19,7 @@ Navigation uses TanStack Router hash URLs, for example `/#/definitions?process=P
 
 ## Run locally
 
-Start the platform API and the web development server in separate terminals:
+Start Temporal [with a file, or it forgets every instance when it stops](../server/README.md#quick-start), then the platform API and the web development server, each in a terminal of its own:
 
 ```sh
 ./scripts/pnpm.sh run platform:serve
