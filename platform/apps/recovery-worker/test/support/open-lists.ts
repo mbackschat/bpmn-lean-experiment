@@ -233,6 +233,7 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
   return [{
     name: "incidents", registrations: "bpmn_platform.operate_process_instances", part: "bpmn_platform.operate_instance_readings", reported,
     end: async (id: string) => { await operate.recordObservation(id, "closed"); },
+    waitingStepsOf: async (id: string) => await incidentReader.waitingStepsOf(id),
     read: async () => {
       const { value, freshness } = await incidentReader.read();
       return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.causes ?? [], lost: value.lostRecords ?? 0, lostTasks: value.lostTaskRecords ?? 0,

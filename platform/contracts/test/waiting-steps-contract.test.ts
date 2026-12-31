@@ -6,7 +6,10 @@ import {
   awaitedCallsTold,
   awaitedStepsNamed,
   decodePublicIncidentSnapshot,
+  decodePublicInstanceWaitingSteps,
   decodeWaitingStepsReading,
+  instanceWaitingStepsPath,
+  matchInstanceWaitingStepsPath,
   publicWaitingSteps,
   waitingInstancesShown,
   waitingStepsNotKnown,
@@ -99,6 +102,19 @@ test("each instance has one entry, that of the step due first first, with a few 
   // A step is named once however often it runs, and its other runs are counted.
   const [entry] = publicWaitingSteps([{ hostingInstance: hosting("order-1"), reading: reading({ awaitedCalls: runs("Book", "Book") }) }])!.instances;
   assert.deepEqual(named(entry!), [["Book"], 1]);
+});
+
+test("the answer about one instance says when the engine was asked, and nothing of one that was not read", () => {
+  for (const answer of [{ readAt: at(30), waitingSteps: reading() }, { readAt: at(30), waitingSteps: null }, { readAt: at(30), waitingSteps: waitingStepsNotKnown }, { readAt: null, waitingSteps: null }] as const) {
+    assert.deepEqual(decodePublicInstanceWaitingSteps(structuredClone(answer)), answer);
+  }
+  for (const damaged of [{ readAt: null, waitingSteps: reading() }, { readAt: null, waitingSteps: waitingStepsNotKnown }, { readAt: "soon", waitingSteps: null }, { readAt: at(30) }, { readAt: at(30), waitingSteps: {} }]) {
+    assert.throws(() => decodePublicInstanceWaitingSteps(damaged), JSON.stringify(damaged));
+  }
+  assert.equal(instanceWaitingStepsPath("order/1"), "/api/v1/process-instances/order%2F1/waiting-steps");
+  assert.equal(matchInstanceWaitingStepsPath("/api/v1/process-instances/order%2F1/waiting-steps"), "order/1");
+  assert.equal(matchInstanceWaitingStepsPath("/api/v1/process-instances/order/execution"), null);
+  assert.throws(() => matchInstanceWaitingStepsPath("/api/v1/process-instances/order/waiting-steps?x=1"));
 });
 
 test("it shows as many instances as it may, those of which nothing can be told apart, and counts the rest", () => {

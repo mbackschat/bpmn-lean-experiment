@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { transformWithEsbuild } from "vite";
 
 import { pageOf } from "./hook-page.ts";
+import type { WaitNotes } from "../src/instance-waits.tsx";
 import { openWaitKey } from "../src/process-instance-position-identity.ts";
 
 const diagramSource = await readFile(
@@ -62,6 +63,7 @@ const diagramModule = await import(
     api: { getCalledDefinition(): Promise<never>; getPresentation(): Promise<never> };
     current: CurrentCommittedExecution;
     definition: never;
+    waitNotes?: WaitNotes;
   }>>;
   CalledDiagram: ComponentType;
   readCapturedHighlight(): Readonly<{
@@ -105,6 +107,15 @@ test("highlights every open wait of the root instance once, with no token or sco
   assert.match(markup, /Open wait/u);
   assert.match(markup, /Task_Review<\/code>, kind <code>timer/u);
   assert.doesNotMatch(markup, /control token|Live scopes/iu);
+});
+
+test("puts on each open wait what is noted on it, and below the lists what is noted of the rest", () => {
+  const current = executionCurrent([openWait({ processInstanceId: "Instance_Order", elementId: "Remind" }, "timer")]);
+  const markup = renderToStaticMarkup(createElement(diagramModule.ProcessInstanceExecutionDiagram, {
+    api: diagramApi, current, definition: diagramDefinition, waitNotes: { of: (wait) => `, noted ${wait.id.elementId}`, rest: "1 more" },
+  }));
+  assert.match(markup, /, noted Remind<\/li>/u);
+  assert.ok(markup.indexOf("1 more") > markup.indexOf("Open waits in called instances"), markup);
 });
 
 test("says of an instance that stopped that its waits are those of its last state", () => {

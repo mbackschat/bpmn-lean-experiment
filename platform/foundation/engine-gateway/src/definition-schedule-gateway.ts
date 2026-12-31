@@ -25,7 +25,7 @@ import {
   type EngineSourceOverlaySelection,
   type EngineTimerStartDefinitionRequest,
 } from "@bpmn-lean/engine-api";
-import type { ExactPublicSourceIdentity } from "@bpmn-lean/platform-contracts";
+import { publicInstant, type ExactPublicSourceIdentity } from "@bpmn-lean/platform-contracts";
 
 import {
   engineTimerSchedule,
@@ -190,8 +190,10 @@ export class BpmnDefinitionScheduleGateway implements DefinitionScheduleHost {
       case EngineTimerStartOccurrencesStatus.Listed:
         return {
           kind: "listed",
-          occurrences: result.occurrences.map((occurrence) =>
-            ({ dueAt: new Date(occurrence.dueAtEpochMs).toISOString(), processInstanceId: occurrence.processInstanceId })),
+          occurrences: result.occurrences.flatMap(({ dueAtEpochMs, processInstanceId }) => {
+            const dueAt = publicInstant(dueAtEpochMs);
+            return dueAt === null ? [] : [{ dueAt, processInstanceId }];
+          }),
         };
       case EngineTimerStartOccurrencesStatus.Rejected:
         return { kind: "refused", code: result.failure.code, evidence: result.failure.evidence };

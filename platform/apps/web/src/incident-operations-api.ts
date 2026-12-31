@@ -10,12 +10,14 @@ import {
   decodeHistoryLossesApiResponse,
   decodeStoppedInstancesApiResponse,
   decodeInstanceReleaseApiResponse,
+  decodeInstanceWaitingStepsApiResponse,
   decodeInstanceReleaseRequest,
   decodeUnknownInstancesApiResponse,
   decodeIncidentListApiResponse,
   failingInstancesPath,
   enginePopulationPath,
   instanceSearchPath,
+  instanceWaitingStepsPath,
   historyLossesPath,
   stoppedInstancesPath,
   instanceReleasePath,
@@ -43,6 +45,7 @@ import type {
   PublicFailingInstances,
   PublicEnginePopulation,
   PublicInstanceSearch,
+  PublicInstanceWaitingSteps,
   PublicHistoryLosses,
   PublicStoppedInstances,
   PublicIncident,
@@ -59,6 +62,7 @@ export type IncidentOperationsApi = Readonly<{
   listIncidents(find?: string): Promise<Aging<PublicIncidentSnapshot>>;
   /** The instances the engine itself fails to carry on, which it is asked for with every call. */
   listFailingInstances(): Promise<PublicFailingInstances>;
+  getInstanceWaitingSteps(processInstanceId: string): Promise<PublicInstanceWaitingSteps>;
   /** How many histories lack steps and how many may come to. */
   readHistoryLosses(): Promise<PublicHistoryLosses>;
   /** The stopped instances noticed last, or those before `cursor`, which an answer gave. */
@@ -137,6 +141,14 @@ export class IncidentOperationsApiClient implements IncidentOperationsApi {
     const decoded = await decodeJson(response, decodeFailingInstancesApiResponse, "Failing instances response");
     if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, auditErrorStatus);
     requireStatus(response.status, 200, "Failing instances");
+    return decoded;
+  }
+
+  async getInstanceWaitingSteps(processInstanceId: string): Promise<PublicInstanceWaitingSteps> {
+    const response = await this.#get(instanceWaitingStepsPath(processInstanceId));
+    const decoded = await decodeJson(response, decodeInstanceWaitingStepsApiResponse, "Waiting steps response");
+    if (hasError(decoded)) return throwExactApiError(response.status, decoded.error, detailErrorStatus);
+    requireStatus(response.status, 200, "Waiting steps");
     return decoded;
   }
 

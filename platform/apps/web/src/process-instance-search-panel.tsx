@@ -32,13 +32,14 @@ import type { IncidentOperationsApi } from "./incident-operations-api.ts";
 import type { OperationsSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { LatestRequest } from "./latest-request.ts";
 import { findProcessShowcase } from "./process-showcase-catalog.ts";
+import { readAgainWhileSeen } from "./read-again.ts";
 import { WhyMissing } from "./why-missing.ts";
 
 export type ProcessInstanceSearchPanelProps = Readonly<{
   api: ProcessInstanceSearchApi;
   definitionApi: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation">;
   executionApi: ProcessExecutionApi;
-  incidentApi: Pick<IncidentOperationsApi, "submitAction" | "listFailingInstances">;
+  incidentApi: Pick<IncidentOperationsApi, "submitAction" | "listFailingInstances" | "getInstanceWaitingSteps">;
   operatorAuditApi: OperatorAuditApi;
   isActive: boolean;
   initialInstance?: PublicProcessInstanceIdentity;
@@ -222,10 +223,8 @@ export function ProcessInstanceSearchPanel({
         || findProcessShowcase(detail.instance.definition)?.showcase?.mode === "guided");
     const delay = rereadDelay(detail, polled);
     if (delay === null) return;
-    const timer = window.setTimeout(() => {
-      void detailLoader.current.refresh(detail, executionApi, setDetail);
-    }, delay);
-    return () => { window.clearTimeout(timer); };
+    // Nobody reads a page that is not seen.
+    return readAgainWhileSeen(document, delay, async () => { await detailLoader.current.refresh(detail, executionApi, setDetail); });
   }, [detail, executionApi, isActive]);
 
   useEffect(() => () => {

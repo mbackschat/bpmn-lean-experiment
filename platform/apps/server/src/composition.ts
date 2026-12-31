@@ -86,6 +86,7 @@ import {
   businessKeyRoundEveryMs,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
+  InstanceWaitingStepsHttpRoutes,
   StoppedInstancesHttpRoutes,
   IncidentHttpRoutes,
   IncidentTexts,
@@ -534,6 +535,13 @@ async function createLocalPlatformServer(
       publications: executionPublicationRepository,
       reportInternalFailure,
     });
+    const instanceWaitingStepsRoutes = new InstanceWaitingStepsHttpRoutes({
+      actors,
+      authorization: operationsAuthorization,
+      // The engine is asked about the one instance that somebody looks at.
+      read: async (processInstanceId) => await incidents.waitingStepsOf(processInstanceId),
+      reportInternalFailure,
+    });
     const flowNodeMetricsRoutes = new FlowNodeMetricsHttpRoutes({
       actors,
       authorization: operationsAuthorization,
@@ -737,6 +745,7 @@ async function createLocalPlatformServer(
         (request) => instanceReleaseRoutes.handle(request),
         (request) => workRoutes.handle(request),
         (request) => executionPublicationRoutes.handle(request),
+        (request) => instanceWaitingStepsRoutes.handle(request),
         (request) => flowNodeMetricsRoutes.handle(request),
         (request) => processInstanceRoutes.handle(request),
         (request) => publicationRoutes.handle(request),

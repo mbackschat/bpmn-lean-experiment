@@ -29,6 +29,7 @@ import type {
   UnsupportedIncident,
   UntakenStepsReading,
   InstanceWaitingSteps,
+  PublicInstanceWaitingSteps,
   StepNoticeFailure,
 } from "@bpmn-lean/platform-contracts";
 import type {
@@ -87,6 +88,7 @@ export class PostgresqlIncidentSnapshotReader {
   #reported: ReadonlySet<string> = new Set();
   #hasToldNothingRead = false;
   readonly #shared: SharedReading<DecodedRead> | null;
+  readonly #damagedWaiting = new Set<string>();
 
   constructor(options: PostgresqlIncidentSnapshotReaderOptions) {
     requireProjectionMaximumAge(options.maxAgeMs);
@@ -103,6 +105,24 @@ export class PostgresqlIncidentSnapshotReader {
     if (!isEarlier) return await this.#told(value, search);
     const { rows } = await this.#options.runtime.query<ChangeRow>({ text: changesSql, values: [value.actionHeads.work, value.actionHeads.operate] });
     return await this.#told(withoutEnded(value, rows) ?? await this.#shared.renew(), search);
+  }
+
+  /** The stored waiting steps of one registered instance, with when the engine was asked; `null` where no such instance is registered. */
+  async waitingStepsOf(processInstanceId: string): Promise<PublicInstanceWaitingSteps | null> {
+    const { rows: [row] } = await this.#options.runtime.query<InstanceWaitingRow>({ text: instanceWaitingSql, values: [Buffer.from(processInstanceId, "utf8")] });
+    if (row === undefined) return null;
+    // Without a part the instance was read before its incidents were asked for, which the list calls not read yet.
+    if (row.read_at_epoch_ms === null || row.held_steps_json === null) return { readAt: null, waitingSteps: null };
+    const readAt = new Date(safeCount(row.read_at_epoch_ms)).toISOString();
+    if (row.unread_cause !== null) return { readAt, waitingSteps: waitingStepsNotKnown };
+    const waitingSteps = readAlone<InstanceWaitingSteps | null>(
+      () => row.waiting_steps_json === null ? null : decodeStoredWaitingSteps(row.waiting_steps_json), waitingStepsNotKnown, ({ cause }) => {
+        // Once for each instance, since an open page asks again and again.
+        if (this.#damagedWaiting.has(processInstanceId)) return;
+        this.#damagedWaiting.add(processInstanceId);
+        this.#options.reportUnread(leftOutInstance(FailureDiagnosis.StepNoticesUnreadable, processInstanceId, cause));
+      });
+    return { readAt, waitingSteps };
   }
 
   async #told({ parts, readings, age, freshness }: DecodedRead, search: IncidentSearch | undefined): Promise<ProjectionRead<PublicIncidentSnapshot>> {
@@ -183,6 +203,16 @@ const incidentSnapshotReadSql = `
     image.incident_element_id ASC,
     image.incident_activation ASC,
     image.incident_generation ASC
+`;
+
+type InstanceWaitingRow = Readonly<{ read_at_epoch_ms: unknown; unread_cause: unknown; held_steps_json: unknown; waiting_steps_json: unknown }>;
+
+const instanceWaitingSql = `
+  SELECT reading.read_at_epoch_ms, part.unread_cause, part.held_steps_json, part.waiting_steps_json
+  FROM bpmn_platform.operate_process_instances AS registered
+  LEFT JOIN bpmn_platform.instance_readings AS reading USING (process_instance_id)
+  LEFT JOIN bpmn_platform.operate_instance_readings AS part USING (process_instance_id)
+  WHERE registered.process_instance_id = $1
 `;
 
 /**

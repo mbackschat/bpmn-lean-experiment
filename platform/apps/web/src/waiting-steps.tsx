@@ -1,11 +1,12 @@
 import { WaitingCause } from "@bpmn-lean/platform-contracts";
-import type { PublicAwaitedStep, PublicProcessInstanceIdentity, PublicWaitingInstance, PublicWaitingSteps } from "@bpmn-lean/platform-contracts";
+import type { PublicAwaitedStep, PublicProcessInstanceIdentity, PublicWaitingCause, PublicWaitingInstance, PublicWaitingSteps } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 import { Fragment } from "react";
 import type { ReactElement, ReactNode } from "react";
 
 import { EntryMark } from "./entry-mark.tsx";
 import { CalledInstance } from "./listed-step.tsx";
+import { zonedDate } from "./timer-start-texts.ts";
 import styles from "./waiting-steps.module.css";
 
 const heading = "Steps that are due and wait";
@@ -43,8 +44,8 @@ function Waiting({ entry, openInstance }: Opening & Readonly<{ entry: PublicWait
   return (
     <li>
       <p>
-        <StepName step={entry} /> was due on <time dateTime={dueAt}>{dueText(dueAt)}</time> and waits{moreSteps === 0 ? "" : moreSteps === 1 ? ", as does 1 other step of this instance" : `, as do ${moreSteps} other steps of this instance`}.
-        {" "}<WhatItWaitsFor entry={entry} />
+        <StepName step={entry} /> was due on <time dateTime={dueAt}>{zonedDate(dueAt)}</time> and waits{moreSteps === 0 ? "" : moreSteps === 1 ? ", as does 1 other step of this instance" : `, as do ${moreSteps} other steps of this instance`}.
+        {" "}<WhatItWaitsFor cause={entry} own={occurrence.processInstanceId} hosting={hostingInstance.processInstanceId} standstillPage="this page" />
       </p>
       <p>
         <Instance instance={hostingInstance} {...(openInstance === undefined ? {} : { openInstance })}><CalledInstance hosting={hostingInstance.processInstanceId} own={occurrence.processInstanceId} /></Instance>
@@ -54,11 +55,28 @@ function Waiting({ entry, openInstance }: Opening & Readonly<{ entry: PublicWait
   );
 }
 
-/** Cancel Process is no way out while Signals are not delivered: the engine does not confirm it until they are. */
-function WhatItWaitsFor({ entry }: Readonly<{ entry: PublicWaitingInstance }>): ReactElement {
-  switch (entry.cause) {
+/** The named steps as one reads them: `a`, `a and b`, or with further runs `a, b, c and 2 other runs of steps`. */
+function Names({ steps, more }: Readonly<{ steps: readonly PublicAwaitedStep[]; more: number }>) {
+  return steps.map((step, index) => (
+    <Fragment key={JSON.stringify([step.occurrence.processInstanceId, step.occurrence.elementId])}>
+      {index === 0 ? null : more === 0 && index === steps.length - 1 ? " and " : ", "}<StepName step={step} />
+    </Fragment>
+  )).concat(more === 0 ? [] : [<Fragment key="more">{more === 1 ? " and 1 other run of a step" : ` and ${more} other runs of steps`}</Fragment>]);
+}
+
+/**
+ * What a step waits for and what can be done; `standstillPage` names the page that tells whether messages and new starts stand
+ * still. Cancel Process is no way out while Signals are not delivered: the engine does not confirm it until they are.
+ */
+export function WhatItWaitsFor({ cause, own, hosting, standstillPage }: Readonly<{
+  cause: PublicWaitingCause;
+  /** The instance of the step that waits, and the one that it is part of or is itself. */
+  own: string; hosting: string;
+  standstillPage: "this page" | "the Incidents page";
+}>): ReactElement {
+  switch (cause.cause) {
     case WaitingCause.Calls: {
-      const { awaitedSteps, moreAwaitedCalls } = entry;
+      const { awaitedSteps, moreAwaitedCalls } = cause;
       const several = awaitedSteps.length + moreAwaitedCalls > 1;
       return (
         <>
@@ -71,7 +89,7 @@ function WhatItWaitsFor({ entry }: Readonly<{ entry: PublicWaitingInstance }>): 
     case WaitingCause.EarlierDates:
       return (
         <>
-          It waits for earlier dates: it follows <StepName step={entry.follows} /><Elsewhere own={entry.occurrence.processInstanceId} followed={entry.follows.occurrence.processInstanceId} hosting={entry.hostingInstance.processInstanceId} />.
+          It waits for earlier dates: it follows <StepName step={cause.follows} /><Elsewhere own={own} followed={cause.follows.occurrence.processInstanceId} hosting={hosting} />.
           {" "}If those dates never end, as in a loop that repeats a date already passed, end the instance with <strong>Cancel Process</strong>.
         </>
       );
@@ -79,7 +97,8 @@ function WhatItWaitsFor({ entry }: Readonly<{ entry: PublicWaitingInstance }>): 
       return (
         <>
           It goes on by itself once the Signals that this instance sent earlier are delivered.
-          {" "}If that takes long, look whether an engine Worker runs and whether this page says “Messages and new starts stand still”.
+          {" "}That usually takes a moment, but after a new start of the engine Workers it can take half an hour or more.
+          {" "}If that takes long, look whether an engine Worker runs and whether {standstillPage} says “Messages and new starts stand still”.
         </>
       );
   }
@@ -106,20 +125,4 @@ function Instance({ instance: { processInstanceId, definition: { processId, vers
 
 function StepName({ step: { occurrence, stepName } }: Readonly<{ step: PublicAwaitedStep }>) {
   return stepName === undefined ? <code>{occurrence.elementId}</code> : <>“{stepName}”</>;
-}
-
-/** The named steps as one reads them: `a`, `a and b`, or with further runs `a, b, c and 2 other runs of steps`. */
-function Names({ steps, more }: Readonly<{ steps: readonly PublicAwaitedStep[]; more: number }>) {
-  return steps.map((step, index) => (
-    <Fragment key={JSON.stringify([step.occurrence.processInstanceId, step.occurrence.elementId])}>
-      {index === 0 ? null : more === 0 && index === steps.length - 1 ? " and " : ", "}<StepName step={step} />
-    </Fragment>
-  )).concat(more === 0 ? [] : [<Fragment key="more">{more === 1 ? " and 1 other run of a step" : ` and ${more} other runs of steps`}</Fragment>]);
-}
-
-/** Of a date of this year the year is left out, as it is where people tell a date. */
-function dueText(dueAt: string): string {
-  const due = new Date(dueAt);
-  const year = due.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" } as const;
-  return `${due.toLocaleDateString("en-GB", { day: "numeric", month: "long", ...year })} at ${due.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
 }

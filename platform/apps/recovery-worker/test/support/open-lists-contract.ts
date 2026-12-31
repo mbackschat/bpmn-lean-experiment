@@ -8,7 +8,7 @@ import { IncidentSnapshotUnavailableError } from "@bpmn-lean/platform-operate";
 import { WorkSnapshotUnavailableError } from "@bpmn-lean/platform-work";
 
 import { processPublication } from "../../../../modules/operate/test/support/process-instance-repository-contract.ts";
-import { completeReview, failedEffect, heldStep, maxAgeMs, openLists, operateOn, retryOf, reviewOf } from "./open-lists.ts";
+import { completeReview, failedEffect, heldStep, maxAgeMs, openLists, operateOn, retryOf, reviewOf, waitingSteps } from "./open-lists.ts";
 import type { OpenList, OpenLists } from "./open-lists.ts";
 
 const minute = 60_000;
@@ -64,7 +64,11 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
     const [incidents] = p.lists();
     await p.start("waits", "other");
     assert.equal(await p.look(), null);
+    // The page of one instance is told the same as the list, and whether its instance was read.
+    const own = async (id: string) => { const told = await incidents.waitingStepsOf(id); return told === null ? null : [told.readAt === null, told.waitingSteps]; };
+    assert.deepEqual(await own("waits"), [true, null]);
     await p.turn();
+    assert.deepEqual([await own("waits"), await own("other"), await own("unheard")], [[false, waitingSteps("waits")], [false, null], null]);
     const waiting = async () => (await incidents.read()).waiting;
     assert.deepEqual(await waiting(), [["waits", "Remind"]]);
     for (const [change, expected] of [

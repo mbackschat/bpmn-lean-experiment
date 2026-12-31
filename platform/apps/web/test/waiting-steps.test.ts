@@ -9,6 +9,8 @@ import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "vite";
 
+import { zonedDate } from "../src/timer-start-texts.ts";
+
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
 const WaitingStepsSection = await loadSection();
 
@@ -35,7 +37,7 @@ const words = (html: string): string => html.replaceAll("<!-- -->", "").replace(
 
 test("a waiting step is told with its name, its date, what it waits for and what a person can do", () => {
   const html = render();
-  assert.ok(words(html).includes("“Remind warehouse” was due on 31 December 2020 at 09:12 and waits. This instance has done very much while “Book carrier” has not finished. It goes on once that has finished. If it takes long, look whether its Worker or service runs, or end the instance with Cancel Process."), words(html));
+  assert.ok(words(html).includes(`“Remind warehouse” was due on ${zonedDate(due)} and waits. This instance has done very much while “Book carrier” has not finished. It goes on once that has finished. If it takes long, look whether its Worker or service runs, or end the instance with Cancel Process.`), words(html));
   assert.match(html, new RegExp(`<time dateTime="${due}">`, "u"));
   assert.ok(words(html).includes("Process Order version 3, instance order-1"), words(html));
   // Scripts, automatic steps and repeats of failed ones can be among them, and a step can wait that no Worker has taken yet, so the
@@ -45,16 +47,16 @@ test("a waiting step is told with its name, its date, what it waits for and what
 
 test("a step that waits for the instance's earlier Signals is told so, with what to look at where that takes long", () => {
   const text = words(render({ instances: [signals()] }));
-  assert.ok(text.includes("“Remind warehouse” was due on 31 December 2020 at 09:12 and waits. It goes on by itself once the Signals that this instance sent earlier are delivered. If that takes long, look whether an engine Worker runs and whether this page says “Messages and new starts stand still”."), text);
+  assert.ok(text.includes(`“Remind warehouse” was due on ${zonedDate(due)} and waits. It goes on by itself once the Signals that this instance sent earlier are delivered. That usually takes a moment, but after a new start of the engine Workers it can take half an hour or more. If that takes long, look whether an engine Worker runs and whether this page says “Messages and new starts stand still”.`), text);
   assert.ok(text.includes("Process Order version 3, instance order-1"), text);
   // A cancellation gets no answer while that part of the engine stands, so it is no way out here, and no call is waited for.
   assert.doesNotMatch(text, /Cancel Process|has done very much|finished|timer|temporal|workflow|activity|incident|answer/iu);
-  assert.ok(words(render({ instances: [signals(3)] })).includes("09:12 and waits, as do 3 other steps of this instance."));
+  assert.ok(words(render({ instances: [signals(3)] })).includes(`${zonedDate(due)} and waits, as do 3 other steps of this instance.`));
 });
 
 test("a step that waits for earlier dates names the step that it follows, by its ID where the file has no name, and what ends a loop of them", () => {
   const text = words(render({ instances: [dates("Remind")] }));
-  assert.ok(text.includes("“Close the case” was due on 31 December 2020 at 09:12 and waits. It waits for earlier dates: it follows “Remind”. If those dates never end, as in a loop that repeats a date already passed, end the instance with Cancel Process."), text);
+  assert.ok(text.includes(`“Close the case” was due on ${zonedDate(due)} and waits. It waits for earlier dates: it follows “Remind”. If those dates never end, as in a loop that repeats a date already passed, end the instance with Cancel Process.`), text);
   assert.doesNotMatch(text, /soon|Signal|has done very much|timer|temporal|workflow|activity|incident|answer/iu);
   assert.match(render({ instances: [dates()] }), /it follows <code>remind<\/code>\./u);
 });
@@ -70,14 +72,9 @@ test("the heading holds for every cause", () => {
   for (const instances of [[entry()], [signals()], [dates()]]) assert.match(render({ instances }), /<h3>Steps that are due and wait<\/h3>/u);
 });
 
-test("the date of this year is told without the year", () => {
-  const thisYear = new Date(new Date().getFullYear(), 0, 2, 3, 4);
-  assert.ok(one({ dueAt: thisYear.toISOString() }).includes("was due on 2 January at 03:04 and waits."));
-});
-
 test("the other waiting steps of the instance are counted in its entry", () => {
-  assert.ok(one({ moreSteps: 1 }).includes("09:12 and waits, as does 1 other step of this instance."));
-  assert.ok(one({ moreSteps: 70 }).includes("09:12 and waits, as do 70 other steps of this instance."));
+  assert.ok(one({ moreSteps: 1 }).includes(`${zonedDate(due)} and waits, as does 1 other step of this instance.`));
+  assert.ok(one({ moreSteps: 70 }).includes(`${zonedDate(due)} and waits, as do 70 other steps of this instance.`));
 });
 
 test("several steps that have not finished are told as several, a few by name and the other runs counted", () => {

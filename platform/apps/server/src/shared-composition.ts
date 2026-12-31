@@ -80,6 +80,7 @@ import {
   enginePopulationLines,
   FailingInstancesHttpRoutes,
   HistoryLossesHttpRoutes,
+  InstanceWaitingStepsHttpRoutes,
   StoppedInstancesHttpRoutes,
   IncidentHttpRoutes,
   IncidentTexts,
@@ -492,6 +493,7 @@ function composeSharedPlatformServer(
     correlatedMessageService,
     processInstances,
     processRepository,
+    incidentReader,
     incidentSnapshot,
     incidentAggregation,
     incidentMutations,
@@ -543,6 +545,7 @@ type SharedRouteDependencies = Readonly<Record<string, unknown>> & Readonly<{
   processRepository: PostgresqlProcessInstanceRepository;
   stepNames: DefinitionStepNameService;
   reportIncidentTexts(error: unknown): void;
+  incidentReader: PostgresqlIncidentSnapshotReader;
   incidentSnapshot: PostgresqlIncidentSnapshotService;
   incidentAggregation: PostgresqlIncidentMutationAggregation;
   incidentMutations: IncidentMutationService;
@@ -613,6 +616,12 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
       maxAgeMs: projectionMaxAgeMs,
       wishes: dependencies.readingWishes,
     }),
+    reportInternalFailure,
+  });
+  const instanceWaitingStepsRoutes = new InstanceWaitingStepsHttpRoutes({
+    actors,
+    authorization: operationsAuthorization,
+    read: async (processInstanceId) => await dependencies.incidentReader.waitingStepsOf(processInstanceId),
     reportInternalFailure,
   });
   const metricsReader = new PostgresqlFlowNodeMetricsReader({
@@ -756,6 +765,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     (request: Request) => instanceReleaseRoutes.handle(request),
     (request: Request) => workRoutes.handle(request),
     (request: Request) => executionRoutes.handle(request),
+    (request: Request) => instanceWaitingStepsRoutes.handle(request),
     (request: Request) => metricsRoutes.handle(request),
     (request: Request) => processRoutes.handle(request),
     (request: Request) => messageStartRoutes.handle(request),

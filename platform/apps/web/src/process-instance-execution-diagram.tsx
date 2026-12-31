@@ -9,6 +9,7 @@ import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import { CalledDiagram } from "./called-diagram.tsx";
 import { DefinitionDiagram } from "./definition-diagram.tsx";
+import type { WaitNotes } from "./instance-waits.tsx";
 import type { DefinitionApiClient } from "./definitions-api.ts";
 import { BpmnDiagramMarkerKind } from "./bpmn-viewer-contract.ts";
 import {
@@ -22,6 +23,8 @@ export type ProcessInstanceExecutionDiagramProps = Readonly<{
   api: Pick<DefinitionApiClient, "getCalledDefinition" | "getPresentation">;
   current: PublicCommittedExecution;
   definition: DeployedDefinitionVersion;
+  /** When an open wait is due and why it waits. */
+  waitNotes?: WaitNotes;
 }>;
 
 /** The open waits of the committed state over the matching deployed definition presentation. */
@@ -29,6 +32,7 @@ export function ProcessInstanceExecutionDiagram({
   api,
   current,
   definition,
+  waitNotes,
 }: ProcessInstanceExecutionDiagramProps) {
   const elementIds = useMemo(() => positionElementIds(current), [current]);
   const [missing, setMissing] = useState<readonly string[]>([]);
@@ -56,7 +60,8 @@ export function ProcessInstanceExecutionDiagram({
         }}
         onMissingElementIds={publishMissing}
       />
-      <PositionList current={current} />
+      <PositionList current={current} notes={waitNotes} />
+      {waitNotes?.rest}
       <MissingElements elementIds={missing} />
       <CalledPositions api={api} current={current} definition={definition} />
     </section>
@@ -105,27 +110,27 @@ function CalledPositions({ api, current, definition }: ProcessInstanceExecutionD
   );
 }
 
-function PositionList({ current }: Readonly<{ current: PublicCommittedExecution }>) {
+function PositionList({ current, notes }: Readonly<{ current: PublicCommittedExecution; notes: WaitNotes | undefined }>) {
   const waits = current.state.openWaits;
   return (
     <div className={styles.positions}>
       <div>
         <h4>Open waits</h4>
-        <OpenWaitList waits={waits.filter(isRootInstanceWait)} />
+        <OpenWaitList waits={waits.filter(isRootInstanceWait)} notes={notes} />
       </div>
       <div>
         <h4>Open waits in called instances</h4>
-        <OpenWaitList waits={waits.filter((wait) => !isRootInstanceWait(wait))} />
+        <OpenWaitList waits={waits.filter((wait) => !isRootInstanceWait(wait))} notes={notes} />
       </div>
     </div>
   );
 }
 
-function OpenWaitList({ waits }: Readonly<{ waits: readonly StateOpenWait[] }>) {
+function OpenWaitList({ waits, notes }: Readonly<{ waits: readonly StateOpenWait[]; notes: WaitNotes | undefined }>) {
   return waits.length === 0 ? <p>None.</p> : (
     <ul>{waits.map((wait) => (
       <li key={openWaitKey(wait)}>
-        <code>{wait.id.elementId}</code>{wait.definition === null ? null : <> in the called Process <code>{wait.definition.key}</code>{typeof wait.definition["version"] === "number" ? <>, version {wait.definition["version"]}</> : null}</>}, kind <code>{wait.detail.kind}</code>, occurrence <code>{displayOccurrence(wait.id)}</code>
+        <code>{wait.id.elementId}</code>{wait.definition === null ? null : <> in the called Process <code>{wait.definition.key}</code>{typeof wait.definition["version"] === "number" ? <>, version {wait.definition["version"]}</> : null}</>}, kind <code>{wait.detail.kind}</code>, occurrence <code>{displayOccurrence(wait.id)}</code>{notes?.of(wait)}
       </li>
     ))}</ul>
   );

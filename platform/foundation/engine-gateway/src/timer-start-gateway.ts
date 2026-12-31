@@ -6,7 +6,7 @@ import {
   EngineTimerNotMadeReason, EngineTimerState, EngineTimerStatus, changeEngineTimer, readEngineTimer,
   type EngineDefinitionCapabilities, type EngineHost, type EngineTimer, type EngineTimerChangeRequest, type EngineTimerChangeResult,
 } from "@bpmn-lean/engine-api";
-import { TimerStartNotMadeReason, TimerStartState } from "@bpmn-lean/platform-contracts";
+import { publicInstant, TimerStartNotMadeReason, TimerStartState } from "@bpmn-lean/platform-contracts";
 import type { PublicationDefinitionIdentity, TimerStartNotMade, TimerStartSchedule, TimerStartWish } from "@bpmn-lean/platform-contracts";
 
 import { engineDefinitionIdentity } from "./gateway-context.js";
@@ -110,13 +110,6 @@ function timerOf(timer: EngineTimer): DefinitionTimer {
     })),
     stoppedBy: timer.stoppedBy,
   };
-}
-
-const lastPublicInstantMs = Date.parse("9999-12-31T23:59:59.999Z");
-
-/** The date in the public form, which ends with the year 9999. */
-function publicInstant(epochMs: number): string | null {
-  return epochMs > lastPublicInstantMs ? null : instant(epochMs);
 }
 
 /** A date that has passed is always one of the public form. */
