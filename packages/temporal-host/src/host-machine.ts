@@ -26,6 +26,7 @@ import { chainCapacity } from "./capacity.js";
 import { isCount, isRecord } from "./population-attempt.js";
 import type { HandlerRequest } from "./handler-contract.js";
 import { Scheduling, type HeldStep } from "./host-contract.js";
+import { scriptRequest } from "./script-variables.js";
 
 /** One effect Activity's request; `key` names the attempt within its chain, from which the Activity makes the handler's idempotency key. */
 export interface EffectRequest extends HandlerRequest {
@@ -137,7 +138,7 @@ export type EffectRun =
 export function effectRun(wait: WaitView, { key, effect }: Extract<HostWork, { readonly kind: WorkKind.Effect }>,
   scriptOf: (wait: WaitView) => ScriptSource | null): EffectRun {
   const script = scriptOf(wait);
-  if (script !== null) return { activity: "evaluateScript", request: { key, occurrence: wait.id, script, context: effect.arguments } };
+  if (script !== null) return { activity: "evaluateScript", request: scriptRequest({ key, occurrence: wait.id, script }, effect.arguments) };
   const { protocol, operation, failures } = effect;
   return { activity: "executeEffect", request: { key, occurrence: wait.id, protocol, operation, arguments: effect.arguments, failures } };
 }

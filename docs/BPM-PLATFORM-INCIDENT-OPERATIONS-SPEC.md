@@ -274,7 +274,7 @@ The gateway's [entry-facts.ts](../platform/foundation/engine-gateway/src/entry-f
 
 A Service Task can be given input values, and a Script is given every variable in sight. An incident of such a step has its Retry and its Cancel like any other. A Retry names the incident alone, and the engine calls the step again with the values that it was first given, which the platform neither needs nor asks for.
 
-`withheldInputs` says how many there are, and the page says beside the actions: "This step was given 3 input values. They are not shown here. Retry sends the same values again." Of a Script the last sentence is part of [what the page says about it](#why-a-script-stopped). Neither a value nor a name of one is in an answer, the stored list, an action, its audit or a log, since either can hold data of the instance that whoever repairs it may not see.
+`withheldInputs` says how many there are, and the page says beside the actions: "This step was given 3 input values. They are not shown here. Retry sends the same values again." Of a Script the last sentence is part of [what the page says about it](#why-a-script-stopped). Neither a value nor a name of one is in an answer, the stored list, an action, its audit or a log, since either can hold data of the instance that whoever repairs it may not see. The number counts what the step was given in the Process, not what the engine handed the Script of it.
 
 A stored action holds the incident without that number, without `script` and with `arguments: []`, whether the step had input values or not. This is the form of every earlier release, so a repeat of an action from before the number was told is recognized, and a recovery Worker of either release can finish it.
 
@@ -309,7 +309,7 @@ type PublicHeldStep = DeepReadonly<{
     reason:
       | "answerRefused" | "answerTooLarge" | "answerUnreadable" | "limitReached"
       | "scriptEnded" | "scriptHostObject" | "scriptLanguage" | "scriptLost" | "scriptMemory" | "scriptName"
-      | "scriptResult" | "scriptThrew" | "scriptTime" | "scriptValue" | "stepFailed" | "unknown";
+      | "scriptResult" | "scriptThrew" | "scriptTime" | "scriptValue" | "scriptVariableUnnamed" | "stepFailed" | "unknown";
     received: "answer" | "failure" | "none" | "unknown";
     /** Present exactly when the step is a Script. */
     script?: true;
