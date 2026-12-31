@@ -8,7 +8,7 @@ Run the local API used by the web application for definition deployment and star
 
 ## Quick start
 
-**For a first look, [Docker Compose](../../../README.md#evaluate-the-current-kernel) is simpler:** four commands build and start everything, and nothing but Docker has to be installed. Take the local mode below if you do not want Docker, or want to change the code and see it run. It is for one person on one computer.
+**For a first look, [Docker Compose](../../../README.md#evaluate-the-current-kernel) is simpler:** four commands build and start everything, and nothing but Docker has to be installed. Take the local mode below if you do not want Docker, or want to change the code and see it run. It is for one person on one computer. It shows no history of more than 16,000 revisions, and there is [no supported way](#what-local-mode-does-not-promise) to move an instance to a server with the shared database later, so start a process that may grow that long on such a server.
 
 You need macOS or Linux, a browser, and:
 
@@ -178,7 +178,11 @@ To change the web pages and see it at once, run [their development server](../we
 
 An update [replaces everything that is stored](../postgresql-migrate/README.md#what-an-update-replaces), the data directory as well as the local Temporal. Before an update, stop the server and Temporal, and copy [the data directory and the file of Temporal](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#local-mode). A new version may change the files when it opens them, and the version before then refuses them. The copy is the only way back, without what happened since.
 
-Local mode shows a history of at most 16,000 revisions, on the page of its instance and in its export. Each request for a history reads all of it, and the server does nothing else meanwhile, so it answers a longer one 503 with that reason. Near the limit one such request holds up all others for about 1.5 seconds on an Apple M1. The page of a guided demonstration, or of a running instance with open Multi-Instances, asks again half a second after each answer, so other requests then wait a good half of the time. A server with the shared database has no such limit.
+Local mode shows a history of at most 16,000 revisions, on the page of its instance and in its export. Each request for a history reads all of it, and the server does nothing else meanwhile, so it answers a longer one 503 with that reason. Near the limit one such request holds up all others for about 1.5 seconds on an Apple M1. The page of a guided demonstration, or of a running instance with open Multi-Instances, asks again half a second after each answer, so other requests then wait a good half of the time.
+
+Above the limit the process instance itself is not affected. Its User Tasks, its incidents, Cancel Process and its operator history work here as before, since none of them reads the history; its page shows no overview, history or diagram, and it has no export. Only processes started on an installation with the shared database have no such limit, and there is no supported way to move an instance from local mode to such an installation.
+
+The step metrics of a definition version have no limit: each request for them reads the whole history of every running instance of the version, and holds up all other requests while it reads each one.
 
 In local mode, a complete history of a long-running instance is not guaranteed. Product 2 reads it only when somebody opens the instance, and steps that Temporal has deleted by then are missing for good. The history, its export and the metrics then say what is missing, but nothing warns before. A long history may need several attempts. One request reads on in a history for 20 seconds and keeps what it read. If the history is longer, the answer is a 503 that says it is not available yet: an open execution page asks again by itself, the statistics of a definition only when somebody asks for them again.
 

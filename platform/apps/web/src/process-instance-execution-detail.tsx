@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import { ProcessStatus } from "@bpmn-lean/platform-contracts";
+import { LocalExecutionHistoryTooLongMessage, ProcessStatus } from "@bpmn-lean/platform-contracts";
 import type {
   ProcessInstanceSearchPage,
   PublicCommittedExecution,
@@ -434,8 +434,9 @@ export function ExecutionOverview({
       </div>
       {download.hasFailed ? (
         <p className={styles.error} role="alert">
-          The execution history was not downloaded. {download.why === null ? null : `${download.why} `}What this page shows is not affected, and you can read the history in the
-          History tab. Try the download again later. For a very long history it may fail each time.
+          The execution history was not downloaded. {download.why === null ? null : `${download.why} `}{download.why === LocalExecutionHistoryTooLongMessage
+            ? "The History tab keeps what this page has read."
+            : "What this page shows is not affected, and you can read the history in the History tab. Try the download again later. For a very long history it may fail each time."}
         </p>
       ) : null}
     </section>

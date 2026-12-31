@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
+import { LocalExecutionHistoryTooLongMessage } from "@bpmn-lean/platform-contracts";
 import type { CommittedTransitionBatch, ExecutionHistoryGap } from "@bpmn-lean/platform-contracts";
 import { createElement } from "react";
 import type { ComponentType } from "react";
@@ -78,6 +79,9 @@ test("a download of the history that failed is told at its button, beside all th
   assert.match(failed, /Download execution history<\/button><\/div><p [^>]*role="alert"[^>]*>The execution history was not downloaded\. What this page shows is not affected, and you can read the history in the History tab\. Try the download again later\. For a very long history it may fail each time\.<\/p>/u);
   assert.doesNotMatch(failed, /take effect|suppressed/u);
   assert.match(overview(true, "It is too old."), />The execution history was not downloaded\. It is too old\. What this page shows is not affected/u);
+  const tooLong = overview(true, LocalExecutionHistoryTooLongMessage);
+  assert.ok(tooLong.includes(`>The execution history was not downloaded. ${LocalExecutionHistoryTooLongMessage} The History tab keeps what this page has read.</p>`), tooLong);
+  assert.doesNotMatch(tooLong, /again|may fail/u);
   assert.doesNotMatch(overview(false), /role="alert"/u);
 });
 

@@ -20,7 +20,7 @@ export const localExecutionRevisionLimit = 16_000;
 
 /** Why a local server shows nothing of a longer history. A history only grows, so asking again is of no use. */
 export const LocalExecutionHistoryTooLongMessage =
-  `This history has more than ${localExecutionRevisionLimit.toLocaleString("en-US")} revisions, which local mode does not show. A server with the shared database has no such limit.`;
+  `This history has more than ${localExecutionRevisionLimit.toLocaleString("en-US")} revisions, which local mode does not show. The process instance itself, its tasks and its incidents are not affected. Only processes started on an installation with the shared database have no such limit, and there is no supported way to move this one there.`;
 
 export const ExecutionPublicationApiErrorCodes = [
   PublicApiErrorCode.InvalidRequest,
