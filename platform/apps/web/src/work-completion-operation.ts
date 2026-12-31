@@ -266,7 +266,7 @@ function completionRefusalMessage(error: WorkApiError): string {
     case 409:
       return "Completion was not accepted because the task claim is no longer current.";
     case 413:
-      return "Completion was not accepted because all entries together are too long. Nothing was sent: shorten the longest texts and complete the task again.";
+      return "Completion was not accepted because what you entered is too long altogether. Nothing was sent: shorten your longest texts and complete the task again.";
     case 422:
       return "Completion was not accepted because the form value is no longer compatible.";
     case 503:

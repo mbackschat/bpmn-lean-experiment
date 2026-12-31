@@ -41,8 +41,9 @@ export type StructuredWorkCompletionRequestV1 = DeepReadonly<{
   fields: Record<string, unknown>;
   /**
    * `PublicStructuredTaskFormV1.valueVersions` of the form the person had before them. Where a field that the action
-   * shows has another value by now, nothing is completed (`currentValueChanged`). A caller that read no form leaves
-   * them out, and nothing is compared.
+   * shows has another value by now, nothing is completed (`currentValueChanged`). With them a field may be left out
+   * whose stored value stays, also one the action requires. A caller that read no form leaves them out: nothing is
+   * compared, and each value it submits is written.
    */
   shownVersions?: string[];
 }>;

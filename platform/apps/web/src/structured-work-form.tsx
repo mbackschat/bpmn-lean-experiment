@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FormValidationIssueCode,
   textFieldRoom,
+  workCompletionPatchByteLimit,
 } from "@bpmn-lean/platform-contracts";
 import type {
   FormValidationIssue,
@@ -378,6 +379,7 @@ export function prepareStructuredFormSubmission(
   const initial = initialStructuredFormDraft(form);
   const issues: FormValidationIssue[] = [];
   const fields: (readonly [string, unknown])[] = [];
+  const unchanged = new Set<string>();
   form.taskDefinition.form.fields.forEach((field, index) => {
     if (!isVisible(field, resolutionActionId)) return;
     // Left out, a stored value that does not fit its field stays.
@@ -387,6 +389,7 @@ export function prepareStructuredFormSubmission(
     switch (result.kind) {
       case "accepted":
         fields.push([field.key, result.value]);
+        if (isStoredValue(form.fields[index]!.currentValue, result.value)) unchanged.add(field.key);
         return;
       case "rejected":
         issues.push(issue(result.code, { kind: "field", key: field.key }));
@@ -394,13 +397,21 @@ export function prepareStructuredFormSubmission(
     }
   });
   if (issues.length > 0) return rejected(issues);
+  // The request has a limit of its own. Beyond what one completion writes, the server takes a shown value that is left out as it is stored.
+  const isLong = new TextEncoder().encode(JSON.stringify(Object.fromEntries(fields))).length > workCompletionPatchByteLimit;
+  const sent = isLong ? fields.filter(([key]) => !unchanged.has(key)) : fields;
   return Object.freeze({
     kind: "accepted" as const,
     submission: Object.freeze({
       resolutionActionId,
-      fields: Object.freeze(structuredClone(Object.fromEntries(fields))),
+      fields: Object.freeze(structuredClone(Object.fromEntries(sent))),
     }),
   });
+}
+
+/** Whether a field submits the very value that is stored, which is neither a default nor a blank. */
+function isStoredValue(current: PublicFormValue, submitted: unknown): boolean {
+  return "value" in current && JSON.stringify(current.value) === JSON.stringify(submitted);
 }
 
 /**
@@ -647,6 +658,6 @@ function validationIssueMessage(code: FormValidationIssueCode): string {
     case FormValidationIssueCode.ValueTooLarge:
       return "The text is too long. Shorten it.";
     case FormValidationIssueCode.ComputedPatchTooLarge:
-      return "All entries together are too long. Shorten the longest texts.";
+      return "The new texts of this form are too long altogether. Shorten the longest of them; what was stored before and you left as it is does not count.";
   }
 }

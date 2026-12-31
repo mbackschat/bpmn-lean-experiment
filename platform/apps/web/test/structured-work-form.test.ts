@@ -136,6 +136,31 @@ test("canonicalizes multiple-choice selections into catalog order and preserves 
   if (empty.kind === "accepted") assert.deepEqual(empty.submission.fields.riskFlags, []);
 });
 
+test("a form of 32 full texts reaches the server with what the person entered, whether or not the action requires them", () => {
+  const stored = "a".repeat(8_192);
+  const text = form.taskDefinition.form.fields.find(({ kind }) => kind === "text")!;
+  const keys = Array.from({ length: 32 }, (_, index) => `text${String(index).padStart(2, "0")}`);
+  for (const requiredForActions of [[], ["approve"]]) {
+    const long = {
+      ...form, valueVersions: keys.map(() => "v".repeat(22)),
+      taskDefinition: { ...form.taskDefinition, form: { ...form.taskDefinition.form,
+        fields: keys.map((key) => ({ ...text, key, visibleForActions: "all", requiredForActions, minLength: 0, maxLength: 8_192 })) } },
+      fields: keys.map((key) => ({ key, currentValue: { kind: "string", value: stored }, compatibility: "compatible" })),
+    } as unknown as PublicStructuredTaskFormV1;
+    const draft = module.initialStructuredFormDraft(long);
+    const sent = (entries: Readonly<Record<string, unknown>>) => {
+      const result = module.prepareStructuredFormSubmission(long, "approve", { ...draft, ...entries });
+      assert.ok(result.kind === "accepted");
+      return result.submission.fields;
+    };
+    assert.deepEqual(sent({ text31: "yes" }), { text31: "yes" });
+    assert.deepEqual(Object.keys(sent({ text30: "b".repeat(8_192), text31: "" })), ["text30", "text31"], "an entry and an erased text are sent");
+    const few = { ...long, taskDefinition: { ...long.taskDefinition, form: { ...long.taskDefinition.form, fields: long.taskDefinition.form.fields.slice(0, 7) } }, fields: long.fields.slice(0, 7) };
+    const all = module.prepareStructuredFormSubmission(few, "approve", module.initialStructuredFormDraft(few));
+    assert.equal(all.kind === "accepted" && Object.keys(all.submission.fields).length, 7, "a form that fits sends all it shows");
+  }
+});
+
 test("submits every catalog key as a field of its own, also one that names a member of Object.prototype", () => {
   for (const key of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
     const renamed: PublicStructuredTaskFormV1 = {
