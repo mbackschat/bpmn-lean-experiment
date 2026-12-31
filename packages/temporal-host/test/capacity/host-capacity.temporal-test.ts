@@ -979,8 +979,10 @@ test("Messages of about 60 KB to an instance whose service is silent are refused
       // Signals that the instance's Workflow does not know fill all but 4 MiB. By Messages alone it would be 538, one after the other, and
       // one that reaches nobody takes 0.3 s already (hosted run of 2026-12-31): nearly three minutes, the time of a whole test.
       const handle = environment.client.workflow.getHandle(full);
-      for (let filled = 4 * 1_048_576; filled < chainCapacity.populationHistoryBytes; filled += 1_048_576) await handle.signal("fills", "x".repeat(1_048_576));
-      const { historySize: before = 0 } = await handle.describe();
+      const filled = chainCapacity.populationHistoryBytes - 4 * 1_048_576;
+      for (let sent = 0; sent < filled; sent += 1_048_576) await handle.signal("fills", "x".repeat(1_048_576));
+      // The server keeps a Signal that comes during a Workflow Task out of the history until that Task ends.
+      const { historySize: before = 0 } = await until("the Signals in the history", () => handle.describe(), ({ historySize = 0 }) => historySize >= filled);
       const send = sending(ingress);
       const began = performance.now();
       const most = Math.ceil(4 * 1_048_576 / 60_000);
