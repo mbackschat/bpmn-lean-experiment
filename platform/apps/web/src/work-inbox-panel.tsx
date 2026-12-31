@@ -40,6 +40,7 @@ import { LinkedWorkTask } from "./linked-work-task.tsx";
 import { outdateTaskDetail, taskDetailCurrentness, taskDetailQuery, workTaskIdOfRow, workTaskRowId } from "./task-detail-reading.ts";
 import { LaterPart, partFile } from "./later-part.ts";
 import { WorkTaskPage } from "./work-task-page.tsx";
+import { businessKeyLines } from "./business-key-lines.ts";
 import styles from "./work-inbox.module.css";
 import { AgedReadings, LostRecords, NewInstances, OmittedEntries, UnreadInstances, UnrecordedInstances } from "./unread-instances.tsx";
 import { UnsupportedTasks } from "./unsupported-entries.tsx";
@@ -223,9 +224,10 @@ export function WorkInboxPanel({
     id: "instance",
     header: "Process instance",
     responsiveLabel: "Process instance",
-    cell: ({ hostingInstance: { processInstanceId }, task }) => <span>
+    cell: ({ hostingInstance: { processInstanceId }, task, businessKeys }) => <span>
       <code>{processInstanceId}</code>
       {task.id.processInstanceId === processInstanceId ? null : <> in called instance <code>{task.id.processInstanceId}</code></>}
+      {businessKeyLines(businessKeys).map((line) => <span className={styles.businessKey} key={line}>{line}</span>)}
     </span>,
   }, {
     id: "priority",

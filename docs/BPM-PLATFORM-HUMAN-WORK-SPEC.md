@@ -140,6 +140,10 @@ type PublicWorkTask = DeepReadonly<{
   claimGeneration: number;
   claim: null | { actorId: string; generation: number };
   claimableByCurrentActor: boolean;
+  businessKeys?: {
+    thisProcess?: { processId: string; businessKey: string };
+    originalProcess?: { processId: string; businessKey: string };
+  };
   catalogPresentation?: { worklistPriority: number };
 }>;
 
@@ -155,6 +159,19 @@ type WorkTaskSnapshot = DeepReadonly<{
 ```
 
 `task.id.processInstanceId` is the semantic owner of the task occurrence. `hostingInstance.processInstanceId` is the root Process whose private locator addresses the Workflow. They may differ for a called Process and are never collapsed.
+
+`businessKeys` is only in the list and only where a key is known: `thisProcess` is that of the instance the task belongs to, `originalProcess` that of the started one where that is another, at any depth. The instances between them are in no list.
+
+### Business keys
+
+A business key is what a business calls an instance, such as an order number. It is CIB's extension, BPMN has none. An instance gets one from [its start](MUE-PREVIEW-ALPHA-SPEC.md#exact-start-data-contract) or, where another instance calls it, from the Call Activity; [it inherits none](CIB-BPMN-RELATION-REGISTER.md#cib-ext-0059--a-call-activitys-camundain-businesskey-is-evaluated-into-the-called-instances-business-key). Several instances may have the same key, so the identity of the instance stays beside it.
+
+- The inbox shows the keys as lines below the instance (owner, 2026-12-31): "This process · Check credit · K-88", then "Original process · Order · 4711". A called instance without a key shows the second line alone, so that nobody takes 4711 for its own. Equal keys are shown once, as "This process", and a task directly in the started instance has one line at most. The process stands there by its ID, as elsewhere in the list.
+- What is not known is left out without a remark: an instance without a key, and one from before the platform kept them.
+- Whoever sees a task sees its keys, also that of the started instance, whose own tasks may be hidden from them. Nobody else gets them from the list. The start form says so beside the field.
+- The key of a started instance is in the list with its first task. That of a called one comes once its steps are read: in the shared mode the recovery Workers read them, and in local mode somebody has to open the instance in Operations.
+- A Call Activity can compute a key of any length. The list shows its first 255 characters and "…".
+- Where the keys cannot be read, the list goes on without them, and the server's log says so once.
 
 `unread`, `lostRecords` and `unrecordedInstances` say that the list lacks tasks: those of [instances it could not read or whose record is lost](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-a-list-could-not-read) and of [instances not taken up](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-that-are-in-no-list-yet). `aged` says [how old it is](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is).
 

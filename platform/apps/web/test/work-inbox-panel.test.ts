@@ -205,6 +205,19 @@ test("names in each row the instance its task belongs to, and the called one the
   assert.deepEqual(cells, ["host-1 in called instance called-1", "host-2"]);
 });
 
+test("shows the business keys as lines of their own below the instances, which stay named", () => {
+  const client = new QueryClient();
+  const keyed = { ...task, businessKeys: { thisProcess: { processId: "Check credit", businessKey: "K-88" }, originalProcess: { processId: "Order", businessKey: "4711" } } };
+  client.setQueryData(["work", "tasks"], { tasks: [keyed] });
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, {
+    client,
+    children: createElement(WorkInboxPanel, { api: inertApi(), createActionId: () => "action-1" }),
+  }));
+  const cell = /data-label="Process instance"[^>]*>(.*?)<\/td>/u.exec(html)?.[1];
+  assert.deepEqual(cell?.split(/<[^>]*>/u).filter((text) => text !== ""),
+    ["host-1", " in called instance ", "called-1", "This process · Check credit · K-88", "Original process · Order · 4711"]);
+});
+
 test("reflows the task row without horizontal scrolling", () => {
   const client = new QueryClient();
   client.setQueryData(["work", "tasks"], { tasks: [task] });

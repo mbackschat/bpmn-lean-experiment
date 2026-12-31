@@ -72,7 +72,14 @@ export type PublicWorkTaskCatalogPresentation = DeepReadonly<{
   worklistPriority: number;
 }>;
 
-/** One current actor-visible task with its distinct semantic and hosting identities. */
+/** What a business calls an instance, with the process that instance runs. Several instances may have the same key. */
+export type PublicInstanceBusinessKey = DeepReadonly<{ processId: string; businessKey: string }>;
+
+/**
+ * One current actor-visible task with its distinct semantic and hosting identities. The list of tasks names the business keys
+ * that are known: `thisProcess` is that of the instance the task belongs to, `originalProcess` that of the started one, only
+ * where that is another. An instance has no key unless its start or its Call Activity gave it one, and a called one does not inherit any.
+ */
 export type PublicWorkTask = DeepReadonly<{
   task: {
     id: PublicWorkTaskId;
@@ -84,6 +91,7 @@ export type PublicWorkTask = DeepReadonly<{
   claimGeneration: number;
   claim: null | { actorId: string; generation: number };
   claimableByCurrentActor: boolean;
+  businessKeys?: { thisProcess?: PublicInstanceBusinessKey; originalProcess?: PublicInstanceBusinessKey };
   catalogPresentation?: PublicWorkTaskCatalogPresentation;
 }>;
 

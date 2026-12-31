@@ -103,6 +103,7 @@ import {
 import {
   SqliteWorkRepository,
   WorkAuditOutboxService,
+  TaskBusinessKeys,
   WorkAuditService,
   WorkCompletionReconciliationService,
   WorkHttpRoutes,
@@ -705,10 +706,14 @@ async function createLocalPlatformServer(
       }),
       reportInternalFailure,
     });
+    const taskKeys = new TaskBusinessKeys({
+      reader: processInstanceRepository,
+      reportFailure: (error) => reportInternalFailure({ route: "workTaskList", method: "GET", path: workTasksPath(), error }),
+    });
     const workRoutes = new WorkHttpRoutes({
       tasks: {
         listTasks: async () => ({
-          value: await workService.listTasks(),
+          value: await taskKeys.addTo(await workService.listTasks()),
           freshness: null,
         }),
         getTaskDetail: (taskId) => workDetails.getTaskDetail(taskId),
