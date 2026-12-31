@@ -14,8 +14,16 @@ import { requirePublicationVariableValue } from "./execution-publication-variabl
 import type { VariableBinding } from "./execution-publications.js";
 import { parseWireJson } from "./strict-json.js";
 
-/** The exact Product 2 command for starting one immutable deployed definition version. */
+/** How many characters a business key has at most, as in CIB Seven's column. */
+export const maximumBusinessKeyLength = 255;
+
+/**
+ * The exact Product 2 command for starting one immutable deployed definition version. `businessKey` is what the caller's
+ * business calls the instance, such as an order number; several instances may have the same one. It is absent when there is
+ * none, so that the bytes of a command without one, by which a repeat is recognized, are what they were before it existed.
+ */
 export type DefinitionVersionStartCommand = DeepReadonly<{
+  businessKey?: string;
   initialVariables: VariableBinding[];
 }>;
 
@@ -25,7 +33,9 @@ export function decodeDefinitionVersionStartCommand(
 ): DefinitionVersionStartCommand {
   const label = "definition version start command";
   requireObject(value, label);
-  requireExactKeys(value, label, ["initialVariables"]);
+  const hasKey = Object.hasOwn(value, "businessKey");
+  requireExactKeys(value, label, [...(hasKey ? ["businessKey"] : []), "initialVariables"]);
+  if (hasKey) requireBusinessKey(readOwn(value, "businessKey"));
   const initialVariables = readOwn(value, "initialVariables");
   if (!isDenseArray(initialVariables)) {
     throw new TypeError(`${label}.initialVariables must be a dense array`);
@@ -42,6 +52,12 @@ export function decodeDefinitionVersionStartCommand(
     throw new TypeError(`${label}.initialVariables must use canonical strict ascending order`);
   }
   return value as DefinitionVersionStartCommand;
+}
+
+function requireBusinessKey(value: unknown): void {
+  if (typeof value !== "string" || !value.isWellFormed() || value.length === 0 || [...value].length > maximumBusinessKeyLength) {
+    throw new TypeError(`The business key must have 1 to ${maximumBusinessKeyLength} characters. Leave it out for an instance without one.`);
+  }
 }
 
 /** Validates and emits the sole canonical UTF-8 representation of one start command. */

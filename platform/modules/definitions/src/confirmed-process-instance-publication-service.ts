@@ -20,7 +20,7 @@ import type {
   DirectProcessInstanceReadiness,
   DirectProcessInstanceReservation,
 } from "./confirmed-process-instance-contracts.js";
-import { sameStart } from "./confirmed-process-instance-values.js";
+import { operatePublication, sameStart } from "./confirmed-process-instance-values.js";
 
 export type ConfirmedProcessInstancePublicationDependencies = Readonly<{
   repository: ConfirmedProcessInstanceRepository;
@@ -444,10 +444,7 @@ export class ConfirmedProcessInstancePublicationService {
       );
     }
     if (record.operatePending) {
-      await this.#operate.recordConfirmedProcessInstance({
-        instance: structuredClone(record.instance),
-        locator: record.locator,
-      });
+      await this.#operate.recordConfirmedProcessInstance(operatePublication(record));
       record = (await this.#repository.acknowledge(
         record,
         "operate",

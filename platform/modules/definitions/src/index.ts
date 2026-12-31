@@ -73,6 +73,7 @@ export {
 } from "./confirmed-process-instance-contracts.js";
 export type {
   ConfirmedProcessInstanceOperateSubscriber,
+  ConfirmedProcessInstanceOperatePublication,
   ConfirmedProcessInstancePublication,
   ConfirmedProcessInstanceRecord,
   ConfirmedProcessInstanceRepository,

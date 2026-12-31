@@ -11,6 +11,7 @@ import {
   ConfirmedProcessInstanceState,
 } from "./confirmed-process-instance-contracts.js";
 import type {
+  ConfirmedProcessInstanceOperatePublication,
   ConfirmedProcessInstancePublication,
   ConfirmedProcessInstanceRecord,
   ConfirmedProcessInstanceStart,
@@ -107,6 +108,12 @@ export function requireDirectEvidence(
   if (startCommandBytes === null && state !== ConfirmedProcessInstanceState.Confirmed) {
     throw new TypeError("only a confirmed row may omit the start command");
   }
+}
+
+/** What Operate gets of a confirmed instance. */
+export function operatePublication({ instance, locator, startCommandBytes }: ConfirmedProcessInstanceStart): ConfirmedProcessInstanceOperatePublication {
+  const { businessKey } = startCommandBytes === null ? {} : decodeCanonicalDefinitionVersionStartCommand(startCommandBytes);
+  return { instance: structuredClone(instance), locator, ...(businessKey === undefined ? {} : { businessKey }) };
 }
 
 export function samePublication(

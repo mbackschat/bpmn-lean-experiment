@@ -98,10 +98,14 @@ export interface ConfirmedProcessInstanceRepository {
   ): Promise<ConfirmedProcessInstanceRecord | null>;
 }
 
-/** Operate receives the exact public identity plus Product 1's opaque locator. */
+/** `businessKey` is there where the instance's start named one and the platform knows the start's command. */
+export type ConfirmedProcessInstanceOperatePublication =
+  ConfirmedProcessInstancePublication & Readonly<{ businessKey?: string }>;
+
+/** Operate receives the exact public identity plus Product 1's opaque locator, and the business key. */
 export interface ConfirmedProcessInstanceOperateSubscriber {
   recordConfirmedProcessInstance(
-    publication: ConfirmedProcessInstancePublication,
+    publication: ConfirmedProcessInstanceOperatePublication,
   ): Promise<void>;
 }
 

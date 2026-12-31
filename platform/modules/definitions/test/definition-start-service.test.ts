@@ -37,6 +37,7 @@ import type {
   NewDefinitionMetadata,
 } from "@bpmn-lean/platform-definitions";
 import { serializeDefinitionVersionStartCommand } from "@bpmn-lean/platform-contracts";
+import type { DefinitionVersionStartCommand } from "@bpmn-lean/platform-contracts";
 import { testDeployment } from "./support/direct-start-host.ts";
 
 const encoder = new TextEncoder();
@@ -86,6 +87,45 @@ test("starts the exact requested stored version instead of the latest version", 
       definition: versionOne,
     },
   });
+});
+
+test("a start names its business key to the engine and to Operate alone, and a repeat with another key is a conflict", async () => {
+  const bytes = encoder.encode("exact-source");
+  const stored = definition(1, "source-v1", "3".repeat(64), bytes);
+  const fixture = createFixture([stored], new Map([[stored.source.sha256, bytes]]));
+  const start = async (command: DefinitionVersionStartCommand) =>
+    await fixture.service.start({ processId: "Process_A", version: 1, startId: "start" }, command);
+  const started = await start({ initialVariables: [], businessKey: "4711" });
+  assert.equal(started.status, DefinitionVersionStartStatus.Started);
+  assert.equal(fixture.startCalls[0]?.businessKey, "4711");
+  const { instance, locator } = (await fixture.starts.get("instance-1"))!;
+  assert.deepEqual(fixture.delivered, { operate: [{ instance, locator, businessKey: "4711" }], work: [{ instance, locator }] });
+  const repeated = await start({ initialVariables: [], businessKey: "4711" });
+  assert.deepEqual([repeated.status, "created" in repeated && repeated.created], [DefinitionVersionStartStatus.Started, false]);
+  for (const other of [{ initialVariables: [], businessKey: "4712" }, emptyStartCommand]) {
+    assert.equal((await start(other)).status, DefinitionVersionStartStatus.Conflict);
+  }
+});
+
+test("a repeat of a start stored before there were business keys is still answered with its instance, its values compared", async () => {
+  const bytes = encoder.encode("exact-source");
+  const stored = definition(1, "source-v1", "3".repeat(64), bytes);
+  const fixture = createFixture([stored], new Map([[stored.source.sha256, bytes]]));
+  await fixture.starts.reserveDirect({
+    instance: { processInstanceId: "instance-1", definition: stored }, locator: "earlier-locator",
+    intent: { protocol: "bpmn-kernel-direct-start", intentSha256: "e".repeat(64) },
+    startCommandBytes: encoder.encode('{"initialVariables":[{"name":"item","value":{"kind":"string","value":"contract"}}]}'),
+  });
+  for (const state of ["starting", "confirmed"] as const) {
+    await fixture.starts.compareAndSetState((await fixture.starts.get("instance-1"))!, state);
+  }
+  const result = await fixture.service.start({ processId: "Process_A", version: 1, startId: "start" },
+    { initialVariables: [{ name: "item", value: { kind: "string", value: "contract" } }] });
+  assert.deepEqual(result, {
+    status: DefinitionVersionStartStatus.Started, created: false, contentCompared: true,
+    instance: { processInstanceId: "instance-1", definition: stored },
+  });
+  assert.deepEqual(fixture.startCalls, []);
 });
 
 test("returns not found without reading artifacts or starting", async () => {
@@ -443,11 +483,14 @@ function createFixture(
   startCalls: DefinitionVersionStartRequest[];
   startEntered: Promise<void>;
   starts: InMemoryConfirmedProcessInstanceRepository;
+  /** What each subscriber got of a confirmed instance. */
+  delivered: Readonly<Record<"operate" | "work", unknown[]>>;
   /** The intents the engine was asked to make ready or to describe. */
   intentsAsked: string[];
 }> {
   const starts = new InMemoryConfirmedProcessInstanceRepository();
   const intentsAsked: string[] = [];
+  const delivered: Record<"operate" | "work", unknown[]> = { operate: [], work: [] };
   const repositoryReferences: DefinitionReference[] = [];
   const repository: DefinitionRepository = {
     allocateNext: async (_metadata: NewDefinitionMetadata) => {
@@ -595,11 +638,12 @@ function createFixture(
     new ConfirmedProcessInstancePublicationService({
       reportFailure: () => undefined,
       repository: starts,
-      operate: { recordConfirmedProcessInstance: async () => undefined },
-      work: { recordConfirmedProcessInstance: async () => undefined },
+      operate: { recordConfirmedProcessInstance: async (publication) => { delivered.operate.push(publication); } },
+      work: { recordConfirmedProcessInstance: async (publication) => { delivered.work.push(publication); } },
     }),
   );
   return {
+    delivered,
     artifactGets,
     startReferences,
     repositoryReferences,

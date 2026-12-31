@@ -7,6 +7,7 @@ import {
   ConfirmedProcessInstanceState,
 } from "./confirmed-process-instance-contracts.js";
 import type {
+  ConfirmedProcessInstanceOperatePublication,
   ConfirmedProcessInstancePublication,
   ConfirmedProcessInstanceRecord,
 } from "./confirmed-process-instance-contracts.js";
@@ -25,20 +26,20 @@ import {
 import type {
   PostgresqlDefinitionsRecoveryStepResult,
 } from "./postgresql-definitions-recovery-step.js";
-import { sameConfirmedRecord } from "./confirmed-process-instance-values.js";
+import { operatePublication, sameConfirmedRecord } from "./confirmed-process-instance-values.js";
 import { readConfirmedRecoveryRecord } from "./postgresql-confirmed-process-instance-recovery-storage.js";
 import { encodePostgresqlText } from "./postgresql-definition-values.js";
 
-export type PostgresqlConfirmedRegistrationSubscriber = Readonly<{
+export type PostgresqlConfirmedRegistrationSubscriber<Publication = ConfirmedProcessInstancePublication> = Readonly<{
   recordConfirmedProcessInstance: (
     session: PostgresqlSession,
-    publication: ConfirmedProcessInstancePublication,
+    publication: Publication,
   ) => Promise<void>;
 }>;
 
 export type PostgresqlConfirmedRegistrationRecoveryStepOptions = Readonly<{
   runtime: PostgresqlRuntime;
-  operate: PostgresqlConfirmedRegistrationSubscriber;
+  operate: PostgresqlConfirmedRegistrationSubscriber<ConfirmedProcessInstanceOperatePublication>;
   work: PostgresqlConfirmedRegistrationSubscriber;
 }>;
 
@@ -102,20 +103,16 @@ export class PostgresqlConfirmedRegistrationRecoveryStep {
       true,
     );
     if (current === null || !sameConfirmedRecord(current, expected)) return;
-    const publication = {
-      instance: structuredClone(expected.instance),
-      locator: expected.locator,
-    };
     if (expected.operatePending) {
       await this.#options.operate.recordConfirmedProcessInstance(
         session,
-        structuredClone(publication),
+        operatePublication(expected),
       );
     }
     if (expected.workPending) {
       await this.#options.work.recordConfirmedProcessInstance(
         session,
-        structuredClone(publication),
+        { instance: structuredClone(expected.instance), locator: expected.locator },
       );
     }
     const result = await session.query({
