@@ -3,16 +3,19 @@ import { after, before, test } from "node:test";
 
 import { maximumNamedStoppedInstances } from "@bpmn-lean/platform-contracts";
 import type { CurrentCommittedExecution } from "@bpmn-lean/platform-contracts";
-import { ExecutionPublicationProjectionStatus, PostgresqlProcessInstanceRepository, readPostgresqlStoppedInstances, stoppedInstancesPosition } from "@bpmn-lean/platform-operate";
+import {
+  createEmptyExecutionPublicationProjection, ExecutionPublicationProjectionStatus, PostgresqlProcessInstanceRepository, projectionIdentityFromRegistration, readPostgresqlStoppedInstances,
+  stoppedInstancesPosition,
+} from "@bpmn-lean/platform-operate";
 import type { StoppedInstancesPosition, StoppedInstancesReading } from "@bpmn-lean/platform-operate";
-
-import { createEmptyExecutionPublicationProjection, projectionIdentityFromRegistration } from "../../src/execution-publication-projection.ts";
-import { writeExecutionPublicationHeader } from "../../src/execution-publication-storage.ts";
 
 import { completedPage, current, firstPage, headOnlyPage, pageOf, registration } from "../execution-publication-fixture.ts";
 import { occurrenceFirstPage, occurrenceSecondPage } from "../flow-node-occurrence-fixture.ts";
 import { createOperateTestRuntime, migrateOperateDatabase, resetOperateDatabase } from "./postgresql-operate-test-support.ts";
 import { observeExecution, observeOccurrence } from "./postgresql-projection-fixture.ts";
+
+const { writeExecutionPublicationHeader } = await import(new URL("../../dist/execution-publication-storage.js", import.meta.url).href) as
+  typeof import("../../src/execution-publication-storage.ts");
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
 
