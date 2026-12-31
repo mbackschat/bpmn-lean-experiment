@@ -176,9 +176,6 @@ export type IncidentActionOutcomeResult =
 
 export interface IncidentActionRepository {
   get(actionId: string): Promise<StoredIncidentAction | null>;
-  getReservedAuditDelivery(
-    binding: IncidentActionBinding,
-  ): Promise<Readonly<{ kind: "pending" | "acknowledged" }>>;
   reserve(
     binding: IncidentActionBinding,
     audit: IncidentAuditEvent,

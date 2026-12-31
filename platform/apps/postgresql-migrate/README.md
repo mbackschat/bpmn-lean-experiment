@@ -376,6 +376,10 @@ The Incidents page now names the steps whose service is called again and again [
 
 `PUT` of a start, and `PUT` and `GET` of a Message start, that get no answer within 30 seconds are answered 503 `startUndecided` with `Retry-After`. They were 500 `internalFailure` before, whose message said that the start may still take effect. The same request again cannot start a second instance, so a program should send it again after the seconds of `Retry-After`. No migration belongs to it.
 
+### Actions that waited for the action history
+
+With a shared database an earlier version kept back every Retry, step Cancel, release of a held step and cancellation of an instance behind [an audit event that it could not read](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#if-a-single-record-cannot-be-read); the first recovery Worker of this version sends them all at once, and a cancellation then ends its instance, also when somebody has repaired it meanwhile. No migration belongs to it.
+
 ## Tests
 
 The ordinary package loop is database-free:

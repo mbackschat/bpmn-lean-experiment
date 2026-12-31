@@ -37,7 +37,6 @@ export type IncidentActionApiErrorCode =
   | typeof PublicApiErrorCode.Forbidden
   | typeof PublicApiErrorCode.NotFound
   | typeof PublicApiErrorCode.IncidentSnapshotUnavailable
-  | typeof PublicApiErrorCode.OperatorNeeded
   | typeof PublicApiErrorCode.InternalFailure;
 
 export const IncidentActionApiErrorCodes = [
@@ -49,7 +48,6 @@ export const IncidentActionApiErrorCodes = [
   PublicApiErrorCode.Forbidden,
   PublicApiErrorCode.NotFound,
   PublicApiErrorCode.IncidentSnapshotUnavailable,
-  PublicApiErrorCode.OperatorNeeded,
   PublicApiErrorCode.InternalFailure,
 ] as const satisfies readonly IncidentActionApiErrorCode[];
 

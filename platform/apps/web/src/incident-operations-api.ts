@@ -291,7 +291,6 @@ const actionErrorStatus: ErrorStatus = {
   forbidden: 403,
   notFound: 404,
   incidentSnapshotUnavailable: 503,
-  operatorNeeded: 503,
   internalFailure: 500,
 };
 /** Also that of the failing instances and of the history losses. */

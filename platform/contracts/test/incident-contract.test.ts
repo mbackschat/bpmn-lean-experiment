@@ -388,7 +388,6 @@ test("keeps exact route error subsets, and takes every sentence with a code of t
     "forbidden",
     "notFound",
     "incidentSnapshotUnavailable",
-    "operatorNeeded",
     "internalFailure",
   ]);
   assert.deepEqual(IncidentAuditApiErrorCodes, [

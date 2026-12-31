@@ -130,7 +130,6 @@ const answers = {
   forbidden: { status: 403, firstSubmission: "refused" },
   notFound: { status: 404, firstSubmission: "refused" },
   incidentSnapshotUnavailable: { status: 503, firstSubmission: "refused" },
-  operatorNeeded: { status: 503, firstSubmission: "refused" },
   internalFailure: { status: 500, firstSubmission: "uncertain" },
 } as const satisfies Record<
   IncidentActionApiErrorCode,
@@ -277,10 +276,6 @@ test("a refusal says that nothing was sent, why, and what the operator can do", 
   assert.equal(
     message("incidentSnapshotUnavailable"),
     "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason.",
-  );
-  assert.equal(
-    message("operatorNeeded"),
-    "Cancel Process was refused, and this submission sent nothing to the Process. The server's reason. Choose the action again once the platform can read the event.",
   );
   assert.equal(
     message("invalidRequest"),

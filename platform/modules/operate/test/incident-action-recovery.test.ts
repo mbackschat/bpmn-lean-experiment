@@ -23,6 +23,7 @@ import type {
   IncidentAuditOutboxItem,
   StoredIncidentAction,
 } from "@bpmn-lean/platform-operate";
+import { isUnreadableAuditEvent } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 
 import {
@@ -51,23 +52,13 @@ test("lease loss before apply leaves an acknowledged reserved action unchanged",
   });
 });
 
-test("advances reserved and outcome states only through separate apply callbacks", async () => {
+test("advances reserved and outcome states only through separate apply callbacks, before its request is in the action history", async () => {
   await withStore(async ({ processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
     const binding = incidentBinding("reserved-action");
     await incidents.reserve(binding, incidentAudit(binding, "reserved"));
     const fixture = recoveryFixture(processes, incidents);
 
-    const waiting = await fixture.reconciliation.reconcileAction(binding.actionId, attempt);
-    if (waiting.kind !== "undecided") assert.fail(waiting.kind);
-    assert.equal(waiting.cause, null);
-    const before = await incidents.get(binding.actionId);
-    await waiting.apply(unusedSession);
-    assert.deepEqual(await incidents.get(binding.actionId), before);
-    assert.equal(fixture.gatewayCalls.length, 0);
-    assert.equal(fixture.delivered.length, 0);
-
-    assert.equal(await fixture.outbox.reconcileBatch(1), 1);
     const submission = await fixture.reconciliation.reconcileAction(binding.actionId, attempt);
     if (submission.kind !== "submission") assert.fail("submission was not prepared");
     assert.equal((await incidents.get(binding.actionId))?.state, "reserved");
@@ -80,49 +71,64 @@ test("advances reserved and outcome states only through separate apply callbacks
     if (outcome.kind !== "complete") assert.fail("outcome was not prepared");
     assert.equal(fixture.gatewayCalls.length, 1);
     assert.equal((await incidents.get(binding.actionId))?.state, "submitting");
-    assert.deepEqual(await incidents.listUndeliveredAuditEvents(), []);
     await outcome.apply(unusedSession);
     assert.deepEqual(await incidents.get(binding.actionId), {
       binding,
       state: "committed",
       result: committed(binding),
     });
-    assert.deepEqual(fixture.delivered.map(({ event }) => event.outcome), ["reserved"]);
-    assert.deepEqual(
-      (await incidents.listUndeliveredAuditEvents()).map(({ event }) => event.outcome),
-      ["committed"],
-    );
+    assert.equal(fixture.delivered.length, 0);
+    await fixture.outbox.reconcileAll();
+    assert.deepEqual(fixture.delivered.map(({ event }) => event.outcome), ["reserved", "committed"]);
   });
 });
 
-test("defers an indeterminate action when its reserved audit is pending again", async () => {
+for (const state of ["reserved", "submitting", "indeterminate"] as const) test(`an action that is ${state} is sent although the event of its own request cannot be read, and the history gets both once it can`, async () => {
   await withStore(async ({ databaseFile, processes, incidents }) => {
     await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
-    const binding = incidentBinding("indeterminate-action");
+    const binding = incidentBinding("action");
     await incidents.reserve(binding, incidentAudit(binding, "reserved"));
-    await incidents.acknowledgeAuditEvent(incidentAudit(binding, "reserved").eventId);
-    await incidents.beginSubmission(binding.actionId, binding);
-    const result = indeterminate(binding);
-    await incidents.recordOutcome(binding, result, incidentAudit(binding, "indeterminate"));
-    const database = new DatabaseSync(databaseFile);
-    try {
-      database.prepare(`
-        UPDATE incident_action_audit_outbox SET delivered = 0
-        WHERE action_id = ? AND action_outcome = 'reserved'
-      `).run(binding.actionId);
-    } finally {
+    if (state !== "reserved") await incidents.beginSubmission(binding.actionId, binding);
+    if (state === "indeterminate") await incidents.recordOutcome(binding, indeterminate(binding), incidentAudit(binding, "indeterminate"));
+    const swap = (from: string, to: string) => {
+      const database = new DatabaseSync(databaseFile);
+      database.prepare("UPDATE incident_action_audit_outbox SET event_json = replace(event_json, ?, ?) WHERE ordinal = 1").run(from, to);
       database.close();
-    }
+    };
+    swap("{", "[");
     const fixture = recoveryFixture(processes, incidents);
+    let step = await fixture.reconciliation.reconcileAction(binding.actionId, attempt);
+    if (step.kind === "submission") {
+      await step.apply(unusedSession);
+      step = await step.continue();
+    }
+    if (step.kind !== "complete") assert.fail(step.kind);
+    await step.apply(unusedSession);
+    assert.deepEqual([(await incidents.get(binding.actionId))?.state, fixture.gatewayCalls.length], ["committed", 1]);
+    await assert.rejects(fixture.outbox.reconcileAll(), isUnreadableAuditEvent);
+    assert.equal(fixture.delivered.length, 0, "nothing is passed over");
+    swap("[", "{");
+    await fixture.outbox.reconcileAll();
+    assert.deepEqual(fixture.delivered.map(({ event }) => event.outcome), ["reserved", ...state === "indeterminate" ? ["indeterminate"] : [], "committed"]);
+  });
+});
 
-    const waiting = await fixture.reconciliation.reconcileAction(binding.actionId, attempt);
-    if (waiting.kind !== "undecided") assert.fail(waiting.kind);
-    assert.equal(waiting.cause, null);
-    const before = await incidents.get(binding.actionId);
-    await waiting.apply(unusedSession);
-    assert.deepEqual(await incidents.get(binding.actionId), before);
-    assert.equal(fixture.gatewayCalls.length, 0);
-    assert.deepEqual(fixture.delivered, []);
+test("a local start sends the open actions although no event can be delivered behind one that cannot be read", async () => {
+  await withStore(async ({ databaseFile, processes, incidents }) => {
+    await processes.recordConfirmed(processPublication("incident-instance", "Incident_Process"));
+    const actions = ["first", "second"];
+    for (const actionId of actions) {
+      const binding = incidentBinding(actionId);
+      await incidents.reserve(binding, incidentAudit(binding, "reserved"));
+      await incidents.beginSubmission(actionId, binding);
+    }
+    const database = new DatabaseSync(databaseFile);
+    database.exec("UPDATE incident_action_audit_outbox SET event_json = '{' WHERE ordinal = 1");
+    database.close();
+    const fixture = recoveryFixture(processes, incidents);
+    await fixture.reconciliation.reconcileAll({ reportFailure: (error) => assert.fail(error as Error) });
+    for (const actionId of actions) assert.equal((await incidents.get(actionId))?.state, "committed", actionId);
+    assert.equal(fixture.delivered.length, 0, "nothing is passed over");
   });
 });
 
@@ -587,10 +593,6 @@ function sqliteRecovery(
     applyRecoverySubmission: async (_session, expected) => {
       const current = await requireExpected(incidents, expected);
       if (current === null || current.state !== expected.state) return false;
-      assert.deepEqual(
-        await incidents.getReservedAuditDelivery(expected.binding),
-        { kind: "acknowledged" },
-      );
       const applied = await incidents.beginSubmission(
         expected.binding.actionId,
         expected.binding,

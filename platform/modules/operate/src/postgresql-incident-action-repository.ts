@@ -91,12 +91,6 @@ export class PostgresqlIncidentActionRepository
     return row === undefined ? null : decodeActionRow(row);
   }
 
-  async getReservedAuditDelivery(
-    bindingValue: IncidentActionBinding,
-  ): Promise<Readonly<{ kind: "pending" | "acknowledged" }>> {
-    return queryReservedAuditDelivery(this.#runtime, snapshotActionBinding(bindingValue));
-  }
-
   async applyRecoverySubmission(
     session: PostgresqlSession, expectedValue: StoredIncidentAction,
   ): Promise<boolean> {
@@ -518,36 +512,6 @@ async function findRetainedAudit(
   return retained;
 }
 
-function decodeReservedAuditDelivery(
-  row: PostgresqlRow, binding: IncidentActionBinding,
-): Readonly<{ kind: "pending" | "acknowledged" }> {
-  try {
-    const item = decodePostgresqlIncidentAuditItem(row);
-    requireAuditMatches(item.event, binding, "reserved");
-    return row.delivered === true ? { kind: "acknowledged" } : { kind: "pending" };
-  } catch (error: unknown) {
-    if (error instanceof OperateIncidentStoredValueError) throw error;
-    throw new OperateIncidentStoredValueError(error);
-  }
-}
-
-async function queryReservedAuditDelivery(
-  session: PostgresqlSession, binding: IncidentActionBinding,
-): Promise<Readonly<{ kind: "pending" | "acknowledged" }>> {
-  const row = (await session.query({
-    text: `
-      SELECT ordinal, event_id, action_id, action_outcome, event_json, delivered
-      FROM bpmn_platform.operate_incident_action_audit_outbox
-      WHERE action_id = $1 AND action_outcome = 'reserved'
-    `,
-    values: [encodePostgresqlByteText(binding.actionId)],
-  })).rows[0];
-  if (row === undefined) {
-    throw new OperateIncidentIntegrityError(`incident action ${binding.actionId} has no reserved audit`);
-  }
-  return decodeReservedAuditDelivery(row, binding);
-}
-
 function sameLogicalAudit(
   left: IncidentAuditEvent,
   right: IncidentAuditEvent,
@@ -560,7 +524,6 @@ function sameLogicalAudit(
 const incidentRecoveryStorage = {
   loadForUpdate: async (session: PostgresqlSession, actionId: string) =>
     await selectAction(session, encodePostgresqlByteText(actionId), true),
-  getReservedAuditDelivery: queryReservedAuditDelivery,
   recordOutbox,
   requireAuditMatches,
 };

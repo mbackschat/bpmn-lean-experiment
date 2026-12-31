@@ -47,9 +47,6 @@ export async function submitCancellation(operation: Pick<IncidentActionOperation
     if (cause instanceof IncidentOperationsApiError && cause.status === 404 && cause.code === "notFound") {
       return known("This platform no longer knows the instance or this cancellation, and sends nothing any more. The cancellation may have been sent before. Search for the instance again.", "error", "known");
     }
-    if (cause instanceof IncidentOperationsApiError && cause.status === 503 && cause.code === "operatorNeeded") {
-      return uncertain(`${cause.message} If the cancellation was recorded before, the platform goes on sending it only once it can read the event`);
-    }
     const reason = cause instanceof IncidentOperationsApiError ? "The server answered without an outcome." : "No usable answer arrived.";
     return uncertain(`${reason} If the cancellation was recorded and nothing stands in its way, the platform goes on sending it by itself`);
   }
@@ -101,12 +98,10 @@ function uncertain(sending: string): InstanceCancellationNotice {
   };
 }
 
-function refusalAdvice({ code, reason }: IncidentActionRefusal): string {
+function refusalAdvice({ code }: IncidentActionRefusal): string {
   switch (code) {
     case "forbidden":
       return "You may not cancel this instance. Ask someone who may operate it.";
-    case "operatorNeeded":
-      return `${reason} Cancel again once the platform can read the event.`;
     default:
       return "Reload the page before you cancel again.";
   }

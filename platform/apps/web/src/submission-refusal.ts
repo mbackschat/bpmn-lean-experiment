@@ -38,8 +38,8 @@ export function refusesSubmission(
 }
 
 /**
- * `refusesSubmission` for an action on a task or an incident. There `operatorNeeded` is answered before anything is stored, unlike to a
- * start, which may be stored all the same.
+ * `refusesSubmission` for an action on a task. There `operatorNeeded` is answered before anything is stored, unlike to a start, which may be
+ * stored all the same.
  */
 export function refusesAction(error: Readonly<{ status: number; code: PublicApiErrorCatalogCode }>, submittedBefore: boolean): boolean {
   return refusesSubmission(error, submittedBefore) || (!submittedBefore && error.code === "operatorNeeded" && error.status === 503);

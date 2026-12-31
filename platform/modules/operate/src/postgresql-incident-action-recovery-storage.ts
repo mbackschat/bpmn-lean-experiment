@@ -21,10 +21,6 @@ export type PostgresqlIncidentActionRecoveryStorage = Readonly<{
     session: PostgresqlSession,
     actionId: string,
   ) => Promise<StoredIncidentAction | null>;
-  getReservedAuditDelivery: (
-    session: PostgresqlSession,
-    binding: IncidentActionBinding,
-  ) => Promise<Readonly<{ kind: "pending" | "acknowledged" }>>;
   recordOutbox: (
     session: PostgresqlSession,
     audit: IncidentAuditEvent,
@@ -56,15 +52,6 @@ export async function applyPostgresqlIncidentRecoverySubmission(
     current.state !== expected.state ||
     !sameJson(current.result, expected.result)
   ) return false;
-  const audit = await storage.getReservedAuditDelivery(
-    session,
-    expected.binding,
-  );
-  if (audit.kind !== "acknowledged") {
-    throw new OperateIncidentIntegrityError(
-      "reserved audit lost acknowledgement before recovery",
-    );
-  }
   const updated = await session.query({
     text: `
       UPDATE bpmn_platform.operate_incident_actions

@@ -21,6 +21,7 @@ import { answerWithinAttempt, guardedFailureReport } from "@bpmn-lean/platform-r
 import type { FailureReport, RecoveryCause, RecoveryHandlerContext } from "@bpmn-lean/platform-recovery-runtime";
 import { OperateIncidentIntegrityError } from "./incident-contracts.js";
 import type { IncidentAggregationService } from "./incident-aggregation-service.js";
+import { deliverReadableEvents } from "./incident-audit-outbox-service.js";
 import type { IncidentActionAuditOutboxService } from "./incident-audit-outbox-service.js";
 import type { PublishedInteraction } from "./incident-subjects.js";
 import {
@@ -89,7 +90,7 @@ type IncidentMutationSuccess = Extract<IncidentMutationResult, { kind: "result" 
 
 const unknownInstance = "unknownInstance";
 
-/** Coordinates durable exact binding, reserved-audit delivery, and Product 1 submission. */
+/** Coordinates the durable exact binding of an action with its audit event, the delivery of the events in local mode, and Product 1 submission. */
 export class IncidentMutationService {
   readonly #options: IncidentMutationServiceOptions;
   readonly #reportFailure: FailureReport;
@@ -188,7 +189,7 @@ export class IncidentMutationService {
   async #deliverImmediately(): Promise<void> {
     switch (this.#options.deliveryMode ?? IncidentMutationDeliveryMode.Immediate) {
       case IncidentMutationDeliveryMode.Immediate:
-        await this.#options.outbox.reconcileAll();
+        await deliverReadableEvents(this.#options.outbox);
         return;
       case IncidentMutationDeliveryMode.BackgroundRecovery:
         return;
@@ -197,7 +198,7 @@ export class IncidentMutationService {
 
   /** Replays only already-bound submitting or indeterminate work after restart. */
   async reconcileRetained(actionId: string): Promise<IncidentMutationResult> {
-    await this.#options.outbox.reconcileAll();
+    await deliverReadableEvents(this.#options.outbox);
     return this.#advance(actionId);
   }
 
@@ -230,50 +231,40 @@ export class IncidentMutationService {
       case "indeterminate":
         break;
     }
-    const audit = await this.#options.repository.getReservedAuditDelivery(
-      retained.binding,
-    );
-    switch (audit.kind) {
-      case "pending":
-        // The action goes to the engine only once its request is in the action history.
-        return { kind: "undecided", apply: async () => undefined, cause: null };
-      case "acknowledged": {
-        const recovery = this.#requireRecovery();
-        switch (retained.state) {
-          case "reserved":
-          case "indeterminate": {
-            let moved = false;
-            return {
-              kind: "submission",
-              apply: async (session) => {
-                moved = await recovery.applyRecoverySubmission(session, retained);
-              },
-              continue: () => this.#prepareRecovery(
-                actionId,
-                attempt,
-                moved && retained.state === "reserved" ? EarlierSubmission.None : EarlierSubmission.Uncertain,
-              ),
-            };
-          }
-          case "submitting": {
-            const { result, cause } = await this.#requestOutcome(retained.binding, earlier, attempt);
-            const auditEvent = snapshotAuditEvent(
-              this.#audit(retained.binding, result.state),
+    const recovery = this.#requireRecovery();
+    switch (retained.state) {
+      case "reserved":
+      case "indeterminate": {
+        let moved = false;
+        return {
+          kind: "submission",
+          apply: async (session) => {
+            moved = await recovery.applyRecoverySubmission(session, retained);
+          },
+          continue: () => this.#prepareRecovery(
+            actionId,
+            attempt,
+            moved && retained.state === "reserved" ? EarlierSubmission.None : EarlierSubmission.Uncertain,
+          ),
+        };
+      }
+      case "submitting": {
+        const { result, cause } = await this.#requestOutcome(retained.binding, earlier, attempt);
+        const auditEvent = snapshotAuditEvent(
+          this.#audit(retained.binding, result.state),
+        );
+        return {
+          kind: result.state === "indeterminate" ? "undecided" : "complete",
+          cause,
+          apply: async (session) => {
+            await recovery.applyRecoveryOutcome(
+              session,
+              retained,
+              result,
+              auditEvent,
             );
-            return {
-              kind: result.state === "indeterminate" ? "undecided" : "complete",
-              cause,
-              apply: async (session) => {
-                await recovery.applyRecoveryOutcome(
-                  session,
-                  retained,
-                  result,
-                  auditEvent,
-                );
-              },
-            };
-          }
-        }
+          },
+        };
       }
     }
   }
@@ -340,7 +331,7 @@ export class IncidentMutationService {
       result,
       this.#audit(binding, result.state),
     );
-    await this.#options.outbox.reconcileAll();
+    await deliverReadableEvents(this.#options.outbox);
     switch (recorded.kind) {
       case "conflict":
         throw new OperateIncidentIntegrityError("incident action outcome conflicted");
