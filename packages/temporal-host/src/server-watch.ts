@@ -1,0 +1,92 @@
+/**
+ * Tells a Temporal that is away from one that is slow, for a question that has no answer yet. The question itself cannot: a
+ * Query waits for a Worker, and that of a closed Run takes up to 13.4 s (`earlier-runs.ts`), while the SDK sets no deadline
+ * and repeats an unreachable server's request ten times over about 19 s (SDK 1.27.0, `grpc-retry.js`; measured 2026-12-31). So the
+ * server is asked a second one, which it answers by itself and at once, and only its silence to both ends the first.
+ */
+import { isGrpcServiceError, type Client } from "@temporalio/client";
+
+import { sendingBefore, sendingForAll, sendingOnce, sendingUntil, unreachableMs } from "./send-limit.js";
+
+/** How long a question goes unanswered before the server is looked for, and again after each look that found it. */
+const quietMs = 2_000;
+
+/** The pause before the next look where nobody could be reached. The SDK's own repeats would go on after the question is over. */
+const againMs = 500;
+
+enum Found {
+  /** It answered, a refusal included. */
+  There,
+  /** It took the request and gave no answer for the rest of `unreachableMs`. */
+  Silent,
+  /** The connection could not reach it, which may be over at once. */
+  Unreachable,
+}
+
+/** The gRPC statuses DEADLINE_EXCEEDED and UNAVAILABLE ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)); every other one is the server's. */
+const foundByCode: Readonly<Record<number, Found>> = { 4: Found.Silent, 14: Found.Unreachable };
+
+/** Temporal answered nothing for `unreachableMs`. What it was asked may still arrive. */
+export class TemporalAwayError extends Error {
+  override readonly name = "TemporalAwayError";
+
+  constructor() {
+    super(`Temporal has given no answer of any kind for ${String(unreachableMs / 1_000)} seconds`);
+  }
+}
+
+export class ServerWatch {
+  #look: Promise<Found> | null = null;
+
+  constructor(private readonly client: Client) {}
+
+  /**
+   * What `ask` answers, however many requests and however long that takes, as long as the server is there. It only reads: once
+   * it is given up nothing more of it is sent, but the request under way may go on until the connection ends it.
+   */
+  async whileThere<T>(ask: () => Promise<T>): Promise<T> {
+    const over = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const gone = new Promise<never>((_resolve, reject) => {
+      let signEpochMs = Date.now();
+      const lookIn = (ms: number): void => {
+        timer = setTimeout(() => {
+          void this.#lookForServer().then((found) => {
+            if (over.signal.aborted) return;
+            if (found === Found.There) {
+              signEpochMs = Date.now();
+              lookIn(quietMs);
+            } else if (found === Found.Silent || Date.now() >= signEpochMs + unreachableMs) {
+              reject(new TemporalAwayError());
+            } else {
+              lookIn(againMs);
+            }
+          });
+        }, ms);
+        // The question under way is what keeps a process alive.
+        timer.unref();
+      };
+      lookIn(quietMs);
+    });
+    try {
+      return await Promise.race([sendingUntil(over.signal, ask), gone]);
+    } finally {
+      over.abort();
+      clearTimeout(timer);
+    }
+  }
+
+  /** Any number of callers share one look. */
+  #lookForServer(): Promise<Found> {
+    return this.#look ??= sendingForAll(async () => {
+      try {
+        await sendingOnce(() => sendingBefore(Date.now() + unreachableMs - quietMs, () => this.client.workflowService.getSystemInfo({})));
+        return Found.There;
+      } catch (error) {
+        return isGrpcServiceError(error) ? foundByCode[error.code] ?? Found.There : Found.There;
+      } finally {
+        this.#look = null;
+      }
+    });
+  }
+}
