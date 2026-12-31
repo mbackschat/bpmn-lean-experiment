@@ -155,6 +155,22 @@ An engine Worker runs the Scripts of the models in up to four processes beside i
 
 **A Script has 8 seconds to end when its Worker stops.** That fits the 10 seconds Docker gives a container without `stop_grace_period`, as the evaluation distribution's `bpmn-worker` is. A shorter time loses nothing, but the Script is repeated only after a minute.
 
+### An engine Worker that hangs
+
+An engine Worker can hang: its process lives, but does nothing any more. It may go on taking work from Temporal then, and what it took is given to another Worker only once the time for it is over. So everything can be slow until it is restarted, also with a second Worker, and with one Worker alone everything stands.
+
+**How to see it.** The evaluation distribution's `bpmn-worker` answers no request on its health port any more, and `docker compose ps` shows it as `unhealthy` after about two and a half minutes (30 failed checks, calculated from [compose.yaml](../compose.yaml)). That word alone does not say that it hangs, since the check asks `/readyz`, which also fails while Temporal is away and while no process for Scripts can be started:
+
+- `GET /healthz` tells whether the Worker itself runs: 204 if so, 503 if not, and no answer if it hangs.
+- `GET /readyz` tells besides whether it reaches its namespace at Temporal and can start a process for Scripts.
+
+**What to do.** If it is `unhealthy` for more than a few minutes while `temporal` is `healthy`, and its log names no other cause, run `docker compose restart bpmn-worker`. Nothing is lost by that: Temporal repeats what was under way. Docker's restart policy [acts when a container stops](https://docs.docker.com/engine/containers/start-containers-automatically/); its documentation names no restart for `unhealthy`, so restart it yourself.
+
+**With Kubernetes** a liveness probe decides when a container is restarted, and a failed readiness probe only marks it as not ready ([Kubernetes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/)). Two things matter here:
+
+- **Ask `/healthz` for liveness, never `/readyz`.** Otherwise each outage of Temporal restarts healthy Workers again and again.
+- **Use an `exec` probe,** a command in the container that ends with 0 when all is well. The health port listens on the container's own `127.0.0.1` alone, so an HTTP probe from outside does not reach it. The check in [compose.yaml](../compose.yaml) is such a command; write `/healthz` in place of `/readyz`.
+
 ## Public contracts
 
 `platform/contracts/` owns the transport-visible request, response, error, pagination, cursor, and event shapes of the public platform API. It contains no service implementation and no BPMN interpretation. Its deeply immutable shapes use the type-only `@bpmn-lean/contract-types` package, the sole neutral package shared by products 1 and 2. A later OpenAPI description, typed SDK, or event-subscription contract belongs here or is generated from this owner.
