@@ -124,6 +124,18 @@ for (const [host, hosts] of [["in memory", inMemory], ["over Temporal", overTemp
   });
 }
 
+test("a chain without a population hands its Signals to nobody, so none is too large there", async () => {
+  const { processes, ask } = inMemory(external);
+  const program = await thrower();
+  const start = { kind: "start", commandId: "start", instanceId: "S", variables: [] };
+  assert.equal((await ask(() => processes.start({ workflowId: "alone", program, config: external, start }))).outcome, "committed");
+  for (const id of ["T1", "T2"]) {
+    const { outcome, code } = await ask(() => processes.command("alone",
+      { ...completeTask(id, id, 1, texts(id, 4)) as Record<string, JsonValue>, occurrence: { processInstanceId: "S", elementId: id, activation: 1 } }));
+    assert.deepEqual([outcome, code], ["committed", null]);
+  }
+});
+
 test("what a throw is judged by is what its widest receiver is handed, to the byte, and no other receiver is handed more", async () => {
   const program = kernelPort.decodeProgram(await catching("Catch"));
   const frame = { port: kernelPort, populationPort, program, programBytes: 1, config: external, population: null };

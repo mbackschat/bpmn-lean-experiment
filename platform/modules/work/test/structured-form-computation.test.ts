@@ -12,8 +12,10 @@ import {
   projectStructuredCurrentFieldValues,
 } from "@bpmn-lean/platform-work";
 
-import { formValueVersion } from "../src/engine-form-value.ts";
-import { repeatsStructuredCompletion } from "../src/structured-form-computation.ts";
+const { formValueVersion } =
+  await import(new URL("../dist/engine-form-value.js", import.meta.url).href) as typeof import("../src/engine-form-value.ts");
+const { repeatsStructuredCompletion } =
+  await import(new URL("../dist/structured-form-computation.js", import.meta.url).href) as typeof import("../src/structured-form-computation.ts");
 
 const taskId = {
   processInstanceId: "expense-1",

@@ -13,7 +13,7 @@ import { holdReserveBytes } from "./held-steps.js";
 import { answeredInput, carriedInputs, inputLedgerReserveBytes, type RecordedInput } from "./input-ledger.js";
 import type { PopulationCarry, PopulationScope } from "./population-contract.js";
 import { distinctAddresses } from "./population-registry.js";
-import type { HostView, JsonValue, KernelPort, PopulationPort, ReachOutcome, StepRefusal, Wire } from "./port.js";
+import type { HostView, JsonValue, KernelPort, PopulationPort, ReachOutcome, StepRefusal } from "./port.js";
 import { appendJournal, lastBatchBytes, type PublicationCursor, type PublicationLog } from "./publication.js";
 
 /** What every candidate of one Run shares; `programBytes` is the wire program's, measured once. */
@@ -62,10 +62,14 @@ export type PopulationOrigin =
   | { readonly kind: InputOrigin.PopulationStart }
   | { readonly kind: InputOrigin.Delivery; readonly deliveryId: string };
 export type Origin = { readonly kind: InputOrigin.Chain } | PopulationOrigin;
+type CommittedReach = Extract<ReachOutcome, { readonly kind: "committed" }>;
 
-/** A candidate the host may commit with its view, appended log and carry, or why not; `capacity` marks a host refusal. */
+/**
+ * A candidate the host may commit with its view, appended log and carry, or why not; `capacity` marks a host refusal. A
+ * population input is answered with `answer`, the one `carry` holds for its repeat.
+ */
 export type Judged<S> =
-  | { readonly committed: true; readonly state: S; readonly view: HostView; readonly log: PublicationLog; readonly carry: HeldCarry }
+  | { readonly committed: true; readonly state: S; readonly view: HostView; readonly log: PublicationLog; readonly carry: HeldCarry; readonly answer: CommittedReach }
   | StepRefusal;
 
 /** A capacity refusal: no kernel verdict, so `unsupported`; a caller's Update is refused with it in its validator. */
@@ -102,26 +106,16 @@ export function answerIn({ deliveries, inputs }: Pick<PopulationCarry, "deliveri
   return deliveries.find(([known]) => known === id)?.[1] ?? answeredInput(inputs, id);
 }
 
-/** What the population is told of its input that left `state`: the Signals it threw, which its fan-out goes on with. */
-export function committedOutcome<P, S, I>(frame: ChainFrame<P, S, I>, state: S): ReachOutcome {
-  return reached(frame, state, frame.populationPort.intentsOf(frame.program, state));
-}
-
-function reached<P, S, I>(frame: ChainFrame<P, S, I>, state: S, intents: readonly Wire[]): ReachOutcome {
-  return { kind: "committed", instanceId: frame.populationPort.instanceIdOf(state), intents };
-}
-
-/** What a chain that held `held` holds once the input `commandId` of `origin` left `state` at `revision` with `intents` for the population. */
-function carryAfter<P, S, I>(frame: ChainFrame<P, S, I>, held: HeldCarry, origin: Origin, commandId: string, state: S, intents: readonly Wire[],
-  revision: number): HeldCarry {
+/** What a chain that held `held` holds once the input `commandId` of `origin` committed at `revision` with `answer`. */
+function carryAfter(held: HeldCarry, origin: Origin, commandId: string, answer: CommittedReach, revision: number): HeldCarry {
+  const { instanceId, intents } = answer;
   switch (origin.kind) {
     case InputOrigin.Chain:
-      return intents.length === 0 ? held : { ...held,
-        emits: [...held.emits, { revision, commandId, held: { instanceId: frame.populationPort.instanceIdOf(state), intents }, accepted: false }] };
+      return intents.length === 0 ? held : { ...held, emits: [...held.emits, { revision, commandId, held: { instanceId, intents }, accepted: false }] };
     case InputOrigin.PopulationStart:
-      return { ...held, startOutcome: reached(frame, state, intents) };
+      return { ...held, startOutcome: answer };
     case InputOrigin.Delivery:
-      return withDelivery(held, origin.deliveryId, reached(frame, state, intents));
+      return withDelivery(held, origin.deliveryId, answer);
   }
 }
 
@@ -211,8 +205,10 @@ export function successorCarry<P, S, I>(frame: ChainFrame<P, S, I>, stateBytes: 
 export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: PublicationLog, held: HeldCarry, origin: Origin,
   commandId: string, state: S, view: HostView): Judged<S> {
   const next = appendJournal(log, commandId, view.journal);
-  const intents = frame.population === null ? [] : frame.populationPort.intentsOf(frame.program, state);
-  const carry = carryAfter(frame, held, origin, commandId, state, intents, next.cursor.revision);
+  // What a caller's or the host's own input throws goes to the chain's population, if it has one. Whoever delivers or starts is told in any case.
+  const intents = origin.kind === InputOrigin.Chain && frame.population === null ? [] : frame.populationPort.intentsOf(frame.program, state);
+  const answer: CommittedReach = { kind: "committed", instanceId: frame.populationPort.instanceIdOf(state), intents };
+  const carry = carryAfter(held, origin, commandId, answer, next.cursor.revision);
   const registeredAddresses = frame.population === null || view.status !== running ? []
     : distinctAddresses(view.addresses ?? []) as unknown as JsonValue;
   const stateBytes = canonicalBytes(frame.port.encodeState(state));
@@ -233,5 +229,5 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
       holdReserveBytes(activityRequestBytes.length + timers)) +
       inputLedgerReserveBytes + haltReserveBytes,
   });
-  return refused === null ? { committed: true, state, view, log: next, carry } : capacityRefusal(refused);
+  return refused === null ? { committed: true, state, view, log: next, carry, answer } : capacityRefusal(refused);
 }
