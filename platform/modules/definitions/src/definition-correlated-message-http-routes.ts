@@ -92,6 +92,7 @@ export class DefinitionCorrelatedMessageHttpRoutes {
       });
       switch (result.status) {
         case DefinitionCorrelatedMessagePublishStatus.Resolved:
+          if ("cause" in result) this.#report(request, result.cause);
           return jsonResponse(200, result.publication);
         case DefinitionCorrelatedMessagePublishStatus.DefinitionNotFound:
           return notFound("The definition version was not found.");
@@ -119,13 +120,12 @@ export class DefinitionCorrelatedMessageHttpRoutes {
     if (error instanceof DefinitionCorrelatedMessageUnavailableError) {
       return correlationUnavailable();
     }
-    reportInternalFailure(
-      this.#reportInternalFailure,
-      "DefinitionCorrelatedMessageHttpRoutes",
-      request,
-      error,
-    );
+    this.#report(request, error);
     return internalFailure();
+  }
+
+  #report(request: Request, error: unknown): void {
+    reportInternalFailure(this.#reportInternalFailure, "DefinitionCorrelatedMessageHttpRoutes", request, error);
   }
 }
 

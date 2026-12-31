@@ -3,7 +3,8 @@ import upstreamBpmnDescriptor from "bpmn-moddle/resources/bpmn/json/bpmn.json" w
   type: "json",
 };
 
-import { layoutInventory } from "./layout-inventory.js";
+import { layoutInventory, processScopes } from "./layout-inventory.js";
+import { LayoutLimit, LayoutUnsupportedError } from "./layout-limit.js";
 
 import structuredFormModdle from "./bpmn-lean-structured-form-moddle.json" with {
   type: "json",
@@ -163,6 +164,14 @@ export function inventoryProcess(process: ModdleElement): ProcessInventory {
   };
 }
 
+const undrawnElements: ReadonlyMap<string, LayoutLimit> = new Map([
+  ["bpmn:CallActivity", LayoutLimit.CallActivity],
+  ["bpmn:DataStoreReference", LayoutLimit.DataStore],
+  ["bpmn:Group", LayoutLimit.Group],
+  ["bpmn:TextAnnotation", LayoutLimit.TextAnnotation],
+]);
+
+/** Throws `LayoutUnsupportedError` for a source that the generated layout does not cover. */
 export function validateGenerationScope(
   definitions: ModdleElement,
   inventory: ProcessInventory,
@@ -170,16 +179,18 @@ export function validateGenerationScope(
   const roots = definitions.rootElements ?? [];
   const rootProcesses = roots.filter((element) => element.$type === "bpmn:Process");
   if (rootProcesses.length !== 1) {
-    throw new Error("generated layout supports exactly one root Process");
+    throw new LayoutUnsupportedError(LayoutLimit.SeveralProcesses);
   }
   if (roots.some((element) => element.$type === "bpmn:Collaboration")) {
-    throw new Error("generated layout does not support Collaborations");
+    throw new LayoutUnsupportedError(LayoutLimit.Collaboration);
   }
 
-  const selected = layoutInventory(inventory.process);
-  const excluded = selected.scopes.flatMap((scope) => [...(scope.flowElements ?? []), ...(scope.artifacts ?? [])])
-    .find((element) => ["bpmn:CallActivity", "bpmn:DataStoreReference", "bpmn:Group", "bpmn:TextAnnotation"].includes(element.$type));
-  if (excluded !== undefined) throw new Error(`generated layout does not support ${excluded.$type}`);
+  // Before the inventory, which refuses the Association of such an element for its missing end.
+  for (const element of processScopes(inventory.process).flatMap((scope) => [...(scope.flowElements ?? []), ...(scope.artifacts ?? [])])) {
+    const limit = undrawnElements.get(element.$type);
+    if (limit !== undefined) throw new LayoutUnsupportedError(limit);
+  }
+  layoutInventory(inventory.process);
 }
 
 export function validateDiagramCoverage(

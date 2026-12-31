@@ -1,8 +1,8 @@
 /**
- * The refusal codes of `completeWork` that say something to whoever completes the task. Every other code names a property of
+ * The refusal codes that say something to whoever completes a task or publishes a Message. Every other code names a property of
  * the model or the host, and the outcome beside it says as much as such a person can use.
  */
-import { CapacityBound, capacityCode } from "@bpmn-lean/temporal-host/host";
+import { CapacityBound, capacityCode, chainGoneCode } from "@bpmn-lean/temporal-host/host";
 
 /** No such task is open in the instance, or no longer. */
 export const engineTaskNotOpenCode = "unknown-user-task";
@@ -35,3 +35,12 @@ export const engineTooManyStepsCodes: readonly string[] = [capacityCode(Capacity
 
 /** After the completion more Timers would be due in the instance than the engine keeps. */
 export const engineTooManyTimersCode = capacityCode(CapacityBound.PendingTimers);
+
+/**
+ * An instance of the selected version waits for the Message, and its correlation key has no value, an empty one or no text. The
+ * engine then judges no other instance either, so the Message reaches nobody while that one waits so.
+ */
+export const engineKeyUnreadableCodes: readonly string[] = ["correlation-key-unbound", "correlation-key-empty", "correlation-key-type"];
+
+/** The one instance found for a Message no longer waited for it when the Message came: it went on, changed its key or ended. */
+export const engineNoLongerWaitingCodes: readonly string[] = ["unknown-message-subscription", "message-correlation-mismatch", chainGoneCode];

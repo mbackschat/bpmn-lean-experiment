@@ -269,6 +269,7 @@ test("preserves legacy public API error order and appends route-specific codes",
     "versionPending",
     "engineUnanswered",
     "startUndecided",
+    "noDiagram",
   ]);
 });
 
@@ -297,6 +298,7 @@ test("legacy Definition, Schedule, Message, and Search sets reject every later r
     PublicApiErrorCode.VersionPending,
     PublicApiErrorCode.StartFailing,
     PublicApiErrorCode.StartUndecided,
+    PublicApiErrorCode.NoDiagram,
   ];
   for (const route of legacyRoutes) {
     for (const code of laterRouteCodes) {

@@ -3,6 +3,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionDeployApiErrorCode,
+  DefinitionPresentationApiErrorCode,
   DefinitionStartApiErrorCode,
   PublicApiErrorResponse,
 } from "@bpmn-lean/platform-contracts";
@@ -31,12 +32,12 @@ export function jsonResponse(status: number, value: unknown): Response {
 
 export function errorResponse(
   status: number,
-  code: DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode,
+  code: DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode | DefinitionPresentationApiErrorCode,
   message: string,
   extraHeaders: Readonly<Record<string, string>> = {},
   definition?: DefinitionReference,
 ): Response {
-  const body = { error: { code, message, ...definition === undefined ? {} : { definition } } } as const satisfies PublicApiErrorResponse<DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode>;
+  const body = { error: { code, message, ...definition === undefined ? {} : { definition } } } as const satisfies PublicApiErrorResponse<DefinitionStartApiErrorCode | DefinitionDeployApiErrorCode | DefinitionPresentationApiErrorCode>;
   return new Response(JSON.stringify(body), {
     status,
     headers: {

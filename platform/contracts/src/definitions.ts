@@ -155,6 +155,7 @@ export const PublicApiErrorCode = {
   VersionPending: "versionPending",
   EngineUnanswered: "engineUnanswered",
   StartUndecided: "startUndecided",
+  NoDiagram: "noDiagram",
 } as const;
 
 export type PublicApiErrorCode =
@@ -208,6 +209,14 @@ export const DefinitionDeployApiErrorCodes = [
 ] as const;
 
 export type DefinitionDeployApiErrorCode = typeof DefinitionDeployApiErrorCodes[number];
+
+/**
+ * The presentation of a version tells besides that there is none: `noDiagram`, a 404 whose message says what in the file keeps the
+ * platform from drawing it. It stays so for this version.
+ */
+export const DefinitionPresentationApiErrorCodes = [...LegacyPublicApiErrorCodes, PublicApiErrorCode.NoDiagram] as const;
+
+export type DefinitionPresentationApiErrorCode = typeof DefinitionPresentationApiErrorCodes[number];
 
 /** Every code in the single public catalog, including route-specific Work codes. */
 export type PublicApiErrorCatalogCode =

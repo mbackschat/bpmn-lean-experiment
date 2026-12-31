@@ -4,16 +4,17 @@ import {
   readOwn,
   requireExactKeys,
   requireNonemptyString,
-  requireNonnegativeSafeInteger,
   requireObject,
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
+import { decodeEngineRefusal } from "./engine-refusals.js";
 import {
   DefinitionCorrelatedMessageResolutionKind,
   DefinitionCorrelatedMessageSemanticOutcomeKind,
 } from "./correlated-message-publications.js";
 import type {
   DefinitionCorrelatedMessageCapabilities,
+  DefinitionCorrelatedMessageOutcome,
   DefinitionCorrelatedMessagePublication,
   DefinitionCorrelatedMessageResolution,
   PublicCorrelatedMessageAddress,
@@ -144,256 +145,52 @@ export function decodeDefinitionCorrelatedMessagePublication(
 
 function decodeResolution(value: unknown): DefinitionCorrelatedMessageResolution {
   requireObject(value, "correlated Message resolution");
-  switch (readOwn(value, "kind")) {
+  const kind = readOwn(value, "kind");
+  const commandId = (): string => requireNonemptyString(readOwn(value, "commandId"), "commandId");
+  switch (kind) {
     case DefinitionCorrelatedMessageResolutionKind.Semantic:
-      return decodeSemanticResolution(value);
-    case DefinitionCorrelatedMessageResolutionKind.Capacity:
-      return decodePublicationCapacityResolution(value);
-    case DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate:
-      return decodeInfrastructureResolution(value);
+      requireExactKeys(value, "semantic resolution", ["commandId", "ingressOrdinal", "kind", "outcome"]);
+      return {
+        kind, commandId: commandId(), ingressOrdinal: requirePositiveSafeInteger(readOwn(value, "ingressOrdinal"), "ingressOrdinal"),
+        outcome: decodeOutcome(readOwn(value, "outcome")),
+      };
+    case DefinitionCorrelatedMessageResolutionKind.NotTaken:
+    case DefinitionCorrelatedMessageResolutionKind.NotAccepted:
+      requireExactKeys(value, `${kind} resolution`, ["code", "commandId", "kind"]);
+      return { kind, commandId: commandId(), code: requireNonemptyString(readOwn(value, "code"), "code") };
+    case DefinitionCorrelatedMessageResolutionKind.Indeterminate:
+      requireExactKeys(value, `${kind} resolution`, ["commandId", "kind"]);
+      return { kind, commandId: commandId() };
     default:
       throw new TypeError("correlated Message resolution.kind is not public");
   }
 }
 
-function decodeSemanticResolution(
-  value: object,
-): Extract<DefinitionCorrelatedMessageResolution, { kind: "semantic" }> {
-  requireExactKeys(value, "semantic resolution", [
-    "commandId",
-    "ingressOrdinal",
-    "kind",
-    "outcome",
-  ]);
-  return {
-    kind: DefinitionCorrelatedMessageResolutionKind.Semantic,
-    commandId: requireNonemptyString(readOwn(value, "commandId"), "commandId"),
-    ingressOrdinal: requirePositiveSafeInteger(
-      readOwn(value, "ingressOrdinal"),
-      "ingressOrdinal",
-    ),
-    outcome: decodeSemanticOutcome(readOwn(value, "outcome")),
-  };
-}
-
-function decodeSemanticOutcome(
-  value: unknown,
-): Extract<DefinitionCorrelatedMessageResolution, { kind: "semantic" }>["outcome"] {
+function decodeOutcome(value: unknown): DefinitionCorrelatedMessageOutcome {
   requireObject(value, "semantic outcome");
   const kind = readOwn(value, "kind");
   switch (kind) {
     case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoMatch:
-    case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous: {
+    case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous:
+    case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedKeyUnreadable:
       requireExactKeys(value, `${kind} outcome`, ["kind"]);
       return { kind };
-    }
-    case DefinitionCorrelatedMessageSemanticOutcomeKind.Committed: {
-      requireExactKeys(value, "committed outcome", ["kind", "target"]);
+    case DefinitionCorrelatedMessageSemanticOutcomeKind.Committed:
+    case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoLongerWaiting:
+      requireExactKeys(value, `${kind} outcome`, ["kind", "target"]);
+      return { kind, target: decodeTarget(readOwn(value, "target"), `${kind} target`) };
+    case DefinitionCorrelatedMessageSemanticOutcomeKind.Refused: {
+      requireExactKeys(value, `${kind} outcome`, ["kind", "refusal", "target"]);
       const target = readOwn(value, "target");
-      requireObject(target, "committed target");
-      requireExactKeys(target, "committed target", ["processInstanceId"]);
-      return {
-        kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed,
-        target: {
-          processInstanceId: requireNonemptyString(
-            readOwn(target, "processInstanceId"),
-            "committed target.processInstanceId",
-          ),
-        },
-      };
+      return { kind, target: target === null ? null : decodeTarget(target, `${kind} target`), refusal: decodeEngineRefusal(readOwn(value, "refusal"), "refusal") };
     }
     default:
       throw new TypeError("semantic outcome.kind is not public");
   }
 }
 
-function decodePublicationCapacityResolution(
-  value: object,
-): Extract<DefinitionCorrelatedMessageResolution, { kind: "capacity" }> {
-  requireExactKeys(value, "capacity resolution", [
-    "commandId",
-    "failure",
-    "ingressOrdinal",
-    "kind",
-  ]);
-  if (readOwn(value, "ingressOrdinal") !== null) {
-    throw new TypeError("capacity resolution.ingressOrdinal must be null");
-  }
-  const failure = readOwn(value, "failure");
-  requireObject(failure, "capacity failure");
-  requireExactKeys(failure, "capacity failure", [
-    "configuredBound",
-    "kind",
-    "measure",
-    "observedValue",
-  ]);
-  const kind = readOwn(failure, "kind");
-  if (kind !== "publicationQueue" && kind !== "publicationLedger") {
-    throw new TypeError("capacity failure.kind is not public");
-  }
-  const measure = readOwn(failure, "measure");
-  if (measure !== "count" && measure !== "canonicalBytes") {
-    throw new TypeError("capacity failure.measure is not public");
-  }
-  return {
-    kind: DefinitionCorrelatedMessageResolutionKind.Capacity,
-    commandId: requireNonemptyString(readOwn(value, "commandId"), "commandId"),
-    ingressOrdinal: null,
-    failure: {
-      kind,
-      measure,
-      configuredBound: requirePositiveSafeInteger(
-        readOwn(failure, "configuredBound"),
-        "capacity failure.configuredBound",
-      ),
-      observedValue: requireNonnegativeSafeInteger(
-        readOwn(failure, "observedValue"),
-        "capacity failure.observedValue",
-      ),
-    },
-  };
-}
-
-function decodeInfrastructureResolution(
-  value: object,
-): Extract<
-  DefinitionCorrelatedMessageResolution,
-  { kind: "infrastructureIndeterminate" }
-> {
-  requireExactKeys(value, "infrastructure resolution", [
-    "commandId",
-    "failure",
-    "ingressOrdinal",
-    "kind",
-    "phase",
-    "target",
-  ]);
-  const commandId = requireNonemptyString(readOwn(value, "commandId"), "commandId");
-  const ingressOrdinal = decodeNullablePositiveSafeInteger(
-    readOwn(value, "ingressOrdinal"),
-    "ingressOrdinal",
-  );
-  const phase = decodeInfrastructurePhase(readOwn(value, "phase"));
-  const target = readOwn(value, "target");
-  const failure = readOwn(value, "failure");
-  requireObject(failure, "infrastructure failure");
-  const failureKind = readOwn(failure, "kind");
-  if (failureKind === "targetInconsistent") {
-    requireExactKeys(failure, "targetInconsistent failure", ["kind"]);
-    if (phase !== "targetDelivery") {
-      throw new TypeError("targetInconsistent requires targetDelivery phase");
-    }
-    requireObject(target, "targetInconsistent target");
-    requireExactKeys(target, "targetInconsistent target", ["processInstanceId"]);
-    return {
-      kind: DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate,
-      commandId,
-      ingressOrdinal,
-      phase,
-      target: {
-        processInstanceId: requireNonemptyString(
-          readOwn(target, "processInstanceId"),
-          "targetInconsistent target.processInstanceId",
-        ),
-      },
-      failure: { kind: failureKind },
-    };
-  }
-  if (target !== null) {
-    throw new TypeError("non-target infrastructure resolution.target must be null");
-  }
-  return {
-    kind: DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate,
-    commandId,
-    ingressOrdinal,
-    phase,
-    target: null,
-    failure: decodeUntargetedInfrastructureFailure(failure, failureKind),
-  };
-}
-
-function decodeUntargetedInfrastructureFailure(
-  failure: object,
-  kind: unknown,
-): Extract<
-  DefinitionCorrelatedMessageResolution,
-  { kind: "infrastructureIndeterminate"; target: null }
->["failure"] {
-  switch (kind) {
-    case "unconfirmed":
-      requireExactKeys(failure, "unconfirmed failure", ["kind"]);
-      return { kind };
-    case "capacity": {
-      requireExactKeys(failure, "infrastructure capacity failure", [
-        "boundary",
-        "configuredBound",
-        "kind",
-        "observedValue",
-      ]);
-      const boundary = readOwn(failure, "boundary");
-      if (
-        boundary !== "activityRequest" &&
-        boundary !== "activityResult" &&
-        boundary !== "queryResponse" &&
-        boundary !== "continuation"
-      ) {
-        throw new TypeError("infrastructure capacity failure.boundary is not public");
-      }
-      return {
-        kind,
-        boundary,
-        configuredBound: requirePositiveSafeInteger(
-          readOwn(failure, "configuredBound"),
-          "infrastructure capacity failure.configuredBound",
-        ),
-        observedValue: requireNonnegativeSafeInteger(
-          readOwn(failure, "observedValue"),
-          "infrastructure capacity failure.observedValue",
-        ),
-      };
-    }
-    case "runCapacity":
-      requireExactKeys(failure, "run capacity failure", [
-        "configuredBound",
-        "kind",
-        "observedValue",
-      ]);
-      return {
-        kind,
-        configuredBound: requirePositiveSafeInteger(
-          readOwn(failure, "configuredBound"),
-          "run capacity failure.configuredBound",
-        ),
-        observedValue: requireNonnegativeSafeInteger(
-          readOwn(failure, "observedValue"),
-          "run capacity failure.observedValue",
-        ),
-      };
-    default:
-      throw new TypeError("infrastructure failure.kind is not public");
-  }
-}
-
-function decodeInfrastructurePhase(
-  value: unknown,
-): Extract<
-  DefinitionCorrelatedMessageResolution,
-  { kind: "infrastructureIndeterminate" }
->["phase"] {
-  switch (value) {
-    case "ingressResolution":
-    case "candidateFanout":
-    case "targetDelivery":
-    case "resultRecovery":
-      return value;
-    default:
-      throw new TypeError("infrastructure resolution.phase is not public");
-  }
-}
-
-function decodeNullablePositiveSafeInteger(
-  value: unknown,
-  label: string,
-): number | null {
-  return value === null ? null : requirePositiveSafeInteger(value, label);
+function decodeTarget(value: unknown, label: string): Readonly<{ processInstanceId: string }> {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["processInstanceId"]);
+  return { processInstanceId: requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`) };
 }

@@ -102,6 +102,18 @@ test("returns exact capabilities and every resolved publication as 200", async (
   }]);
 });
 
+test("a publication whose outcome nobody knows is answered as that, and its cause goes to the log", async () => {
+  const cause = new Error("private Temporal detail");
+  const uncertain = { ...publication, resolution: { kind: DefinitionCorrelatedMessageResolutionKind.Indeterminate, commandId: "command/42" } };
+  const recorded = recordingInternalFailures();
+  const response = await createFixture({
+    publishResult: { status: DefinitionCorrelatedMessagePublishStatus.Resolved, publication: uncertain, cause }, reportInternalFailure: recorded.reporter,
+  }).routes.handle(validPutRequest());
+  assert.equal(response?.status, 200);
+  assert.deepEqual(await responseJson(response), uncertain);
+  assert.deepEqual(recorded.reports.map(({ error }) => String(error)), [String(cause)]);
+});
+
 test("rejects target smuggling and malformed bodies before service entry", async () => {
   const cases = [
     putRequest("{"),
