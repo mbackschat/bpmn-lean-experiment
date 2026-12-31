@@ -1,225 +1,216 @@
 /**
  * How long the client goes on asking a Temporal that is away, over the SDK's own connection: one that nobody listens for, one that takes
- * the request and stays silent, and one that is only slow, which must not pass for the other two. The times are the real ones.
+ * the request and stays silent, one that comes back, and one that is only slow, which must not pass for the first two. Only the first
+ * test takes the delivered times; the others shorten the watch's, while the SDK's pauses between two tries stay what they are.
  */
 import assert from "node:assert/strict";
-import { createServer as createHttp2Server, type ServerHttp2Session, type ServerHttp2Stream } from "node:http2";
-import { createServer as createTcpServer, type AddressInfo, type Server, type Socket } from "node:net";
-import { describe, test } from "node:test";
+import { createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
+import { describe, test, type TestContext } from "node:test";
 
-import { Client, Connection } from "@temporalio/client";
+import { Client, Connection, type WorkflowHandle } from "@temporalio/client";
+
+import { grpcServer, queryAnswer, type GrpcRequest, type GrpcServer } from "./fixtures/grpc-server.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
-const { ProcessClient } = await load("client") as typeof import("../src/client.ts");
+const { createHostClientRuntime } = await load("host-runtime") as typeof import("../src/host-runtime.ts");
 const { textPage } = await load("capacity") as typeof import("../src/capacity.ts");
+const { ServerWatch, TemporalAwayError } = await load("server-watch") as typeof import("../src/server-watch.ts");
 const { recordingRetries } = await load("transmissions") as typeof import("../src/transmissions.ts");
 
-/** By when a person is told, with what a loaded computer may add. */
-const toldWithinMs = 5_800;
+type Processes = InstanceType<typeof import("../src/client.ts").ProcessClient>;
+const unavailable = 14;
+const nothing = Buffer.alloc(0);
 
-/** A length-delimited field of a protobuf message. */
-function field(number: number, content: Uint8Array | string): Buffer {
-  const bytes = Buffer.from(content as string);
-  const length: number[] = [];
-  for (let rest = bytes.length; length.length === 0 || rest > 0; rest = Math.floor(rest / 128)) length.push(rest % 128 + (rest >= 128 ? 128 : 0));
-  return Buffer.concat([Buffer.of(number << 3 | 2, ...length), bytes]);
+/** A server for the time of the test. */
+async function serving(context: TestContext, answer: (request: GrpcRequest) => void, port?: number): Promise<GrpcServer> {
+  const server = await grpcServer(answer, port);
+  context.after(() => { server.close(); });
+  return server;
 }
 
-/** A `QueryWorkflowResponse` that answers `value`. */
-const queryAnswer = (value: unknown): Buffer =>
-  field(1, field(1, Buffer.concat([field(1, Buffer.concat([field(1, "encoding"), field(2, "json/plain")])), field(2, JSON.stringify(value))])));
-
-/** Answers `message`, or fails with the gRPC status `code`. */
-function reply(stream: ServerHttp2Stream, message: Buffer, code = 0): void {
-  if (stream.destroyed) return;
-  stream.respond({ ":status": 200, "content-type": "application/grpc" }, { waitForTrailers: true });
-  stream.on("wantTrailers", () => { stream.sendTrailers({ "grpc-status": String(code) }); });
-  const head = Buffer.alloc(5);
-  head.writeUInt32BE(message.length, 1);
-  stream.end(code === 0 ? Buffer.concat([head, message]) : undefined);
-}
-
-async function listening(server: Server): Promise<string> {
+/** The address of a server that takes connections and says nothing. */
+async function silentAddress(context: TestContext): Promise<string> {
+  const sockets = new Set<Socket>();
+  const server = createTcpServer((socket) => { sockets.add(socket); socket.on("error", () => undefined); });
+  context.after(() => { for (const socket of sockets) socket.destroy(); server.close(); });
   await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
   return `127.0.0.1:${String((server.address() as AddressInfo).port)}`;
 }
 
-/** A server of gRPC that hands every request to `answer`, by the name of its method. */
-async function temporal(answer: (method: string, stream: ServerHttp2Stream) => void) {
-  const asked: string[] = [];
-  const sessions = new Set<ServerHttp2Session>();
-  const server = createHttp2Server();
-  server.on("session", (session) => { sessions.add(session); });
-  server.on("stream", (stream: ServerHttp2Stream, { ":path": path }) => {
-    const method = path!.slice(path!.lastIndexOf("/") + 1);
-    asked.push(method);
-    stream.on("error", () => undefined);
-    stream.resume();
-    answer(method, stream);
-  });
-  return { address: await listening(server as unknown as Server), asked, close: () => { for (const session of sessions) session.destroy(); server.close(); } };
-}
-
-/** What `ask` came to with a client of `address`, and after how long. */
-async function askedAt<T>(address: string, ask: (processes: InstanceType<typeof ProcessClient>) => Promise<T>): Promise<{ readonly answer?: T; readonly error?: unknown; readonly ms: number }> {
-  const connection = Connection.lazy({ address, interceptors: [recordingRetries] });
-  const processes = new ProcessClient(new Client({ connection, namespace: "default" }), "q");
+/** What `ask` came to, and after how long. */
+async function told<T>(ask: () => Promise<T>): Promise<{ readonly answer?: T; readonly error?: unknown; readonly ms: number }> {
   const from = Date.now();
-  let timer: NodeJS.Timeout | undefined;
-  const silent = new Promise<object>((resolve) => { timer = setTimeout(() => { resolve({}); }, 9_000); });
-  const told = await Promise.race([ask(processes).then((answer) => ({ answer }), (error: unknown) => ({ error })), silent]);
-  const ms = Date.now() - from;
-  clearTimeout(timer);
-  await connection.close();
-  return { ...told, ms };
+  const outcome = await ask().then((answer) => ({ answer }), (error: unknown) => ({ error }));
+  return { ...outcome, ms: Date.now() - from };
 }
 
-const questions: Readonly<Record<string, (processes: InstanceType<typeof ProcessClient>) => Promise<unknown>>> = {
+/** By when a person is told, with what a loaded computer may add. */
+const [toldFromMs, toldWithinMs] = [4_700, 5_800];
+
+const hostView = (processes: Processes): Promise<unknown> => processes.hostView("W");
+const questions: Readonly<Record<string, (processes: Processes) => Promise<unknown>>> = {
   describe: (processes) => processes.describe("W"),
   publication: (processes) => processes.publication("W", 0),
   observation: (processes) => processes.observation("W"),
   taskObservation: (processes) => processes.taskObservation("W", { processInstanceId: "W", elementId: "T", activation: 0 }, []),
-  hostView: (processes) => processes.hostView("W"),
+  hostView,
   state: (processes) => processes.state("W"),
 };
 
-/** That every question about an instance fails at `address`, and in time. */
-async function allToldAway(address: string): Promise<void> {
-  const told = await Promise.all(Object.entries(questions).map(async ([name, ask]) => ({ name, ...await askedAt(address, ask) })));
-  assert.deepEqual(told.filter(({ error, ms }) => !(error instanceof Error) || ms > toldWithinMs).map(({ name, ms, error }) => [name, ms, String(error)]), []);
+const times = { quietMs: 300, againMs: 100, awayMs: 1_500 };
+
+/** Asks the server at `address` one Query as a reading under the shortened times; `ask` may ask others. */
+async function reading<T = unknown>(context: TestContext, address: string,
+  ask: (chain: WorkflowHandle) => Promise<T> = (chain) => chain.query<T>("any"), readings = 1, own: Partial<typeof times> = {}) {
+  const connection = Connection.lazy({ address, interceptors: [recordingRetries], channelArgs: { "grpc.initial_reconnect_backoff_ms": 100, "grpc.max_reconnect_backoff_ms": 100 } });
+  context.after(() => connection.close());
+  const client = new Client({ connection, namespace: "default" });
+  const watch = new ServerWatch(client, { ...times, ...own });
+  const all = await Promise.all(Array.from({ length: readings }, () => told(() => watch.whileThere(() => ask(client.workflow.getHandle("W"))))));
+  return all[0]!;
 }
 
-describe("a Temporal that is away", { concurrency: true }, () => {
-  test("nobody listens at its address", async () => {
-    await allToldAway("127.0.0.1:1");
+const inTime = ({ error, ms }: { readonly error?: unknown; readonly ms: number }, fromMs = 1_300): void => {
+  assert.ok(error instanceof Error && ms >= fromMs && ms <= fromMs + 700, `${String(error)} after ${String(ms)} ms`);
+};
+
+describe("a question about an instance", { concurrency: true }, () => {
+  test("every one tells within five seconds that Temporal is away, and bridges a restart of four", { timeout: 20_000 }, async (context) => {
+    const runtimeOf = (address: string) => {
+      const runtime = createHostClientRuntime({ address, namespace: "default", taskQueue: "q", tls: null, connectTimeoutMs: 5_000 });
+      context.after(() => runtime.close());
+      return runtime.processes as Processes;
+    };
+    const restarting = await grpcServer(() => undefined);
+    restarting.close();
+    const restart = setTimeout(() => {
+      void serving(context, ({ reply }) => { reply(queryAnswer(textPage({ revision: 7 }, 0))); }, Number(restarting.address.split(":")[1]));
+    }, 4_000);
+    context.after(() => { clearTimeout(restart); });
+    const away = [["nobody listens", "127.0.0.1:1"], ["silent", await silentAddress(context)]] as const;
+    // Several, since how gRPC spreads its pauses decides by chance whether one connection would notice in time without the delivered ones.
+    const [back, results] = await Promise.all([
+      Promise.all(Array.from({ length: 8 }, () => told(() => hostView(runtimeOf(restarting.address))))),
+      Promise.all(away.flatMap(([where, address]) => Object.entries(questions).map(async ([name, ask]) => ({ where, name, ...await told(() => ask(runtimeOf(address))) })))),
+    ]);
+    assert.deepEqual(results.filter(({ error, ms }) => !(error instanceof Error) || ms < toldFromMs || ms > toldWithinMs)
+      .map(({ where, name, ms, error }) => [where, name, ms, String(error)]), []);
+    assert.deepEqual(back.map(({ error, answer }) => [error, answer]), back.map(() => [undefined, { revision: 7 }]));
   });
 
-  test("its address takes the connection and says nothing", async () => {
-    const sockets = new Set<Socket>();
-    const server = createTcpServer((socket) => { sockets.add(socket); socket.on("error", () => undefined); });
-    try {
-      await allToldAway(await listening(server));
-    } finally {
-      for (const socket of sockets) socket.destroy();
-      server.close();
-    }
+  test("Temporal takes the request and says nothing, which the failure tells without a time", async (context) => {
+    const outcome = await reading(context, (await serving(context, () => undefined)).address);
+    inTime(outcome);
+    assert.ok(outcome.error instanceof TemporalAwayError);
+    assert.doesNotMatch(outcome.error.message, /\d/u);
   });
 
-  test("it takes the request and says nothing", async () => {
-    const server = await temporal(() => undefined);
-    try {
-      await allToldAway(server.address);
-    } finally {
-      server.close();
-    }
+  test("Temporal is said to be out of reach, as by a proxy before a server that is gone", async (context) => {
+    inTime(await reading(context, (await serving(context, ({ reply }) => { reply(nothing, unavailable); })).address));
   });
 
-  test("it says itself that it cannot be reached, as a proxy does before a server that is gone", async () => {
-    const server = await temporal((_method, stream) => { reply(stream, Buffer.alloc(0), 14); });
-    try {
-      await allToldAway(server.address);
-    } finally {
-      server.close();
-    }
-  });
-
-  test("it falls silent in the middle of a reading", async () => {
-    const whole = { revision: 7, text: "x".repeat(400_000) };
+  test("Temporal falls silent in the middle of a reading", async (context) => {
     let queries = 0;
-    const server = await temporal((_method, stream) => {
-      queries += 1;
-      if (queries === 1) setTimeout(() => { reply(stream, queryAnswer(textPage(whole, 0))); }, 100);
-    });
-    try {
-      const { error, ms } = await askedAt(server.address, questions["hostView"]!);
-      assert.ok(error instanceof Error && queries > 1 && ms < toldWithinMs, `${String(error)} after ${String(ms)} ms`);
-    } finally {
-      server.close();
-    }
-  });
-});
-
-describe("a Temporal that is there", { concurrency: true }, () => {
-  test("a Query that takes longer than a server that is away may is answered", async () => {
-    const server = await temporal((method, stream) => {
-      if (method === "QueryWorkflow") setTimeout(() => { reply(stream, queryAnswer(textPage({ revision: 7 }, 0))); }, 6_500);
-      else reply(stream, Buffer.alloc(0));
-    });
-    try {
-      const answers = await Promise.all([askedAt(server.address, questions["hostView"]!), askedAt(server.address, questions["observation"]!)]);
-      assert.deepEqual(answers.map(({ answer }) => answer), [{ revision: 7 }, { revision: 7 }]);
-      assert.ok(answers.every(({ ms }) => ms >= 6_400));
-    } finally {
-      server.close();
-    }
+    const server = await serving(context, ({ reply }) => { if ((queries += 1) === 1) setTimeout(() => { reply(queryAnswer("first")); }, 200); });
+    inTime(await reading(context, server.address, async (chain) => { await chain.query("any"); return await chain.query("any"); }), 1_500);
+    assert.ok(queries > 1);
   });
 
-  test("a long reading of many Queries goes on, though it takes longer in all", async () => {
-    const whole = { revision: 7, text: "x".repeat(700_000) };
-    const pages: string[] = [];
-    for (let read = 0; read < JSON.stringify(whole).length;) {
-      const page = textPage(whole, read);
-      read += page.text.length;
-      pages.push(JSON.stringify(page));
-    }
-    assert.ok(pages.length > 3);
+  test("Temporal leaves for good while a Query runs that took longer than that", async (context) => {
+    let isGone = false;
+    const server = await serving(context, ({ method, reply, drop }) => {
+      if (isGone) reply(nothing, unavailable);
+      else if (method === "QueryWorkflow") setTimeout(() => { isGone = true; drop(); }, 1_800);
+      else reply(nothing);
+    });
+    inTime(await reading(context, server.address), 1_800 + 1_300);
+  });
+
+  test("a restart is bridged that ends just before the time does", async (context) => {
+    let isBack = false;
+    const server = await serving(context, ({ reply }) => { if (isBack) reply(queryAnswer(7)); else reply(nothing, unavailable); });
+    // The SDK by itself would try at 0.95 seconds, give or take a fifth, and then at 1.8.
+    setTimeout(() => { isBack = true; }, 1_250);
+    const { answer, error } = await reading(context, server.address);
+    assert.deepEqual([error, answer], [undefined, 7]);
+  });
+
+  test("a Query that lost its connection is asked again, however long it had run", async (context) => {
     let queries = 0;
-    const server = await temporal((method, stream) => {
-      if (method !== "QueryWorkflow") { reply(stream, Buffer.alloc(0)); return; }
-      const page = JSON.parse(pages[queries]!) as unknown;
-      queries += 1;
-      setTimeout(() => { reply(stream, queryAnswer(page)); }, 6_500 / pages.length);
+    const server = await serving(context, ({ method, reply, drop }) => {
+      if (method !== "QueryWorkflow") reply(nothing);
+      else if ((queries += 1) === 1) setTimeout(drop, 1_800);
+      else reply(queryAnswer(7));
     });
-    try {
-      const { answer, error, ms } = await askedAt(server.address, questions["state"]!);
-      assert.deepEqual([error, answer, queries], [undefined, whole, pages.length]);
-      assert.ok(ms > 6_000);
-    } finally {
-      server.close();
-    }
+    const { answer, error } = await reading(context, server.address);
+    assert.deepEqual([error, answer, queries], [undefined, 7, 2]);
   });
 
-  test("a server that refuses the look, or knows none, is there all the same", async () => {
-    for (const code of [7, 12]) {
-      const server = await temporal((method, stream) => {
-        if (method === "QueryWorkflow") setTimeout(() => { reply(stream, queryAnswer(textPage({ revision: 7 }, 0))); }, 2_600);
-        else reply(stream, Buffer.alloc(0), code);
+  test("a restart in the middle of a Query is bridged from its beginning, not from the last look", async (context) => {
+    let state: "there" | "away" | "back" = "there";
+    const server = await serving(context, ({ method, reply, drop }) => {
+      if (state === "away") reply(nothing, unavailable);
+      else if (method !== "QueryWorkflow" || state === "back") reply(queryAnswer(7));
+      else setTimeout(() => { state = "away"; drop(); setTimeout(() => { state = "back"; }, 1_250); }, 1_800);
+    });
+    const { answer, error } = await reading(context, server.address, undefined, 1, { quietMs: 1_000 });
+    assert.deepEqual([error, answer], [undefined, 7]);
+  });
+
+  test("a Query is asked on as long as the server answers the look for it", async (context) => {
+    let isBack = false;
+    const server = await serving(context, ({ method, reply }) => {
+      if (method !== "QueryWorkflow") reply(nothing);
+      else if (isBack) reply(queryAnswer(7));
+      else reply(nothing, unavailable);
+    });
+    setTimeout(() => { isBack = true; }, 2_400);
+    const { answer, error, ms } = await reading(context, server.address);
+    assert.deepEqual([error, answer], [undefined, 7]);
+    assert.ok(ms >= 2_400);
+  });
+
+  test("a Query that takes longer than a server that is away may is answered", async (context) => {
+    const server = await serving(context, ({ method, reply }) => {
+      if (method === "QueryWorkflow") setTimeout(() => { reply(queryAnswer(7)); }, 2_200);
+      else reply(nothing);
+    });
+    assert.equal((await reading(context, server.address)).answer, 7);
+  });
+
+  test("a long reading of many Queries goes on, though it takes longer in all", async (context) => {
+    let queries = 0;
+    const server = await serving(context, ({ method, reply }) => {
+      if (method === "QueryWorkflow") setTimeout(() => { reply(queryAnswer(queries += 1)); }, 250);
+      else reply(nothing);
+    });
+    const { answer, ms } = await reading(context, server.address, async (chain) => {
+      let last = 0;
+      while (last < 8) last = await chain.query<number>("any");
+      return last;
+    });
+    assert.equal(answer, 8);
+    assert.ok(ms > times.awayMs);
+  });
+
+  test("a server that refuses the look, or knows none, is there all the same", async (context) => {
+    await Promise.all([7, 12].map(async (code) => {
+      const server = await serving(context, ({ method, reply }) => {
+        if (method === "QueryWorkflow") setTimeout(() => { reply(queryAnswer(7)); }, 1_800);
+        else reply(nothing, code);
       });
-      try {
-        assert.deepEqual((await askedAt(server.address, questions["hostView"]!)).answer, { revision: 7 });
-        assert.ok(server.asked.length > 1, "it was looked for");
-      } finally {
-        server.close();
-      }
-    }
+      assert.equal((await reading(context, server.address)).answer, 7);
+      assert.ok(server.asked.length > 1, "it was looked for");
+    }));
   });
 
-  test("one that comes back within the time answers", async () => {
-    let answers = false;
-    const server = await temporal((_method, stream) => {
-      if (answers) reply(stream, queryAnswer(textPage({ revision: 7 }, 0)));
-      else reply(stream, Buffer.alloc(0), 14);
+  test("a hundred readings that wait at once look for it together", async (context) => {
+    const server = await serving(context, ({ method, reply }) => {
+      if (method === "QueryWorkflow") setTimeout(() => { reply(queryAnswer(7)); }, 500);
+      else reply(nothing);
     });
-    setTimeout(() => { answers = true; }, 1_000);
-    try {
-      assert.deepEqual((await askedAt(server.address, questions["hostView"]!)).answer, { revision: 7 });
-    } finally {
-      server.close();
-    }
-  });
-
-  test("a hundred readings that wait at once look for it together", async () => {
-    const server = await temporal((method, stream) => {
-      if (method === "QueryWorkflow") setTimeout(() => { reply(stream, queryAnswer(textPage({ revision: 7 }, 0))); }, 2_600);
-      else reply(stream, Buffer.alloc(0));
-    });
-    try {
-      const { answer } = await askedAt(server.address, async (processes) => await Promise.all(Array.from({ length: 100 }, () => processes.hostView("W"))));
-      assert.equal(answer?.length, 100);
-      const looks = server.asked.filter((method) => method !== "QueryWorkflow").length;
-      assert.ok(looks >= 1 && looks <= 5, String(looks));
-    } finally {
-      server.close();
-    }
+    assert.equal((await reading(context, server.address, undefined, 100)).answer, 7);
+    const looks = server.asked.filter((method) => method !== "QueryWorkflow").length;
+    assert.ok(looks >= 1 && looks <= 5, String(looks));
   });
 });

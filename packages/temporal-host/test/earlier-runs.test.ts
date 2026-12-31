@@ -12,7 +12,7 @@ import type { PublicationPage } from "../src/publication.ts";
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
 const { EarlierRuns, RetentionUnreadableError } = await load("earlier-runs") as typeof import("../src/earlier-runs.ts");
 const { PageKind } = await load("publication") as typeof import("../src/publication.ts");
-const { readingOver, sendLimitEpochMs, sendingBefore, sendingUntil } = await load("send-limit") as typeof import("../src/send-limit.ts");
+const { Reading, currentReading, isSentOnce, sendLimitEpochMs, sendingBefore, sendingFor } = await load("send-limit") as typeof import("../src/send-limit.ts");
 const { saysNotFound } = await load("status-detail") as typeof import("../src/status-detail.ts");
 
 const minute = 60_000;
@@ -36,8 +36,8 @@ function temporal(chains: Readonly<Record<string, FakeRun[]>>, most = 292) {
     predecessors: new Map<string, string>(),
     /** Holds each replay of an earlier Run until it is let go. */
     held: null as (() => void)[] | null,
-    /** The end of the time that each replay of an earlier Run was asked within, but for its own. */
-    replayedUntil: [] as (number | AbortSignal)[],
+    /** What each replay of an earlier Run is sent under: the end of the time but for its own, the reading, and whether once. */
+    replayedUnder: [] as unknown[],
     /** What happens to the chain once its latest Run was named. */
     afterNaming: (): void => undefined,
     count: (what: string) => asked.filter((entry) => entry.startsWith(what)).length,
@@ -63,7 +63,7 @@ function temporal(chains: Readonly<Record<string, FakeRun[]>>, most = 292) {
     page: async (workflowId, runId, after, limit): Promise<PublicationPage> => {
       const { run, latest } = runOf(workflowId, runId);
       asked.push(`${latest ? "head" : "replay"} ${runId} ${String(after)}`);
-      if (!latest) state.replayedUntil.push(readingOver() ?? sendLimitEpochMs());
+      if (!latest) state.replayedUnder.push([sendLimitEpochMs(), currentReading(), isSentOnce()]);
       if (!latest && state.held !== null) await new Promise<void>((resolve) => { state.held!.push(resolve); });
       if (state.broken.has(runId) || state.removed.has(runId)) throw new Error(`no Worker replays ${workflowId}`);
       if (after < run.base) return { kind: PageKind.Gap, retainedAfterRevision: run.base };
@@ -145,9 +145,8 @@ test("closed Runs are replayed one at a time, and a part that several ask for is
 
 test("the replay of a closed Run keeps to its own time and not to that of the reader who asked for it first", async () => {
   const server = temporal(threeRuns);
-  const over = new AbortController();
-  await sendingBefore(Date.now() + 10_000, () => sendingUntil(over.signal, () => server.reader().read("W", 0, 100)));
-  assert.deepEqual(server.state.replayedUntil, [Infinity], "an attempt of 10 s would cut off a Run of 14,500 Events each time, which takes up to 13.4");
+  await sendingBefore(Date.now() + 10_000, () => sendingFor(new Reading(5_000), () => server.reader().read("W", 0, 100)));
+  assert.deepEqual(server.state.replayedUnder, [[Infinity, undefined, true]], "an attempt of 10 s would cut off a Run of 14,500 Events each time, which takes up to 13.4");
 });
 
 test("a full line takes no more, and only the parts used last are kept", async () => {

@@ -17,6 +17,12 @@ import { TimerClient } from "./timer-client.js";
 import type { TimerHost } from "./timer-host.js";
 import { recordingRetries } from "./transmissions.js";
 
+/**
+ * How soon the connection tries a server that is away again. By default gRPC pauses for 1 second and then ever longer, up to 2 minutes
+ * (`@grpc/grpc-js` 1.14.5, `backoff-timeout.ts`), and a request within a pause fails unsent, so a server that is back would count as away.
+ */
+const reconnectMs = 500;
+
 export interface HostClientOptions extends TemporalServer {
   readonly namespace: string;
   /** The engine's Task Queue, which a Worker must be able to serve (`engineQueueRefusal`). */
@@ -41,15 +47,22 @@ export interface HostClientRuntime {
 export function createHostClientRuntime(options: HostClientOptions): HostClientRuntime {
   const refusal = engineQueueRefusal(options.taskQueue);
   if (refusal !== null) throw new TypeError(refusal);
-  const connection = Connection.lazy({ address: options.address, connectTimeout: options.connectTimeoutMs, interceptors: [recordingRetries], ...connectionSecurity(options.tls) });
+  const connection = Connection.lazy({
+    address: options.address, connectTimeout: options.connectTimeoutMs, interceptors: [recordingRetries], ...connectionSecurity(options.tls),
+    channelArgs: { "grpc.initial_reconnect_backoff_ms": reconnectMs, "grpc.max_reconnect_backoff_ms": reconnectMs },
+  });
   const client = new Client({ connection, namespace: options.namespace });
-  let closing: Promise<void> | undefined;
+  const closing = new AbortController();
+  let closed: Promise<void> | undefined;
   return {
-    processes: new ProcessClient(client, options.taskQueue, options.earlierRunWaitMs === undefined ? {} : { waitMs: options.earlierRunWaitMs }),
+    processes: new ProcessClient(client, options.taskQueue, options.earlierRunWaitMs === undefined ? {} : { waitMs: options.earlierRunWaitMs }, closing.signal),
     schedules: new ScheduleClient(client, options.taskQueue),
     timers: (config) => new TimerClient(client, options.taskQueue, config),
     population: (name, config) => new PopulationClient(client, name, config),
     ensureConnected: () => connection.ensureConnected(),
-    close: () => (closing ??= connection.close()),
+    close: () => {
+      closing.abort();
+      return closed ??= connection.close();
+    },
   };
 }

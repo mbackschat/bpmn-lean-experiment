@@ -328,8 +328,10 @@ export class ProcessClient implements ProcessHost {
   private readonly earlierRuns: EarlierRuns;
   private readonly server: ServerWatch;
 
-  constructor(private readonly client: Client, private readonly taskQueue: string, earlierRuns: Partial<EarlierRunTerms> = {}) {
-    this.earlierRuns = new EarlierRuns(runReads(client), earlierRuns);
+  /** `closing` is aborted when the connection is about to close (`runReads`). */
+  constructor(private readonly client: Client, private readonly taskQueue: string, earlierRuns: Partial<EarlierRunTerms> = {},
+    closing: AbortSignal = new AbortController().signal) {
+    this.earlierRuns = new EarlierRuns(runReads(client, closing), earlierRuns);
     this.server = new ServerWatch(client);
   }
 

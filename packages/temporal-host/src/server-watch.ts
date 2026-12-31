@@ -6,18 +6,23 @@
  */
 import { isGrpcServiceError, type Client } from "@temporalio/client";
 
-import { sendingBefore, sendingForAll, sendingOnce, sendingUntil, unreachableMs } from "./send-limit.js";
+import { Reading, sendingBefore, sendingFor, sendingForAll, sendingOnce } from "./send-limit.js";
 
-/** How long a question goes unanswered before the server is looked for, and again after each look that found it. */
-const quietMs = 2_000;
+export interface WatchTimes {
+  /** How long a question goes unanswered before the server is looked for, and again after each look that found it. */
+  readonly quietMs: number;
+  /** The pause before the next look where nobody could be reached. The SDK's own repeats would go on after the question is over. */
+  readonly againMs: number;
+  /** How long a server that gives no sign keeps a person waiting. */
+  readonly awayMs: number;
+}
 
-/** The pause before the next look where nobody could be reached. The SDK's own repeats would go on after the question is over. */
-const againMs = 500;
+const watchTimes: WatchTimes = { quietMs: 2_000, againMs: 500, awayMs: 5_000 };
 
 enum Found {
   /** It answered, a refusal included. */
   There,
-  /** It took the request and gave no answer for the rest of `unreachableMs`. */
+  /** It took the request and gave no answer for `awayMs` less `quietMs`. */
   Silent,
   /** The connection could not reach it, which may be over at once. */
   Unreachable,
@@ -26,40 +31,40 @@ enum Found {
 /** The gRPC statuses DEADLINE_EXCEEDED and UNAVAILABLE ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)); every other one is the server's. */
 const foundByCode: Readonly<Record<number, Found>> = { 4: Found.Silent, 14: Found.Unreachable };
 
-/** Temporal answered nothing for `unreachableMs`. What it was asked may still arrive. */
+/** What Temporal was asked may still arrive. */
 export class TemporalAwayError extends Error {
   override readonly name = "TemporalAwayError";
 
   constructor() {
-    super(`Temporal has given no answer of any kind for ${String(unreachableMs / 1_000)} seconds`);
+    super("Temporal is away: it cannot be reached, or takes requests and answers none");
   }
 }
 
 export class ServerWatch {
   #look: Promise<Found> | null = null;
 
-  constructor(private readonly client: Client) {}
+  constructor(private readonly client: Client, private readonly times: WatchTimes = watchTimes) {}
 
   /**
    * What `ask` answers, however many requests and however long that takes, as long as the server is there. It only reads: once
-   * it is given up nothing more of it is sent, but the request under way may go on until the connection ends it.
+   * it is given up the request under way may go on until the connection ends it.
    */
   async whileThere<T>(ask: () => Promise<T>): Promise<T> {
-    const over = new AbortController();
+    const { quietMs, againMs, awayMs } = this.times;
+    const reading = new Reading(awayMs);
     let timer: NodeJS.Timeout | undefined;
     const gone = new Promise<never>((_resolve, reject) => {
-      let signEpochMs = Date.now();
       const lookIn = (ms: number): void => {
         timer = setTimeout(() => {
           void this.#lookForServer().then((found) => {
-            if (over.signal.aborted) return;
+            if (reading.over) return;
             if (found === Found.There) {
-              signEpochMs = Date.now();
+              reading.answered();
               lookIn(quietMs);
-            } else if (found === Found.Silent || Date.now() >= signEpochMs + unreachableMs) {
+            } else if (found === Found.Silent || Date.now() >= reading.awayFromEpochMs) {
               reject(new TemporalAwayError());
             } else {
-              lookIn(againMs);
+              lookIn(Math.min(againMs, reading.awayFromEpochMs - Date.now()));
             }
           });
         }, ms);
@@ -69,18 +74,19 @@ export class ServerWatch {
       lookIn(quietMs);
     });
     try {
-      return await Promise.race([sendingUntil(over.signal, ask), gone]);
+      return await Promise.race([sendingFor(reading, ask), gone]);
     } finally {
-      over.abort();
+      reading.over = true;
       clearTimeout(timer);
     }
   }
 
   /** Any number of callers share one look. */
   #lookForServer(): Promise<Found> {
+    const { quietMs, awayMs } = this.times;
     return this.#look ??= sendingForAll(async () => {
       try {
-        await sendingOnce(() => sendingBefore(Date.now() + unreachableMs - quietMs, () => this.client.workflowService.getSystemInfo({})));
+        await sendingOnce(() => sendingBefore(Date.now() + awayMs - quietMs, () => this.client.workflowService.getSystemInfo({})));
         return Found.There;
       } catch (error) {
         return isGrpcServiceError(error) ? foundByCode[error.code] ?? Found.There : Found.There;
