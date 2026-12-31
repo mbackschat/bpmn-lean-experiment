@@ -43,3 +43,18 @@ test("a line of facts is one JSON line, and a sink that fails changes nothing", 
   assert.deepEqual(lines, ['{"event":"completionRefused","code":null,"elementId":"a\\nb","activation":1}\n']);
   assert.doesNotThrow(() => { writeFactLine({ event: "x" }, () => { throw new Error("closed"); }); });
 });
+
+test("a line says how a process ended, by its number and its signal alone, and nothing else an error calls so", async () => {
+  const { writeFailureLine } = await import("@bpmn-lean/platform-failure-log");
+  const facts = (given: object) => {
+    const lines: string[] = [];
+    writeFailureLine({ event: "test" }, Object.assign(new Error("stored value"), given), (line) => { lines.push(line); });
+    const { exitCode, signal } = (JSON.parse(lines.join()) as { error: { exitCode?: unknown; signal?: unknown } }).error;
+    return { exitCode, signal };
+  };
+  assert.deepEqual(facts({ exitCode: 3 }), { exitCode: 3, signal: undefined });
+  assert.deepEqual(facts({ signal: "SIGKILL" }), { exitCode: undefined, signal: "SIGKILL" });
+  for (const given of [{ exitCode: 1.5 }, { exitCode: 4_711 }, { exitCode: "stored value" }, { signal: "stored value" }, { signal: new AbortController().signal }]) {
+    assert.deepEqual(facts(given), { exitCode: undefined, signal: undefined });
+  }
+});

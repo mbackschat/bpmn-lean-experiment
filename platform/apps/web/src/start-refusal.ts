@@ -7,15 +7,23 @@ import { anyVariableNamed, tooMuchForScript } from "./script-end-texts.ts";
 /** What whoever sent a start gave the Process with it: a Message start brings a business key alone. */
 export type StartInput = "values" | "businessKey";
 
-/** The engine's codes that say more of a planned date than of its start. */
-const dateTexts: Readonly<Record<string, string>> = {
-  "timer-start-superseded": "A newer version of the process was deployed before this date, and only the newest one starts at its dates. Plan a date of that version.",
-  "timer-start-occurrence-consumed": "An instance was already started for this date, as by the timer of the process itself, so this one started no second one.",
+/** Whose date it is: one that somebody planned for a version, or one of the Timer in the process itself, which nobody plans. */
+export type StartDate = "planned" | "timer";
+
+const superseded = "A newer version of the process was deployed before this date, and only the newest one starts at its dates.";
+const consumed = (by: string): string => `An instance was already started for this date, as ${by}, so this one started no second one.`;
+const lost = "The engine no longer has this version of the process, so it starts nothing at its dates. Tell whoever runs the platform, with the code host.population.deploymentLost.";
+
+/** The engine's codes that say more of a date than of its start. */
+const dateTexts: Readonly<Record<string, Readonly<Record<StartDate, string>>>> = {
+  "timer-start-superseded": { planned: `${superseded} Plan a date of that version.`, timer: superseded },
+  "timer-start-occurrence-consumed": { planned: consumed("by the timer of the process itself"), timer: consumed("at a planned date") },
+  "host.population.deploymentLost": { planned: lost, timer: lost },
 };
 
 /** Why the engine refused the start of an instance at a date. Nobody gives such a start values, so another date of the same version can end the same way. */
-export function refusedDateMessage(code: string, reason?: EngineRefusalReason): string {
-  const known = dateTexts[code];
+export function refusedDateMessage(code: string, date: StartDate, reason?: EngineRefusalReason): string {
+  const known = dateTexts[code]?.[date];
   if (known !== undefined) return known;
   const { cause, model = "" } = reason === undefined ? { cause: "" } : reasonText(reason, "nothing");
   return `${cause === "" ? "" : `${cause}${model} A start at a date brings no values, so another date can end the same way. `}Tell whoever maintains the process model, with the code ${code}.`;

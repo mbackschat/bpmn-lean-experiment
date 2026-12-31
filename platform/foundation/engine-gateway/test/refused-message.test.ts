@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { NotTakenError, enginePopulationStandsCode, engineShardLostCode, engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
+import { NotTakenError, PopulationGoneError, PopulationStandsError, enginePopulationStandsCode, engineShardLostCode, engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
+import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import { BpmnDefinitionCorrelatedMessageGateway, BpmnEngineGateway, DefinitionCompilationStatus, DefinitionStartStatus } from "@bpmn-lean/platform-engine-gateway";
 
 import { correlationProfile, limits, profileRelations, register, scenarioBytes, sha256, testContext, testHost } from "./support.ts";
@@ -117,6 +118,12 @@ test("a full queue is told as for the moment, a refused sending as not accepted,
     assert.deepEqual(await publish("first", () => Promise.reject(new NotTakenError(code))), { kind: "notAccepted", commandId: "first", code }, "waiting does not end it");
   }
   assert.deepEqual(await publish("first", async () => ({ refused: "malformed-command: secret" })), { kind: "notAccepted", commandId: "first", code: "malformed-command…" });
+  const ended = new DiagnosedFailure(FailureDiagnosis.EnginePopulationGone, { cause: new PopulationGoneError("host.population.ended", "p") });
+  assert.deepEqual(await publish("first", () => Promise.reject(ended)), { kind: "notAccepted", commandId: "first", code: "host.population.ended", cause: ended },
+    "nothing took it, and nothing will until an operator acts");
+  const stands = new DiagnosedFailure(FailureDiagnosis.EnginePopulationStands, { cause: new PopulationStandsError(enginePopulationStandsCode, "p") });
+  assert.deepEqual(await publish("first", () => Promise.reject(stands)), { kind: "held", commandId: "first", code: enginePopulationStandsCode, cause: stands },
+    "the engine took it and may still deliver it");
   const cause = new Error("connection lost");
   assert.deepEqual(await publish("first", () => Promise.reject(cause)), { kind: "indeterminate", commandId: "first", cause });
   assert.deepEqual(await publish("first"), { kind: "semantic", commandId: "first", ingressOrdinal: 1, outcome: { kind: "committed", target: { processInstanceId: "I" } } });

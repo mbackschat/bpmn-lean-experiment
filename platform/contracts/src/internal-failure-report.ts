@@ -23,9 +23,24 @@ export type InternalFailureReport = Readonly<{
  */
 export type InternalFailureReporter = (report: InternalFailureReport) => void;
 
+/** What reading the body of a request fails with whose client left, or lost its connection, before it had sent all of it. */
+export class RequestBrokenOffError extends Error {
+  override readonly name = "RequestBrokenOffError";
+
+  constructor(options?: ErrorOptions) {
+    super("the request broke off before its body was whole", options);
+  }
+}
+
+/** Whether `error` says no more than that the request broke off, which is no failure of the server. */
+export function isRequestBrokenOff(error: unknown): boolean {
+  return causesOf(error).some((each) => each instanceof RequestBrokenOffError);
+}
+
 /**
- * Reports one caught failure, building the report from the request so no caller can leak its query string. A read given up
- * because nobody waits for its answer any more is none: its error then has the reason of the request's signal as its cause.
+ * Reports one caught failure, building the report from the request so no caller can leak its query string. Two are none: a
+ * request that broke off, and a read given up because nobody waits for its answer any more, whose error then has the
+ * reason of the request's signal as its cause.
  */
 export function reportInternalFailure(
   reporter: InternalFailureReporter,
@@ -33,7 +48,7 @@ export function reportInternalFailure(
   request: Readonly<{ method: string; url: string; signal?: AbortSignal }>,
   error: unknown,
 ): void {
-  if (request.signal?.aborted === true && isCausedBy(error, request.signal.reason)) return;
+  if (isRequestBrokenOff(error) || (request.signal?.aborted === true && causesOf(error).includes(request.signal.reason))) return;
   reporter({
     route,
     method: request.method,
@@ -42,7 +57,9 @@ export function reportInternalFailure(
   });
 }
 
-function isCausedBy(error: unknown, cause: unknown): boolean {
-  for (let at = error; at !== undefined; at = at instanceof Error ? at.cause : undefined) if (at === cause) return true;
-  return false;
+/** `error` and its causes, each once, so that a chain that leads back to itself ends. */
+function causesOf(error: unknown): readonly unknown[] {
+  const found = new Set<unknown>();
+  for (let at = error; at !== undefined && !found.has(at); at = at instanceof Error ? at.cause : undefined) found.add(at);
+  return [...found];
 }

@@ -218,6 +218,7 @@ test("decodes each way in which a Message was not delivered, without host identi
     semanticPublication({ kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Refused, target: null, refusal: { outcome: "rejected", code: "some-code" } }),
     { definition, correlatedMessage, resolution: { kind: DefinitionCorrelatedMessageResolutionKind.NotTaken, commandId: "command/42", code: "host.population.queueFull" } },
     { definition, correlatedMessage, resolution: { kind: DefinitionCorrelatedMessageResolutionKind.NotAccepted, commandId: "command/42", code: "definition-not-deployed" } },
+    { definition, correlatedMessage, resolution: { kind: DefinitionCorrelatedMessageResolutionKind.Held, commandId: "command/42", code: "host.population.actionFailed" } },
     { definition, correlatedMessage, resolution: { kind: DefinitionCorrelatedMessageResolutionKind.Indeterminate, commandId: "command/42" } },
   ] as const satisfies readonly DefinitionCorrelatedMessagePublication[];
 
@@ -225,7 +226,7 @@ test("decodes each way in which a Message was not delivered, without host identi
 });
 
 test("only a delivered Message has a status of success, and a status that asks for a repeat has a pause where waiting helps", () => {
-  const { Semantic, NotTaken, NotAccepted, Indeterminate } = DefinitionCorrelatedMessageResolutionKind;
+  const { Semantic, NotTaken, NotAccepted, Held, Indeterminate } = DefinitionCorrelatedMessageResolutionKind;
   const { Committed, RejectedNoMatch, RejectedAmbiguous, RejectedKeyUnreadable, RejectedNoLongerWaiting, Refused } = DefinitionCorrelatedMessageSemanticOutcomeKind;
   const target = { processInstanceId: "process-instance-42" };
   const semantic = (outcome: DefinitionCorrelatedMessageOutcome) =>
@@ -237,6 +238,7 @@ test("only a delivered Message has a status of success, and a status that asks f
   assert.deepEqual(semantic({ kind: Refused, target, refusal: { outcome: "rejected", code: null } }), { status: 422 });
   assert.deepEqual(correlatedMessagePublicationAnswer({ kind: NotTaken, commandId: "command", code: "full" }), { status: 503, retryAfterSeconds: 5 });
   assert.deepEqual(correlatedMessagePublicationAnswer({ kind: NotAccepted, commandId: "command", code: "conflict" }), { status: 503 });
+  assert.deepEqual(correlatedMessagePublicationAnswer({ kind: Held, commandId: "command", code: "stands" }), { status: 503 }, "only an operator ends it");
   assert.deepEqual(correlatedMessagePublicationAnswer({ kind: Indeterminate, commandId: "command" }), { status: 503, retryAfterSeconds: 5 });
 });
 

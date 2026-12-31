@@ -491,7 +491,7 @@ holdsItsGround("guard 13 (dynamic code)", dynamicCodeFindings, {
 test("guard 13's dynamic-code scan admits literal imports, a method named eval and a justified node:vm site", () => {
   assert.deepEqual(dynamicCodeFindings(fixture({
     "packages/kernel/src/feature/data.ts": "// eval, new Function and import(x) in a comment\nexport const lazy = () => import(\"./flow.js\");\nexport const value = (node) => node.eval(1);\nexport const tag = JuelNodeTag.Function;\nexport enum Kind { Function = \"function\" }\nexport const label = \"vm\";\n",
-    "packages/temporal-host/src/host.ts": "// guard-exception(13): model Script Task source runs in an isolated vm context, the one dynamic-code site\nimport vm from \"node:vm\";\n",
+    "packages/temporal-host/src/host.ts": "// guard-exception(13): model Script Task source runs in an isolated vm context\nimport vm from \"node:vm\";\n",
   })), []);
 });
 

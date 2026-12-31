@@ -12,6 +12,7 @@ import {
 import {
   OperationsAuthorizationDecision,
 } from "@bpmn-lean/platform-identity-policy";
+import { reportInternalFailure } from "@bpmn-lean/platform-contracts";
 import {
   recordingInternalFailures,
   unexpectedInternalFailure,
@@ -394,6 +395,39 @@ test("a read learns that nobody waits for its answer and that the server stops, 
   });
   assert.deepEqual(whileStopping, [true, false]);
   assert.deepEqual((await Promise.all(answers)).map(({ status }) => status), [200, 200]);
+});
+
+test("an upload that breaks off is no failure of the server, wherever a route reads it, and what failed at the same time is one", { timeout: 10_000 }, async () => {
+  const { reports, reporter } = recordingInternalFailures();
+  const read: string[] = [];
+  const server = createPlatformHttpServer({
+    publicOrigin: "http://public.example",
+    reportInternalFailure: reporter,
+    routes: [async (request) => {
+      const { pathname } = new URL(request.url);
+      const reading = request.arrayBuffer().finally(() => { read.push(pathname); });
+      if (pathname === "/uncaught") await reading;
+      try {
+        await reading;
+      } catch (error) {
+        if (pathname === "/failed") reportInternalFailure(reporter, "ExampleHttpRoutes", request, new Error("store unavailable"));
+        reportInternalFailure(reporter, "ExampleHttpRoutes", request, pathname === "/wrapped" ? new Error("no body", { cause: error }) : error);
+      }
+      return new Response("ok");
+    }],
+  });
+  const paths = ["/caught", "/wrapped", "/failed", "/uncaught"];
+  await withListeningServer(server, async (port) => {
+    for (const path of paths) {
+      const upload = sendNodeRequest({ host: "127.0.0.1", port, method: "POST", path, headers: { "content-length": "1000" } }).on("error", () => undefined);
+      await new Promise((resolve) => { upload.write("the first part", resolve); });
+      await new Promise((resolve) => { setTimeout(resolve, 50); });
+      upload.destroy();
+      while (!read.includes(path)) await new Promise((resolve) => { setTimeout(resolve, 5); });
+    }
+  });
+  assert.deepEqual(read, paths);
+  assert.deepEqual(reports.map(({ path, error }) => [path, (error as Error).message]), [["/failed", "store unavailable"]]);
 });
 
 test("a client that hangs up is no failure of the server, before its answer or within it, and an answer that breaks off is one", { timeout: 10_000 }, async () => {
