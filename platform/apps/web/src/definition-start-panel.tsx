@@ -49,6 +49,7 @@ export function DefinitionStartPanel({
   const besideTimer = useId();
   const isTimed = definition.startCapabilities.timerStarts.length > 0;
   const addInputButton = useRef<HTMLButtonElement>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
   const startPending = useRef(false);
   const automaticNavigation = useRef(new LatestRequest());
   const spent = useSpentPress();
@@ -94,7 +95,7 @@ export function DefinitionStartPanel({
             Start a new instance of {showcase?.title ?? definition.processId}, version {definition.version}.
           </p>
         </div>
-        <Button variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} {...(isTimed || isSpent ? { "aria-describedby": `${isTimed ? besideTimer : ""} ${isSpent ? startAnother : ""}`.trim() } : {})} {...(isSpent ? { "aria-disabled": true } : {})} onPress={() => { void start(); }}>
+        <Button ref={startButton} variant={result?.status === ProcessInstanceStartStatus.Started ? ButtonVariant.Secondary : ButtonVariant.Primary} isPending={starting} {...(isTimed || isSpent ? { "aria-describedby": `${isTimed ? besideTimer : ""} ${isSpent ? startAnother : ""}`.trim() } : {})} {...(isSpent ? { "aria-disabled": true } : {})} onPress={() => { void start(); }}>
           {starting ? "Starting…" : `Start version ${definition.version}`}
         </Button>
       </div>
@@ -173,7 +174,11 @@ export function DefinitionStartPanel({
           {onOpenInstance === undefined ? null : <Button onPress={() => onOpenInstance(result.instance, !result.contentCompared)}>View instance in Operations</Button>}
           {isSpent ? <>
             <p id={startAnother}>So that a double click starts nothing twice, the Start button now waits: for another instance with the same business key and values, select “Start another” first.</p>
-            <Button variant={ButtonVariant.Secondary} onPress={spent.again}>Start another</Button>
+            <Button variant={ButtonVariant.Secondary} onPress={() => {
+              spent.again();
+              // This button goes away, so the focus moves to the one it armed.
+              startButton.current?.focus();
+            }}>Start another</Button>
           </> : null}
         </div>
       ) : null}

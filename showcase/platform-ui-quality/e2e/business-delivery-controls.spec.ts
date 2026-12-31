@@ -398,6 +398,7 @@ test("a double click starts one instance, and a start whose answer was lost is a
   expect(startIds).toHaveLength(1);
 
   await panel.getByRole("button", { name: "Start another", exact: true }).click();
+  await expect(start).toBeFocused();
   loseAnswer = true;
   await start.click();
   await expect(panel.getByRole("alert")).toContainText("start again here with the same version, business key and values");
