@@ -103,6 +103,14 @@ if (baseUrl === undefined) {
   };
 
   test("the statement of a look, and those of a finished entry", { timeout: 900_000 }, async (context) => {
+    await each(ids, async (instance) => { await start(instance); });
+    // An event of an incident action refers to its action, and the action to its instance. A Work event refers to nothing.
+    for (let from = 1; from < earlierEvents; from += 10_000) await runtime.query({
+      text: `INSERT INTO bpmn_platform.operate_incident_actions (action_id, actor_id, hosting_process_instance_id, incident_process_instance_id,
+          incident_element_id, incident_activation, incident_generation, action_kind, binding_json, state, result_json)
+        SELECT convert_to('a' || number, 'UTF8'), 'otto', instance, instance, 'Pay', 1, 1, 'retryIncident', '{}', 'committed', '{}'
+        FROM generate_series(${from}, ${from + 9_999}) AS number, convert_to('i-' || lpad((number % ${open})::text, 6, '0'), 'UTF8') AS instance`,
+    });
     for (const outbox of outboxes) {
       for (let from = 1; from < earlierEvents; from += 10_000) await runtime.query({
         text: `INSERT INTO bpmn_platform.${outbox}_audit_outbox (ordinal, event_id, action_id, action_outcome, event_json, delivered)
@@ -110,7 +118,6 @@ if (baseUrl === undefined) {
       });
       await runtime.query({ text: `UPDATE bpmn_platform.${outbox}_audit_source_head SET head = ${earlierEvents}` });
     }
-    await each(ids, async (instance) => { await start(instance); });
     for (const list of lists()) {
       for (let keys = await list.list(); keys.length > 0; keys = await list.list()) await each(keys, async (key) => {
         const answer = await list.prepare(key);
