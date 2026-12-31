@@ -30,7 +30,7 @@ export const chainCapacity = {
   /** Canonical bytes of the publication batches one Run retains. */
   retainedPublicationBytes: 2 * MiB,
   /**
-   * The weight at which a Run continues as new: what a replay does again, `stepWeightBytes` for each step and half a KiB for
+   * The weight at which a Run continues as new: what a replay does again, `judgedWeightBytes` for each step and half a KiB for
    * each Event. A replay blocks every other Workflow of its Worker, and past 30 s its Task is lost. 7 MiB replay in 5 to 6 s
    * (calculated from Runs measured 2026-12-31). A sixteenth of the state is more than it costs, which was about a 24th.
    */
@@ -246,11 +246,11 @@ export interface RunUsage {
   readonly continueAsNewSuggested: boolean;
   readonly updates: number;
   readonly retainedPublicationBytes: number;
-  /** The sum of `stepWeightBytes` over the steps that this Run judged and a replay judges again. */
+  /** The sum of `judgedWeightBytes` (`run-weight.ts`) over the steps that this Run judged and a replay judges again. */
   readonly stepWeightBytes: number;
 }
 
-/** What one step beside a state of `stateBytes` weighs that published `batchBytes`; one that was not taken weighs as much. */
+/** What one step beside a state of `stateBytes` weighs that published `batchBytes`. */
 export function stepWeightBytes(stateBytes: number, batchBytes: number): number {
   return batchBytes + Math.ceil(stateBytes / 16);
 }

@@ -15,6 +15,7 @@ import type { PopulationCarry, PopulationScope } from "./population-contract.js"
 import { distinctAddresses } from "./population-registry.js";
 import type { HostView, JsonValue, KernelPort, PopulationPort, ReachOutcome, StepRefusal } from "./port.js";
 import { appendJournal, lastBatchBytes, type PublicationCursor, type PublicationLog } from "./publication.js";
+import type { RefusedStep } from "./run-weight.js";
 
 /** What every candidate of one Run shares; `programBytes` is the wire program's, measured once. */
 export interface ChainFrame<P, S, I> {
@@ -67,12 +68,12 @@ type CommittedReach = Extract<ReachOutcome, { readonly kind: "committed" }>;
 /**
  * A candidate the host may commit with its view, appended log and carry, or why not; `capacity` marks a host refusal. A
  * population input is answered with `answer`, the one `carry` holds for its repeat. `stateBytes` and `batchBytes` are what
- * the judgement measured of the state and of the batches this input adds to the log.
+ * the judgement measured of the state and of the batches this input adds to the log, also where that candidate is refused.
  */
 export type Judged<S> =
   | { readonly committed: true; readonly state: S; readonly view: HostView; readonly log: PublicationLog; readonly carry: HeldCarry; readonly answer: CommittedReach;
       readonly stateBytes: number; readonly batchBytes: number }
-  | StepRefusal;
+  | (StepRefusal & Pick<RefusedStep, "candidate">);
 
 /** A capacity refusal: no kernel verdict, so `unsupported`; a caller's Update is refused with it in its validator. */
 export function capacityRefusal(bound: CapacityBound): StepRefusal {
@@ -234,5 +235,6 @@ export function judgeCommitted<P, S, I>(frame: ChainFrame<P, S, I>, log: Publica
       holdReserveBytes(activityRequestBytes.length + scriptRequestBytes.length + timers)) +
       inputLedgerReserveBytes + haltReserveBytes,
   });
-  return refused === null ? { committed: true, state, view, log: next, carry, answer, stateBytes, batchBytes } : capacityRefusal(refused);
+  return refused === null ? { committed: true, state, view, log: next, carry, answer, stateBytes, batchBytes }
+    : { ...capacityRefusal(refused), candidate: { stateBytes, batchBytes } };
 }

@@ -127,7 +127,6 @@ import {
   chainCapacity,
   eventBudget,
   chainRolloverDue,
-  stepWeightBytes,
   textPage,
   type RunUsage,
 } from "./capacity.js";
@@ -215,6 +214,7 @@ import {
   type RunProcessArgs,
 } from "./protocol.js";
 import { Room, WayIn, freeingMark, runRoom, type Outright, type RoomUse } from "./run-room.js";
+import { judgedWeightBytes, type RefusedStep } from "./run-weight.js";
 import { distinctAddresses, registrationSupersededCode, type RegistrationRefusalCode, type RegistrationVerdict, type WaitAddress } from "./population-registry.js";
 import { packMessageScan, packReceivers } from "./population-scan.js";
 import type { TaskObservation } from "./process-port.js";
@@ -565,11 +565,11 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   /** What a judgement of an Update depends on (`judgedOnce`). */
   const judgementStandsOn = (): readonly unknown[] => [currentUpdateInfo()?.id, instant(), instance, log, held, holds];
   /**
-   * Counts a step that the Run judged, `null` for one that came to no candidate, before it is committed or dropped. Never in a
-   * validator, which no replay runs: the handler counts what its validator judged. All Workers of a Run must count alike.
+   * Counts a step that the Run judged, `null` for a delivery that found nobody, before it is committed or dropped. Never in a
+   * validator, which no replay runs: the handler counts what its validator judged.
    */
-  const weigh = (judged: Judged<S> | null): void => {
-    stepsWeigh += judged?.committed === true ? stepWeightBytes(judged.stateBytes, judged.batchBytes) : stepWeightBytes(stateBytes, 0);
+  const weigh = (judged: Judged<S> | RefusedStep | null): void => {
+    stepsWeigh += judgedWeightBytes({ stateBytes, openWaits: instance?.view.openWaits.length ?? 0 }, judged);
   };
   /** One input through the kernel, judged against the chain's bounds; nothing is committed. */
   const judge = (commandId: string, input: I): Judged<S> => {
@@ -604,7 +604,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    */
   const reached = (commandId: string, step: PopulationStartStep<S>, origin: PopulationOrigin, before: Judged<S> | null = null): ReachOutcome => {
     if (step.kind !== "committed") {
-      weigh(null);
+      weigh(step.kind === "failed" ? { committed: false, code: populationPort.failureCode(step.failure) } : null);
       return step;
     }
     const judged = before ?? judgeStep(commandId, step, origin);
