@@ -26,7 +26,9 @@ const incidentId = {
 
 test("builds and matches the closed incident list, detail, and action routes", () => {
   assert.equal(incidentsPath(), "/api/v1/incidents");
-  assert.equal(matchIncidentsPath(incidentsPath()), true);
+  assert.deepEqual(matchIncidentsPath(incidentsPath()), {});
+  assert.deepEqual(matchIncidentsPath(incidentsPath("Charge & order-1")), { find: "Charge & order-1" });
+  for (const query of ["", "find=", "find=a&find=b", "other=a", `find=${"x".repeat(201)}`]) assert.throws(() => matchIncidentsPath(`/api/v1/incidents?${query}`), TypeError, query);
   const detail = incidentDetailPath(incidentId);
   assert.equal(
     detail,

@@ -623,8 +623,8 @@ async function createLocalPlatformServer(
       actors,
       authorization: operationsAuthorization,
       aggregation: {
-        currentSnapshot: async () => ({
-          value: await incidents.currentSnapshot(),
+        currentSnapshot: async (find) => ({
+          value: await incidents.currentSnapshot(find),
           freshness: null,
         }),
         findIncident: async (incidentId) => {

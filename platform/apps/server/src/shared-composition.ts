@@ -641,7 +641,7 @@ function createSharedRoutes(dependencies: SharedRouteDependencies) {
     actors,
     authorization: operationsAuthorization,
     aggregation: {
-      currentSnapshot: async () => await dependencies.incidentSnapshot.currentSnapshot(),
+      currentSnapshot: async (find) => await dependencies.incidentSnapshot.currentSnapshot(find),
       findIncident: async (incidentId) => await dependencies.incidentAggregation.findIncident(incidentId),
     },
     mutations: dependencies.incidentMutations,

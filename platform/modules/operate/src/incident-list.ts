@@ -1,4 +1,4 @@
-import { comparePublicIncidents, publicHeldSteps, publicUnreadInstances, publicUnsupportedEntries, publicUntakenSteps } from "@bpmn-lean/platform-contracts";
+import { comparePublicIncidents, findTextMatcher, publicHeldSteps, publicUnreadInstances, publicUnsupportedEntries, publicUntakenSteps } from "@bpmn-lean/platform-contracts";
 import type {
   HeldStep,
   LaterActionMark,
@@ -35,9 +35,11 @@ export type IncidentListParts = Readonly<{
 /**
  * The public list, of both storage modes. It shows `shownEntries` incidents and as many held steps, those of the instances
  * registered first, and counts the rest. As those shown are dealt with, the next ones follow, and what a new instance adds
- * takes the place of none that waits. The untaken steps are told by handler, in a bounded number of lines.
+ * takes the place of none that waits. The untaken steps are told by handler, in a bounded number of lines. With `find` it has
+ * only the incidents and held steps that match, among all there are, and everything else as without it.
  */
-export function currentIncidentList({ read, unread, unnamedSinceEpochMs, lostRecords = 0, lostTaskRecords = 0, aged }: IncidentListParts, shownEntries: number): PublicIncidentSnapshot {
+export function currentIncidentList({ read: all, unread, unnamedSinceEpochMs, lostRecords = 0, lostTaskRecords = 0, aged }: IncidentListParts, shownEntries: number, find?: string): PublicIncidentSnapshot {
+  const read = find === undefined ? all : matching(all, find);
   const incidents = read.flatMap((instance) => instance.incidents.toSorted(comparePublicIncidents).map((incident) => ({ ...incident, ...markOf(instance) })));
   const unsupportedIncidents = publicUnsupportedEntries(read.flatMap(({ hostingInstance, unsupportedIncidents: entries }) =>
     entries.map((entry) => ({ hostingInstance, entry }))));
@@ -57,6 +59,21 @@ export function currentIncidentList({ read, unread, unnamedSinceEpochMs, lostRec
     ...(lostTaskRecords === 0 ? {} : { lostTaskRecords }),
     ...(aged === null ? {} : { aged }),
   };
+}
+
+function matching(read: readonly ReadInstance[], find: string): readonly ReadInstance[] {
+  const matches = findTextMatcher(find);
+  return read.map((instance) => {
+    const { processInstanceId, definition } = instance.hostingInstance;
+    const isMatch = (step: Readonly<{ processInstanceId: string; elementId: string }>) =>
+      matches([definition.processId, processInstanceId, step.processInstanceId, step.elementId]);
+    return {
+      ...instance,
+      incidents: instance.incidents.filter(({ incident }) => isMatch(incident.id.effectId)),
+      unsupportedIncidents: instance.unsupportedIncidents.filter(isMatch),
+      heldSteps: instance.heldSteps.filter(({ id }) => isMatch(id.occurrence)),
+    };
+  });
 }
 
 function markOf({ mayBeOver }: ReadInstance): LaterActionMark {
