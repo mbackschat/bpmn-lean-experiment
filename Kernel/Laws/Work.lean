@@ -648,6 +648,55 @@ theorem technicalFailure_keeps {inv : State → Prop} (ops : WorkOps program inv
     | exact ops.rekindEffect _ _ _ holds (rekindItem_only ops holds member (.inl effect))
     | exact ops.rekindIncident _ _ _ holds (rekindItem_only ops holds member (.inl effect))
 
+/-- A successful result keeps `inv`: the Activity completes, or an error definition of its external task raises. -/
+theorem effectSucceeded_keeps {inv : State → Prop} (ops : WorkOps program inv)
+    {apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure (Option ScopeOccurrenceId)) → WriteSource →
+      List VariableOp → State → Outcome}
+    (applies : ∀ ctx start own source operations state after, inv state →
+      apply ctx start own source operations state = .ok after →
+      inv after ∧ ∀ item ∈ itemList state.openItems, item ∈ itemList after.openItems)
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} (writes : WritesKeep inv write)
+    {ctx : Ctx} {item : OpenItem} {outputs locals : List (String × Value)} {operations : List VariableOp}
+    {state after : State} (holds : inv state) (member : item ∈ itemList state.openItems)
+    (effect : item.kind.view.effect.isSome = true)
+    (ran : Feature.Work.effectResult apply write ctx item (.success outputs locals operations) state = .ok after) :
+    inv after := by
+  have unstarted := ops.workKind _ _ holds member (.inl effect)
+  unfold Feature.Work.effectResult Feature.Work.effectCompletion at ran
+  simp only [bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals (try cases ran)
+  all_goals first
+    | (have installed := installResult_keeps ops applies writes holds member (by assumption)
+       have wrote := completionLocals_keeps ops writes installed.1 (by assumption)
+       exact ops.complete _ _ _ _ _ wrote.1 (wrote.2.2.2 _ installed.2) (.inr (.inr effect)) unstarted
+         fun _ same => by cases same)
+    | exact raiseFrom_keeps ops writes holds member effect (by assumption)
+    | exact raiseFrom_keeps ops writes holds member effect ran
+
+/-- A worker's failure report keeps `inv`: its writes are installed and its task waits again, its incident opens, or an
+error definition raises. -/
+theorem workerFailed_keeps {inv : State → Prop} (ops : WorkOps program inv)
+    {apply : Ctx → ScopeOccurrenceId → (Unit → Except Failure (Option ScopeOccurrenceId)) → WriteSource →
+      List VariableOp → State → Outcome}
+    {write : Ctx → ScopeOccurrenceId → List (String × Value) → Writer → State → Outcome} (writes : WritesKeep inv write)
+    {ctx : Ctx} {item : OpenItem} {message : Option String} {report : WorkerReport} {cause : FailureCause}
+    {state after : State} (holds : inv state) (member : item ∈ itemList state.openItems)
+    (effect : item.kind.view.effect.isSome = true)
+    (ran : Feature.Work.effectResult apply write ctx item (.technicalFailure message (some report) cause) state = .ok after) :
+    inv after := by
+  unfold Feature.Work.effectResult at ran
+  simp only [bind, Except.bind] at ran
+  repeat' split at ran
+  all_goals (try cases ran)
+  all_goals first
+    | exact raiseFrom_keeps ops writes holds member effect (by assumption)
+    | exact raiseFrom_keeps ops writes holds member effect ran
+    | (have wrote := installedLocals_keeps ops holds member (by assumption)
+       exact ops.rekindEffect _ _ _ wrote.1 (rekindItem_only ops wrote.1 wrote.2 (.inl effect)))
+    | (have wrote := installedLocals_keeps ops holds member (by assumption)
+       exact ops.rekindIncident _ _ _ wrote.1 (rekindItem_only ops wrote.1 wrote.2 (.inl effect)))
+
 /-- `Hooks.effectResult` keeps `inv` for an open item, with an applier of a script's operations (`Feature.Data.applyOps`)
 that keeps `inv` and every open item. -/
 theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
@@ -661,25 +710,26 @@ theorem effectResult_keeps {inv : State → Prop} (ops : WorkOps program inv)
     {outcome : EffectOutcome} {state after : State} (holds : inv state) (member : item ∈ itemList state.openItems)
     (effect : item.kind.view.effect.isSome = true)
     (ran : Feature.Work.effectResult apply write ctx item outcome state = .ok after) : inv after := by
-  have unstarted := ops.workKind _ _ holds member (.inl effect)
-  unfold Feature.Work.effectResult Feature.Work.effectCompletion at ran
-  simp only [bind, Except.bind] at ran
-  repeat' split at ran
-  all_goals (try cases ran)
-  all_goals first
-    | (have installed := installResult_keeps ops applies writes holds member (by assumption)
-       have wrote := completionLocals_keeps ops writes installed.1 (by assumption)
-       exact ops.complete _ _ _ _ _ wrote.1 (wrote.2.2.2 _ installed.2) (.inr (.inr effect)) unstarted
-         fun _ same => by cases same)
-    | exact raiseFrom_keeps ops writes holds member effect (by assumption)
-    | exact raiseFrom_keeps ops writes holds member effect ran
-    | exact technicalFailure_keeps ops holds member effect ran
-    | exact ops.rekindEffect _ _ _ holds (rekindItem_only ops holds member (.inl effect))
-    | exact ops.rekindIncident _ _ _ holds (rekindItem_only ops holds member (.inl effect))
-    | (have wrote := installedLocals_keeps ops holds member (by assumption)
-       exact ops.rekindEffect _ _ _ wrote.1 (rekindItem_only ops wrote.1 wrote.2 (.inl effect)))
-    | (have wrote := installedLocals_keeps ops holds member (by assumption)
-       exact ops.rekindIncident _ _ _ wrote.1 (rekindItem_only ops wrote.1 wrote.2 (.inl effect)))
+  cases outcome with
+  | success outputs locals operations => exact effectSucceeded_keeps ops applies writes holds member effect ran
+  | businessFailure code message outputs =>
+    unfold Feature.Work.effectResult at ran
+    simp only [bind, Except.bind] at ran
+    repeat' split at ran
+    all_goals (try cases ran)
+    all_goals exact raiseFrom_keeps ops writes holds member effect ran
+  | technicalFailure message worker cause =>
+    cases worker with
+    | some report => exact workerFailed_keeps ops writes holds member effect ran
+    | none =>
+      unfold Feature.Work.effectResult at ran
+      repeat' split at ran
+      all_goals first
+        | exact technicalFailure_keeps ops holds member effect ran
+        | cases ran
+  | unsupported code =>
+    unfold Feature.Work.effectResult at ran
+    cases ran
 
 /-- `Hooks.retryIncident` keeps `inv`. -/
 theorem retryIncident_keeps {inv : State → Prop} (ops : WorkOps program inv) {ctx : Ctx} {item : OpenItem}
