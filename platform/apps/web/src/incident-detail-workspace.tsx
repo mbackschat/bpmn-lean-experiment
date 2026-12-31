@@ -412,7 +412,7 @@ function IncidentOverview({
           <dl className={styles.facts}>
             <div><dt>Process instance</dt><dd><code>{effectId.processInstanceId}</code></dd></div>
             <div><dt>Hosting Process instance</dt><dd><code>{incident.hostingInstance.processInstanceId}</code></dd></div>
-            <div><dt>Service Task element</dt><dd><code>{effectId.elementId}</code></dd></div>
+            <div><dt>Step</dt><dd><code>{effectId.elementId}</code></dd></div>
             <div><dt>Activation</dt><dd>{effectId.activation}</dd></div>
             <div><dt>Generation</dt><dd>{generation}</dd></div>
             <div><dt>Effect protocol</dt><dd><code>{incident.incident.effect.descriptor.protocol}</code></dd></div>

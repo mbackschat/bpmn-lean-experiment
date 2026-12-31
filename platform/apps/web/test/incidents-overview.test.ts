@@ -108,6 +108,12 @@ test("instances whose reading is to come keep the page from calling itself empty
   assert.doesNotMatch(render({ unread: completed }), /No current incidents\.|incomplete/u);
 });
 
+test("the list of incidents names the failed step without saying what kind it is", () => {
+  const html = render({ incidents: [incident] });
+  assert.ok(html.includes(">Step<") && html.includes("Charge"));
+  assert.doesNotMatch(html, /Service Task/u);
+});
+
 test("an incident says that it may be over only where something was done in its instance since", () => {
   const line = "This incident may no longer be open.";
   assert.ok(render({ incidents: [{ ...incident, mayBeOver: true }] }).includes(line));

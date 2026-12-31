@@ -42,6 +42,11 @@ const notices: readonly Notice[] = ([
 const tabs = ["overview", "diagram", "audit"] as const;
 const warning = /<p[^>]* id="([^"]+)"[^>]*>This step failed again after an earlier Retry\. Another Retry calls its handler again, and anything the handler writes outside this Process can be written again\.<\/p>/u;
 
+test("the failed element is called a step, since a Script or a decision fails as a Service Task does", () => {
+  assert.match(render({}), /<dt>Step<\/dt><dd><code>Charge<\/code>/u);
+  for (const tab of tabs) assert.doesNotMatch(render({ tab }), /Service Task/u);
+});
+
 test("how an action stands is told on every tab", () => {
   for (const tab of tabs) {
     for (const notice of notices) {
