@@ -23,6 +23,7 @@ import {
   occurrenceId, type OccurrenceName, pushUnit, roleMember, rootScope, type UnitKey, unitRoot, type UnitRoot, UnitRootTag, type UnitStep, UnitStepTag,
 } from "../state.js";
 import { FanOutEntryTag, cascadeInstanceId, startedInstanceId, type FanOutEntry } from "../population/contract.js";
+import { sha256 } from "../population/instance-names.js";
 import {
   FanOutNextTag, PendingTag, fanOutBegin, fanOutNext, fanOutPass, fanOutRecord, fanOutSnapshot, linearizeReceivers, reachOccurrence,
   signalReceiversOf, type Emission, type FanOutMachine, type FanOutNext, type Pending,
@@ -337,6 +338,11 @@ export function instanceIdAnswer(input: unknown): JsonValue {
   const startEvent = requiredString(input, "startEvent", where);
   const emitter = nullableAt(input, "emitter", occurrenceRef);
   return emitter === null ? startedInstanceId(commandId, deploymentId, startEvent) : cascadeInstanceId(commandId, deploymentId, startEvent, emitter);
+}
+
+/** The digest a long started instance's name carries, of the text `text` (`sha256`). */
+export function nameDigestAnswer(input: unknown): JsonValue {
+  return sha256(requiredString(input, "text", where));
 }
 
 /**

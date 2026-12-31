@@ -100,24 +100,21 @@ for (const [host, hosts] of [["in memory", inMemory], ["over Temporal", overTemp
     assert.deepEqual(await relay.waits(), ["Last"]);
   });
 
-  test(`the largest Signal a step may throw reaches a waiting instance and a start of the longest identities, ${host}`, async () => {
+  test(`the largest Signal a step may throw reaches a waiting instance of the longest identity and a start of the longest Event, ${host}`, async () => {
     const event = "e".repeat(chainCapacity.elementIdentifierBytes);
     // A control character takes the most room in JSON for a byte of an identity.
     const longest = "\u0001".repeat(1_024);
     const [catcher, beginner, program] = [await catching(event), await startedBySignal(event), await thrower()];
-    /** The three instances' ends when the last completion, whose command name fills the started identity, brings a text of `length`. */
+    /** The three instances' ends when the last completion brings a text of `length`. */
     const run = async (of: typeof hosts, length: number) => {
       const both = of(external);
       const receiver = await instance(both, external, 1, catcher, longest);
       assert.ok("deploymentId" in await both.ask(() => both.population.registerDeployment({ deploymentRequestId: "B", label: null, digest: "b", program: beginner })));
       const sender = await instance(both, external, 3, program, "S");
       const origin = { processInstanceId: "S", element: "Throw", activation: 1 };
-      const identity = (commandId: string): string => populationPort.emissionStartedId({ origin } as unknown as Wire, commandId, 2, event);
-      const commandId = "\u0001".repeat(1_024 - identity("\u0001".repeat(100)).length + 100);
-      const started = identity(commandId);
-      assert.equal(started.length, 1_024);
+      const started = populationPort.emissionStartedId({ origin } as unknown as Wire, "last", 2, event);
       assert.equal(await sender.complete("T1", texts("T1", 4)), "committed");
-      const outcome = await sender.complete("T2", [...texts("T2", 3), text("T2v3", length)], commandId);
+      const outcome = await sender.complete("T2", [...texts("T2", 3), text("T2v3", length)], "last");
       return { outcome, thrower: await sender.waits(), receiver: await receiver.waits(),
         started: (await both.ask(() => both.processes.describe(processInstanceWorkflowId("P", started))))?.chain ?? null };
     };

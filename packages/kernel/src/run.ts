@@ -115,7 +115,7 @@ import {
   type Declared, type DeploymentSource,
 } from "./run/population.js";
 import {
-  conditionalVerdictAnswer, fanOutScript, instanceIdAnswer, linearizedAnswer, listenerKeysAnswer, messageReceiversAnswer, boolFlag, nullableAt,
+  conditionalVerdictAnswer, fanOutScript, instanceIdAnswer, linearizedAnswer, listenerKeysAnswer, messageReceiversAnswer, nameDigestAnswer, boolFlag, nullableAt,
   projectedPart, reachAnswers, signalAddressJson, signalReceiversAnswer, startCandidatesAnswer, timerChecks,
   transientHooks, transientWritesAnswer,
 } from "./run/fixture.js";
@@ -1023,6 +1023,7 @@ const fixtureEntries: Readonly<Record<string, (fixture: unknown, input: unknown)
   linearizeReceivers: (_fixture, input) => linearizedAnswer(input),
   fanOut: (_fixture, input) => fanOutScript(input),
   instanceId: (_fixture, input) => instanceIdAnswer(input),
+  nameDigest: (_fixture, input) => nameDigestAnswer(input),
   listenerKeys: () => listenerKeysAnswer(),
   signalAddress: (_fixture, input) => {
     const address = decodeSignalAddress(field(input, "address", "fixture"));

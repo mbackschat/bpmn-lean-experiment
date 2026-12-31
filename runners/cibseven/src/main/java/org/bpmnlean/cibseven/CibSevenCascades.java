@@ -151,10 +151,11 @@ final class CibSevenCascades {
         + activation;
   }
 
-  /** The identity of an instance a cascaded intent started: the command's start identity, then the emitter key. */
+  /** The identity of an instance a cascaded intent started, of the command's start text and then the emitter key. */
   static String cascadeInstanceId(String commandId, long deploymentId, String startEvent, String emitterKey) {
-    return CibSevenPopulationCommands.startedInstanceId(commandId, deploymentId, startEvent) + ":"
+    var spelled = CibSevenPopulationCommands.startText(commandId, deploymentId, startEvent) + ":"
         + length(emitterKey) + ":" + emitterKey;
+    return CibSevenPopulationCommands.derivedInstanceId(spelled, deploymentId);
   }
 
   private static int length(String part) {

@@ -1,5 +1,6 @@
 module
 
+public import Kernel.Population.InstanceNames
 public import Kernel.State
 
 /-! # Population: contract
@@ -242,26 +243,36 @@ structure Result where
   /-- Every withdrawal in scenario order. -/
   withdrawals : List WithdrawalResult := []
 
-/-- The identity of the instance a command starts at `startEvent` of a deployment
-(docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation): each part prefixed by its UTF-8 byte
-length, as `State.calledInstanceId`, so a command starts at most one instance per deployment and start Event and a
-retried command can never start a second one. -/
-def startedInstanceId (commandId : String) (deploymentId : Nat) (startEvent : String) : String :=
-  let deployment := toString deploymentId
-  s!"start:{commandId.utf8ByteSize}:{commandId}:{deployment.utf8ByteSize}:{deployment}:" ++
-    s!"{startEvent.utf8ByteSize}:{startEvent}"
+/-- `part` after its UTF-8 byte length, `<len>:<part>`, as `State.calledInstanceId` writes a part. -/
+def lengthPrefixed (part : String) : String := toString part.utf8ByteSize ++ (":" ++ part)
 
-/-- The identity of the instance a thrown Signal's intent starts at `startEvent` of a deployment, in the cascade the
-command `commandId` began (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts): `startedInstanceId`'s
-parts, then the throw's own occurrence `emitter` as one length-prefixed key
+/-- What started the instance a command starts at `startEvent` of a deployment, spelled out:
+`start:<len>:<commandId>:<len>:<deploymentId>:<len>:<startEvent>`. -/
+def startText (commandId : String) (deploymentId : Nat) (startEvent : String) : String :=
+  "start:" ++ (lengthPrefixed commandId ++
+    (":" ++ (lengthPrefixed (toString deploymentId) ++ (":" ++ lengthPrefixed startEvent))))
+
+/-- What a throw adds to `startText`: its own occurrence `emitter` as one length-prefixed key
 `<len>:<processInstanceId>:<len>:<publicElementId>:<activation>`, written as `State.calledInstanceId` writes an
 occurrence, and `:multiInstanceBody` after it for a body's identity, as the wire spells the element's own counter by
-absence, so two throws of one cascade never start the same instance. -/
+absence. -/
+def emitterText (emitter : OccurrenceRef) : String :=
+  let role := (emitter.role.spelled?.map (":" ++ ·)).getD ""
+  ":" ++ lengthPrefixed s!"{lengthPrefixed emitter.processInstanceId}:{lengthPrefixed emitter.element.value}:{emitter.activation}{role}"
+
+/-- The identity of the instance a command starts at `startEvent` of a deployment
+(docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation): `startText`, by its digest when it is long
+(`derivedInstanceId`), so a command starts at most one instance per deployment and start Event and a retried command can
+never start a second one. -/
+def startedInstanceId (commandId : String) (deploymentId : Nat) (startEvent : String) : String :=
+  derivedInstanceId (startText commandId deploymentId startEvent) deploymentId
+
+/-- The identity of the instance a thrown Signal's intent starts at `startEvent` of a deployment, in the cascade the
+command `commandId` began (docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#signal-broadcasts): `startText`, then the
+throw's own occurrence (`emitterText`), so two throws of one cascade never start the same instance; by its digest when it
+is long (`derivedInstanceId`), so a chain of instances that start one another goes on without end. -/
 def cascadeInstanceId (commandId : String) (deploymentId : Nat) (startEvent : String) (emitter : OccurrenceRef) :
     String :=
-  let role := (emitter.role.spelled?.map (":" ++ ·)).getD ""
-  let key := s!"{emitter.processInstanceId.utf8ByteSize}:{emitter.processInstanceId}:" ++
-    s!"{emitter.element.value.utf8ByteSize}:{emitter.element.value}:{emitter.activation}{role}"
-  s!"{startedInstanceId commandId deploymentId startEvent}:{key.utf8ByteSize}:{key}"
+  derivedInstanceId (startText commandId deploymentId startEvent ++ emitterText emitter) deploymentId
 
 end Kernel.Population

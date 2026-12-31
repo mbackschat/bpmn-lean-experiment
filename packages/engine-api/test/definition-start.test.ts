@@ -269,6 +269,6 @@ test("a start at the host's start bound is admitted, one byte more is refused be
 test("the forms a host reserves are those of every function that writes an identity from length-prefixed parts", () => {
   const sources = new URL("../../kernel/src/", import.meta.url);
   const written = readdirSync(sources, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts"))
-    .flatMap((file) => Array.from(readFileSync(new URL(file, sources), "utf8").matchAll(/`([a-z]+:)\$\{utf8ByteSize\(/gu), ([, form]) => form));
+    .flatMap((file) => Array.from(readFileSync(new URL(file, sources), "utf8").matchAll(/`([a-z]+:)\$\{(?:utf8ByteSize|lengthPrefixed)\(/gu), ([, form]) => form));
   assert.deepEqual(written.toSorted(), [...populationIdentityForms].toSorted());
 });

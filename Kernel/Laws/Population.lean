@@ -2,8 +2,10 @@ module
 
 public import Kernel.Laws.Population.Timers
 public import Kernel.Laws.Population.Deploy
+public import Kernel.Laws.Population.InstanceNames
 import Kernel.Laws.State
 import all Kernel.Population
+import all Kernel.Population.Contract
 import all Kernel.Population.Signals
 import all Kernel.Population.Messages
 import all Kernel.Population.Timers
@@ -14,8 +16,8 @@ import all Kernel.Population.Conditions
 The obligations of the [population semantics](../../docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md) over its
 result types, independent of the mechanisms that produce them: the command ledger binds each command identity once and
 that first binding survives every replay, commands are numbered from 1, a fan-out spends at most its receiver budget,
-receivers follow the explicit order or the linearization, and every started instance carries an identity its command
-derives; over the fan-out machine, each snapshot is taken when its intent is reached and each committed receiver's
+receivers follow the explicit order or the linearization, every started instance carries an identity its command
+derives, and two starts share one only by one spelled text or by a collision of SHA-256; over the fan-out machine, each snapshot is taken when its intent is reached and each committed receiver's
 intents go first. `Kernel.Laws.Population.Timers` holds the Timer-start laws. The receiver budget is a parameter; the
 proof wave instantiates it with `cascadeBound` when it proves `Population.apply` against these laws.
 
@@ -298,6 +300,61 @@ def StartsDerived (commandId : String) (entries : List FanOutEntry) : Prop :=
       instanceId = startedInstanceId commandId deploymentId startEvent ∨
         (∃ emitter, instanceId = cascadeInstanceId commandId deploymentId startEvent emitter) ∨
         ∃ dueMs, instanceId = timerInstanceId deploymentId startEvent dueMs
+
+/-- What started an instance, spelled out: the command, the deployment and the start Event, and in a cascade the throw. -/
+def spelledStart (commandId : String) (deploymentId : Nat) (startEvent : String) : Option OccurrenceRef → String
+  | none => startText commandId deploymentId startEvent
+  | some emitter => startText commandId deploymentId startEvent ++ emitterText emitter
+
+/-- The identity of the instance so started. -/
+def derivedStart (commandId : String) (deploymentId : Nat) (startEvent : String) : Option OccurrenceRef → String
+  | none => startedInstanceId commandId deploymentId startEvent
+  | some emitter => cascadeInstanceId commandId deploymentId startEvent emitter
+
+/-- A spelled start goes on with a length after `start:`, so it never reads as a digest's form. -/
+private theorem spelledStart_length (commandId : String) (deploymentId : Nat) (startEvent : String)
+    (emitter : Option OccurrenceRef) :
+    ∃ more, spelledStart commandId deploymentId startEvent emitter = "start:" ++ (toString commandId.utf8ByteSize ++ more) := by
+  cases emitter <;> simp only [spelledStart, startText, lengthPrefixed, String.append_assoc] <;> exact ⟨_, rfl⟩
+
+private theorem length_no_letter {lead more word rest : String} {letter : Char} {letters : List Char} {length : Nat}
+    (spelled : word.toList = letter :: letters) (noDigit : letter.isDigit = false) :
+    lead ++ (toString length ++ more) ≠ lead ++ (word ++ rest) := fun same => by
+  have lists := congrArg String.toList same
+  simp only [String.toList_append] at lists
+  replace lists := List.append_cancel_left lists
+  have digits : (toString length).toList = Nat.toDigits 10 length := Nat.toList_repr
+  rw [spelled, digits, List.cons_append] at lists
+  cases shape : Nat.toDigits 10 length with
+  | nil => exact Nat.toDigits_ne_nil shape
+  | cons first others =>
+    rw [shape, List.cons_append] at lists
+    have digit : first.isDigit := Nat.isDigit_of_mem_toDigits (b := 10) (n := length) (by decide +kernel) (by decide +kernel)
+      (by rw [shape]; exact List.mem_cons_self ..)
+    rw [(List.cons.inj lists).1, noDigit] at digit
+    exact Bool.false_ne_true digit
+
+private theorem spelledStart_apart (commandId : String) (deploymentId : Nat) (startEvent : String)
+    (emitter : Option OccurrenceRef) (rest : String) :
+    spelledStart commandId deploymentId startEvent emitter ≠ "start:sha256:" ++ rest := fun same => by
+  obtain ⟨more, spelled⟩ := spelledStart_length commandId deploymentId startEvent emitter
+  have lead : ("start:sha256:" : String) = "start:" ++ "sha256:" := by simp
+  rw [spelled, lead, String.append_assoc] at same
+  exact length_no_letter (letter := 's') (letters := ['h', 'a', '2', '5', '6', ':']) (by decide +kernel) (by decide +kernel) same
+
+/-- **What a started instance's identity promises**: two starts share one only if one text spells what started both, each
+part after its length, or if their two texts are both too long to be spelled out and collide under SHA-256. -/
+theorem derived_apart {commandId commandId' : String} {deploymentId deploymentId' : Nat} {startEvent startEvent' : String}
+    {emitter emitter' : Option OccurrenceRef}
+    (same : derivedStart commandId deploymentId startEvent emitter = derivedStart commandId' deploymentId' startEvent' emitter') :
+    spelledStart commandId deploymentId startEvent emitter = spelledStart commandId' deploymentId' startEvent' emitter' ∨
+      Collide (spelledStart commandId deploymentId startEvent emitter) (spelledStart commandId' deploymentId' startEvent' emitter') := by
+  have form : ∀ commandId deploymentId startEvent emitter, derivedStart commandId deploymentId startEvent emitter =
+      derivedInstanceId (spelledStart commandId deploymentId startEvent emitter) deploymentId := by
+    intro _ _ _ emitter
+    cases emitter <;> rfl
+  rw [form commandId, form commandId'] at same
+  exact derivedInstanceId_apart (spelledStart_apart _ _ _ _) (spelledStart_apart _ _ _ _) same
 
 /-- No two instances of a run share an identity. -/
 def InstancesKeyed (instances : List Instance) : Prop :=

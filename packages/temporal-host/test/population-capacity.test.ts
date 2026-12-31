@@ -201,10 +201,9 @@ const signalStartXml = `<?xml version="1.0" encoding="UTF-8"?>
 
 const identityBound = binding.populationPort.identityBytes;
 
-/** The command ID whose population start names an instance identity of exactly `bytes` UTF-8 bytes. */
+/** The command ID whose population start names an instance identity of exactly `bytes` UTF-8 bytes, at most 255. */
 function commandIdFor(bytes: number): string {
-  let commandId = "";
-  while (Buffer.byteLength(binding.populationPort.startedInstanceId(commandId, 1, "OnGo")) < bytes) commandId += "c";
+  const commandId = "c".repeat(bytes - Buffer.byteLength(binding.populationPort.startedInstanceId("c".repeat(100), 1, "OnGo")) + 100);
   assert.equal(Buffer.byteLength(binding.populationPort.startedInstanceId(commandId, 1, "OnGo")), bytes);
   return commandId;
 }
@@ -218,7 +217,8 @@ function broadcast(memory: ReturnType<typeof hourlyPopulation>, commandId: strin
 // longer, a started one included.
 test("a population start naming an identity past its deployment's bound is recorded failed with the identity code, one at it starts", async () => {
   const memory = hourlyPopulation(frame.continuationBytes);
-  const signalled = await program(signalStartXml);
+  const wide = await program(signalStartXml);
+  const signalled = { ...wide, options: { ...wide.options, bounds: { ...wide.options.bounds, instanceIdentityBytes: 200 } } };
   memory.deploy("d", "digest", signalled, 0);
   const bound = identityBound(signalled);
   assert.equal(broadcast(memory, commandIdFor(bound)).entries[0]?.kind, "started");
