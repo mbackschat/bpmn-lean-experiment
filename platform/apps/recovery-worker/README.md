@@ -14,7 +14,7 @@ The explicit PostgreSQL 18 witness is separate:
 ./scripts/with-postgresql-18.sh ./scripts/pnpm.sh --filter @bpmn-lean/platform-recovery-worker test:postgresql
 ```
 
-The worker requires `PLATFORM_PROJECTION_REFRESH_AFTER_MS` as the shortest pause between two looks at Temporal's list of running instances (`instances.look` below). A value below 5000 is refused, because each look reads that list whole. Set it well below the API's `PLATFORM_PROJECTION_MAX_AGE_MS`, since a reading that nothing changes is as old as the last look. Above that age the lists of tasks and incidents [say how old they are](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is), and the pages of the instances and the step metrics are unavailable.
+The worker requires `PLATFORM_PROJECTION_REFRESH_AFTER_MS` as the shortest pause between two looks at Temporal's list of running instances (`instances.look` below). A value below 5000 is refused, because each look reads that list whole. Set it well below the API's `PLATFORM_PROJECTION_MAX_AGE_MS`, since a reading that nothing changes is as old as the last look. The looks are planned for the shipped 30 seconds: with 5,000 open instances an age below about 20 seconds has the lists say most of the time that they are old. Above that age the lists of tasks and incidents [say how old they are](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#how-old-a-list-is), and the pages of the instances and the step metrics are unavailable.
 
 The family `operate.step-statistics` counts the instances whose steps nobody has counted, which are those from before migration 0032 and those of which a later migration deleted the count, into the [stored sums of the step metrics](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#stored-sums-of-the-step-metrics) and has nothing to do afterwards. Until it is through, the step metrics of a version with an uncounted instance are unavailable. A `recoveryFailure` with the `reason` `storedCorruption` in this family names an instance whose stored history is damaged; the metrics of its version stay unavailable.
 
@@ -34,8 +34,10 @@ The family `instances.reading` asks the engine about the instances of which the 
 
 | Time of a page | 0.25 s | 0.46 s | 0.6 s |
 |---|---|---|---|
-| One recovery Worker | 23,000 | 14,000 | 11,000 |
-| Two | 16,000 | 10,000 | 8,000 |
+| One recovery Worker | 21,000 | 13,000 | 10,000 |
+| Two | 12,000 | 9,000 | 7,000 |
+
+A third and a fourth lower it further. The lists say on and off that they are old [from half of these numbers on, or little more](../../../docs/BPM-PLATFORM-SHARED-PERSISTENCE-AND-PROJECTION-PROPOSAL.md#how-many-instances-a-look-confirms).
 
 One lease lets one of them look at Temporal's list at a time, so the list is not asked more often for the looks. Only a look that takes more than one attempt, as from about 7,500 open instances on, may be begun by both; then the first whole one is stored, and of the other its pages. The list is then read more often, and each look ends later. The readings are shared, so each instance is still read once. But the second Worker brings four places of its own, and eight questions at once can fill the one thread in which a Worker of the engine runs its Workflows (measured on 2026-12-29 with two questions for each instance). With only one such Worker a second recovery Worker therefore makes the lists no newer. No setting limits the questions of all recovery Workers together.
 

@@ -275,30 +275,36 @@ No number of open instances takes a list away. What grows with it is the time un
 
 | What | Limit | What a person notices beyond it |
 |---|---|---|
-| Open instances | how many one look confirms within the shipped maximum age of 30 seconds (derived): about 23,000 on Temporal's SQLite store at rest, 11,000 on PostgreSQL, and [fewer with a second recovery Worker](#how-many-instances-a-look-confirms) | every step shows later, since the looks grow with the number, and then the next row |
+| Open instances | how many one look confirms within the shipped maximum age of 30 seconds (derived): about 21,000 on Temporal's SQLite store at rest, 10,000 on PostgreSQL, and [fewer with a second recovery Worker](#how-many-instances-a-look-confirms). From about 10,000 and 5,000 on, the lists of a healthy platform already say on and off that they are old | every step shows later, since the looks grow with the number, and then the next row |
 | A look at Temporal's list | 30 seconds for it, the pause behind it and one page more, the shipped maximum age | instances at rest grow older than permitted before their page comes again, so the lists say that they are old, and pages, exports and step metrics are unavailable now and then; the recovery Worker [writes a line](../platform/apps/recovery-worker/README.md#what-the-worker-writes) |
 | Questions to Temporal's lists | 10 a second for each Namespace and frontend, unless `frontend.namespaceRPS.visibility` says otherwise; [3 of them for each recovery Worker](#readings-of-the-open-instances) | the recovery Worker waits and writes a line; the lists grow older until Temporal has room, and the Incidents page cannot tell meanwhile which steps fail again and again |
-| Steps among 5,000 open instances | below 20 a second (measured on 2026-12-31 with four cores, before the pause between two looks was made shorter) | at 20 a second a step shows after 38 seconds in the median and 95 at the longest on Temporal's SQLite store, 79 and 180 on PostgreSQL, and the lists say that they are old |
+| Steps among 5,000 open instances | about 20 a second (measured on 2026-12-31 with four cores): a step then shows after 12 seconds in the median and 26 at the longest on Temporal's SQLite store, 13 and 28 on PostgreSQL. With 10 a second it is 9 and 18, 10 and 20 | the oldest reading was 28 seconds old at 20 a second, so above that the lists begin to say that they are old |
+| The first reading of all instances, as after the update that sets the readings aside, or where thousands start at once | none; for 5,000 instances that started within about four minutes (measured on 2026-12-31 with four cores) an instance showed after 38 seconds in the median and 127 at the longest on Temporal's SQLite store, 19 and 48 on PostgreSQL | until then the lists count the instances that they lack, and often say that they are old |
 | Steps of many instances at once | what four readings at a time and the engine's Workers bring | the lists grow older and say so; a page not confirmed for longer than permitted is unavailable until its instance is read |
 | Instances with an Activity under way | about 2,500, from where each is read less often than every 30 seconds (derived) | the incident list says that a part of it is older than permitted; an incident shows after up to a minute |
 | The first reading of a long history | 100 batches at a time | the lists have the instance at once, its page only when all is read |
 | A step that Temporal's list lacks without a sign | [one turn through all instances](#the-turn-through-all-instances) | a new task or incident is missing for so long; only the quiet line since when every instance was asked itself says that this can be |
 | Open instances of one definition version | 1,000 | the [step metrics](#stored-sums-of-the-step-metrics) of the version are unavailable and say why |
+| An open page of a running instance, and open step metrics | not read again by themselves | with 5,000 open instances they say 8 to 30 seconds after they were opened since when what they show may have changed, with a button that reads them again (derived) |
 | Open Incidents pages | none; with 5,000 open instances each reads the list about every 6 to 11 seconds and not every 30, 5 at the soonest, so that it is new before the last answer becomes too old (derived) | nothing: one server reads the list from the database once in about two seconds at most, however many pages ask it |
 | Two recovery Workers with one Worker of the engine | [no gain: the second is for failure](../platform/apps/recovery-worker/README.md), and one look confirms fewer instances in time | the lists are no newer, and the engine has more to answer |
 | The list itself | Temporal's SQLite visibility store | another store is unproven: its delay may be longer, and then the lists grow old and say so |
 
 ##### How many instances a look confirms
 
-How long Temporal takes for a page of 500 decides it. The times of a page are measured on one machine with four cores (2026-12-31): 0.25 seconds on SQLite at rest, 0.46 with 20 steps a second, 0.6 on PostgreSQL at rest. Everything else here is derived, by running the look's own code against a made-up list with these times, 3 questions a second, 0.5 seconds between two attempts and clocks that agree. No installation of more than 5,000 was measured.
+How long Temporal takes for a page of 500 decides it. The times of a page are measured on one machine with four cores (2026-12-31): 0.25 seconds on SQLite at rest, 0.46 with 20 steps a second, 0.6 on PostgreSQL at rest. A second run on such a machine needed about half: 0.13 and 0.21 on SQLite, 0.28 and 0.4 on PostgreSQL; its oldest reading at rest was 16 to 18 seconds old. Everything else here is derived, by running the look's own code against a made-up list with these times, 3 questions a second, 0.4 to 0.6 seconds between two attempts, 0.02 to 0.15 for storing a page, and clocks that agree; each number is the worst of these. No installation of more than 5,000 was measured.
 
-| Time of a page | One recovery Worker: at 5,000, a look every | the oldest instance at rest | the list is read | within 30 seconds up to about | Two: within 30 seconds up to about |
+| Time of a page | One recovery Worker: at 5,000, a look every | the oldest instance at rest | the list is read | One: within 30 seconds up to about | Two: within 30 seconds up to about |
 |---|---|---|---|---|---|
-| 0.25 s | 13 s | 17 s | 20 % of the time | 23,000 | 16,000 |
-| 0.46 s | 14 s | 20 s | 32 % | 14,000 | 10,000 |
-| 0.6 s | 14 s | 22 s | 42 % | 11,000 | 8,000 |
+| 0.25 s | 13 s | 18 s | 20 % of the time | 21,000, on and off from 10,000 | 12,000, on and off from 6,000 |
+| 0.46 s | 15 s | 22 s | 32 % | 13,000, on and off from 6,000 | 9,000, on and off from 5,000 |
+| 0.6 s | 15 s | 23 s | 41 % | 10,000, on and off from 5,000 | 7,000, on and off from 5,000 |
 
-One lease lets one Worker look at a time, so a second one adds nothing. From about 7,500 instances on, or 4,500 at 0.6 seconds, a look takes more than one attempt, and the two Workers then take turns with looks of their own. Each instance is confirmed by both, but the looks end later, and the list is read for up to 60 % of the time instead of half. What the steps of the engine pay for the reading is not measured.
+Up to the second number of the last two columns no list says that it is old while everything works. An open page reads a list every 5 seconds at the soonest, so one whose oldest instance is older than about 24 seconds passes the permitted 30 before the next answer. Near the first number that is so for more than half of the time, and the line comes and goes.
+
+The look plans for 30 seconds, whatever `PLATFORM_PROJECTION_MAX_AGE_MS` permits. With 5,000 open instances a permitted age below about 20 seconds therefore has both lists say most of the time that they are old, and pages of instances are often unavailable.
+
+One lease lets one Worker look at a time, so a second one adds nothing, and each further one makes it worse: at 0.6 seconds three carry about 6,000 instances, and four fewer than 5,000. From about 7,500 instances on, or 4,500 at 0.6 seconds, a look takes more than one attempt, and the two Workers then take turns with looks of their own. Each instance is confirmed by both, but the looks end later, and the list is read for up to 60 % of the time instead of half. What the steps of the engine pay for the reading is not measured.
 
 The maintained test `test:lists:hosted:built` measures the way of a step into the lists with 495 open instances and prints its times. On 2026-12-31 a step showed after 4.7 seconds in the median and 8.8 at the longest, with 20 steps a second too.
 
