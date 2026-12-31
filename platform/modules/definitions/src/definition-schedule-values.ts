@@ -15,6 +15,7 @@ import {
   DefinitionScheduleIntegrityError,
   DefinitionScheduleState,
   DefinitionScheduleValidationError,
+  definitionScheduleIdTaken,
   definitionScheduleOutcomeUnknown,
 } from "./definition-schedule-contracts.js";
 import type {
@@ -105,6 +106,11 @@ export function projectDefinitionSchedule(
 /** What the platform tells of a row whose outcome nobody can tell any more, whether its cancellation was asked for or not. */
 export function projectUnknownDefinitionSchedule(record: DefinitionScheduleRecord): DefinitionSchedule {
   return { ...scheduleBase(record), status: definitionScheduleOutcomeUnknown, instance: null };
+}
+
+/** What a reading tells of a row whose Schedule cannot be in the engine, since another installation's stands under its identifier. */
+export function projectTakenDefinitionSchedule(record: DefinitionScheduleRecord): DefinitionSchedule {
+  return { ...scheduleBase(record), status: definitionScheduleIdTaken, instance: null, cancelling: record.state === DefinitionScheduleState.Cancelling };
 }
 
 function scheduleBase(record: DefinitionScheduleRecord): DefinitionScheduleBase {

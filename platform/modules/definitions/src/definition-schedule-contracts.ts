@@ -38,6 +38,9 @@ export type DefinitionScheduleState =
  */
 export const definitionScheduleOutcomeUnknown = "outcomeUnknown";
 
+/** The public status of a stored schedule whose identifier another installation holds in the engine: an answer and no stored state, too. */
+export const definitionScheduleIdTaken = "idTaken";
+
 export const DefinitionScheduleHostPhase = {
   Pending: "pending",
   /** The action ran and the engine has not answered its firing yet. */
@@ -302,6 +305,12 @@ export type DefinitionSchedule =
   | (DefinitionScheduleBase & Readonly<{
       status: typeof definitionScheduleOutcomeUnknown;
       instance: null;
+    }>)
+  | (DefinitionScheduleBase & Readonly<{
+      status: typeof definitionScheduleIdTaken;
+      instance: null;
+      /** Whether its cancellation is stored. */
+      cancelling: boolean;
     }>);
 
 /** The occurrences of one exact version's Timer start, due at or after the requested instant. */

@@ -1,19 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
-import type { FormEvent } from "react";
-
-import { DefinitionScheduleStatus } from "@bpmn-lean/platform-contracts";
-import type {
-  DefinitionSchedule,
-  DeployedDefinitionVersion,
-} from "@bpmn-lean/platform-contracts";
+import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import type { DefinitionScheduleApiClient } from "./definition-schedule-api";
 import { ScheduleCreationKind, scheduleCreation } from "./definition-schedule-creation.ts";
 import { DefinitionScheduleItem } from "./definition-schedule-item.tsx";
 import { OccurrencePicker } from "./definition-schedule-occurrence-picker.tsx";
-import { occurrencePage, occurrencePageSize, type OccurrencePage } from "./definition-schedule-occurrences.ts";
 import styles from "./definition-schedule-panel.module.css";
+import { useDefinitionSchedules } from "./use-definition-schedules.ts";
 
 export type DefinitionSchedulePanelProps = Readonly<{
   api: DefinitionScheduleApiClient;
@@ -26,98 +19,9 @@ export function DefinitionSchedulePanel({
 }: DefinitionSchedulePanelProps) {
   const timerStarts = definition.startCapabilities.timerStarts;
   const creation = scheduleCreation(timerStarts);
-  const [schedules, setSchedules] = useState<ReadonlyArray<DefinitionSchedule>>([]);
-  const [scheduleId, setScheduleId] = useState<string>(() => globalThis.crypto.randomUUID());
-  const [page, setPage] = useState<OccurrencePage | null>(null);
-  const [pageFrom, setPageFrom] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>("list");
-  const [error, setError] = useState<string | null>(null);
-  const [removed, setRemoved] = useState<string | null>(null);
-  const available = creation.kind === ScheduleCreationKind.Available;
-
-  /** Lists the occurrences due at or after `from`, the server's now when `null`, keeping a still-listed selection. */
-  const loadOccurrences = useCallback(async (from: string | null) => {
-    setBusy("occurrences");
-    setError(null);
-    try {
-      const listed = await api.occurrences(definition, {
-        ...(from === null ? {} : { from }),
-        limit: occurrencePageSize,
-      });
-      setPage((current) => occurrencePage(listed.occurrences, current?.selected ?? null));
-      setPageFrom(from);
-    } catch (cause: unknown) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(null);
-    }
-  }, [api, definition]);
-
-  const refreshList = useCallback(async () => {
-    setBusy("list");
-    setError(null);
-    try {
-      const response = await api.list(definition);
-      setSchedules(response.schedules);
-    } catch (cause: unknown) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(null);
-    }
-  }, [api, definition]);
-
-  useEffect(() => {
-    void refreshList().then(() => available ? loadOccurrences(null) : undefined);
-  }, [refreshList, loadOccurrences, available]);
-
-  async function create(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    const dueAt = page?.selected ?? null;
-    if (dueAt === null) return;
-    setBusy("create");
-    setError(null);
-    try {
-      const schedule = await api.create(definition, scheduleId, { dueAt });
-      setSchedules((current) => replaceSchedule(current, schedule));
-      setScheduleId(globalThis.crypto.randomUUID());
-    } catch (cause: unknown) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function refresh(schedule: DefinitionSchedule): Promise<void> {
-    setBusy(schedule.scheduleId);
-    setError(null);
-    try {
-      const current = await api.get(definition, schedule.scheduleId);
-      setSchedules((items) => replaceSchedule(items, current));
-    } catch (cause: unknown) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function cancel(schedule: DefinitionSchedule): Promise<void> {
-    setBusy(schedule.scheduleId);
-    setError(null);
-    setRemoved(null);
-    try {
-      const answer = await api.cancel(definition, schedule.scheduleId);
-      if (answer.status === DefinitionScheduleStatus.OutcomeUnknown) {
-        setSchedules((items) => items.filter(({ scheduleId }) => scheduleId !== answer.scheduleId));
-        setRemoved(answer.scheduleId);
-      } else {
-        setSchedules((items) => replaceSchedule(items, answer));
-      }
-    } catch (cause: unknown) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(null);
-    }
-  }
+  const {
+    schedules, isKnownEmpty, listError, scheduleId, setScheduleId, page, pageFrom, select, busy, error, removed, refreshList, loadOccurrences, create, refresh, cancel,
+  } = useDefinitionSchedules(api, definition, creation.kind === ScheduleCreationKind.Available);
 
   return (
     <section className={styles.panel} aria-labelledby="schedule-heading">
@@ -156,7 +60,7 @@ export function DefinitionSchedulePanel({
       </div>
 
       {creation.kind === ScheduleCreationKind.Available ? (
-        <form className={styles.form} onSubmit={(event) => { void create(event); }}>
+        <form className={styles.form} onSubmit={(event) => { event.preventDefault(); void create(); }}>
           <label>
             Schedule ID
             <input
@@ -171,7 +75,7 @@ export function DefinitionSchedulePanel({
             page={page}
             paged={pageFrom !== null}
             busy={busy !== null}
-            onSelect={(dueAt) => { setPage((current) => current === null ? current : { ...current, selected: dueAt }); }}
+            onSelect={select}
             onLater={(from) => { void loadOccurrences(from); }}
             onFirst={() => { void loadOccurrences(null); }}
           />
@@ -181,15 +85,14 @@ export function DefinitionSchedulePanel({
         </form>
       ) : <ScheduleCreationNotice creation={creation.kind} />}
 
-      {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
+      {[listError, error].map((told, index) => told === null ? null : <p key={index} className={styles.error} role="alert">{told}</p>)}
       {removed === null ? null : (
         <p className={styles.notice} role="status">
           Schedule <code>{removed}</code> was removed from the list. It is not known whether it started an instance.
         </p>
       )}
-      {schedules.length === 0 && busy !== "list" ? (
-        <p className={styles.empty}>No schedules exist for this exact definition version.</p>
-      ) : (
+      {isKnownEmpty ? <p className={styles.empty}>No schedules exist for this exact definition version.</p> : null}
+      {schedules.length === 0 ? null : (
         <ul className={styles.list} aria-label="Definition schedules">
           {schedules.map((schedule) => (
             <DefinitionScheduleItem
@@ -220,31 +123,4 @@ function ScheduleCreationNotice({
         </p>
       );
   }
-}
-
-function replaceSchedule(
-  schedules: ReadonlyArray<DefinitionSchedule>,
-  replacement: DefinitionSchedule,
-): ReadonlyArray<DefinitionSchedule> {
-  return [
-    ...schedules.filter(({ scheduleId }) => scheduleId !== replacement.scheduleId),
-    replacement,
-  ].sort((left, right) => compareCodePoints(left.scheduleId, right.scheduleId));
-}
-
-function compareCodePoints(left: string, right: string): number {
-  const leftPoints = Array.from(left, (value) => value.codePointAt(0) ?? 0);
-  const rightPoints = Array.from(right, (value) => value.codePointAt(0) ?? 0);
-  const length = Math.min(leftPoints.length, rightPoints.length);
-  for (let index = 0; index < length; index += 1) {
-    const difference = (leftPoints[index] ?? 0) - (rightPoints[index] ?? 0);
-    if (difference !== 0) {
-      return difference;
-    }
-  }
-  return leftPoints.length - rightPoints.length;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Unknown platform failure";
 }

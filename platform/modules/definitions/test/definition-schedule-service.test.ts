@@ -15,6 +15,7 @@ import {
   InMemoryConfirmedProcessInstanceRepository,
   KeptBackStart,
   StartKeptBackError,
+  definitionScheduleIdTaken,
   definitionScheduleOutcomeUnknown,
 } from "@bpmn-lean/platform-definitions";
 import type {
@@ -436,6 +437,17 @@ test("a schedule whose outcome nobody can tell any more leaves the others of its
   fixture.host.inspectResults.push({ phase: DefinitionScheduleHostPhase.IntegrityFailure, evidence: "divergent" });
   await assert.rejects(fixture.service.list(reference()), DefinitionScheduleIntegrityError);
   assert.equal(fixture.failures.length, 1, "a request that fails is told by whoever answers it");
+});
+
+test("a schedule whose ID another installation holds leaves the others of its version readable", async () => {
+  const fixture = createFixture();
+  await fixture.service.put({ ...reference(), dueAt });
+  fixture.host.occurrenceResults.push({ kind: "listed", occurrences: [{ dueAt: "2026-08-11T12:00:02.250Z", processInstanceId: "timer:later" }] });
+  await fixture.service.put({ ...reference(), scheduleId: "schedule-2", dueAt: "2026-08-11T12:00:02.250Z" });
+  fixture.host.inspectResults.push({ phase: DefinitionScheduleHostPhase.IdTaken });
+  assert.deepEqual((await fixture.service.list(reference())).map(({ scheduleId, status }) => [scheduleId, status]),
+    [["schedule-1", definitionScheduleIdTaken], ["schedule-2", DefinitionScheduleState.Scheduled]]);
+  assert.equal((await fixture.schedules.get(reference()))?.state, DefinitionScheduleState.Scheduled, "told and not stored");
 });
 
 test("a start of the platform tells an unknown outcome once, with its reason", async () => {

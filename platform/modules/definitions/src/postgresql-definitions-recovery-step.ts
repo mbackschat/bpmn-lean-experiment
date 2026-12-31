@@ -107,9 +107,9 @@ export function undecidedStart(
   return { kind: PostgresqlDefinitionsRecoveryStepKind.Undecided, apply, cause: null };
 }
 
-/** What the engine deployment serves, reads or holds keeps a stored start from being sent, so the row stays as it is and waits. */
-export function unreadyStart(): PostgresqlDefinitionsRecoveryStepResult {
-  return { kind: PostgresqlDefinitionsRecoveryStepKind.Undecided, apply: async () => undefined, cause: null };
+/** What the engine deployment serves, reads or holds keeps a stored start from being sent, so the row stays as it is and waits. That can last for months, so it is asked for after ever longer pauses. */
+export function unreadyStart(cause: RecoveryCause = null): PostgresqlDefinitionsRecoveryStepResult {
+  return { kind: PostgresqlDefinitionsRecoveryStepKind.Undecided, apply: async () => undefined, cause };
 }
 
 /** `cause` is `null` where the host answered that it cannot tell. */

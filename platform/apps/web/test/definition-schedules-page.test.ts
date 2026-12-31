@@ -1,0 +1,73 @@
+/** What the page of a version's planned starts holds while its server answers, refuses or is away. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { DefinitionScheduleStatus, PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
+import type { DefinitionSchedule, DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
+
+import { DefinitionApiError } from "../src/definitions-api.ts";
+import type { DefinitionScheduleApiClient } from "../src/definition-schedule-api.ts";
+import { useDefinitionSchedules } from "../src/use-definition-schedules.ts";
+import { pageOf } from "./hook-page.ts";
+
+const definition = { processId: "Order", version: 2 } as DeployedDefinitionVersion;
+const entry = (scheduleId: string, status: DefinitionSchedule["status"], more: object = {}) => ({ scheduleId, status, instance: null, ...more }) as unknown as DefinitionSchedule;
+const away = async (): Promise<never> => { throw new TypeError("network unavailable"); };
+const idTaken = async (): Promise<never> => { throw new DefinitionApiError(409, PublicApiErrorCode.ScheduleIdTaken, "It is stored, but its ID is in use."); };
+
+async function opened(over: Partial<Record<keyof DefinitionScheduleApiClient, unknown>>) {
+  const api = {
+    list: async () => ({ definition, schedules: [] }), occurrences: async () => ({ occurrences: [{ dueAt: "2027-01-01T00:00:00.000Z" }] }), ...over,
+  } as unknown as DefinitionScheduleApiClient;
+  const page = pageOf(() => useDefinitionSchedules(api, definition, true));
+  await page.settle();
+  return page;
+}
+const shown = ({ result: { schedules, isKnownEmpty, listError, error } }: Awaited<ReturnType<typeof opened>>) =>
+  ({ schedules: schedules.map(({ scheduleId, status }) => [scheduleId, status]), isKnownEmpty, listError, error });
+
+test("a version has no planned starts only where its list says so, not where the list could not be read", async () => {
+  const empty = await opened({});
+  assert.deepEqual(shown(empty), { schedules: [], isKnownEmpty: true, listError: null, error: null });
+  empty.leave();
+  const api = { list: away as () => Promise<unknown> };
+  const page = await opened({ list: () => api.list() });
+  assert.deepEqual(shown(page), { schedules: [], isKnownEmpty: false, listError: "network unavailable", error: null }, "the dates read after it do not take the error away");
+  api.list = async () => ({ definition, schedules: [] });
+  await page.result.refreshList();
+  await page.settle();
+  assert.deepEqual(shown(page), { schedules: [], isKnownEmpty: true, listError: null, error: null });
+  page.leave();
+});
+
+test("nothing says that there are none beside another error either", async () => {
+  const page = await opened({ occurrences: away });
+  assert.deepEqual(shown(page), { schedules: [], isKnownEmpty: false, listError: null, error: "network unavailable" });
+  page.leave();
+});
+
+test("a cancellation or a creation that meets a taken ID is told, and its entry shown as it stands now", async () => {
+  const [planned, cancelled] = [entry("evening", DefinitionScheduleStatus.IdTaken, { cancelling: false }), entry("evening", DefinitionScheduleStatus.IdTaken, { cancelling: true })];
+  const cancelling = await opened({ list: async () => ({ definition, schedules: [planned] }), cancel: idTaken, get: async () => cancelled });
+  await cancelling.result.cancel(planned);
+  await cancelling.settle();
+  assert.deepEqual([cancelling.result.schedules, cancelling.result.error], [[cancelled], "It is stored, but its ID is in use."]);
+  cancelling.leave();
+
+  const creating = await opened({ create: idTaken, get: async () => planned });
+  const proposed = creating.result.scheduleId;
+  await creating.result.create();
+  await creating.settle();
+  assert.deepEqual([creating.result.schedules, creating.result.error], [[planned], "It is stored, but its ID is in use."]);
+  assert.notEqual(creating.result.scheduleId, proposed, "the stored one keeps its ID");
+  creating.leave();
+});
+
+test("an entry that cannot be read after it met a taken ID leaves the refusal told", async () => {
+  const planned = entry("evening", DefinitionScheduleStatus.IdTaken, { cancelling: false });
+  const page = await opened({ list: async () => ({ definition, schedules: [planned] }), cancel: idTaken, get: away });
+  await page.result.cancel(planned);
+  await page.settle();
+  assert.deepEqual([page.result.schedules, page.result.error, page.result.busy], [[planned], "It is stored, but its ID is in use.", null]);
+  page.leave();
+});

@@ -33,6 +33,7 @@ import {
   PostgresqlDefinitionsRecoveryStepKind,
   PostgresqlDefinitionsRecoveryStoredValueError,
   retryHostUnavailable,
+  unreadyStart,
 } from "./postgresql-definitions-recovery-step.js";
 import type {
   PostgresqlDefinitionsRecoveryStepResult,
@@ -205,9 +206,9 @@ function applyHostResult(
 ): PostgresqlDefinitionsRecoveryStepResult {
   switch (result.phase) {
     case DefinitionScheduleHostPhase.Unserved:
-      return retryHostUnavailable(null);
+      return unreadyStart();
     case DefinitionScheduleHostPhase.IdTaken:
-      return retryHostUnavailable({ error: new DefinitionScheduleIdTakenError(record) });
+      return unreadyStart({ error: new DefinitionScheduleIdTakenError(record) });
     case DefinitionScheduleHostPhase.OutcomeUnknown: {
       const diagnosis = result.firingFailed ? FailureDiagnosis.PlannedStartFailed : FailureDiagnosis.PlannedStartForgotten;
       return failRecovery(

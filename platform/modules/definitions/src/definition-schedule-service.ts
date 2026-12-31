@@ -26,6 +26,7 @@ import {
   cloneScheduleReference,
   isTerminalSchedule,
   projectDefinitionSchedule,
+  projectTakenDefinitionSchedule,
   projectUnknownDefinitionSchedule,
   requireCanonicalDueAt,
   requireDefinitionReference,
@@ -157,7 +158,17 @@ export class DefinitionScheduleService {
     const selected = cloneScheduleReference(reference);
     requireScheduleReference(selected);
     const record = await this.#dependencies.schedules.get(selected);
-    return record === null ? null : await unlessRemoved(this.#told(record));
+    return record === null ? null : await this.#read(record);
+  }
+
+  /** What a reading tells of the row, `null` once another request took it away. A taken identifier is an answer here, so that it hides no other row. */
+  async #read(record: DefinitionScheduleRecord): Promise<DefinitionSchedule | null> {
+    try {
+      return await unlessRemoved(this.#told(record));
+    } catch (error: unknown) {
+      if (!(error instanceof DefinitionScheduleIdTakenError)) throw error;
+      return projectTakenDefinitionSchedule(error.record);
+    }
   }
 
   /** Reconciles the row and tells it as it is then, also when nobody can tell its outcome any more. */
@@ -165,8 +176,9 @@ export class DefinitionScheduleService {
     try {
       return projectDefinitionSchedule(await this.#reconcile(record, knownBytes));
     } catch (error: unknown) {
-      if (!(error instanceof OutcomeUnknownError)) throw error;
+      if (!(error instanceof OutcomeUnknownError || error instanceof DefinitionScheduleIdTakenError)) throw error;
       this.#reportFailure(error);
+      if (error instanceof DefinitionScheduleIdTakenError) throw error;
       return projectUnknownDefinitionSchedule(error.record);
     }
   }
@@ -179,7 +191,7 @@ export class DefinitionScheduleService {
     const schedules = await this.#dependencies.schedules.listForDefinition(selected);
     const result: DefinitionSchedule[] = [];
     for (const record of schedules) {
-      const schedule = await unlessRemoved(this.#told(record));
+      const schedule = await this.#read(record);
       if (schedule !== null) result.push(schedule);
     }
     return result;
@@ -208,8 +220,9 @@ export class DefinitionScheduleService {
     try {
       record = await unlessRemoved(this.#reconcile(requested));
     } catch (error: unknown) {
-      if (!(error instanceof OutcomeUnknownError)) throw error;
+      if (!(error instanceof OutcomeUnknownError || error instanceof DefinitionScheduleIdTakenError)) throw error;
       this.#reportFailure(error);
+      if (error instanceof DefinitionScheduleIdTakenError) throw error;
       if (await this.#takeAway(error.record)) return projectUnknownDefinitionSchedule(error.record);
       const current = await this.#dependencies.schedules.get(requested.reference);
       return current?.dueAt === requested.dueAt ? await this.#settleCancellation(current) : null;

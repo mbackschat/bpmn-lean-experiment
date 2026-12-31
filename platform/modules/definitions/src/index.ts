@@ -159,6 +159,7 @@ export {
   DefinitionScheduleNotFoundError,
   DefinitionScheduleState,
   DefinitionScheduleValidationError,
+  definitionScheduleIdTaken,
   definitionScheduleOutcomeUnknown,
 } from "./definition-schedule-contracts.js";
 export type {
