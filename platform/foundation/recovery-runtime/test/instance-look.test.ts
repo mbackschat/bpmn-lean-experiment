@@ -7,7 +7,7 @@ import type { InstanceLookOptions, InstanceLookRepository, ListedPage, WholeLook
 /** A store and a list, each page of which takes `pageMs`; the store's clock moves only with the pages. */
 function platform({ everyMs = 5_000, pageMs = 100, turnMs = 0 } = {}) {
   const at = {
-    now: 1_000_000, began: null as number | null, pages: [["a"], ["b"], ["c"]] as (readonly string[])[], mark: "run:1" as string | null, asked: [] as (string | null)[],
+    now: 1_000_000, began: null as number | null, pages: [["a"], ["b"], ["c"]] as (readonly string[])[], mark: "run:1" as string | null, asked: [] as (string | null)[], ends: [] as number[],
     looks: [] as WholeLook[], told: [] as ListedPage[], waited: [] as number[], slow: 0, limited: (_asked: number): boolean => false, refuses: (_asked: number): boolean => false, meanwhile: async (): Promise<void> => {},
   };
   const repository: InstanceLookRepository = {
@@ -20,8 +20,9 @@ function platform({ everyMs = 5_000, pageMs = 100, turnMs = 0 } = {}) {
       return true;
     },
   };
-  const listRunning: InstanceLookOptions["listRunning"] = async (page) => {
+  const listRunning: InstanceLookOptions["listRunning"] = async (page, endsEpochMs) => {
     at.asked.push(page);
+    at.ends.push(endsEpochMs);
     const asked = at.asked.length;
     const number = Number(page ?? 0);
     const instances = at.pages[number]!.map((processInstanceId) => ({ processInstanceId, mark: at.mark }));
@@ -38,25 +39,31 @@ function platform({ everyMs = 5_000, pageMs = 100, turnMs = 0 } = {}) {
 
 const inTime = () => Date.now() + 10_000;
 
-test("a look reads the whole list, tells when each page was asked for, and rests four times as long as it took, but not less than the setting", async () => {
+test("a look reads the whole list, tells when each page was asked for, and rests for the setting at least", async () => {
   const { at, service } = platform();
   assert.equal(await service().step(inTime()), null);
   assert.deepEqual(at.asked, [null, "1", "2"]);
   const listed = [["a", 1_000_000], ["b", 1_000_100], ["c", 1_000_200]].map(([processInstanceId, listedAtEpochMs]) => ({ processInstanceId, mark: "run:1", listedAtEpochMs }));
   assert.deepEqual(at.looks, [{ beganAtEpochMs: 1_000_000, endedAtEpochMs: 1_000_300, restsUntilEpochMs: 1_005_300, listed }]);
+});
 
-  const slow = platform({ pageMs: 2_000 });
-  await slow.service().step(inTime());
-  assert.equal(slow.at.looks[0]!.restsUntilEpochMs - slow.at.looks[0]!.endedAtEpochMs, 24_000);
+test("a look rests four times as long as its pages took, but no longer than until half of the permitted age, and never shorter than they took", async () => {
+  const restAfter = async (pageMs: number) => {
+    const { at, service } = platform({ pageMs });
+    await service().step(inTime());
+    return at.looks[0]!.restsUntilEpochMs - at.looks[0]!.endedAtEpochMs;
+  };
+  assert.deepEqual([await restAfter(600), await restAfter(1_000), await restAfter(2_000), await restAfter(2_500), await restAfter(4_000)], [7_200, 12_000, 9_000, 7_500, 12_000]);
 });
 
 test("a look so slow that a page comes only after more than the permitted age again is told each time", async () => {
-  const { at, service } = platform({ pageMs: 2_000 });
+  // The page that comes last is there again after the look, the pause of the same length and a page of the next look.
+  const { at, service } = platform({ pageMs: 4_285 });
   await service().step(inTime());
   const [look] = at.looks;
-  assert.equal(look!.restsUntilEpochMs - look!.beganAtEpochMs, 30_000);
+  assert.equal(look!.restsUntilEpochMs - look!.beganAtEpochMs + 4_285, 29_995);
   assert.equal(at.slow, 0);
-  const slow = platform({ pageMs: 2_001 });
+  const slow = platform({ pageMs: 4_286 });
   await slow.service().step(inTime());
   assert.equal(slow.at.slow, 1);
 });
@@ -70,7 +77,7 @@ test("an instance that the list shows twice with different marks has none that c
 });
 
 test("a look goes on in the next attempt, and the time between the two adds nothing to its rest", async () => {
-  const { at, service } = platform({ pageMs: 1_000 });
+  const { at, service } = platform({ pageMs: 6_000 });
   const looks = service();
   // Each attempt has time for one page.
   at.meanwhile = async () => { await new Promise((resolve) => { setTimeout(resolve, 60); }); };
@@ -80,7 +87,7 @@ test("a look goes on in the next attempt, and the time between the two adds noth
   }
   assert.deepEqual(at.asked, [null, "1", "2"]);
   const [look] = at.looks;
-  assert.deepEqual([look!.endedAtEpochMs - look!.beganAtEpochMs, look!.restsUntilEpochMs - look!.endedAtEpochMs], [123_000, 12_000]);
+  assert.deepEqual([look!.endedAtEpochMs - look!.beganAtEpochMs, look!.restsUntilEpochMs - look!.endedAtEpochMs], [138_000, 18_000]);
 });
 
 test("a refused page is told and asked for again, and one that stays away ends the look", async () => {
@@ -98,7 +105,7 @@ test("a refused page is told and asked for again, and one that stays away ends t
   assert.equal(at.looks.length, 1, "what was not seen whole says nothing");
 });
 
-test("each page is stored as soon as it is there, the last one with the whole look", async () => {
+test("each page is stored as soon as it is there, the last one too, and then the whole look", async () => {
   const { at, service } = platform();
   at.refuses = (asked) => asked === 3;
   const looks = service();
@@ -107,10 +114,34 @@ test("each page is stored as soon as it is there, the last one with the whole lo
   const before = [[1_000_000, 1_000_100, [["a", 1_000_000]]], [1_000_000, 1_000_200, [["b", 1_000_100]]]];
   assert.deepEqual([told(), at.looks.length], [before, 0], "the third one failed");
   await looks.step(inTime());
-  assert.deepEqual([told(), at.looks.length], [before, 1]);
+  assert.deepEqual([told(), at.looks.length], [[...before, [1_000_000, 1_000_400, [["c", 1_000_300]]]], 1]);
 });
 
-test("the last page is stored by itself where another Worker's look came first", async () => {
+test("no page is begun after half of the attempt's time, and one that is under way has nearly all of the rest", async () => {
+  const { at, service } = platform();
+  at.meanwhile = async () => { await new Promise((resolve) => { setTimeout(resolve, 300); }); };
+  const begins = Date.now();
+  await service().step(begins + 2_200);
+  assert.equal(at.asked.length, 3);
+  for (const endsEpochMs of at.ends) assert.equal(endsEpochMs, begins + 1_200, "a second is left to store the page");
+
+  const short = platform();
+  short.at.meanwhile = async () => { await new Promise((resolve) => { setTimeout(resolve, 60); }); };
+  await short.service().step(Date.now() + 100);
+  assert.deepEqual([short.at.asked.length, short.at.told.length], [1, 1]);
+});
+
+test("a look begins with the first page that comes, however long Temporal had no room for it", async () => {
+  const { at, service } = platform({ pageMs: 1_000 });
+  at.pages = [["a"]];
+  at.limited = (asked) => asked <= 40;
+  assert.equal(await service().step(Date.now() + 3_600_000), null);
+  const [look] = at.looks;
+  assert.deepEqual([look!.endedAtEpochMs - look!.beganAtEpochMs, look!.restsUntilEpochMs - look!.endedAtEpochMs, at.slow], [1_000, 5_000, 0]);
+  assert.equal(look!.listed[0]!.listedAtEpochMs, look!.beganAtEpochMs);
+});
+
+test("a look tells its pages also where another Worker's look came first", async () => {
   const { at, service } = platform();
   const [first, second] = [service(), service()];
   at.pages = [["a"]];
@@ -119,15 +150,15 @@ test("the last page is stored by itself where another Worker's look came first",
     await second.step(inTime());
   };
   await first.step(inTime());
-  assert.deepEqual([at.looks.length, at.told.length], [1, 1]);
+  assert.deepEqual([at.looks.length, at.told.length], [1, 2]);
 });
 
 test("a page that failed lengthens the rest by nothing, however long it took", async () => {
-  const { at, service } = platform({ pageMs: 2_000 });
+  const { at, service } = platform({ pageMs: 3_000 });
   const looks = service();
   at.refuses = (asked) => asked === 2 || asked === 3;
   for (const _attempt of [1, 2, 3]) await looks.step(inTime());
-  assert.equal(at.looks[0]!.restsUntilEpochMs - at.looks[0]!.endedAtEpochMs, 24_000);
+  assert.equal(at.looks[0]!.restsUntilEpochMs - at.looks[0]!.endedAtEpochMs, 9_000);
 });
 
 test("a page that Temporal has no room for is asked for again after a pause, never ends the look and lengthens no rest", async () => {
@@ -136,7 +167,7 @@ test("a page that Temporal has no room for is asked for again after a pause, nev
   assert.equal(await service().step(Date.now() + 3_600_000), null);
   assert.deepEqual(at.waited, [1_000, 2_000, 4_000, 4_000, 4_000, 4_000, 4_000]);
   assert.deepEqual(at.asked, [null, ...Array.from({ length: 8 }, () => "1"), "2"]);
-  assert.equal(at.looks[0]!.restsUntilEpochMs - at.looks[0]!.endedAtEpochMs, 24_000);
+  assert.equal(at.looks[0]!.restsUntilEpochMs - at.looks[0]!.endedAtEpochMs, 6_000);
 
   const short = platform();
   short.at.limited = () => true;
@@ -162,10 +193,10 @@ test("requests keep the pace of a Worker, one after the other, and one that woul
 });
 
 test("the wait for the pace is no time of the pages", async () => {
-  const { at, service } = platform({ pageMs: 2_000, turnMs: 3_000 });
+  const { at, service } = platform({ pageMs: 2_000, turnMs: 8_001 });
   await service().step(inTime());
-  assert.equal(at.looks[0]!.restsUntilEpochMs - at.looks[0]!.endedAtEpochMs, 24_000);
-  assert.deepEqual(at.looks[0]!.listed.map(({ listedAtEpochMs }) => listedAtEpochMs - 1_000_000), [3_000, 8_000, 13_000]);
+  assert.equal(at.looks[0]!.restsUntilEpochMs - at.looks[0]!.endedAtEpochMs, 6_000);
+  assert.deepEqual(at.looks[0]!.listed.map(({ listedAtEpochMs }) => listedAtEpochMs - at.looks[0]!.beganAtEpochMs), [0, 10_001, 20_002]);
   assert.equal(at.slow, 1, "but every page comes again later for it");
 });
 

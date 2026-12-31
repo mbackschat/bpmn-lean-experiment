@@ -21,7 +21,7 @@ export function pacedListRequests(engine: Engine, pace: Pick<RequestPace, "turn"
   return {
     look: {
       turn: async (beforeEpochMs) => await pace.turn(beforeEpochMs),
-      listRunning: async (page, sendBeforeEpochMs) => await diagnosed(engine.runningInstances(page, sendBeforeEpochMs)),
+      listRunning: async (page, endsEpochMs) => await diagnosed(engine.runningInstances(page, endsEpochMs)),
       isRefusal: (error) => error instanceof DiagnosedFailure && error.cause instanceof EngineListRefusedError,
     },
     search: {

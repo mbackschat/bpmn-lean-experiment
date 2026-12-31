@@ -36,10 +36,12 @@ const lookLateAfterMs = 30_000;
 /** A silence that was this long was an outage and not one instance that never answers, whose question another one refutes sooner. */
 const outageFromMs = 30_000;
 /**
- * A page confirms an instance at rest in its own row only where nothing younger than this does, half of the 30 seconds that a server permits
- * unless it is set otherwise. While looks are quick, the one row of the whole look tells of all of them, and no other is written.
+ * A page confirms an instance at rest in its own row only where nothing younger than this does. While looks are quick, the one row of the
+ * whole look tells of all of them, and no other is written. Whatever a page leaves out waits for the end of its look. A look and its pause
+ * then take no longer than this together, and the pause 5 seconds of it at least, so nothing at rest grows older than 29 seconds: a
+ * server permits 30 unless it is set otherwise.
  */
-const confirmedAnewAfterMs = 15_000;
+const confirmedAnewAfterMs = 17_000;
 
 const nowSql = "(SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint)";
 
@@ -134,6 +136,8 @@ async function tellReadings(session: Pick<PostgresqlSession, "query">, after: nu
   const isNews = `stored.listed_mark IS DISTINCT FROM told.mark
     AND (told.mark = stored.read_mark OR stored.read_at_epoch_ms NOT BETWEEN told.listed_at_epoch_ms AND CAST($5 AS bigint))`;
   const longAgo = `told.listed_at_epoch_ms - ${String(confirmedAnewAfterMs)}`;
+  // One from before the clock was put back would count as a look of now once its time comes, so whoever sees the instance first writes it anew.
+  const isAhead = `(stored.listed_mark = told.mark AND stored.listed_at_epoch_ms > ${latestTimeSql(nowSql)})`;
   const isDue = isWhole ? isNews : `CASE WHEN stored.listed_mark = '${severalMarks}' THEN false WHEN stored.listed_mark = told.mark THEN
       ${lackingSinceSql("told.mark", "stored")} < told.listed_at_epoch_ms OR (
         told.mark = stored.read_mark AND stored.read_at_epoch_ms < ${longAgo} AND COALESCE(stored.listed_at_epoch_ms < ${longAgo}, true)
@@ -156,7 +160,7 @@ async function tellReadings(session: Pick<PostgresqlSession, "query">, after: nu
           END,
           unshown_since_epoch_ms = CASE WHEN stored.listed_mark = told.mark THEN stored.unshown_since_epoch_ms ELSE ${lackingSinceSql("told.mark", "stored")} END
       FROM told
-      WHERE stored.process_instance_id = told.process_instance_id AND NOT told.is_passed AND (${isDue})
+      WHERE stored.process_instance_id = told.process_instance_id AND NOT told.is_passed AND (${isAhead} OR (${isDue}))
     `,
     values: [...listedColumns(look), look.beganAtEpochMs, look.endedAtEpochMs, after],
   });
@@ -518,14 +522,15 @@ export async function takeTurns(session: Pick<PostgresqlSession, "query">, { pau
 
 /**
  * What a list has to know of all readings together, as one row: `has_begun` is whether any Worker ever read anything, and
- * `last_answer_at_epoch_ms` when the engine is known to have told something last, which is the last look while it answers. Where every
+ * `last_answer_at_epoch_ms` when the engine is known to have told something last, which is the last look or a page of one while it answers. Where every
  * time is one to come, nobody knows it, but then each open instance counts as one that was not read (`fresh_readings`).
  */
 export const readingsContextSql = `
   SELECT
     clock.now_epoch_ms,
     look.began_at_epoch_ms IS NOT NULL OR EXISTS (SELECT 1 FROM ${readingsTable} WHERE read_at_epoch_ms IS NOT NULL) AS has_begun,
-    COALESCE(silence.since_epoch_ms, GREATEST(CASE WHEN look.began_at_epoch_ms <= ${latestTimeSql("clock.now_epoch_ms")} THEN look.began_at_epoch_ms END, last.read_at_epoch_ms), clock.now_epoch_ms) AS last_answer_at_epoch_ms,
+    COALESCE(silence.since_epoch_ms, GREATEST(CASE WHEN look.began_at_epoch_ms <= ${latestTimeSql("clock.now_epoch_ms")} THEN look.began_at_epoch_ms END, last.read_at_epoch_ms,
+      (SELECT max(listed_at_epoch_ms) FROM ${readingsTable} WHERE listed_at_epoch_ms <= ${latestTimeSql(nowSql)})), clock.now_epoch_ms) AS last_answer_at_epoch_ms,
     COALESCE(look.deleted_readings, 0) AS deleted_readings,
     ${actionHeadsSql}
   FROM (SELECT ${nowSql} AS now_epoch_ms) AS clock

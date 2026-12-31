@@ -25,10 +25,10 @@ export interface InstanceLookRepository {
 export type InstanceLookOptions = Readonly<{
   repository: InstanceLookRepository;
   /**
-   * One page of the engine's list of running instances, the first with `null`. A failure is thrown, and nothing is sent from
-   * `sendBeforeEpochMs` on. It sends one request and repeats none, or the time of its repeats would count as that of the page.
+   * One page of the engine's list of running instances, the first with `null`. A failure is thrown, also where no answer came by
+   * `endsEpochMs`. It sends one request and repeats none, or the time of its repeats would count as that of the page.
    */
-  listRunning: (page: string | null, sendBeforeEpochMs: number) => Promise<Readonly<{
+  listRunning: (page: string | null, endsEpochMs: number) => Promise<Readonly<{
     instances: readonly Readonly<{ processInstanceId: string; mark: string | null }>[]; next: string | null;
   }>>;
   /** Waits until this process may send another such request; `false` where that would be at `beforeEpochMs` or later. */
@@ -44,11 +44,18 @@ export type InstanceLookOptions = Readonly<{
   delay?: (ms: number) => Promise<void>;
 }>;
 
-/** After a look the list is left alone for four times as long as its pages took, so that looks never fill more than a fifth of the time. */
-const restForEachMs = 4;
-
 /** The age that a server permits unless it is set otherwise; this Worker does not know that setting. */
 const permittedAgeMs = 30_000;
+
+/**
+ * After a look the list is left alone for four times as long as its pages took, so that looks fill a fifth of the time. Where a look and
+ * its rest would then take longer than half of the permitted age, the rest ends there, but it is never shorter than its pages took: looks fill half of the
+ * time at most. What moves on shows only with the next look at its page, and the engine writes its steps into the same store.
+ */
+const [restForEachMs, cycleMs] = [4, permittedAgeMs / 2];
+
+/** So long before its attempt ends a page is given up, or it would be there and no time left to store it. */
+const storesWithinMs = 1_000;
 
 /** The pauses after requests in a row that Temporal had no room for; the last one holds on. Its limits are for one second each. */
 const refusalPausesMs = [1_000, 2_000, 4_000] as const;
@@ -59,13 +66,15 @@ const maximumPageFailures = 5;
 type LookUnderWay = {
   /** The last whole look when this one began. Once there is another, this one is of no use. */
   readonly after: number | null;
-  readonly beganAtEpochMs: number;
-  readonly beganAtMonotonicMs: number;
+  /** When the first page that came was asked for, so that a list which Temporal refuses for long does not make a look old. */
+  beganAtEpochMs: number;
+  beganAtMonotonicMs: number;
   readonly listed: Map<string, ListedInstance>;
   /** The page to be asked for next, as an object of its own: an answer counts only for the place it was asked for. */
   place: Readonly<{ page: string | null }>;
   /** Only of the pages that came: a page that Temporal refuses is no reason to leave its list alone for longer. */
   pagesTookMs: number;
+  slowestPageMs: number;
   failures: number;
   refusals: number;
 };
@@ -86,27 +95,33 @@ export class InstanceLookService {
 
   constructor(private readonly options: InstanceLookOptions) {}
 
-  /** Goes on with the look until half of the attempt's time is over, and stores it once it is whole. */
+  /** Begins pages of the look until half of the attempt's time is over, and stores the look once it is whole. */
   async step(deadlineEpochMs: number): Promise<RecoveryCause> {
     const { repository, listRunning, turn = async () => true, isRefusal = () => false, monotonicMs = () => performance.now(), delay = pause } = this.options;
     const { beganAtEpochMs: after, nowEpochMs } = await repository.read();
     if (this.#underWay === null || this.#underWay.after !== after) {
       this.#underWay = {
-        after, beganAtEpochMs: nowEpochMs, beganAtMonotonicMs: monotonicMs(), listed: new Map(), place: { page: null }, pagesTookMs: 0, failures: 0, refusals: 0,
+        after, beganAtEpochMs: nowEpochMs, beganAtMonotonicMs: monotonicMs(), listed: new Map(), place: { page: null }, pagesTookMs: 0, slowestPageMs: 0, failures: 0, refusals: 0,
       };
     }
     const look = this.#underWay;
     const sendBeforeEpochMs = Date.now() + Math.max(0, (deadlineEpochMs - Date.now()) / 2);
+    // A slow page that was begun in time is worth more than one that is cut off and asked for anew.
+    const endsEpochMs = Math.max(sendBeforeEpochMs, deadlineEpochMs - storesWithinMs);
     while (Date.now() < sendBeforeEpochMs) {
       const { place } = look;
       // An attempt that ran out may have gone on beside this one and been faster with the page.
       const isPassed = (): boolean => this.#underWay !== look || look.place !== place;
       if (!await turn(sendBeforeEpochMs) || isPassed()) return null;
       const askedAtMs = monotonicMs();
+      if (place.page === null) {
+        look.beganAtEpochMs += Math.floor(askedAtMs - look.beganAtMonotonicMs);
+        look.beganAtMonotonicMs = askedAtMs;
+      }
       const listedAtEpochMs = look.beganAtEpochMs + Math.floor(askedAtMs - look.beganAtMonotonicMs);
       let page;
       try {
-        page = await listRunning(place.page, sendBeforeEpochMs);
+        page = await listRunning(place.page, endsEpochMs);
       } catch (error: unknown) {
         if (isPassed()) return { error };
         if (!isRefusal(error)) {
@@ -129,16 +144,18 @@ export class InstanceLookService {
         beganAtEpochMs: look.beganAtEpochMs, endedAtEpochMs: look.beganAtEpochMs + Math.ceil(cameAtMs - look.beganAtMonotonicMs),
         listed: [...new Set(page.instances.map(({ processInstanceId }) => processInstanceId))].map((id) => look.listed.get(id)!),
       };
-      if (page.next !== null) {
-        await repository.writePage(after, told);
-        if (isPassed()) return null;
-      }
+      await repository.writePage(after, told);
+      if (isPassed()) return null;
       look.pagesTookMs += cameAtMs - askedAtMs;
+      look.slowestPageMs = Math.max(look.slowestPageMs, cameAtMs - askedAtMs);
       [look.failures, look.refusals] = [0, 0];
       if (page.next === null) {
         this.#underWay = null;
-        if (!await repository.write(after, { ...told, restsUntilEpochMs: told.endedAtEpochMs + this.#restMs(look), listed: [...look.listed.values()] })) await repository.writePage(after, told);
-        if (told.endedAtEpochMs + this.#restMs(look) - look.beganAtEpochMs > permittedAgeMs) this.options.reportSlowLook?.();
+        const tookMs = told.endedAtEpochMs - look.beganAtEpochMs;
+        const restMs = this.#restMs(look, tookMs);
+        await repository.write(after, { ...told, restsUntilEpochMs: told.endedAtEpochMs + restMs, listed: [...look.listed.values()] });
+        // Until then an instance at rest is as fresh as its page of this look.
+        if (tookMs + restMs + look.slowestPageMs > permittedAgeMs) this.options.reportSlowLook?.();
         return null;
       }
       look.place = { page: page.next };
@@ -146,8 +163,8 @@ export class InstanceLookService {
     return null;
   }
 
-  #restMs({ pagesTookMs }: LookUnderWay): number {
-    return Math.max(this.options.everyMs, Math.ceil(pagesTookMs * restForEachMs));
+  #restMs({ pagesTookMs }: LookUnderWay, tookMs: number): number {
+    return Math.max(this.options.everyMs, Math.ceil(pagesTookMs), Math.ceil(Math.min(pagesTookMs * restForEachMs, cycleMs - tookMs)));
   }
 
   #countFailure(look: LookUnderWay): void {

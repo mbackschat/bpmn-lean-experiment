@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
-import { endedMark, foundInstance, instanceLookDueSql, recordLook, recordPage, recordReading, recordUnanswered, takeTurns } from "@bpmn-lean/platform-recovery-runtime";
+import { endedMark, foundInstance, instanceLookDueSql, readingsContextSql, recordLook, recordPage, recordReading, recordUnanswered, takeTurns } from "@bpmn-lean/platform-recovery-runtime";
 
 export type InstanceReadingsStore = Readonly<{
   session: Pick<PostgresqlSession, "query">;
@@ -88,6 +88,11 @@ function driver({ session, register, due, unread }: InstanceReadingsStore) {
     lateSince: async () => {
       const since = await one("SELECT unshown_since_epoch_ms AS value FROM bpmn_platform.instance_look");
       return since === null ? null : since / second;
+    },
+    /** When the engine is known to have told something last, in seconds. */
+    lastAnswer: async () => {
+      const at = await one(`SELECT readings.last_answer_at_epoch_ms AS value FROM (${readingsContextSql}) AS readings`);
+      return at === null ? null : at / second;
     },
     deleted: async () => await one("SELECT deleted_readings AS value FROM bpmn_platform.instance_look"),
   };
@@ -279,17 +284,17 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     await page(20, { a: "run:2", b: "run:1" });
     assert.deepEqual([await dueAt(20), await behindSince("a"), await freshAt("b"), await freshAt("c")], [["a"], 10, 10, 10]);
     assert.equal(await written("b"), 10, "a look is through soon mostly, so nothing is written of the instances at rest");
-    await page(26, { b: "run:1" }, { beganAt: 20 });
-    assert.deepEqual([await freshAt("b"), await freshAt("c")], [26, 10], "the look takes long, and another page of it failed");
-    await page(41, { b: "run:1" }, { beganAt: 20 });
-    assert.equal(await freshAt("b"), 26);
-    await page(42, { b: "run:1" }, { beganAt: 20 });
-    assert.equal(await freshAt("b"), 42);
-    await page(43, { b: "run:3" }, { beganAt: 20 });
-    assert.deepEqual([await dueAt(43), await behindSince("b")], [["a", "b"], 42], "it was seen unchanged at 42");
+    await page(29, { b: "run:1" }, { beganAt: 20 });
+    assert.deepEqual([await freshAt("b"), await freshAt("c")], [29, 10], "the look takes long, and another page of it failed");
+    await page(46, { b: "run:1" }, { beganAt: 20 });
+    assert.equal(await freshAt("b"), 29);
+    await page(47, { b: "run:1" }, { beganAt: 20 });
+    assert.equal(await freshAt("b"), 47);
+    await page(48, { b: "run:3" }, { beganAt: 20 });
+    assert.deepEqual([await dueAt(48), await behindSince("b")], [["a", "b"], 47], "it was seen unchanged at 47");
     assert.deepEqual([await dueAt(9_000), await behindSince("c")], [["a", "b"], null], "nobody knows yet whether the list still has the last one");
-    await look(44, { a: "run:2", b: "run:3" });
-    assert.deepEqual([await dueAt(47), await behindSince("c")], [["a", "b", "c"], 10]);
+    await look(50, { a: "run:2", b: "run:3" });
+    assert.deepEqual([await dueAt(53), await behindSince("c")], [["a", "b", "c"], 10]);
   },
 
   "of two recovery Workers that look at once, the older page and the older look undo nothing of the newer page": async (store) => {
@@ -354,6 +359,32 @@ export const instanceReadingsContract: Readonly<Record<string, (store: InstanceR
     await page(now + 3_600, { a: "run:2" });
     await page(now - 50, { a: "run:1" });
     assert.deepEqual([await dueAt(now - 49), await freshAt("a")], [[], now - 50]);
+  },
+
+  "a page from under a clock that was put back never counts once that time has come, for an instance at rest neither": async (store) => {
+    const { register, look, page, read, freshAt, written } = driver(store);
+    const now = Math.floor(Date.now() / second);
+    await register("a", "b");
+    for (const id of ["a", "b"]) await read(id, now - 100, "run:1");
+    await page(now + 3_600, { a: "run:1", b: "run:1" });
+    assert.deepEqual([await freshAt("a"), await written("a")], [now - 100, now + 3_600]);
+    await page(now - 50, { a: "run:1" });
+    assert.deepEqual([await freshAt("a"), await written("a")], [now - 50, now - 50]);
+    await look(now - 49, { a: "run:1", b: "run:1" });
+    assert.deepEqual([await freshAt("b"), await written("b")], [now - 49, now - 49]);
+    assert.equal(await written("a"), now - 50, "the row of the look tells of the others");
+  },
+
+  "a page is an answer of the engine, too, long before its look is whole": async (store) => {
+    const { register, page, read, lastAnswer } = driver(store);
+    const now = Math.floor(Date.now() / second);
+    await register("a");
+    await read("a", now - 100, "run:1");
+    assert.equal(await lastAnswer(), now - 100);
+    await page(now - 5, { a: "run:1" });
+    assert.equal(await lastAnswer(), now - 5);
+    await page(now + 3_600, { a: "run:2" });
+    assert.equal(await lastAnswer(), now - 100);
   },
 
   "a look that began behind another one is not stored": async (store) => {
