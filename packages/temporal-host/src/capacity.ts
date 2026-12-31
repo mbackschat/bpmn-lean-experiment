@@ -100,7 +100,8 @@ export const chainCapacity = {
    * What a cancellation may publish instead, however its pairs are cut: it is the way out of an instance, and ends it in one
    * micro-step that names every open step with the instance's identifier. Of an instance as large as its state may be, with an
    * identifier of 1,024 characters, that is 0.5 MB (measured 2027-01-01). Such a pair fills a Query's answer of its own, and
-   * Temporal takes 2 MB there.
+   * Temporal takes 2 MB there. Several such answers may meet in one gRPC message, which holds 4 MB: the Workflow Task is
+   * repeated then, and the cancellation comes late.
    */
   cancellationPublicationBytes: 1 * MiB,
   /**

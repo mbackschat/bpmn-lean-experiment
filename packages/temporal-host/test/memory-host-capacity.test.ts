@@ -244,6 +244,28 @@ for (const { characters, open, bytes } of [{ characters: 36, open: 437, bytes: 7
   });
 }
 
+test("publication batch: a Terminate End Event that would end more open User Tasks than one batch names is refused, and the instance is still cancelled", async () => {
+  const instanceId = "00000000-0000-4000-8000-000000000000";
+  const program = await model(user("UserTask_More"), user("UserTask_Wait"), user("UserTask_Last"),
+    '<bpmn:parallelGateway id="Split"/><bpmn:parallelGateway id="Fork"/><bpmn:endEvent id="Stop"><bpmn:terminateEventDefinition/></bpmn:endEvent>',
+    flows(["Start", "Split"], ["Split", "UserTask_Last"], ["Split", "UserTask_More"], ["UserTask_More", "Fork"], ["Fork", "UserTask_Wait"],
+      ["Fork", "UserTask_More"], ["UserTask_Wait", "End"], ["UserTask_Last", "Stop"]));
+  const completing = (elementId: string, activation: number): JsonValue => ({ kind: "command", commandId: `${elementId}-${String(activation)}`,
+    occurrence: { processInstanceId: instanceId, elementId, activation }, action: { kind: "completeUserTask", values: [] } });
+  const host = fresh();
+  // Two tasks are open after the start, and each completion of `UserTask_More` leaves one more.
+  await drive(host, program, durable, [{ kind: "start", commandId: "start", instanceId, variables: [] },
+    ...Array.from({ length: 429 }, (_, index) => completing("UserTask_More", index + 1))]);
+  assert.equal((await host.hostView(workflowId)).view?.openWaits.length, 431);
+  const before = await observed(host);
+  assert.deepEqual(await host.command(workflowId, completing("UserTask_Last", 1)),
+    { outcome: "rejected", code: "host.capacity.publicationBatch", revision: null });
+  assert.equal(firstDisagreement(await observed(host), before), null);
+  const cancelling = { kind: "cancelInstance", commandId: "11111111-0000-4000-8000-000000000000", processInstanceId: instanceId, externallyTerminated: true };
+  assert.equal((await host.command(workflowId, cancelling)).outcome, "committed");
+  assert.equal((await host.hostView(workflowId)).view?.status, "cancelled");
+});
+
 test("committed state: an instance that a loop of compensable work filled, so that no completion commits any more, is still cancelled", async (context) => {
   const program = await model(`<bpmn:subProcess id="Trip"><bpmn:startEvent id="Begin"/><bpmn:exclusiveGateway id="Again"/>${user("Book")}
     <bpmn:userTask id="Unbook" isForCompensation="true"/><bpmn:boundaryEvent id="Undo" attachedToRef="Book"><bpmn:compensateEventDefinition/></bpmn:boundaryEvent>
