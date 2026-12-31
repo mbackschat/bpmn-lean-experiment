@@ -265,6 +265,9 @@ export function CorrelatedMessageCapability({
   );
 }
 
+/** The engine's code where one step of it takes long, for whatever reason; under the others an operator has to act (`population-gone.ts`). */
+const stepWaitsCode = "host.population.receiverUnanswered";
+
 /** Pure renderer for the closed user-visible resolution union. */
 export function CorrelatedMessagePublicationResult({
   publication,
@@ -345,9 +348,15 @@ export function CorrelatedMessagePublicationResult({
     case DefinitionCorrelatedMessageResolutionKind.Held:
       return (
         <ResultFrame publication={publication} tone="indeterminate" title="Taken, but not decided">
-          <p>
-            The engine took the Message and stands still, so it is not decided yet whether it will be delivered. A repeat does not change that: tell whoever runs the platform the engine&apos;s code, <code>{resolution.code}</code>. Once the engine goes on, send the Message again with the same command ID and Message value: the engine then tells what became of it and does not deliver it twice.
-          </p>
+          {resolution.code === stepWaitsCode ? (
+            <p>
+              The engine took the Message, but what it does at the moment has taken more than 15 minutes, so it is not decided yet whether the Message will be delivered. It may go on by itself. Send the Message again with the same command ID and Message value: the engine then tells what became of it and does not deliver it twice. If the answer is still this one after some minutes, tell whoever runs the platform the engine&apos;s code, <code>{resolution.code}</code>.
+            </p>
+          ) : (
+            <p>
+              The engine took the Message and stands still, so it is not decided yet whether it will be delivered. A repeat does not change that: tell whoever runs the platform the engine&apos;s code, <code>{resolution.code}</code>. Once the engine goes on, send the Message again with the same command ID and Message value: the engine then tells what became of it and does not deliver it twice.
+            </p>
+          )}
         </ResultFrame>
       );
     case DefinitionCorrelatedMessageResolutionKind.Indeterminate:
