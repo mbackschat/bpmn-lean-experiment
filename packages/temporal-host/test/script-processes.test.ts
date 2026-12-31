@@ -1,0 +1,250 @@
+/**
+ * Scripts in processes of their own: whatever one does, the Worker's process lives on and the next Script is answered.
+ * What a Script computes is `script-handler.test.ts`'s; here it is that nothing changes on the way, how many run at once,
+ * and what each end of a process means. A witness that fills its heap does so in a process whose limit is on its command line.
+ */
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+import { ApplicationFailure, CancelledFailure } from "@temporalio/activity";
+import { MockActivityEnvironment } from "@temporalio/testing";
+
+import type { ScriptRequest } from "../src/host-machine.ts";
+import type { Binding, EffectResult } from "../src/port.ts";
+import type { ScriptProcessLimits, ScriptTimes } from "../src/script-processes.ts";
+
+const { ScriptBroken, ScriptNotBegun, ScriptProcessLost, ScriptProcesses, scriptProcessLimits } =
+  await import(new URL("../dist/script-processes.js", import.meta.url).href) as typeof import("../src/script-processes.ts");
+const { createScriptActivity } = await import(new URL("../dist/script-activity.js", import.meta.url).href) as typeof import("../src/script-activity.ts");
+const { evaluateScript } = await import(new URL("../dist/script-handler.js", import.meta.url).href) as typeof import("../src/script-handler.ts");
+
+const standIn = new URL("./fixtures/script-processes/stand-in.ts", import.meta.url);
+const never = new AbortController().signal;
+/** Longer than any wait here lasts, so a test that reaches it fails by its assertion. */
+const patient: ScriptTimes = { timeoutMs: 1_000, beginWithinMs: 30_000, overrunMs: 30_000, signal: never, waitSignal: never };
+
+const scripted = (source: string, context: readonly Binding[] = []): ScriptRequest => ({
+  key: "effect-key", occurrence: { processInstanceId: "I", elementId: "Script", activation: 1 }, context,
+  script: { format: "javascript", source, resultVariable: "result", resultBounds: { textBytes: 8_192, canonicalBytes: 16_384 } },
+} as ScriptRequest);
+const written = (value: number) => ({ kind: "success", outputs: [{ name: "result", value: { kind: "integer", value } }] });
+const technicalFailure = { kind: "technicalFailure" };
+
+/** Processes of this test alone, which end by themselves soon after it. */
+const own = (limits: Partial<ScriptProcessLimits> = {}, entry?: URL) => new ScriptProcesses({ ...scriptProcessLimits, idleMs: 2_000, ...limits }, entry);
+const shared = own();
+const failing = (work: Promise<unknown>): Promise<Error> => work.then((answer) => assert.fail(`it answered ${JSON.stringify(answer)}`), (error: Error) => error);
+
+interface Told { readonly pid: number; readonly heapLimit: number; readonly flags: readonly string[]; readonly given: readonly string[]; readonly env: Readonly<Record<string, string>> }
+const told = (result: EffectResult): Told => JSON.parse(String((result as unknown as { outputs: { value: { value: string } }[] }).outputs[0]!.value.value)) as Told;
+
+const lives = (pid: number): boolean => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+/** Whether the process `pid` ends within `withinMs`. */
+async function ends(pid: number, withinMs: number): Promise<boolean> {
+  for (const until = performance.now() + withinMs; performance.now() < until;) {
+    if (!lives(pid)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return !lives(pid);
+}
+
+// Each of the first two ended the whole Worker, by Node's own answer to a rejection that nobody handles.
+for (const [what, source, expected] of [
+  ["rejects a promise that nobody handles", "Promise.reject(new Error('x')); 7", written(7)],
+  ["reads a missing name in an async function", "(async function () { return missing; })(); 7", written(7)],
+  ["never ends its microtasks", "const next = () => { Promise.resolve().then(next); }; next(); 7", technicalFailure],
+  ["never returns", "for (;;);", technicalFailure],
+] as const) {
+  test(`a Script that ${what} has its own end, and the next one its answer`, async () => {
+    assert.deepEqual(await shared.evaluate(scripted(source), { ...patient, timeoutMs: 300 }), expected);
+    assert.deepEqual(await shared.evaluate(scripted("1 + 1"), patient), written(2));
+  });
+}
+
+test("a Script that fills its memory ends its process alone and is told so, and the next one gets its answer from a new one", async () => {
+  const processes = own({ places: 1 });
+  const error = await failing(processes.evaluate(scripted("const kept = []; for (;;) kept.push(kept.length + 0.5);"), { ...patient, timeoutMs: 20_000 }));
+  assert.ok(error instanceof ScriptBroken, String(error));
+  assert.equal(error.message, "the Script needed more than the 64 MB of memory it may use");
+  assert.deepEqual(await processes.evaluate(scripted("1 + 1"), patient), written(2));
+});
+
+test("a result comes back as the evaluation gives it, and so does the reason of one that was not possible", async () => {
+  const context = [
+    { name: "text", value: { kind: "string", value: "a\ud800b\u{1f600}" } }, { name: "rate", value: { kind: "decimal", coefficient: "125", scale: 2 } },
+    { name: "amount", value: { kind: "double", bits: "4591870180066957722" } }, { name: "below", value: { kind: "double", bits: "18442240474082181120" } },
+  ] as unknown as readonly Binding[];
+  for (const source of ["amount", "amount * 3", "-0", "below === -Infinity", "text.length", "text.charCodeAt(1)", "text", "'\\u{1f600}'", "Number.MIN_VALUE", "null", "rate", "({})", "throw 1", "1e300"]) {
+    const request = scripted(source, context);
+    assert.deepEqual(await shared.evaluate(request, patient), evaluateScript(request, { timeoutMs: 1_000 }), source);
+  }
+  const groovy = scripted("1");
+  const error = await failing(shared.evaluate({ ...groovy, script: { ...groovy.script, format: "groovy" } }, patient));
+  assert.deepEqual([error.name, error.message], ["UnsupportedScriptFormat", "script-format-unsupported: groovy"]);
+});
+
+test("a process gets its own flags, the time zone and the language, and nothing else of the Worker's", async () => {
+  const before = { ...process.env };
+  try {
+    Object.assign(process.env, { NODE_OPTIONS: "--max-old-space-size=4096", BPMN_OF_THE_WORKER: "kept", TZ: "Asia/Tokyo", LANG: "de_DE.UTF-8" });
+    delete process.env["LC_ALL"];
+    const { heapLimit, flags, given, env } = told(await own({}, standIn).evaluate(scripted("tell"), patient));
+    // What Node's own channel and the system add is no variable of the Worker.
+    const passed = Object.keys(env).filter((name) => name in process.env && !name.startsWith("__")).sort();
+    assert.deepEqual([passed, env["TZ"], env["LANG"]], [["LANG", "LC_MESSAGES", "TZ"].filter((name) => name in process.env), "Asia/Tokyo", "de_DE.UTF-8"]);
+    assert.deepEqual([flags, given], [["--max-old-space-size=64"], []]);
+    assert.ok(heapLimit < 256 * 1_048_576, `its heap may take ${String(heapLimit)} bytes`);
+    assert.deepEqual(await own().evaluate(scripted("new Date(0).getHours()"), patient), written(9));
+  } finally {
+    for (const name of Object.keys(process.env)) if (!(name in before)) delete process.env[name];
+    Object.assign(process.env, before);
+  }
+});
+
+test("Scripts share one process as long as one is free, and at most as many run at once as there are places", async () => {
+  const processes = own({ places: 2 }, standIn);
+  const pidOf = async (): Promise<number> => told(await processes.evaluate(scripted("tell"), patient)).pid;
+  const first = await pidOf();
+  assert.equal(await pidOf(), first);
+  const held = new AbortController();
+  const silent = failing(processes.evaluate(scripted("silent"), { ...patient, signal: held.signal }));
+  const pids = await Promise.all([pidOf(), pidOf(), pidOf()]);
+  assert.equal(new Set(pids).size, 1, "the three share the second place");
+  assert.ok(!pids.includes(first), "the first place is taken");
+  held.abort(new Error("enough"));
+  assert.equal((await silent).message, "enough");
+  assert.ok(await ends(first, 10_000), "the process of a Script that was ended is gone");
+  assert.equal(typeof await pidOf(), "number");
+});
+
+test("a Script that gets no process in time, or is given up while it waits, never begins", async () => {
+  const processes = own({ places: 1 }, standIn);
+  const held = new AbortController();
+  const silent = failing(processes.evaluate(scripted("silent"), { ...patient, signal: held.signal }));
+  const late = await failing(processes.evaluate(scripted("killed"), { ...patient, beginWithinMs: 100 }));
+  assert.ok(late instanceof ScriptNotBegun, String(late));
+  const stop = new AbortController();
+  const waiting = failing(processes.evaluate(scripted("killed"), { ...patient, waitSignal: stop.signal }));
+  stop.abort(new Error("the Worker stops"));
+  assert.equal((await waiting).message, "the Worker stops");
+  held.abort(new Error("enough"));
+  await silent;
+});
+
+test("a Script whose process cannot begin says nothing about the Script, and each one that waits is told", async () => {
+  const processes = own({ places: 1 }, new URL("./fixtures/script-processes/missing.ts", import.meta.url));
+  for (const error of await Promise.all([failing(processes.evaluate(scripted("1"), patient)), failing(processes.evaluate(scripted("2"), patient))])) {
+    assert.ok(error instanceof ScriptNotBegun, String(error));
+  }
+});
+
+test("a process that ends itself or gives no answer is the Script's own fault, one that is ended from outside is not", async () => {
+  const processes = own({ places: 1 }, standIn);
+  const exits = await failing(processes.evaluate(scripted("exits"), patient));
+  assert.ok(exits instanceof ScriptBroken && exits.message === "the Script ended its process (code 3)", String(exits));
+  const silent = await failing(processes.evaluate(scripted("silent"), { ...patient, timeoutMs: 50, overrunMs: 50 }));
+  assert.ok(silent instanceof ScriptBroken && /did not end at its limit of 50 ms/u.test(silent.message), String(silent));
+  const killed = await failing(processes.evaluate(scripted("killed"), patient));
+  assert.ok(killed instanceof ScriptProcessLost, String(killed));
+});
+
+test("a process without a Script ends after a while, and the next Script gets a new one", async () => {
+  const processes = own({ idleMs: 50 }, standIn);
+  const { pid } = told(await processes.evaluate(scripted("tell"), patient));
+  assert.ok(await ends(pid, 10_000));
+  assert.notEqual(told(await processes.evaluate(scripted("tell"), patient)).pid, pid);
+});
+
+const childrenOf = async (pid: number): Promise<number[]> =>
+  (await promisify(execFile)("pgrep", ["-P", String(pid)])).stdout.trim().split("\n").map(Number);
+
+test("a Script process outlives its Worker by no more than its Script's limit, and a signal to the whole group does not end the Script", async () => {
+  const owner = spawn(process.execPath, [fileURLToPath(new URL("./fixtures/script-processes/owner.ts", import.meta.url)), "3000"], { stdio: ["ignore", "pipe", "inherit"] });
+  after(() => { owner.kill("SIGKILL"); });
+  await once(owner.stdout, "data");
+  const [pid] = await childrenOf(owner.pid!);
+  process.kill(pid!, "SIGTERM");
+  process.kill(pid!, "SIGINT");
+  owner.kill("SIGKILL");
+  await once(owner, "exit");
+  assert.ok(!await ends(pid!, 500), "it is in its endless loop");
+  assert.ok(await ends(pid!, 15_000), "it ended at the limit of 3 s");
+});
+
+test("Linux ends a Script process before the Worker when the machine runs short of memory", { skip: process.platform !== "linux" }, async () => {
+  const entry = spawn(process.execPath, [fileURLToPath(new URL("../dist/script-process.js", import.meta.url))], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+  after(() => { entry.kill("SIGKILL"); });
+  await once(entry, "message");
+  assert.equal((await readFile(`/proc/${String(entry.pid)}/oom_score_adj`, "utf8")).trim(), "1000");
+  entry.disconnect();
+  await once(entry, "exit");
+});
+
+/** One attempt of the Activity over `processes`, and the heartbeat details it left. */
+function attempt(processes: InstanceType<typeof ScriptProcesses>, source: string, { heartbeatDetails, stoppingMs }: { heartbeatDetails?: unknown; stoppingMs?: number } = {}) {
+  const environment = new MockActivityEnvironment({ heartbeatDetails });
+  const left: unknown[] = [];
+  environment.on("heartbeat", (details: unknown) => { left.push(details); });
+  const { evaluateScript: activity } = createScriptActivity(300, processes, stoppingMs);
+  return { environment, left, outcome: environment.run(activity, scripted(source)).then((answer: unknown) => answer, (error: unknown) => error) };
+}
+
+test("a process ended from outside is repeated twice, and the third time is the Script's technical failure", async () => {
+  const processes = own({ places: 1 }, standIn);
+  let heartbeatDetails: unknown;
+  for (const lost of [1, 2]) {
+    const { outcome, left } = attempt(processes, "killed", { heartbeatDetails });
+    const error = await outcome;
+    assert.ok(error instanceof ScriptProcessLost, String(error));
+    heartbeatDetails = left.at(-1);
+    assert.deepEqual(heartbeatDetails, { lostProcesses: lost });
+  }
+  // An attempt that ended for another reason leaves the count as it is, so Temporal's own number of attempts is no measure.
+  assert.deepEqual(await attempt(processes, "killed", { heartbeatDetails }).outcome, technicalFailure);
+});
+
+test("a Script that ends its process is a technical failure at once, and a process that cannot begin fails an attempt that is repeated", async () => {
+  assert.deepEqual(await attempt(own({ places: 1 }, standIn), "exits").outcome, technicalFailure);
+  const error = await attempt(own({}, new URL("./fixtures/script-processes/missing.ts", import.meta.url)), "1").outcome;
+  assert.ok(error instanceof ScriptNotBegun && !(error instanceof ApplicationFailure), String(error));
+});
+
+test("a Script under way while its Worker stops may end within the time for it, and is then ended and repeated", async () => {
+  const processes = own({ places: 1 });
+  assert.deepEqual(await attempt(processes, "1").outcome, written(1));
+  const ending = attempt(processes, "const end = Date.now() + 100; while (Date.now() < end); 7", { stoppingMs: 30_000 });
+  ending.environment.cancel("WORKER_SHUTDOWN");
+  assert.deepEqual(await ending.outcome, written(7));
+  const standing = own({ places: 1 }, standIn);
+  const { pid } = told(await standing.evaluate(scripted("tell"), patient));
+  const cut = attempt(standing, "silent", { stoppingMs: 50 });
+  await new Promise((resolve) => setImmediate(resolve));
+  const waiting = attempt(standing, "tell", { stoppingMs: 30_000 });
+  waiting.environment.cancel("WORKER_SHUTDOWN");
+  cut.environment.cancel("WORKER_SHUTDOWN");
+  for (const error of [await waiting.outcome, await cut.outcome]) {
+    assert.ok(error instanceof ApplicationFailure && error.type === "WorkerStopped" && error.nonRetryable !== true, String(error));
+  }
+  assert.ok(await ends(pid, 10_000));
+});
+
+test("a Script whose attempt nobody waits for any more is ended", async () => {
+  const processes = own({ places: 1 }, standIn);
+  const { pid } = told(await processes.evaluate(scripted("tell"), patient));
+  const { environment, outcome } = attempt(processes, "silent");
+  await new Promise((resolve) => setImmediate(resolve));
+  environment.cancel("CANCELLED");
+  assert.ok(await outcome instanceof CancelledFailure);
+  assert.ok(await ends(pid, 10_000));
+});

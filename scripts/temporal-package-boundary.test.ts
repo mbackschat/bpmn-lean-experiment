@@ -27,6 +27,7 @@ test("reports an absent host package and absent environment entries", async () =
     "packages/temporal-host/src/host.ts: host entry or module is missing",
     "packages/temporal-host/src/memory-host.ts: memory-host entry or module is missing",
     "packages/temporal-host/src/process-port.ts: process-port entry or module is missing",
+    "packages/temporal-host/src/script-process.ts: script entry or module is missing",
     "packages/temporal-host/src/worker.ts: worker entry or module is missing",
     "packages/temporal-host/src/workflows.ts: workflow entry or module is missing",
   ]);
@@ -122,6 +123,16 @@ test("keeps a Workflow off the admission service", async () => {
 
   assert.deepEqual(await assessTemporalPackageBoundary(root), [
     "packages/temporal-host/src/admission-service.ts: workflow-reachable Node built-in node:worker_threads",
+  ]);
+});
+
+test("keeps the process of Scripts off the Temporal SDK", async () => {
+  const root = await createValidHostFixture();
+  await writeSource(root, "src/script-process.ts", 'import "./script-handler.js";\n');
+  await writeSource(root, "src/script-handler.ts", 'import vm from "node:vm";\nimport { ApplicationFailure } from "@temporalio/activity";\n');
+
+  assert.deepEqual(await assessTemporalPackageBoundary(root), [
+    "packages/temporal-host/src/script-handler.ts: script-reachable Temporal SDK @temporalio/activity",
   ]);
 });
 
@@ -326,6 +337,7 @@ async function createValidHostFixture(): Promise<string> {
   await writeSource(root, "src/worker.ts", 'import { Worker } from "@temporalio/worker";\nimport { fileURLToPath } from "node:url";\n');
   await writeSource(root, "src/process-port.ts", "export interface ProcessHost {}\n");
   await writeSource(root, "src/admission-service.ts", 'import { Worker } from "node:worker_threads";\n');
+  await writeSource(root, "src/script-process.ts", 'import { decode } from "@bpmn-lean/kernel";\n');
   await writeSource(root, "src/memory-host.ts", 'import type { ProcessHost } from "./process-port.js";\n');
   await writeSource(root, "src/handler-contract.ts", "export const handlerErrorBudget = 5;\n");
   await writeSource(root, "src/handler-worker.ts", 'import { Worker } from "@temporalio/worker";\nimport { decode } from "@bpmn-lean/kernel";\n');

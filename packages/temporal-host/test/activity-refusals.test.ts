@@ -174,8 +174,8 @@ test("an effect a stopping Worker has under way ends with its handler's answer",
   assert.equal(await soon(outcome), "success");
 });
 
-// A Script holds the Worker's thread until its limit, so nothing can end it sooner, and a result that comes after its
-// attempt's time is dropped: every attempt would run the Script again to the same end.
+// A result that comes after its attempt's time is dropped: every attempt would run the Script again to the same end. The tests
+// above left a process ready, whose start would count toward the attempt's time.
 for (const [startToCloseTimeoutMs, scriptTimeoutMs, below] of [[600, 1_500, 600], [60_000, 200, 1_000]] as const) {
   test(`a Script of a ${String(scriptTimeoutMs)} ms limit fails within its attempt's ${String(startToCloseTimeoutMs)} ms`, async () => {
     const { evaluateScript } = createHostActivities({ effects: () => assert.fail("no effect runs"), scriptTimeoutMs });
