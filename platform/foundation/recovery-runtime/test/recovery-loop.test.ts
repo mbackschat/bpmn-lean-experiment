@@ -4,7 +4,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { setTimeout as wait } from "node:timers/promises";
 import { test } from "node:test";
 
-import { answerWithinAttempt, columnKey, LeaseMutationResult, PostgresqlRecoveryLeaseStore, RecoveryCandidatePager, RecoveryHandlerOutcomeKind, RecoveryItemGivenUpError, RecoveryItemRefusedError, RecoveryLoop, RecoveryQueue, RecoveryRaceLostError } from "../dist/index.js";
+import { answerWithinAttempt, columnKey, LeaseMutationResult, PostgresqlRecoveryLeaseStore, RecoveryCandidatePager, RecoveryHandlerOutcomeKind, RecoveryItemGivenUpError, RecoveryItemLeftBehindError, RecoveryItemRefusedError, RecoveryLoop, RecoveryQueue, RecoveryRaceLostError } from "../dist/index.js";
 import type { ClaimFirstInput, RecoveryCause, RecoveryLeaseStore, RecoveryLoopOptions, RecoveryLoopRun } from "../dist/index.js";
 import { FakeLeaseStore, lease, loopOptions, QueueStore, terms } from "./support/lease-stores.ts";
 
@@ -126,6 +126,30 @@ test("an item told as due later than one behind it keeps its turn, and the one b
   assert.deepEqual([await next(), await next(), await next()], [2, 3, undefined]);
   await wait(45);
   assert.deepEqual([await next(), await next()], [1, undefined]);
+});
+
+test("an item that ended one attempt after another waits before the next one, and the others go on", async () => {
+  const left = (id: number, attempt: number) => ({ ...lease(id), attempt, leftBehind: true });
+  const tried: number[] = [];
+  const told: unknown[] = [];
+  const options = loopOptions({
+    batchSize: 10, retryDelayMs: 50, leaseDurationMs: 1_000, listCandidateKeys: async () => [] as never, reportFailure: (error) => { told.push(error); },
+    handle: async ({ itemKey }) => {
+      tried.push(itemKey[0]!);
+      return { kind: RecoveryHandlerOutcomeKind.Complete, apply: async () => undefined, cause: null };
+    },
+  });
+  const store = new FakeLeaseStore([left(1, 2), left(2, 3), left(3, 9), lease(4), { ...lease(5), attempt: 9 }]);
+  const run = await new RecoveryLoop(store, options).runOnce();
+  assert.deepEqual(tried, [1, 4, 5], "the first repeat comes at once, and so does the attempt after the pause");
+  assert.deepEqual(store.retryDelaysMs, [1_000, 12_800], "at least as long as the lease that ran out");
+  assert.deepEqual([run.completed, run.retried], [3, 2]);
+  assert.ok(told.every((error) => error instanceof RecoveryItemLeftBehindError));
+  assert.deepEqual((told as RecoveryItemLeftBehindError[]).map(({ itemKey, attempts }) => [itemKey[0], attempts]), [[2, 2], [3, 8]]);
+
+  tried.length = 0;
+  await new RecoveryLoop(new FakeLeaseStore([left(1, 9)]), { ...options, handlesLeftBehind: true }).runOnce();
+  assert.deepEqual(tried, [1], "a family that counts these attempts itself is asked");
 });
 
 test("bounds independent work concurrency", async () => {

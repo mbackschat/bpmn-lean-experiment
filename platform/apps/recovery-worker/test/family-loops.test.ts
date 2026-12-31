@@ -441,6 +441,38 @@ test("an instance that cannot be read has a line of its own, with its id and wit
   assert.ok(!lines.join().includes("4711"));
 });
 
+test("every family but that of the readings, which counts them itself, has an item wait that ended two attempts, and the log names it by its digest", async () => {
+  const lines: string[] = [];
+  const itemKey = encoder.encode("order of customer 4711");
+  const tried: string[] = [];
+  const paused: string[] = [];
+  const loops = createRecoveryLoops({
+    ...loopOptions(),
+    store: {
+      ...loopOptions().store, enqueueCandidates: async () => [{ itemKey, dueInMs: 0, attempts: 2 }],
+      claimFirst: async ({ family, leaseToken, workerId }) => ({ family, itemKey, leaseToken, workerId, leaseExpiresAtEpochMs: 1, attempt: 3, leftBehind: true }),
+      retry: async ({ family }) => { paused.push(family); return LeaseMutationResult.Applied; },
+    },
+    reportFailure: createRecoveryFailureReporter({ writeLine: (line) => lines.push(line) }),
+    bindings: recoveryWorkerFamilies.map((family) => ({
+      ...binding(family), listCandidateKeys: async () => [itemKey] as never,
+      handle: async () => { tried.push(family); return { kind: RecoveryHandlerOutcomeKind.Complete as const, apply: async () => undefined, cause: null }; },
+    })),
+  });
+  for (const loop of loops) {
+    const stop = new AbortController();
+    await loop.runUntilAborted(stop.signal, () => { stop.abort(); });
+  }
+  const others = recoveryWorkerFamilies.filter((family) => family !== RecoveryWorkerFamily.InstancesReading);
+  assert.deepEqual([new Set(tried), new Set(paused)], [new Set([RecoveryWorkerFamily.InstancesReading]), new Set(others)]);
+  const told = lines.map((line) => JSON.parse(line));
+  assert.deepEqual(told.map(({ family }) => family), others, "one line each, none held back");
+  const { event, attempts, itemKeySha256, error } = told.find(({ family }) => family === RecoveryWorkerFamily.DefinitionsMessageStart);
+  assert.deepEqual([event, attempts, itemKeySha256, error.message],
+    ["recoveryFailure", 2, createHash("sha256").update(itemKey).digest("hex"), FailureDiagnosis.ItemEndsAttempts]);
+  assert.ok(!lines.find((line) => line.includes(RecoveryWorkerFamily.DefinitionsMessageStart))!.includes("4711"), "a user may have chosen the key");
+});
+
 test("closed domain failure evidence is deterministic bounded data and handler infrastructure escapes", async () => {
   const failure = await handleDefinitionsRecoveryStep(
     async () => ({ kind: "fail", code: "storedCorruption", evidence: "storedRow", cause: null }),

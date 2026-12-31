@@ -202,9 +202,14 @@ export type RecoveryLoopOptions = Readonly<{
   /** Asked after a list, a claim or a write failed, and throws where the store is not one that this program can work with. Without it none is taken for that. */
   confirmStore?: () => Promise<void>;
   /**
+   * Whether `handle` itself sees to an item with `leftBehind`, for a family that stores how many attempts in a row settled nothing.
+   * For any other the loop has such an item wait from the third attempt on.
+   */
+  handlesLeftBehind?: boolean;
+  /**
    * Told each error the loop or a handler caught, before the item is settled, and a `RecoveryItemGivenUpError` once for each
    * item that is given up for good, after that is stored; the error behind it is then its cause and has no report of its
-   * own. What it throws changes nothing.
+   * own. Told a `RecoveryItemLeftBehindError` each time the loop has an item wait that was left behind. What it throws changes nothing.
    */
   reportFailure: FailureReport;
 }>;
@@ -240,6 +245,19 @@ export class RecoveryItemGivenUpError extends Error {
     this.name = "RecoveryItemGivenUpError";
     this.itemKey = Uint8Array.from(itemKey);
     this.reason = reason;
+  }
+}
+
+/** That an item waits because the attempt before wrote nothing until its lease ran out, `attempts` having been made since it last completed. */
+export class RecoveryItemLeftBehindError extends Error {
+  readonly itemKey: Uint8Array;
+  readonly attempts: number;
+
+  constructor(itemKey: Uint8Array, attempts: number) {
+    super("an attempt at a recovery item wrote nothing until its lease ran out");
+    this.name = "RecoveryItemLeftBehindError";
+    this.itemKey = Uint8Array.from(itemKey);
+    this.attempts = attempts;
   }
 }
 

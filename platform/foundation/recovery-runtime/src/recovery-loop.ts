@@ -6,6 +6,7 @@ import {
   LeaseMutationResult,
   RecoveryHandlerOutcomeKind,
   RecoveryItemGivenUpError,
+  RecoveryItemLeftBehindError,
   RecoveryItemRefusedError,
   RecoveryRaceLostError,
   recoveryBounds,
@@ -59,6 +60,9 @@ const claimsPerBacklog = 4;
 
 /** Likewise one of this many takes an item that somebody asks for, so that half of the claims stay with the round. */
 const claimsPerWished = 4;
+
+/** From this attempt on an item that was left behind waits. The first repeat comes at once, as any Worker may be stopped in the middle of an attempt. */
+const leftBehindWaitsFromAttempt = 3;
 
 /** One leased item; its lease lasts at least until `endsEpochMs` on this process's clock. */
 type Leased = Readonly<{ lease: RecoveryLease; endsEpochMs: number }>;
@@ -284,6 +288,10 @@ export class RecoveryLoop {
     }
     const handlerLease = snapshotLease(lease);
     const fencedLease = snapshotLease(lease);
+    if (lease.leftBehind === true && lease.attempt >= leftBehindWaitsFromAttempt && this.#options.handlesLeftBehind !== true) {
+      await this.#putOff(fencedLease, batch);
+      return;
+    }
     let outcome: RecoveryHandlerOutcome;
     let writesUnderWay = 0;
     try {
@@ -350,6 +358,17 @@ export class RecoveryLoop {
       this.#options.reportFailure(error);
       await this.#applyRetry(fencedLease, { retryDelayMs: this.#growingPauseMs(fencedLease) }, batch);
     }
+  }
+
+  /**
+   * Gives an item that was left behind its pause before the attempt and not after it, since a Worker that ends in the attempt pauses for
+   * nobody. Otherwise the next Worker would take the item at once and end as well, and with it the work of every family. The attempt
+   * after the pause is made. The pause is no shorter than a lease, in a family with short pauses too, so that the others get time as well.
+   * How many attempts in a row were left behind is not stored, so an item that failed in other ways before waits as after one more failure.
+   */
+  async #putOff(lease: RecoveryLease, batch: Batch): Promise<void> {
+    this.#options.reportFailure(new RecoveryItemLeftBehindError(lease.itemKey, lease.attempt - 1));
+    await this.#applyRetry(lease, { retryDelayMs: Math.max(this.#options.leaseDurationMs, this.#growingPauseMs(lease)) }, batch);
   }
 
   /** An attempt that lost to another transaction may well succeed soon. Any other failure may last, as an engine that takes a question and never answers does. */

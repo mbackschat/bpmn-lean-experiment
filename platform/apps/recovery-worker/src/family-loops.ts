@@ -172,6 +172,8 @@ export function createRecoveryLoops(
       ...(binding.listBacklog === undefined ? {} : { listBacklog: binding.listBacklog }),
       ...(binding.listWished === undefined ? {} : { listWished: binding.listWished }),
       ...(binding.listAtRest === undefined ? {} : { listAtRest: binding.listAtRest }),
+      // Its reading of the instance says that nothing was settled, and how often in a row.
+      handlesLeftBehind: family === RecoveryWorkerFamily.InstancesReading,
       handle: (lease, context) => options.sendingBefore(context.deadlineEpochMs, () => binding.handle(lease, context)),
       confirmStore: options.confirmStore,
       reportFailure: (error) => { options.reportFailure(family, error); },
