@@ -214,35 +214,6 @@ test("the API and the recovery Worker read one engine deployment, the repository
   }
 });
 
-test("the quick start of the local mode gives both programs every setting they need, for one engine", async () => {
-  const root = fileURLToPath(new URL("..", import.meta.url));
-  const [compose, readme, manifest] = await Promise.all([readFile(composePath, "utf8"),
-    readFile(new URL("../platform/apps/server/README.md", import.meta.url), "utf8"), readFile(new URL("../package.json", import.meta.url), "utf8")]);
-  const quickStart = /^## Quick start\n(?<body>.*?)^## /msu.exec(readme)?.groups?.["body"] ?? "";
-  const blocks = [...quickStart.matchAll(/^```sh\n(?<code>.*?)^```$/gmsu)].map((match) => match.groups!["code"]!);
-  const { engines, packageManager, scripts } = JSON.parse(manifest) as
-    { engines: { node: string }; packageManager: string; scripts: Record<string, string> };
-  assert.ok(quickStart.includes(`**Node \`${engines.node}\`**`));
-  assert.ok(blocks.some((block) => block.includes(`--no-fund ${packageManager}\n`)));
-  for (const [, script] of quickStart.matchAll(/pnpm\.sh run (\S+)/gu)) assert.ok(scripts[script!] !== undefined, script);
-  assert.ok(quickStart.includes(`\`${/image: temporalio\/temporal:([0-9.]+)@/u.exec(compose)![1]!}\``), "the Temporal that Compose runs");
-
-  const settings = /^cat > \.data\/local-mode\.sh <<'END'\n(?<file>.*?)^END$/msu.exec(quickStart)?.groups?.["file"];
-  assert.ok(settings !== undefined, "the quick start writes the settings");
-  // As a terminal reads the file: from the root, with nothing set before.
-  const read = spawnSync("bash", ["-euc", `${settings}\nenv -0`], { cwd: root, encoding: "utf8", env: { PATH: process.env["PATH"] } });
-  assert.equal(read.status, 0, read.stderr);
-  const given = new Map(read.stdout.split("\0").map((entry): [string, string] => [entry.slice(0, entry.indexOf("=")), entry.slice(entry.indexOf("=") + 1)]));
-  // The Worker requires each of its settings and refuses any other, so Compose's own are the complete list.
-  assert.deepEqual([...given.keys()].filter((name) => name.startsWith("BPMN_")).sort(),
-    [...serviceBlock(compose, "bpmn-worker").matchAll(/^ {6}(BPMN_\w+):/gmu)].map((match) => match[1]!).sort());
-  for (const name of ["ADDRESS", "TLS", "NAMESPACE", "TASK_QUEUE"]) assert.equal(given.get(`PLATFORM_TEMPORAL_${name}`), given.get(`BPMN_TEMPORAL_${name}`), name);
-  assert.deepEqual(JSON.parse(given.get("PLATFORM_ENGINE_DEPLOYMENT_JSON")!), showcaseEngineDeployment());
-  // Fresh setup refuses the Namespace that the development server makes by itself.
-  assert.notEqual(given.get("BPMN_TEMPORAL_NAMESPACE"), "default");
-  for (const block of blocks) assert.equal(spawnSync("bash", ["-n"], { input: block, encoding: "utf8" }).stderr, "", block);
-});
-
 test("runtime images contain only deployed production closures", async () => {
   const [dockerfile, dockerignore] = await Promise.all([
     readFile(dockerfilePath, "utf8"),

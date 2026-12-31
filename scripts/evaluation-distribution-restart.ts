@@ -21,7 +21,8 @@ import { fileURLToPath } from "node:url";
 
 import { backupGuideCommands } from "./backup-guide-commands.ts";
 
-const modelUrl = new URL("../scenarios/user-task-assignment-form-metadata/process.bpmn", import.meta.url);
+/** The model that the proof deploys, which is also the first one of the local quick start. */
+export const proofModelUrl = new URL("../scenarios/user-task-assignment-form-metadata/process.bpmn", import.meta.url);
 const semanticProfile = "cibseven-2.2.0";
 /** The one field of the User Task's form, as the published task detail names it. */
 const approvalKey = "approved";
@@ -235,7 +236,7 @@ export function restartCommands(stack: "source" | "published", launcher?: string
  * but the loss and the comparison of the file are the guide's own.
  */
 export async function restoreCommand(): Promise<readonly string[]> {
-  const model = path.relative(process.cwd(), fileURLToPath(modelUrl));
+  const model = path.relative(process.cwd(), fileURLToPath(proofModelUrl));
   const putBack = [
     await backupGuideCommands("Putting back Temporal with Compose"),
     await backupGuideCommands("Putting back Product 2's database with Compose"),
@@ -280,7 +281,7 @@ async function main(args: readonly string[]): Promise<void> {
     },
     sleep: (ms) => delay(ms),
     now: () => Date.now(),
-    source: new Uint8Array(await readFile(modelUrl)),
+    source: new Uint8Array(await readFile(proofModelUrl)),
     token: `${String(Date.now())}-${String(process.pid)}`,
     log: (line) => process.stdout.write(`${line}\n`),
   });
