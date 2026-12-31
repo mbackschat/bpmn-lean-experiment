@@ -164,14 +164,20 @@ test("a delayed effect released by an Update outlives the Update, a drain and it
   }
 });
 
-test("a deadline withdraws a released effect whose handler hangs, and the Run then continues as new", bounded, async () => {
+test("a deadline withdraws a released effect whose handler hangs, what waited for it is told until then, and the Run then continues as new", bounded, async () => {
   const gate = Promise.withResolvers<EffectResult>();
   const run = await held(await retryBeside("PT1S", "PT20S"), () => gate.promise);
   try {
     const resting = await run.runId();
     assert.equal((await run.release("release")).kind, "released");
     await until("the third call", () => run.keys.length, (calls) => calls === 3);
+    assert.equal((await run.client.command(run.id, completeTask("complete-U", "U", 1))).outcome, "committed");
+    // The Run has to continue as new and waits for `Slow`, so it leaves `Quick` to the next one.
+    const { waitingSteps } = await run.snapshot();
+    assert.deepEqual([waitingSteps?.steps.map(({ occurrence: { elementId }, cause }) => [elementId, cause]), waitingSteps?.awaitedCalls.map(({ elementId }) => elementId)],
+      [[["Quick", "calls"]], ["Slow"]]);
     await run.replaceEngine();
+    assert.deepEqual((await run.snapshot()).waitingSteps, waitingSteps, "the next Worker tells the same, the date included");
     assert.equal(await run.runId(), resting);
     await until("the next Run", run.runId, (runId) => runId !== resting);
     const { view, holds } = await run.snapshot();

@@ -224,7 +224,7 @@ export type WorkCompletionOutcomeInput =
     }>
   | DeepReadonly<{
       binding: WorkCompletionBinding;
-      outcome: Extract<WorkCompletionOutcome, { kind: "semanticRejected" | "processClosed" }> | { kind: "notTaken" };
+      outcome: Extract<WorkCompletionOutcome, { kind: "semanticRejected" | "processClosed" }> | { kind: "notTaken"; waitsForService?: true };
       audit: { nothingTaken: WorkAuditEvent; answerLostBefore: WorkAuditEvent };
     }>;
 

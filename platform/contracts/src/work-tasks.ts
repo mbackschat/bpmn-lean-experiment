@@ -249,8 +249,11 @@ export type WorkCompletionResult =
             names?: string[];
           }
         | { kind: "processClosed" }
-        /** The instance had no room for the completion at that moment and took nothing: a new action may try again. */
-        | { kind: "notTaken" };
+        /**
+         * The instance had no room for the completion at that moment and took nothing: a new action may try again, but
+         * `waitsForService`, there only where true, says that it is taken only after a service of the instance answered.
+         */
+        | { kind: "notTaken"; waitsForService?: true };
     }>
   | DeepReadonly<{
       state: "indeterminate";

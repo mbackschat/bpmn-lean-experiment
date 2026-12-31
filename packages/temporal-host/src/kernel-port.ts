@@ -51,6 +51,7 @@ import {
 
 import { canonicalJson } from "./canonical-json.js";
 import { CapacityBound, capacityCode, chainCapacity } from "./capacity.js";
+import { closureBoundCode } from "./run-weight.js";
 import { assertNever, hostWork, WorkKind } from "./host-machine.js";
 import {
   EffectResultKind,
@@ -242,7 +243,7 @@ const batchRefused = capacityCode(CapacityBound.PublicationBatch);
  * many state entries first is told alike.
  */
 export function outcomeWithinHost(program: Program, outcome: Outcome): Outcome {
-  return !outcome.ok && outcome.failure.tag === FailureTag.Unsupported && outcome.failure.code === "closure-bound" &&
+  return !outcome.ok && outcome.failure.tag === FailureTag.Unsupported && outcome.failure.code === closureBoundCode &&
       programWithinHost(program) !== program
     ? { ok: false, failure: { tag: FailureTag.Unsupported, code: batchRefused } } : outcome;
 }

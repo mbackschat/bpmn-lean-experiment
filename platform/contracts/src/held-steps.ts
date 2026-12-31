@@ -95,20 +95,23 @@ export type PublicReleaseHeldStepInteraction = DeepReadonly<{ kind: "releaseHeld
 export function decodePublicHeldStepId(value: unknown, label = "held step identity"): PublicHeldStepId {
   requireObject(value, label);
   requireExactKeys(value, label, ["life", "number", "occurrence"]);
-  const occurrence = readOwn(value, "occurrence");
-  const occurrenceLabel = `${label}.occurrence`;
-  requireObject(occurrence, occurrenceLabel);
-  const hasRole = Object.hasOwn(occurrence, "role");
-  requireExactKeys(occurrence, occurrenceLabel, ["activation", "elementId", "processInstanceId", ...(hasRole ? ["role"] : [])]);
   return {
     life: requireNonemptyString(readOwn(value, "life"), `${label}.life`),
     number: requirePositiveSafeInteger(readOwn(value, "number"), `${label}.number`),
-    occurrence: {
-      processInstanceId: requireNonemptyString(readOwn(occurrence, "processInstanceId"), `${occurrenceLabel}.processInstanceId`),
-      elementId: requireNonemptyString(readOwn(occurrence, "elementId"), `${occurrenceLabel}.elementId`),
-      activation: requirePositiveSafeInteger(readOwn(occurrence, "activation"), `${occurrenceLabel}.activation`),
-      ...(hasRole ? { role: requireMember(HeldStepRole, readOwn(occurrence, "role"), `${occurrenceLabel}.role`) } : {}),
-    },
+    occurrence: decodeStepOccurrence(readOwn(value, "occurrence"), `${label}.occurrence`),
+  };
+}
+
+/** Decodes the run of a step, as a hold or a waiting step names it. */
+export function decodeStepOccurrence(value: unknown, label: string): PublicHeldStepId["occurrence"] {
+  requireObject(value, label);
+  const hasRole = Object.hasOwn(value, "role");
+  requireExactKeys(value, label, ["activation", "elementId", "processInstanceId", ...(hasRole ? ["role"] : [])]);
+  return {
+    processInstanceId: requireNonemptyString(readOwn(value, "processInstanceId"), `${label}.processInstanceId`),
+    elementId: requireNonemptyString(readOwn(value, "elementId"), `${label}.elementId`),
+    activation: requirePositiveSafeInteger(readOwn(value, "activation"), `${label}.activation`),
+    ...(hasRole ? { role: requireMember(HeldStepRole, readOwn(value, "role"), `${label}.role`) } : {}),
   };
 }
 

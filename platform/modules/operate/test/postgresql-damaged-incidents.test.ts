@@ -39,8 +39,9 @@ const row = {
     { handler: null, reason: "nextAttemptNotTaken", steps: 1, since, elements: [{ elementId: "Sum", calledProcessId: "Totals" }], among: false },
     { handler: { protocol: "urn:p", operation: "ship" }, reason: "unanswered", steps: 1, since, elements: [{ elementId: "Ship", calledProcessId: null }], among: false },
   ] }),
+  waiting_steps_json: JSON.stringify({ steps: [{ occurrence, dueAt: since, cause: "calls" }], moreSteps: 0, awaitedCalls: [occurrence], moreAwaitedCalls: 0 }),
 };
-const beside = { ...row, ...identity("two"), ordinal: 2, population_ordinal: 2, incident_json: null, unsupported_incidents_json: "[]", held_steps_json: "[]", untaken_steps_json: '{"known":true,"untaken":[]}' };
+const beside = { ...row, ...identity("two"), ordinal: 2, population_ordinal: 2, incident_json: null, unsupported_incidents_json: "[]", held_steps_json: "[]", untaken_steps_json: '{"known":true,"untaken":[]}', waiting_steps_json: null };
 
 async function read(damaged: object) {
   const reported: DiagnosedFailure[] = [];
@@ -48,19 +49,35 @@ async function read(damaged: object) {
     runtime: { query: async () => ({ rows: [damaged, beside] }) } as never, maxAgeMs: 60_000, maxIncidentsPerProcess: 10, shownEntries: 10, reportUnread: (failure) => { reported.push(failure); },
   });
   await reader.read();
-  const { incidents, heldSteps, unread } = (await reader.read()).value;
-  return { incidents: incidents.length, held: heldSteps?.length ?? 0, unread: unread?.causes[0]?.processInstances ?? 0, reported: reported.length, failures: reported };
+  const { incidents, heldSteps, unread, untakenSteps, waitingSteps } = (await reader.read()).value;
+  const notKnown = [untakenSteps?.unknownInstances ?? 0, waitingSteps?.notKnown.length ?? 0];
+  return { incidents: incidents.length, held: heldSteps?.length ?? 0, unread: unread?.causes[0]?.processInstances ?? 0, reported: reported.length, notKnown, failures: reported };
 }
 
 test("whatever is damaged of the stored incidents of an instance leaves that instance alone unread", async () => {
-  assert.deepEqual(await read(row), { incidents: 1, held: 2, unread: 0, reported: 0, failures: [] });
+  assert.deepEqual(await read(row), { incidents: 1, held: 2, unread: 0, reported: 0, notKnown: [0, 0], failures: [] });
   const counts = { left: 0, read: 0 };
+  // What only tells of waiting steps is not known where it is damaged, and costs nothing else of the instance.
+  for (const [at, column] of (["untaken_steps_json", "waiting_steps_json"] as const).entries()) {
+    let told = 0;
+    for (const json of damagedJson(row[column])) {
+      const { incidents, held, unread, notKnown, failures } = await read({ ...row, [column]: json });
+      assert.deepEqual([incidents, held, unread], [1, 2, 0], `${column} ${json}`);
+      assert.deepEqual(failures.map(({ diagnosis }) => diagnosis), failures.length === 0 ? [] : [FailureDiagnosis.StepNoticesUnreadable], `${column} ${json}`);
+      if (failures.length === 1) assert.equal(notKnown[at], 1, `${column} ${json}`);
+      told += failures.length;
+    }
+    assert.ok(told > 20, `${column} ${String(told)}`);
+  }
+  // Stored as not known, which the reading that stored it has reported.
+  const notKnownStored = await read({ ...row, waiting_steps_json: '"notKnown"' });
+  assert.deepEqual([notKnownStored.incidents, notKnownStored.notKnown, notKnownStored.reported], [1, [0, 1], 0]);
   const judge = async (over: object, name: string) => {
     const { incidents, unread, failures } = await read({ ...row, ...over });
     assert.deepEqual([incidents + unread, failures.map(({ diagnosis }) => diagnosis)], [1, unread === 1 ? [FailureDiagnosis.IncidentsUnreadable] : []], name);
     counts[unread === 1 ? "left" : "read"] += 1;
   };
-  for (const column of ["incident_json", "unsupported_incidents_json", "held_steps_json", "untaken_steps_json", "public_identity_json"] as const) {
+  for (const column of ["incident_json", "unsupported_incidents_json", "held_steps_json", "public_identity_json"] as const) {
     for (const json of damagedJson(row[column])) await judge({ [column]: json }, `${column} ${json}`);
   }
   for (const column of ["incident_process_instance_id", "incident_element_id", "incident_activation", "incident_generation", "process_locator", "observation", "definition_version", "source_sha256"]) {
@@ -77,10 +94,15 @@ test("whatever is damaged of the stored incidents of an instance leaves that ins
 });
 
 test("a mistake while the incidents are decoded leaves that instance alone unread and is not told as damage", async () => {
-  for (const column of ["incident_json", "unsupported_incidents_json", "held_steps_json", "untaken_steps_json", "public_identity_json"]) {
+  for (const column of ["incident_json", "unsupported_incidents_json", "held_steps_json", "public_identity_json"]) {
     const mistaken = Object.defineProperty({ ...row }, column, { enumerable: true, get: () => { throw mistake; } });
     const { incidents, unread, failures } = await read(mistaken);
     assert.deepEqual([incidents, unread, failures.map(({ diagnosis, processInstanceId, cause }) => [diagnosis, processInstanceId, cause])], [0, 1, [[FailureDiagnosis.RecordNotUnderstood, "one", mistake]]], column);
+  }
+  for (const column of ["untaken_steps_json", "waiting_steps_json"]) {
+    const mistaken = Object.defineProperty({ ...row }, column, { enumerable: true, get: () => { throw mistake; } });
+    const { incidents, unread, failures } = await read(mistaken);
+    assert.deepEqual([incidents, unread, failures.map(({ diagnosis, processInstanceId, cause }) => [diagnosis, processInstanceId, cause])], [1, 0, [[FailureDiagnosis.RecordNotUnderstood, "one", mistake]]], column);
   }
   assert.deepEqual((await read({ ...row, public_identity_json: "{" })).failures.map(({ diagnosis }) => diagnosis), [FailureDiagnosis.IncidentsUnreadable]);
 });

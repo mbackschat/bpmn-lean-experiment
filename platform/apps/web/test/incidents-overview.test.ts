@@ -22,7 +22,7 @@ const engine = { parts: [], more: false, ingress: { known: true, stands: [], wai
 const failing = { instances: [{ instance, start: false, reason: "failed", since: null }], unnamed: 0, more: false, engine };
 
 const render = (over: object): string => renderToStaticMarkup(createElement(IncidentsOverview, {
-  find: undefined, onFind: () => undefined, result: null, incidents: [], unsupported: [], held: [], untaken: null, unread: null, aged: null, lostRecords: null, lostTaskRecords: null, omitted: {}, notReadSinceMs: null, oldSinceMs: null, failing: { ...failing, instances: [] }, losses: whole, stopped: null, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
+  find: undefined, onFind: () => undefined, result: null, incidents: [], unsupported: [], held: [], untaken: null, waiting: null, unread: null, aged: null, lostRecords: null, lostTaskRecords: null, omitted: {}, notReadSinceMs: null, oldSinceMs: null, failing: { ...failing, instances: [] }, losses: whole, stopped: null, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
   heading: { current: null }, releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined },
   onSelect: () => undefined, rowRef: () => ({ current: null }), ...over,
 })).replaceAll("<!-- -->", "");
@@ -67,7 +67,7 @@ test("instances without a record keep the page from calling itself empty and sta
 
 test("lost records are told before the incidents with what can be done, and keep the page from calling itself empty", () => {
   const html = render({ lostRecords: 2, incidents: [incident] });
-  const line = html.indexOf("The platform lost its record of 2 Process instances and cannot tell which. Their incidents, held steps and untaken steps may be missing here.");
+  const line = html.indexOf("The platform lost its record of 2 Process instances and cannot tell which. Their incidents, held steps, untaken steps and waiting steps may be missing here.");
   assert.ok(0 < line && line < html.indexOf("Charge"));
   assert.match(html, /backup and restore guide describes how their records can be brought back, and how this notice ends afterwards/u);
   assert.doesNotMatch(render({ lostRecords: 1 }), /No current incidents\./u);
@@ -100,7 +100,7 @@ test("instances whose reading is to come keep the page from calling itself empty
   const html = render({ unread, incidents: [incident] });
   const line = "Updating 2 Process instances. Some entries may have changed.";
   assert.ok(0 < html.indexOf(line) && html.indexOf("Charge") < html.indexOf(line));
-  assert.ok(render({ unread }).includes("Checking 2 Process instances for incidents, held steps and untaken steps."));
+  assert.ok(render({ unread }).includes("Checking 2 Process instances for incidents, held steps, untaken steps and waiting steps."));
   assert.doesNotMatch(render({ unread }), /No current incidents\.|incomplete|not been read|role="alert"/u);
   const completed = { causes: [...unread.causes, { cause: "taskCompleted", processInstances: 1, sinceEpochMs: 1 }] };
   assert.ok(render({ unread: completed, incidents: [incident] }).includes(line), "a completed task is no reason for a line beside entries");
@@ -244,4 +244,15 @@ test("a search tells its result above everything else and never calls the page e
   assert.match(none, /No matches found so far\..*Why a match might be missing.*could not be searched yet/su);
   assert.doesNotMatch(none, /No current incidents/u);
   assert.match(render({ find: "ship", loading: true, shown: false }), /role="status">Searching…</u);
+});
+
+test("steps that wait are told on the page, which then does not call itself empty, also where they cannot be told", () => {
+  const entry = {
+    cause: "calls", hostingInstance: instance, occurrence: { processInstanceId: "order-1", elementId: "Remind", activation: 1 }, dueAt: "2026-12-31T09:12:00.000Z", moreSteps: 0,
+    awaitedSteps: [{ occurrence: { processInstanceId: "order-1", elementId: "Book", activation: 1 } }], moreAwaitedCalls: 0,
+  };
+  const waiting = { instances: [entry], moreInstances: 0, notKnown: [], moreNotKnown: 0 };
+  const html = render({ waiting, incidents: [incident] });
+  assert.ok(0 < html.indexOf("Charge") && html.indexOf("Charge") < html.indexOf("Steps that are due and wait"));
+  for (const told of [waiting, { ...waiting, instances: [], notKnown: [instance] }]) assert.doesNotMatch(render({ waiting: told }), /No current incidents\./u);
 });

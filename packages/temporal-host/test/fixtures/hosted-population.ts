@@ -109,8 +109,8 @@ export async function hosted(asReceiver: JsonValue = receiver, { config = extern
   const startUntasked = (instanceId: string, role: Role) => closeUntasked(instanceId, () => starting(instanceId, role));
   /** An Update that changes nothing, whose Workflow Task lets the chain of `instanceId` roll over. */
   const touch = (instanceId: string) => calling(() => temporal.client().workflow.getHandle(chainOf(instanceId)).executeUpdate("settle", {}));
-  const publish = (commandId: string, name: string, mode = "executionsOnly") =>
-    calling(() => population.command("publish", { commandId, address: { name }, criteria: [], variables: [], mode }));
+  const publish = (commandId: string, name: string, mode = "executionsOnly", variables: readonly JsonValue[] = []) =>
+    calling(() => population.command("publish", { commandId, address: { name }, criteria: [], variables, mode }));
   const broadcast = (commandId: string, name: string) =>
     calling(() => population.command("broadcast", { commandId, address: { name }, variables: [] }));
   /** A caller's delivery under the name of its content, the same at every call. */

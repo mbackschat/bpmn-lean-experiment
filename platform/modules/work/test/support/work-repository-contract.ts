@@ -300,7 +300,7 @@ export function registerWorkRepositoryContract(
     const harness = await create();
     const first = completionBinding("completion-first");
     const later = completionBinding("completion-later");
-    const notTaken = (binding: WorkCompletionBinding): WorkCompletionOutcomeInput => unproven(binding, { kind: "notTaken" });
+    const notTaken = (binding: WorkCompletionBinding): WorkCompletionOutcomeInput => unproven(binding, { kind: "notTaken", waitsForService: true });
     const reserve = (repository: ContractWorkRepository, binding: WorkCompletionBinding) =>
       repository.reserveCompletion({ binding, audit: completionAudit(binding, "reserved") });
     try {
@@ -311,6 +311,8 @@ export function registerWorkRepositoryContract(
       const freed = await harness.first.recordCompletionOutcome(notTaken(first));
       assert.equal(freed.kind === "recorded" ? freed.action.state : freed.kind, "rejected");
       assert.equal((await harness.second.recordCompletionOutcome(notTaken(first))).kind, "retained");
+      assert.deepEqual((await harness.second.getCompletionAction(first.actionId))?.result, { state: "rejected", actionId: first.actionId,
+        taskId: first.task.taskId, engineResult: { kind: "notTaken", waitsForService: true } });
       assert.deepEqual((await harness.second.getClaim(task)).claim, { actorId: "actor\u0000a", generation: 1 });
 
       assert.equal((await reserve(harness.second, later)).kind, "reserved");

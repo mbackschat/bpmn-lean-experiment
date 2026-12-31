@@ -14,7 +14,8 @@ export function rejectedCompletionMessage({ actionId, engineResult }: RejectedCo
     case "processClosed":
       return `This task is over: its Process instance ended, was cancelled or was stopped. Your completion was not taken. ${withoutEntries ? "Ask" : "Copy what you entered if you want to keep it, and ask"} an operator if the work is still needed.`;
     case "notTaken":
-      return "The Process instance is busy and did not take the completion. Nothing was changed; you can complete the task again. If this goes on, the instance waits for a service: tell an operator.";
+      if (engineResult.waitsForService) return "This instance waits for a service and has done very much meanwhile. Nothing was changed. You can complete the task once all its services have answered. If that takes long, tell an operator.";
+      return "The Process instance is busy and did not take the completion. Nothing was changed; you can complete the task again. If this goes on, tell an operator.";
     case "semantic": {
       const { outcome, reason, names } = engineResult;
       const message = withoutEntries ? refusalWithoutEntries(engineResult) : reason === undefined ? outcomeMessage(outcome) : reasonMessage(reason, names);

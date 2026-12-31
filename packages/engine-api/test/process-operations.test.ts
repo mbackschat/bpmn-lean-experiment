@@ -19,6 +19,7 @@ import {
   engineIncidentOfScript,
   engineScriptFailure,
   EngineUntakenReason,
+  EngineWaitingCause,
   cancelEngineProcess,
   engineProcessLocatorForCanonicalProcess,
   failingEngineInstances,
@@ -205,7 +206,7 @@ test("what the ingress says of itself is told beside the instances, and its sile
     ["host.capacity.state", EngineSignalFailureReason.TooMuchData], ["host.capacity.handOff", EngineSignalFailureReason.TooMuchData], ["host.capacity.scriptRequest", EngineSignalFailureReason.TooMuchForScript], ["identifier-bound", EngineSignalFailureReason.ResultNotStorable],
     ["closure-bound", EngineSignalFailureReason.TooManySteps], ["host.capacity.pendingTimers", EngineSignalFailureReason.TooManyTimers],
     ["correlation-key-unbound", EngineSignalFailureReason.KeyMissing], ["correlation-key-empty", EngineSignalFailureReason.KeyEmpty], ["correlation-key-type", EngineSignalFailureReason.KeyNotText],
-    ["host.capacity.updates", EngineSignalFailureReason.InstanceFull], ["host.population.instanceIdentityBound", EngineSignalFailureReason.NoIdentity], ["host.population.instanceIdentityInUse", EngineSignalFailureReason.NoIdentity],
+    ["host.capacity.updates", EngineSignalFailureReason.InstanceFull], ["host.capacity.history", EngineSignalFailureReason.InstanceFull], ["host.population.instanceIdentityBound", EngineSignalFailureReason.NoIdentity], ["host.population.instanceIdentityInUse", EngineSignalFailureReason.NoIdentity],
     ["host.population.deploymentLost", EngineSignalFailureReason.VersionLost], ["workflow-closed", EngineSignalFailureReason.EndedFromOutside], ["host.population.receiverUnanswered", EngineSignalFailureReason.NoAnswer], ["a code of a later release", EngineSignalFailureReason.StepFailed]] as const;
   assert.deepEqual((await asking(async () => ({ stands: [{ cause: EngineStandCause.StepWaits, sinceMs: 7_000 }], waiting,
     notices: { cut: [{ ...cut, processInstanceId: "ended long ago" }, { ...cut, processInstanceId: null, reached: 890 }],
@@ -283,6 +284,24 @@ test("a step no Worker has taken for five minutes is told beside the incidents, 
   t.mock.timers.tick(2_000);
   const result = await Promise.race([reading, new Promise((resolve) => { setImmediate(() => { setImmediate(() => { resolve("still waiting"); }); }); })]);
   assert.deepEqual(result, { status: EngineIncidentObservationStatus.Observed, incidents: [], holds: [], untaken: { known: false, untaken: [] }, waitingForSlot: 5 });
+});
+
+test("the steps that wait are told beside the incidents once they are a minute late", async () => {
+  const host = await begun();
+  const { processes } = host;
+  // No host of this process lets a step wait, so the answer of one that does stands in.
+  const step = (elementId: string, dueMs: number) => ({ cause: EngineWaitingCause.Calls, occurrence: { ...occurrence, elementId }, dueMs }) as const;
+  const waitingSteps = { steps: [step("Remind", 1_000), step("Close", 100_000)], moreSteps: 2, awaitedCalls: [occurrence], moreAwaitedCalls: 0 } as const;
+  const telling = { ...answeringAs(processes), hostView: async (id: string) => ({ ...await processes.hostView(id), waitingSteps }) };
+  const told = async (nowEpochMs: number) => {
+    const observed = await observeEngineProcessIncidents({ host: { ...host, processes: telling }, locator, hostingProcessInstanceId: "incident-instance" }, nowEpochMs);
+    assert.ok(observed.status === EngineIncidentObservationStatus.Observed);
+    return observed.waitingSteps;
+  };
+  assert.deepEqual(await told(160_000), waitingSteps);
+  // The host sorts by date, so where a listed step is too young, so is every step beyond the list.
+  assert.deepEqual(await told(159_999), { ...waitingSteps, steps: [waitingSteps.steps[0]], moreSteps: 0 });
+  assert.equal(await told(60_999), undefined);
 });
 
 test("Cancel ends the process when the profile lets an incident cancel it, and sent again is told so", async () => {
@@ -435,6 +454,6 @@ test("no code that the host refuses a start or a step with is told as a step tha
   }
   // A handler that no Worker can register is a step that the engine cannot carry out, as the reason says. None of the others
   // reaches a receiver: they refuse a deployment, whoever threw the Signal, an effect's result or a caller's request.
-  assert.deepEqual(byChance.toSorted(), ["handlerKey", "program", "elementIdentifier", "commandIdentifier", "start", "stimulus", "effectResult", "history", "updatesInFlight"]
+  assert.deepEqual(byChance.toSorted(), ["handlerKey", "program", "elementIdentifier", "commandIdentifier", "start", "stimulus", "effectResult", "updatesInFlight"]
     .map((bound) => `host.capacity.${bound}`).toSorted());
 });

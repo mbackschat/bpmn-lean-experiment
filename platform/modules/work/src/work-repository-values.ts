@@ -29,7 +29,7 @@ import type {
   StoredWorkClaimReleaseAction,
   StoredWorkCompletionAction,
   WorkCompletionBinding,
-  WorkCompletionOutcome,
+  WorkCompletionOutcomeInput,
   WorkKeptValue,
   WorkProcessObservation,
   WorkSubmittedField,
@@ -294,7 +294,7 @@ export function requireAuditMatches(
 
 export function completionResult(
   binding: WorkCompletionBinding,
-  outcome: WorkCompletionOutcome | Readonly<{ kind: "notTaken" }>,
+  outcome: WorkCompletionOutcomeInput["outcome"],
 ): WorkCompletionResult {
   switch (outcome.kind) {
     case "committed":
@@ -316,7 +316,7 @@ export function completionResult(
         state: "rejected",
         actionId: binding.actionId,
         taskId: binding.task.taskId,
-        engineResult: { kind: outcome.kind },
+        engineResult: { ...outcome },
       };
     case "indeterminate":
       return {

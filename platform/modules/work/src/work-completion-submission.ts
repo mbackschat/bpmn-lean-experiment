@@ -84,7 +84,7 @@ type EngineCompletionResult =
       commandId: string;
       processInstanceId: string;
     }>
-  | Readonly<{ kind: "notTaken"; commandId: string }>;
+  | Readonly<{ kind: "notTaken"; commandId: string; waitsForService?: true }>;
 
 export type WorkCompletionSubmissionOptions = Readonly<{
   repository: WorkCompletionSubmissionRepository;
@@ -317,7 +317,7 @@ function classifyEngineResult(
     case "processUnknown":
       return { kind: "indeterminate" };
     case "notTaken":
-      return { kind: "notTaken" };
+      return { kind: "notTaken", ...(result.waitsForService === undefined ? {} : { waitsForService: true }) };
   }
 }
 

@@ -73,7 +73,7 @@ test("a candidate exactly at every chain bound fits, and one unit past any bound
 });
 
 const quiet: import("../src/capacity.ts").RunUsage =
-  { historyEvents: 0, historyBytes: 0, continueAsNewSuggested: false, updates: 0, retainedPublicationBytes: 0 };
+  { historyEvents: 0, historyBytes: 0, continueAsNewSuggested: false, updates: 0, retainedPublicationBytes: 0, stepWeightBytes: 0 };
 
 test("each rollover trigger fires exactly at its bound, and a test's lower event budget wins over the table's", () => {
   const budget = capacity.eventBudget(10_000, null);
@@ -91,7 +91,17 @@ test("each rollover trigger fires exactly at its bound, and a test's lower event
   const room = chainCapacity.retainedPublicationBytes - chainCapacity.publicationBatchBytes;
   assert.equal(due({ retainedPublicationBytes: room }), false, "a full batch still fits");
   assert.equal(due({ retainedPublicationBytes: room + 1 }), true);
+  assert.equal(due({ stepWeightBytes: chainCapacity.runWeightBytes - 1 }), false);
+  assert.equal(due({ stepWeightBytes: chainCapacity.runWeightBytes }), true);
+  assert.equal(due({ stepWeightBytes: chainCapacity.runWeightBytes - 512 * 100, historyEvents: 99 }), false);
+  assert.equal(due({ stepWeightBytes: chainCapacity.runWeightBytes - 512 * 100, historyEvents: 100 }), true, "an Event weighs half a KiB");
   assert.equal(due({ continueAsNewSuggested: true }), true);
+});
+
+test("a step weighs what it published and a sixteenth of the state", () => {
+  assert.equal(capacity.stepWeightBytes(0, 0), 0);
+  assert.equal(capacity.stepWeightBytes(256 * 1_024, 1_000), 16 * 1_024 + 1_000);
+  assert.equal(capacity.stepWeightBytes(17, 0), 2, "never less than its share");
 });
 
 test("a caller's Update is fenced at the Run's accepted count and at the in-flight count", () => {
@@ -107,6 +117,18 @@ test("a delivery and a wake are fenced a hundred Updates before the server takes
   assert.ok(chainCapacity.updatesPerRun < chainCapacity.populationUpdatesPerRun, "callers are turned away first");
 });
 
+test("a delivery is fenced at the population's Updates and, once the Run took something, at the bytes of its history, a wake at the Updates alone", () => {
+  const { populationHistoryBytes: bytes, populationUpdatesPerRun: updates } = chainCapacity;
+  assert.equal(capacity.deliveryFence(1, { ...quiet, updates: updates - 1, historyBytes: bytes - 1 }), null);
+  assert.equal(capacity.deliveryFence(1, { ...quiet, updates, historyBytes: bytes }), CapacityBound.Updates);
+  const spent = { ...quiet, historyBytes: bytes };
+  assert.equal(capacity.deliveryFence(1, spent), CapacityBound.History);
+  assert.equal(capacity.deliveryFence(0, spent), null, "a Run's first input is taken");
+  assert.equal(capacity.chainRolloverDue(1, spent, Number.MAX_SAFE_INTEGER), true, "such a Run is due to go on in the next one");
+  assert.ok(chainCapacity.callerHistoryBytes < bytes, "callers are turned away first");
+  assert.ok(bytes < 50 * 1_048_576, "limit.historySize.error");
+});
+
 test("a caller's input is fenced by the Run's history once the Run took something, and such a Run is due to continue as new", () => {
   const { callerHistoryBytes: bytes, callerHistoryEvents: events } = chainCapacity;
   const below = { ...quiet, historyBytes: bytes - 1, historyEvents: events - 1 };
@@ -115,6 +137,20 @@ test("a caller's input is fenced by the Run's history once the Run took somethin
     assert.equal(capacity.historyFence(1, spent), CapacityBound.History);
     assert.equal(capacity.historyFence(0, spent), null, "a Run's first input is taken");
     assert.equal(capacity.chainRolloverDue(1, spent, Number.MAX_SAFE_INTEGER), true, "whatever its event budget");
+  }
+});
+
+test("by its weight, that of its Events included, a Run turns callers and later Timers away first, then Messages and its earlier Timers", () => {
+  const { runWeightBytes: rolls, callerWeightBytes: first, populationWeightBytes: second } = chainCapacity;
+  assert.ok(rolls < first && first < second, "a Run that nothing holds goes on long before");
+  for (const [mark, fences] of [[first, [capacity.fullRun, (taken: number, usage: typeof quiet) => capacity.timerFence(taken, usage, true)]],
+    [second, [capacity.deliveryFence, (taken: number, usage: typeof quiet) => capacity.timerFence(taken, usage, false)]]] as const) {
+    for (const fence of fences) {
+      const spent = { ...quiet, historyEvents: 2_048, stepWeightBytes: mark - 1_048_576 };
+      assert.equal(fence(1, { ...spent, historyEvents: 2_047 }), null);
+      assert.equal(fence(1, spent), CapacityBound.History);
+      assert.equal(fence(0, spent), null, "a Run's first input is taken");
+    }
   }
 });
 

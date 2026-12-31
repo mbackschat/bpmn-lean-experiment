@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
 import { PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
 
 import { processPublication } from "./support/process-instance-repository-contract.ts";
@@ -22,7 +24,7 @@ const columns = {
 const row = {
   ...columns, now_epoch_ms: 1_000, has_begun: true, last_answer_at_epoch_ms: 999, deleted_readings: 0, work_action_head: 0, operate_action_head: 0,
   population_head: 1, registration_count: 1, lost_records: 0, lost_task_records: 0, population_ordinal: 1, read_at_epoch_ms: 999, unanswered_since_epoch_ms: null, fresh_at_epoch_ms: 999,
-  later_actions: null, unsupported_incidents_json: "[]", held_steps_json: "[]", unread_cause: null, unread_since_epoch_ms: null, incident_json: null,
+  later_actions: null, unsupported_incidents_json: "[]", held_steps_json: "[]", waiting_steps_json: null, unread_cause: null, unread_since_epoch_ms: null, incident_json: null,
 };
 const read = async (over: object) => (await new PostgresqlIncidentSnapshotReader({
   runtime: { query: async () => ({ rows: [{ ...row, ...over }] }) } as never,
@@ -41,15 +43,15 @@ test("a stored reading is told, and none is told where every step was known to b
     [[[null, 2, "order-1"]], 1]);
 });
 
-test("a stored reading that is not the canonical text of one, or that is missing, leaves its instance unread and is reported", async () => {
+test("a stored reading of untaken steps that is damaged or missing leaves them not known, and nothing else of its instance", async () => {
   for (const over of [
     { untaken_steps_json: "{}" },
     { untaken_steps_json: null },
     { untaken_steps_json: '{ "known": true, "untaken": [] }' },
   ]) {
     reported.length = 0;
-    const { incidents, unread } = await read(over);
-    assert.deepEqual([incidents, unread?.causes.map(({ cause }) => cause), unread?.instances?.map(({ hostingInstance }) => hostingInstance.processInstanceId)], [[], ["unreadable"], ["order-1"]]);
-    assert.equal(reported.length, 1);
+    const { untakenSteps, unread } = await read(over);
+    assert.deepEqual([untakenSteps?.unknownInstances, unread], [1, undefined]);
+    assert.deepEqual(reported.map((failure) => (failure as DiagnosedFailure).diagnosis), [FailureDiagnosis.StepNoticesUnreadable]);
   }
 });

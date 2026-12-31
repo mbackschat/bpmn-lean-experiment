@@ -25,6 +25,7 @@ import { closedForGood, committedBy, settledUnheard, type ClosedRun } from "./cl
 import { askDeployment } from "./deployment-read.js";
 import { engineQueueOf } from "./handler-queue.js";
 import { RunKind, rejectionType, workflowType, type ProcessResult, type RunProcessArgs } from "./host-contract.js";
+import { assertNever } from "./host-machine.js";
 import { isAbsent, lastRunOf, takesNothing } from "./not-found.js";
 import {
   commandRecordWorkflowId,
@@ -87,7 +88,7 @@ import { PageFill, type Gathered, type PackedChainSignals, type ScanCursor, type
 import { isSnapshotPlace, snapshotPage, type SnapshotPage, type SnapshotPlace } from "./population-snapshot.js";
 import { CapacityBound, capacityCode, instanceTaskTimeout, readPages } from "./capacity.js";
 import { answerIn } from "./chain-candidate.js";
-import { populationPort } from "./population-port.js";
+import { populationPort, readFailure } from "./population-port.js";
 import { TimerVerdictKind, type JsonValue, type ReachOutcome } from "./port.js";
 import { populationStartMemo } from "./process-port.js";
 import type { ReadPlaces } from "./run-history.js";
@@ -100,7 +101,6 @@ import {
   deploymentProgramQuery,
   deploymentSignalStartsQuery,
   deploymentSummaryQuery,
-  earlierEmitOwed,
   earlierEmitsWait,
   emitSettledSignal,
   emitWakeUpdate,
@@ -125,7 +125,8 @@ import {
   registryIdentityLookupQuery,
   registryLookupQuery,
   registryRegisterUpdate,
-  runGoesOn,
+  DeliveryRefusal,
+  deliveryRefusal,
   shardOpenedQuery,
   OnceSpent,
   populationUpdates,
@@ -149,13 +150,41 @@ async function unlessGone<T>(client: Client, workflowId: string, call: () => Pro
 }
 
 /**
- * The pauses, in milliseconds, before a delivery is sent again to a Run that is about to go on in the next one (`runGoesOn`),
+ * The pauses, in milliseconds, before a delivery is sent again to a Run that is about to go on in the next one (`DeliveryRefusal.GoesOn`),
  * which takes it. The whole population waits meanwhile, since what the Run still waits for, a registration or a hand-off, may
  * not be answered either: 1.75 s at most for one delivery beside the calls, and `goingOnPausedMs` for all of one command. The
  * Runs of its other receivers go on during the same pauses, so a command for many needs few of them.
  */
 const goingOnPausesMs: readonly number[] = [250, 500, 1_000];
 const goingOnPausedMs = 10_000;
+
+/**
+ * What a refusal tells that a delivery came to, or, where this version cannot read it, a failure with the refusal's code. Only
+ * what was read is handed on: the ingress records it, and a shape that its Workflow Task fails for would stop everybody.
+ */
+const refusedOutcome = ({ message, details }: ApplicationFailure): ReachOutcome => {
+  const told = details?.[0];
+  if (isRecord(told) && told["kind"] === "skipped") return { kind: "skipped" };
+  const failure = isRecord(told) && told["kind"] === "failed" ? readFailure(told["failure"]) : null;
+  if (failure === null) return { kind: "failed", failure: populationPort.capacityFailure(message) };
+  const deploymentId = (told as Readonly<Record<string, unknown>>)["deploymentId"];
+  return { kind: "failed", failure, ...isCount(deploymentId) ? { deploymentId } : {} };
+};
+
+/** `outcome`, told to the Worker's log where a full instance is its cause. The code there says which mark was passed; a person is told the same of each. */
+const logged = (workflowId: string, outcome: ReachOutcome): ReachOutcome => {
+  const code = outcome.kind === "failed" ? populationPort.failureCode(outcome.failure) : null;
+  if (code !== null && deliveryRefusal(code) === DeliveryRefusal.Full) Context.current().log.warn("a full instance refused a Message or a Signal", { workflowId, code });
+  return outcome;
+};
+
+/** The hand-off that a refusal names (`DeliveryRefusal.OwesEarlier`), `null` where this version cannot read it. */
+const owedEmit = ({ details }: ApplicationFailure): OwedEmit | null => {
+  const named = details?.[0];
+  if (!isRecord(named)) return null;
+  const { revision, commandId, count } = named;
+  return isCount(revision) && typeof commandId === "string" && isCount(count) ? { revision, commandId, count } : null;
+};
 
 /**
  * What `send`, which sends a chain the Update `update`, answers, or what its sender goes by where the chain's Run had taken
@@ -598,7 +627,7 @@ async function startRecorded({ args, tasked, taken, startOutcome }: ClosedRun): 
 
 /**
  * The Signals the chain owes for its commit at `revision`, `null` for none. The first offer of a commit of the last Run
- * holds them. Without one, as when a refused delivery told the ingress of them first (`earlierEmitOwed`), only a replay tells.
+ * holds them. Without one, as when a refused delivery told the ingress of them first (`DeliveryRefusal.OwesEarlier`), only a replay tells.
  */
 async function intentsRecorded({ args, tasked, handOff }: ClosedRun, revision: number): Promise<HeldIntents | null | undefined> {
   const carried = args.kind === RunKind.Continue ? args.carry.emits.find((owed) => owed.revision === revision) : undefined;
@@ -698,7 +727,7 @@ async function startedBefore(client: Client, workflowId: string, reach: string):
     const told = await unlessSpent("populationStart", () => handle.executeUpdate(populationStartedUpdate, { args: [reach], updateId: startUpdateId }));
     if (told !== OnceSpent.Recorded) return handed(told, reach);
   } catch (error) {
-    if (!await takesNothing(client, workflowId, error) && !await closedUnfinished(handle, error)) throw error;
+    if (!isRejection(error) && !await takesNothing(client, workflowId, error) && !await closedUnfinished(handle, error)) throw error;
   }
   return ofClosed(await unlessAbsent(client, workflowId, () => recordedStart(client, workflowId)) ?? { kind: "deploymentLost" });
 }
@@ -789,24 +818,36 @@ export function createPopulationActivities(clock: () => number = () => performan
       const delivery = { reach: request.reach, deliveryId: request.deliveryId, delivery: request.delivery, performing: request.performing };
       const handle = client.workflow.getHandle(request.workflowId);
       let paused = request.paused ?? 0;
+      // What it came to if the chain's Run takes no Update any more, or refuses it as nobody here knows, and the chain holds no record of it.
+      let unrecorded: ReachOutcome = { kind: "failed", failure: populationPort.capacityFailure(capacityCode(CapacityBound.Updates)) };
       const told = await unlessGone(client, request.workflowId, () => unlessSpent("populationDeliver", async () => {
         for (let asked = 0; ; asked += 1) {
           try {
             return await handle.executeUpdate(populationDeliverUpdate, { args: [delivery], updateId: deliveryUpdateId(request.deliveryId) });
           } catch (error) {
-            const refused = isRejection(error) ? error.cause : null;
-            if (refused?.message === earlierEmitOwed) return { outcome: { kind: "owes", emit: refused.details![0] as OwedEmit } as const, handOver: null };
-            const pauseMs = refused?.message === runGoesOn ? goingOnPausesMs[asked] : undefined;
-            if (pauseMs !== undefined && paused + pauseMs <= goingOnPausedMs) {
-              paused += pauseMs;
-              await Context.current().sleep(pauseMs);
-              continue;
+            if (!isRejection(error)) {
+              if (await closedUnfinished(handle, error)) return null;
+              throw error;
             }
-            if (refused?.message === runGoesOn || refused?.message === capacityCode(CapacityBound.Updates)) {
-              return { outcome: refused.details![0] as ReachOutcome, handOver: null };
+            const refusal = deliveryRefusal(error.cause.message);
+            switch (refusal) {
+              case DeliveryRefusal.OwesEarlier: {
+                const emit = owedEmit(error.cause);
+                return { outcome: emit === null ? refusedOutcome(error.cause) : { kind: "owes", emit } as const, handOver: null };
+              }
+              case DeliveryRefusal.GoesOn: {
+                const pauseMs = goingOnPausesMs[asked];
+                if (pauseMs === undefined || paused + pauseMs > goingOnPausedMs) return { outcome: logged(request.workflowId, refusedOutcome(error.cause)), handOver: null };
+                paused += pauseMs;
+                await Context.current().sleep(pauseMs);
+                break;
+              }
+              case DeliveryRefusal.Full: return { outcome: logged(request.workflowId, refusedOutcome(error.cause)), handOver: null };
+              case DeliveryRefusal.Unknown:
+                unrecorded = refusedOutcome(error.cause);
+                return OnceSpent.Recorded;
+              default: return assertNever(refusal);
             }
-            if (await closedUnfinished(handle, error)) return null;
-            throw error;
           }
         }
       }));
@@ -819,7 +860,7 @@ export function createPopulationActivities(clock: () => number = () => performan
       const recorded = await unlessAbsent(client, request.workflowId, () => committedBy(client, request.workflowId,
         async () => await readPages((from) => handle.query(recordedAnswerQuery, request.deliveryId, from)) as ReachOutcome | null,
         (run) => deliveryRecorded(run, request.deliveryId), queryReplaced(request.workflowId)));
-      return { ...ofClosed(recorded ?? (told === OnceSpent.Recorded ? { kind: "failed", failure: populationPort.capacityFailure(capacityCode(CapacityBound.Updates)) } : { kind: "gone" })), ...pauses };
+      return { ...ofClosed(recorded ?? (told === OnceSpent.Recorded ? logged(request.workflowId, unrecorded) : { kind: "gone" })), ...pauses };
     },
     startPopulation: async (request) => {
       const { client } = Context.current();
@@ -846,10 +887,11 @@ export function createPopulationActivities(clock: () => number = () => performan
         if (told !== OnceSpent.Recorded) return handed(told, request.reach);
       } catch (error) {
         const handle = client.workflow.getHandle(workflowId);
-        if (!(error instanceof WorkflowExecutionAlreadyStartedError) && !await closedUnfinished(handle, error)) throw error;
+        if (!(error instanceof WorkflowExecutionAlreadyStartedError) && !isRejection(error) && !await closedUnfinished(handle, error)) throw error;
       }
-      // The instance identity started once, and its chain has closed or its Run takes no Update any more: its recorded start
-      // answers again, and a chain no population start made holds the identity whether it runs or not.
+      // The instance identity started once, and its chain has closed, its Run takes no Update any more or, of a Worker of another
+      // version, refuses the question, as it would each repeat (`WayIn.StartQuestion`): its recorded start answers again, and
+      // a chain no population start made holds the identity whether it runs or not.
       return ofClosed(await recordedStart(client, workflowId) ?? { kind: "identityInUse" });
     },
     readPopulationIntents: async (request) => {

@@ -540,12 +540,13 @@ export const readingsContextSql = `
   LEFT JOIN ${silenceTable} AS silence ON silence.singleton
 `;
 
-/** How many instances have an Activity that is under way or waits for its Worker. */
+/** How many instances are read again though their mark stays: with an Activity under way or waiting for its Worker, or a time its engine named. */
 export const withActivitiesSql = `SELECT count(*) AS instances FROM ${readingsTable} WHERE look_again_at_epoch_ms IS NOT NULL`;
 
 /**
- * Up to when a stored reading is known to hold where the steps that wait for a Worker belong to it, over the reading `reading` and its row
- * `fresh` of `fresh_readings`: an Activity changes without a step, so while there is one the list tells nothing of it.
+ * Up to when a stored reading is known to hold where the steps that wait belong to it, over the reading `reading` and its row
+ * `fresh` of `fresh_readings`: an Activity changes without a step, and a step begins to wait for the instance's earlier Signals
+ * without one, so while the reading has a time to look again the list tells nothing of it.
  */
 export function freshWithActivitiesSql(reading: string, fresh: string): string {
   return `CASE WHEN ${reading}.look_again_at_epoch_ms IS NOT NULL AND ${reading}.read_at_epoch_ms < ${fresh}.fresh_at_epoch_ms

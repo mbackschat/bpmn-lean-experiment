@@ -7,6 +7,10 @@ import {
   decodeUnsupportedEntries,
   decodeUnsupportedIncident,
   decodeUntakenStepsReading,
+  decodeWaitingStepsReading,
+  readAlone,
+  unknownUntakenSteps,
+  waitingStepsNotKnown,
   DiagnosedFailure,
   FailureDiagnosis,
   everyInstanceAskedSince,
@@ -24,6 +28,8 @@ import type {
   PublicUnreadInstance,
   UnsupportedIncident,
   UntakenStepsReading,
+  InstanceWaitingSteps,
+  StepNoticeFailure,
 } from "@bpmn-lean/platform-contracts";
 import type {
   PostgresqlRow,
@@ -157,6 +163,7 @@ const incidentSnapshotReadSql = `
     part.unsupported_incidents_json,
     part.held_steps_json,
     part.untaken_steps_json,
+    part.waiting_steps_json,
     part.unread_cause,
     part.unread_since_epoch_ms,
     image.incident_process_instance_id,
@@ -294,6 +301,7 @@ function decodeRead(
       }
       read.push(instance.read);
       readings.set(instance.read.hostingInstance.processInstanceId, instance);
+      if (instance.stepsFailure !== undefined) damaged.set(`${ordinal} steps`, leftOutInstance(FailureDiagnosis.StepNoticesUnreadable, storedKey(row!), instance.stepsFailure.cause));
     } catch (cause: unknown) {
       const hostingInstance = registeredInstance(row!);
       const sinceEpochMs = damagedSince(row!, nowEpochMs);
@@ -317,7 +325,7 @@ function decodeRead(
   };
 }
 
-type DecodedInstance = Readonly<{ unread: PublicUnreadInstance }> | Reading & Readonly<{ read: ReadInstance }>;
+type DecodedInstance = Readonly<{ unread: PublicUnreadInstance }> | Reading & Readonly<{ read: ReadInstance; stepsFailure?: StepNoticeFailure }>;
 
 /** One open instance from its rows, one for each incident or a single one. Throws where they contradict each other. */
 function decodeInstance(
@@ -345,11 +353,18 @@ function decodeInstance(
   if (incidents.length + unsupportedIncidents.length + heldSteps.length > maxIncidentsPerProcess) {
     throw new UndecodableValueError("snapshot per-Process ceiling exceeded");
   }
+  // What only tells of waiting steps is read by itself, so that damage there takes no incident and no held step out of the list.
+  let stepsFailure: StepNoticeFailure | undefined;
+  const failed = (failure: StepNoticeFailure): void => { stepsFailure ??= failure; };
+  const untakenSteps = readAlone(() => decodeStoredUntakenSteps(row.untaken_steps_json), unknownUntakenSteps, failed);
+  const waitingSteps = readAlone<InstanceWaitingSteps | undefined>(
+    () => row.waiting_steps_json === null ? undefined : decodeStoredWaitingSteps(row.waiting_steps_json), waitingStepsNotKnown, failed);
   return {
     readEpochMs: Math.min(nowEpochMs, safeCount(row.fresh_at_epoch_ms)),
     askedEpochMs: safeCount(row.read_at_epoch_ms),
     later: decodeLaterActions(row.later_actions),
-    read: { hostingInstance, incidents, unsupportedIncidents, heldSteps, untakenSteps: decodeStoredUntakenSteps(row.untaken_steps_json) },
+    read: { hostingInstance, incidents, unsupportedIncidents, heldSteps, untakenSteps, ...(waitingSteps === undefined ? {} : { waitingSteps }) },
+    ...(stepsFailure === undefined ? {} : { stepsFailure }),
   };
 }
 
@@ -419,6 +434,13 @@ function decodeStoredUntakenSteps(encoded: unknown): UntakenStepsReading {
   return decoded;
 }
 
+function decodeStoredWaitingSteps(encoded: unknown): InstanceWaitingSteps {
+  const stored = parseStoredJson(encoded, "stored waiting steps");
+  const decoded = stored === waitingStepsNotKnown ? stored : decodeWaitingStepsReading(stored, "stored waiting steps");
+  if (JSON.stringify(decoded) !== encoded) throw new UndecodableValueError("stored waiting steps are not exact canonical JSON");
+  return decoded;
+}
+
 function numeric(value: unknown): number {
   if (typeof value === "number") return value;
   if (typeof value === "bigint") return Number(value);
@@ -467,6 +489,7 @@ type SnapshotReadRow = SnapshotIncidentRow & Readonly<{
   unsupported_incidents_json: unknown;
   held_steps_json: unknown;
   untaken_steps_json: unknown;
+  waiting_steps_json: unknown;
   unread_cause: unknown;
   unread_since_epoch_ms: unknown;
 }>;

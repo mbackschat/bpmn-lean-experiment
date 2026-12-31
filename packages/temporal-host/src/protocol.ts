@@ -194,6 +194,37 @@ export const emitWakeUpdate = defineUpdate<void, [EmitWake]>("emitWake");
 export const populationStartedUpdate = defineUpdate<Told<PopulationStartAnswer>, [reach: string]>("populationStart");
 /** The refusal of a delivery by a full Run which no Activity holds, so that it goes on in the next one by itself, with what the delivery is answered if it does not. */
 export const runGoesOn = "run-goes-on";
+/** What a chain's refusal of a delivery in its validator means to the ingress. */
+export enum DeliveryRefusal {
+  /** The ingress performs the hand-off that `details` name first, and delivers again. */
+  OwesEarlier = "owesEarlier",
+  /** The ingress delivers again after a pause, a few times, and then takes it as `Full`. */
+  GoesOn = "goesOn",
+  /** The delivery is over: it came to what `details` say. */
+  Full = "full",
+  /**
+   * The code of a chain that a Worker of another version runs. The delivery is over too, since a repeat without an end known
+   * here would keep the whole population waiting. That chain may refuse before it looks whether an earlier Run took the
+   * delivery, so its record is read first.
+   */
+  Unknown = "unknown",
+}
+/** What a full Run says beside its refusal of a caller's new input. */
+export interface FullRunDetail {
+  /** Whether the kernel would take the input now and only the service steps under way are in the way: the Run goes on once all of them ended. */
+  readonly waitsForService: boolean;
+}
+/** A code that this version's chain refuses a delivery with. */
+export type DeliveryRefusalCode = typeof earlierEmitOwed | typeof runGoesOn | "host.capacity.updates" | "host.capacity.history";
+/** Each of them with its meaning; a further one does not compile without a line. */
+const deliveryRefusals: Readonly<Record<DeliveryRefusalCode, DeliveryRefusal>> = {
+  "earlier-emit-owed": DeliveryRefusal.OwesEarlier,
+  "run-goes-on": DeliveryRefusal.GoesOn,
+  "host.capacity.updates": DeliveryRefusal.Full,
+  "host.capacity.history": DeliveryRefusal.Full,
+};
+const refusalsByCode: ReadonlyMap<string, DeliveryRefusal> = new Map(Object.entries(deliveryRefusals));
+export const deliveryRefusal = (code: string): DeliveryRefusal => refusalsByCode.get(code) ?? DeliveryRefusal.Unknown;
 /** What whoever sent a chain an Update goes by once the chain's Run had taken the last one the server lets a Run take (`updatesSpent`). */
 export enum OnceSpent {
   /** What the chain recorded: an earlier Run of it may have taken an earlier sending. */

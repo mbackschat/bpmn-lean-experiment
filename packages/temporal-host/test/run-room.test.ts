@@ -43,12 +43,14 @@ async function open(program: JsonValue, population = false) {
   const settings = { suggests: false };
   /** What the Runs find used as they begin, by their place in the chain. */
   const begins = new Map<number, { readonly bytes: number; readonly events: number }>();
+  const answering = ({ key }: { readonly key: string }) => new Promise((resolve) => {
+    asked.push({ key, answer: () => { resolve({ kind: "success", outputs: [] }); } });
+  });
   const temporal: TemporalStandIn = new TemporalStandIn({
     workflows: { runProcess: createRunProcess(kernelPort, populationPort) },
     activities: {
-      executeEffect: ({ key }: { readonly key: string }) => new Promise((resolve) => {
-        asked.push({ key, answer: () => { resolve({ kind: "success", outputs: [] }); } });
-      }),
+      executeEffect: answering,
+      evaluateScript: answering,
       registerPopulation: async () => ({ kind: "current" }),
       offerEmit: async (_request: EmitRequest) => ({ kind: "deferred", run: "X" }),
     },
@@ -111,8 +113,8 @@ const marks: readonly (readonly [code: string, reach: (chain: Chain) => Promise<
 ];
 const refusedWith = (answer: unknown): string | null => answer instanceof NotTakenError ? answer.code : null;
 
-/** The User Task `B`, then `U` beside the Service Task `S`. */
-const beside = (): Promise<JsonValue> => model(user("B"), user("U"), service("S"),
+/** The User Task `B`, then `U` beside the Service Task `S`, or beside `step` of that name. */
+const beside = (step = service("S")): Promise<JsonValue> => model(user("B"), user("U"), step,
   '<bpmn:parallelGateway id="Split"/><bpmn:parallelGateway id="Join"/>',
   flows(["Start", "B"], ["B", "Split"], ["Split", "U"], ["Split", "S"], ["U", "Join"], ["S", "Join"], ["Join", "End"]));
 const alone = (): Promise<JsonValue> => model(user("U"), flows(["Start", "U"], ["U", "End"]));
@@ -241,6 +243,32 @@ for (const [mark, reach] of marks) {
   });
 }
 
+// A Script is over within minutes, so there "busy" is true, and nobody waits for a service.
+for (const [step, holds] of [[service("S"), true], ['<bpmn:scriptTask id="S" scriptFormat="javascript"><bpmn:script>1</bpmn:script></bpmn:scriptTask>', false]] as const) {
+  test(`an input that a full Run refuses is told ${holds ? "that a service is under way" : "of no service while only a Script is"}`, async () => {
+    for (const [mark, reach] of marks) {
+      const chain = await hanging(beside(step));
+      await reach(chain);
+      const answer = await chain.send(completing("U"));
+      assert.ok(answer instanceof NotTakenError);
+      assert.deepEqual([answer.code, answer.waitsForService], [mark, holds]);
+    }
+  });
+}
+
+test("a full Run gives the kernel's own reason for what the kernel rejects, and promises nothing for what it cannot carry out", async () => {
+  for (const [mark, reach] of marks) {
+    const chain = await hanging();
+    const early = await chain.send({ ...completing("S") as object, commandId: "early" } as JsonValue);
+    assert.equal(outcome(early), "rejected");
+    await reach(chain);
+    assert.deepEqual(await chain.send({ ...completing("S") as object, commandId: "late" } as JsonValue), early);
+    const answer = await chain.send(small(-1));
+    assert.ok(answer instanceof NotTakenError);
+    assert.deepEqual([answer.code, answer.waitsForService], [mark, false]);
+  }
+});
+
 test("past the Updates its population may send it a Run refuses a delivery and a wake without taking them, and still takes a cancellation", async (context) => {
   const chain = await hanging(beside(), true);
   const table = chainCapacity as { updatesPerRun: number; populationUpdatesPerRun: number };
@@ -319,3 +347,11 @@ for (const [mark, reach] of marks) {
     assert.equal(outcome(await chain.send(completing("V"))), "committed");
   });
 }
+
+test("every Update an instance takes has a validator, which a full Run may refuse it by", async () => {
+  const updates = Object.values(await load("protocol") as object).flatMap((defined) => (defined as { readonly type?: unknown } | null)?.type === "update" ? [(defined as { readonly name: string }).name] : []);
+  const { handlers } = (await open(await alone(), true)).run();
+  const taken = [...handlers].filter(([name]) => updates.includes(name));
+  assert.equal(taken.length, 10, taken.map(([name]) => name).join());
+  assert.deepEqual(taken.filter(([, { validator }]) => validator === undefined), []);
+});

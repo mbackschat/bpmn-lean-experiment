@@ -91,10 +91,25 @@ test("steps no Worker has taken are told by handler as a minimum, and what is no
   await assertNoOverflow(page.locator('[data-ui="incident-collection"]'), "incident collection with untaken steps");
 });
 
+test("an instance with waiting steps is told with what a person can do, and the page is not called empty @responsive", async ({ page }) => {
+  await openIncidents(page, { incidents: FixtureIncidentCollectionState.Waiting });
+  const waiting = page.getByRole("region", { name: "Steps that are due and wait" });
+  await expect(waiting).toContainText("“Transmit validated onboarding” was due on");
+  await expect(waiting).toContainText("and waits, as do 2 other steps of this instance.");
+  await expect(waiting).toContainText(`while ${operationsFixtureLabels.secondElement} and 41 other runs of steps have not finished. It goes on once they have finished.`);
+  await expect(waiting).toContainText("It goes on by itself once the Signals that this instance sent earlier are delivered.");
+  await expect(waiting).toContainText("It waits for earlier dates: it follows “Remind onboarding owner”.");
+  await expect(waiting).toContainText("Which steps of this instance wait is not known.");
+  await expect(waiting).toContainText("And 3 more instances have waiting steps and are not listed here.");
+  await expect(waiting.getByRole("button", { name: `Open Process instance ${operationsFixtureLabels.process}` })).toBeVisible();
+  await expect(page.getByText("No current incidents.")).toHaveCount(0);
+  await assertNoOverflow(page.locator('[data-ui="incident-collection"]'), "incident collection with a waiting step");
+});
+
 test("an incomplete incident list names the instance it could not read and is not called empty @responsive", async ({ page }) => {
   await openIncidents(page, { incidents: FixtureIncidentCollectionState.Incomplete });
   const note = page.getByRole("region", { name: "This list is incomplete" });
-  await expect(note).toContainText("Incidents, held steps and untaken steps of these Process instances may be missing:");
+  await expect(note).toContainText("Incidents, held steps, untaken steps and waiting steps of these Process instances may be missing:");
   await expect(note).toContainText("The state of 1 Process instance cannot be read, since");
   await expect(note.getByRole("table", { name: "Process instances that could not be read" })).toContainText("Its state cannot be read");
   await expect(page.getByText("No current incidents.")).toHaveCount(0);

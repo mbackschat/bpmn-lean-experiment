@@ -266,9 +266,17 @@ function decodeRejectedEngineResult(
   const kind = readOwn(value, "kind");
   switch (kind) {
     case "processClosed":
-    case "notTaken":
       requireExactKeys(value, "Work completion result.engineResult", ["kind"]);
       return { kind };
+    case "notTaken": {
+      if (!Object.hasOwn(value, "waitsForService")) {
+        requireExactKeys(value, "Work completion result.engineResult", ["kind"]);
+        return { kind };
+      }
+      requireExactKeys(value, "Work completion result.engineResult", ["kind", "waitsForService"]);
+      if (readOwn(value, "waitsForService") !== true) throw new UndecodableValueError("Work completion result.engineResult.waitsForService is true or absent");
+      return { kind, waitsForService: true };
+    }
     case "semantic": {
       const isExplained = Object.hasOwn(value, "reason");
       const isNamed = Object.hasOwn(value, "names");

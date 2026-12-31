@@ -1,0 +1,21 @@
+.waiting {
+  display: grid;
+  gap: var(--ui-space-3);
+  min-width: 0;
+}
+
+.waiting h3,
+.waiting p,
+.waiting ul {
+  margin: 0;
+}
+
+.waiting ul {
+  display: grid;
+  gap: var(--ui-space-3);
+  padding-inline-start: var(--ui-space-4);
+}
+
+.waiting li {
+  overflow-wrap: anywhere;
+}

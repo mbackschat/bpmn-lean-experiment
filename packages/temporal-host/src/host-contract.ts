@@ -134,6 +134,44 @@ export interface HeldStep {
 /** A held step as a caller sees it. `script` is present exactly when the step is a Script, so that one more attempt calls no handler. */
 export type ToldHeldStep = HeldStep & { readonly script?: true };
 
+/** Why a due step of a Run waits. Where several hold for one step, the first of this order is told. */
+export enum WaitingCause {
+  /**
+   * The Run has done nearly as much as one Run may and cannot continue as a new one while an Activity of it is out. A step that
+   * waits so holds no other step up, or the deadline that would withdraw that Activity would wait for ever. So wait Timers and
+   * automatic steps, and the service steps and Scripts that the Run leaves to the next one, but not one that gave its slot back,
+   * which `HostSnapshot.slots` tells of.
+   */
+  Calls = "calls",
+  /** A Timer waits behind another that is due before it. */
+  EarlierDates = "earlierDates",
+  /** The Signals that the instance threw earlier are delivered first. */
+  EarlierSignals = "earlierSignals",
+}
+
+/**
+ * What a Run tells of its steps that are due and wait, each from the moment it waits: a Query has no clock of its own, so who reads
+ * the answer judges how late a step is. A service step is due since the Run first left it to the next one, the repeat of a failed
+ * step at its date, which may lie ahead. The steps and the calls are of one state, and telling them changes neither state nor command.
+ */
+export interface WaitingSteps {
+  /** The one due first first, at most 64. */
+  readonly steps: readonly [WaitingStep, ...WaitingStep[]];
+  /** How many wait beyond those of `steps`. */
+  readonly moreSteps: number;
+  /** Steps whose Activity is out, each run by its own occurrence, at most 64; at least one where a step of `steps` waits for calls. */
+  readonly awaitedCalls: readonly OccurrenceId[];
+  /** How many are out beyond those of `awaitedCalls`. */
+  readonly moreAwaitedCalls: number;
+}
+
+export type WaitingStep = Readonly<{ occurrence: OccurrenceId; dueMs: number }> & (
+  | Readonly<{ cause: WaitingCause.Calls }>
+  /** `follows` is the open Timer step due first among those it waits behind, which `steps` need not list. */
+  | Readonly<{ cause: WaitingCause.EarlierDates; follows: OccurrenceId }>
+  | Readonly<{ cause: WaitingCause.EarlierSignals }>
+);
+
 /**
  * The holds a chain hands its next Run, and the effects that wait for a slot (`effect-slots.ts`): `open` and `line` name the work
  * of each by its place in the state's work, whose keys `keys` digests. No work is in both. `sinceMs` and `handlerErrors` are what
@@ -221,6 +259,14 @@ export interface HostSnapshot {
   readonly halt: Halt | null;
   /** The open instance's held steps, in the order they were held. */
   readonly holds: readonly ToldHeldStep[];
+  /** Absent where no step waits, and from an engine Worker that does not tell it. */
+  readonly waitingSteps?: WaitingSteps;
+  /**
+   * When whoever keeps a reading should ask again, though nothing is committed and the mark of the instance stays: a minute after the
+   * date of the first step that waits, or may come to wait, for the instance's earlier Signals. Absent where no step does, so that a
+   * Timer alone never has an instance read over and over, and from an engine Worker that does not tell it.
+   */
+  readonly lookAgainAtMs?: number;
   /**
    * How many of the open instance's service steps wait for a slot, and those that gave one back: each since when no Worker took
    * it, `null` where one had it to the last and got no answer from its handler, and whether one took an attempt before that. They

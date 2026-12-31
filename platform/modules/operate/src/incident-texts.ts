@@ -1,5 +1,5 @@
-import { cutText, findTextMatcher, maximumStepNameLength } from "@bpmn-lean/platform-contracts";
-import type { ListedStepTexts, PublicCalledProcess, PublicEntryBusinessKeys, PublicIncidentSnapshot, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import { WaitingCause, cutText, findTextMatcher, maximumStepNameLength } from "@bpmn-lean/platform-contracts";
+import type { ListedStepTexts, PublicAwaitedStep, PublicCalledProcess, PublicEntryBusinessKeys, PublicIncidentSnapshot, PublicProcessInstanceIdentity, PublicWaitingInstance } from "@bpmn-lean/platform-contracts";
 
 import type { IncidentSearch, ReadInstance } from "./incident-list.js";
 
@@ -58,14 +58,25 @@ export class IncidentTexts {
 
   /** The list with the names of its steps and, where it answers the search `find`, the keys that are the reason for a match. */
   async #addTo(snapshot: PublicIncidentSnapshot, find: string | undefined, names: StepNames): Promise<PublicIncidentSnapshot> {
-    const { incidents, heldSteps, unsupportedIncidents } = snapshot;
+    const { incidents, heldSteps, unsupportedIncidents, waitingSteps } = snapshot;
     const listed = [
       ...incidents.map((entry) => ({ entry, step: entry.incident.id.effectId, calledProcess: entry.incident.calledProcess })),
       ...(heldSteps ?? []).map((entry) => ({ entry, step: entry.heldStep.id.occurrence, calledProcess: undefined })),
       ...(unsupportedIncidents ?? []).map((entry) => ({ entry, step: entry.entry, calledProcess: entry.entry.calledProcess })),
     ].map((placed) => ({ ...placed, hosting: placed.entry.hostingInstance }));
-    if (listed.length === 0) return snapshot;
+    // An instance with waiting steps is no entry of the search, so no key is a reason for it, and it has the names of its steps alone.
+    const waited = (waitingSteps?.instances ?? []).flatMap((entry) => [entry, ...otherSteps(entry).map(({ occurrence }) => ({ hostingInstance: entry.hostingInstance, occurrence }))]);
+    if (listed.length === 0 && waited.length === 0) return snapshot;
     const named = await namesOf(listed, names);
+    const waitedNames = new Map<string, string>();
+    (await namesOf(waited.map(({ hostingInstance: hosting, occurrence: step }) => ({ hosting, step, calledProcess: undefined })), names)).forEach((name, index) => {
+      const text = textOf(name);
+      if (typeof text === "string") waitedNames.set(stepKey(waited[index]!), cutText(text, maximumStepNameLength));
+    });
+    const namedStep = <Entry extends Waited>(entry: Entry, hostingInstance: PublicProcessInstanceIdentity): Entry & ListedStepTexts => {
+      const stepName = waitedNames.get(stepKey({ hostingInstance, occurrence: entry.occurrence }));
+      return stepName === undefined ? entry : { ...entry, stepName };
+    };
     const reasons = find === undefined ? [] : await this.options.keys.reasonsFor(find, listed.map((entry, index) => searched(entry, named[index])));
     const texts = new Map<object, ListedStepTexts>(listed.map(({ entry }, index) => {
       const [name, businessKeys] = [textOf(named[index]), reasons[index]];
@@ -77,9 +88,32 @@ export class IncidentTexts {
       incidents: incidents.map(told),
       ...(heldSteps === undefined ? {} : { heldSteps: toldEach(heldSteps, told) }),
       ...(unsupportedIncidents === undefined ? {} : { unsupportedIncidents: toldEach(unsupportedIncidents, told) }),
+      ...(waitingSteps === undefined ? {} : { waitingSteps: { ...waitingSteps, instances: waitingSteps.instances.map((entry) => {
+        const told = namedStep(entry, entry.hostingInstance);
+        const other = <Named extends Waited>(step: Named) => namedStep(step, entry.hostingInstance);
+        switch (told.cause) {
+          case WaitingCause.Calls: return { ...told, awaitedSteps: toldEach(told.awaitedSteps, other) };
+          case WaitingCause.EarlierDates: return { ...told, follows: other(told.follows) };
+          case WaitingCause.EarlierSignals: return told;
+        }
+      }) } }),
     };
   }
 }
+
+type Waited = Readonly<{ occurrence: Step }>;
+
+/** The steps that an entry of waiting steps names beside its own. */
+function otherSteps(entry: PublicWaitingInstance): readonly PublicAwaitedStep[] {
+  switch (entry.cause) {
+    case WaitingCause.Calls: return entry.awaitedSteps;
+    case WaitingCause.EarlierDates: return [entry.follows];
+    case WaitingCause.EarlierSignals: return [];
+  }
+}
+
+const stepKey = ({ hostingInstance, occurrence: { processInstanceId, elementId } }: Waited & Readonly<{ hostingInstance: PublicProcessInstanceIdentity }>): string =>
+  JSON.stringify([hostingInstance.processInstanceId, processInstanceId, elementId]);
 
 async function namesOf(entries: readonly PlacedStep[], names: StepNames): Promise<readonly StepName[]> {
   if (entries.length === 0) return [];

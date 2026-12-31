@@ -108,7 +108,7 @@ export function OmittedEntries({ entries, children }: Readonly<{
  * Beside entries the line would come and go with everybody's work, and those of the instance say it of themselves.
  */
 export function NewInstances({ unread, entries, isEmpty }: Readonly<{
-  unread: PublicUnreadInstances | null | undefined; entries: "new tasks" | "incidents, held steps and untaken steps"; isEmpty: boolean;
+  unread: PublicUnreadInstances | null | undefined; entries: "new tasks" | "incidents, held steps, untaken steps and waiting steps"; isEmpty: boolean;
 }>) {
   const count = (unread?.causes ?? [])
     .filter(({ cause }) => cause === UnreadCause.NotReadYet || (isEmpty && cause === UnreadCause.TaskCompleted))
@@ -164,7 +164,7 @@ export function UnrecordedInstances() {
  */
 export function LostRecords({ count, entries, children }: Readonly<{
   count: number | null | undefined;
-  entries: "tasks may be missing here" | "tasks may be missing on the Work page" | "incidents, held steps and untaken steps may be missing here";
+  entries: "tasks may be missing here" | "tasks may be missing on the Work page" | "incidents, held steps, untaken steps and waiting steps may be missing here";
   children?: ReactNode;
 }>) {
   if (count === null || count === undefined) return null;
@@ -176,7 +176,7 @@ export function LostRecords({ count, entries, children }: Readonly<{
 }
 
 /** Says that a list lacks the entries of instances whose reading failed, and which ones when the server tells it to this person. */
-export function UnreadInstances({ unread, entries }: Readonly<{ unread: PublicUnreadInstances; entries: "Tasks" | "Incidents, held steps and untaken steps" }>) {
+export function UnreadInstances({ unread, entries }: Readonly<{ unread: PublicUnreadInstances; entries: "Tasks" | "Incidents, held steps, untaken steps and waiting steps" }>) {
   const heading = "This list is incomplete";
   const causes = unread.causes.filter(failed);
   const instances = unread.instances?.filter(failed);

@@ -11,9 +11,11 @@ import type { InstancePart, RecoveryCandidatePage, RecoveryCause, RecoveryHandle
 import type { PostgresqlOpenTasks } from "@bpmn-lean/platform-work";
 
 /**
- * An Activity that is under way or waits for its Worker changes without a step, so no mark tells of it, and the instance is read again
- * after a pause: a short one, or the list of incidents would grow older than permitted between two readings. With many such instances it
- * grows with their number, or their questions, 83 a second at most, would hold up those about what changed.
+ * An Activity that is under way or waits for its Worker changes without a step, and so does a step that waits for its Signals, for
+ * which the engine names a time. No mark tells of either, so the instance is read again after a pause: a short one, or the list of
+ * incidents would grow older than permitted between two readings. With many such instances it grows with their number, or their
+ * questions would hold up those about what changed. That holds them at 83 a second from 1,667 to 5,000 instances; beyond that the
+ * pause stays the longest and the questions grow with the number again.
  */
 const activityPauseMs = { shortest: 20_000, longest: 60_000, forEachInstance: 12, countedEvery: 5_000 };
 
@@ -111,6 +113,14 @@ export class InstanceReading {
     return (this.#options.monotonicMs ?? (() => performance.now()))();
   }
 
+  /**
+   * When an instance is read again though its mark stays: after that pause, while it has an Activity out or its engine names a time.
+   * The time itself is not waited for: until then the list would call the reading older than permitted.
+   */
+  async #lookAgainAt({ activities, lookAgainAtMs }: Readonly<{ activities: boolean; lookAgainAtMs: number | null }>, nowEpochMs: number): Promise<number | null> {
+    return activities || lookAgainAtMs !== null ? nowEpochMs + await this.#pauseForActivities() : null;
+  }
+
   async #pauseForActivities(): Promise<number> {
     const { database } = this.#options;
     if (this.#nowMs() >= this.#activityPause.countAgainAtMs) {
@@ -196,7 +206,7 @@ export class InstanceReading {
     const [cause = damage, ...furtherCauses] = [damage, ...parts.map((part) => part.cause)].filter((each) => each !== null);
     for (const { error } of furtherCauses) reportFailure(error);
     const isWhole = damage === null && parts.every((part) => part.isWhole);
-    const lookAgainAtEpochMs = answer.activities ? before.nowEpochMs + await this.#pauseForActivities() : null;
+    const lookAgainAtEpochMs = await this.#lookAgainAt(answer, before.nowEpochMs);
     const byWorker = answeredTasks.status === "open" || answeredTasks.status === "unreadable";
     return {
       // One that is not whole keeps its pause with its reading. A lease would hold up what is told of the instance meanwhile.

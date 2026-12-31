@@ -485,6 +485,21 @@ test("a completion the instance did not take gives the claim's place free at onc
   }
 });
 
+test("a completion of an instance that waits for a service is told so, and again when it is repeated", async () => {
+  const harness = await createHarness({ complete: async (commandId) => ({ kind: "notTaken", commandId, waitsForService: true }) });
+  try {
+    await claim(harness);
+    for (let round = 0; round < 2; round += 1) {
+      assert.deepEqual(await harness.service.completeTask("complete-1", completionRequest()), {
+        kind: "result",
+        result: { state: "rejected", actionId: "complete-1", taskId: task.id, engineResult: { kind: "notTaken", waitsForService: true } },
+      });
+    }
+  } finally {
+    await harness.close();
+  }
+});
+
 test("a repeat the instance did not take leaves a lost answer uncertain", async () => {
   let calls = 0;
   const harness = await createHarness({
@@ -603,7 +618,7 @@ type CompletionResult =
   | Readonly<{ kind: "semantic"; commandId: string; outcome: "committed" | "rolledBack" | "rejected" | "semanticFailure" | "unsupported"; reason?: CompletionRefusalReason | null; names?: readonly string[] }>
   | Readonly<{ kind: "processClosed"; commandId: string; receipt: Readonly<{ processInstanceId: string }> }>
   | Readonly<{ kind: "processUnknown"; commandId: string; processInstanceId: string }>
-  | Readonly<{ kind: "notTaken"; commandId: string }>;
+  | Readonly<{ kind: "notTaken"; commandId: string; waitsForService?: true }>;
 
 type HarnessOptions = Readonly<{
   detailVariables?: readonly EngineInputVariable[];

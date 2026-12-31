@@ -8,7 +8,7 @@ import {
 } from "./process-publication-gateway.js";
 import { processOpenWork, type ProcessWorkObservationResult } from "./process-work-gateway.js";
 
-export type ProcessReading = Pick<EngineProcessReading, "mark" | "running" | "revision" | "activities"> & Readonly<{
+export type ProcessReading = Pick<EngineProcessReading, "mark" | "running" | "revision" | "activities" | "lookAgainAtMs"> & Readonly<{
   work: ProcessWorkObservationResult;
   incidents: ProcessIncidentObservationResult;
   execution: ProcessExecutionPublicationObservationResult;
@@ -23,9 +23,9 @@ export class BpmnProcessReadingGateway {
   }
 
   async read(request: ProcessPublicationObservationRequest): Promise<ProcessReading> {
-    const { mark, running, revision, activities, work, incidents, execution, occurrences } = await readEngineProcess(engineRequest(this.#host, request));
+    const { mark, running, revision, activities, lookAgainAtMs, work, incidents, execution, occurrences } = await readEngineProcess(engineRequest(this.#host, request));
     return {
-      mark, running, revision, activities, work: processOpenWork(work), incidents: processIncidents(incidents, request.processInstanceId),
+      mark, running, revision, activities, lookAgainAtMs, work: processOpenWork(work), incidents: processIncidents(incidents, request.processInstanceId),
       execution: processExecution(execution, request), occurrences: processOccurrences(occurrences, request),
     };
   }
