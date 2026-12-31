@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { completeWork, engineInstancesSince, engineProcessLocatorForCanonicalProcess } from "@bpmn-lean/engine-api";
 import type { EngineHost } from "@bpmn-lean/engine-api";
 import { decodePublicExecutionPublicationPage, decodePublicIncidentSnapshot, decodeWorkTaskSnapshot, executionPublicationPath, incidentsPath, workTasksPath } from "@bpmn-lean/platform-contracts";
+import type { DeployedDefinitionVersion } from "@bpmn-lean/platform-contracts";
 
 import type { Answer, Platform } from "../restore/restore-support.ts";
 
@@ -51,6 +52,7 @@ export class WatchedSteps {
   readonly #platform: Platform;
   readonly #host: EngineHost;
   readonly #taskQueue: string;
+  readonly #definition: DeployedDefinitionVersion;
   /** How often the task of each instance has come. */
   readonly #activations = new Map<string, number>();
   readonly #marks = new Map<string, string | null>();
@@ -59,10 +61,12 @@ export class WatchedSteps {
   readonly #taken = new Set<string>();
   #next = 0;
 
-  constructor(platform: Platform, host: EngineHost, taskQueue: string) {
+  /** The instances that are added are all of `definition`. */
+  constructor(platform: Platform, host: EngineHost, taskQueue: string, definition: DeployedDefinitionVersion) {
     this.#platform = platform;
     this.#host = host;
     this.#taskQueue = taskQueue;
+    this.#definition = definition;
   }
 
   /** Takes up an instance whose task stands open for the first time. */
@@ -92,12 +96,10 @@ export class WatchedSteps {
     const underWay = new Set<Promise<void>>();
     const begunMs = performance.now();
     let isOver = false;
-    const looks = [
-      this.#every(250, () => isOver, async () => { await this.#look(); }),
-      this.#every(500, () => isOver, async () => { await this.#askLists(); }),
-      this.#every(500, () => isOver, async () => { await this.#askPages(); }),
-    ];
-    for (let index = 0; index < count; index += 1) {
+    const broken: unknown[] = [];
+    const looks = ([[250, async () => { await this.#look(); }], [500, async () => { await this.#askLists(); }], [500, async () => { await this.#askPages(); }]] as const)
+      .map(async ([pauseMs, look]) => { await this.#every(pauseMs, () => isOver, look).catch((error: unknown) => { broken.push(error); isOver = true; }); });
+    for (let index = 0; index < count && !isOver; index += 1) {
       await delay(Math.max(0, begunMs + index * everyMs - performance.now()));
       const id = underWay.size < underWayAtMost ? this.#free() : undefined;
       if (id === undefined) continue;
@@ -113,9 +115,10 @@ export class WatchedSteps {
       underWay.add(step);
     }
     await Promise.all(underWay);
-    for (const endsMs = performance.now() + waitMs; this.#waiting.size > 0 && performance.now() < endsMs;) await delay(100);
+    for (const endsMs = performance.now() + waitMs; this.#waiting.size > 0 && !isOver && performance.now() < endsMs;) await delay(100);
     isOver = true;
     await Promise.all(looks);
+    if (broken.length > 0) throw broken[0];
     const unseen = [...this.#waiting.values()].map(({ id, activation, listedMs, shownMs, pageMs }) => JSON.stringify({ id, activation, listedMs, shownMs, pageMs }));
     this.#waiting.clear();
     const since = (from: (step: Watched) => number | undefined, to: (step: Watched) => number | undefined) => seen.flatMap((step) => {
@@ -187,10 +190,10 @@ export class WatchedSteps {
   }
 
   async #askPages(): Promise<void> {
-    await Promise.all([...this.#waiting.values()].filter(({ isOnPage, pageMs }) => isOnPage && pageMs === undefined).map(async (step) => {
+    await allOf([...this.#waiting.values()].filter(({ isOnPage, pageMs }) => isOnPage && pageMs === undefined).map(async (step) => {
       const { status, body } = await this.#platform.ask("GET", executionPublicationPath({ processInstanceId: step.id, afterRevision: 0 }));
       if (status !== 200) return;
-      const { current } = decodePublicExecutionPublicationPage(body);
+      const { current } = decodePublicExecutionPublicationPage(body, { definition: this.#definition, processInstanceId: step.id, afterRevision: 0 });
       if (current?.state.openWaits.some(({ id }) => id.elementId === taskElement && id.activation >= step.activation)) this.#see(step, { pageMs: performance.now() });
     }));
   }
@@ -207,6 +210,12 @@ export class WatchedSteps {
       await delay(pauseMs);
     }
   }
+}
+
+/** As `Promise.all`, but only once each has ended, so that nothing goes on behind a failure. */
+export async function allOf<Promises extends readonly unknown[] | []>(all: Promises): Promise<{ -readonly [At in keyof Promises]: Awaited<Promises[At]> }> {
+  await Promise.allSettled(all);
+  return await Promise.all(all);
 }
 
 /** The median, 95 % and the longest of `times`, as the test prints them. */

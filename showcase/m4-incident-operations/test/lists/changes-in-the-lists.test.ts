@@ -21,7 +21,7 @@ import { EffectResultKind } from "@bpmn-lean/temporal-host/worker";
 import type { EffectRegistration } from "../../src/host-worker.ts";
 import { migrate, startTemporal, withDatabase, withPlatform } from "../restore/restore-support.ts";
 import type { Platform, Temporal } from "../restore/restore-support.ts";
-import { againField, spreadOf, taskElement, WatchedSteps } from "./watched-steps.ts";
+import { againField, allOf, spreadOf, taskElement, WatchedSteps } from "./watched-steps.ts";
 import type { SeenSteps } from "./watched-steps.ts";
 
 const base = process.env.BPMN_TEST_POSTGRES_URL;
@@ -76,23 +76,23 @@ test("among 500 open instances a new one, a step and an incident show in the lis
   await withPlatform(database, temporal!, async (platform) => {
     const deployed = await platform.ask("POST", "/api/v1/definitions?sourceId=looked.bpmn&semanticProfile=cibseven-2.2.0", { type: "application/bpmn+xml", content: model });
     assert.equal(deployed.status, 201, JSON.stringify(deployed.body));
-    assert.equal(decodeDefinitionDeployResult(deployed.body).status, "deployed", JSON.stringify(deployed.body));
+    const result = decodeDefinitionDeployResult(deployed.body);
+    if (result.status !== "deployed") throw new Error(JSON.stringify(result));
 
     const runtime = createEngineHostRuntime({
       address: temporal!.address, tls: null, namespace: temporal!.namespace, taskQueue, connectTimeoutMs: 5_000, reportFailure: (error) => { console.error(error); },
       served: { timers: true, messages: true, effects: true, userTasks: true, calls: true },
     });
     try {
-      const steps = new WatchedSteps(platform, runtime.host, taskQueue);
+      const steps = new WatchedSteps(platform, runtime.host, taskQueue, result.definition);
       const filled = await startAndFind(platform, "first", firstInstances, 0);
       for (const id of filled.ids) steps.add(id);
       told("first filling", { instances: firstInstances, startedInMs: filled.startedInMs, allInTheListAfterMs: filled.allListedInMs, eachInTheListAfterMs: spreadOf(filled.listedAfterMs) });
       warnFrom("the first filling of the lists", filled.allListedInMs, slowFrom.firstFillingMs);
 
-      const quiet = steps.take(20, 1_000, seenWithinMs);
-      const later = await startAndFind(platform, "later", laterInstances, 2_000);
+      const [quiet, later] = await allOf([steps.take(20, 1_000, seenWithinMs), startAndFind(platform, "later", laterInstances, 2_000)]);
       told("new instances at rest", { eachInTheListAfterMs: spreadOf(later.listedAfterMs) });
-      check("steps at rest, 1 a second", await quiet);
+      check("steps at rest, 1 a second", quiet);
       check("20 steps a second", await steps.take(600, 50, seenWithinMs));
       told("the lists", steps.lists);
       assert.ok(steps.lists.asked > 0 && steps.lists.refused === 0, "both lists always answered");
@@ -119,13 +119,18 @@ async function startAndFind(platform: Platform, name: string, count: number, pau
   const listedAfterMs = new Map<string, number>();
   let next = 0;
   let startedInMs = null as number | null;
-  const lanes = Promise.all(Array.from({ length: pauseMs === 0 ? startsAtOnce : 1 }, async () => {
+  const lanes = allOf(Array.from({ length: pauseMs === 0 ? startsAtOnce : 1 }, async () => {
     while (next < count) {
-      const { status, body } = await platform.ask("PUT", definitionVersionStartPath("Looked", 1, `${name}-${String(next++)}`), { type: "application/json", content: '{"initialVariables":[]}' });
-      assert.equal(status, 201, JSON.stringify(body));
-      const result = decodeProcessInstanceStartResult(body);
-      if (result.status !== "started") throw new Error(JSON.stringify(result));
-      startedMs.set(result.instance.processInstanceId, performance.now());
+      try {
+        const { status, body } = await platform.ask("PUT", definitionVersionStartPath("Looked", 1, `${name}-${String(next++)}`), { type: "application/json", content: '{"initialVariables":[]}' });
+        assert.equal(status, 201, JSON.stringify(body));
+        const result = decodeProcessInstanceStartResult(body);
+        if (result.status !== "started") throw new Error(JSON.stringify(result));
+        startedMs.set(result.instance.processInstanceId, performance.now());
+      } catch (error: unknown) {
+        next = count;
+        throw error;
+      }
       await delay(pauseMs);
     }
   })).then(() => { startedInMs = Math.round(performance.now() - begunMs); });
@@ -138,12 +143,17 @@ async function startAndFind(platform: Platform, name: string, count: number, pau
   };
   const isFound = () => startedInMs !== null && [...startedMs.keys()].every((id) => listedAfterMs.has(id));
   const failed = lanes.then(() => null, (error: unknown) => ({ error }));
-  for (let endsMs = performance.now() + 120_000; !isFound(); await delay(250)) {
-    const settled = await Promise.race([failed, Promise.resolve(undefined)]);
-    if (settled !== null && settled !== undefined) throw settled.error;
-    if (startedInMs !== null) endsMs = Math.min(endsMs, begunMs + startedInMs + seenWithinMs);
-    assert.ok(performance.now() < endsMs, `${String([...startedMs.keys()].filter((id) => !listedAfterMs.has(id)).length)} of ${String(count)} new instances never came into the list`);
-    await look();
+  try {
+    for (let endsMs = performance.now() + 120_000; !isFound(); await delay(250)) {
+      const settled = await Promise.race([failed, Promise.resolve(undefined)]);
+      if (settled !== null && settled !== undefined) throw settled.error;
+      if (startedInMs !== null) endsMs = Math.min(endsMs, begunMs + startedInMs + seenWithinMs);
+      assert.ok(performance.now() < endsMs, `${String([...startedMs.keys()].filter((id) => !listedAfterMs.has(id)).length)} of ${String(count)} new instances never came into the list`);
+      await look();
+    }
+  } finally {
+    next = count;
+    await failed;
   }
   return {
     ids: [...startedMs.keys()], startedInMs: startedInMs!, allListedInMs: Math.round(Math.max(...listedAfterMs.values()) - begunMs),
