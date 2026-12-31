@@ -80,7 +80,7 @@ if (baseUrl === undefined) {
     const stored = async () => (await runtime.query({
       text: `
         SELECT 'direct' AS kind, state, to_jsonb(one)::text AS stored FROM bpmn_platform.confirmed_process_instances AS one
-        UNION ALL SELECT 'message', state, (to_jsonb(one) - 'confirmation_stored' - 'business_key')::text FROM bpmn_platform.message_start_publications AS one
+        UNION ALL SELECT 'message', state, (to_jsonb(one) - 'confirmation_stored')::text FROM bpmn_platform.message_start_publications AS one
         ORDER BY kind, stored
       `,
     })).rows;
@@ -95,6 +95,8 @@ if (baseUrl === undefined) {
     await runtime.query({ text: "ALTER TABLE bpmn_platform.message_start_publications DROP COLUMN business_key" });
     await runPostgresqlMigrations({ connectionString, migrationDirectories });
     assert.deepEqual(await stored(), earlier);
+    assert.deepEqual((await runtime.query({ text: "SELECT DISTINCT business_key FROM bpmn_platform.message_start_publications" })).rows, [{ business_key: null }],
+      "no start from before migration 0050 has a key");
     assert.deepEqual((await runtime.query({
       text: "SELECT convert_from(publication_id, 'UTF8') AS id FROM bpmn_platform.message_start_publications WHERE confirmation_stored",
     })).rows, [{ id: "message confirmed" }], "migration 0044 marks only an accepted start whose instance is confirmed");
