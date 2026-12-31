@@ -125,7 +125,8 @@ function resultValue(value: unknown, { textBytes, canonicalBytes }: ScriptSource
  * as a writable global from JSON parsed inside the context, frozen, a map as a null-prototype object, and guards each
  * left-out name and `execution` and `Java` with an accessor that records the access and throws. It returns the probe
  * the host reads after the run: the first unsupported access's code, or `null`. An assignment to a guarded name
- * replaces the accessor with a plain value, since the Script then reads its own value, not the variable. A variable may
+ * replaces the accessor with a plain value, since the Script then reads its own value, not the variable, and one to an
+ * object that inherits the name gives that object the value, as it would beside a plain variable. A variable may
  * have the name of any built-in, so what is used once the first is defined, by the guards too, is taken before. The
  * global object refuses to redefine `undefined`, `NaN` and `Infinity`, which `bound` then tells.
  *
@@ -192,15 +193,15 @@ const prepare = `(function (text) {
   };
   let bound = true;
   const define = (name, descriptor) => { if (!defineProperty(scope, name, descriptor)) bound = false; };
-  const plain = (name, value) => define(name, { value, writable: true, enumerable: true, configurable: true });
+  const data = (value) => ({ value, writable: true, enumerable: true, configurable: true });
   let access = null;
   const guard = (name, code) => define(name, {
     get() { if (access === null) access = code; throw new NoValue(name + " has no value in this context"); },
-    set(value) { plain(name, value); },
+    set(value) { if (isObject(this)) defineProperty(this, name, data(value)); },
     enumerable: true, configurable: true,
   });
   for (const [name, form, kept] of JSON.parse(text)) {
-    if (kept) plain(name, build(form)); else guard(name, "${ScriptRefusal.Value}");
+    if (kept) define(name, data(build(form))); else guard(name, "${ScriptRefusal.Value}");
   }
   guard("execution", "${ScriptRefusal.HostObject}");
   guard("Java", "${ScriptRefusal.HostObject}");

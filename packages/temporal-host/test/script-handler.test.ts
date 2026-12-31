@@ -113,6 +113,15 @@ test("a read of a variable the profile leaves out is unsupported, even when the 
   assert.deepEqual(run("price", "result", context), written({ kind: "integer", value: 3 }));
 });
 
+test("an assignment to an object that inherits a name without a value stays with that object", () => {
+  const context: Binding[] = [price, { name: "rate", value: { kind: "decimal", coefficient: "125", scale: 2 } }];
+  const heir = (name: string, then: string) => run(`var heir = Object.create(this); heir.${name} = 5; ${then}`, "result", context);
+  for (const name of ["rate", "execution", "Java"]) {
+    assert.deepEqual(heir(name, `heir.${name} + Object.keys(heir).length`), written({ kind: "integer", value: 6 }), name);
+    assert.deepEqual(heir(name, name), unsupported(name === "rate" ? "script-value-unrepresentable" : "script-host-object"), name);
+  }
+});
+
 // A kind no contract defines, so the witness stays a kind the context has no form for when the value domain widens.
 test("a read of a value of a kind the context has no form for is unsupported, like a Decimal's, rather than a host fault", () => {
   const context: Binding[] = [price, { name: "ratio", value: { kind: "notAContractKind", value: 1.5 } }];
