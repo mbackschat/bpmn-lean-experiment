@@ -1,4 +1,4 @@
-/** What an operator reads on the Incidents page of instances that stopped, of the room for waiting ones, and of Signals that left some out. */
+/** What an operator reads on the Incidents page of instances that stopped, of the room for waiting ones, of Signals that left some out, and of Messages refused for an instance that did not answer. */
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -18,13 +18,14 @@ const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contrac
 const { StoppedInstancesSection } = await loadModule<{ StoppedInstancesSection: Section<PublicStoppedInstances> }>("stopped-instances.tsx");
 const { WaitingRoomSection, CutSignalsSection } = await loadModule<Record<"WaitingRoomSection" | "CutSignalsSection", Section<PublicFailingInstances>>>("engine-limits.tsx");
 const { FailedSignalsSection } = await loadModule<{ FailedSignalsSection: Section<PublicFailingInstances> }>("failed-signals.tsx");
+const { UnansweredMessagesSection } = await loadModule<{ UnansweredMessagesSection: Section<PublicFailingInstances> }>("unanswered-messages.tsx");
 const { SignalFailureNotes } = await loadModule<{ SignalFailureNotes: ComponentType<Readonly<{ view: PublicFailingInstances | "unknown" | null; processInstanceId: string }>> }>("signal-failure-note.tsx");
 
 const instance = { processInstanceId: "order-1", definition: { processId: "Order", version: 3 } } as unknown as Named["instance"];
 const stopped = (count: number, named: readonly Named[] = [], everyInstance = true): PublicStoppedInstances => ({ count, named, nextCursor: named.length < count ? "v1.W10" : null, everyInstance });
 const noticedAt = "2026-12-30T10:00:00.000Z";
 const saying = (over: Partial<Ingress>): PublicFailingInstances =>
-  ({ instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], ...over } } });
+  ({ instances: [], unnamed: 0, more: false, engine: { parts: [], more: false, ingress: { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSince: null, ...over } } });
 const room = (instances: number, addresses = 0): PublicFailingInstances =>
   saying({ waiting: { instances: { held: instances, limit: 8_192 }, addresses: { held: addresses, limit: 65_536 } } });
 function render<View>(section: Section<View>, view: View | "unknown" | null, openInstance?: (id: string) => void): string {
@@ -51,6 +52,25 @@ test("those that are not shown yet can be loaded, and a failure to load them say
   assert.match(read("idle"), /1,200 Process instances go on no more.*order-1.*The 1 that was noticed last is shown\..*Load more/u);
   assert.match(read("reading"), /order-1.*Loading…/u);
   assert.match(read("failed"), /order-1.*role="alert">[^<]*could not read.*Load more/u);
+});
+
+test("a Message refused for an instance that did not answer is told with that instance, since when, and whether the engine is past it", () => {
+  const [since, first, last, answered] = ["2026-12-31T08:00:00.000Z", "2026-12-31T09:00:00.000Z", "2026-12-31T10:00:00.000Z", "2026-12-31T11:00:00.000Z"];
+  const line = { instance, process: { processId: "Order", version: 3 }, messageId: "Message_Paid", refused: 4, first, last, answered: null };
+  const told = (...unansweredMessages: readonly Ingress["unansweredMessages"][number][]) => saying({ unansweredSince: since, unansweredMessages });
+  const time = (at: string) => `<time dateTime="${at}">${new Date(at).toLocaleString()}</time>`;
+  const open = render(UnansweredMessagesSection, told(line), () => undefined);
+  for (const text of ["Messages refused because an instance did not answer", "nobody can tell who waits, so the Message is refused and nothing changes.", `The engine counts since ${time(since)}; it forgets the lines when it starts a new count.`,
+    "Open Process instance order-1", `did not answer. Message <code>Message_Paid</code> of <code>Order</code> version 3 was refused 4 times, last at ${time(last)}. Further ones are refused too until it answers.`,
+    "shows here only once the engine asks it", "ended in Temporal; its work is then lost."]) assert.ok(open.includes(text), `${text} in ${open}`);
+  assert.doesNotMatch(open, /is past it|broken/u);
+  const past = render(UnansweredMessagesSection, told({ ...line, messageId: null, refused: 1, answered }, { ...line, instance: null, process: null, answered }));
+  for (const text of [`A Message of <code>Order</code> version 3 was refused once, last at ${time(last)}. Since ${time(answered)} the engine is past it: whoever sent the Messages can send them again as new ones.`,
+    "An instance that the platform cannot name did not answer. Message <code>Message_Paid</code> was refused 4 times"]) assert.ok(past.includes(text), `${text} in ${past}`);
+  assert.doesNotMatch(past, /ended in Temporal|refused too|broken/u);
+  const old = { ...line, first: "2026-01-01T00:00:00.000Z", last: "2026-01-01T00:00:00.000Z" };
+  assert.match(render(UnansweredMessagesSection, told(old)), /refused too until it answers/u, "it still holds them up");
+  for (const quiet of [null, "unknown" as const, saying({}), saying({ unansweredSince: since }), told({ ...old, answered: old.last })]) assert.equal(render(UnansweredMessagesSection, quiet), "");
 });
 
 test("those that cannot be named are told of beside the others", () => {

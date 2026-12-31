@@ -30,6 +30,7 @@ import { RefreshNote } from "./refresh-note.tsx";
 import { isRefusedReading } from "./refused-reading.ts";
 import type { HeldStepReleases } from "./held-steps.tsx";
 import { StandingEngineSection, tellsStandingEngine } from "./standing-engine.tsx";
+import { UnansweredMessagesSection, tellsUnansweredMessage } from "./unanswered-messages.tsx";
 import { CutSignalsSection, WaitingRoomSection, scarceWaitingRoom } from "./engine-limits.tsx";
 import { StoppedInstancesSection } from "./stopped-instances.tsx";
 import { useStoppedInstances } from "./use-stopped-instances.ts";
@@ -470,13 +471,14 @@ export function IncidentsOverview({
       <LostRecords count={lostRecords} entries="incidents, held steps, untaken steps and waiting steps may be missing here">{lostTaskRecords === null ? lossHelp : null}</LostRecords>
       <LostRecords count={lostTaskRecords} entries="tasks may be missing on the Work page">{lossHelp}</LostRecords>
       {unread === null ? null : <UnreadInstances unread={unread} entries="Incidents, held steps, untaken steps and waiting steps" />}
-      {find === undefined && (shown || !loading) && error === null && isEmpty && unread === null && lostRecords === null && !tellsFailingInstance(failing) && !tellsSignal(failing) && !tellsStandingEngine(failing) && scarceWaitingRoom(failing) === null && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
+      {find === undefined && (shown || !loading) && error === null && isEmpty && unread === null && lostRecords === null && !tellsFailingInstance(failing) && !tellsSignal(failing) && !tellsStandingEngine(failing) && !tellsUnansweredMessage(failing) && scarceWaitingRoom(failing) === null && !urgent && !tellsUnknownInstance(unknown) && !tellsForeignEngine(engine) && !tellsUnrecordedInstance(search)
         ? <p className={styles.empty}>{aged === null && oldSinceEpochMs === null ? "No current incidents." : "There were no incidents then."}</p>
         : null}
       {tellsForeignEngine(engine) ? <EnginePopulationSection view={engine} /> : null}
       {tellsUnrecordedInstance(search) ? <InstanceSearchSection view={search} /> : null}
       {tellsUnknownInstance(unknown) ? unknownSection : null}
       <StandingEngineSection view={failing} {...opening} />
+      <UnansweredMessagesSection view={failing} {...opening} />
       <WaitingRoomSection view={failing} />
       {urgent ? lossesSection : null}
       {incidents.length === 0 ? null : <IncidentCollection {...(find === undefined ? {} : { label: "Matching incidents" })} incidents={incidents} onSelect={onSelect} rowRef={rowRef} />}

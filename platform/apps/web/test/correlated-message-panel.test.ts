@@ -184,6 +184,9 @@ test("a Message that the engine refused says that nothing changed, why, and that
   for (const [verdict, why] of [["rolledBack", /a later step fails/u], ["semanticFailure", /a later step fails/u], ["unsupported", /cannot carry out/u], ["rejected", /gives no further reason/u]] as const) {
     assert.match(outcome({ kind: Refused, target, refusal: { outcome: verdict, code: null } }), why);
   }
+  const silent = outcome({ kind: Refused, target: null, refusal: { outcome: "rejected", code: "host.population.receiverUnanswered" } });
+  assert.match(silent, /No Process changed\. An instance of this version did not answer, so nobody can tell who waits for the Message\. Tell whoever runs the platform: the Incidents page names the instance.*“New command”/u);
+  assert.doesNotMatch(silent, /no further reason/u);
   const before = outcome({ kind: Refused, target: null, refusal: { outcome: "rejected", code: "engine.code" } });
   assert.match(before, /No Process changed\./u);
   assert.doesNotMatch(before, /still waits/u);

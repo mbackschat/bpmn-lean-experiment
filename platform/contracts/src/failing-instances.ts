@@ -54,12 +54,37 @@ export const EngineStandCause = {
 export type EngineStandCause = typeof EngineStandCause[keyof typeof EngineStandCause];
 
 /**
+ * A Message by the version it was sent to, `null` where nobody can tell it, and the ID that the model gives it, `null` where it
+ * was sent by its name: such a name can come from an instance's data (CIB-INT-0024), and nothing of that is told.
+ */
+export type PublicToldMessage = DeepReadonly<{ process: { processId: string; version: number } | null; messageId: string | null }>;
+
+/**
+ * How often a Message was refused because `instance` did not answer the engine, `null` where the platform has no record of it.
+ * Until it does, every Message with that ID to that version is, whichever instance it is for. `answered` tells since when the
+ * engine is past the instance, `null` while it is not since the last refusal.
+ */
+export type PublicUnansweredMessage = DeepReadonly<{
+  instance: PublicProcessInstanceIdentity | null;
+  process: { processId: string; version: number } | null;
+  messageId: string | null;
+  refused: number;
+  first: string;
+  last: string;
+  answered: string | null;
+}>;
+
+/** How many of these lines the engine tells at most, the newest. */
+export const unansweredMessagesShown = 16;
+
+/**
  * `since` is `null` where the engine keeps no time of it. An instance that does not answer is named, `null` where the platform
- * has no record of it, and `others` counts those more that the engine knows by now not to answer.
+ * has no record of it, `others` counts those more that the engine knows by now not to answer, and `message` is the Message that
+ * waits for it, `null` where it is a Signal.
  */
 export type PublicEngineStand = DeepReadonly<
   | { cause: Exclude<EngineStandCause, typeof EngineStandCause.InstanceSilent>; since: string | null }
-  | { cause: typeof EngineStandCause.InstanceSilent; since: string; instance: PublicProcessInstanceIdentity | null; others: number }
+  | { cause: typeof EngineStandCause.InstanceSilent; since: string; instance: PublicProcessInstanceIdentity | null; others: number; message: PublicToldMessage | null }
 >;
 
 /** How many the engine holds of something of which it takes only `limit`. */
@@ -149,6 +174,10 @@ export type PublicEngineIngress = DeepReadonly<{
   cutSignals: PublicCutSignal[];
   /** The newest causes it remembers, the last one first. */
   failedSignals: PublicFailedSignal[];
+  /** The Messages it refused because an instance did not answer, the last one first. */
+  unansweredMessages: PublicUnansweredMessage[];
+  /** Since when it counts those, which begins anew from time to time; `null` where nobody counts them. */
+  unansweredSince: string | null;
 }>;
 
 /** Parts of one kind that stand for one reason, since the engine itself fails at them, at least five times in a row. */
@@ -261,7 +290,7 @@ function decodeStandingEngine(value: unknown, label: string): PublicFailingInsta
 
 function decodeIngress(value: unknown, label: string): PublicEngineIngress {
   requireObject(value, label);
-  requireExactKeys(value, label, ["cutSignals", "failedSignals", "known", "stands", "waiting"]);
+  requireExactKeys(value, label, ["cutSignals", "failedSignals", "known", "stands", "unansweredMessages", "unansweredSince", "waiting"]);
   const known = requireBoolean(readOwn(value, "known"), `${label}.known`);
   const items = readOwn(value, "stands");
   if (!Array.isArray(items)) throw new TypeError(`${label}.stands must be an array`);
@@ -271,9 +300,9 @@ function decodeIngress(value: unknown, label: string): PublicEngineIngress {
     const cause = causeOrder.find((one) => one === readOwn(item, "cause"));
     if (cause === undefined) throw new TypeError(`${at}.cause is not public`);
     if (cause === EngineStandCause.InstanceSilent) {
-      requireExactKeys(item, at, ["cause", "instance", "others", "since"]);
+      requireExactKeys(item, at, ["cause", "instance", "message", "others", "since"]);
       return { cause, since: decodeCanonicalUtcInstant(readOwn(item, "since"), `${at}.since`), instance: decodeNamed(readOwn(item, "instance"), `${at}.instance`),
-        others: requireNonnegativeSafeInteger(readOwn(item, "others"), `${at}.others`) };
+        others: requireNonnegativeSafeInteger(readOwn(item, "others"), `${at}.others`), message: decodeToldMessage(readOwn(item, "message"), `${at}.message`) };
     }
     requireExactKeys(item, at, ["cause", "since"]);
     return { cause, since: decodeSince(readOwn(item, "since"), at) };
@@ -287,11 +316,49 @@ function decodeIngress(value: unknown, label: string): PublicEngineIngress {
   if (!Array.isArray(failures)) throw new TypeError(`${label}.failedSignals must be an array`);
   const failedSignals = Array.from(failures, (item: unknown, index) => decodeFailedSignal(item, `${label}.failedSignals[${index}]`));
   if (failedSignals.some(({ last }, index) => index > 0 && failedSignals[index - 1]!.last < last)) throw new TypeError(`${label}.failedSignals must begin with the last one`);
-  if (!known && (stands.length > 0 || waiting !== null || cutSignals.length > 0 || failedSignals.length > 0)) throw new TypeError(`${label} tells what it does not know`);
+  const unansweredMessages = decodeUnansweredMessages(readOwn(value, "unansweredMessages"), `${label}.unansweredMessages`);
+  const unansweredSince = decodeInstantOrNull(readOwn(value, "unansweredSince"), `${label}.unansweredSince`);
+  if (unansweredSince === null && unansweredMessages.length > 0) throw new TypeError(`${label}.unansweredMessages must tell since when they are counted`);
+  if (!known && (stands.length > 0 || waiting !== null || cutSignals.length > 0 || failedSignals.length > 0 || unansweredSince !== null)) throw new TypeError(`${label} tells what it does not know`);
   if (stands.some(({ cause }, index) => index > 0 && causeOrder.indexOf(stands[index - 1]!.cause) >= causeOrder.indexOf(cause))) {
     throw new TypeError(`${label}.stands must be in canonical strict order`);
   }
-  return { known, stands, waiting, cutSignals, failedSignals };
+  return { known, stands, waiting, cutSignals, failedSignals, unansweredMessages, unansweredSince };
+}
+
+function decodeUnansweredMessages(value: unknown, label: string): PublicEngineIngress["unansweredMessages"] {
+  if (!Array.isArray(value) || value.length > unansweredMessagesShown) throw new TypeError(`${label} must be an array of at most ${unansweredMessagesShown}`);
+  const lines = Array.from(value, (item: unknown, index) => decodeUnansweredMessage(item, `${label}[${index}]`));
+  if (lines.some(({ last }, index) => index > 0 && lines[index - 1]!.last < last)) throw new TypeError(`${label} must begin with the last one`);
+  return lines;
+}
+
+function decodeUnansweredMessage(value: unknown, label: string): PublicUnansweredMessage {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["answered", "first", "instance", "last", "messageId", "process", "refused"]);
+  const [first, last] = [decodeCanonicalUtcInstant(readOwn(value, "first"), `${label}.first`), decodeCanonicalUtcInstant(readOwn(value, "last"), `${label}.last`)];
+  if (last < first) throw new TypeError(`${label}.last must not be before its first`);
+  const answered = decodeInstantOrNull(readOwn(value, "answered"), `${label}.answered`);
+  if (answered !== null && answered < last) throw new TypeError(`${label}.answered must not be before its last`);
+  return {
+    instance: decodeNamed(readOwn(value, "instance"), `${label}.instance`), process: decodeProcessVersion(readOwn(value, "process"), `${label}.process`),
+    messageId: decodeMessageId(readOwn(value, "messageId"), `${label}.messageId`), refused: requirePositiveSafeInteger(readOwn(value, "refused"), `${label}.refused`), first, last, answered,
+  };
+}
+
+function decodeToldMessage(value: unknown, label: string): PublicToldMessage | null {
+  if (value === null) return null;
+  requireObject(value, label);
+  requireExactKeys(value, label, ["messageId", "process"]);
+  return { process: decodeProcessVersion(readOwn(value, "process"), `${label}.process`), messageId: decodeMessageId(readOwn(value, "messageId"), `${label}.messageId`) };
+}
+
+function decodeMessageId(value: unknown, label: string): string | null {
+  return value === null ? null : requireString(value, label);
+}
+
+function decodeInstantOrNull(value: unknown, label: string): string | null {
+  return value === null ? null : decodeCanonicalUtcInstant(value, label);
 }
 
 function decodeWaitingRoom(value: unknown, label: string): PublicWaitingRoom {
@@ -394,5 +461,5 @@ function decodeStanding(value: object, label: string): Pick<PublicFailingInstanc
 }
 
 function decodeSince(value: unknown, label: string): string | null {
-  return value === null ? null : decodeCanonicalUtcInstant(value, `${label}.since`);
+  return decodeInstantOrNull(value, `${label}.since`);
 }

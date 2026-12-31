@@ -13,8 +13,10 @@ const instance = (processInstanceId: string) => ({
     source: { kind: "bpmnSource" as const, id: "process.bpmn", sha256: "a".repeat(64), byteLength: 42, declaredEncoding: null, decodedAs: "UTF-8" as const },
   },
 });
-const going = { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [] };
+const going = { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSinceEpochMs: null };
 const goesOn = { parts: [], more: false, ingress: going };
+/** The same as the public answer tells it. */
+const quiet = { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [], unansweredMessages: [], unansweredSince: null };
 const failing = (processInstanceId: string, sinceEpochMs: number | null) => ({ processInstanceId, reason: "failed" as const, sinceEpochMs });
 
 /** The routes over an engine that answers `reading` and a platform that knows `known`, by whether its start is confirmed. */
@@ -53,7 +55,7 @@ test("the operations group reads the instances the longest waiting first, a star
     ],
     unnamed: 2,
     more: true,
-    engine: goesOn,
+    engine: { ...goesOn, ingress: quiet },
   } });
   assert.equal(reports.length, 1, "the unreadable row is reported");
 });
@@ -63,7 +65,7 @@ test("the engine's own parts are told by kind and reason, with their number and 
   const { ask } = platform(async () => ({ instances: [], more: false, engine: { more: true, ingress: { ...going, stands: [{ cause: "stepWaits", sinceEpochMs: 5_000 }] }, parts: [
     part("keyShard", null), part("keyShard", 2_000), part("registryShard", null), part("keyShard", 1_000), part("keyShard", 3_000, "otherRelease"), part("ingress", 4_000),
   ] } }));
-  assert.deepEqual((await ask()).body, { instances: [], unnamed: 0, more: false, engine: { more: true, ingress: { ...going, stands: [{ cause: "stepWaits", since: "1970-01-01T00:00:05.000Z" }] }, parts: [
+  assert.deepEqual((await ask()).body, { instances: [], unnamed: 0, more: false, engine: { more: true, ingress: { ...quiet, stands: [{ cause: "stepWaits", since: "1970-01-01T00:00:05.000Z" }] }, parts: [
     { part: "ingress", reason: "failed", count: 1, since: "1970-01-01T00:00:04.000Z" },
     { part: "registryShard", reason: "failed", count: 1, since: null },
     { part: "keyShard", reason: "failed", count: 3, since: "1970-01-01T00:00:01.000Z" },
@@ -72,12 +74,13 @@ test("the engine's own parts are told by kind and reason, with their number and 
 });
 
 test("an instance that does not answer the engine is named where the platform knows it, with how many more", async () => {
-  const silent = (processInstanceId: string | null) => ({ cause: "instanceSilent" as const, sinceEpochMs: 5_000, processInstanceId, others: 3 });
+  const silent = (told: string | null) => ({ cause: "instanceSilent" as const, sinceEpochMs: 5_000, processInstanceId: told, others: 3, message: told === null ? null : { deploymentId: 7, messageId: "Message_Paid" } });
   for (const [told, named, reported] of [["waits", instance("waits"), 0], ["foreign", null, 0], [null, null, 0], ["damaged", null, 1]] as const) {
     const { ask, reports } = platform(async () => ({ instances: [], more: false, engine: { ...goesOn, ingress: { ...going, stands: [silent(told), { cause: "stepWaits", sinceEpochMs: 5_000 }] } } }),
-      { waits: true, damaged: "unreadable" });
+      { waits: true, damaged: "unreadable" }, true, async (deploymentId) => ({ processId: "Order", version: deploymentId - 4 }));
     const { engine } = (await ask()).body as { engine: { ingress: { stands: object } } };
-    assert.deepEqual(engine.ingress.stands, [{ cause: "instanceSilent", since: "1970-01-01T00:00:05.000Z", instance: named, others: 3 }, { cause: "stepWaits", since: "1970-01-01T00:00:05.000Z" }]);
+    assert.deepEqual(engine.ingress.stands, [{ cause: "instanceSilent", since: "1970-01-01T00:00:05.000Z", instance: named, others: 3,
+      message: told === null ? null : { process: { processId: "Order", version: 3 }, messageId: "Message_Paid" } }, { cause: "stepWaits", since: "1970-01-01T00:00:05.000Z" }]);
     assert.equal(reports.length, reported);
   }
 });
@@ -90,7 +93,7 @@ test("a Signal that left waiting instances out is told the last one first, with 
   ] } } }), { thrower: true, damaged: "unreadable", start: false });
   const { engine } = (await ask()).body as { engine: { ingress: object } };
   const told = (seconds: number, sender: object | null, reached: number) => ({ at: `1970-01-01T00:00:0${seconds}.000Z`, instance: sender, reached });
-  assert.deepEqual(engine.ingress, { ...going, waiting, cutSignals: [
+  assert.deepEqual(engine.ingress, { ...quiet, waiting, cutSignals: [
     told(3, null, 3), told(3, null, 2), told(2, instance("start"), 5), told(2, null, 4), told(1, instance("thrower"), 1),
   ] });
   assert.equal(reports.length, 1, "the unreadable row is reported");
@@ -128,6 +131,27 @@ test("a line whose clock stepped back, or whose version the engine does not tell
   assert.deepEqual(told.map(({ process, last }) => [process, Date.parse(last)]), [
     [null, 7_000], [{ processId: "Shipping", version: 2 }, 6_000], [null, 5_800], [{ processId: "Shipping", version: 2 }, 5_500], [{ processId: "Shipping", version: 3 }, 5_000]]);
   assert.deepEqual([asked.toSorted(), reports.length], [[7, 8, 9], 1], "each version once, and a lost one not at all");
+});
+
+test("a Message refused for an instance that did not answer is told the last one first, and an instance or a version that nobody can tell costs its line nothing else", async () => {
+  const line = (processInstanceId: string | null, deploymentId: number | null, lastEpochMs: number, over: object = {}) =>
+    ({ processInstanceId, deploymentId, messageId: "Message_Paid", refused: 4, firstEpochMs: 2_000, lastEpochMs, answeredEpochMs: null, ...over });
+  const { ask, reports } = platform(async () => ({ instances: [], more: false, engine: { ...goesOn, ingress: { ...going, unansweredSinceEpochMs: 1_000, unansweredMessages: [
+    line("waits", 7, 1_500, { answeredEpochMs: 1_000 }), line("waits", 9, 3_000, { messageId: null }), line("damaged", 7, 4_000), line(null, null, 5_000, { answeredEpochMs: 6_000 }),
+  ] } } }), { waits: true, damaged: "unreadable" }, true, async (deploymentId) => {
+    if (deploymentId === 9) throw new Error("private Workflow detail");
+    return { processId: "Order", version: deploymentId - 4 };
+  });
+  const { status, body } = await ask();
+  assert.equal(status, 200, JSON.stringify(body));
+  const { unansweredMessages, unansweredSince } = (body as { engine: { ingress: { unansweredMessages: object; unansweredSince: string } } }).engine.ingress;
+  const at = (seconds: number) => `1970-01-01T00:00:0${seconds}.000Z`;
+  const told = { process: { processId: "Order", version: 3 }, messageId: "Message_Paid", refused: 4, first: at(2), answered: null };
+  assert.deepEqual([unansweredSince, unansweredMessages], [at(1), [
+    { ...told, instance: null, process: null, last: at(5), answered: at(6) }, { ...told, instance: null, last: at(4) },
+    { ...told, instance: instance("waits"), process: null, messageId: null, last: at(3) }, { ...told, instance: instance("waits"), last: at(2), answered: at(2) },
+  ]], "a clock that was set back costs a line its later time alone");
+  assert.equal(reports.length, 2, "the unreadable row and the version are reported");
 });
 
 test("nobody else is told, and the engine is not asked for them", async () => {
@@ -168,5 +192,5 @@ test("the route takes a plain GET alone", async () => {
   const { ask } = platform(async () => ({ instances: [], more: false, engine: goesOn }));
   assert.equal((await ask({ method: "POST" })).status, 405);
   assert.equal((await ask(undefined, `${address}?all=1`)).status, 400);
-  assert.deepEqual(await ask(), { status: 200, body: { instances: [], unnamed: 0, more: false, engine: goesOn } });
+  assert.deepEqual(await ask(), { status: 200, body: { instances: [], unnamed: 0, more: false, engine: { ...goesOn, ingress: quiet } } });
 });

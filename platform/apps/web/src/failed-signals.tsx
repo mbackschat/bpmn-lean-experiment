@@ -6,7 +6,7 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import styles from "./failing-instances.module.css";
 import type { FailingInstancesView } from "./failing-instances.tsx";
 import { keyBeforeWait, waitWithoutKey } from "./message-key-texts.ts";
-import { NamedInstance, isSignalShown } from "./named-instance.tsx";
+import { Instant, NamedInstance, ProcessVersion, isSignalShown } from "./named-instance.tsx";
 import { tooMuchForScriptText } from "./script-end-texts.ts";
 
 type OpenInstance = (processInstanceId: string) => void;
@@ -142,14 +142,6 @@ function FailedReceiver({ line: { elementId, process, receiver }, openInstance }
     case "mayStart":
       return "A Process whose version the engine lost may not have been started";
   }
-}
-
-function ProcessVersion({ process: { processId, version } }: Readonly<{ process: NonNullable<PublicFailedSignal["process"]> }>) {
-  return <><code>{processId}</code> version {version}</>;
-}
-
-function Instant({ at }: Readonly<{ at: string }>) {
-  return <time dateTime={at}>{new Date(at).toLocaleString()}</time>;
 }
 
 export function signalFailureText(reason: SignalFailureReason): string {
