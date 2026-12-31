@@ -15,13 +15,26 @@ export function listedBusinessKeyLines(keys: ListedInstanceBusinessKeys | undefi
   const { businessKey, called } = keys ?? {};
   return [
     ...(businessKey === undefined ? [] : [`Business key · ${businessKey}`]),
-    ...(called === undefined ? [] : [`Called process · ${called.processId} · ${called.businessKey}`]),
+    ...(called === undefined ? [] : [`Matched in called process · ${called.processId} · ${called.businessKey}`]),
   ];
 }
 
-/** What stands in the place of an empty list. A search by a key cannot find an instance that is there but was started without one being kept. */
-export function nothingFoundText({ businessKey, processInstanceId, processId, version, sourceSha256 }: ProcessInstanceSearchRequest): string {
-  if (businessKey === undefined) return "No process instances match these filters.";
+/** What stands beside the field, before anybody searches. */
+export const businessKeySearchHelpText = "Enter the full key. Uppercase and lowercase letters matter.";
+
+/** What stands in the place of an empty list, and why a search by a key may miss an instance that is there. */
+export function nothingFound({ businessKey, processInstanceId, processId, version, sourceSha256 }: ProcessInstanceSearchRequest): Readonly<{ sentences: readonly string[]; reasons: readonly string[] }> {
+  if (businessKey === undefined) return { sentences: ["No process instances match these filters."], reasons: [] };
   const others = [processInstanceId, processId, version, sourceSha256].some((filter) => filter !== undefined);
-  return `No process instance has exactly this business key${others ? " and matches the other filters" : ""}. Capital and small letters count. Process instances started before the update have no business key here. That of a called process is found once the platform has read the steps of its instance.`;
+  return {
+    sentences: [
+      `No matches found for this business key${others ? " and the other filters" : ""}.`,
+      ...(processId === undefined ? [] : ["Process ID applies to the starting process. Try clearing it."]),
+    ],
+    reasons: [
+      "Keys from called processes appear after the platform reads their steps.",
+      "Instances started before the update have no searchable business key here.",
+      "A key that ends in “…” in the task list is cut there. Search for the full key.",
+    ],
+  };
 }

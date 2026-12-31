@@ -58,6 +58,7 @@ const panelModule = await import(
   `data:text/javascript;base64,${Buffer.from(runnablePanel).toString("base64")}`
 ) as Readonly<{
   ProcessInstanceSearchPanel: ComponentType<ProcessInstanceSearchPanelProps>;
+  NothingFound: ComponentType<Readonly<{ request: Readonly<{ processId?: string; businessKey?: string }> }>>;
   ProcessInstanceSearchTable: ComponentType<Readonly<{
     instances: ReadonlyArray<PublicProcessInstanceIdentity>;
     takenUp?: ReadonlySet<string>;
@@ -75,6 +76,7 @@ const panelModule = await import(
   }>): unknown;
 }>;
 const {
+  NothingFound,
   ProcessInstanceSearchPanel,
   ProcessInstanceSearchTable,
   processInstanceSearchRequest,
@@ -219,8 +221,15 @@ test("shows the business keys of an instance beneath its ID, and none for one wi
     instances: [instance, { ...instance, processInstanceId: "instance-41" }],
     keys: new Map([["instance-41", { processInstanceId: "instance-41", businessKey: "4711", called: { processId: "Items", businessKey: "4711-2" } }]]),
   }));
-  assert.match(html, /<code>instance-41<\/code><p[^>]*>Business key · 4711<\/p><p[^>]*>Called process · Items · 4711-2<\/p>/u);
+  assert.match(html, /<code>instance-41<\/code><p[^>]*>Business key · 4711<\/p><p[^>]*>Matched in called process · Items · 4711-2<\/p>/u);
   assert.equal(html.match(/Business key/gu)?.length, 1);
+});
+
+test("an empty answer to a search by a key gives the reasons below a heading, and one to other filters none", () => {
+  const shown = (request: Readonly<{ processId?: string; businessKey?: string }>) => renderToStaticMarkup(createElement(NothingFound, { request }));
+  assert.match(shown({ businessKey: "4711", processId: "Items" }),
+    /<p>No matches found for this business key and the other filters\.<\/p><p>Process ID applies [^<]*<\/p><h3>Why a match might be missing<\/h3><ul><li>/u);
+  assert.doesNotMatch(shown({ processId: "Items" }), /<h3>|<li>/u);
 });
 
 test("makes each exact public identity an instance-detail selection", () => {

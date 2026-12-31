@@ -28,7 +28,6 @@ export type DefinitionStartPanelProps = Readonly<{
   onOpenInstance?: (instance: PublicProcessInstanceIdentity, found: boolean) => void;
 }>;
 
-/** Who sees the key belongs beside the field, since nobody can take a key back from an instance. */
 export function DefinitionStartPanel({
   api,
   attempts,
