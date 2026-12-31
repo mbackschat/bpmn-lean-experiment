@@ -85,6 +85,16 @@ test("tells a host that does not answer beside the tasks of the others, and know
   assert.equal(await service.findVisibleTask(absent), null);
 });
 
+test("counts an open instance whose own registration is damaged without a name, and knows no absent task to be absent", async () => {
+  const reported: Error[] = [];
+  const service = createService({ "host-a": { status: "open", openUserTasks: [] }, "host-b": { status: "open", openUserTasks: [] } }, { damaged: ["host-c"], reported });
+  for (const snapshot of [await service.listTasks(), await service.listTasks()]) {
+    assert.deepEqual(snapshot.unread?.causes.map(({ cause, processInstances }) => [cause, processInstances]), [["unreadable", 1]]);
+  }
+  await assert.rejects(service.findVisibleTask({ processInstanceId: "called", elementId: "Task", activation: 0 }), WorkTaskNotFoundError);
+  assert.deepEqual(reported.map((failure) => [(failure as DiagnosedFailure).diagnosis, (failure as DiagnosedFailure).processInstanceId]), [[FailureDiagnosis.OpenTasksUnreadable, "host-c"]]);
+});
+
 test("reports the instance whose tasks could not be read once and keeps the cause", async () => {
   const unnamed = openTask("Review", "reviewers", 1);
   const reported: DiagnosedFailure[] = [];
@@ -474,6 +484,8 @@ type ServiceOptions = Readonly<{
   observe?: (hostingProcessInstanceId: string) => Promise<WorkObservation>;
   hasKnownEnd?: (processInstanceId: string) => Promise<boolean>;
   unrecorded?: boolean;
+  /** The IDs of open instances whose own registration cannot be read. */
+  damaged?: readonly string[];
   /** The element whose tasks demo-user has claimed. */
   claimedElement?: string;
 }>;
@@ -490,6 +502,7 @@ function createService(
         const from = open.findIndex(({ instance }) => instance.processInstanceId === after?.instance.processInstanceId) + 1;
         return structuredClone(open.slice(from, from + limit));
       },
+      listUnreadable: async () => (options.damaged ?? []).map((processInstanceId) => ({ processInstanceId, cause: new Error("cut") })),
       getProcessRegistration: async (id) => structuredClone(registrations.find(({ instance }) => instance.processInstanceId === id) ?? null),
       recordObservation: options.recordObservation ?? (async () => undefined),
       getClaim: async ({ taskId }) => taskId.elementId === options.claimedElement

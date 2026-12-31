@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 
-import { proveRestartPreservesWork, restartCommands } from "./evaluation-distribution-restart.ts";
+import { backupGuideCommands, blocksMissingFrom, everyPrintedBlock, guide, headingsRunWithCompose, printedBlocks } from "./backup-guide-commands.ts";
+import { proveRestartPreservesWork, restartCommands, restoreCommand } from "./evaluation-distribution-restart.ts";
 import type { RestartProofHost } from "./evaluation-distribution-restart.ts";
 
 type FetchInput = Parameters<typeof fetch>[0];
@@ -175,4 +180,71 @@ test("both stacks restart from what they already have, and never build or pull",
     ["deploy/evaluation/demo", "start"],
   ]);
   assert.throws(() => restartCommands("published"), /launcher/u);
+});
+
+// The lanes that run the guide's commands start seldom or late, so what can be known of them without a server is held here.
+test("a shell can read every command that the backup guide prints, and the walk through those for Compose", async () => {
+  const [shell, ...args] = await restoreCommand();
+  const printed = (await everyPrintedBlock(guide)).filter(({ language }) => language === "sh").map(({ text }) => text);
+  assert.ok(printed.length > 0);
+  for (const script of [args.at(-1)!, ...printed]) {
+    const { status, stderr } = spawnSync(shell!, ["-n", "-c", script], { encoding: "utf8" });
+    assert.deepEqual([status, stderr], [0, ""], script);
+  }
+  // The walk joins the last commands by && to read what they print.
+  assert.deepEqual(await blocksMissingFrom([args.at(-1)!, args.at(-1)!.replaceAll(" && ", "\n")], guide, headingsRunWithCompose), []);
+  await assert.rejects(printedBlocks(guide, "Local mode", "sql"), /prints no command/u);
+  await assert.rejects(backupGuideCommands("No such heading"), /has no heading/u);
+});
+
+test("a block of the guide pasted into a shell that goes on after an error stops at the first one and never says that it worked", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "bpmn-lean-pasted-"));
+  try {
+    const [BACKUPS, bin, log] = [path.join(folder, "backup"), path.join(folder, "bin"), path.join(folder, "log")];
+    await Promise.all([mkdir(BACKUPS), mkdir(bin)]);
+    // Stands for Docker: writes down what it is asked and fails at the words in REFUSED.
+    await writeFile(path.join(bin, "docker"), '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$LOG"\ncase "$*" in *"$REFUSED"*) echo refused >&2; exit 1;; esac\n');
+    await chmod(path.join(bin, "docker"), 0o755);
+    /** What the paste prints and what Docker was asked; the shell itself goes on to the end. */
+    const paste = async (block: string, REFUSED: string): Promise<Readonly<{ output: string; asked: string }>> => {
+      await writeFile(log, "");
+      const { stdout, stderr } = spawnSync("bash", [], {
+        input: `${block}\necho "the shell goes on"\n`, encoding: "utf8",
+        env: { PATH: `${bin}${path.delimiter}${process.env["PATH"] ?? ""}`, LOG: log, REFUSED, BACKUPS, BEFORE: "before_20261231_102619", COPY: path.join(BACKUPS, "platform.dump") },
+      });
+      assert.match(stdout, /^the shell goes on$/mu, stderr);
+      return { output: stdout + stderr, asked: await readFile(log, "utf8") };
+    };
+    const [keep, putBack] = await printedBlocks(guide, "Putting back Product 2's database with Compose");
+
+    const missing = await paste(keep!, "nothing");
+    assert.equal(missing.asked, "", "nothing is touched while the backup is not there");
+    assert.doesNotMatch(missing.output, /is kept/u);
+    await writeFile(path.join(BACKUPS, "platform.dump"), "");
+    assert.equal((await paste(keep!, "nothing")).asked, "", "nor while it is empty");
+    await writeFile(path.join(BACKUPS, "platform.dump"), "a backup");
+
+    const renaming = await paste(keep!, "RENAME TO");
+    assert.match(renaming.asked, /RENAME TO bpmn_platform_before_20261231_102619\n$/u);
+    assert.doesNotMatch(renaming.output, /is kept/u);
+    assert.match((await paste(keep!, "nothing")).output, /^The database that was there is kept\.$/mu);
+
+    const filling = await paste(putBack!, "pg_restore");
+    assert.doesNotMatch(filling.asked, /ANALYZE/u);
+    assert.doesNotMatch(filling.output, /is put back/u);
+
+    const [keepTemporal] = await printedBlocks(guide, "Putting back Temporal with Compose");
+    const temporal = await paste(keepTemporal!, "nothing");
+    assert.equal(temporal.asked, "", "the engine's state stays where it is while its backup is not there");
+    assert.doesNotMatch(temporal.output, /is kept/u);
+
+    const checkout = path.join(folder, "checkout");
+    await mkdir(checkout);
+    const [shell, ...args] = await restoreCommand();
+    const walk = spawnSync(shell!, args, { cwd: checkout, encoding: "utf8", env: { PATH: `${bin}${path.delimiter}${process.env["PATH"] ?? ""}`, LOG: log, REFUSED: "pg_dump" } });
+    assert.notEqual(walk.status, 0);
+    assert.match(walk.stderr, /^The walk stopped in: the backup$/mu);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 });

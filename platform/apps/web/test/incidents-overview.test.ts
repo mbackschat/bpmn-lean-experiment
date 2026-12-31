@@ -22,7 +22,7 @@ const engine = { parts: [], more: false, ingress: { known: true, stands: [], wai
 const failing = { instances: [{ instance, start: false, reason: "failed", since: null }], unnamed: 0, more: false, engine };
 
 const render = (over: object): string => renderToStaticMarkup(createElement(IncidentsOverview, {
-  find: undefined, onFind: () => undefined, result: null, incidents: [], unsupported: [], held: [], untaken: null, unread: null, aged: null, lostRecords: null, lostTaskRecords: null, omitted: {}, notReadSinceMs: null, failing: { ...failing, instances: [] }, losses: whole, stopped: null, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
+  find: undefined, onFind: () => undefined, result: null, incidents: [], unsupported: [], held: [], untaken: null, unread: null, aged: null, lostRecords: null, lostTaskRecords: null, omitted: {}, notReadSinceMs: null, oldSinceMs: null, failing: { ...failing, instances: [] }, losses: whole, stopped: null, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
   heading: { current: null }, releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined },
   onSelect: () => undefined, rowRef: () => ({ current: null }), ...over,
 })).replaceAll("<!-- -->", "");
@@ -207,6 +207,9 @@ test("reading the page again adds only the note that takes no room", () => {
     assert.equal(again.replace(note, ""), render({ incidents, failing, loading: false, shown: true }));
   }
   assert.doesNotMatch(render({ loading: true, shown: false }), note);
+  const old = render({ incidents: [incident], loading: true, oldSinceMs: Date.UTC(2026, 11, 28, 12) });
+  assert.match(old, /_note_[^"]*" role="status">This list is from <time dateTime="2026-12-28T12:00:00\.000Z">[^<]*<\/time>\. It is being read again…<\/p>/iu);
+  assert.doesNotMatch(old, note, "one note at a time");
 });
 
 test("a list says how old it is and how much of it is shown, and an old empty one is not called empty now", () => {
@@ -215,7 +218,7 @@ test("a list says how old it is and how much of it is shown, and an old empty on
   assert.match(listed, /3 of 512 open Process instances were read some time ago, the oldest at <time/u);
   assert.match(listed, /1 of 42 incidents are shown\./u);
   assert.doesNotMatch(listed, /held steps are shown|role="(?:status|alert)"|checked by itself/u);
-  assert.match(render({ incidents: [incident], askedSinceEpochMs: 1_798_372_800_000 }), /<table.*<p>This list follows the changes that the engine reports\. Every Process instance behind it was last checked by itself at <time/su);
+  assert.match(render({ incidents: [incident], askedSinceEpochMs: 1_798_372_800_000 }), /<table.*<p>Every Process instance behind this list was checked by itself at <time [^>]*>[^<]*<\/time> or later\./su);
   const silent = render({ aged: { ...aged, nothingReadSinceEpochMs: 1_798_372_820_000 } });
   assert.match(silent, /role="status">Nothing has been read from the engine since <time/u);
   assert.match(silent, /There were no incidents then\./u);

@@ -19,10 +19,9 @@ Navigation uses TanStack Router hash URLs, for example `/#/definitions?process=P
 
 ## Run locally
 
-Start the platform API and the web development server in separate terminals:
+Bring Temporal, the engine Worker and the server up with [the quick start](../server/README.md#quick-start), whose step 1 also builds the packages that these pages need. The server then shows the pages as they were built. To see a change at once, start the web development server beside the three, in the root directory of the checkout, and open the address it prints:
 
 ```sh
-./scripts/pnpm.sh run platform:serve
 ./scripts/pnpm.sh --filter @bpmn-lean/platform-web exec vite --host 127.0.0.1
 ```
 

@@ -138,6 +138,7 @@ for (const failure of [
     const alert = page.getByRole("alert");
     await expect(alert).toHaveText("Process metrics are unavailable.");
     await expect(alert).toBeFocused();
+    await expect(page.getByText("The exact definition was not found.", { exact: true })).toHaveCount(failure === FlowNodeMetricsFixtureFailure.NotFound ? 1 : 0);
     await expect(page.getByRole("table", { name: "Process metric values" })).toHaveCount(0);
     await expect(page.locator(".bpmn-platform-metric-badge")).toHaveCount(0);
   });
@@ -156,6 +157,21 @@ test("Process metrics Retry is keyboard reachable and loads only the retried exa
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Process metrics" })).toBeFocused();
   await expect(page.getByText("7 Process instances", { exact: true })).toBeVisible();
+});
+
+test("Process metrics stay on a return at which nothing can be read, and another version shows none of them", async ({ page }) => {
+  await installFlowNodeMetricsFixtures(page);
+  await openMetrics(page);
+  await page.getByRole("tab", { name: "Process instances", exact: true }).click();
+  await expect(page.getByRole("table", { name: "Process metric values" })).toHaveCount(0);
+  await page.route("**/api/v1/definitions/**/flow-node-metrics", (route) => route.abort());
+  await page.getByRole("tab", { name: "Process metrics", exact: true }).click();
+  await expect(page.locator('[data-ui="not-read-again"]')).toContainText("This set of metrics could not be read again since", { timeout: 15_000 });
+  await expect(page.getByText("8 Process instances", { exact: true })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await versionPicker(page).selectOption("7");
+  await expect(page.getByRole("alert")).toHaveText("Process metrics are unavailable.");
+  await expect(page.getByRole("table", { name: "Process metric values" })).toHaveCount(0);
 });
 
 test("Process metrics discards delayed old-version and abandoned-tab responses", async ({ page }) => {

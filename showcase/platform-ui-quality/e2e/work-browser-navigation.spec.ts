@@ -141,9 +141,7 @@ function workUrl(key: string): string {
 }
 
 function taskKey(page: Page): string | null {
-  const raw = new URLSearchParams(new URL(page.url()).hash.split("?")[1]).get("task");
-  if (raw === null) return null;
-  return JSON.parse(raw) as string;
+  return new URLSearchParams(new URL(page.url()).hash.split("?")[1]).get("task");
 }
 
 function recordMutations(page: Page): { method: string; url: string; body: string | null }[] {

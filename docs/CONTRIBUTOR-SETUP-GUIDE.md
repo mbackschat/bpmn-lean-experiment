@@ -47,6 +47,8 @@ Product 2 shared-persistence work has a separate opt-in PostgreSQL 18 lane. On m
 
 ## Evaluation distribution
 
+To run the product without Docker, follow the [quick start of the local mode](../platform/apps/server/README.md#quick-start).
+
 The explicit evaluation path requires Docker Engine with Compose v2. It does not require a host PostgreSQL or Temporal installation and is not part of ordinary contributor verification. Set it up once with [the commands of the README](../README.md#evaluate-the-current-kernel), which build it, register its Namespace and create the engine's population. From then on, start the complete shared platform and Product 1 Worker with:
 
 ```sh

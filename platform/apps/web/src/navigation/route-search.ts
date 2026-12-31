@@ -1,3 +1,18 @@
+import { parseSearchWith, stringifySearchWith } from "@tanstack/react-router";
+
+/** A text in quotation marks as JSON writes it, which only a text that itself begins with one needs. */
+function quotedText(text: string): unknown {
+  if (!text.startsWith('"')) throw new SyntaxError("The text has no quotation marks.");
+  return JSON.parse(text);
+}
+
+/**
+ * How the address holds a page's selection: each text as it is. The router's own reading takes a text for JSON, by which an order
+ * number that somebody types into the address becomes a number, and a long one another number.
+ */
+export const parseAddressSearch = parseSearchWith(quotedText);
+export const stringifyAddressSearch = stringifySearchWith(JSON.stringify, quotedText);
+
 export type WorkSearch = Readonly<{
   task?: string;
   view?: "form" | "diagram" | "details";
@@ -72,8 +87,10 @@ export function validateOperationsSearch(input: Record<string, unknown>): Operat
   };
 }
 
+/** The router reads `4711` and `true` as a number and a truth value, but only where these are written just like the text. */
 function textField<Key extends string>(input: Record<string, unknown>, key: Key): Partial<Record<Key, string>> {
-  const value = input[key];
+  const given = input[key];
+  const value = typeof given === "number" || typeof given === "boolean" ? String(given) : given;
   return typeof value === "string" && value.length > 0 && value.length <= 4096
     ? { [key]: value } as Record<Key, string> : {};
 }

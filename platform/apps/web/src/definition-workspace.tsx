@@ -28,6 +28,7 @@ import { MessageStartPublicationPanel } from "./message-start-publication-panel"
 import type { DefinitionSearch, WorkspaceNavigation } from "./navigation/route-search.ts";
 import { ProcessDescriptionLink } from "./process-description-link.tsx";
 import { RefreshNote } from "./refresh-note.tsx";
+import { NotReadAgain, OldReading } from "./unread-instances.tsx";
 import { choiceText, notStartedAsChosenText, sourceText, stateText, zonedDate } from "./timer-start-texts.ts";
 import styles from "./definition-workspace.module.css";
 
@@ -41,6 +42,10 @@ export type DefinitionWorkspaceProps = Readonly<{
   timerChoice: TimerStartWish | null;
   error: string | null;
   loading: boolean;
+  /** Since when the lists could not be read again, `null` where that is not to be told. */
+  notReadSinceMs: number | null;
+  /** Since when they are as they are, where that is long ago and they are being read again. */
+  oldSinceMs: number | null;
   messageStartPublicationApi: MessageStartPublicationApiClient;
   onDeploy: (event: FormEvent<HTMLFormElement>) => Promise<boolean>;
   onOpenDefinition: (definition: DeployedDefinitionVersion) => Promise<void>;
@@ -62,6 +67,8 @@ export function DefinitionWorkspace({
   timerChoice,
   error,
   loading,
+  notReadSinceMs,
+  oldSinceMs,
   messageStartPublicationApi,
   onDeploy,
   onOpenDefinition,
@@ -177,9 +184,11 @@ export function DefinitionWorkspace({
         </form>
       </ModalDialog>
       {error === null || deployOpen ? null : <p className={styles.error} role="alert">{error}</p>}
+      <NotReadAgain sinceMs={notReadSinceMs} what="The list of definitions and versions"> Later versions may be missing.</NotReadAgain>
       {!loading ? null
         : selected === null ? <p className={styles.loading} role="status">Refreshing definitions…</p>
-          : <RefreshNote>Refreshing definitions…</RefreshNote>}
+          : oldSinceMs === null ? <RefreshNote>Refreshing definitions…</RefreshNote>
+            : <OldReading sinceMs={oldSinceMs} what="The list of definitions and versions" />}
       {deployOpen ? null : <DeploymentResult result={deployment} timerChoice={timerChoice} />}
       {selected === null ? (
         <section className={styles.empty}>
@@ -428,6 +437,8 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
       return <>Task <code>{element}</code>: {claimHindrances[detail] ?? `its ${detail} is not supported`}, so nobody can claim it in Tasks. {unclaimedTaskText}</>;
     case "platform.taskPerhapsNotClaimable":
       return <>Task <code>{element}</code>: {claimHindrances[detail] ?? `its ${detail} is not supported`} if an expression says so as the task opens, and then nobody can claim it in Tasks. {unclaimedTaskText}</>;
+    case "platform.entryNotKept":
+      return <>Task <code>{element}</code>: {detail}</>;
     case "reader.valueListIgnored":
       return <>Task <code>{element}</code>: its decision has a list of allowed values, first at <code>{detail}</code>. The list is not checked, by CIB Seven or by this engine: a value outside it is compared with the rules like any other.</>;
     case "reader.outputCollectionIgnored":
@@ -440,6 +451,8 @@ function noticeSentence({ code, element, detail }: DeploymentNotice) {
       return <>Step <code>{element}</code>: the retry cycle <code>{detail}</code> is ignored, by CIB Seven and by this engine, because the step, or the loop where the cycle stands, is not asynchronous. Work of this step that fails is run three times in all, without the pauses of the cycle, and is then shown as an incident. For the cycle to count, write <code>camunda:asyncBefore="true"</code> at the step or the loop, where the cycle stands.</>;
     case "reader.retryCycleNotInside":
       return <>Step <code>{element}</code>: the retry cycle <code>{detail}</code> is ignored, by CIB Seven and by this engine. It does not count for the steps inside or in the called Process. Write it at each of those steps that may fail, together with <code>camunda:asyncBefore="true"</code>.</>;
+    case "reader.retryCycleOwnJobOnly":
+      return <>Step <code>{element}</code>: the retry cycle <code>{detail}</code> counts here only for entering or leaving the step, not for work inside it or in the called Process. In CIB Seven it also counts for a step inside that runs before the next wait and before the next asynchronous continuation, if the outer step has an asynchronous start. Write the cycle at each of those steps that may fail as well, together with <code>camunda:asyncBefore="true"</code>.</>;
     default:
       return <>Element <code>{element}</code>: the engine reported a notice this page cannot explain, <code>{code}</code> about <code>{detail}</code>.</>;
   }

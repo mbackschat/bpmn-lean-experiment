@@ -109,9 +109,11 @@ test("what the ingress needs to answer them has the engine's queue: it schedules
 async function asked(name: Name, taskQueue: string, closed = false) {
   const updates: (readonly [ingress: boolean, update: string])[] = [];
   const started: string[] = [];
+  let [isBound, sentBound] = [false, false];
   const refused = closed ? new WorkflowNotFoundError("workflow execution already completed", "closed", undefined) : new Error("asked");
   const send = (workflowId: string, { name: update }: { readonly name: string }): never => {
     updates.push([workflowId === populationIngressWorkflowId("p"), update]);
+    sentBound ||= isBound;
     throw refused;
   };
   type Start = { readonly startWorkflowOperation: { readonly options: { readonly workflowId: string; readonly taskQueue: string } } };
@@ -128,19 +130,30 @@ async function asked(name: Name, taskQueue: string, closed = false) {
       throw refused;
     },
   }, async () => { throw refused; });
-  const client = { ...describes(() => 5), withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(), workflow } as unknown as Client;
+  const client = { ...describes(() => 5), withAbortSignal: <R>(_signal: AbortSignal, call: () => Promise<R>): Promise<R> => call(),
+    withDeadline: async <R>(_until: number, call: () => Promise<R>): Promise<R> => {
+      isBound = true;
+      try {
+        return await call();
+      } finally {
+        isBound = false;
+      }
+    }, workflow } as unknown as Client;
   await new MockActivityEnvironment({ taskQueue }, { client }).run(createPopulationActivities()[name] as (request: unknown) => Promise<unknown>, requests[name])
     .catch(() => undefined);
-  return { updates, started };
+  return { updates, started, sentBound };
 }
 
 test("each Activity that is run sends what its code was read to send", async () => {
+  const bound: Name[] = [];
   for (const name of names) {
-    const { updates } = await asked(name, "q");
+    const { updates, sentBound } = await asked(name, "q");
+    if (sentBound) bound.push(name);
     const known = defined.filter(({ constant }) => sends.get(name)!.includes(constant)).map((update) => [ingressUpdates.includes(update), update.name]);
     assert.equal(updates.length, Math.min(1, known.length), name);
     for (const update of updates) assert.ok(known.some((other) => other[0] === update[0] && other[1] === update[1]), `${name} sent ${update[1]}`);
   }
+  assert.deepEqual(bound, ["wakePopulationEmit"], "a wake alone ends before Temporal gives it up");
 });
 
 test("every Workflow an Activity starts runs on the engine's queue, whichever queue the Activity has", async () => {

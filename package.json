@@ -119,6 +119,7 @@
     "test:platform-postgresql": "pnpm build:platform-postgresql && pnpm check:platform-postgresql-harness-types && pnpm test:platform-postgresql:built",
     "test:platform-postgresql:built": "pnpm --filter @bpmn-lean/platform-postgresql-runtime exec node test/run-platform-postgresql-suites.ts",
     "test:restore:hosted:built": "pnpm --filter @bpmn-lean/showcase-m4-incident-operations run test:restore:hosted:built",
+    "test:backup-guide:hosted:built": "pnpm --filter @bpmn-lean/showcase-m4-incident-operations run test:backup-guide:hosted:built",
     "test:calls:hosted:built": "pnpm --filter @bpmn-lean/showcase-m4-incident-operations run test:calls:hosted:built",
     "test:lists:hosted:built": "pnpm --filter @bpmn-lean/showcase-m4-incident-operations run test:lists:hosted:built",
     "test:platform-postgresql:local": "./scripts/with-postgresql-18.sh ./scripts/pnpm.sh test:platform-postgresql",

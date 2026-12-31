@@ -632,6 +632,47 @@ test("the inbox looks again five seconds after each answer while it is seen, and
   page.leave();
 });
 
+test("tasks that are minutes old are told so while the list is read, and as not read again from the first failure", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.UTC(2026, 11, 28, 12) });
+  const browser = visibleBrowser(t);
+  let next: Promise<void> | null = null;
+  let isAway = false;
+  const api = { ...inertApi(), listTasks: async () => {
+    await next;
+    if (isAway) throw new Error("The current Work snapshot is unavailable.");
+    return { tasks: [task] };
+  } };
+  const client = createQueryClient();
+  const draw = () => pageOf(() => (WorkInboxPanel as (props: WorkInboxPanelProps) => ReactElement)({ api }), (inner) => createElement(QueryClientProvider, { client, children: inner }));
+  let page = draw();
+  const pass = async (ms: number) => { t.mock.timers.tick(ms); await page.settle(); t.mock.timers.tick(0); await page.settle(); };
+  const html = () => browser.markup(page.result).replaceAll("<!-- -->", "");
+  await pass(0);
+  const old = /_note_[^"]*" role="status">This list is from <time[^>]*>[^<]*<\/time>\. It is being read again…<\/p>/iu;
+  assert.doesNotMatch(html(), old);
+  // Whoever comes back from another page of the application begins the reading in another way than from another tab of the browser.
+  for (const fromAnotherPage of [false, true]) {
+    if (fromAnotherPage) page.leave();
+    else browser.look(false);
+    t.mock.timers.tick(4 * 60_000);
+    const answer = Promise.withResolvers<void>();
+    [next, isAway] = [answer.promise, true];
+    if (fromAnotherPage) page = draw();
+    else browser.look(true);
+    await pass(0);
+    assert.match(html(), old);
+    assert.doesNotMatch(html(), /could not be read again/u);
+    answer.resolve();
+    await pass(0);
+    assert.doesNotMatch(html(), old);
+    assert.match(html(), /This list could not be read again since/u);
+    [next, isAway] = [null, false];
+    await pass(5_000);
+    assert.doesNotMatch(html(), /could not be read again/u);
+  }
+  page.leave();
+});
+
 test("a list that the person asked for and did not get is told at once, and one that never came by its reason", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.UTC(2026, 11, 28, 12) });
   const browser = visibleBrowser(t);
@@ -919,8 +960,8 @@ test("the inbox says how old it is and how much of it is shown", () => {
   assert.match(listed, /<table/u);
   assert.doesNotMatch(listed, /checked by itself/u);
   const followed = render({ tasks: [task], everyInstanceAskedSinceEpochMs: 1_798_372_800_000 });
-  assert.match(followed, /This list follows the changes that the engine reports\. Every Process instance behind it was last checked by itself at <time [^>]*>[^<]*<\/time> or later\./u);
-  assert.doesNotMatch(followed.slice(followed.indexOf("This list follows") - 80), /role="status"/u, "it changes with every reading, so nobody is told of it");
+  assert.match(followed, /Every Process instance behind this list was checked by itself at <time [^>]*>[^<]*<\/time> or later\. Between two such checks the platform goes by the changes that the engine reports\./u);
+  assert.doesNotMatch(followed.slice(followed.indexOf("Every Process instance behind") - 80), /role="status"/u, "it changes with every reading, so nobody is told of it");
   const empty = render({ tasks: [], aged });
   assert.match(empty, /There were no open tasks then\./u);
   assert.doesNotMatch(empty, /No current tasks/u);

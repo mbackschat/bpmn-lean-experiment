@@ -8,19 +8,183 @@ Run the local API used by the web application for definition deployment and star
 
 ## Quick start
 
-With Temporal available at `127.0.0.1:7233`, or at the address and by the TLS that [the settings](../../../docs/ARCHITECTURE.md#the-connection-to-temporal) name, run:
+**For a first look, [Docker Compose](../../../README.md#evaluate-the-current-kernel) is simpler:** four commands build and start everything, and nothing but Docker has to be installed. Take the local mode below if you do not want Docker, or want to change the code and see it run. It is for one person on one computer.
+
+You need macOS or Linux, a browser, and:
+
+- **Node `26.14.0`**, here installed with [nvm](https://github.com/nvm-sh/nvm#installing-and-updating). `nvm --version` must answer.
+- **Temporal's command line, version `1.8.1`**: take the file for your computer from [its release](https://github.com/temporalio/cli/releases/tag/v1.8.1), unpack it and put `temporal` into a directory of your `PATH`. `temporal --version` must answer. `brew install temporal` installs the newest version, with which this project is not tested.
+
+Three programs run at the end, each in a terminal of its own: Temporal, which keeps the running instances, the engine Worker, which carries them on, and the platform server with the web pages. Lean, Java and PostgreSQL are not needed. **Run every command in the root directory of the checkout.**
+
+### 1. Install and build
 
 ```sh
-./scripts/pnpm.sh run platform:serve
+nvm install
+npm install --global --ignore-scripts --no-audit --no-fund pnpm@12.29.0
+./scripts/pnpm.sh install --frozen-lockfile
+./scripts/pnpm.sh run build:temporal-host
+./scripts/pnpm.sh run build:platform-server
+./scripts/pnpm.sh run build:platform-web
+ls packages/temporal-host/dist/evaluation-worker-main.js platform/apps/server/dist/main.js platform/apps/web/dist/index.html
 ```
 
-The default listener is `http://127.0.0.1:3000`, with local SQLite and filesystem state under ignored `.data/platform/`. Local mode retains its single-node startup recovery behavior.
+It worked if the last command names three files and no error.
 
-At its start, local mode looks for [the engine its store belongs to](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment) before it listens. If Temporal does not answer, the start takes up to five seconds longer and a `serviceFailure` line of the family `engine` says why.
+### 2. Write the settings into a file
 
-An update [replaces everything that is stored](../postgresql-migrate/README.md#what-an-update-replaces), the data directory as well as the local Temporal. Before an update, stop the server and copy the data directory. A new version may change the files when it opens them, and the version before then refuses them. The copy is the only way back, without what happened since.
+The Worker and the server must name the same Namespace and Task Queue of Temporal, or they never meet. This writes the settings of both into one file, which Git ignores:
+
+```sh
+mkdir -p .data
+cat > .data/local-mode.sh <<'END'
+export BPMN_TEMPORAL_ADDRESS=127.0.0.1:7233
+export BPMN_TEMPORAL_TLS=off
+export BPMN_TEMPORAL_NAMESPACE=bpmn-local
+export BPMN_TEMPORAL_TASK_QUEUE=bpmn-semantic
+export BPMN_WORKER_IDENTITY=local-bpmn-worker
+export BPMN_WORKER_HEALTH_PORT=8089
+export BPMN_WORKER_SCRIPT_TIMEOUT_MS=5000
+export BPMN_WORKER_EFFECTS_JSON='[]'
+export PLATFORM_TEMPORAL_ADDRESS="$BPMN_TEMPORAL_ADDRESS"
+export PLATFORM_TEMPORAL_TLS="$BPMN_TEMPORAL_TLS"
+export PLATFORM_TEMPORAL_NAMESPACE="$BPMN_TEMPORAL_NAMESPACE"
+export PLATFORM_TEMPORAL_TASK_QUEUE="$BPMN_TEMPORAL_TASK_QUEUE"
+export PLATFORM_WEB_ASSET_DIRECTORY=platform/apps/web/dist
+export PLATFORM_ENGINE_DEPLOYMENT_JSON="$(node --input-type=module --eval '
+  import { showcaseEngineDeployment } from "./showcase/engine-deployment.ts";
+  console.log(JSON.stringify(showcaseEngineDeployment()));
+')"
+END
+```
+
+The last setting tells the server which profiles the engine offers, read from `profiles/`. `BPMN_WORKER_EFFECTS_JSON` is empty: this Worker does no work for service tasks, so an instance waits at one until [a Worker with a handler](../../../examples/effect-worker/README.md) does it.
+
+### 3. Start Temporal, in the first terminal
+
+**Start it with a file, or every running instance and every deployed version is lost when it stops,** also when the computer restarts. Without `--db-filename` Temporal's development server [keeps everything in memory](https://docs.temporal.io/cli/command-reference/server), and Product 2 does not go on with a new, empty engine.
+
+```sh
+temporal server start-dev --db-filename .data/temporal.db
+```
+
+It worked if it prints `Temporal Persistence:` with the name of the file and goes on running. If it says `in-memory` there, stop it before you deploy anything. **Use the same file at each start, in the root directory of the same checkout:** the path counts from there, and in another directory Temporal begins with a new, empty file and names that.
+
+### 4. Set the engine up once, then start its Worker, in the second terminal
+
+```sh
+nvm use
+. .data/local-mode.sh
+node packages/temporal-host/dist/evaluation-worker-main.js initialize-fresh-namespace --retention-seconds 604800 && echo "The engine is set up."
+```
+
+It worked if the last line is `The engine is set up.` An error begins with `Evaluation BPMN Worker failed:`.
+
+- **`initialize-fresh-namespace`** makes the Namespace, in which Temporal keeps an ended instance for seven days (604,800 seconds), and in it the engine's population, the one Workflow through which every deployed version and every Message goes. Run it once for each new Temporal file, never as part of a restart. On a Namespace that exists it stops with `already exists` and changes nothing.
+- **`create-population`** makes only the population, in a Namespace that exists. You need it only if the command above broke off after it had made the Namespace: `node packages/temporal-host/dist/evaluation-worker-main.js create-population`.
+- **Run neither if the file of Temporal is lost or empty but `.data/platform` is still there.** Both would make a new engine that knows none of your instances and versions, and the server does not go on with it. First look whether Temporal was started in another directory. Else put [a copy of `.data`](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#local-mode) back, if you made one, or [begin anew](#begin-anew).
+
+Now start the Worker in the same terminal. It goes on running:
+
+```sh
+node packages/temporal-host/dist/evaluation-worker-main.js
+```
+
+### 5. Start the server, in the third terminal
+
+First ask whether the Worker is ready:
+
+```sh
+nvm use
+. .data/local-mode.sh
+curl --silent --output /dev/null --write-out '%{http_code}\n' http://127.0.0.1:8089/readyz
+```
+
+`204` means yes. At `000` it is not there yet, so ask again after a few seconds; if it stays so, the second terminal says why. Then start the server, which goes on running as well:
+
+```sh
+node platform/apps/server/dist/main.js
+```
+
+It worked if it prints a line with `"event":"engineRecorded"` and `"temporalNamespace":"bpmn-local"`, and then `http://127.0.0.1:3000`. Without the first line it found no engine: stop it and look at step 4. If it has worked before, set nothing up again, but read the last point of that step. If it ends instead, its last line says why.
+
+### 6. Deploy a model, start it and complete its task
+
+Open `http://127.0.0.1:3000/` in the browser. The page says **Signed in as demo-user**: local mode has this one user and no password, so leave the server on this computer.
+
+1. Open **Definitions** and choose **Add BPMN definition**.
+2. As **BPMN XML file** choose `scenarios/user-task-assignment-form-metadata/process.bpmn` in the checkout. As **Semantic profile ID** enter `cibseven-2.2.0`. Leave the rest and choose **Deploy definition**. The page says **Admitted and deployed** and shows `Process_UserTaskMetadata`, version 1.
+3. Choose **Start version 1**. The page says **Process instance started** and shows its ID.
+4. Open **Work**. The task **Approve** is there as **Unclaimed**; if not, choose **Refresh**. Choose **Claim**, and it says **Claimed by demo-user**.
+5. Choose **Edit task**, then **True**, then **Complete task**. The list says **No current tasks.**
+6. Open **Operations**, then **Process instances**. Choose **View details** at the instance: its status is **completed**.
+
+The [browser walkthrough](../../../docs/BPM-PLATFORM-BROWSER-WALKTHROUGH.md#1-inspect-the-honest-capability-boundary) goes on from here with pictures. It was written for the installation with Compose; its incidents need a handler that this Worker does not have.
+
+### Stop everything
+
+Press Ctrl-C in each terminal, in this order, and wait each time until the prompt is back: **the server, the Worker, Temporal.** The server answers the requests under way first, which can take half a minute, and needs the other two for that. Running instances and open tasks stay in `.data`.
+
+### Start again the next day
+
+Nothing is installed, built or set up again. Start the three in this order, each in the root directory of the checkout.
+
+First terminal:
+
+```sh
+temporal server start-dev --db-filename .data/temporal.db
+```
+
+Second terminal:
+
+```sh
+nvm use
+. .data/local-mode.sh
+node packages/temporal-host/dist/evaluation-worker-main.js
+```
+
+Third terminal, once the Worker is ready:
+
+```sh
+nvm use
+. .data/local-mode.sh
+node platform/apps/server/dist/main.js
+```
+
+It worked if **Operations → Process instances** shows the instances of the day before, and **Work** their open tasks. A timer inside an instance that fell due in the meantime fires now.
+
+**Keep the checkout at its version as long as you need what is stored.** A newer version [does not go on with it](../postgresql-migrate/README.md#what-an-update-replaces), so after a `git pull` build again as in step 1 and begin anew.
+
+### Begin anew
+
+This deletes every instance, version and recorded action of the local mode, for good. Stop everything first:
+
+```sh
+rm -r .data
+```
+
+Then go on with step 2.
+
+### If a step fails
+
+- **A port is taken**, which the Worker and the server tell with `EADDRINUSE`. Temporal needs 7233 and 8233: stop the other Temporal. The Worker needs 8089, the server 3000: for another port, write a different number behind `BPMN_WORKER_HEALTH_PORT=`, or add the line `export PLATFORM_PORT=3001`, in `.data/local-mode.sh`, and use that number in the address too.
+- **`PLATFORM_ENGINE_DEPLOYMENT_JSON is required`**, or a Worker's error that names a setting: this terminal has not read the settings. Run `. .data/local-mode.sh` in it, in the root directory of the checkout.
+- **`Node 26.14.0 is required`:** run `nvm use` in this terminal.
+- **A deployment or a start gets no answer:** look whether the Worker in the second terminal still runs. The section **The engine of this environment** under **Operations → Incidents** says [what is missing](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment).
+
+To change the web pages and see it at once, run [their development server](../web/README.md#run-locally) beside the three.
+
+### What local mode does not promise
+
+An update [replaces everything that is stored](../postgresql-migrate/README.md#what-an-update-replaces), the data directory as well as the local Temporal. Before an update, stop the server and Temporal, and copy [the data directory and the file of Temporal](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#local-mode). A new version may change the files when it opens them, and the version before then refuses them. The copy is the only way back, without what happened since.
 
 In local mode, a complete history of a long-running instance is not guaranteed. Product 2 reads it only when somebody opens the instance, and steps that Temporal has deleted by then are missing for good. The history, its export and the metrics then say what is missing, but nothing warns before. A long history may need several attempts. One request reads on in a history for 20 seconds and keeps what it read. If the history is longer, the answer is a 503 that says it is not available yet: an open execution page asks again by itself, the statistics of a definition only when somebody asks for them again.
+
+## Running the server
+
+`./scripts/pnpm.sh run platform:serve` builds the server and starts it with the settings of its terminal. Without settings it listens on `http://127.0.0.1:3000` and keeps SQLite and files under the ignored `.data/platform/`; only `PLATFORM_ENGINE_DEPLOYMENT_JSON` has no default. For a Temporal elsewhere, set [its address and its TLS](../../../docs/ARCHITECTURE.md#the-connection-to-temporal). Local mode retains its single-node startup recovery behavior.
+
+At its start, local mode looks for [the engine its store belongs to](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment) before it listens. If Temporal does not answer, the start takes up to five seconds longer and a `serviceFailure` line of the family `engine` says why.
 
 Shared mode requires `PLATFORM_STORAGE_MODE=shared`, `PLATFORM_POSTGRESQL_RUNTIME_URL`, and `PLATFORM_PROJECTION_MAX_AGE_MS`. It uses only PostgreSQL adapters, performs one bounded readiness query for PostgreSQL 18 and [the exact schema epoch](src/shared-readiness.ts) plus one engine connection check, and performs no startup population reconciliation. The separate recovery worker owns background projection, lifecycle, and audit delivery. Successful shared projection reads carry the public freshness headers; request paths never perform fleet-wide Product 1 queries.
 

@@ -21,7 +21,7 @@ const gap = { afterRevision: 2, throughRevision: 6, noticedAtEpochMs: 1_000 };
 const { ExecutionOverview, ReleasedNote, TakenUpNote } = await loadOverview();
 
 const render = (gaps: readonly ExecutionHistoryGap[], batches: readonly CommittedTransitionBatch[]): string => renderToStaticMarkup(createElement(ExecutionOverview, {
-  busy: false, instance: { processInstanceId: "order-1", definition }, onDownload: () => undefined,
+  download: { hasFailed: false, isPending: false, start: () => undefined }, instance: { processInstanceId: "order-1", definition },
   publication: { headRevision: 7, batches, gaps, current: { revision: 7, state: { status: "running", logicalTimeMs: 0, variables: [] } } },
 })).replaceAll("<!-- -->", "");
 
@@ -52,10 +52,22 @@ test("the page of a released instance says since when nothing is known, and name
   assert.match(read, /It was last read at <time dateTime="2026-12-12T09:14:00\.000Z">[^<]+<\/time>: what happened after that is missing\. The Operator history names who released it\./u);
   assert.match(note(null), /Steps may be missing, and nobody knows since when\./u);
   const overview = renderToStaticMarkup(createElement(ExecutionOverview, {
-    busy: false, instance: { processInstanceId: "order-1", definition }, onDownload: () => undefined,
+    download: { hasFailed: false, isPending: false, start: () => undefined }, instance: { processInstanceId: "order-1", definition },
     publication: { headRevision: 7, batches: [fired], gaps: [], current: { revision: 7, released: true, state: { status: "running", logicalTimeMs: 0, variables: [] } } },
   }));
   assert.match(overview, /Unknown to Temporal, released, last status running/u);
+});
+
+test("a download of the history that failed is told at its button, beside all that the Overview shows", () => {
+  const overview = (hasFailed: boolean) => renderToStaticMarkup(createElement(ExecutionOverview, {
+    download: { hasFailed, isPending: false, start: () => undefined }, instance: { processInstanceId: "order-1", definition },
+    publication: { headRevision: 7, batches: [fired], gaps: [], current: { revision: 7, state: { status: "running", logicalTimeMs: 0, variables: [] } } },
+  })).replaceAll(/\s+/gu, " ");
+  const failed = overview(true);
+  assert.match(failed, /<dt>Current status<\/dt><dd><code>running<\/code>/u);
+  assert.match(failed, /Download execution history<\/button><\/div><p [^>]*role="alert"[^>]*>The execution history was not downloaded\. What this page shows is not affected, and you can read the history in the History tab\. Try the download again later\. For a very long history it may fail each time\.<\/p>/u);
+  assert.doesNotMatch(failed, /take effect|suppressed/u);
+  assert.doesNotMatch(overview(false), /role="alert"/u);
 });
 
 /** Builds the page without the tabs, whose diagram and links need a browser. */

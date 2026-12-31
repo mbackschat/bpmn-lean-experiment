@@ -25,7 +25,6 @@ export type OperatorAuditDownload = Readonly<{
 
 export type OperatorAuditApi = Readonly<{
   get(instance: PublicProcessInstanceIdentity): Promise<OperatorAuditDownload>;
-  invalidate(): void;
 }>;
 
 export class OperatorAuditApiError extends Error {
@@ -94,10 +93,6 @@ export class OperatorAuditApiClient implements OperatorAuditApi {
         { cause },
       );
     }
-  }
-
-  invalidate(): void {
-    this.#requests.invalidate();
   }
 
   #requireCurrent(generation: number): void {

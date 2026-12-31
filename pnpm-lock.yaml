@@ -285,6 +285,9 @@ importers:
       '@bpmn-lean/platform-definitions':
         specifier: workspace:*
         version: link:../../modules/definitions
+      '@bpmn-lean/platform-failure-log':
+        specifier: workspace:*
+        version: link:../../foundation/failure-log
       '@bpmn-lean/platform-operate':
         specifier: workspace:*
         version: link:../../modules/operate

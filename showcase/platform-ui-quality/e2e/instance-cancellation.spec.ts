@@ -76,15 +76,12 @@ test("a dialog stands while the status cannot be read for a moment, and leads ba
   expect(sent).toHaveLength(1);
 });
 
-test("a dialog goes with the end of its instance, leaves the focus on the heading and does not come back", async ({ page }) => {
+test("a dialog goes with the end of its instance and leaves the focus on the heading", async ({ page }) => {
   const sent = await openRunning(page, []);
-  const { dialog, failure, readAs } = await askWhileUnavailable(page);
+  const { dialog, readAs } = await askWhileUnavailable(page);
   readAs(FailedProcessFixtureStatus.Completed);
   await expect(dialog).toHaveCount(0);
   await expect(instanceHeading(page)).toBeFocused();
-  await page.getByRole("button", { name: "Download execution history" }).click();
-  await expect(failure).toBeVisible();
-  await expect(dialog).toHaveCount(0);
   expect(sent).toEqual([]);
 });
 
@@ -214,21 +211,16 @@ async function openRunning(page: Page, answers: readonly Answer[], ended = Faile
   return sent;
 }
 
-/** Opens the dialog while a download is under way, whose refusal then hides the instance until `readAs` tells its status. */
+/** Opens the page of the instance anew and the dialog on it while nothing of the instance can be read, until `readAs` tells its status. */
 async function askWhileUnavailable(page: Page) {
   let status: FailedProcessFixtureStatus | null = null;
-  let answerDownload = (): void => undefined;
-  const asked = new Promise<void>((resolve) => { answerDownload = resolve; });
-  await page.route("**/execution/export", async (route) => { await asked; await unavailableFor(route); });
   await page.route("**/execution?**", (route) => status === null ? unavailableFor(route) : route.fulfill({ json: failedProcessExecutionPage(null, status) }));
   const failure = page.getByRole("alert", { includeHidden: true }).filter({ hasText: "This page reads it again by itself." });
   const cancel = page.getByRole("button", { name: "Cancel Process", exact: true });
   const dialog = page.getByRole("dialog", { name: "Cancel root Process?" });
-  await page.getByRole("button", { name: "Download execution history" }).click();
-  await cancel.click();
-  await expect(dialog).toBeVisible();
-  answerDownload();
+  await page.reload();
   await expect(failure).toBeVisible();
+  await cancel.click();
   await expect(dialog).toBeVisible();
   return { cancel, dialog, failure, readAs: (next: FailedProcessFixtureStatus) => { status = next; } };
 }

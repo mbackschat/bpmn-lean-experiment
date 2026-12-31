@@ -48,6 +48,7 @@ import { AnswerLostError, PopulationClient, readCommandRecord } from "./populati
 import {
   commandRecordWorkflowType,
   deploymentWorkflowType,
+  emitWakeMs,
   keyShardWorkflowType,
   registryShardWorkflowType,
   settledRecordWorkflowType,
@@ -703,6 +704,14 @@ function settlingOnCancellation(activities: PopulationActivities): PopulationAct
   };
 }
 
+/**
+ * Until when a wake may ask its chain: a second before Temporal gives the wake up, counted from when it was scheduled, so that
+ * the many that no chain takes hold no place that the ingress' next Run needs. A second is left in any case, since the two
+ * times are of two clocks, and a chain in memory answers within it.
+ */
+const wakeDeadlineMs = (scheduledMs: number, nowMs: number): number =>
+  nowMs + Math.max(1_000, Math.min(scheduledMs - nowMs, 0) + emitWakeMs - 1_000);
+
 /** The Activities; `clock` tells an attempt its time in milliseconds. */
 export function createPopulationActivities(clock: () => number = () => performance.now()): PopulationActivities {
   return settlingOnCancellation({
@@ -831,9 +840,10 @@ export function createPopulationActivities(clock: () => number = () => performan
       }
     },
     wakePopulationEmit: async (request) => {
-      const { client } = Context.current();
-      await unlessGone(client, request.workflowId, () => client.workflow.getHandle(request.workflowId)
-        .executeUpdate(emitWakeUpdate, { args: [request.wake] }));
+      const { client, info } = Context.current();
+      await client.withDeadline(wakeDeadlineMs(info.currentAttemptScheduledTimestampMs, Date.now()), () =>
+        unlessGone(client, request.workflowId, () => client.workflow.getHandle(request.workflowId)
+          .executeUpdate(emitWakeUpdate, { args: [request.wake] })));
     },
     startDeployment: async (request) => {
       const { client } = Context.current();

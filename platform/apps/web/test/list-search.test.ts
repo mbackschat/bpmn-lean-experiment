@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { PublicIncidentSnapshot, WorkTaskSnapshot } from "@bpmn-lean/platform-contracts";
 
-import { validateOperationsSearch, validateWorkSearch } from "../src/navigation/route-search.ts";
+import { parseAddressSearch, stringifyAddressSearch, validateDefinitionSearch, validateOperationsSearch, validateWorkSearch } from "../src/navigation/route-search.ts";
 import { incidentSearchResult, taskSearchResult } from "../src/list-search.ts";
 
 const nothing: WorkTaskSnapshot = { tasks: [] };
@@ -14,6 +14,8 @@ test("an answer without a match is final only where everything was read, and nev
   const whole = taskSearchResult("4711", nothing);
   assert.equal(whole.sentence, "No matches found in the open tasks that you can see.");
   assert.equal(whole.reasons[0], "Tasks that somebody else has claimed are not shown.");
+  assert.equal(whole.reasons[1],
+    "A Process instance without an open task is not in this list. It may have ended, or wait for something else than a person. Operators can search for it by its business key on the Process instances page.");
   for (const [snapshot, reason] of [
     [{ ...nothing, unread }, "Some Process instances could not be searched yet."],
     [{ ...nothing, unrecordedInstances: true }, "Some Process instances could not be searched yet."],
@@ -70,4 +72,18 @@ test("the address keeps a search beside the opened task", () => {
   assert.deepEqual(validateWorkSearch({ find: "Prüfung 4711", task: "t", view: "form" }), { task: "t", view: "form", find: "Prüfung 4711" });
   assert.deepEqual(validateWorkSearch({ find: "" }), {});
   assert.deepEqual(validateOperationsSearch({ tab: "incidents", find: "Charge" }), { tab: "incidents", find: "Charge" });
+});
+
+test("a text in an address is read as it was typed, also where it looks like a number or another value", () => {
+  for (const typed of ["4711", "0815", "4711.0", "1e3", "-1", "12345678901234567890", "true", "null", "[4711]", '{"a":1}', '"4711', "Prüfung 4711"]) {
+    const address = `?find=${encodeURIComponent(typed)}`;
+    assert.deepEqual([validateWorkSearch(parseAddressSearch(address)), validateOperationsSearch(parseAddressSearch(address))], [{ find: typed }, { find: typed }], typed);
+  }
+  assert.deepEqual(validateOperationsSearch(parseAddressSearch("?key=4711&process=12&version=3&incident=7")), { key: "4711", process: "12", version: 3, incident: "7" });
+  assert.deepEqual(validateDefinitionSearch(parseAddressSearch("?process=12&version=3&all=true&q=2026")), { process: "12", version: 3, all: true, q: "2026" });
+  // A link from before, in which the page put such a text in quotation marks, still leads to it.
+  assert.deepEqual(validateWorkSearch(parseAddressSearch("?find=%224711%22")), { find: "4711" });
+  for (const find of ["4711", "true", '"', '"4711"', '["Order",1]', "100 %"]) {
+    assert.deepEqual(validateWorkSearch(parseAddressSearch(stringifyAddressSearch({ find }))), { find }, "what the page writes, it reads");
+  }
 });

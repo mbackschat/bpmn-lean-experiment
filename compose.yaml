@@ -27,7 +27,10 @@ services:
       - postgresql-data:/var/lib/postgresql
       - ./deploy/evaluation/postgresql/001_roles.sql:/docker-entrypoint-initdb.d/001_roles.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U bpmn_admin -d bpmn_platform"]
+      # Without a shell, and with an end before Docker's own. A renaming of the database keeps new connections waiting, and when
+      # Docker ended the shell, the pg_isready it left behind became a child of PostgreSQL's first process, which takes an unknown
+      # child that fails for a crash and restarts the server (hosted run of 2026-12-31).
+      test: ["CMD", "pg_isready", "--timeout=2", "--username=bpmn_admin", "--dbname=postgres"]
       interval: 2s
       timeout: 3s
       retries: 30

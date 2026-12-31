@@ -11,16 +11,20 @@ import {
   SqliteAuditRepository,
 } from "@bpmn-lean/platform-audit";
 import {
+  decodeProcessInstanceSearchPage,
+  decodePublicIncidentSnapshot,
   decodeResolvedBpmnDiagramPresentation,
   decodeWorkAuditPage,
   decodeWorkTaskSnapshot,
   DefinitionDeployStatus,
   definitionScheduleOccurrencesPath,
   definitionSchedulePath,
+  definitionVersionStartPath,
   DiagnosedFailure,
   FailureDiagnosis,
-  definitionVersionStartPath,
+  incidentsPath,
   messageStartPublicationPath,
+  processInstancesPath,
   workAuditPath,
   workTaskClaimPath,
   workTaskCompletionPath,
@@ -680,6 +684,64 @@ test("stored starts and a pending version that cannot be read are reported once 
       database.close();
       operate.close();
     }
+  } finally {
+    await runtime.close();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+test("a damaged record of one instance keeps the local server from nothing but that instance", async () => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), "bpmn-lean-damaged-record-"));
+  const port = await allocatePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const reports: InternalFailureReport[] = [];
+  const overrides = {
+    engineHostRuntime: createMemoryEngineHostRuntime({ taskQueue: "bpmn-semantic" }),
+    reportInternalFailure: (report: InternalFailureReport) => { reports.push(report); },
+  };
+  let runtime = await createPlatformServer(platformConfig(origin, port, dataDirectory), overrides);
+  try {
+    await runtime.listen();
+    const deployed = await fetch(`${origin}/api/v1/definitions?sourceId=source.bpmn&semanticProfile=cibseven-2.2.0`, {
+      method: "POST", headers: { "content-type": "application/bpmn+xml" }, body: await readFile(metadataSourcePath), signal: AbortSignal.timeout(2_000),
+    });
+    const { definition: { processId } } = await deployed.json() as Record<string, any>;
+    const started: string[] = [];
+    for (const start of ["one", "two", "three", "four"]) {
+      const response = await fetch(`${origin}${definitionVersionStartPath(processId, 1, start)}`, {
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ initialVariables: [] }), signal: AbortSignal.timeout(2_000),
+      });
+      started.push((await response.json() as Record<string, any>).instance.processInstanceId);
+    }
+    const [moved = "", cut = "", outvoted = "", sound = ""] = started.toSorted();
+    await runtime.close();
+    const operate = new DatabaseSync(join(dataDirectory, "process-instances.sqlite"));
+    operate.prepare("UPDATE process_instances SET process_locator = 'another' WHERE process_instance_id = ?").run(moved);
+    operate.prepare("UPDATE process_instances SET public_identity_json = substr(public_identity_json, 1, 20) WHERE process_instance_id = ?").run(cut);
+    operate.close();
+    const work = new DatabaseSync(join(dataDirectory, "work.sqlite"));
+    work.prepare("UPDATE work_processes SET public_instance_json = substr(public_instance_json, 1, 20) WHERE process_instance_id = ?").run(cut);
+    work.close();
+    const starts = new DatabaseSync(join(dataDirectory, "definitions.sqlite"));
+    assert.equal(starts.prepare("UPDATE confirmed_process_instances SET work_locator = 'another' WHERE process_instance_id = ?").run(outvoted).changes, 1);
+    starts.close();
+
+    runtime = await createPlatformServer(platformConfig(origin, port, dataDirectory), overrides);
+    await runtime.listen();
+    assert.deepEqual(
+      reports.map(({ route, error }) => [route, (error as DiagnosedFailure).diagnosis, (error as DiagnosedFailure).processInstanceId]),
+      [...[moved, cut].map((processInstanceId) => ["confirmedInstanceBootstrap", FailureDiagnosis.InstanceRecordDamaged, processInstanceId]), ["confirmedInstanceBootstrap", FailureDiagnosis.InstanceStartDamaged, outvoted]],
+    );
+    const ask = async (path: string) => await fetch(`${origin}${path}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(5_000) });
+    const tasks = decodeWorkTaskSnapshot(await (await ask(workTasksPath())).json());
+    // Only Operate's record of the first one contradicts its start.
+    assert.deepEqual(tasks.tasks.map(({ hostingInstance }) => hostingInstance.processInstanceId).toSorted(), [moved, outvoted, sound].toSorted());
+    assert.equal(tasks.unread?.unnamed, 1);
+    const incidents = decodePublicIncidentSnapshot(await (await ask(incidentsPath())).json());
+    assert.equal(incidents.unread?.unnamed, 2);
+    const page = decodeProcessInstanceSearchPage(await (await ask(processInstancesPath({}))).json());
+    assert.deepEqual([page.instances.map(({ processInstanceId }) => processInstanceId).toSorted(), page.unnamed], [[outvoted, sound].toSorted(), 2]);
+    for (const damaged of [moved, cut]) assert.equal((await ask(processInstancesPath({ processInstanceId: damaged }))).status, 500);
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });

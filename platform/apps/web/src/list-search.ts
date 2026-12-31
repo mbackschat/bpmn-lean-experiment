@@ -14,6 +14,10 @@ const keysUnsearched = "Business keys could not be searched just now.";
 const namesUnsearched = "Some names of steps could not be searched just now. Try again, or use the step ID from the BPMN model.";
 const namesLost = "Some names of steps cannot be searched, because their BPMN file is missing, damaged or not known. Trying again does not help: use the step ID instead.";
 
+/** Whoever asks where an order is has its answer here as well, when no task of it is open. */
+const withoutTask = "A Process instance without an open task is not in this list. It may have ended, or wait for something else than a person. " +
+  "Operators can search for it by its business key on the Process instances page.";
+
 /** The result of a search in the list of tasks. */
 export function taskSearchResult(find: string, snapshot: WorkTaskSnapshot): SearchResult {
   const { tasks, omittedTasks = 0, unsupportedTasks, unsearchedBusinessKeys } = snapshot;
@@ -25,7 +29,7 @@ export function taskSearchResult(find: string, snapshot: WorkTaskSnapshot): Sear
   return nothingShown(find, snapshot, {
     entries: "tasks", among: "the open tasks that you can see", hasHidden: unsupportedTasks !== undefined,
     doubts: unsearchedBusinessKeys === undefined ? [] : [keysUnsearched],
-    limits: ["Tasks that somebody else has claimed are not shown.", ...missingKeyReasons],
+    limits: ["Tasks that somebody else has claimed are not shown.", withoutTask, ...missingKeyReasons],
   });
 }
 

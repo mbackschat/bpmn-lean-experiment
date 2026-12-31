@@ -12,30 +12,18 @@ import { Button, ButtonVariant } from "@bpmn-lean/platform-ui-kit";
 
 import { DefinitionDiagram } from "./definition-diagram.tsx";
 import type { DefinitionApiClient } from "./definitions-api.ts";
-import {
-  sameExactDefinition,
-  snapshotExactDefinition,
-} from "./exact-definition.ts";
 import type { FlowNodeMetricsApi } from "./flow-node-metrics-api.ts";
-import {
-  FlowNodeMetricsLoader,
-  FlowNodeMetricsLoadStateKind,
-} from "./flow-node-metrics-load.ts";
-import type { FlowNodeMetricsLoadState } from "./flow-node-metrics-load.ts";
+import { sameExactDefinition } from "./exact-definition.ts";
+import { useFlowNodeMetrics } from "./flow-node-metrics-load.ts";
 import {
   FlowNodeMetricMode,
   missingStepsText,
   projectFlowNodeMetrics,
   stoppedInstanceTexts,
 } from "./flow-node-metrics-projection.ts";
+import { RefreshNote } from "./refresh-note.tsx";
+import { NotReadAgain, OldReading } from "./unread-instances.tsx";
 import styles from "./flow-node-metrics-panel.module.css";
-
-const LoadingStateKind = "loading";
-
-type BoundLoadState = Readonly<{
-  definition: DeployedDefinitionVersion;
-  load: FlowNodeMetricsLoadState | Readonly<{ kind: typeof LoadingStateKind }>;
-}>;
 
 export type FlowNodeMetricsPanelProps = Readonly<{
   active: boolean;
@@ -50,68 +38,35 @@ export function FlowNodeMetricsPanel({
   definitionApi,
   metricsApi,
 }: FlowNodeMetricsPanelProps) {
-  const loader = useMemo(() => new FlowNodeMetricsLoader(metricsApi), [metricsApi]);
+  const { shown, failure, isRefused, isRefreshing, oldSinceMs, notReadSinceMs, readNow } = useFlowNodeMetrics(metricsApi, definition, active);
   const heading = useRef<HTMLHeadingElement>(null);
   const unavailableAlert = useRef<HTMLParagraphElement>(null);
-  const [attempt, setAttempt] = useState(0);
   const [mode, setMode] = useState<FlowNodeMetricMode>(FlowNodeMetricMode.Frequency);
-  const [missingElementIds, setMissingElementIds] = useState<readonly string[]>([]);
-  const [state, setState] = useState<BoundLoadState>(() => ({
-    definition: snapshotExactDefinition(definition),
-    load: { kind: LoadingStateKind },
-  }));
-  const stateIsCurrent = sameExactDefinition(state.definition, definition);
-  const currentLoad = stateIsCurrent ? state.load : { kind: LoadingStateKind } as const;
-  const projection = useMemo(() =>
-    currentLoad.kind === FlowNodeMetricsLoadStateKind.Available
-      ? projectFlowNodeMetrics(currentLoad.snapshot, mode)
-      : null,
-  [currentLoad, mode]);
+  // They stand with their version, because another one has a diagram of its own, which tells later what it lacks.
+  const [missing, setMissing] = useState<Readonly<{ of: DeployedDefinitionVersion; elementIds: readonly string[] }> | null>(null);
+  const missingElementIds = missing !== null && sameExactDefinition(missing.of, definition) ? missing.elementIds : [];
+  const loadState = shown !== null ? "available" : failure === null ? "loading" : "unavailable";
+  const projection = useMemo(() => shown === null ? null : projectFlowNodeMetrics(shown, mode), [shown, mode]);
   const missingSteps = useId();
-  const missingStepsNotice = currentLoad.kind === FlowNodeMetricsLoadStateKind.Available ? missingStepsText(currentLoad.snapshot) : null;
-
-  useEffect(() => {
-    if (!active) {
-      loader.invalidate();
-      return;
-    }
-    const exactDefinition = snapshotExactDefinition(definition);
-    setMissingElementIds([]);
-    setState({ definition: exactDefinition, load: { kind: LoadingStateKind } });
-    void loader.load(exactDefinition).then((load) => {
-      if (load !== null) setState({ definition: exactDefinition, load });
-    });
-    return () => { loader.invalidate(); };
-  }, [active, attempt, definition, loader]);
+  const refusal = useId();
+  const missingStepsNotice = shown === null ? null : missingStepsText(shown);
 
   useEffect(() => {
     if (!active) return;
-    const target = currentLoad.kind === FlowNodeMetricsLoadStateKind.Unavailable
-      ? unavailableAlert.current
-      : heading.current;
+    const target = loadState === "unavailable" ? unavailableAlert.current : heading.current;
     if (target === null) return;
     const frame = requestAnimationFrame(() => { target.focus(); });
     return () => { cancelAnimationFrame(frame); };
-  }, [active, currentLoad.kind]);
+  }, [active, loadState]);
 
   const reportMissingElements = useCallback((elementIds: readonly string[]) => {
-    setMissingElementIds(elementIds);
-  }, []);
+    setMissing({ of: definition, elementIds });
+  }, [definition]);
 
   if (!active) return null;
 
-  function retry(): void {
-    loader.invalidate();
-    setMissingElementIds([]);
-    setState({
-      definition: snapshotExactDefinition(definition),
-      load: { kind: LoadingStateKind },
-    });
-    setAttempt((value) => value + 1);
-  }
-
   function selectMode(nextMode: FlowNodeMetricMode): void {
-    setMissingElementIds([]);
+    setMissing(null);
     setMode(nextMode);
   }
 
@@ -120,7 +75,7 @@ export function FlowNodeMetricsPanel({
       className={styles.panel}
       aria-label={`Process metrics for ${definition.processId}, version ${definition.version}`}
       data-ui="flow-node-metrics-detail"
-      data-load-state={currentLoad.kind}
+      data-load-state={loadState}
     >
       <header className={styles.heading}>
         <div>
@@ -131,26 +86,31 @@ export function FlowNodeMetricsPanel({
         <span>Version {definition.version}</span>
       </header>
 
-      {currentLoad.kind === LoadingStateKind ? (
+      {isRefreshing ? <RefreshNote>Loading later metrics…</RefreshNote> : null}
+      <OldReading sinceMs={oldSinceMs} what="This set of metrics" />
+      <NotReadAgain sinceMs={notReadSinceMs} what="This set of metrics" />
+
+      {loadState === "loading" ? (
         <p className={styles.loading} role="status">Loading process metrics…</p>
       ) : null}
 
-      {currentLoad.kind === FlowNodeMetricsLoadStateKind.Unavailable ? (
+      {loadState === "unavailable" ? (
         <div className={styles.unavailable}>
-          <p ref={unavailableAlert} tabIndex={-1} role="alert">
+          <p ref={unavailableAlert} tabIndex={-1} role="alert" {...(isRefused ? { "aria-describedby": refusal } : {})}>
             Process metrics are unavailable.
           </p>
-          <Button variant={ButtonVariant.Secondary} onPress={retry}>Retry</Button>
+          {isRefused ? <p id={refusal}>{failure?.message}</p> : null}
+          <Button variant={ButtonVariant.Secondary} onPress={readNow}>Retry</Button>
         </div>
       ) : null}
 
-      {currentLoad.kind === FlowNodeMetricsLoadStateKind.Available && projection !== null ? (
+      {shown !== null && projection !== null ? (
         <>
           <div className={styles.summary}>
             <p>
               <strong>All retained evidence</strong>
-              <span>{currentLoad.snapshot.population.processInstances} Process instance{currentLoad.snapshot.population.processInstances === 1 ? "" : "s"}</span>
-              {stoppedInstanceTexts(currentLoad.snapshot).map((text) => <span key={text}>{text}</span>)}
+              <span>{shown.population.processInstances} Process instance{shown.population.processInstances === 1 ? "" : "s"}</span>
+              {stoppedInstanceTexts(shown).map((text) => <span key={text}>{text}</span>)}
             </p>
             <div className={styles.modes} role="group" aria-label="Process metric mode">
               <Button

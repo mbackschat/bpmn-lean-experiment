@@ -67,8 +67,8 @@ function recordingClient(failure: ServiceError): { readonly client: Client; read
   const workflowService = {
     getWorkflowExecutionHistory: async ({ execution }: { readonly execution: { readonly workflowId: string } }) => { named(execution.workflowId); throw failure.cause; },
   };
-  return { client: { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(), workflow, workflowService,
-    options: { namespace: "default" } } as unknown as Client, identifiers };
+  return { client: { withAbortSignal: <R>(_signal: AbortSignal, fn: () => Promise<R>): Promise<R> => fn(),
+    withDeadline: <R>(_until: number, fn: () => Promise<R>): Promise<R> => fn(), workflow, workflowService, options: { namespace: "default" } } as unknown as Client, identifiers };
 }
 
 const requests: { readonly [Name in keyof PopulationActivities]: Parameters<PopulationActivities[Name]>[0] } = {

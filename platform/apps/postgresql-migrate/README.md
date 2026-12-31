@@ -4,6 +4,36 @@
 
 API and recovery-worker processes never import or run migrations. The migration credential is not accepted as a runtime fallback, and failure output never includes it.
 
+## Running it
+
+With Compose, `docker compose up` runs it by itself, as `platform-migrate`. Otherwise build it once in a checkout of the release and start it with the address of the database and the password of the role `bpmn_migration`:
+
+```sh
+./scripts/pnpm.sh run build:platform-postgresql
+export PLATFORM_POSTGRESQL_MIGRATION_URL='postgresql://bpmn_migration:...@localhost:5432/bpmn_platform'
+node platform/apps/postgresql-migrate/dist/main.js
+```
+
+A character of the password that has a meaning in an address, such as `@`, `:` or `/`, is written [percent-encoded](https://www.postgresql.org/docs/18/libpq-connect.html#LIBPQ-CONNSTRING-URIS). It worked if it says how many `PostgreSQL migrations are applied`.
+
+**A new, empty database needs more than its name:** the two roles, two schemas and the rights on them. [`001_roles.sql`](../../../deploy/evaluation/postgresql/001_roles.sql) makes them. Copy it, write passwords of your own into the copy, and run it once as an administrator, after `createdb bpmn_platform`: `psql -X --dbname=bpmn_platform --set=ON_ERROR_STOP=1 --file=` with the name of the copy. On a server that has the two roles already, leave out the statements that create them.
+
+## When the command fails
+
+It ends with 1 and says why once: a wrong setting as a sentence, anything else as one JSON line whose `error` has the class as `name` and, where there is one, a `code`. No line quotes the address, the password or a stored value. A migration that failed changed nothing, and those before it stay applied, so the command can simply be run again. With Compose, `docker compose logs platform-migrate` shows the line and `docker compose logs postgresql` what PostgreSQL itself says.
+
+| `code` or `name` | What it means | What to do |
+|---|---|---|
+| `ECONNREFUSED`, `ENOTFOUND`, `57P03`, or `Error` without a code | the server does not run, has another address, is still starting, or did not answer within ten seconds | start it, or correct the address in `PLATFORM_POSTGRESQL_MIGRATION_URL` |
+| `28P01`, `28000` | the role or its password is wrong | on a new server, [make the two roles first](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#the-two-roles) |
+| `3D000` | there is no such database | in a restore, [put the backup back](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#putting-the-backup-back) first, which creates it; for a new installation [set up an empty one](#running-it) |
+| `42501` | the role may not do this | in a restore the tables were put back without their owner: [begin again](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#beginning-again), with [the two roles](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#the-two-roles) there first; in a new database [the schemas and rights](#running-it) are missing |
+| `53100` | the disk is full | [what to do then](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#when-the-disk-is-full) |
+| `55P03`, `57014` | another process held a table, or one step took longer than five minutes | stop all servers and recovery Workers, then run it again |
+| `P0001` | a migration refused, as it does while a recovery Worker of the version before still holds work | read its sentence in the log of the PostgreSQL server |
+| `MigrationPrefixMismatchError` | the database belongs to another release | start the release that it belongs to, or run the command of a newer one |
+| `MigrationChecksumMismatchError`, `MigrationCatalogError` | the installed files are not those of the release | install the release again |
+
 ## What an update replaces
 
 **Until the first release, an update replaces everything that is stored.** The new version begins with a new engine, in an empty Temporal Namespace or on a Task Queue that no engine used before, and with an empty database of Product 2, in local mode an empty data directory. No version promises to read what another one stored in Temporal, and [what has to be decided before that changes](../../../docs/PROJECT-DESIGN.md#pre-release-evolution-policy) is still open.
@@ -25,7 +55,7 @@ Set the new version up as a second installation and let the first one finish **w
 - Give the second one a Namespace and an empty database of its own. Deploy the current files there, and send new starts and Messages there.
 - Hold the timers of the first one, delete the starts planned for a date there, and let it run with its own servers and Workers until its last instance has ended. Nothing moves an instance, a task or a list from one to the other.
 - **Never let Workers of two versions poll one Task Queue.** That includes the queue of the Scripts and those of your own handlers. The engine names all of these after its own Task Queue, so two engines on different Task Queues, or in different Namespaces, never share one. Run your own handlers once for each of the two engines, built with its version.
-- A Task Queue of its own in the same Namespace is enough as well, with one exception. A program that plans starts for a date must not use one `scheduleId` in both installations for the same process and version number: Temporal holds only one of them, and the later installation reports the other as damage.
+- A Task Queue of its own in the same Namespace is enough as well, with one exception. A program that plans starts for a date must not use one `scheduleId` in both installations for the same process and version number: Temporal holds only one of them, and the later installation reports the other as damage. Neither stops or deletes the Schedule of the other. A Task Queue that is renamed on purpose makes the installation another one in this sense too: what the engine holds under the old name stays there, and a start that is still planned fires on the old queue and waits without a Worker, so let the planned starts pass or cancel them before you rename it.
 
 ### If you go on all the same
 
@@ -94,7 +124,7 @@ Migration 0040 brings the instances that [the engine began by itself](../../../d
 - The recovery Workers, or the local server, ask Temporal for its list every half minute and no longer only every ten minutes.
 - The answer of `GET /api/v1/instance-search` has the new required field `deployments` and no longer has `startedByEngine`. It names what the engine began by itself in versions that the platform does not have; those it has are in no number any more.
 
-Migration 0041 lets an operator [release](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-temporal-does-not-know) the instances that Temporal does not know. It adds three empty tables and a column with the value 0 to the sums of the step metrics, and reads the table of the execution histories once to check their status; meanwhile it holds up everyone who reads or writes that table. Nothing is released by the update itself. A server or recovery Worker of the version before does not know the status of a released instance, so stop all of them first. The migration refuses to begin while a recovery Worker holds a history item, and says so; it can be started again once the leases of the stopped Workers have expired. Callers of the API meet these changes with it:
+Migration 0041 lets an operator [release](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#instances-temporal-does-not-know) the instances that Temporal does not know. It adds three empty tables and a column with the value 0 to the sums of the step metrics, and reads the table of the execution histories once to check their status; meanwhile it holds up everyone who reads or writes that table. Nothing is released by the update itself. A server or recovery Worker of the version before does not know the status of a released instance, so stop all of them first. The migration refuses to begin while a recovery Worker holds a history item: the command then ends with [the code `P0001`](#when-the-command-fails), and the log of the PostgreSQL server has the sentence. It can be started again once the leases of the stopped Workers have expired. Callers of the API meet these changes with it:
 
 - `GET /api/v1/unknown-instances` and `PUT /api/v1/unknown-instances/releases/{releaseId}` are new.
 - The answer of `GET /api/v1/history-losses` no longer has `recovery.unknown`. The new route tells those instances, also in local mode.
@@ -147,7 +177,7 @@ The time for one reading of a stored history grew with the square of its length:
 
 **What the migration does.** It builds two indexes over the table of the steps, one of the open steps and one that lets no step be stored twice. It changes no row and no answer of the API. It reads all steps and meanwhile holds up every write to them; for 1.33 million steps both indexes took about 2 seconds (GitHub computer, 2026-12-29, with a slightly larger form of the second one), and each may take five minutes. Afterwards each step takes about 80 to 110 bytes more in the database (derived) and about 5 KB more in PostgreSQL's write-ahead log (measured with that form), and more than that in the time after a checkpoint. Plan for it where the log is archived or sent to a replica. Going back to the version before needs a backup from before the migration.
 
-**If a step is stored twice,** which no recovery Worker writes, the migration fails and has changed nothing. The command only says that a migration failed; the log of the PostgreSQL server names up to 20 such instances with the revisions of the step. This query finds them all before the upgrade; it reads every step once, and no row in its answer means that the migration finds none either:
+**If a step is stored twice,** which no recovery Worker writes, the migration fails and has changed nothing. The command ends with [the code `P0001`](#when-the-command-fails); the log of the PostgreSQL server names up to 20 such instances with the revisions of the step. This query finds them all before the upgrade; it reads every step once, and no row in its answer means that the migration finds none either:
 
 ```sql
 SELECT encode(hosting_process_instance_id, 'escape') AS instance, array_agg(start_revision ORDER BY start_revision) AS revisions

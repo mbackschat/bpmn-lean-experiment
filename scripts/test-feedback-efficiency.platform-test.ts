@@ -48,7 +48,7 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   ]);
 
   assert.match(platformWorkflow, /test:pre-push:platform/u);
-  assert.match(postgresqlWorkflow, /test:pre-push:platform-postgresql[\s\S]*run test:restore:hosted:built\n[\s\S]*run test:calls:hosted:built\n/u);
+  assert.match(postgresqlWorkflow, /test:pre-push:platform-postgresql[\s\S]*run test:restore:hosted:built\n[\s\S]*run test:backup-guide:hosted:built\n[\s\S]*run test:calls:hosted:built\n/u);
   // A job of its own, since the times that it measures would push the job of the suites past its limit.
   assert.match(postgresqlWorkflow, /^  changes-in-the-lists:\n[\s\S]*?timeout-minutes: 10\n[\s\S]*?run build:platform-postgresql\n[\s\S]*?run test:lists:hosted:built\n/mu);
   assert.match(showcaseWorkflow, /test:pre-push:showcase/u);
@@ -128,7 +128,7 @@ test("builds feedback graphs once and keeps independent lanes parallel", async (
   assert.equal(matches(root["test:platform-postgresql"] ?? "", /\bbuild:/gu), 1);
   assert.doesNotMatch(root["test:platform-postgresql:built"] ?? "", /(?:^|\s)(?:pnpm\s+)?(?:run\s+)?build(?::|\s)/u);
   assert.equal(root["test:platform-postgresql:built"], "pnpm --filter @bpmn-lean/platform-postgresql-runtime exec node test/run-platform-postgresql-suites.ts");
-  for (const script of ["test:restore:hosted:built", "test:calls:hosted:built", "test:lists:hosted:built"]) {
+  for (const script of ["test:restore:hosted:built", "test:backup-guide:hosted:built", "test:calls:hosted:built", "test:lists:hosted:built"]) {
     assert.equal(root[script], `pnpm --filter @bpmn-lean/showcase-m4-incident-operations run ${script}`);
   }
   assert.equal(matches(postgresqlRunner, /packageName: "@bpmn-lean\//gu), 10);

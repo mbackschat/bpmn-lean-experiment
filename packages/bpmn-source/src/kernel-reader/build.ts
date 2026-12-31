@@ -1,10 +1,11 @@
 import { asElement } from "../moddle-graph.js";
 import type { ElementRecord } from "../moddle-graph.js";
-import { executionListeners } from "./binding.js";
+import { declaredImplementation, executionListeners } from "./binding.js";
 import { javaTrim, valueSource, type ParameterMappings } from "./data.js";
-import type { Built, ModelNode, ReadContext, ReaderNotice } from "./model.js";
-import { optionalId, requireId, shortened } from "./model.js";
-import { literalSource, type KernelJson } from "./wire.js";
+import { scopesAround } from "./association-ends.js";
+import { FlowElementKind, type Built, type ModelNode, type ReadContext, type ReaderNotice } from "./model.js";
+import { list, optionalId, requireId, shortened } from "./model.js";
+import { assertNever, literalSource, type KernelJson } from "./wire.js";
 
 /** A read element's identifier is the one its author wrote, so its origin names that identifier in the root process. */
 export const headerOf = (node: ModelNode, sourceType: string): KernelJson => {
@@ -51,19 +52,69 @@ const task = /Task$/u;
  * Manual Task none counts; elsewhere the Activity's own needs its own asynchronous mark and the loop's the loop's
  * (`DefaultFailedJobParseListener.java:161-179`, the kernel's `retryCycleOf`), and the program holds the cycle all the same. A
  * Sub-Process or Call Activity gets a code of its own, since a mark there would not make the cycle count for the steps inside.
+ *
+ * One with the mark is told where work inside fails by itself. CIB runs that work in the job of the mark, up to the next wait,
+ * and so counts it by this cycle, while the kernel counts it by the step's own (CIB-EXT-0049).
  */
 export const retryCycleNotices = (ctx: ReadContext): ReaderNotice[] =>
   [...ctx.nodes.values()].flatMap(({ element }) => {
     if (typeof element.$type !== "string" || !activity.test(element.$type)) return [];
     const code = retryCycleIgnored(element) ? "reader.retryCycleIgnored"
       : task.test(element.$type) ? "reader.retryCycleNotAsynchronous" : "reader.retryCycleNotInside";
-    const loop = asElement(element.loopCharacteristics);
-    const stated = [element, ...loop === undefined ? [] : [loop]].filter((holder) => {
+    const stated = holders(element).flatMap((holder) => {
       const { asyncBefore, asyncAfter } = asyncContinuations(ctx, holder);
-      return retryCycleIgnored(element) || !asyncBefore && !asyncAfter;
-    }).flatMap((holder) => ctx.extensions(holder, "failedJobRetryTimeCycle").map((cycle) => cycleText(cycle).trim())).find((text) => text !== "");
-    return stated === undefined ? [] : [{ code, element: requireId(element), detail: shortened(stated) }];
+      const counts = !retryCycleIgnored(element) && (asyncBefore || asyncAfter);
+      return ctx.extensions(holder, "failedJobRetryTimeCycle").map((cycle) => ({ counts, text: cycleText(cycle).trim() }));
+    }).filter(({ text }) => text !== "");
+    const told = (named: ReaderNotice["code"], text: string): ReaderNotice[] => [{ code: named, element: requireId(element), detail: shortened(text) }];
+    const lost = stated.find(({ counts }) => !counts);
+    if (lost !== undefined) return told(code, lost.text);
+    const [own] = stated;
+    return own !== undefined && !task.test(element.$type) && worksInside(ctx, element) ? told("reader.retryCycleOwnJobOnly", own.text) : [];
   });
+
+/** An Activity and its loop, each of which can hold a retry cycle and the marks it needs. */
+function holders(element: ElementRecord): ElementRecord[] {
+  const loop = asElement(element.loopCharacteristics);
+  return loop === undefined ? [element] : [element, loop];
+}
+
+/**
+ * Whether a step at any depth inside `container` fails by itself and has no job of its own, nor a Sub-Process between the two. What a
+ * called Process runs is not known here. The reader does not follow the flows, so a step behind a wait or behind an asynchronous
+ * continuation counts as well, and the notice's words except it.
+ */
+const worksInside = (ctx: ReadContext, container: ElementRecord): boolean =>
+  container.$type === "bpmn:CallActivity" || [...ctx.nodes.values()].some((node) => {
+    const scopes = scopesAround(ctx.nodes, node);
+    const depth = scopes.indexOf(container);
+    return depth >= 0 && failsByItself(ctx, node) &&
+      ![node.element, ...scopes.slice(0, depth)].some((step) => holders(step).some((holder) => asyncContinuations(ctx, holder).asyncBefore));
+  });
+
+/** An external task only waits, for a worker who states the retries (`ExternalTaskActivityBehavior.java:48-55`, `ExternalTaskEntity.java:402-421`). */
+const isExternal = (ctx: ReadContext, element: ElementRecord): boolean => declaredImplementation(ctx, element)?.family === "externalTask";
+
+function failsByItself(ctx: ReadContext, { element, kind }: ModelNode): boolean {
+  switch (kind) {
+    case FlowElementKind.ScriptTask: case FlowElementKind.CallActivity:
+      return true;
+    case FlowElementKind.ServiceTask: case FlowElementKind.SendTask:
+      return !isExternal(ctx, element);
+    case FlowElementKind.BusinessRuleTask:
+      return ctx.attribute(element, "decisionRef") === null && !isExternal(ctx, element);
+    case FlowElementKind.EndEvent: case FlowElementKind.IntermediateThrowEvent:
+      return list(element, "eventDefinitions").some((definition) =>
+        definition.$type === "bpmn:MessageEventDefinition" && declaredImplementation(ctx, definition) !== null && !isExternal(ctx, definition));
+    case FlowElementKind.StartEvent: case FlowElementKind.IntermediateCatchEvent: case FlowElementKind.BoundaryEvent: case FlowElementKind.Task:
+    case FlowElementKind.ManualTask: case FlowElementKind.UserTask: case FlowElementKind.ReceiveTask:
+    case FlowElementKind.SubProcess: case FlowElementKind.Transaction: case FlowElementKind.ExclusiveGateway:
+    case FlowElementKind.InclusiveGateway: case FlowElementKind.ParallelGateway: case FlowElementKind.EventBasedGateway:
+    case FlowElementKind.SequenceFlow: case FlowElementKind.DataDeclaration:
+      return false;
+  }
+  return assertNever(kind);
+}
 
 const cycleText = (cycle: ElementRecord): string => typeof cycle.$body === "string" ? cycle.$body : "";
 

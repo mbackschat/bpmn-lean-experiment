@@ -4,6 +4,7 @@ import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-le
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 import type { ReactNode } from "react";
 
+import { RefreshNote } from "./refresh-note.tsx";
 import styles from "./unsupported-entries.module.css";
 
 /** Those of a reading that failed; an instance that is new or was just changed is no failure and has its own line. */
@@ -64,12 +65,13 @@ export function AgedReadings({ aged }: Readonly<{ aged: PublicAgedReadings | nul
 
 /**
  * The quiet line about a list that follows what the engine reports: since when it knows each instance from the instance itself. It is no
- * warning and stands behind everything, and is not announced, because it changes with every reading.
+ * warning and stands behind everything, and is not announced, because it changes with every reading. It holds for a list that a page kept, too,
+ * so it stands beside `OldReading` and `NotReadAgain`, which say how old that one is.
  */
 export function CheckedInstances({ sinceEpochMs }: Readonly<{ sinceEpochMs: number | null | undefined }>) {
   return sinceEpochMs === null || sinceEpochMs === undefined ? null : (
     <div className={styles.notices} data-ui="checked-instances">
-      <p>This list follows the changes that the engine reports. Every Process instance behind it was last checked by itself at <Since epochMs={sinceEpochMs} /> or later.</p>
+      <p>Every Process instance behind this list was checked by itself at <Since epochMs={sinceEpochMs} /> or later. Between two such checks the platform goes by the changes that the engine reports.</p>
     </div>
   );
 }
@@ -111,13 +113,18 @@ export function NewInstances({ unread, entries, isEmpty }: Readonly<{
   );
 }
 
-/** The line about a list that the server did not give again. It stands before the entries, which are as they were at `sinceMs`. */
-export function NotReadAgain({ sinceMs }: Readonly<{ sinceMs: number | null }>) {
+/** The line about a list, or another part of a page, that the server did not give again. It stands before what is as it was at `sinceMs`. */
+export function NotReadAgain({ sinceMs, what = "This list", children }: Readonly<{ sinceMs: number | null; what?: string; children?: ReactNode }>) {
   return sinceMs === null ? null : (
     <div className={styles.notices} data-ui="not-read-again">
-      <p role="status">This list could not be read again since <Since epochMs={sinceMs} />. It is shown as it was then.</p>
+      <p role="status">{what} could not be read again since <Since epochMs={sinceMs} />. It is shown as it was then.{children}</p>
     </div>
   );
+}
+
+/** The note about a part of a page that is old and being read again. It takes no room, since it goes as soon as the answer is there. */
+export function OldReading({ sinceMs, what = "This list" }: Readonly<{ sinceMs: number | null; what?: string }>) {
+  return sinceMs === null ? null : <RefreshNote>{what} is from <Since epochMs={sinceMs} />. It is being read again…</RefreshNote>;
 }
 
 /**

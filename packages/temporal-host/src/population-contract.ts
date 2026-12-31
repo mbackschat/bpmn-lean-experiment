@@ -565,6 +565,9 @@ export interface PopulationActivities {
   readonly readTimerDate: (request: TimerFiringRead) => Promise<TimerAsked>;
 }
 
+/** How long the ingress' Run waits, as it ends, for the chains to take back their emits, in milliseconds. */
+export const emitWakeMs = 10_000;
+
 /**
  * The Activities that send the population ingress an Update, and so wait until it has a place for one and answers. They run
  * on a Task Queue of their own (`waitingQueue`); the ingress schedules none of them.

@@ -40,10 +40,11 @@ import { InstanceSignalFailures } from "./signal-failure-note.tsx";
 import { owedFocus, queueFocus } from "./queued-focus.ts";
 import type { FocusOwed } from "./queued-focus.ts";
 import { useExecutionDownload } from "./use-execution-download.ts";
+import type { ExecutionDownload } from "./use-execution-download.ts";
 import { useInstanceCancellation } from "./use-instance-cancellation.ts";
 import type { InstanceCancellation } from "./use-instance-cancellation.ts";
 
-export { failedLoad, ProcessExecutionDetailLoader, ProcessExecutionDetailLoadKind, rereadDelay } from "./process-execution-detail-load.ts";
+export { ProcessExecutionDetailLoader, ProcessExecutionDetailLoadKind, rereadDelay } from "./process-execution-detail-load.ts";
 export type { ProcessExecutionDetailLoadState, ProcessExecutionDetailSelection } from "./process-execution-detail-load.ts";
 
 export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
@@ -57,7 +58,6 @@ export type ProcessInstanceExecutionDetailBoundaryProps = Readonly<{
   operatorAuditApi: OperatorAuditApi;
   onBack: () => void;
   onReadAgain: (shown: ProcessExecutionDetailLoadState) => void;
-  onUnavailable: (requested: PublicProcessInstanceIdentity, cause: unknown) => void;
   state: ProcessExecutionDetailSelection;
   /** Whether the platform found the instance in the engine instead of starting it. */
   takenUp: boolean;
@@ -73,7 +73,6 @@ export function ProcessInstanceExecutionDetailBoundary({
   operatorAuditApi,
   onBack,
   onReadAgain,
-  onUnavailable,
   state,
   takenUp,
   released,
@@ -93,7 +92,6 @@ export function ProcessInstanceExecutionDetailBoundary({
       instance={instance}
       onBack={onBack}
       onReadAgain={() => { onReadAgain(state); }}
-      onUnavailable={(cause) => { onUnavailable(instance, cause); }}
       operatorAuditApi={operatorAuditApi}
       state={state}
       takenUp={takenUp}
@@ -113,7 +111,6 @@ type ProcessInstanceExecutionDetailProps = Readonly<{
   instance: PublicProcessInstanceIdentity;
   onBack: () => void;
   onReadAgain: () => void;
-  onUnavailable: (cause: unknown) => void;
   operatorAuditApi: OperatorAuditApi;
   state: ProcessExecutionDetailLoadState;
   takenUp: boolean;
@@ -128,7 +125,6 @@ function ProcessInstanceExecutionDetail({
   instance,
   onBack,
   onReadAgain,
-  onUnavailable,
   operatorAuditApi,
   state,
   takenUp,
@@ -144,7 +140,7 @@ function ProcessInstanceExecutionDetail({
   // it does from a server that answers within a few milliseconds.
   const focusOwed = useRef<FocusOwed | null>(null);
   const current = state.kind === ProcessExecutionDetailLoadKind.Current ? state.publication.current : null;
-  const download = useExecutionDownload(api, instance, isActive, onUnavailable);
+  const download = useExecutionDownload(api, instance, isActive);
   const cancellation = useInstanceCancellation(incidentApi, instance.processInstanceId, current, isActive ? onReadAgain : null);
 
   useEffect(() => {
@@ -176,9 +172,8 @@ function ProcessInstanceExecutionDetail({
         label: "Overview",
         content: (
           <ExecutionOverview
-            busy={download.isPending}
+            download={download}
             instance={instance}
-            onDownload={download.start}
             publication={state.publication}
           />
         ),
@@ -382,14 +377,12 @@ function demonstrationStatus({ state: { status }, stopped, released }: PublicCom
 }
 
 export function ExecutionOverview({
-  busy,
+  download,
   instance,
-  onDownload,
   publication,
 }: Readonly<{
-  busy: boolean;
+  download: Pick<ExecutionDownload, "hasFailed" | "isPending" | "start">;
   instance: PublicProcessInstanceIdentity;
-  onDownload: () => void;
   publication: ExecutionPublicationExport;
 }>) {
   return (
@@ -424,8 +417,14 @@ export function ExecutionOverview({
         definition={instance.definition}
       />
       <div className={styles.actions}>
-        <Button isPending={busy} onPress={onDownload}>Download execution history</Button>
+        <Button isPending={download.isPending} onPress={download.start}>Download execution history</Button>
       </div>
+      {download.hasFailed ? (
+        <p className={styles.error} role="alert">
+          The execution history was not downloaded. What this page shows is not affected, and you can read the history in the
+          History tab. Try the download again later. For a very long history it may fail each time.
+        </p>
+      ) : null}
     </section>
   );
 }

@@ -25,4 +25,8 @@ test("a search among the incidents keeps the focus, is still on after an inciden
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
   await expect(everything.getByRole("row")).toHaveCount(3);
   await expect(field).toBeFocused();
+  // An order number that somebody types into the address is searched like any other word.
+  await page.goto("/#/operations?tab=incidents&find=4711");
+  await expect(field).toHaveValue("4711");
+  await expect(page.getByText("No matches found in the current incidents and held steps.", { exact: true })).toBeVisible();
 });

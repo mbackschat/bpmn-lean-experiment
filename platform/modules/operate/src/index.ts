@@ -102,6 +102,8 @@ export type {
 } from "./postgresql-projection-read.js";
 export type {
   FoundProcessInstance,
+  UnreadableProcessInstance,
+  UnreadableRegistration,
   ProcessInstanceRepository,
   ProcessInstanceRepositoryQuery,
   StoredProcessInstance,

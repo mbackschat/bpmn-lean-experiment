@@ -110,6 +110,8 @@ export {
 } from "./confirmed-process-instance-operate-bootstrap.js";
 export type {
   ConfirmedProcessInstanceOperateBootstrapDependencies,
+  ConfirmedProcessInstanceDamage,
+  ConfirmedProcessInstanceStore,
 } from "./confirmed-process-instance-operate-bootstrap.js";
 export {
   InMemoryConfirmedProcessInstanceRepository,

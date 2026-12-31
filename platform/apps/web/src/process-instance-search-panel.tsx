@@ -19,7 +19,6 @@ import type { OperatorAuditApi } from "./operator-audit-api.ts";
 import {
   ProcessExecutionDetailLoadKind,
   ProcessExecutionDetailLoader,
-  failedLoad,
   rereadDelay,
   ProcessInstanceExecutionDetailBoundary,
 } from "./process-instance-execution-detail.tsx";
@@ -77,6 +76,7 @@ export function ProcessInstanceSearchPanel({
     ProcessInstanceSearchRequest | null
   >(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [unnamed, setUnnamed] = useState(0);
   const [searched, setSearched] = useState(false);
   const [busy, setBusy] = useState<"search" | "more" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +131,7 @@ export function ProcessInstanceSearchPanel({
       setInstances(page.instances);
       noteMarks(page);
       noteKeys(page, "all");
+      setUnnamed(page.unnamed ?? 0);
       setActiveRequest(request);
       setNextCursor(page.nextCursor);
       setSearched(true);
@@ -278,10 +279,6 @@ export function ProcessInstanceSearchPanel({
         onReadAgain={(shown) => {
           if (shown.kind !== ProcessExecutionDetailLoadKind.Pending) void detailLoader.current.refresh(shown, executionApi, setDetail);
         }}
-        onUnavailable={(requested, cause) => {
-          detailLoader.current.invalidate(executionApi);
-          setDetail(failedLoad(requested, cause, { asked: true }));
-        }}
         state={detail}
         takenUp={detailInstance !== undefined
           && (takenUp.has(detailInstance.processInstanceId) || (initialFound && detailInstance.processInstanceId === initialInstance?.processInstanceId))}
@@ -340,6 +337,7 @@ export function ProcessInstanceSearchPanel({
       setInstances((current) => [...current, ...page.instances]);
       noteMarks(page);
       noteKeys(page, "more");
+      setUnnamed((known) => known + (page.unnamed ?? 0));
       setNextCursor(page.nextCursor);
     } catch (cause: unknown) {
       if (collectionRequests.current.isCurrent(generation)) setError(errorMessage(cause));
@@ -427,7 +425,8 @@ export function ProcessInstanceSearchPanel({
       </form>
 
       {error === null ? null : <p className={styles.error} role="alert">{error}</p>}
-      {searched && instances.length === 0 ? (
+      <UnnamedInstances unnamed={unnamed} hasMore={nextCursor !== null} isFiltered={activeRequest !== null && [activeRequest.processId, activeRequest.version, activeRequest.sourceSha256].some((filter) => filter !== undefined)} />
+      {searched && instances.length === 0 && unnamed === 0 ? (
         <NothingFound request={activeRequest ?? {}} />
       ) : (
         <ProcessInstanceSearchTable
@@ -458,6 +457,18 @@ export function ProcessInstanceSearchPanel({
         </Button>
       )}
     </section>
+  );
+}
+
+/** What the list lacks. A person looking for one of these must not take it for one that never was. Whether it matches a filter, nobody can say. */
+export function UnnamedInstances({ unnamed, hasMore, isFiltered }: Readonly<{ unnamed: number; hasMore: boolean; isFiltered: boolean }>) {
+  if (unnamed === 0) return null;
+  const missing = isFiltered ? "may be missing" : unnamed === 1 ? "is missing" : "are missing";
+  return (
+    <p role="status">
+      {hasMore ? "So far, " : ""}{unnamed === 1 ? `1 Process instance ${missing} here, because its record is damaged.` : `${unnamed} Process instances ${missing} here, because their records are damaged.`}
+      {" "}The log of the platform server names {unnamed === 1 ? "it" : "them"}.
+    </p>
   );
 }
 

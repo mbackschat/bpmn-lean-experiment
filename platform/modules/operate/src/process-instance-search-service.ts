@@ -13,6 +13,7 @@ import type {
 import type {
   ProcessInstanceRepository,
   ProcessInstanceRepositoryQuery,
+  UnreadableProcessInstance,
 } from "./contracts.js";
 import type {
   ConfirmedProcessStart,
@@ -28,7 +29,10 @@ export type BusinessKeysShown = Readonly<{ reportUnread(failure: DiagnosedFailur
 
 /** Records and searches the exact confirmed-start registry without adding state. */
 export class ProcessInstanceSearchService {
-  constructor(private readonly repository: ProcessInstanceRepository) {}
+  readonly #damaged = new Set<string>();
+
+  /** `reportDamaged` is told once of each instance that the list only counts, since its own record is damaged. */
+  constructor(private readonly repository: ProcessInstanceRepository, private readonly reportDamaged: (failure: DiagnosedFailure) => void) {}
 
   /** Structural publisher port consumed by definitions without a module import. */
   async recordConfirmedProcessInstance(
@@ -43,7 +47,8 @@ export class ProcessInstanceSearchService {
 
   /**
    * Returns at most 50 by default or the requested maximum of 100 exact identities, with their business keys only where `keys` is
-   * given. A search by a key without it is refused before anything is read.
+   * given. A search by a key without it is refused before anything is read. A damaged one is counted in its place, and the look
+   * for exactly this one fails, since it must not say that there is none.
    */
   async searchProcessInstances(
     request: ProcessInstanceSearchRequest,
@@ -52,13 +57,18 @@ export class ProcessInstanceSearchService {
     const decoded = decodeProcessInstanceSearchRequest(request);
     if (decoded.businessKey !== undefined && keys === undefined) throw new TypeError("a search by a business key needs the right to see it");
     const limit = decoded.limit ?? defaultLimit;
+    const passedOver: UnreadableProcessInstance[] = [];
     const rows = await this.repository.search(repositoryQuery(
       decoded,
       limit + 1,
-    ));
-    const pageRows = rows.slice(0, limit);
-    const hasMore = rows.length > limit;
-    const last = pageRows.at(-1);
+    ), decoded.processInstanceId === undefined ? (row) => { passedOver.push(row); } : undefined);
+    const ordinals = [...rows, ...passedOver].map(({ ordinal }) => ordinal).toSorted((left, right) => right - left);
+    const hasMore = ordinals.length > limit;
+    // The page ends here for the damaged rows, too, so that each is counted on one page only.
+    const lastOrdinal = ordinals.slice(0, limit).at(-1) ?? 0;
+    const damaged = passedOver.filter(({ ordinal }) => ordinal >= lastOrdinal);
+    for (const row of damaged) this.#report(row);
+    const pageRows = rows.filter(({ ordinal }) => ordinal >= lastOrdinal);
     const businessKeys = keys === undefined ? null : await this.#keysOf(pageRows.map(({ instance }) => instance.processInstanceId), decoded.businessKey, keys);
     return {
       instances: pageRows.map(({ instance }) =>
@@ -70,10 +80,15 @@ export class ProcessInstanceSearchService {
         lastReadAt: released.lastReadAtEpochMs === null ? null : new Date(released.lastReadAtEpochMs).toISOString(),
       }]),
       ...(businessKeys === null ? {} : { businessKeys }),
-      nextCursor: hasMore && last !== undefined
-        ? encodeCursor(last.ordinal)
-        : null,
+      ...(damaged.length === 0 ? {} : { unnamed: damaged.length }),
+      nextCursor: hasMore ? encodeCursor(lastOrdinal) : null,
     };
+  }
+
+  #report({ processInstanceId, cause }: UnreadableProcessInstance): void {
+    if (this.#damaged.has(processInstanceId)) return;
+    this.#damaged.add(processInstanceId);
+    this.reportDamaged(new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId, cause }));
   }
 
   /** `null` where the keys cannot be read: they only help to recognize an instance, and the list goes on without them. */

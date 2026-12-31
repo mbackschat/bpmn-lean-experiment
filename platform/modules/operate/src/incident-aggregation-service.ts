@@ -32,29 +32,33 @@ export type IncidentAggregationServiceOptions = Readonly<{
   reportUnread(failure: DiagnosedFailure): void;
 }>;
 
-function unreadableIncidents({ instance: { processInstanceId } }: OperateProcessRegistration, cause: unknown): DiagnosedFailure {
+function unreadableIncidents(processInstanceId: string, cause: unknown): DiagnosedFailure {
   return new DiagnosedFailure(FailureDiagnosis.IncidentsUnreadable, { processInstanceId, cause });
 }
 
 /** Tells the incidents of every nonclosed registration, as new as the look at them where there are not too many, and which ones it could not read. */
 export class IncidentAggregationService {
-  readonly #repository: Pick<ProcessInstanceRepository, "getRegistration">;
+  readonly #repository: Pick<ProcessInstanceRepository, "getRegistration" | "listUnreadable">;
   readonly #gateway: Pick<IncidentOperationsGateway, "observeIncidents">;
   readonly #open: OpenRegistrations<OperateProcessRegistration, IncidentObservationResult>;
   readonly #shownEntries: number;
   readonly #hasUnrecordedInstances: () => Promise<boolean>;
+  readonly #reportUnread: (failure: DiagnosedFailure) => void;
+  /** Since when each open instance whose own registration is damaged is known to be. */
+  #damagedSince: ReadonlyMap<string, number> = new Map();
 
   constructor(options: IncidentAggregationServiceOptions) {
     this.#repository = options.repository;
     this.#gateway = options.gateway;
     this.#hasUnrecordedInstances = options.hasUnrecordedInstances;
+    this.#reportUnread = options.reportUnread;
     this.#open = new OpenRegistrations<OperateProcessRegistration, IncidentObservationResult>({
       limit: requirePositiveSafeInteger(options.askedInstances ?? currentListSizes.askedInstances, "askedInstances"),
       key: ({ instance }) => instance.processInstanceId,
       list: async (count, after) => await options.repository.listNonclosed(count, after),
       observe: async (registration) => await this.#observe(registration),
       record: async ({ instance }, observation) => await options.repository.recordObservation(instance.processInstanceId, observation),
-      reportFailure: (registration, cause) => options.reportUnread(unreadableIncidents(registration, cause)),
+      reportFailure: (registration, cause) => options.reportUnread(unreadableIncidents(registration.instance.processInstanceId, cause)),
     });
     this.#shownEntries = requirePositiveSafeInteger(options.shownEntries ?? currentListSizes.shownEntries, "shownEntries");
   }
@@ -76,8 +80,9 @@ export class IncidentAggregationService {
   async #parts(): Promise<IncidentListParts> {
     const read = await this.#open.read();
     if (!read.complete) {
-      throw new IncidentSnapshotUnavailableError(read.failure && unreadableIncidents(read.failure.registration, read.failure.cause));
+      throw new IncidentSnapshotUnavailableError(read.failure && unreadableIncidents(read.failure.registration.instance.processInstanceId, read.failure.cause));
     }
+    const unnamedSinceEpochMs = await this.#unnamed();
     const times = read.readings.map(({ readEpochMs }) => readEpochMs);
     return {
       read: read.readings.map(({ registration: { instance: hostingInstance }, observed }) => ({
@@ -92,10 +97,21 @@ export class IncidentAggregationService {
         untakenSteps: observed.untakenSteps,
       })),
       unread: read.unread.map(({ registration, ...mark }) => ({ hostingInstance: structuredClone(registration.instance), ...mark })),
+      unnamedSinceEpochMs,
       aged: publicAgedReadings(times, {
-        openInstances: times.length + read.unread.length, lastReadingEpochMs: Math.max(0, ...times), nowEpochMs: Date.now(), maxAgeMs: localReadingMaxAgeMs,
+        openInstances: times.length + read.unread.length + unnamedSinceEpochMs.length, lastReadingEpochMs: Math.max(0, ...times), nowEpochMs: Date.now(), maxAgeMs: localReadingMaxAgeMs,
       }),
     };
+  }
+
+  /** One time for each open instance that nobody can name; each is reported when it begins to be one. */
+  async #unnamed(): Promise<readonly number[]> {
+    const before = this.#damagedSince;
+    const damaged = await this.#repository.listUnreadable?.() ?? [];
+    const since = new Map(damaged.map(({ processInstanceId: id }) => [id, before.get(id) ?? Date.now()]));
+    this.#damagedSince = since;
+    for (const { processInstanceId, cause } of damaged) if (!before.has(processInstanceId)) this.#reportUnread(unreadableIncidents(processInstanceId, cause));
+    return [...since.values()];
   }
 
   /**
@@ -135,7 +151,7 @@ export class IncidentAggregationService {
     const found = host();
     if (found !== undefined) return await this.registration(found.hostingInstance.processInstanceId);
     // It may belong to an instance that is missing here or was read before it, so that it is gone is not known.
-    if (parts.unread.length !== 0 || parts.aged !== null || !isAllRecorded) throw new IncidentEntryNotFoundError();
+    if (parts.unread.length !== 0 || (parts.unnamedSinceEpochMs?.length ?? 0) !== 0 || parts.aged !== null || !isAllRecorded) throw new IncidentEntryNotFoundError();
     return null;
   }
 
