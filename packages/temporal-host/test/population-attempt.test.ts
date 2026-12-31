@@ -48,9 +48,9 @@ interface Slow {
   /**
    * That the Worker holds no instance in memory and has one thread: each Query of one replays it for `ms`, one after the other
    * and on after the call ended, and one of the `broken` fails at the end of its replay. A Query whose call ended before its
-   * turn is not taken any more.
+   * turn is not taken any more, and tells so by `code`.
    */
-  readonly cold?: { readonly ms: number; readonly broken: ReadonlySet<string> };
+  readonly cold?: { readonly ms: number; readonly broken: ReadonlySet<string>; readonly code: number };
   /** The failure of a Query, by its number from 1 over all attempts. */
   readonly fails?: (workflowId: string, number: number) => Error | null;
   /** What the server waits before the attempt after one that failed or ran out of time; one that handed its page on names its own pause. */
@@ -61,7 +61,9 @@ interface Slow {
   readonly silent?: import("../src/population-silent.ts").Silent;
 }
 
-const deadline = (): Error => new ServiceError("Failed to query Workflow", { cause: Object.assign(new Error("deadline"), { code: 4, details: "Timeout expired", metadata: { get: () => [] } }) });
+/** The gRPC statuses of a call whose time is over: that of Core's transport, and the server's. */
+const [cancelled, deadlineExceeded] = [1, 4];
+const deadline = (code = cancelled): Error => new ServiceError("Failed to query Workflow", { cause: Object.assign(new Error("deadline"), { code, details: "Timeout expired", metadata: { get: () => [] } }) });
 
 const encoded = (details: unknown): unknown => details === undefined ? undefined : JSON.parse(JSON.stringify(details));
 
@@ -95,7 +97,7 @@ async function answered(name: Name, request: unknown, { client, takes, lost = {}
         asked.push(workflowId);
         await new Promise(setImmediate);
         now = Math.max(now, Math.min(turn + cold.ms, over));
-        if (!inTime) throw deadline();
+        if (!inTime) throw deadline(cold.code);
         if (cold.broken.has(workflowId)) throw failure(3, noReplay);
         return client.workflow.getHandle(workflowId).query({ name: query } as never, ...args as []);
       }
@@ -420,11 +422,11 @@ for (const [mixture, isBroken, seconds, atMost] of [
   ["a hundred", (place: number) => place % 2 === 0, 3, 25], ["a hundred", (place: number) => place % 2 === 0, 5, 35], ["a hundred", (place: number) => place % 2 === 0, 8, 65],
   ["fifteen", (place: number) => place % 13 === 0 && place < 195, 8, 50],
 ] as const) {
-  for (const lately of [false, true]) {
+  for (const [lately, code] of [[false, cancelled], [true, deadlineExceeded]] as const) {
     test(`a thrown Signal passes over ${mixture} of 200 instances whose replay fails after ${String(seconds)} s${lately ? ", once another one was silent" : ""}, and over no healthy one`, async () => {
       const broken = new Set(all.filter((_index, place) => isBroken(place)));
       const { answer, took } = await answered("readSnapshot", { population, action: { kind: "scanSnapshot", ...sent, deployments: [], reach: 999 }, from: null, want: 1_000 },
-        { client: populationClient(chains, 0), takes: quick, cold: { ms: seconds * 1_000, broken: new Set([...broken].map(chainId)) }, pauseMs: 60_000, most: 2_000, silent: { silent: [], ...lately ? { lately } : {} } });
+        { client: populationClient(chains, 0), takes: quick, cold: { ms: seconds * 1_000, broken: new Set([...broken].map(chainId)), code }, pauseMs: 60_000, most: 2_000, silent: { silent: [], ...lately ? { lately } : {} } });
       const { found, passedOver } = snapshotOf(answer);
       assert.deepEqual([all.filter((index) => !broken.has(index) && !found.includes(index)), found.length, passedOver?.count], [[], chains - broken.size, broken.size]);
       assert.ok(took <= atMost * 60_000, `${String(took / 60_000)} minutes`);

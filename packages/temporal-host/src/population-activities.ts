@@ -260,12 +260,17 @@ function askShard<Answer, Args extends unknown[]>(client: Client, population: st
   return answeredBy(workflowId, () => atShard(client, workflowId, name, () => askOpenChain(client, workflowId, query, ...args)));
 }
 
-/** The gRPC status DEADLINE_EXCEEDED ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)). */
-const grpcDeadlineExceeded = 4;
+/**
+ * The gRPC statuses of a call whose time was over ([status codes](https://grpc.github.io/grpc/core/md_doc_statuscodes.html)):
+ * DEADLINE_EXCEEDED where the server told it, and CANCELLED where the transport of the Worker's own connection was first
+ * (tonic, `find_status_in_source_chain`, "Timeout expired"). Core's tests take both (SDK 1.27.0, `client_tests.rs`,
+ * `per_call_timeout_respected_one_call`). Nobody cancels a call here: an attempt that ends lets its calls run.
+ */
+const grpcOutOfTime: readonly number[] = [1, 4];
 
 /** Whether a call ended with `failure` only because its time was over. */
 function ranOut(failure: unknown): boolean {
-  for (let cause = failure; cause instanceof Error; cause = cause.cause) if (isGrpcServiceError(cause)) return cause.code === grpcDeadlineExceeded;
+  for (let cause = failure; cause instanceof Error; cause = cause.cause) if (isGrpcServiceError(cause)) return grpcOutOfTime.includes(cause.code);
   return false;
 }
 
