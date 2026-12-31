@@ -24,6 +24,10 @@ function label(schedule: DefinitionSchedule): string {
       return "Outcome no longer known";
     case DefinitionScheduleStatus.IdTaken:
       return schedule.cancelling ? "Cancelled, but its ID is in use" : "ID already in use";
+    case DefinitionScheduleStatus.Unserved:
+      return schedule.cancelling ? "Cancelled, but not confirmed" : "Not taken by the engine";
+    case DefinitionScheduleStatus.Unconfirmed:
+      return schedule.cancelling ? "Cancelled, but not confirmed" : "Not confirmed";
     default:
       return schedule.status;
   }
@@ -32,7 +36,7 @@ function label(schedule: DefinitionSchedule): string {
 /** One schedule with what may be done to it. */
 export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onCancel }: DefinitionScheduleItemProps) {
   const outcomeUnknown = schedule.status === DefinitionScheduleStatus.OutcomeUnknown;
-  const canCancel = schedule.status === DefinitionScheduleStatus.Scheduled || (schedule.status === DefinitionScheduleStatus.IdTaken && !schedule.cancelling);
+  const canCancel = schedule.status === DefinitionScheduleStatus.Scheduled || ("cancelling" in schedule && !schedule.cancelling);
   return (
     <li>
       <div className={styles.identity}>
@@ -84,6 +88,22 @@ export function DefinitionScheduleItem({ schedule, busy, working, onRefresh, onC
             ? "Its cancellation is stored, so it is not planned later either. It stays in this list at least until the ID is free."
             : "Until then, do not count on its date: start the process by hand, or plan another date with another ID. Cancel keeps it from being planned once the ID is free, and it stays in this list at least until then."}
           {" "}Where it was planned in the engine before, the list of Process instances tells whether it began one.
+        </p>
+      ) : null}
+      {schedule.status === DefinitionScheduleStatus.Unserved ? (
+        <p className={styles.hint}>
+          The engine has not taken this start, because it lacks something that this version of the process needs. So it starts nothing. Tell whoever runs the
+          platform, whose log says more. Once the engine has what it needs, Refresh plans the start if its date is still to come. Do not count on the date until
+          this entry says scheduled.
+        </p>
+      ) : null}
+      {schedule.status === DefinitionScheduleStatus.Unconfirmed ? (
+        <p className={styles.hint}>
+          What the engine has does not fit what is stored here, so nobody can say whether {schedule.cancelling ? "the cancellation took effect or the process still starts at this date" : "the process starts at this date"}.
+          Tell whoever runs the platform, whose log says more. Before you start the process by hand, look in the list of Process instances whether it began one.{" "}
+          {schedule.cancelling
+            ? "Its cancellation is stored. Refresh tells whether it is confirmed by now."
+            : "Cancel stores the cancellation, which can stay unconfirmed as well until that is repaired."}
         </p>
       ) : null}
       <div className={styles.actions}>

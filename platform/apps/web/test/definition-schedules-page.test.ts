@@ -63,6 +63,20 @@ test("a cancellation or a creation that meets a taken ID is told, and its entry 
   creating.leave();
 });
 
+test("a cancellation or a creation that is stored without standing in the engine is told, and its entry shown as it stands now", async () => {
+  const notInForce = async (): Promise<never> => { throw new DefinitionApiError(409, PublicApiErrorCode.ScheduleNotInForce, "It is stored, but not confirmed."); };
+  const [planned, cancelled] = [false, true].map((cancelling) => entry("evening", DefinitionScheduleStatus.Unconfirmed, { cancelling })) as [DefinitionSchedule, DefinitionSchedule];
+  const page = await opened({ list: async () => ({ definition, schedules: [planned] }), cancel: notInForce, create: notInForce, get: async () => cancelled });
+  await page.result.cancel(planned);
+  await page.settle();
+  assert.deepEqual([page.result.schedules, page.result.error], [[cancelled], "It is stored, but not confirmed."]);
+  const proposed = page.result.scheduleId;
+  await page.result.create();
+  await page.settle();
+  assert.notEqual(page.result.scheduleId, proposed, "the stored one keeps its ID");
+  page.leave();
+});
+
 test("an entry that cannot be read after it met a taken ID leaves the refusal told", async () => {
   const planned = entry("evening", DefinitionScheduleStatus.IdTaken, { cancelling: false });
   const page = await opened({ list: async () => ({ definition, schedules: [planned] }), cancel: idTaken, get: away });

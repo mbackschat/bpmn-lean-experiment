@@ -55,6 +55,17 @@ test("one whose ID is taken says by whom, what to do instead and what Cancel doe
   for (const html of [planned, cancelled]) assert.doesNotMatch(html, /idTaken|Temporal|Namespace|Task Queue/u);
 });
 
+test("one that the engine has not taken says why, whom to tell and when it counts, and one that is not confirmed what nobody can say", () => {
+  const unserved = render(DefinitionScheduleStatus.Unserved, { cancelling: false });
+  assert.match(unserved, /<strong>Not taken by the engine<\/strong>.*lacks something that this version of the process needs\. So it starts nothing\. Tell whoever runs the\s+platform.*Do not count on the date until\s+this entry says scheduled.*>Refresh<.*>Cancel</su);
+  const unconfirmed = render(DefinitionScheduleStatus.Unconfirmed, { cancelling: false });
+  assert.match(unconfirmed, /<strong>Not confirmed<\/strong>.*nobody can say whether the process starts at this date.*Tell whoever runs the platform.*list of Process instances.*>Cancel</su);
+  const cancelled = render(DefinitionScheduleStatus.Unconfirmed, { cancelling: true });
+  assert.match(cancelled, /<strong>Cancelled, but not confirmed<\/strong>.*whether the cancellation took effect or the process still starts at this date.*Its cancellation is stored/su);
+  assert.doesNotMatch(cancelled, />Cancel</u);
+  for (const html of [unserved, unconfirmed, cancelled]) assert.doesNotMatch(html, /unserved|unconfirmed<|Temporal|Namespace|Task Queue/u);
+});
+
 test("only a scheduled one offers the cancellation, and a finished one neither that nor the removal", () => {
   assert.match(render(DefinitionScheduleStatus.Scheduled), />Cancel</u);
   assert.doesNotMatch(render(DefinitionScheduleStatus.Scheduled), /Remove from the list/u);

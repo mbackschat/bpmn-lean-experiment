@@ -17,13 +17,13 @@ import type { EngineHostRuntime } from "@bpmn-lean/platform-engine-gateway";
 import { createMemoryEngineHostRuntime } from "@bpmn-lean/platform-engine-gateway/testing";
 import {
   ConfirmedProcessInstancePublicationService,
-  DefinitionScheduleIntegrityError,
   DefinitionScheduleService,
   DefinitionScheduleState,
   DefinitionsRecoveryFamily,
   InMemoryConfirmedProcessInstanceRepository,
   PostgresqlDefinitionScheduleRecoveryStep,
   PostgresqlDefinitionsRecoveryStepKind,
+  definitionScheduleUnconfirmed,
   encodeDefinitionsRecoveryCandidateKey,
 } from "@bpmn-lean/platform-definitions";
 import type {
@@ -127,7 +127,8 @@ export function registerScheduleEngineChangeContract(
         if (cancelled) await fixture.schedules.requestCancellation(fixture.reference);
         const state = (await fixture.schedules.get(fixture.reference))?.state;
         assert.equal((await fixture.recover()).length, 1, "the recovery ends, reports the row and goes on");
-        await assert.rejects(fixture.service().get(fixture.reference), DefinitionScheduleIntegrityError);
+        const told = await fixture.service().get(fixture.reference);
+        assert.deepEqual([told?.status, told !== null && "cancelling" in told && told.cancelling], [definitionScheduleUnconfirmed, cancelled]);
         assert.deepEqual(await fixture.observed(), [state, "running"]);
       } finally {
         await fixture.close();

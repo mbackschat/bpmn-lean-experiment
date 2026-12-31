@@ -5,10 +5,12 @@ import { isDeepStrictEqual } from "node:util";
 import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
 import {
   ConfirmedProcessInstancePublicationService,
+  DefinitionArtifactIntegrityError,
   DefinitionScheduleConflictError,
   DefinitionScheduleHostPhase,
   DefinitionScheduleIntegrityError,
   DefinitionScheduleNotFoundError,
+  DefinitionScheduleNotInForceError,
   DefinitionScheduleService,
   DefinitionScheduleState,
   DefinitionScheduleValidationError,
@@ -17,6 +19,8 @@ import {
   StartKeptBackError,
   definitionScheduleIdTaken,
   definitionScheduleOutcomeUnknown,
+  definitionScheduleUnconfirmed,
+  definitionScheduleUnserved,
 } from "@bpmn-lean/platform-definitions";
 import type {
   DefinitionMetadata,
@@ -332,10 +336,7 @@ test("a started instance other than the occurrence's is an integrity failure", a
     processLocator: "bpmn-process-work-v1:opaque-other",
   });
 
-  await assert.rejects(
-    fixture.service.get(reference()),
-    (error: unknown) => error instanceof DefinitionScheduleIntegrityError,
-  );
+  assert.equal((await fixture.service.get(reference()))?.status, definitionScheduleUnconfirmed);
   assert.equal((await fixture.schedules.get(reference()))?.state, DefinitionScheduleState.Scheduled);
 });
 
@@ -387,7 +388,7 @@ test("requires pause-confirmed pending before cancellation can become cancelled"
 
   await assert.rejects(
     fixture.service.delete(reference()),
-    (error: unknown) => error instanceof DefinitionScheduleIntegrityError,
+    (error: unknown) => error instanceof DefinitionScheduleNotInForceError && error.cause instanceof DefinitionScheduleIntegrityError,
   );
   assert.equal(
     (await fixture.schedules.get(reference()))?.state,
@@ -404,10 +405,7 @@ test("divergent scheduled host is integrity failure and is never recreated", asy
     evidence: "host Schedule is missing or divergent",
   });
 
-  await assert.rejects(
-    fixture.service.get(reference()),
-    (error: unknown) => error instanceof DefinitionScheduleIntegrityError,
-  );
+  assert.equal((await fixture.service.get(reference()))?.status, definitionScheduleUnconfirmed);
   assert.deepEqual(fixture.host.createCalls, []);
   assert.equal(
     (await fixture.schedules.get(reference()))?.state,
@@ -424,7 +422,8 @@ test("a schedule whose outcome nobody can tell any more leaves the others of its
   const statuses = async () => (await fixture.service.list(reference())).map(({ scheduleId, status }) => [scheduleId, status]);
 
   fixture.host.inspectResults.push(forgotten);
-  await assert.rejects(fixture.service.list(reference()), DefinitionScheduleIntegrityError, "its instant is still to come");
+  assert.deepEqual(await statuses(), [["schedule-1", definitionScheduleUnconfirmed], ["schedule-2", DefinitionScheduleState.Scheduled]], "its instant is still to come");
+  fixture.failures.length = 0;
   fixture.setNow(dueAt);
   fixture.host.inspectResults.push(forgotten);
   assert.deepEqual(await statuses(), [["schedule-1", definitionScheduleOutcomeUnknown], ["schedule-2", DefinitionScheduleState.Scheduled]]);
@@ -433,21 +432,38 @@ test("a schedule whose outcome nobody can tell any more leaves the others of its
   assert.equal((await fixture.schedules.get(reference()))?.state, DefinitionScheduleState.Scheduled);
   assert.deepEqual(await statuses(), [["schedule-1", DefinitionScheduleState.Scheduled], ["schedule-2", DefinitionScheduleState.Scheduled]],
     "nothing is concluded from one answer: the next one is asked for anew");
-
-  fixture.host.inspectResults.push({ phase: DefinitionScheduleHostPhase.IntegrityFailure, evidence: "divergent" });
-  await assert.rejects(fixture.service.list(reference()), DefinitionScheduleIntegrityError);
-  assert.equal(fixture.failures.length, 1, "a request that fails is told by whoever answers it");
 });
 
-test("a schedule whose ID another installation holds leaves the others of its version readable", async () => {
+for (const [what, answer, status, diagnosis] of [
+  ["whose ID another installation holds", { phase: DefinitionScheduleHostPhase.IdTaken }, definitionScheduleIdTaken, FailureDiagnosis.PlannedStartIdTaken],
+  ["that the deployment does not serve", { phase: DefinitionScheduleHostPhase.Unserved, evidence: "private: no such capability" }, definitionScheduleUnserved, FailureDiagnosis.PlannedStartUnserved],
+  ["that does not fit the engine's", { phase: DefinitionScheduleHostPhase.IntegrityFailure, evidence: "private: divergent" }, definitionScheduleUnconfirmed, FailureDiagnosis.PlannedStartUnconfirmed],
+] as const) {
+  test(`a schedule ${what} is told so in its place and leaves the others of its version readable`, async () => {
+    const fixture = createFixture();
+    await fixture.service.put({ ...reference(), dueAt });
+    fixture.host.occurrenceResults.push({ kind: "listed", occurrences: [{ dueAt: "2026-08-11T12:00:02.250Z", processInstanceId: "timer:later" }] });
+    await fixture.service.put({ ...reference(), scheduleId: "schedule-2", dueAt: "2026-08-11T12:00:02.250Z" });
+    fixture.host.inspectResults.push(answer);
+    const listed = await fixture.service.list(reference());
+    assert.deepEqual(listed.map((entry) => [entry.scheduleId, entry.status, "cancelling" in entry && entry.cancelling]),
+      [["schedule-1", status, false], ["schedule-2", DefinitionScheduleState.Scheduled, false]]);
+    assert.doesNotMatch(JSON.stringify(listed), /private/u);
+    assert.deepEqual(fixture.failures.map((error) => error instanceof DiagnosedFailure ? [error.diagnosis, error.processInstanceId] : error), [[diagnosis, instanceId]]);
+    assert.equal((await fixture.schedules.get(reference()))?.state, DefinitionScheduleState.Scheduled, "told and not stored");
+  });
+}
+
+test("a schedule that has its outcome keeps it while its stored file cannot be read, and hides no other", async () => {
   const fixture = createFixture();
   await fixture.service.put({ ...reference(), dueAt });
-  fixture.host.occurrenceResults.push({ kind: "listed", occurrences: [{ dueAt: "2026-08-11T12:00:02.250Z", processInstanceId: "timer:later" }] });
-  await fixture.service.put({ ...reference(), scheduleId: "schedule-2", dueAt: "2026-08-11T12:00:02.250Z" });
-  fixture.host.inspectResults.push({ phase: DefinitionScheduleHostPhase.IdTaken });
-  assert.deepEqual((await fixture.service.list(reference())).map(({ scheduleId, status }) => [scheduleId, status]),
-    [["schedule-1", definitionScheduleIdTaken], ["schedule-2", DefinitionScheduleState.Scheduled]]);
-  assert.equal((await fixture.schedules.get(reference()))?.state, DefinitionScheduleState.Scheduled, "told and not stored");
+  fixture.host.deleteResults.push(false);
+  assert.equal((await fixture.service.delete(reference()))?.status, DefinitionScheduleState.Cancelled);
+  fixture.loseArtifacts();
+  const failed = fixture.failures.length;
+  assert.deepEqual((await fixture.service.list(reference())).map(({ status }) => status), [DefinitionScheduleState.Cancelled]);
+  assert.equal(fixture.failures.length, failed + 1);
+  assert.equal(fixture.failures.at(-1) instanceof DefinitionArtifactIntegrityError, true, "the operator log is told what keeps it from being cleaned up");
 });
 
 test("a start of the platform tells an unknown outcome once, with its reason", async () => {
@@ -504,8 +520,9 @@ function createFixture(definition: DefinitionMetadata = timerDefinition()) {
   const host = new MemoryHost(definition);
   const artifacts: ExactArtifactStore = {
     put: async () => ({ status: "stored" }),
-    get: async () => Uint8Array.from(bytes),
+    get: async () => isLost ? null : Uint8Array.from(bytes),
   };
+  let isLost = false;
   let now = Date.parse("2026-08-11T11:59:00.000Z");
   const confirmedPublications: Array<Readonly<{
     instance: Readonly<{ processInstanceId: string; definition: DefinitionMetadata }>;
@@ -553,6 +570,7 @@ function createFixture(definition: DefinitionMetadata = timerDefinition()) {
     setNow: (value: string) => {
       now = Date.parse(value);
     },
+    loseArtifacts: () => { isLost = true; },
     restartedService: () => new DefinitionScheduleService(dependencies),
   };
 }
@@ -753,6 +771,7 @@ class MemoryHost implements DefinitionScheduleHost {
   occurrencesOnce: (() => Promise<never>) | null = null;
   failNextPause = false;
   failNextDeleteAfterSuccess = false;
+  readonly deleteResults: boolean[] = [];
   beforeValidationResult: (() => void) | null = null;
   paused = false;
 
@@ -834,7 +853,7 @@ class MemoryHost implements DefinitionScheduleHost {
       this.failNextDeleteAfterSuccess = false;
       throw new Error("delete response lost");
     }
-    return true;
+    return this.deleteResults.shift() ?? true;
   }
 }
 

@@ -9,10 +9,13 @@ import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 /**
  * The error codes of the schedule routes: `operatorNeeded` (503) where this request stored nothing, because the engine cannot be asked
  * before an operator acts; `scheduleIdTaken` (409) where the schedule is stored and the engine has not got it, because another
- * installation on the same engine, or an earlier one of its own, planned one with the same ID, process and version number. A reading
- * tells such a schedule as `idTaken` instead.
+ * installation on the same engine, or an earlier one of its own, planned one with the same ID, process and version number;
+ * `scheduleNotInForce` (409) where the schedule or its cancellation is stored for any other reason without standing in the engine as
+ * stored. A reading tells such a schedule as `idTaken`, `unserved` or `unconfirmed` instead.
  */
-export const DefinitionScheduleApiErrorCodes = [...LegacyPublicApiErrorCodes, PublicApiErrorCode.OperatorNeeded, PublicApiErrorCode.ScheduleIdTaken] as const;
+export const DefinitionScheduleApiErrorCodes = [
+  ...LegacyPublicApiErrorCodes, PublicApiErrorCode.OperatorNeeded, PublicApiErrorCode.ScheduleIdTaken, PublicApiErrorCode.ScheduleNotInForce,
+] as const;
 
 export type DefinitionScheduleApiErrorCode = typeof DefinitionScheduleApiErrorCodes[number];
 
@@ -28,6 +31,10 @@ export const DefinitionScheduleStatus = {
   OutcomeUnknown: "outcomeUnknown",
   /** It is stored, and the engine has another installation's schedule under its ID. */
   IdTaken: "idTaken",
+  /** It is stored, and the engine has not got it, because this installation's engine lacks something that the version needs. */
+  Unserved: "unserved",
+  /** What is stored of it and what the engine has do not fit together, so nobody can say whether it starts an instance. */
+  Unconfirmed: "unconfirmed",
 } as const;
 
 export type DefinitionScheduleStatus =
@@ -79,9 +86,9 @@ export type DefinitionSchedule =
       instance: null;
     }>)
   | (DefinitionScheduleBase & Readonly<{
-      status: typeof DefinitionScheduleStatus.IdTaken;
+      status: typeof DefinitionScheduleStatus.IdTaken | typeof DefinitionScheduleStatus.Unserved | typeof DefinitionScheduleStatus.Unconfirmed;
       instance: null;
-      /** Whether its cancellation is stored, which ends it once the ID is free. */
+      /** Whether its cancellation is stored, which ends it once the engine can take it. */
       cancelling: boolean;
     }>);
 

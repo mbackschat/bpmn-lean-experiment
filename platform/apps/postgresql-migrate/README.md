@@ -281,6 +281,16 @@ Another installation in the same Namespace, or your own from before an update, c
 
 No migration belongs to it.
 
+### Planned dates that the engine does not have as stored
+
+A planned date that the engine as it is set up cannot take, or that was changed, paused or deleted in Temporal, is [told in its place](../../../docs/BPM-PLATFORM-DEFINITION-SCHEDULING-SPEC.md#not-as-stored). Every request about it was 500 `internalFailure` before, and the list of the version's planned dates showed none of the others.
+
+- `GET` and the list have the new statuses `unserved` and `unconfirmed`, with the field `cancelling`: a program that reads statuses has to take them.
+- `PUT` and `DELETE` answer 409 with the new error code `scheduleNotInForce`. The planned date or its cancellation is stored all the same.
+- The log names them by `PlannedStartUnserved` and `PlannedStartUnconfirmed` and says what to do.
+
+No migration belongs to it.
+
 ### Correlated Messages of a version
 
 A version offers each Message once, for its channel and correlation key, however many elements wait for it. This concerns every program that publishes one through Product 2, also after an update that replaced everything. No migration belongs to it.

@@ -60,10 +60,10 @@ export function useDefinitionSchedules(api: SchedulesApi, definition: DeployedDe
 
   const replace = (schedule: DefinitionSchedule): void => { setListed((current) => replaceSchedule(current ?? [], schedule)); };
 
-  /** Tells why `asked` failed. One refused for its ID is stored all the same, so its entry is read as it stands now; without that it stays as it was. */
+  /** Tells why `asked` failed. One that the engine does not have as stored is stored all the same, so its entry is read as it stands now; without that it stays as it was. */
   async function tellFailure(cause: unknown, asked: string): Promise<boolean> {
     setError(errorMessage(cause));
-    if (!(cause instanceof DefinitionApiError) || cause.code !== PublicApiErrorCode.ScheduleIdTaken) return false;
+    if (!(cause instanceof DefinitionApiError) || (cause.code !== PublicApiErrorCode.ScheduleIdTaken && cause.code !== PublicApiErrorCode.ScheduleNotInForce)) return false;
     try {
       replace(await api.get(definition, asked));
     } catch {

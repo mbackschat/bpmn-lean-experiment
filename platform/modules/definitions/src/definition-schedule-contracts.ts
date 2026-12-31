@@ -41,6 +41,15 @@ export const definitionScheduleOutcomeUnknown = "outcomeUnknown";
 /** The public status of a stored schedule whose identifier another installation holds in the engine: an answer and no stored state, too. */
 export const definitionScheduleIdTaken = "idTaken";
 
+/** Likewise that of one which the engine has not got while the deployment does not serve what its version needs. */
+export const definitionScheduleUnserved = "unserved";
+
+/** Likewise that of one of which the store and the engine say what does not fit together. */
+export const definitionScheduleUnconfirmed = "unconfirmed";
+
+/** What a stored schedule is told as while the engine does not have it as it is stored. */
+export type DefinitionScheduleNotInForce = typeof definitionScheduleIdTaken | typeof definitionScheduleUnserved | typeof definitionScheduleUnconfirmed;
+
 export const DefinitionScheduleHostPhase = {
   Pending: "pending",
   /** The action ran and the engine has not answered its firing yet. */
@@ -307,7 +316,7 @@ export type DefinitionSchedule =
       instance: null;
     }>)
   | (DefinitionScheduleBase & Readonly<{
-      status: typeof definitionScheduleIdTaken;
+      status: DefinitionScheduleNotInForce;
       instance: null;
       /** Whether its cancellation is stored. */
       cancelling: boolean;
@@ -332,14 +341,22 @@ export class DefinitionScheduleConflictError extends Error {
   }
 }
 
-/** Another installation holds the identifier of the row's Schedule in the engine; the row stays as it is and is asked for again. */
-export class DefinitionScheduleIdTakenError extends DiagnosedFailure {
-  readonly record: DefinitionScheduleRecord;
+const notInForceDiagnoses = {
+  [definitionScheduleIdTaken]: FailureDiagnosis.PlannedStartIdTaken,
+  [definitionScheduleUnserved]: FailureDiagnosis.PlannedStartUnserved,
+  [definitionScheduleUnconfirmed]: FailureDiagnosis.PlannedStartUnconfirmed,
+} as const satisfies Record<DefinitionScheduleNotInForce, FailureDiagnosis>;
 
-  constructor(record: DefinitionScheduleRecord) {
-    super(FailureDiagnosis.PlannedStartIdTaken, { processInstanceId: record.identity.processInstanceId });
-    this.name = "DefinitionScheduleIdTakenError";
+/** The engine does not have the row's Schedule as the row says. It concerns this one row, which stays as it is. */
+export class DefinitionScheduleNotInForceError extends DiagnosedFailure {
+  readonly record: DefinitionScheduleRecord;
+  readonly status: DefinitionScheduleNotInForce;
+
+  constructor(record: DefinitionScheduleRecord, status: DefinitionScheduleNotInForce, options: Readonly<{ cause?: unknown }> = {}) {
+    super(notInForceDiagnoses[status], { processInstanceId: record.identity.processInstanceId, ...options });
+    this.name = "DefinitionScheduleNotInForceError";
     this.record = record;
+    this.status = status;
   }
 }
 

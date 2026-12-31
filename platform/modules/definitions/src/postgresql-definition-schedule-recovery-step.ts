@@ -8,9 +8,12 @@ import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
 
 import type { ExactArtifactStore } from "./contracts.js";
 import {
-  DefinitionScheduleIdTakenError,
   DefinitionScheduleHostPhase,
+  DefinitionScheduleNotInForceError,
   DefinitionScheduleState,
+  definitionScheduleIdTaken,
+  definitionScheduleUnconfirmed,
+  definitionScheduleUnserved,
 } from "./definition-schedule-contracts.js";
 import type {
   DefinitionScheduleHost,
@@ -206,9 +209,9 @@ function applyHostResult(
 ): PostgresqlDefinitionsRecoveryStepResult {
   switch (result.phase) {
     case DefinitionScheduleHostPhase.Unserved:
-      return unreadyStart();
+      return unreadyStart({ error: new DefinitionScheduleNotInForceError(record, definitionScheduleUnserved) });
     case DefinitionScheduleHostPhase.IdTaken:
-      return unreadyStart({ error: new DefinitionScheduleIdTakenError(record) });
+      return unreadyStart({ error: new DefinitionScheduleNotInForceError(record, definitionScheduleIdTaken) });
     case DefinitionScheduleHostPhase.OutcomeUnknown: {
       const diagnosis = result.firingFailed ? FailureDiagnosis.PlannedStartFailed : FailureDiagnosis.PlannedStartForgotten;
       return failRecovery(
@@ -218,18 +221,10 @@ function applyHostResult(
       );
     }
     case DefinitionScheduleHostPhase.IntegrityFailure:
-      return failRecovery(
-        PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
-        PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
-        null,
-      );
+      return unconfirmed(record);
     case DefinitionScheduleHostPhase.Pending:
       if (result.paused !== expectPaused) {
-        return failRecovery(
-          PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
-          PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
-          null,
-        );
+        return unconfirmed(record);
       }
       if (expectPaused) {
         return apply(record, { state: DefinitionScheduleState.Cancelled });
@@ -239,11 +234,7 @@ function applyHostResult(
         : completeWithoutDatabaseChange();
     case DefinitionScheduleHostPhase.Firing:
       if (result.paused !== expectPaused) {
-        return failRecovery(
-          PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
-          PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
-          null,
-        );
+        return unconfirmed(record);
       }
       // The action won any cancellation; the row keeps its state until the engine answers the firing.
       return record.state === DefinitionScheduleState.CreatingHost
@@ -251,20 +242,12 @@ function applyHostResult(
         : completeWithoutDatabaseChange();
     case DefinitionScheduleHostPhase.Refused:
       if (!isIdentity(result.code)) {
-        return failRecovery(
-          PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
-          PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
-          null,
-        );
+        return unconfirmed(record);
       }
       return apply(record, { state: DefinitionScheduleState.Refused, refusalCode: result.code });
     case DefinitionScheduleHostPhase.Started:
       if (!isIdentity(result.processLocator) || result.processInstanceId !== record.identity.processInstanceId) {
-        return failRecovery(
-          PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
-          PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
-          null,
-        );
+        return unconfirmed(record);
       }
       return apply(record, {
         state: DefinitionScheduleState.Started,
@@ -275,6 +258,14 @@ function applyHostResult(
     default:
       return assertNever(result);
   }
+}
+
+function unconfirmed(record: DefinitionScheduleRecord): PostgresqlDefinitionsRecoveryStepResult {
+  return failRecovery(
+    PostgresqlDefinitionsRecoveryFailureCode.HostIntegrityFailure,
+    PostgresqlDefinitionsRecoveryFailureEvidence.HostResult,
+    { error: new DefinitionScheduleNotInForceError(record, definitionScheduleUnconfirmed) },
+  );
 }
 
 function apply(

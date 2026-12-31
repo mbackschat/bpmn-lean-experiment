@@ -44,7 +44,7 @@ export function decodeDefinitionSchedule(
     "definition",
     "dueAt",
     "instance",
-    ...(status === DefinitionScheduleStatus.IdTaken ? ["cancelling"] : []),
+    ...(status === DefinitionScheduleStatus.IdTaken || status === DefinitionScheduleStatus.Unserved || status === DefinitionScheduleStatus.Unconfirmed ? ["cancelling"] : []),
     ...(status === DefinitionScheduleStatus.Refused ? ["refusal"] : []),
     ...(status === DefinitionScheduleStatus.Refused && Object.hasOwn(value, "refusalReason") ? ["refusalReason"] : []),
     "scheduleId",
@@ -74,6 +74,8 @@ export function decodeDefinitionSchedule(
       }
       return { ...base, status, instance };
     case DefinitionScheduleStatus.IdTaken:
+    case DefinitionScheduleStatus.Unserved:
+    case DefinitionScheduleStatus.Unconfirmed:
       if (instance !== null) {
         throw new TypeError(`${status} schedule.instance must be null`);
       }
