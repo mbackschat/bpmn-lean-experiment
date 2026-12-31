@@ -11,10 +11,10 @@ It ends with 1 and says why once: a wrong setting as a sentence, anything else a
 | `code` or `name` | What it means | What to do |
 |---|---|---|
 | `ECONNREFUSED`, `ENOTFOUND`, `57P03`, or `Error` without a code | the server does not run, has another address, is still starting, or did not answer within ten seconds | start it, or correct the address in `PLATFORM_POSTGRESQL_MIGRATION_URL` |
-| `28P01`, `28000` | the role or its password is wrong | on a new server, [make the two roles first](../../../docs/BACKUP-AND-RESTORE-GUIDE.md) |
+| `28P01`, `28000` | the role or its password is wrong | on a new server, [make the two roles first](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#the-two-roles) |
 | `3D000` | there is no such database | create it |
-| `42501` | the role may not do this, mostly because the tables belong to another one | [give them to the right owner](../../../docs/BACKUP-AND-RESTORE-GUIDE.md) |
-| `53100` | the disk is full | [what to do then](../../../docs/BACKUP-AND-RESTORE-GUIDE.md) |
+| `42501` | the role may not do this, mostly because the tables belong to another one | [give them to the right owner](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#the-two-roles) |
+| `53100` | the disk is full | [what to do then](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#when-the-disk-is-full) |
 | `55P03`, `57014` | another process held a table, or one step took longer than five minutes | stop all servers and recovery Workers, then run it again |
 | `P0001` | a migration refused, as it does while a recovery Worker of the version before still holds work | read its sentence in the log of the PostgreSQL server |
 | `MigrationPrefixMismatchError` | the database belongs to another release | start the release that it belongs to, or run the command of a newer one |
