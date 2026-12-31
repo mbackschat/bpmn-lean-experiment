@@ -37,7 +37,7 @@ export function UnansweredMessagesSection({ view, openInstance }: Readonly<{ vie
       <h3>{heading}</h3>
       <p>
         The engine asks every instance that may wait for a Message. If one does not answer, nobody can tell who waits, so the Message is refused and nothing
-        changes.{unansweredSince === null ? null : <> The engine counts since <Instant at={unansweredSince} />; it forgets the lines when it starts a new count.</>}
+        changes. Each refusal names only the first such instance, and others may stand behind it.{unansweredSince === null ? null : <> The engine counts since <Instant at={unansweredSince} />; it forgets the lines when it starts a new count.</>}
       </p>
       <ul>
         {shown.map((line) => (
@@ -52,8 +52,9 @@ export function UnansweredMessagesSection({ view, openInstance }: Readonly<{ vie
       {unansweredMessages.length < unansweredMessagesShown ? null : <p>The engine keeps only the newest {unansweredMessagesShown} lines, so there may be more instances.</p>}
       {shown.every(({ answered }) => answered !== null) ? null : (
         <p>
-          Whether an instance answers again shows here only once the engine asks it, as with the next such Message. If only one instance is concerned, it can be
-          ended in Temporal; its work is then lost.
+          Whether an instance answers again shows here only once the engine asks it, as with the next such Message. One that stays silent can be
+          ended in Temporal, and its work is then lost. If the next refusal names another one, more are concerned, as after a change of the release: end none of
+          them, and read the log of the engine Worker.
         </p>
       )}
     </section>

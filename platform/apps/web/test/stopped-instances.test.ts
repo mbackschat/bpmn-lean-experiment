@@ -62,7 +62,8 @@ test("a Message refused for an instance that did not answer is told with that in
   const open = render(UnansweredMessagesSection, told(line), () => undefined);
   for (const text of ["Messages refused because an instance did not answer", "nobody can tell who waits, so the Message is refused and nothing changes.", `The engine counts since ${time(since)}; it forgets the lines when it starts a new count.`,
     "Open Process instance order-1", `did not answer. Message <code>Message_Paid</code> of <code>Order</code> version 3 was refused 4 times, last at ${time(last)}. Further ones are refused too until it answers.`,
-    "shows here only once the engine asks it", "ended in Temporal; its work is then lost."]) assert.ok(open.includes(text), `${text} in ${open}`);
+    "Each refusal names only the first such instance, and others may stand behind it.", "shows here only once the engine asks it",
+    "can be ended in Temporal, and its work is then lost. If the next refusal names another one, more are concerned, as after a change of the release: end none of them, and read the log of the engine Worker."]) assert.ok(open.includes(text), `${text} in ${open}`);
   assert.doesNotMatch(open, /is past it|broken/u);
   const past = render(UnansweredMessagesSection, told({ ...line, messageId: null, refused: 1, answered }, { ...line, instance: null, process: null, answered }));
   for (const text of [`A Message of <code>Order</code> version 3 was refused once, last at ${time(last)}. Since ${time(answered)} the engine is past it: whoever sent the Messages can send them again as new ones.`,

@@ -26,10 +26,12 @@ const direct = (messageId: string): JsonValue => ({ kind: "directMessage", messa
 async function versions() {
   const host = await hosted();
   const { temporal, population, calling, settled, deploying, starting } = host;
+  const programs: JsonValue[] = [];
   for (const [index, task] of ["A", "B"].entries()) {
     const program = await wireProgram("message", ["M"], [`<bpmn:userTask id="${task}"/>`,
       `<bpmn:boundaryEvent id="On" attachedToRef="${task}" cancelActivity="false"><bpmn:messageEventDefinition id="OnD" messageRef="M"/></bpmn:boundaryEvent><bpmn:userTask id="Took"/>`,
       flows(["Start", task], [task, "End"], ["On", "Took"], ["Took", "End"])].join(""), null, { key: "K" });
+    programs.push(program);
     assert.ok("deploymentId" in await settled(deploying(task, program), true));
     assert.equal((await settled(starting(`v${String(index + 1)}`, program, index + 1), true)).outcome, "committed");
   }
@@ -46,7 +48,7 @@ async function versions() {
   const standing = () => settled(calling(() => population.standing()));
   const lines = async () => (await standing()).unanswered.messages.map(({ chain, deploymentId, messageId, refused, firstMs, lastMs, answeredMs }) =>
     ({ of: chain.workflowId, deploymentId, messageId, refused, since: lastMs - firstMs, answered: answeredMs === null ? null : answeredMs >= lastMs }));
-  return { ...host, sends, standing, lines };
+  return { ...host, programs, sends, standing, lines };
 }
 
 test("a Message refused for a silent instance is told with that instance, once for each version, and nothing of what it brought", async () => {
@@ -98,6 +100,18 @@ test("an instance that was ended in Temporal holds up no Message any more, and t
   temporal.terminate("v1");
   assert.deepEqual(await sends(1), { kind: "noMatch" });
   assert.deepEqual((await lines()).map(({ of, refused, answered }) => [of, refused, answered]), [["v1", 1, true]]);
+});
+
+test("of several silent instances of one version each refusal tells the first alone, and the next one once that is past", async () => {
+  const { temporal, sends, lines, starting, settled, programs } = await versions();
+  for (const name of ["w1", "w2"]) assert.equal((await settled(starting(name, programs[0]!, 1), true)).outcome, "committed");
+  for (const name of ["v1", "w1", "w2"]) temporal.breaks(name);
+  for (let count = 0; count < 4; count += 1) assert.deepEqual(await sends(1), refusal);
+  const [first, ...others] = await lines();
+  assert.deepEqual([first?.refused, others], [4, []]);
+  temporal.terminate(first!.of);
+  assert.deepEqual(await sends(1), refusal);
+  assert.deepEqual((await lines()).map(({ of, answered }) => [of === first!.of, answered]), [[true, true], [false, null]]);
 });
 
 test("while a Message waits for a silent instance, the engine tells which one it is", async () => {
