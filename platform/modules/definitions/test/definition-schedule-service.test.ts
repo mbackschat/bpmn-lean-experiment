@@ -13,6 +13,8 @@ import {
   DefinitionScheduleState,
   DefinitionScheduleValidationError,
   InMemoryConfirmedProcessInstanceRepository,
+  KeptBackStart,
+  StartKeptBackError,
   definitionScheduleOutcomeUnknown,
 } from "@bpmn-lean/platform-definitions";
 import type {
@@ -218,6 +220,21 @@ test("an instant the engine lists no occurrence at, or a version it refuses, res
     assert.deepEqual(fixture.host.scheduleCalls, []);
     assert.equal(await fixture.schedules.get(reference()), null);
   }
+});
+
+test("a request that loses the engine's population answers with the schedule another request stored meanwhile, and otherwise speaks for itself alone", async () => {
+  const fixture = createFixture();
+  const gone = new DiagnosedFailure(FailureDiagnosis.EnginePopulationGone);
+  fixture.host.occurrencesOnce = async () => { throw gone; };
+  await assert.rejects(fixture.service.put({ ...reference(), dueAt }), (error: unknown) => error instanceof StartKeptBackError && error.start === KeptBackStart.Unknown);
+  assert.equal(await fixture.schedules.get(reference()), null);
+
+  fixture.host.occurrencesOnce = async () => {
+    await fixture.service.put({ ...reference(), dueAt });
+    throw gone;
+  };
+  const { created, schedule } = await fixture.service.put({ ...reference(), dueAt });
+  assert.deepEqual([created, schedule.status], [false, DefinitionScheduleState.Scheduled]);
 });
 
 test("a second schedule identity of an occurrence already scheduled conflicts", async () => {
@@ -720,6 +737,8 @@ class MemoryHost implements DefinitionScheduleHost {
   readonly pauseResults: DefinitionScheduleHostResult[] = [];
   readonly occurrenceCalls: DefinitionTimerOccurrencesHostRequest[] = [];
   readonly occurrenceResults: DefinitionTimerOccurrencesHostResult[] = [];
+  /** Answers the next question for occurrences instead, once. */
+  occurrencesOnce: (() => Promise<never>) | null = null;
   failNextPause = false;
   failNextDeleteAfterSuccess = false;
   beforeValidationResult: (() => void) | null = null;
@@ -750,6 +769,9 @@ class MemoryHost implements DefinitionScheduleHost {
 
   async occurrences(request: DefinitionTimerOccurrencesHostRequest): Promise<DefinitionTimerOccurrencesHostResult> {
     this.occurrenceCalls.push(structuredClone(request));
+    const once = this.occurrencesOnce;
+    this.occurrencesOnce = null;
+    if (once !== null) await once();
     return this.occurrenceResults.shift() ?? {
       kind: "listed",
       occurrences: [{ dueAt, processInstanceId: instanceId }]

@@ -45,6 +45,7 @@ import {
   DefinitionUserTaskService,
   MessageStartPublicationHttpRoutes,
   MessageStartPublicationService,
+  UnsentStarts,
   DefinitionPresentationService,
   SqliteDefinitionRepository,
   SqliteDefinitionScheduleRepository,
@@ -145,7 +146,7 @@ import {
 import type { ServiceFailureReporter } from "./service-failure-reporter.js";
 import { startBusinessKeyRounds } from "./local-business-keys.js";
 import { startInstanceSearch } from "./local-instance-search.js";
-import { startRegistrationRounds } from "./local-registrations.js";
+import { engineRoundEveryMs, startRegistrationRounds } from "./local-registrations.js";
 import { startTimerRounds } from "./local-timer-starts.js";
 import { requireReadableLocalStores } from "./local-store-epochs.js";
 import {
@@ -196,6 +197,8 @@ export type PlatformServerCompositionOverrides = Readonly<{
   now?: () => number;
   /** How often local mode asks the engine for the business keys of called instances; `businessKeyRoundEveryMs` when absent. */
   businessKeyRoundEveryMs?: number;
+  /** How often local mode asks the engine for what it has not taken; `engineRoundEveryMs` when absent. */
+  engineRoundEveryMs?: number;
 }>;
 
 /** Selects exactly one complete local or shared storage composition. */
@@ -210,7 +213,7 @@ export async function createPlatformServer(
   const answerLimitMs = overrides.answerLimitMs ?? defaultAnswerLimitMs;
   switch (snapshot.storageMode) {
     case PlatformStorageMode.Local:
-      return await (overrides.createLocalServer ?? ((local) => createLocalPlatformServer(local, overrides.engineHostRuntime, reportInternalFailure, reportServiceFailure, answerLimitMs, overrides.now ?? Date.now, writeEngineLine, overrides.businessKeyRoundEveryMs ?? businessKeyRoundEveryMs)))(snapshot);
+      return await (overrides.createLocalServer ?? ((local) => createLocalPlatformServer(local, overrides.engineHostRuntime, reportInternalFailure, reportServiceFailure, answerLimitMs, overrides.now ?? Date.now, writeEngineLine, overrides.businessKeyRoundEveryMs ?? businessKeyRoundEveryMs, overrides.engineRoundEveryMs ?? engineRoundEveryMs)))(snapshot);
     case PlatformStorageMode.Shared:
       return await (overrides.createSharedServer ?? ((shared) => createSharedPlatformServer(shared, { reportInternalFailure, reportServiceFailure, answerLimitMs, writeEngineLine })))(snapshot);
   }
@@ -226,6 +229,7 @@ async function createLocalPlatformServer(
   now: () => number,
   writeEngineLine: (line: string) => void,
   keyRoundEveryMs: number,
+  engineRoundPauseMs: number,
 ): Promise<PlatformServerRuntime> {
   const staticAssets = snapshot.webAssetDirectory === null
     ? []
@@ -416,8 +420,10 @@ async function createLocalPlatformServer(
         error,
       }),
     });
+    const [unsentDirect, unsentMessage] = [new UnsentStarts(), new UnsentStarts()];
     const confirmedInstances = new ConfirmedProcessInstancePublicationService({
       reportFailure: (error) => reportServiceFailure(ServiceFailureFamily.DirectStart, error),
+      unsent: unsentDirect,
       repository: confirmedRepository,
       operate: processInstances,
       work,
@@ -510,6 +516,7 @@ async function createLocalPlatformServer(
       definitions: repository,
       publications: publicationRepository,
       host: engineRuntime.messageStartHost,
+      unsent: unsentMessage,
       identities: {
         processInstanceId: messageStartPublicationProcessInstanceId,
         commandId: messageStartPublicationCommandId,
@@ -781,7 +788,10 @@ async function createLocalPlatformServer(
       ],
     });
     resources.push(startInstanceSearch(instanceSearch, (error) => reportServiceFailure(ServiceFailureFamily.Engine, error)));
-    resources.push(startRegistrationRounds({ service, reportFailure: reportRegistration }));
+    resources.push(startRegistrationRounds({
+      service, direct: { unsent: unsentDirect, service: startService }, message: { unsent: unsentMessage, service: publicationService },
+      reportFailure: reportRegistration, pauseMs: engineRoundPauseMs,
+    }));
     resources.push(startBusinessKeyRounds(new BusinessKeyCollector({
       repository: processInstanceRepository,
       gateway: engineRuntime.processFlowNodeOccurrences,
