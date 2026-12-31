@@ -42,6 +42,7 @@ export class IncidentAggregationService {
   readonly #repository: Pick<LocalProcessInstanceRepository, "getRegistration" | "listUnreadable">;
   readonly #gateway: Pick<IncidentOperationsGateway, "observeIncidents">;
   readonly #open: OpenRegistrations<OperateProcessRegistration, IncidentObservationResult>;
+  readonly #stepsNotKnown = new Set<string>();
   readonly #shownEntries: number;
   readonly #hasUnrecordedInstances: () => Promise<boolean>;
   readonly #reportUnread: (failure: DiagnosedFailure) => void;
@@ -66,10 +67,24 @@ export class IncidentAggregationService {
 
   async #observe({ locator, instance: { processInstanceId } }: OperateProcessRegistration): Promise<IncidentObservationResult> {
     const observed = await this.#gateway.observeIncidents({ locator, hostingProcessInstanceId: processInstanceId });
+    let result: IncidentObservationResult;
     try {
-      return snapshotObservationResult(observed, processInstanceId);
+      result = snapshotObservationResult(observed, processInstanceId);
     } catch (cause) {
       return { status: "unreadable", cause };
+    }
+    this.#noteStepsFailure(processInstanceId, result);
+    return result;
+  }
+
+  /** Reports once that the steps of an instance which only wait cannot be told, and again after they could. */
+  #noteStepsFailure(processInstanceId: string, observed: IncidentObservationResult): void {
+    const failure = observed.status === "observed" ? observed.stepsFailure : undefined;
+    if (failure === undefined) {
+      this.#stepsNotKnown.delete(processInstanceId);
+    } else if (!this.#stepsNotKnown.has(processInstanceId)) {
+      this.#stepsNotKnown.add(processInstanceId);
+      this.#reportUnread(new DiagnosedFailure(FailureDiagnosis.StepNoticesUnreadable, { processInstanceId, cause: failure.cause }));
     }
   }
 

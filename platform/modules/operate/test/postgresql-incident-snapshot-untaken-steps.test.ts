@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
 import { PostgresqlIncidentSnapshotReader } from "@bpmn-lean/platform-operate";
 
 import { processPublication } from "./support/process-instance-repository-contract.ts";
@@ -41,15 +43,15 @@ test("a stored reading is told, and none is told where every step was known to b
     [[[null, 2, "order-1"]], 1]);
 });
 
-test("a stored reading that is not the canonical text of one, or that is missing, leaves its instance unread and is reported", async () => {
+test("a stored reading of untaken steps that is damaged or missing leaves them not known, and nothing else of its instance", async () => {
   for (const over of [
     { untaken_steps_json: "{}" },
     { untaken_steps_json: null },
     { untaken_steps_json: '{ "known": true, "untaken": [] }' },
   ]) {
     reported.length = 0;
-    const { incidents, unread } = await read(over);
-    assert.deepEqual([incidents, unread?.causes.map(({ cause }) => cause), unread?.instances?.map(({ hostingInstance }) => hostingInstance.processInstanceId)], [[], ["unreadable"], ["order-1"]]);
-    assert.equal(reported.length, 1);
+    const { untakenSteps, unread } = await read(over);
+    assert.deepEqual([untakenSteps?.unknownInstances, unread], [1, undefined]);
+    assert.deepEqual(reported.map((failure) => (failure as DiagnosedFailure).diagnosis), [FailureDiagnosis.StepNoticesUnreadable]);
   }
 });

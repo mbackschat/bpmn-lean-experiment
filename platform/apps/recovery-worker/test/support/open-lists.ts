@@ -75,7 +75,7 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
     histories: new Map<string, EngineHistory>(), pagesAlone: [] as number[],
     states, asked, isListed: true, isBehind: false, lostToList: new Set<string>(), isWorking: true, hasForms: true,
     /** Whether a due step of each instance `waits…` waits for a call, as a stand-in: no engine host lets one wait yet. */
-    lets: true, activities: false, answersIn: async (_id: string): Promise<void> => undefined,
+    lets: true, /** Whether what such an instance tells of that step cannot be read. */ isGarbled: false, activities: false, answersIn: async (_id: string): Promise<void> => undefined,
     state: (id: string): EngineState => states.get(id) ?? (id.startsWith("silent") ? "silent" : id.startsWith("past") ? "closed" : id.startsWith("unknown") ? "unknown" : "running"),
     /** The instance made a step, so the list shows another mark of it. */
     step: (...ids: readonly string[]) => { for (const id of ids) steps.set(id, (steps.get(id) ?? 1) + 1); },
@@ -105,7 +105,7 @@ export function openLists(runtime: PostgresqlRuntime, monotonicMs: () => number 
           },
           incidents: {
             status: "observed", incidents: [failedEffect(id)], heldSteps: id.startsWith("held") ? [heldStep(id)] : [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [],
-            ...(engine.lets && id.startsWith("waits") ? { waitingSteps: waitingSteps(id) } : {}),
+            ...(engine.lets && id.startsWith("waits") ? { waitingSteps: engine.isGarbled ? { ...waitingSteps(id), moreSteps: -1 } : waitingSteps(id) } : {}),
           },
         };
     await engine.answersIn(id);
@@ -236,7 +236,8 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
       return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.causes ?? [], lost: value.lostRecords ?? 0, lostTasks: value.lostTaskRecords ?? 0,
         mayBeOver: [...value.incidents, ...value.heldSteps ?? []].filter(({ mayBeOver }) => mayBeOver).map(({ hostingInstance }) => hostingInstance.processInstanceId),
         held: (value.heldSteps ?? []).map(({ hostingInstance }) => hostingInstance.processInstanceId), aged: value.aged,
-        waiting: (value.waitingSteps?.steps ?? []).map(({ hostingInstance, occurrence }) => [hostingInstance.processInstanceId, occurrence.elementId]), from: freshness!.observedAfterEpochMs, askedSince: value.everyInstanceAskedSinceEpochMs };
+        waiting: (value.waitingSteps?.instances ?? []).map(({ hostingInstance, occurrence }) => [hostingInstance.processInstanceId, occurrence.elementId]),
+        notKnown: (value.waitingSteps?.notKnown ?? []).map(({ processInstanceId }) => processInstanceId), from: freshness!.observedAfterEpochMs, askedSince: value.everyInstanceAskedSinceEpochMs };
     },
   }, {
     name: "work", registrations: "bpmn_platform.work_processes", part: "bpmn_platform.work_instance_readings", reported,
@@ -293,7 +294,7 @@ export async function completeReview(runtime: PostgresqlRuntime, id: string, out
 
 export function waitingSteps(processInstanceId: string) {
   const step = (elementId: string) => ({ processInstanceId, elementId, activation: 1 });
-  return { awaitedCalls: [step("Book")], steps: [{ occurrence: step("Remind"), dueAt: "2026-12-31T09:12:00.000Z" }], moreSteps: 0 } as const;
+  return { first: { occurrence: step("Remind"), dueAt: "2026-12-31T09:12:00.000Z" }, moreSteps: 0, awaitedCalls: [step("Book")], moreAwaitedCalls: 0 } as const;
 }
 
 export function heldStep(processInstanceId: string) {

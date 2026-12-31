@@ -8,11 +8,14 @@ import {
   decodeUnsupportedIncident,
   decodeUntakenStepsReading,
   decodeWaitingStepsReading,
+  readAlone,
+  unknownUntakenSteps,
+  waitingStepsNotKnown,
   incidentAuditSubjectColumns,
   incidentAuditSubjectKeys,
   isEngineResultOf,
 } from "@bpmn-lean/platform-contracts";
-import type { IncidentAuditSubject, PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
+import type { IncidentAuditSubject, InstanceWaitingSteps, PublicProcessInstanceIdentity, StepNoticeFailure } from "@bpmn-lean/platform-contracts";
 
 import type {
   BoundIncident,
@@ -62,6 +65,8 @@ export function startedBusinessKey(instance: PublicProcessInstanceIdentity, busi
   }];
 }
 
+type ObservedIncidents = Extract<IncidentObservationResult, Readonly<{ status: "observed" }>>;
+
 export function snapshotObservationResult(
   value: unknown,
   hostingProcessInstanceId: string,
@@ -81,7 +86,9 @@ export function snapshotObservationResult(
       return { status: value.status, cause: value.cause };
     case "observed": {
       const waits = Object.hasOwn(value, "waitingSteps");
-      if (!hasOnlyKeys(value, ["status", "incidents", "unsupportedIncidents", "heldSteps", "untakenSteps", ...(waits ? ["waitingSteps"] : [])]) || !Array.isArray(value.incidents)) {
+      const failedBefore = Object.hasOwn(value, "stepsFailure");
+      if (!hasOnlyKeys(value, ["status", "incidents", "unsupportedIncidents", "heldSteps", "untakenSteps", ...(waits ? ["waitingSteps"] : []), ...(failedBefore ? ["stepsFailure"] : [])]) ||
+        !Array.isArray(value.incidents)) {
         throw new TypeError("incident observation is malformed");
       }
       const incidents = value.incidents.map((candidate) =>
@@ -101,13 +108,28 @@ export function snapshotObservationResult(
           decodeUnsupportedIncident,
         ),
         heldSteps: decodeHeldSteps(value.heldSteps, "heldSteps"),
-        untakenSteps: decodeUntakenStepsReading(value.untakenSteps, "untakenSteps"),
-        ...(waits ? { waitingSteps: decodeWaitingStepsReading(value.waitingSteps, "waitingSteps") } : {}),
+        ...stepNotices(value),
       };
     }
     default:
       throw new TypeError("incident observation has an unsupported status");
   }
+}
+
+/**
+ * The untaken and the waiting steps of an answer, each read by itself: they only tell of steps, so what is wrong with them leaves
+ * the instance's incidents and held steps as they are, and everything that can be done with them.
+ */
+function stepNotices(value: Record<string, unknown>): Pick<ObservedIncidents, "untakenSteps" | "waitingSteps" | "stepsFailure"> {
+  let stepsFailure = value.stepsFailure as StepNoticeFailure | undefined;
+  const failed = (failure: StepNoticeFailure): void => { stepsFailure ??= failure; };
+  const untakenSteps = readAlone(() => decodeUntakenStepsReading(value.untakenSteps, "untakenSteps"), unknownUntakenSteps, failed);
+  const waiting = !Object.hasOwn(value, "waitingSteps") ? {} : {
+    waitingSteps: value.waitingSteps === waitingStepsNotKnown
+      ? waitingStepsNotKnown
+      : readAlone<InstanceWaitingSteps>(() => decodeWaitingStepsReading(value.waitingSteps, "waitingSteps"), waitingStepsNotKnown, failed),
+  };
+  return { untakenSteps, ...waiting, ...(stepsFailure === undefined ? {} : { stepsFailure }) };
 }
 
 export function snapshotIncidentActionRequest(value: unknown): IncidentActionRequest {

@@ -1,5 +1,5 @@
-import { decodePublicIncident, UnreadCause } from "@bpmn-lean/platform-contracts";
-import type { HeldStep, PublicIncident, UnsupportedIncident, UntakenStepsReading, WaitingStepsReading } from "@bpmn-lean/platform-contracts";
+import { decodePublicIncident, DiagnosedFailure, FailureDiagnosis, UnreadCause } from "@bpmn-lean/platform-contracts";
+import type { HeldStep, InstanceWaitingSteps, PublicIncident, UnsupportedIncident, UntakenStepsReading } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import type { InstancePart, RecoveryCause } from "@bpmn-lean/platform-recovery-runtime";
 
@@ -18,7 +18,7 @@ type PreparedIncidents =
       unsupportedIncidents: readonly UnsupportedIncident[];
       heldSteps: readonly HeldStep[];
       untakenSteps: UntakenStepsReading;
-      waitingSteps: WaitingStepsReading | null;
+      waitingSteps: InstanceWaitingSteps | null;
     }>
   | Readonly<{ kind: "closed" }>
   | Readonly<{ kind: "unread"; cause: typeof UnreadCause.Unknown | typeof UnreadCause.Unreadable }>;
@@ -85,13 +85,17 @@ export class PostgresqlOpenIncidents {
         throw new TypeError("a reading without an answer has no incidents");
       case "observed":
         try {
-          const { unsupportedIncidents, heldSteps, untakenSteps, waitingSteps = null } = observation;
+          const { unsupportedIncidents, heldSteps, untakenSteps, waitingSteps = null, stepsFailure } = observation;
           if (observation.incidents.length + unsupportedIncidents.length + heldSteps.length > this.#maxIncidentsPerProcess) {
             throw new RangeError("the instance has more incidents and held steps than its ceiling allows");
           }
           const incidents = observation.incidents.map(({ incident, interactions }) =>
             decodePublicIncident(structuredClone({ hostingInstance: instance, incident, availableInteractions: interactions })));
-          return { prepared: { kind: "observed", incidents, unsupportedIncidents, heldSteps, untakenSteps, waitingSteps }, cause: null };
+          // The answer is used all the same: only what it tells of waiting steps is stored as not known, and that is reported.
+          const cause = stepsFailure === undefined ? null : {
+            error: new DiagnosedFailure(FailureDiagnosis.StepNoticesUnreadable, { processInstanceId: instance.processInstanceId, cause: stepsFailure.cause }),
+          };
+          return { prepared: { kind: "observed", incidents, unsupportedIncidents, heldSteps, untakenSteps, waitingSteps }, cause };
         } catch (error: unknown) {
           return unreadable(error);
         }

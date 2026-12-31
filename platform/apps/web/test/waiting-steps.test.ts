@@ -1,9 +1,9 @@
-/** The steps that are due and wait for a call to end, as the Incidents page tells them, over a list that a stand-in makes. */
+/** The steps that are due and wait, as the Incidents page tells them, over a list that a stand-in makes. */
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import type { PublicWaitingStep, PublicWaitingSteps } from "@bpmn-lean/platform-contracts";
+import type { PublicWaitingInstance, PublicWaitingSteps } from "@bpmn-lean/platform-contracts";
 import { createElement } from "react";
 import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -12,61 +12,75 @@ import { build } from "vite";
 const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
 const WaitingStepsSection = await loadSection();
 
-const hostingInstance = { processInstanceId: "order-1", definition: { processId: "Order", version: 3 } } as PublicWaitingStep["hostingInstance"];
-const run = (elementId: string, processInstanceId = "order-1", activation = 1) => ({ processInstanceId, elementId, activation });
+const hosting = (processInstanceId: string) => ({ processInstanceId, definition: { processId: "Order", version: 3 } }) as PublicWaitingInstance["hostingInstance"];
+const run = (elementId: string, processInstanceId = "order-1") => ({ processInstanceId, elementId, activation: 1 });
 /** In the reader's own zone, so that the words are the same wherever the test runs. */
 const due = new Date(2020, 11, 31, 9, 12).toISOString();
-const step = (over: Partial<PublicWaitingStep> = {}): PublicWaitingStep => ({
-  hostingInstance, occurrence: run("remind"), stepName: "Remind warehouse", dueAt: due,
-  awaitedSteps: [{ occurrence: run("book"), stepName: "Book carrier" }], moreAwaitedSteps: 0, ...over,
+const entry = (over: Partial<PublicWaitingInstance> = {}): PublicWaitingInstance => ({
+  hostingInstance: hosting("order-1"), occurrence: run("remind"), stepName: "Remind warehouse", dueAt: due, moreSteps: 0,
+  awaitedSteps: [{ occurrence: run("book"), stepName: "Book carrier" }], moreAwaitedCalls: 0, ...over,
 });
 const render = (over: Partial<PublicWaitingSteps> = {}, openInstance?: (id: string) => void): string => renderToStaticMarkup(createElement(WaitingStepsSection, {
-  waiting: { steps: [step()], moreSteps: 0, ...over }, ...(openInstance === undefined ? {} : { openInstance }),
+  waiting: { instances: [entry()], moreInstances: 0, notKnown: [], moreNotKnown: 0, ...over }, ...(openInstance === undefined ? {} : { openInstance }),
 }));
+const one = (over: Partial<PublicWaitingInstance>): string => words(render({ instances: [entry(over)] }));
 /** What a person reads. */
 const words = (html: string): string => html.replaceAll("<!-- -->", "").replace(/<[^>]*>/gu, "").replaceAll("&#x27;", "'");
 
-test("a waiting step is told with its name, its date, the call it waits for and what a person can do", () => {
+test("a waiting step is told with its name, its date, what it waits for and what a person can do", () => {
   const html = render();
-  assert.ok(words(html).includes("“Remind warehouse” was due on 31 December 2020 at 09:12 and waits. This instance has done very much while the service of “Book carrier” has not answered. It goes on once that call has ended. If it takes long, ask whoever runs the service, or end the instance with Cancel Process."), words(html));
+  assert.ok(words(html).includes("“Remind warehouse” was due on 31 December 2020 at 09:12 and waits. This instance has done very much while “Book carrier” has not finished. It goes on once that has finished. If it takes long, look whether its Worker or service runs, or end the instance with Cancel Process."), words(html));
   assert.match(html, new RegExp(`<time dateTime="${due}">`, "u"));
   assert.ok(words(html).includes("Process Order version 3, instance order-1"), words(html));
-  // Automatic steps and repeats of failed ones wait too, so the words name no Timer, and no part of the host that runs them.
-  assert.doesNotMatch(words(html), /timer|temporal|workflow|activity|incident/iu);
+  // Scripts, automatic steps and repeats of failed ones can be among them, and a step can wait that no Worker has taken yet, so the
+  // words name no Timer and no service that was asked, and no part of the host that runs them.
+  assert.doesNotMatch(words(html), /timer|temporal|workflow|activity|incident|answer/iu);
 });
 
 test("the date of this year is told without the year", () => {
   const thisYear = new Date(new Date().getFullYear(), 0, 2, 3, 4);
-  assert.ok(words(render({ steps: [step({ dueAt: thisYear.toISOString() })] })).includes("was due on 2 January at 03:04 and waits."));
+  assert.ok(one({ dueAt: thisYear.toISOString() }).includes("was due on 2 January at 03:04 and waits."));
 });
 
-test("a step without a name is told by its ID, and several calls are told as several", () => {
-  const several = step({ stepName: undefined as never, awaitedSteps: [{ occurrence: run("book"), stepName: "Book carrier" }, { occurrence: run("pay") }], moreAwaitedSteps: 0 });
-  const text = words(render({ steps: [several] }));
-  assert.ok(text.includes("remind was due on 31 December 2020 at 09:12 and waits. This instance has done very much while the services of “Book carrier” and pay have not answered. It goes on once those calls have ended. If it takes long, ask whoever runs the services, or end the instance with Cancel Process."), text);
-  assert.match(render({ steps: [several] }), /<code>pay<\/code>/u);
-  const crowded = step({ awaitedSteps: ["a", "b", "c"].map((id) => ({ occurrence: run(id) })) as unknown as PublicWaitingStep["awaitedSteps"], moreAwaitedSteps: 2 });
-  assert.ok(words(render({ steps: [crowded] })).includes("while the services of a, b, c and 2 more have not answered."));
+test("the other waiting steps of the instance are counted in its entry", () => {
+  assert.ok(one({ moreSteps: 1 }).includes("09:12 and waits, as does 1 other step of this instance."));
+  assert.ok(one({ moreSteps: 70 }).includes("09:12 and waits, as do 70 other steps of this instance."));
 });
 
-test("one step with several calls that have not ended is not told as one call", () => {
-  const text = words(render({ steps: [step({ severalCalls: true })] }));
-  assert.ok(text.includes("while the service of “Book carrier” has not answered. It goes on once those calls have ended."), text);
+test("several steps that have not finished are told as several, a few by name and the other runs counted", () => {
+  const two = { awaitedSteps: [{ occurrence: run("book"), stepName: "Book carrier" }, { occurrence: run("pay") }] as PublicWaitingInstance["awaitedSteps"] };
+  const text = one(two);
+  assert.ok(text.includes("while “Book carrier” and pay have not finished. It goes on once they have finished. If it takes long, look whether their Workers or services run, or end the instance with Cancel Process."), text);
+  assert.match(render({ instances: [entry(two)] }), /<code>pay<\/code>/u);
+  assert.ok(one({ moreAwaitedCalls: 99 }).includes("while “Book carrier” and 99 other runs of steps have not finished. It goes on once they have finished."));
+  const three = ["a", "b", "c"].map((id) => ({ occurrence: run(id) })) as unknown as PublicWaitingInstance["awaitedSteps"];
+  assert.ok(one({ awaitedSteps: three, moreAwaitedCalls: 1 }).includes("while a, b, c and 1 other run of a step have not finished."));
+  assert.ok(one({ awaitedSteps: three }).includes("while a, b and c have not finished."));
 });
 
-test("a step of a called Process names its instance, an entry that may be over says so, and the instance can be opened", () => {
-  const called = step({ occurrence: run("remind", "called-9"), mayBeOver: true });
-  const html = render({ steps: [called] }, () => undefined);
+test("a step without a name is told by its ID, one of a called Process names its instance, and the instance can be opened", () => {
+  const called = entry({ stepName: undefined as never, occurrence: run("remind", "called-9") });
+  const html = render({ instances: [called] }, () => undefined);
+  assert.ok(words(html).includes("remind was due on"), words(html));
   assert.ok(words(html).includes("instance order-1 in called instance called-9"), words(html));
-  assert.ok(words(html).includes("This step may no longer be waiting."));
   assert.match(html, /<button[^>]*aria-label="Open Process instance order-1"/u);
   assert.doesNotMatch(render(), /<button|may no longer/u);
+  assert.ok(one({ mayBeOver: true }).includes("This step may no longer be waiting."));
+  assert.ok(one({ mayBeOver: true, moreSteps: 2 }).includes("These steps may no longer be waiting."));
+});
+
+test("an instance whose waiting steps cannot be told is named as such", () => {
+  const text = words(render({ instances: [], notKnown: [hosting("order-7")] }, () => undefined));
+  assert.ok(text.includes("Which steps of this instance wait is not known."), text);
+  assert.match(render({ instances: [], notKnown: [hosting("order-7")] }, () => undefined), /<button[^>]*aria-label="Open Process instance order-7"/u);
 });
 
 test("what the list leaves out is counted", () => {
-  assert.doesNotMatch(words(render()), /not listed/u);
-  assert.ok(words(render({ moreSteps: 1 })).includes("And 1 more step waits that is not listed here."));
-  assert.ok(words(render({ moreSteps: 12 })).includes("And 12 more steps wait that are not listed here."));
+  assert.doesNotMatch(words(render()), /more instance|not listed/u);
+  assert.ok(words(render({ moreInstances: 1 })).includes("And 1 more instance has waiting steps and is not listed here."));
+  assert.ok(words(render({ moreInstances: 12 })).includes("And 12 more instances have waiting steps and are not listed here."));
+  assert.ok(words(render({ moreNotKnown: 1 })).includes("Of 1 more instance it is not known either which steps wait."));
+  assert.ok(words(render({ moreNotKnown: 5 })).includes("Of 5 more instances it is not known either which steps wait."));
 });
 
 type Section = Readonly<{ waiting: PublicWaitingSteps; openInstance?: (processInstanceId: string) => void }>;

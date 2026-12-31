@@ -135,16 +135,18 @@ export interface HeldStep {
 export type ToldHeldStep = HeldStep & { readonly script?: true };
 
 /**
- * The steps of the instance that are due and wait until the calls of `awaitedCalls` have ended, since a Run has done nearly as much
- * as one Run may and cannot continue as a new one while a call is out.
+ * What a Run tells of its steps that are due and wait, since it has done nearly as much as one Run may and cannot continue as a new
+ * one while an Activity of it is out. One answer for the whole instance: whoever lists it shows one entry.
  */
 export interface WaitingSteps {
-  /** The calls that have not ended, each by the step that made it. */
-  readonly awaitedCalls: readonly [OccurrenceId, ...OccurrenceId[]];
-  /** At most 64 of the steps, the limit of due Timers, the one due first first. */
-  readonly steps: readonly [WaitingStep, ...WaitingStep[]];
-  /** How many wait beyond those of `steps`. */
+  /** The waiting step that was due first. */
+  readonly first: WaitingStep;
+  /** How many others wait. */
   readonly moreSteps: number;
+  /** Steps whose Activity is out, each run by its own occurrence, at most 64. */
+  readonly awaitedCalls: readonly [OccurrenceId, ...OccurrenceId[]];
+  /** How many are out beyond those of `awaitedCalls`. */
+  readonly moreAwaitedCalls: number;
 }
 
 export interface WaitingStep {

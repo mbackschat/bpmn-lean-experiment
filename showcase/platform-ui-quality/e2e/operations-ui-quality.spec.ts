@@ -91,12 +91,14 @@ test("steps no Worker has taken are told by handler as a minimum, and what is no
   await assertNoOverflow(page.locator('[data-ui="incident-collection"]'), "incident collection with untaken steps");
 });
 
-test("a step that waits for a call is told with what a person can do, and the page is not called empty @responsive", async ({ page }) => {
+test("an instance with waiting steps is told with what a person can do, and the page is not called empty @responsive", async ({ page }) => {
   await openIncidents(page, { incidents: FixtureIncidentCollectionState.Waiting });
-  const waiting = page.getByRole("region", { name: "Steps that wait for a call to end" });
+  const waiting = page.getByRole("region", { name: "Steps that wait for other steps to finish" });
   await expect(waiting).toContainText("“Transmit validated onboarding” was due on");
-  await expect(waiting).toContainText(`while the service of ${operationsFixtureLabels.secondElement} has not answered. It goes on once that call has ended.`);
-  await expect(waiting).toContainText("And 3 more steps wait that are not listed here.");
+  await expect(waiting).toContainText("and waits, as do 2 other steps of this instance.");
+  await expect(waiting).toContainText(`while ${operationsFixtureLabels.secondElement} and 41 other runs of steps have not finished. It goes on once they have finished.`);
+  await expect(waiting).toContainText("Which steps of this instance wait is not known.");
+  await expect(waiting).toContainText("And 3 more instances have waiting steps and are not listed here.");
   await expect(waiting.getByRole("button", { name: `Open Process instance ${operationsFixtureLabels.process}` })).toBeVisible();
   await expect(page.getByText("No current incidents.")).toHaveCount(0);
   await assertNoOverflow(page.locator('[data-ui="incident-collection"]'), "incident collection with a waiting step");

@@ -440,11 +440,11 @@ test("a search says which names and keys it could not look at, and which names n
   });
 });
 
-test("a step that waits for a call is listed with the names of both, whatever a search finds", async () => {
+test("an instance with waiting steps is listed once with the names of both, whatever a search finds", async () => {
   await withRepository(async (repository) => {
     await repository.recordConfirmed(publication("first"));
     const step = (elementId: string) => ({ processInstanceId: "first", elementId, activation: 1 });
-    const waitingSteps = { awaitedCalls: [step("Book")], steps: [{ occurrence: step("Remind"), dueAt: "2026-12-31T09:12:00.000Z" }], moreSteps: 2 };
+    const waitingSteps = { first: { occurrence: step("Remind"), dueAt: "2026-12-31T09:12:00.000Z" }, moreSteps: 2, awaitedCalls: [step("Book")], moreAwaitedCalls: 0 };
     // A stand-in: no engine host lets a step wait yet.
     const gateway = { observeIncidents: async () => ({ status: "observed", incidents: [], heldSteps: [], untakenSteps: { known: true, untaken: [] }, waitingSteps, unsupportedIncidents: [] }) };
     const list = aggregation({ repository, gateway });
@@ -453,9 +453,38 @@ test("a step that waits for a call is listed with the names of both, whatever a 
       const { search, addTo } = texts.forAnswer(find);
       const snapshot = await addTo(await list.currentSnapshot(search));
       assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
-      assert.deepEqual(snapshot.waitingSteps?.steps.map(({ stepName, dueAt, awaitedSteps }) => [stepName, dueAt, awaitedSteps.map((awaited) => awaited.stepName)]),
-        [["Remind warehouse", "2026-12-31T09:12:00.000Z", ["Book carrier"]]]);
-      assert.equal(snapshot.waitingSteps?.moreSteps, 2);
+      assert.deepEqual(snapshot.waitingSteps?.instances.map(({ stepName, dueAt, moreSteps, awaitedSteps }) => [stepName, dueAt, moreSteps, awaitedSteps.map((awaited) => awaited.stepName)]),
+        [["Remind warehouse", "2026-12-31T09:12:00.000Z", 2, ["Book carrier"]]]);
+    }
+  });
+});
+
+test("what is wrong with the steps that only wait costs nothing else of their instance, which can still be acted on", async () => {
+  await withRepository(async (repository) => {
+    await repository.recordConfirmed(publication("first"));
+    const step = (elementId: string) => ({ processInstanceId: "first", elementId, activation: 1 });
+    const waiting = { first: { occurrence: step("Remind"), dueAt: "2026-12-31T09:12:00.000Z" }, moreSteps: 0, awaitedCalls: [step("Book")], moreAwaitedCalls: 0 };
+    const incident = operationsIncident("first", "Charge");
+    const sound = { status: "observed", incidents: [incident], heldSteps: [], untakenSteps: { known: true, untaken: [] }, unsupportedIncidents: [], waitingSteps: waiting };
+    const failed = new RangeError("a due time that is no date");
+    for (const [wrong, unknown] of [
+      [{ waitingSteps: { ...waiting, awaitedCalls: [{ ...step("Book"), role: "other" }] } }, "waiting"],
+      [{ waitingSteps: { ...waiting, first: { ...waiting.first, dueAt: "soon" } } }, "waiting"],
+      [{ waitingSteps: "notKnown", stepsFailure: { cause: failed } }, "waiting"],
+      [{ untakenSteps: { known: true, untaken: [{}] } }, "untaken"],
+    ] as const) {
+      const reported: DiagnosedFailure[] = [];
+      const list = aggregation({ repository, gateway: { observeIncidents: async () => ({ ...sound, ...wrong }) } }, reported);
+      for (let look = 0; look < 2; look += 1) {
+        const snapshot = await list.currentSnapshot();
+        assert.deepEqual(decodePublicIncidentSnapshot(JSON.parse(JSON.stringify(snapshot))), snapshot);
+        assert.deepEqual([snapshot.incidents.map(({ incident: { id } }) => id.effectId.elementId), snapshot.unread], [["Charge"], undefined], unknown);
+        assert.deepEqual([snapshot.waitingSteps?.notKnown.map(({ processInstanceId }) => processInstanceId) ?? [], snapshot.untakenSteps?.unknownInstances ?? 0],
+          unknown === "waiting" ? [["first"], 0] : [[], 1], unknown);
+      }
+      // Once while it lasts, and Retry still finds its incident.
+      assert.deepEqual(reported.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId]), [[FailureDiagnosis.StepNoticesUnreadable, "first"]], unknown);
+      assert.ok(await list.publishedSubject(incident.interactions[0]!), unknown);
     }
   });
 });

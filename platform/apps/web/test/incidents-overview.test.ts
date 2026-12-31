@@ -246,12 +246,13 @@ test("a search tells its result above everything else and never calls the page e
   assert.match(render({ find: "ship", loading: true, shown: false }), /role="status">Searching…</u);
 });
 
-test("a step that waits for a call is told on the page, which then does not call itself empty", () => {
-  const step = {
-    hostingInstance: instance, occurrence: { processInstanceId: "order-1", elementId: "Remind", activation: 1 }, dueAt: "2026-12-31T09:12:00.000Z",
-    awaitedSteps: [{ occurrence: { processInstanceId: "order-1", elementId: "Book", activation: 1 } }], moreAwaitedSteps: 0,
+test("steps that wait are told on the page, which then does not call itself empty, also where they cannot be told", () => {
+  const entry = {
+    hostingInstance: instance, occurrence: { processInstanceId: "order-1", elementId: "Remind", activation: 1 }, dueAt: "2026-12-31T09:12:00.000Z", moreSteps: 0,
+    awaitedSteps: [{ occurrence: { processInstanceId: "order-1", elementId: "Book", activation: 1 } }], moreAwaitedCalls: 0,
   };
-  const html = render({ waiting: { steps: [step], moreSteps: 0 }, incidents: [incident] });
-  assert.ok(0 < html.indexOf("Charge") && html.indexOf("Charge") < html.indexOf("Steps that wait for a call to end"));
-  assert.doesNotMatch(render({ waiting: { steps: [step], moreSteps: 0 } }), /No current incidents\./u);
+  const waiting = { instances: [entry], moreInstances: 0, notKnown: [], moreNotKnown: 0 };
+  const html = render({ waiting, incidents: [incident] });
+  assert.ok(0 < html.indexOf("Charge") && html.indexOf("Charge") < html.indexOf("Steps that wait for other steps to finish"));
+  for (const told of [waiting, { ...waiting, instances: [], notKnown: [instance] }]) assert.doesNotMatch(render({ waiting: told }), /No current incidents\./u);
 });

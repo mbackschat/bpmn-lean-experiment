@@ -275,10 +275,13 @@ async function fulfillIncidentCollection(
     case FixtureIncidentCollectionState.Waiting: {
       const { hostingInstance, incident: { id: { effectId } } } = primaryIncident;
       const awaited = { ...effectId, elementId: operationsFixtureLabels.secondElement };
-      return json(route, { incidents: [], waitingSteps: { moreSteps: 3, steps: [{
-        hostingInstance, occurrence: effectId, stepName: "Transmit validated onboarding", dueAt: "2026-12-28T00:00:00.000Z",
-        awaitedSteps: [{ occurrence: awaited }], moreAwaitedSteps: 0,
-      }] } });
+      return json(route, { incidents: [], waitingSteps: {
+        moreInstances: 3, moreNotKnown: 0, notKnown: [{ ...hostingInstance, processInstanceId: operationsFixtureLabels.secondProcess }],
+        instances: [{
+          hostingInstance, occurrence: effectId, stepName: "Transmit validated onboarding", dueAt: "2026-12-28T00:00:00.000Z", moreSteps: 2,
+          awaitedSteps: [{ occurrence: awaited }], moreAwaitedCalls: 41,
+        }],
+      } });
     }
     case FixtureIncidentCollectionState.Incomplete: {
       const sinceEpochMs = 1_798_372_800_000;

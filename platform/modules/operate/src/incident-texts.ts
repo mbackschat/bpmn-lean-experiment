@@ -64,8 +64,8 @@ export class IncidentTexts {
       ...(heldSteps ?? []).map((entry) => ({ entry, step: entry.heldStep.id.occurrence, calledProcess: undefined })),
       ...(unsupportedIncidents ?? []).map((entry) => ({ entry, step: entry.entry, calledProcess: entry.entry.calledProcess })),
     ].map((placed) => ({ ...placed, hosting: placed.entry.hostingInstance }));
-    // A step that waits for a call is no entry of the search, so no key is a reason for it, and it has the names of its steps alone.
-    const waited = (waitingSteps?.steps ?? []).flatMap((entry) => [entry, ...entry.awaitedSteps.map(({ occurrence }) => ({ hostingInstance: entry.hostingInstance, occurrence }))]);
+    // An instance with waiting steps is no entry of the search, so no key is a reason for it, and it has the names of its steps alone.
+    const waited = (waitingSteps?.instances ?? []).flatMap((entry) => [entry, ...entry.awaitedSteps.map(({ occurrence }) => ({ hostingInstance: entry.hostingInstance, occurrence }))]);
     if (listed.length === 0 && waited.length === 0) return snapshot;
     const named = await namesOf(listed, names);
     const waitedNames = new Map<string, string>();
@@ -88,7 +88,7 @@ export class IncidentTexts {
       incidents: incidents.map(told),
       ...(heldSteps === undefined ? {} : { heldSteps: toldEach(heldSteps, told) }),
       ...(unsupportedIncidents === undefined ? {} : { unsupportedIncidents: toldEach(unsupportedIncidents, told) }),
-      ...(waitingSteps === undefined ? {} : { waitingSteps: { ...waitingSteps, steps: toldEach(waitingSteps.steps, (entry) => ({
+      ...(waitingSteps === undefined ? {} : { waitingSteps: { ...waitingSteps, instances: waitingSteps.instances.map((entry) => ({
         ...namedStep(entry, entry.hostingInstance),
         awaitedSteps: toldEach(entry.awaitedSteps, (awaited) => namedStep(awaited, entry.hostingInstance)),
       })) } }),

@@ -156,21 +156,28 @@ test("a step no Worker has taken is handed over by the handler it waits for, in 
   assert.deepEqual(await told(), { known: true, untaken: [{ ...line, reason: "unanswered" }] }, "a service that does not answer");
 });
 
-test("the steps that wait for a call are handed over in the contract's words", async () => {
+test("the steps that wait are handed over in the contract's words, and what cannot be worked up of them costs nothing else", async () => {
   const host = testHost();
   const processInstanceId = "waiting-instance";
   const { locator } = await start(host, await unmarkedEffectProbe(), "Process_ServiceTaskEffectProbe", incidentProfile, processInstanceId);
   const call = { processInstanceId, elementId: "ServiceTask_Record", activation: 1 };
   const due = { processInstanceId, elementId: "Remind", activation: 2, role: "job" } as const;
   // No host of this process lets a step wait, so the answer of one that does stands in.
-  const telling = { ...host, processes: {
-    describe: (id: string) => host.processes.describe(id), observation: (id: string) => host.processes.observation(id),
-    hostView: async (id: string) => ({ ...await host.processes.hostView(id), waitingSteps: { awaitedCalls: [call], steps: [{ occurrence: due, dueMs: 1_000 }], moreSteps: 2 } }),
-  } } as unknown as MemoryEngineHost;
-  const observed = await new BpmnProcessOperationsGateway(telling).observeIncidents({ locator, hostingProcessInstanceId: processInstanceId });
-  assert.ok(observed.status === ProcessIncidentObservationStatus.Observed);
-  assert.deepEqual(observed.waitingSteps, { awaitedCalls: [call], steps: [{ occurrence: due, dueAt: "1970-01-01T00:00:01.000Z" }], moreSteps: 2 });
+  const observedWith = async (dueMs: number) => {
+    const telling = { ...host, processes: {
+      describe: (id: string) => host.processes.describe(id), observation: (id: string) => host.processes.observation(id),
+      hostView: async (id: string) => ({ ...await host.processes.hostView(id), waitingSteps: { first: { occurrence: due, dueMs }, moreSteps: 2, awaitedCalls: [call], moreAwaitedCalls: 3 } }),
+    } } as unknown as MemoryEngineHost;
+    const observed = await new BpmnProcessOperationsGateway(telling).observeIncidents({ locator, hostingProcessInstanceId: processInstanceId });
+    assert.ok(observed.status === ProcessIncidentObservationStatus.Observed);
+    return observed;
+  };
+  const observed = await observedWith(1_000);
+  assert.deepEqual(observed.waitingSteps, { first: { occurrence: due, dueAt: "1970-01-01T00:00:01.000Z" }, moreSteps: 2, awaitedCalls: [call], moreAwaitedCalls: 3 });
   assert.deepEqual(decodeWaitingStepsReading(observed.waitingSteps), observed.waitingSteps);
+  assert.equal(observed.stepsFailure, undefined);
+  const unworkable = await observedWith(Number.MAX_SAFE_INTEGER);
+  assert.deepEqual([unworkable.waitingSteps, unworkable.incidents, unworkable.stepsFailure?.cause instanceof RangeError], ["notKnown", observed.incidents, true]);
 });
 
 test("a running instance is cancelled once, a repeat is answered as the first, and an ended one tells how it ended", async () => {

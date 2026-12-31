@@ -9,7 +9,7 @@ import type {
   PublicUnreadInstance,
   UnsupportedIncident,
   UntakenStepsReading,
-  WaitingStepsReading,
+  InstanceWaitingSteps,
 } from "@bpmn-lean/platform-contracts";
 
 /** What one open instance has for the list. `read` holds the instances as they were registered. */
@@ -19,8 +19,8 @@ export type ReadInstance = Readonly<{
   unsupportedIncidents: readonly UnsupportedIncident[];
   heldSteps: readonly HeldStep[];
   untakenSteps: UntakenStepsReading | null;
-  /** Absent where no step waits for a call to end. */
-  waitingSteps?: WaitingStepsReading;
+  /** Absent where no due step waits for another of the instance to finish. */
+  waitingSteps?: InstanceWaitingSteps;
 }> & LaterActionMark;
 
 export type IncidentListParts = Readonly<{
@@ -52,8 +52,8 @@ export type IncidentSearch = (read: readonly ReadInstance[]) => Promise<Readonly
 /**
  * The public list, of both storage modes. It shows `shownEntries` incidents and as many held steps, those of the instances
  * registered first, and counts the rest. As those shown are dealt with, the next ones follow, and what a new instance adds
- * takes the place of none that waits. The untaken steps are told by handler, in a bounded number of lines, and of the steps that
- * wait for a call those that were due first.
+ * takes the place of none that waits. The untaken steps are told by handler, in a bounded number of lines, and the waiting steps
+ * by instance, those whose step was due first.
  */
 export function currentIncidentList({ read, unread, unnamedSinceEpochMs, lostRecords = 0, lostTaskRecords = 0, aged, everyInstanceAskedSinceEpochMs, unsearched }: IncidentListParts, shownEntries: number): PublicIncidentSnapshot {
   const incidents = read.flatMap((instance) => instance.incidents.toSorted(comparePublicIncidents).map((incident) => ({ ...incident, ...markOf(instance) })));

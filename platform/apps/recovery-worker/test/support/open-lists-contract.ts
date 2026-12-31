@@ -83,6 +83,22 @@ export const openListsContract: Readonly<Record<string, (runtime: PostgresqlRunt
       assert.deepEqual(await waiting(), expected);
     }
   },
+  "what cannot be read of an instance's waiting steps leaves its incident listed, says that they are not known and is reported": async (runtime) => {
+    const p = openLists(runtime);
+    const [incidents] = p.lists();
+    p.engine.isGarbled = true;
+    await p.start("waits", "other");
+    assert.equal(await p.look(), null);
+    const causes: unknown[] = [];
+    for (const key of await p.due()) {
+      const outcome = await p.prepare(key);
+      if (outcome.cause !== null) causes.push(outcome.cause.error);
+      await p.store(outcome);
+    }
+    const { told, unread, waiting, notKnown } = await incidents.read();
+    assert.deepEqual([told.toSorted(), unread, waiting, notKnown], [["other", "waits"], [], [], ["waits"]]);
+    assert.deepEqual(causes.map((error) => error instanceof DiagnosedFailure && [error.diagnosis, error.processInstanceId]), [[FailureDiagnosis.StepNoticesUnreadable, "waits"]]);
+  },
   "nothing is told before the first look, and from then on each open instance is told as not read yet until its own reading is through": async (runtime) => {
     const p = openLists(runtime);
     const lists = p.lists();

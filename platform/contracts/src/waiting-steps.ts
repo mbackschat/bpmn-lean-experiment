@@ -24,90 +24,125 @@ type StepOccurrence = PublicHeldStepId["occurrence"];
 export type WaitingStep = DeepReadonly<{ occurrence: StepOccurrence; dueAt: string }>;
 
 /**
- * The steps of one instance that are due and wait, since the instance has done nearly as much as the engine lets it do while a call
- * has not ended, as its engine observation and its stored image carry them. `awaitedCalls` are the steps whose calls have not
- * ended: the waiting steps go on once all of them have. `moreSteps` counts the waiting steps that `steps` does not list.
+ * What an instance's engine told of its steps that are due and wait, since the instance has done nearly as much as the engine lets
+ * it do while a step of it has not finished, as its engine observation and its stored image carry it. `first` is the one due first
+ * and `moreSteps` counts the others. `awaitedCalls` are runs of steps that have not finished, at most `awaitedCallsTold`, and
+ * `moreAwaitedCalls` counts the others: the waiting steps go on once all of them have finished.
  */
 export type WaitingStepsReading = DeepReadonly<{
-  awaitedCalls: [StepOccurrence, ...StepOccurrence[]];
-  steps: [WaitingStep, ...WaitingStep[]];
+  first: WaitingStep;
   moreSteps: number;
+  awaitedCalls: [StepOccurrence, ...StepOccurrence[]];
+  moreAwaitedCalls: number;
 }>;
+
+/** Stands for the waiting steps of an instance where what was told or stored of them cannot be read. */
+export const waitingStepsNotKnown = "notKnown" as const;
+
+/** What is known of the waiting steps of an instance that has some, or may have. */
+export type InstanceWaitingSteps = WaitingStepsReading | typeof waitingStepsNotKnown;
 
 export type PublicAwaitedStep = DeepReadonly<{ occurrence: StepOccurrence; stepName?: string }>;
 
 /**
- * One waiting step in the list of incidents. `awaitedSteps` names the first of the steps whose calls have not ended, each once
- * however often it was called, and `moreAwaitedSteps` counts the others. `severalCalls` is present exactly when more than one call
- * has not ended.
+ * What the list of incidents tells of one instance with waiting steps: the step that was due first, how many others wait, and the
+ * first of the steps that have not finished, each once. `moreAwaitedCalls` counts the runs that have not finished beyond one of
+ * each step named.
  */
-export type PublicWaitingStep = DeepReadonly<{
+export type PublicWaitingInstance = DeepReadonly<{
   hostingInstance: PublicProcessInstanceIdentity;
   occurrence: StepOccurrence;
   dueAt: string;
+  moreSteps: number;
   awaitedSteps: [PublicAwaitedStep, ...PublicAwaitedStep[]];
-  moreAwaitedSteps: number;
-  severalCalls?: true;
+  moreAwaitedCalls: number;
 }> & LaterActionMark & Readonly<{ stepName?: string }>;
 
-/** The waiting steps of all open instances, the one due first first, at most `waitingStepsShown`; `moreSteps` counts the others. */
-export type PublicWaitingSteps = DeepReadonly<{ steps: [PublicWaitingStep, ...PublicWaitingStep[]]; moreSteps: number }>;
+/**
+ * The waiting steps of all open instances, an entry for each, that of the step due first first. `notKnown` names the instances of
+ * which they cannot be told. Each list holds at most `waitingInstancesShown`, and the count beside it the others.
+ */
+export type PublicWaitingSteps = DeepReadonly<{
+  instances: PublicWaitingInstance[];
+  moreInstances: number;
+  notKnown: PublicProcessInstanceIdentity[];
+  moreNotKnown: number;
+}>;
 
-export const waitingStepsShown = 64;
+export const waitingInstancesShown = 64;
 export const awaitedStepsNamed = 3;
+export const awaitedCallsTold = 64;
 
 export function decodeWaitingStepsReading(value: unknown, label = "waiting steps"): WaitingStepsReading {
   requireObject(value, label);
-  requireExactKeys(value, label, ["awaitedCalls", "moreSteps", "steps"]);
+  requireExactKeys(value, label, ["awaitedCalls", "first", "moreAwaitedCalls", "moreSteps"]);
   const awaitedCalls = decodeNonempty(readOwn(value, "awaitedCalls"), `${label}.awaitedCalls`, decodeStepOccurrence);
-  const steps = decodeNonempty(readOwn(value, "steps"), `${label}.steps`, decodeWaitingStep);
-  // The list of all instances may name no step twice, so one instance that does is refused alone.
-  if (new Set(steps.map(({ occurrence }) => JSON.stringify(occurrence))).size !== steps.length) {
-    throw new UndecodableValueError(`${label}.steps must name each step once`);
-  }
+  if (awaitedCalls.length > awaitedCallsTold) throw new UndecodableValueError(`${label}.awaitedCalls must have at most ${awaitedCallsTold} entries`);
   return {
-    awaitedCalls,
-    steps,
+    first: decodeWaitingStep(readOwn(value, "first"), `${label}.first`),
     moreSteps: requireNonnegativeSafeInteger(readOwn(value, "moreSteps"), `${label}.moreSteps`),
+    awaitedCalls,
+    moreAwaitedCalls: requireNonnegativeSafeInteger(readOwn(value, "moreAwaitedCalls"), `${label}.moreAwaitedCalls`),
   };
 }
 
-/** The readings of all open instances as one list, `null` where no step waits. */
+/** The waiting steps of all open instances as one list, `null` where no instance has or may have one. */
 export function publicWaitingSteps(
-  readings: readonly (LaterActionMark & Readonly<{ hostingInstance: PublicProcessInstanceIdentity; reading: WaitingStepsReading | undefined }>)[],
+  readings: readonly (LaterActionMark & Readonly<{ hostingInstance: PublicProcessInstanceIdentity; reading: InstanceWaitingSteps | undefined }>)[],
 ): PublicWaitingSteps | null {
-  let unlisted = 0;
-  const all: PublicWaitingStep[] = [];
+  const instances: PublicWaitingInstance[] = [];
+  const notKnown: PublicProcessInstanceIdentity[] = [];
   for (const { hostingInstance, reading, mayBeOver } of readings) {
     if (reading === undefined) continue;
-    unlisted += reading.moreSteps;
-    const [first, ...others] = eachStepOnce(reading.awaitedCalls);
-    for (const { occurrence, dueAt } of reading.steps) {
-      all.push({
-        hostingInstance: structuredClone(hostingInstance),
-        occurrence,
-        dueAt,
-        awaitedSteps: [{ occurrence: first }, ...others.slice(0, awaitedStepsNamed - 1).map((other) => ({ occurrence: other }))],
-        moreAwaitedSteps: Math.max(0, others.length + 1 - awaitedStepsNamed),
-        ...(reading.awaitedCalls.length > 1 ? { severalCalls: true as const } : {}),
-        ...(mayBeOver === undefined ? {} : { mayBeOver }),
-      });
+    if (reading === waitingStepsNotKnown) {
+      notKnown.push(structuredClone(hostingInstance));
+      continue;
     }
+    const { first: { occurrence, dueAt }, moreSteps, awaitedCalls, moreAwaitedCalls } = reading;
+    const [step, ...steps] = eachStepOnce(awaitedCalls);
+    const awaitedSteps: PublicWaitingInstance["awaitedSteps"] = [{ occurrence: step }, ...steps.slice(0, awaitedStepsNamed - 1).map((other) => ({ occurrence: other }))];
+    instances.push({
+      hostingInstance: structuredClone(hostingInstance),
+      occurrence,
+      dueAt,
+      moreSteps,
+      awaitedSteps,
+      moreAwaitedCalls: awaitedCalls.length + moreAwaitedCalls - awaitedSteps.length,
+      ...(mayBeOver === undefined ? {} : { mayBeOver }),
+    });
   }
-  const [first, ...rest] = all.sort(compareWaitingSteps).slice(0, waitingStepsShown);
-  return first === undefined ? null : { steps: [first, ...rest], moreSteps: unlisted + all.length - rest.length - 1 };
+  if (instances.length === 0 && notKnown.length === 0) return null;
+  return {
+    instances: instances.sort(compareWaitingInstances).slice(0, waitingInstancesShown),
+    moreInstances: Math.max(0, instances.length - waitingInstancesShown),
+    notKnown: notKnown.sort(compareInstances).slice(0, waitingInstancesShown),
+    moreNotKnown: Math.max(0, notKnown.length - waitingInstancesShown),
+  };
 }
 
-/** Decodes a snapshot's waiting steps, which the snapshot carries only when it has some. */
+/** Decodes a snapshot's waiting steps, which the snapshot carries only when it has an instance to tell of. */
 export function decodePublicWaitingSteps(value: unknown, label: string): PublicWaitingSteps {
   requireObject(value, label);
-  requireExactKeys(value, label, ["moreSteps", "steps"]);
-  const steps = decodeNonempty(readOwn(value, "steps"), `${label}.steps`, (item, own) => decodeListEntry(item, own, decodePublicWaitingStep));
-  if (steps.length > waitingStepsShown) throw new UndecodableValueError(`${label}.steps must have at most ${waitingStepsShown} entries`);
-  if (steps.some((step, index) => index > 0 && compareWaitingSteps(steps[index - 1]!, step) >= 0)) {
-    throw new UndecodableValueError(`${label}.steps must begin with the step that was due first, in canonical strict order`);
+  requireExactKeys(value, label, ["instances", "moreInstances", "moreNotKnown", "notKnown"]);
+  const instances = decodeShown(readOwn(value, "instances"), `${label}.instances`, (item, own) => decodeListEntry(item, own, decodePublicWaitingInstance), compareWaitingInstances);
+  const notKnown = decodeShown(readOwn(value, "notKnown"), `${label}.notKnown`, decodePublicProcessInstanceIdentity, compareInstances);
+  if (instances.length === 0 && notKnown.length === 0) throw new UndecodableValueError(`${label} must not be empty`);
+  return {
+    instances,
+    moreInstances: requireNonnegativeSafeInteger(readOwn(value, "moreInstances"), `${label}.moreInstances`),
+    notKnown,
+    moreNotKnown: requireNonnegativeSafeInteger(readOwn(value, "moreNotKnown"), `${label}.moreNotKnown`),
+  };
+}
+
+function decodeShown<Item>(value: unknown, label: string, decode: (item: unknown, label: string) => Item, compare: (left: Item, right: Item) => number): Item[] {
+  if (!Array.isArray(value)) throw new UndecodableValueError(`${label} must be an array`);
+  if (value.length > waitingInstancesShown) throw new UndecodableValueError(`${label} must have at most ${waitingInstancesShown} entries`);
+  const items = Array.from(value, (item: unknown, index) => decode(item, `${label}[${index}]`));
+  if (items.some((item, index) => index > 0 && compare(items[index - 1]!, item) >= 0)) {
+    throw new UndecodableValueError(`${label} must be in canonical strict order`);
   }
-  return { steps, moreSteps: requireNonnegativeSafeInteger(readOwn(value, "moreSteps"), `${label}.moreSteps`) };
+  return items;
 }
 
 function eachStepOnce([first, ...rest]: WaitingStepsReading["awaitedCalls"]): [StepOccurrence, ...StepOccurrence[]] {
@@ -116,14 +151,13 @@ function eachStepOnce([first, ...rest]: WaitingStepsReading["awaitedCalls"]): [S
   return [first, ...others];
 }
 
+function compareInstances(left: PublicProcessInstanceIdentity, right: PublicProcessInstanceIdentity): number {
+  return compareStrings(left.processInstanceId, right.processInstanceId);
+}
+
 // Canonical instants compare as text in the order of time.
-function compareWaitingSteps(left: PublicWaitingStep, right: PublicWaitingStep): number {
-  return compareStrings(left.dueAt, right.dueAt) ||
-    compareStrings(left.hostingInstance.processInstanceId, right.hostingInstance.processInstanceId) ||
-    compareStrings(left.occurrence.processInstanceId, right.occurrence.processInstanceId) ||
-    compareStrings(left.occurrence.elementId, right.occurrence.elementId) ||
-    left.occurrence.activation - right.occurrence.activation ||
-    compareStrings(left.occurrence.role ?? "", right.occurrence.role ?? "");
+function compareWaitingInstances(left: PublicWaitingInstance, right: PublicWaitingInstance): number {
+  return compareStrings(left.dueAt, right.dueAt) || compareInstances(left.hostingInstance, right.hostingInstance);
 }
 
 function decodeNonempty<Item>(value: unknown, label: string, decode: (item: unknown, label: string) => Item): [Item, ...Item[]] {
@@ -142,18 +176,18 @@ function decodeWaitingStep(value: unknown, label: string): WaitingStep {
   };
 }
 
-function decodePublicWaitingStep(value: unknown, label: string): PublicWaitingStep {
+function decodePublicWaitingInstance(value: unknown, label: string): PublicWaitingInstance {
   requireObject(value, label);
-  const hasSeveral = Object.hasOwn(value, "severalCalls");
-  requireExactKeys(value, label, ["awaitedSteps", "dueAt", "hostingInstance", "moreAwaitedSteps", "occurrence", ...(hasSeveral ? ["severalCalls"] : []), ...nameKey(value)]);
-  if (hasSeveral && readOwn(value, "severalCalls") !== true) throw new UndecodableValueError(`${label}.severalCalls must be true where it is present`);
+  requireExactKeys(value, label, ["awaitedSteps", "dueAt", "hostingInstance", "moreAwaitedCalls", "moreSteps", "occurrence", ...nameKey(value)]);
+  const awaitedSteps = decodeNonempty(readOwn(value, "awaitedSteps"), `${label}.awaitedSteps`, decodeAwaitedStep);
+  if (awaitedSteps.length > awaitedStepsNamed) throw new UndecodableValueError(`${label}.awaitedSteps must have at most ${awaitedStepsNamed} entries`);
   return {
     hostingInstance: decodePublicProcessInstanceIdentity(readOwn(value, "hostingInstance"), `${label}.hostingInstance`),
     occurrence: decodeStepOccurrence(readOwn(value, "occurrence"), `${label}.occurrence`),
     dueAt: decodeCanonicalUtcInstant(readOwn(value, "dueAt"), `${label}.dueAt`),
-    awaitedSteps: decodeNonempty(readOwn(value, "awaitedSteps"), `${label}.awaitedSteps`, decodeAwaitedStep),
-    moreAwaitedSteps: requireNonnegativeSafeInteger(readOwn(value, "moreAwaitedSteps"), `${label}.moreAwaitedSteps`),
-    ...(hasSeveral ? { severalCalls: true as const } : {}),
+    moreSteps: requireNonnegativeSafeInteger(readOwn(value, "moreSteps"), `${label}.moreSteps`),
+    awaitedSteps,
+    moreAwaitedCalls: requireNonnegativeSafeInteger(readOwn(value, "moreAwaitedCalls"), `${label}.moreAwaitedCalls`),
     ...decodeStepName(value, label),
   };
 }

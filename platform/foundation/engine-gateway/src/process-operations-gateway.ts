@@ -31,7 +31,10 @@ import {
   type EngineUntakenReading,
   type EngineWaitingSteps,
 } from "@bpmn-lean/engine-api";
+import { readAlone, unknownUntakenSteps, waitingStepsNotKnown } from "@bpmn-lean/platform-contracts";
 import type {
+  InstanceWaitingSteps,
+  StepNoticeFailure,
   HeldStep,
   PublicCancelIncidentProcessInteraction,
   PublicEffectIncident,
@@ -66,7 +69,9 @@ export type ProcessIncidentObservationResult =
       heldSteps: readonly HeldStep[];
       untakenSteps: UntakenStepsReading;
       /** Absent where no step waits. */
-      waitingSteps?: WaitingStepsReading;
+      waitingSteps?: InstanceWaitingSteps;
+      /** Why the untaken or the waiting steps are told as not known. */
+      stepsFailure?: StepNoticeFailure;
     }>
   | Readonly<{ status: EngineIncidentObservationStatus.Unreadable; cause: EngineObservationIntegrityError }>
   | Readonly<{
@@ -123,10 +128,12 @@ function processUntakenSteps({ known, untaken }: EngineUntakenReading): UntakenS
   }) };
 }
 
-/** The steps that are due and wait for calls to end. */
-function processWaitingSteps({ awaitedCalls: [call, ...calls], steps: [step, ...steps], moreSteps }: EngineWaitingSteps): WaitingStepsReading {
-  const waiting = ({ occurrence, dueMs }: typeof step) => ({ occurrence: occurrenceId(occurrence), dueAt: new Date(dueMs).toISOString() });
-  return { awaitedCalls: [occurrenceId(call), ...calls.map(occurrenceId)], steps: [waiting(step), ...steps.map(waiting)], moreSteps };
+/** The steps that are due and wait for others of their instance to finish. */
+function processWaitingSteps({ first: { occurrence, dueMs }, moreSteps, awaitedCalls: [call, ...calls], moreAwaitedCalls }: EngineWaitingSteps): WaitingStepsReading {
+  return {
+    first: { occurrence: occurrenceId(occurrence), dueAt: new Date(dueMs).toISOString() }, moreSteps,
+    awaitedCalls: [occurrenceId(call), ...calls.map(occurrenceId)], moreAwaitedCalls,
+  };
 }
 
 /** The incident of one open incident wait, or the notice of one Product 2 cannot present (`entry-facts.ts`). */
@@ -168,8 +175,12 @@ export function processIncidents(result: EngineIncidentObservationResult, hostin
     else incidents.push(incident);
   }
   const heldSteps = result.holds.map(processHeldStep).toSorted((left, right) => left.id.number - right.id.number);
-  return { status: result.status, incidents, unsupportedIncidents, heldSteps, untakenSteps: processUntakenSteps(result.untaken),
-    ...(result.waitingSteps === undefined ? {} : { waitingSteps: processWaitingSteps(result.waitingSteps) }) };
+  let stepsFailure: StepNoticeFailure | undefined;
+  const failed = (failure: StepNoticeFailure): void => { stepsFailure ??= failure; };
+  const { waitingSteps } = result;
+  const untakenSteps = readAlone(() => processUntakenSteps(result.untaken), unknownUntakenSteps, failed);
+  const waiting = waitingSteps === undefined ? {} : { waitingSteps: readAlone<InstanceWaitingSteps>(() => processWaitingSteps(waitingSteps), waitingStepsNotKnown, failed) };
+  return { status: result.status, incidents, unsupportedIncidents, heldSteps, untakenSteps, ...waiting, ...(stepsFailure === undefined ? {} : { stepsFailure }) };
 }
 
 export class BpmnProcessOperationsGateway {
