@@ -224,6 +224,10 @@ test("a step that gave its slot back for lack of an answer stays told, by its ne
   assert.deepEqual(await told([]), [[Unanswered, 1, now - hour]], "it waits for a slot, and when it gave the last one back is not known");
   assert.deepEqual(await told([pending("1", { attempt: 7, unanswered: true, scheduledAtMs: now })]), [[Unanswered, 1, now - 63_000 - hour]], "counted once");
   assert.deepEqual(await told([pending("1", { attempt: 2, unanswered: true })]), [[NextAttemptNotTaken, 1, old]], "one line for a step that nobody takes any more");
+  const lost = pending("1", { attempt: 2, scheduledAtMs: old - 300_000 });
+  for (const other of [[], [pending("2", { scheduledAtMs: now - 60_000 })]]) {
+    assert.deepEqual(await told([lost, ...other], [...waits, open("Pack")]), [[NextAttemptNotTaken, 1, old - 300_000]], "one line too where its Worker was lost since");
+  }
   assert.deepEqual(await told([pending("2", { scheduledAtMs: old - 7 }), pending("1")], [...waits, open("Pack")]), [[NotTaken, 1, old - 7], [NextAttemptNotTaken, 1, old]]);
   assert.deepEqual(await told([pending("2", { scheduledAtMs: now })], [...waits, open("Pack")]), [[Unanswered, 1, now - hour]], "the Activity may be the other's");
 });

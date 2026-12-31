@@ -206,8 +206,7 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
     const elements = [...new Map(opened.elements.map((element) => [JSON.stringify([element.calledProcessId ?? "", element.elementId]), element]))]
       .sort(([left], [right]) => left < right ? -1 : 1).map(([, element]) => element);
     const notBegun = steps.filter(({ scheduledAtMs }) => nowMs - scheduledAtMs < untakenAfterMs).map(waitsSinceMs);
-    const followed = steps.filter(({ attempt, scheduledAtMs }) => attempt !== 1 && nowMs - scheduledAtMs >= untakenAfterMs);
-    const later = followed.map(({ scheduledAtMs }) => scheduledAtMs);
+    const later = steps.filter(({ attempt, scheduledAtMs }) => attempt !== 1 && nowMs - scheduledAtMs >= untakenAfterMs).map(({ scheduledAtMs }) => scheduledAtMs);
     const back = (returned.get(at) ?? []).sort((one, other) => one.sinceMs - other.sinceMs);
     // Those that waited longest are taken to be the ones a Worker has or that count as a later attempt.
     const surely = back.filter(({ certain }) => certain).slice((taken.get(at) ?? 0) + later.length);
@@ -219,8 +218,8 @@ export async function readUntakenSteps(first: readonly PendingStep[] | null, { v
     const had = still === 0 ? [] : back.filter((step) => step.taken).map(({ sinceMs }) => sinceMs).slice(-still);
     const alone = unmoved.slice(had.length);
     const calledOften = silent.get(at) ?? [];
-    // Those that nobody takes any more have their line already.
-    const gaveBack = Math.max(0, (unanswered.get(at) ?? 0) - called.length - followed.filter((step) => step.unanswered).length);
+    // Each Activity that nobody takes any more may be that of such a step, which then has its line already, whatever ended the attempt before.
+    const gaveBack = Math.max(0, (unanswered.get(at) ?? 0) - called.length - later.length);
     const noAnswer = Math.min(Math.max(calledOften.length, gaveBack), opened.elements.length - notBegun.length - later.length - called.length - still);
     const noAnswerSince = calledOften.map(pausedSinceMs);
     if (gaveBack > 0) {
