@@ -42,6 +42,10 @@ test("a change holds no other author's address, local path or key", () => {
   const line = (text: string) => ({ addedLines: [{ file: "a.md", line: text }] });
   assert.equal(found({ authorEmail: "dev@example.com" }), 1);
   assert.equal(found({ committerEmail: "dev@example.com" }), 1);
+  // GitHub makes these for publication: the evidence workflow commits as the first, and GitHub's own merges as the second.
+  const bot = ["41898282+github-actions[bot]", "users.noreply.github.com"].join("@");
+  assert.equal(found({ authorEmail: bot, committerEmail: bot }), 0);
+  assert.equal(found({ committerEmail: ["noreply", "github.com"].join("@") }), 0);
   for (const text of [
     at("Users", "dev", "x"), at("private", "tmp", "claude"), at("var", "folders", "x"), `C:\\${"Users"}\\dev`, at("data", "people", "dev", "x"),
     ["-----BEGIN", "RSA PRIVATE", "KEY-----"].join(" "), ["-----BEGIN", "CERTIFICATE-----"].join(" "), `gh${"p_"}${"a1".repeat(18)}`,

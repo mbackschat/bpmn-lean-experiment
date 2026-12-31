@@ -25,8 +25,10 @@ const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 export const COMPILE_LANE = "showcase";
 export const COMPILE_JOB = "showcase type compatibility";
 export const COMPILE_STEP = "Compile every TypeScript project and check the lane policy";
-/** The domain of the only address under which this repository is published on GitHub. */
+/** The domain of the only address under which this repository's owner is published on GitHub. */
 const AUTHOR_DOMAIN = "mail.de";
+/** GitHub's own addresses for publication, under which its workflows and its merges commit. */
+const GITHUB_ADDRESS = /(?:^noreply@github\.com|@users\.noreply\.github\.com)$/u;
 const RUN_FIELDS = "databaseId,workflowName,headSha,headBranch,status,conclusion,event,createdAt";
 const PASSING = new Set(["success", "skipped", "neutral"]);
 
@@ -101,7 +103,7 @@ export function privateFindings(commits: readonly Commit[], home: string): strin
   const findings = new Set<string>();
   for (const { sha, authorEmail, committerEmail, message, addedLines } of commits) {
     const place = sha.slice(0, 9);
-    if (![authorEmail, committerEmail].every((email) => email.endsWith(`@${AUTHOR_DOMAIN}`))) {
+    if (![authorEmail, committerEmail].every((email) => email.endsWith(`@${AUTHOR_DOMAIN}`) || GITHUB_ADDRESS.test(email))) {
       findings.add(`${place}: the author's or committer's address is not on the publishing domain`);
     }
     // A message has no business with any home directory; a changed file may name one inside a container.
