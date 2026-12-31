@@ -16,7 +16,8 @@ const load = (module: string): Promise<unknown> => import(new URL(`../dist/${mod
 const { createEffectActivities } = await load("effect-activities") as typeof import("../src/effect-activities.ts");
 const { attemptBeatMs, handlerErrorBudget, handlerTimeoutMs, longestAttemptMs } = await load("handler-contract") as typeof import("../src/handler-contract.ts");
 
-const { effectActivityOptions, unansweredType } = await load("activity-retry") as typeof import("../src/activity-retry.ts");
+const { effectActivityOptions } = await load("activity-retry") as typeof import("../src/activity-retry.ts");
+const { unansweredType } = await load("handler-failures") as typeof import("../src/handler-failures.ts");
 const { heartbeatTimeout: heartbeatTimeoutMs } = effectActivityOptions;
 const { loanTerms: { longMs } } = await load("effect-slots") as typeof import("../src/effect-slots.ts");
 

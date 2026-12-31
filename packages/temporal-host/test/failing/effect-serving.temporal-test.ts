@@ -23,7 +23,7 @@ import { flows, model, service, user } from "../fixtures/service-tasks.ts";
 
 const { EngineWorker } = await import(new URL("../../dist/engine-worker.js", import.meta.url).href) as typeof import("../../src/engine-worker.ts");
 const { createEffectActivities } = await import(new URL("../../dist/effect-activities.js", import.meta.url).href) as typeof import("../../src/effect-activities.ts");
-const { unansweredType } = await import(new URL("../../dist/activity-retry.js", import.meta.url).href) as typeof import("../../src/activity-retry.ts");
+const { unansweredType } = await import(new URL("../../dist/handler-failures.js", import.meta.url).href) as typeof import("../../src/handler-failures.ts");
 const { handlerQueue } = await import(new URL("../../dist/handler-queue.js", import.meta.url).href) as typeof import("../../src/handler-queue.ts");
 const { PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs } = await import(new URL("../../dist/untaken-steps.js", import.meta.url).href) as typeof import("../../src/untaken-steps.ts");
 

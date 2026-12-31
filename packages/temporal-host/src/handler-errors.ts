@@ -23,10 +23,10 @@
 // `asyncLocalStorage` is exported and typed, but the SDK documents it nowhere (1.27.0), so an upgrade must look at this use.
 import { ApplicationFailure, CancelledFailure, CompleteAsyncError, Context, asyncLocalStorage } from "@temporalio/activity";
 
-import { handlerTimeoutType, unansweredType } from "./activity-retry.js";
 import { jsonText } from "./canonical-json.js";
 import { chainCapacity, utf8Bytes } from "./capacity.js";
 import { attemptBeatMs, handlerErrorBudget } from "./handler-contract.js";
+import { handlerTimeoutType, unansweredType } from "./handler-failures.js";
 import { attemptRecord, type AttemptRecord } from "./host-machine.js";
 import { isRecord } from "./population-attempt.js";
 import { EffectResultKind, type EffectResult } from "./port.js";

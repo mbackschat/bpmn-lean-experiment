@@ -89,7 +89,7 @@ import {
   type ActivityOptions,
 } from "@temporalio/workflow";
 
-import { effectActivityOptions, refusableRetry, scriptActivityOptions, unansweredType } from "./activity-retry.js";
+import { effectActivityOptions, refusableRetry, scriptActivityOptions } from "./activity-retry.js";
 import {
   ArrivalKind,
   applyInput,
@@ -116,6 +116,7 @@ import {
   type EffectRun,
   type ReadOrRefused,
 } from "./host-machine.js";
+import { unansweredType } from "./handler-failures.js";
 import { handlerQueue, scriptQueue, waitingQueue } from "./handler-queue.js";
 import { canonicalJson } from "./canonical-json.js";
 import {
