@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { CompletionRefusalReason, isEngineRefusalReason } from "@bpmn-lean/platform-contracts";
 import type { EngineRefusal } from "@bpmn-lean/platform-contracts";
 
-import { refusedStartMessage } from "../src/start-refusal.ts";
+import { refusedDateMessage, refusedStartMessage } from "../src/start-refusal.ts";
 
 const reasons = Object.values(CompletionRefusalReason).filter(isEngineRefusalReason);
 const refusals: readonly (EngineRefusal | null)[] = [
@@ -33,4 +33,19 @@ test("a refusal whose reason is gone, one of the values and one of a script", ()
   assert.match(refusedStartMessage({ outcome: "rejected", code: "c", reason: CompletionRefusalReason.TooMuchForScript }, "values"),
     /The start leads to a Script that names more text.*64 KiB.*name fewer variables then\. Each of the words this/u);
   assert.doesNotMatch(refusedStartMessage({ outcome: "rejected", code: null }, "values"), /code above/u);
+});
+
+test("a date that started nothing says what helps at a planned date and at the Timer of the process, where nobody can plan one", () => {
+  const superseded = ["planned", "timer"].map((date) => refusedDateMessage("timer-start-superseded", date as "planned" | "timer"));
+  for (const message of superseded) assert.match(message, /^A newer version of the process was deployed before this date, and only the newest one starts at its dates\./u);
+  assert.match(superseded[0]!, / Plan a date of that version\.$/u);
+  assert.doesNotMatch(superseded[1]!, /[Pp]lan/u);
+  assert.match(refusedDateMessage("timer-start-occurrence-consumed", "planned"), /as by the timer of the process itself/u);
+  assert.match(refusedDateMessage("timer-start-occurrence-consumed", "timer"), /as at a planned date/u);
+  for (const date of ["planned", "timer"] as const) {
+    const lost = refusedDateMessage("host.population.deploymentLost", date);
+    assert.match(lost, /The engine no longer has this version.*Tell whoever runs the platform, with the code host\.population\.deploymentLost\.$/u);
+    assert.doesNotMatch(lost, /maintains the process model/u);
+    assert.match(refusedDateMessage("some-code", date), /^Tell whoever maintains the process model, with the code some-code\.$/u);
+  }
 });

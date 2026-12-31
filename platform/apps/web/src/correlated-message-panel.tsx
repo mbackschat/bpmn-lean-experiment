@@ -283,7 +283,7 @@ export function CorrelatedMessagePublicationResult({
         case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoMatch:
           return (
             <ResultFrame publication={publication} tone="rejected" title="No matching subscription">
-              <p>No Process changed. No instance of this version waits for this key. Where another Process calls this one, send the Message on the page of the calling version.</p>
+              <p>No Process changed. No instance of this version waits for this key. Once an instance waits for it, send the Message with “New command”: the same command gets this answer again. Where another Process calls this one, send the Message on the page of the calling version.</p>
             </ResultFrame>
           );
         case DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous:
@@ -339,6 +339,14 @@ export function CorrelatedMessagePublicationResult({
         <ResultFrame publication={publication} tone="rejected" title="Publication not accepted">
           <p>
             This sending changed nothing. If you sent this command before, that sending may have been delivered. The engine does not accept the Message as things stand, so tell whoever runs the platform the engine&apos;s code, <code>{resolution.code}</code>.
+          </p>
+        </ResultFrame>
+      );
+    case DefinitionCorrelatedMessageResolutionKind.Held:
+      return (
+        <ResultFrame publication={publication} tone="indeterminate" title="Taken, but not decided">
+          <p>
+            The engine took the Message and stands still, so it is not decided yet whether it will be delivered. A repeat does not change that: tell whoever runs the platform the engine&apos;s code, <code>{resolution.code}</code>. Once the engine goes on, send the Message again with the same command ID and Message value: the engine then tells what became of it and does not deliver it twice.
           </p>
         </ResultFrame>
       );

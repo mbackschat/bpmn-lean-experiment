@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { reportInternalFailure } from "@bpmn-lean/platform-contracts";
+import { RequestBrokenOffError, reportInternalFailure } from "@bpmn-lean/platform-contracts";
 import type { InternalFailureReport } from "@bpmn-lean/platform-contracts";
 
 test("reports the route, method, pathname and the caught value itself, once", () => {
@@ -49,4 +49,15 @@ test("a read that was given up because nobody waits for its answer is no failure
   report(new Error("the read was given up", { cause: request.signal.reason }));
   report(failed);
   assert.deepEqual(reports.map(({ error }) => error), [failed, failed]);
+});
+
+test("a change that broke off within its body is no failure, and a chain of causes that leads back to itself is one", () => {
+  const reports: InternalFailureReport[] = [];
+  const request = new Request("http://platform.test/api/v1/example", { method: "POST" });
+  const circular = new Error("store unavailable");
+  circular.cause = new Error("the connection was lost", { cause: circular });
+  for (const error of [new RequestBrokenOffError(), new Error("no body", { cause: new RequestBrokenOffError() }), circular]) {
+    reportInternalFailure((each) => reports.push(each), "ExampleHttpRoutes", request, error);
+  }
+  assert.deepEqual(reports.map(({ error }) => error), [circular]);
 });

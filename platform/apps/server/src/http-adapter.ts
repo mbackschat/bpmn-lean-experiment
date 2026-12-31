@@ -7,7 +7,7 @@ import type {
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { DiagnosedFailure, FailureDiagnosis, PublicApiErrorCode } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, PublicApiErrorCode, RequestBrokenOffError, isRequestBrokenOff } from "@bpmn-lean/platform-contracts";
 import type {
   InternalFailureReporter,
   PublicApiErrorCode as PublicApiErrorCodeValue,
@@ -133,6 +133,7 @@ async function serveIncomingRequest(
 ): Promise<void> {
   // Read from the raw message: the Fetch request may be the thing that failed to exist.
   const report = (error: unknown): void => {
+    if (isRequestBrokenOff(error)) return;
     reportInternalFailure({
       route: "PlatformHttpServer",
       method: incoming.method ?? "GET",
@@ -233,10 +234,23 @@ function createFetchRequest(
   const init: StreamingRequestInit = {
     method,
     headers,
-    body: Readable.toWeb(incoming) as ReadableStream<Uint8Array>,
+    body: requestBody(incoming),
     duplex: "half",
   };
   return new Request(url, init);
+}
+
+/** The body of `incoming`, whose every end but its last byte is a request that broke off, however a route comes to read it. */
+function requestBody(incoming: IncomingMessage): ReadableStream<Uint8Array> {
+  const reader = (Readable.toWeb(incoming) as ReadableStream<Uint8Array>).getReader();
+  return new ReadableStream<Uint8Array>({
+    pull: async (controller) => {
+      const part = await reader.read().catch((cause: unknown) => { throw new RequestBrokenOffError({ cause }); });
+      if (part.done) controller.close();
+      else controller.enqueue(part.value);
+    },
+    cancel: async (reason) => { await reader.cancel(reason); },
+  }, { highWaterMark: 0 });
 }
 
 function requestUrl(publicOrigin: string, target: string): URL {

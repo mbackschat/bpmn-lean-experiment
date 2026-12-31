@@ -3,6 +3,7 @@
  * `scripts/kernel-guards-admission.ts`): no part of a program bounds what its admission costs, so whoever waits for one must
  * be able to end it. A program arrives as JSON text.
  */
+// guard-exception(13): the source is a constant of this file, which no part of a model or a request ever reaches, and only such a script can be ended by time.
 import { Script } from "node:vm";
 
 import { decodeProgram } from "@bpmn-lean/kernel";

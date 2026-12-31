@@ -12,6 +12,8 @@ import {
   EngineMessagePublicationMode,
   EnginePopulationCommandStatus,
   EnginePopulationResolutionKind,
+  PopulationGoneError,
+  PopulationStandsError,
   engineHostRefusalCodes,
   engineInstanceIdAt,
   engineKeyUnreadableCodes,
@@ -25,7 +27,7 @@ import {
   type EngineResourceSelection,
   type EngineSourceOverlaySelection,
 } from "@bpmn-lean/engine-api";
-import { DefinitionCorrelatedMessageResolutionKind, DefinitionCorrelatedMessageSemanticOutcomeKind, messageCatchKey } from "@bpmn-lean/platform-contracts";
+import { DefinitionCorrelatedMessageResolutionKind, DefinitionCorrelatedMessageSemanticOutcomeKind, DiagnosedFailure, messageCatchKey } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionCorrelatedMessageOutcome, DefinitionCorrelatedMessageResolution, PublicMessageCatch, PublicSourceOverlayIdentity,
 } from "@bpmn-lean/platform-contracts";
@@ -112,7 +114,7 @@ export type DefinitionCorrelatedMessagePublicationResult =
       status: DefinitionCorrelatedMessagePublicationStatus.Resolved;
       resolution: DefinitionCorrelatedMessageResolution;
     }>
-  /** What the engine threw, `cause`, does not tell what became of the publication; `resolution` says so. */
+  /** The engine threw `cause` instead of an answer; `resolution` says what that tells of the publication. */
   | Readonly<{
       status: DefinitionCorrelatedMessagePublicationStatus.Unknown;
       resolution: DefinitionCorrelatedMessageResolution;
@@ -187,6 +189,15 @@ function publicationResult(commandId: string, published: EnginePopulationCommand
   return outcome === null
     ? { status: DefinitionCorrelatedMessagePublicationStatus.IntegrityFailure, evidence: "An executions-only publication answered with a fan-out." }
     : resolved({ kind: DefinitionCorrelatedMessageResolutionKind.Semantic, commandId, ingressOrdinal, outcome });
+}
+
+/** What `thrown`, which the engine gave instead of an answer, tells of the publication. The two states of its population need an operator, so a repeat after a pause ends neither. */
+function unansweredResolution(commandId: string, thrown: unknown): DefinitionCorrelatedMessageResolution {
+  const error = thrown instanceof DiagnosedFailure ? thrown.cause : thrown;
+  // There is nothing that could have taken it.
+  if (error instanceof PopulationGoneError) return { kind: DefinitionCorrelatedMessageResolutionKind.NotAccepted, commandId, code: codeWord(error.code) };
+  if (error instanceof PopulationStandsError) return { kind: DefinitionCorrelatedMessageResolutionKind.Held, commandId, code: codeWord(error.code) };
+  return { kind: DefinitionCorrelatedMessageResolutionKind.Indeterminate, commandId };
 }
 
 /** The engine's settled answer, with the instance `keyless` that waits without a readable key; `null` for a fan-out, which no publication to one waiting instance has. */
@@ -282,7 +293,7 @@ export class BpmnDefinitionCorrelatedMessageGateway implements DefinitionCorrela
     } catch (cause: unknown) {
       return {
         status: DefinitionCorrelatedMessagePublicationStatus.Unknown, cause,
-        resolution: { kind: DefinitionCorrelatedMessageResolutionKind.Indeterminate, commandId: request.commandId },
+        resolution: unansweredResolution(request.commandId, cause),
       };
     }
     return publicationResult(request.commandId, published, await this.#keyless(published));

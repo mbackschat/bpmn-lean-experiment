@@ -43,6 +43,8 @@ export const DefinitionCorrelatedMessageResolutionKind = {
   NotTaken: "notTaken",
   /** The engine does not accept it, for another reason than its room, and this sending changed nothing. An earlier sending of the command may have. */
   NotAccepted: "notAccepted",
+  /** The engine took it and stands still, until an operator acts as a rule. It decides it once when it goes on, and the same command, sent again then, is told how. */
+  Held: "held",
   /** Nobody knows whether it was delivered. The same command, sent again, is told what became of it and never acts twice. */
   Indeterminate: "indeterminate",
 } as const;
@@ -73,7 +75,7 @@ export type DefinitionCorrelatedMessageOutcome =
 /** Public resolution of one target-free correlated Message command. `code` is the engine's own word, for whoever runs the platform. */
 export type DefinitionCorrelatedMessageResolution =
   | Readonly<{ kind: ResolutionKind["Semantic"]; commandId: string; ingressOrdinal: number; outcome: DefinitionCorrelatedMessageOutcome }>
-  | Readonly<{ kind: ResolutionKind["NotTaken" | "NotAccepted"]; commandId: string; code: string }>
+  | Readonly<{ kind: ResolutionKind["NotTaken" | "NotAccepted" | "Held"]; commandId: string; code: string }>
   | Readonly<{ kind: ResolutionKind["Indeterminate"]; commandId: string }>;
 
 /** The pause before a publication is sent again where waiting may help, in seconds: the `Retry-After` of its answer. */
@@ -81,7 +83,8 @@ export const correlatedMessageRetrySeconds = 5;
 
 /**
  * The HTTP status of a publication's answer, whose body is the publication under each of them. Only a delivered Message has one of
- * success, so that a program that reads the status alone takes no other for it. A 503 asks for the same request again, which is safe.
+ * success, so that a program that reads the status alone takes no other for it. A 503 with a pause asks for the same request again,
+ * which is safe; one without waits for whoever runs the platform.
  */
 export function correlatedMessagePublicationAnswer(resolution: DefinitionCorrelatedMessageResolution): Readonly<{ status: 200 | 409 | 422 | 503; retryAfterSeconds?: number }> {
   switch (resolution.kind) {
@@ -89,6 +92,7 @@ export function correlatedMessagePublicationAnswer(resolution: DefinitionCorrela
     case DefinitionCorrelatedMessageResolutionKind.Indeterminate:
       return { status: 503, retryAfterSeconds: correlatedMessageRetrySeconds };
     case DefinitionCorrelatedMessageResolutionKind.NotAccepted:
+    case DefinitionCorrelatedMessageResolutionKind.Held:
       return { status: 503 };
     case DefinitionCorrelatedMessageResolutionKind.Semantic:
       break;
