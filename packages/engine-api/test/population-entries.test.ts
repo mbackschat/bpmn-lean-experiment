@@ -225,15 +225,14 @@ test("both entries send the content they were called with, whatever becomes of t
   assert.equal((await observeEnginePopulationResult({ host, commandId: "evaluation-1" })).status, EnginePopulationResultStatus.Settled);
 });
 
-test("a sending the population did not take is refused by its code, and an outcome nobody knows is thrown", async () => {
+test("a sending the population did not take is told by its code, and an outcome nobody knows is thrown", async () => {
   const host = await hosting(till, largeOrder);
   const code = "host.population.queueFull";
   const answering = (command: TestHost["population"]["command"]): TestHost => ({ ...host, population: { ...host.population, command } });
   const full = answering(() => Promise.reject(new NotTakenError(code)));
-  const refused = (name: string) => ({ status: EnginePopulationCommandStatus.Refused,
-    failure: { code, evidence: `The population refused this sending of the ${name} (${code}). No earlier one is known.` } });
-  assert.deepEqual(await broadcastEngineSignal(shiftClosed(full)), refused("broadcast"));
-  assert.deepEqual(await evaluateEngineStartConditions(evaluation(full)), refused("evaluation"));
+  const notTaken = { status: EnginePopulationCommandStatus.NotTaken, code };
+  assert.deepEqual(await broadcastEngineSignal(shiftClosed(full)), notTaken);
+  assert.deepEqual(await evaluateEngineStartConditions(evaluation(full)), notTaken);
   const unread = new EarlierUnreadError(code, new Error("no Worker answers"));
   const unknowing = answering(() => Promise.reject(unread));
   await assert.rejects(broadcastEngineSignal(shiftClosed(unknowing)), (error: unknown) => error === unread);

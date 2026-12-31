@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { engineComputedValueCodes, engineEntriesExpectedCode, engineTaskNotOpenCode, engineTooManyStepsCodes, engineValueTooLargeCodes } from "@bpmn-lean/engine-api";
+import { engineComputedValueCodes, engineEntriesExpectedCode, engineKeyUnreadableCodes, engineTaskNotOpenCode, engineTooManyStepsCodes, engineValueTooLargeCodes } from "@bpmn-lean/engine-api";
 import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 import { BpmnEngineGateway, BpmnProcessWorkGateway, DefinitionStartStatus, type ProcessWorkCompletionValue, type RefusedCompletion } from "@bpmn-lean/platform-engine-gateway";
 
@@ -149,7 +149,7 @@ test("entries that lead to a script that names more text than the engine hands t
 test("the kernel still answers each code of its own that a reason is read from", () => {
   const kernel = new URL("../../../../packages/kernel/src/", import.meta.url).pathname;
   const sources = readdirSync(kernel, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".ts")).map((file) => readFileSync(join(kernel, file), "utf8")).join("\n");
-  const codes = [engineTaskNotOpenCode, engineEntriesExpectedCode, ...engineValueTooLargeCodes, ...engineTooManyStepsCodes, ...engineComputedValueCodes].filter((code) => !code.startsWith("host."));
+  const codes = [engineTaskNotOpenCode, engineEntriesExpectedCode, ...engineValueTooLargeCodes, ...engineTooManyStepsCodes, ...engineComputedValueCodes, ...engineKeyUnreadableCodes].filter((code) => !code.startsWith("host."));
   assert.ok(codes.length > 8);
   for (const code of codes) assert.ok(sources.includes(`"${code}"`), code);
 });

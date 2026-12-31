@@ -14,6 +14,7 @@ import type {
 
 import {
   CorrelatedMessageApiClient,
+  CorrelatedMessageUnansweredError,
   CorrelatedMessageUnavailableError,
 } from "../src/correlated-message-api.ts";
 import {
@@ -56,6 +57,12 @@ const request = {
   payload: { kind: "string", value: "invoice-42" },
 } as const satisfies PutDefinitionCorrelatedMessagePublicationRequest;
 const commandId = "command/42";
+
+test("a publication without any answer is told as unknown, and a reading without one as failed", async () => {
+  const client = new CorrelatedMessageApiClient("https://platform.example", async () => { throw new TypeError("Failed to fetch"); });
+  await assert.rejects(client.publish(commandId, capabilities, correlatedMessage, request.payload), CorrelatedMessageUnansweredError);
+  await assert.rejects(client.getCapabilities(definition), /Failed to fetch/u);
+});
 const publication = {
   definition,
   correlatedMessage,

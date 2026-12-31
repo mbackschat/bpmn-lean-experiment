@@ -239,6 +239,11 @@ A version offers each Message once, for its channel and correlation key, however
 - **The address** is `PUT /api/v1/definitions/{processId}/versions/{version}/correlated-messages/publications/{commandId}`. The former one, with the ID of an element before `publications`, is answered 404.
 - **The body** needs `channel` and `correlationKeyId` beside `payload`, as `GET …/correlated-messages` gives them for the Message.
 - **In the answers** the list `catches` takes the place of `catchEventId`. Each entry has the `elementId`, and `calledProcess` where another file brought the element.
+- **What became of it** is told in `resolution` by other kinds than before. `capacity` and `infrastructureIndeterminate` are gone, and a strict reader of the former answers refuses the new ones:
+  - `semantic` is the engine's own answer, which it keeps for the same `commandId`. Beside `committed`, `rejectedNoMatch` and `rejectedAmbiguous`, its `outcome.kind` can be `refused`, with the engine's `refusal` and in `target` the instance that still waits (`null` where none was chosen), `rejectedNoLongerWaiting` for an instance that went on or ended first, and `rejectedKeyUnreadable` where an instance of the version waits with a key that has no text. In all but `committed` no instance changed.
+  - `notTaken` means that the engine had no room at that moment. Nothing changed, and the same request can be sent again. It was 503 `correlationUnavailable` before.
+  - `notAccepted` means that this sending changed nothing and that the engine does not accept it as things stand; `code` is for whoever runs the platform.
+  - `indeterminate` means that nobody knows. Send the same request again: the engine does not deliver it twice. It was 500 `internalFailure` before.
 - **A publication whose outcome was unknown** is not repeated after the update. Only the engine kept it, and [the update replaces the engine](#what-an-update-replaces), with the instance that the Message may have reached. Repeat it before the update, at the former address with the same `commandId` and body.
 
 ### Incidents in called processes

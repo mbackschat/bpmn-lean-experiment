@@ -1,25 +1,17 @@
 import { readRetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
-import {
-  DefinitionCorrelatedMessageResolutionKind,
-  DefinitionCorrelatedMessageSemanticOutcomeKind,
-  isSameCorrelatedMessageAddress,
-} from "@bpmn-lean/platform-contracts";
+import { isSameCorrelatedMessageAddress } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionCorrelatedMessageCapabilities,
-  DefinitionCorrelatedMessageResolution,
   PublicCorrelatedMessageCapability,
 } from "@bpmn-lean/platform-contracts";
 import {
   DefinitionCorrelatedMessageCapabilityStatus,
   DefinitionCorrelatedMessagePublicationStatus,
-  DefinitionCorrelatedMessageResolutionKind as GatewayResolutionKind,
-  DefinitionCorrelatedMessageSemanticOutcomeKind as GatewayOutcomeKind,
 } from "@bpmn-lean/platform-engine-gateway";
 import type {
   DefinitionCorrelatedMessageCapability,
   DefinitionCorrelatedMessageDescribeRequest,
-  DefinitionCorrelatedMessageResolution as GatewayResolution,
 } from "@bpmn-lean/platform-engine-gateway";
 
 import { DefinitionArtifactIntegrityError } from "./contracts.js";
@@ -92,6 +84,7 @@ export class DefinitionCorrelatedMessageService
     });
     switch (result.status) {
       case DefinitionCorrelatedMessagePublicationStatus.Resolved:
+      case DefinitionCorrelatedMessagePublicationStatus.Unknown:
         if (result.resolution.commandId !== snapshot.commandId) {
           throw new DefinitionCorrelatedMessageIntegrityError(
             "engine resolution changed the correlated Message command identity",
@@ -102,8 +95,9 @@ export class DefinitionCorrelatedMessageService
           publication: {
             definition: toPublicDefinition(loaded.definition),
             correlatedMessage: cloneCapability(selected),
-            resolution: projectResolution(result.resolution),
+            resolution: result.resolution,
           },
+          ...("cause" in result ? { cause: result.cause } : {}),
         };
       case DefinitionCorrelatedMessagePublicationStatus.IdentityConflict:
         return { status: DefinitionCorrelatedMessagePublishStatus.IdentityConflict };
@@ -216,65 +210,6 @@ function snapshotCommand(
     correlationKeyId: command.correlationKeyId,
     payload: { kind: command.payload.kind, value: command.payload.value },
   };
-}
-
-function projectResolution(
-  resolution: GatewayResolution,
-): DefinitionCorrelatedMessageResolution {
-  switch (resolution.kind) {
-    case GatewayResolutionKind.Semantic:
-      return {
-        kind: DefinitionCorrelatedMessageResolutionKind.Semantic,
-        commandId: resolution.commandId,
-        ingressOrdinal: resolution.ingressOrdinal,
-        outcome: projectSemanticOutcome(resolution.outcome),
-      };
-    case GatewayResolutionKind.Capacity:
-      return {
-        kind: DefinitionCorrelatedMessageResolutionKind.Capacity,
-        commandId: resolution.commandId,
-        ingressOrdinal: null,
-        failure: { ...resolution.failure },
-      };
-    case GatewayResolutionKind.InfrastructureIndeterminate:
-      return resolution.target === null
-        ? {
-            kind: DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate,
-            commandId: resolution.commandId,
-            ingressOrdinal: resolution.ingressOrdinal,
-            phase: resolution.phase,
-            target: null,
-            failure: { ...resolution.failure },
-          }
-        : {
-            kind: DefinitionCorrelatedMessageResolutionKind.InfrastructureIndeterminate,
-            commandId: resolution.commandId,
-            ingressOrdinal: resolution.ingressOrdinal,
-            phase: "targetDelivery",
-            target: { processInstanceId: resolution.target.processInstanceId },
-            failure: { kind: "targetInconsistent" },
-          };
-    default:
-      return assertNever(resolution);
-  }
-}
-
-function projectSemanticOutcome(
-  outcome: Extract<GatewayResolution, { kind: "semantic" }>["outcome"],
-): Extract<DefinitionCorrelatedMessageResolution, { kind: "semantic" }>["outcome"] {
-  switch (outcome.kind) {
-    case GatewayOutcomeKind.Committed:
-      return {
-        kind: DefinitionCorrelatedMessageSemanticOutcomeKind.Committed,
-        target: { processInstanceId: outcome.target.processInstanceId },
-      };
-    case GatewayOutcomeKind.RejectedNoMatch:
-      return { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedNoMatch };
-    case GatewayOutcomeKind.RejectedAmbiguous:
-      return { kind: DefinitionCorrelatedMessageSemanticOutcomeKind.RejectedAmbiguous };
-    default:
-      return assertNever(outcome);
-  }
 }
 
 function requireNonempty(value: string, label: string): void {
