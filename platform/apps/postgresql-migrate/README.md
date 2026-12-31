@@ -365,6 +365,13 @@ The recovery Workers no longer ask the engine about every open instance again an
 - **The histories are kept.** Until an open instance was read for the first time after the update, its page and the step metrics of its version are unavailable; those of ended instances are there at once. From then on they no longer go away while many instances run: a look at Temporal's list confirms all that did not change.
 - An execution or steps that an earlier version gave up stay given up and stay on the Incidents page. Their reason and evidence move from `recovery_leases` to the new table `operate_history_faults`. Such an instance no longer stands still in the lists: its tasks and incidents are read on.
 
+### Services that do not answer
+
+The Incidents page now names the steps whose service is called again and again [without an answer in time](../../../docs/BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#steps-no-worker-has-taken). No migration belongs to it.
+
+- In `GET /api/v1/incidents` a line of `untakenSteps` can have the new `reason` `unanswered`. A strict reader of the former three refuses the answer. The `since` of such a line is a time at which the step surely waited already, and it moves on while the service stays silent.
+- Replace all servers and recovery Workers together. A server of the version before cannot read what a new recovery Worker stored of such an instance, and its list tells the instance as one whose state cannot be read, until that server is replaced.
+
 ## Tests
 
 The ordinary package loop is database-free:

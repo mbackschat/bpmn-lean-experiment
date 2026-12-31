@@ -22,8 +22,10 @@ import { bundleOfRelease } from "../fixtures/other-release.ts";
 import { flows, model, service, user } from "../fixtures/service-tasks.ts";
 
 const { EngineWorker } = await import(new URL("../../dist/engine-worker.js", import.meta.url).href) as typeof import("../../src/engine-worker.ts");
+const { createEffectActivities } = await import(new URL("../../dist/effect-activities.js", import.meta.url).href) as typeof import("../../src/effect-activities.ts");
+const { unansweredType } = await import(new URL("../../dist/handler-failures.js", import.meta.url).href) as typeof import("../../src/handler-failures.ts");
 const { handlerQueue } = await import(new URL("../../dist/handler-queue.js", import.meta.url).href) as typeof import("../../src/handler-queue.ts");
-const { PendingStand, UntakenReason, readUntakenSteps, untakenAfterMs } = await import(new URL("../../dist/untaken-steps.js", import.meta.url).href) as typeof import("../../src/untaken-steps.ts");
+const { PendingStand, UntakenReason, readUntakenSteps, unansweredCalls, untakenAfterMs } = await import(new URL("../../dist/untaken-steps.js", import.meta.url).href) as typeof import("../../src/untaken-steps.ts");
 
 /** `temporal.api.enums.v1.PendingActivityState`, an Activity no Worker has taken. */
 const pendingScheduled = 1;
@@ -106,7 +108,12 @@ test("a handler's time: one that is changed reaches the step already open, at th
   await servedBy(environment.nativeConnection, queue, [{ ...probe, timeoutMs: 1_000, handler: slow }], async () => {
     assert.equal((await processes.start({ workflowId: id, program, config, start: firstStart })).outcome, "committed");
     const described = await until("the third attempt", () => processes.describe(id), (value) => value?.pending?.some(({ attempt }) => attempt >= 3) ?? false);
-    assert.equal(described?.pending?.length, 1);
+    const [step, ...others] = described?.pending ?? [];
+    assert.ok(step !== undefined && others.length === 0);
+    // The server names the end of the attempt before, also while the next is under way. Three more would take half a minute.
+    const late = { ...step, attempt: unansweredCalls + 1 };
+    const { known, untaken } = await readUntakenSteps([late], await processes.hostView(id), queue, Date.now(), async () => [late]);
+    assert.deepEqual([known, untaken.map(({ handler, reason, steps }) => [handler, reason, steps])], [true, [[probe, UntakenReason.Unanswered, 1]]]);
   });
   assert.ok(aborted.length > 0 && aborted.every(Boolean), "the handler was told that its time was over");
   await servedBy(environment.nativeConnection, queue, [{ ...probe, timeoutMs: 20_000, handler: slow }], async () => {
@@ -255,6 +262,53 @@ test("handler errors: one that is thrown after its call's time is not counted", 
     }
   }, 2);
   assert.deepEqual([...Map.groupBy(keys, (key) => key).values()].map(({ length }) => length), [6, 1], "the late one and five that count");
+});
+
+test("a handler that never answers gives its step back once its Activity is old enough: the Run that waited for it continues as new, and the next one calls it with the same key and the count of its errors", bounded, async () => {
+  const queue = `silent-${randomUUID()}`;
+  const id = `silent-${randomUUID()}`;
+  const program = await model('<bpmn:parallelGateway id="Split"/><bpmn:parallelGateway id="Join"/>', service("Probe"), user("U"), user("V"),
+    flows(["Start", "Split"], ["Split", "Probe"], ["Probe", "Join"], ["Split", "U"], ["U", "V"], ["V", "Join"], ["Join", "End"]));
+  const processes = new ProcessClient(environment.client, queue);
+  const handle = environment.client.workflow.getHandle(id);
+  const runId = async (): Promise<string> => (await handle.describe()).runId;
+  const calls: { readonly key: string; readonly runId: string }[] = [];
+  let under = 0;
+  let most = 0;
+  const handler: EffectHandler = async (_request, { idempotencyKey, cancellationSignal }) => {
+    const run = activityInfo().workflowExecution!.runId;
+    calls.push({ key: idempotencyKey, runId: run });
+    if (calls.length === 1) return fails("50ms");
+    under += 1;
+    most = Math.max(most, under);
+    // No call of the first Activity answers within its second.
+    if (run === calls[0]!.runId) await new Promise((resolve) => { cancellationSignal.addEventListener("abort", resolve); });
+    under -= 1;
+    return { kind: EffectResultKind.Success, outputs: [] };
+  };
+  // Its third call is due about three seconds after the first.
+  const handlers = await Worker.create({ connection: environment.nativeConnection, taskQueue: handlerQueue(queue, probe),
+    activities: createEffectActivities({ handler, timeoutMs: 1_000 }, 3_000) });
+  await handlers.runUntil(async () => servedBy(environment.nativeConnection, queue, [], async () => {
+    // Every Run is told to continue as new once it took something.
+    assert.equal((await processes.start({ workflowId: id, program, config: { ...config, historyEventBudget: 1 }, start: firstStart })).outcome, "committed");
+    await until("the second call", async () => calls.length, (count) => count >= 2);
+    const waiting = await runId();
+    assert.equal(calls[0]!.runId, waiting);
+    assert.equal((await processes.command(id, completeTask("complete-U", "U", 1))).outcome, "committed");
+    assert.equal(await runId(), waiting, "the Run waits for the call under way");
+    await until("the next Run", runId, (now) => now !== waiting);
+    await until("the answer", async () => (await processes.hostView(id)).view?.openWaits.map((wait) => wait.id.elementId).join(), (open) => open === "V");
+    assert.equal((await processes.command(id, completeTask("complete-V", "V", 1))).outcome, "committed");
+    assert.equal((await processes.result(id)).kind, ResultKind.Ended);
+  }));
+  const histories = (await chainHistories(environment.client, id)).toReversed();
+  const events = histories.flatMap((history) => history.events);
+  const effects = events.flatMap(({ activityTaskScheduledEventAttributes: scheduled }) => scheduled?.activityType?.name === "executeEffect" ? [scheduled.input?.payloads ?? []] : []);
+  assert.deepEqual(effects.map(([, errors]) => JSON.parse(Buffer.from(errors!.data!).toString()) as unknown), [0, 1], "two Activities, the second with the count");
+  assert.deepEqual(events.flatMap(({ activityTaskFailedEventAttributes: failed }) => failed?.failure?.applicationFailureInfo?.type ?? []), [unansweredType]);
+  assert.deepEqual([new Set(calls.map(({ key }) => key)).size, calls.length, most], [1, 4, 1], "three calls in the first Activity and one in the next, never two at once");
+  await replayClosedRuns(id, histories);
 });
 
 test("forty parallel steps, thirty-two of which nobody serves: the eight others get slots that come back, and each of the thirty-two runs once its Worker starts", bounded, async () => {

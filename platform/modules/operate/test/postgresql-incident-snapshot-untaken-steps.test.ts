@@ -34,6 +34,9 @@ const untaken = { handler: null, reason: "nextAttemptNotTaken", steps: 2, since:
 test("a stored reading is told, and none is told where every step was known to be taken", async () => {
   assert.deepEqual(await read({ untaken_steps_json: JSON.stringify({ known: true, untaken: [] }) }), { incidents: [], everyInstanceAskedSinceEpochMs: 999 });
   const { untakenSteps } = await read({ untaken_steps_json: JSON.stringify({ known: false, untaken: [untaken] }) });
+  const unanswered = { ...untaken, handler: { protocol: "urn:p", operation: "ship" }, reason: "unanswered" };
+  const silent = await read({ untaken_steps_json: JSON.stringify({ known: true, untaken: [unanswered] }) });
+  assert.deepEqual(silent.untakenSteps?.handlers.map(({ handler, reason, since }) => ({ handler, reason, since })), [{ handler: unanswered.handler, reason: "unanswered", since: untaken.since }]);
   assert.deepEqual([untakenSteps?.handlers.map(({ handler, steps, example }) => [handler, steps, example.processInstanceId]), untakenSteps?.unknownInstances],
     [[[null, 2, "order-1"]], 1]);
 });

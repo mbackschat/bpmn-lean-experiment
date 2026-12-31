@@ -17,7 +17,7 @@ import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import { requireBoolean } from "./work-task-snapshot-decoders.js";
 import { UndecodableValueError } from "./undecodable-value-error.js";
 
-/** What is missing. */
+/** What is missing. Only a handler can be `Unanswered`, never a Script. */
 export const UntakenStepReason = {
   /** No Worker took the step since it became due; an earlier run of it that failed or was held may have been taken. */
   NotTaken: "notTaken",
@@ -25,6 +25,8 @@ export const UntakenStepReason = {
   NextAttemptNotTaken: "nextAttemptNotTaken",
   /** Workers took a Script again and again, the last time without a process to evaluate it in. */
   NotBegun: "notBegun",
+  /** Workers called the handler again and again, or for longer than an hour, and got no answer in time. */
+  Unanswered: "unanswered",
 } as const;
 
 export type UntakenStepReason = typeof UntakenStepReason[keyof typeof UntakenStepReason];
@@ -41,7 +43,7 @@ export type UntakenSteps = DeepReadonly<{
   reason: UntakenStepReason;
   /** At least so many: a step the engine has not handed out yet is not seen. */
   steps: number;
-  /** Since when the one that waits longest does. */
+  /** Since when the one that waits longest does; for `NotBegun` and `Unanswered` at the latest, since the engine cannot tell their beginning. */
   since: string;
   elements: [UntakenElement, ...UntakenElement[]];
   /** Whether only some of the open steps of `elements` wait so; which ones is not known. */
@@ -193,8 +195,7 @@ function decodeUntakenSteps(value: unknown, label: string): UntakenSteps {
     throw new UndecodableValueError(`${label}.elements must name each step once`);
   }
   return {
-    handler: decodeHandler(readOwn(value, "handler"), `${label}.handler`),
-    reason: decodeReason(readOwn(value, "reason"), `${label}.reason`),
+    ...decodeHandlerAndReason(value, label),
     steps: requirePositiveSafeInteger(readOwn(value, "steps"), `${label}.steps`),
     since: decodeCanonicalUtcInstant(readOwn(value, "since"), `${label}.since`),
     elements: [first, ...rest],
@@ -220,8 +221,7 @@ function decodePublicHandler(value: unknown, label: string): PublicUntakenHandle
   const mayBeOverInstances = isMarked ? requirePositiveSafeInteger(readOwn(value, "mayBeOverInstances"), `${label}.mayBeOverInstances`) : 0;
   if (mayBeOverInstances > instances) throw new UndecodableValueError(`${label}.mayBeOverInstances must be among its instances`);
   return {
-    handler: decodeHandler(readOwn(value, "handler"), `${label}.handler`),
-    reason: decodeReason(readOwn(value, "reason"), `${label}.reason`),
+    ...decodeHandlerAndReason(value, label),
     steps,
     instances,
     since: decodeCanonicalUtcInstant(readOwn(value, "since"), `${label}.since`),
@@ -261,6 +261,13 @@ function decodeHandler(value: unknown, label: string): UntakenStepHandler {
     protocol: requireNonemptyString(readOwn(value, "protocol"), `${label}.protocol`),
     operation: requireNonemptyString(readOwn(value, "operation"), `${label}.operation`),
   };
+}
+
+function decodeHandlerAndReason(value: object, label: string): Pick<UntakenSteps, "handler" | "reason"> {
+  const handler = decodeHandler(readOwn(value, "handler"), `${label}.handler`);
+  const reason = decodeReason(readOwn(value, "reason"), `${label}.reason`);
+  if (handler === null && reason === UntakenStepReason.Unanswered) throw new TypeError(`${label}.handler must name who does not answer`);
+  return { handler, reason };
 }
 
 function decodeReason(value: unknown, label: string): UntakenStepReason {

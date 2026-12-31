@@ -1104,6 +1104,7 @@ export class TemporalStandIn {
     run.pending.add(pending);
     const attempts = async (): Promise<void> => {
       let heartbeatDetails: unknown;
+      const scheduledTimestampMs = this.now;
       for (let attempt = 1; open && run.status === "RUNNING"; attempt += 1) {
         const waiting = this.unpolled.get(taskQueue);
         if (waiting !== undefined) {
@@ -1124,7 +1125,7 @@ export class TemporalStandIn {
         const currentAttemptScheduledTimestampMs = this.now;
         const answered = await acting.run({ temporal: this, run: null, actor: label, scope: null }, async (): Promise<Settled | null> => {
           await new Promise<void>((begin) => { this.move(label, `${label} begins`, () => { begin(); }); });
-          const environment = new MockActivityEnvironment({ taskQueue, attempt, currentAttemptScheduledTimestampMs, startToCloseTimeoutMs: milliseconds(options.startToCloseTimeout), heartbeatDetails, workflowExecution: { workflowId: run.info.workflowId, runId: run.info.runId } }, { client: this.client(), logger: silent });
+          const environment = new MockActivityEnvironment({ taskQueue, attempt, scheduledTimestampMs, currentAttemptScheduledTimestampMs, startToCloseTimeoutMs: milliseconds(options.startToCloseTimeout), heartbeatDetails, workflowExecution: { workflowId: run.info.workflowId, runId: run.info.runId } }, { client: this.client(), logger: silent });
           environment.on("heartbeat", (details: unknown) => { heartbeatDetails = copy(details); });
           const settled = await environment.run(activity as (...given: unknown[]) => Promise<unknown>, ...copy(args)).then(
             (value: unknown) => ({ value: copy(value) }), (error: unknown) => ({ error }));

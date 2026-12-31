@@ -9,11 +9,15 @@
  * The others are lent for a short time, and `forNew` of them go to effects that had none yet as long as there are any. So such
  * a one waits for a short loan to end and for those that came before it, but not for the effects that gave a slot back.
  *
+ * A step also gives its slot back where Workers took each attempt and its handler answered none within the time of a call: then the
+ * Worker ends the Activity with an attempt that ran out, once the Activity is `longMs` old (`handler-errors.ts`). At that moment
+ * no attempt is under way, so this ends no call that still has its time.
+ *
  * The count of a handler's errors outlasts the return (`Returned`), or one that always throws would never become an incident
  * where its Worker is slow to take the next attempt.
  */
 import { chainCapacity } from "./capacity.js";
-import { hostWork, WorkKind } from "./host-machine.js";
+import { assertNever, hostWork, WorkKind } from "./host-machine.js";
 import type { HostSnapshot } from "./host-contract.js";
 import type { HostView } from "./port.js";
 
@@ -41,11 +45,24 @@ export interface Loan {
 
 /** What is known of an effect that gave a slot back. */
 export interface Returned {
-  /** Since when no Worker took it. */
-  readonly sinceMs: number;
-  /** How many errors its handler threw in this run, `null` as long as no Worker ever took it. */
+  /** Since when no Worker took it, `null` where one had it to the last, so that nothing says so. */
+  readonly sinceMs: number | null;
+  /** How many errors its handler threw in this run, `null` as long as no Worker ever took it, and then `sinceMs` is a time. */
   readonly handlerErrors: number | null;
 }
+
+/** Why a slot came back. */
+export enum LoanEnd {
+  /** No Worker took the effect's Activity, or the attempt after its last, in time. */
+  Untaken = "untaken",
+  /** Its handler had the time of its last call and did not answer. */
+  Unanswered = "unanswered",
+}
+
+/** How a loan ended. `handlerErrors` is `null` where no Worker took any attempt of the Activity, and else the count the last one left, 0 where it left none. */
+export type EndedLoan =
+  | { readonly by: LoanEnd.Untaken; readonly handlerErrors: number | null }
+  | { readonly by: LoanEnd.Unanswered; readonly handlerErrors: number };
 
 /** An effect in the line since `atMs`, or one that gave a slot back then and has another; `back` is `null` for one that gave none back. */
 export interface Standing {
@@ -94,14 +111,21 @@ export function lend(terms: LoanTerms, line: Line, due: readonly string[], loans
 }
 
 /**
- * How the effect stands whose `loan` ended untaken at `nowMs`, and which stood as `before`. `handlerErrors` is `null` where no
- * Worker took any attempt of its Activity, and else the count the last one left, 0 where it left none. One that was taken is
+ * How the effect stands whose `loan` came back at `nowMs` by `end`, and which stood as `before`. One that was taken before is
  * untaken since the attempt after that, which began to wait `forMs` ago or a little earlier.
  */
-export function givenBack(before: Standing | undefined, { forMs, atMs }: Loan, nowMs: number, handlerErrors: number | null): Standing {
+export function givenBack(before: Standing | undefined, loan: Loan, nowMs: number, end: EndedLoan): Standing {
   const had = before?.back ?? null;
-  return { atMs: nowMs, back: handlerErrors === null ? had ?? { sinceMs: atMs, handlerErrors: null }
-    : { sinceMs: nowMs - forMs, handlerErrors: Math.max(had?.handlerErrors ?? 0, handlerErrors) } };
+  const handlerErrors = end.handlerErrors === null ? had?.handlerErrors ?? null : Math.max(had?.handlerErrors ?? 0, end.handlerErrors);
+  return { atMs: nowMs, back: { sinceMs: untakenSinceMs(had, loan, nowMs, end), handlerErrors } };
+}
+
+function untakenSinceMs(had: Returned | null, { forMs, atMs }: Loan, nowMs: number, end: EndedLoan): number | null {
+  switch (end.by) {
+    case LoanEnd.Untaken: return end.handlerErrors === null ? had?.sinceMs ?? atMs : nowMs - forMs;
+    case LoanEnd.Unanswered: return null;
+  }
+  return assertNever(end);
 }
 
 /** What a reader is told: `rests` says whether the effect has an Activity or is held, so that it does not wait for a slot. */

@@ -2,6 +2,7 @@
 import type { WorkflowExecutionDescription } from "@temporalio/client";
 
 import { scriptNotBegunType } from "./activity-retry.js";
+import { handlerTimeoutType } from "./handler-failures.js";
 import type { EffectRun } from "./host-machine.js";
 import type { PopulationActivities } from "./population-contract.js";
 import type { HostActivities } from "./protocol.js";
@@ -44,10 +45,11 @@ export function pendingSteps(raw: RawActivities): readonly PendingStep[] | null 
     if (activity === null) continue;
     const taskQueue = activityOptions?.taskQueue?.name;
     const seconds = scheduledTime?.seconds;
+    const failed = lastFailure?.applicationFailureInfo?.type;
     if (!activityId || !taskQueue || seconds == null || !attempt) return null;
     steps.push({ id: activityId, activity, taskQueue, stand: stands[state ?? 0] ?? PendingStand.Unknown, attempt,
       scheduledAtMs: seconds.toNumber() * 1_000 + Math.floor((scheduledTime?.nanos ?? 0) / 1_000_000),
-      notBegun: activity === "evaluateScript" && lastFailure?.applicationFailureInfo?.type === scriptNotBegunType });
+      notBegun: activity === "evaluateScript" && failed === scriptNotBegunType, unanswered: activity === "executeEffect" && failed === handlerTimeoutType });
   }
   return steps;
 }

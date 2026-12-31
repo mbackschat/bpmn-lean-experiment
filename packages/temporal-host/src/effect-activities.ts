@@ -9,6 +9,7 @@ import { ApplicationFailure, activityInfo, type Context } from "@temporalio/acti
 
 import { canonicalJson, jsonText } from "./canonical-json.js";
 import { CapacityBound, capacityCode, chainCapacity, utf8Bytes } from "./capacity.js";
+import { loanTerms } from "./effect-slots.js";
 import { handlerTimeoutMs, longestAttemptMs, type EffectContext, type EffectRegistration } from "./handler-contract.js";
 import { attempted } from "./handler-errors.js";
 import { malformedEffectResult } from "./host-contract.js";
@@ -46,12 +47,12 @@ export function timeRefusal(name: string, timeoutMs: EffectRegistration["timeout
     : `${name} must be a whole number from 1000 to ${String(longestAttemptMs)}, not ${String(timeoutMs)}`;
 }
 
-/** The one Activity a handler's own Worker serves. */
-export function createEffectActivities({ handler, timeoutMs = handlerTimeoutMs }: Pick<EffectRegistration, "handler" | "timeoutMs">): { readonly executeEffect: (request: EffectRequest, handlerErrors?: number) => Promise<EffectResult> } {
+/** The one Activity a handler's own Worker serves. It gives a step back whose handler has not answered for `returnedAfterMs` (`attempted`). */
+export function createEffectActivities({ handler, timeoutMs = handlerTimeoutMs }: Pick<EffectRegistration, "handler" | "timeoutMs">, returnedAfterMs = loanTerms.longMs): { readonly executeEffect: (request: EffectRequest, handlerErrors?: number) => Promise<EffectResult> } {
   return {
     executeEffect: async ({ key, ...request }, handlerErrors = 0) => {
       const run = async (context: Context): Promise<EffectResult> => handler(request, given(idempotencyKey(key), context));
-      return accepted(await attempted(run, handlerErrors, timeoutMs), false);
+      return accepted(await attempted(run, handlerErrors, timeoutMs, returnedAfterMs), false);
     },
   };
 }

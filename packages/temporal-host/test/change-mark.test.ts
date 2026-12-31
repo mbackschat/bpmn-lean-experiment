@@ -9,6 +9,7 @@ import type { JsonValue } from "../src/port.ts";
 import { bundleOfRelease } from "./fixtures/other-release.ts";
 import { programOf } from "./fixtures/programs.ts";
 import { flows, model, service, timer as timerEvent } from "./fixtures/service-tasks.ts";
+import { historyOf, payload, type Event } from "./fixtures/written-history.ts";
 
 const { changeMark } = await import(new URL("../dist/process-port.js", import.meta.url).href) as typeof import("../src/process-port.ts");
 const { stepsOfRun } = await import(new URL("../dist/change-mark.js", import.meta.url).href) as typeof import("../src/change-mark.ts");
@@ -59,28 +60,7 @@ const inline = (body: string): Promise<JsonValue> => programOf(new TextEncoder()
   xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="D" targetNamespace="urn:t"><process id="P" isExecutable="true"><startEvent id="S"/>${body}<endEvent id="E"/>
   <sequenceFlow id="f" sourceRef="S" targetRef="A"/><sequenceFlow id="g" sourceRef="A" targetRef="E"/></process></definitions>`));
 
-const payload = (value: unknown) => ({ metadata: { encoding: Buffer.from("json/plain").toString("base64") }, data: Buffer.from(JSON.stringify(value)).toString("base64") });
 const user = await inline('<userTask id="A"/>');
-type Event = Readonly<{ eventType: string } & Record<string, unknown>>;
-
-/** The history of a chain that runs `program`: what each of its Workflow Tasks was scheduled for, and the commands it brought. */
-function historyOf(program: JsonValue, ...tasks: readonly (readonly [cause: readonly Event[], commands: readonly Event[]])[]) {
-  const start = { kind: "start", program, config: { scheduling: "durable" }, population: null, start: { kind: "start", commandId: "s", instanceId: "I", variables: [] } };
-  const events: Event[] = [{ eventType: "EVENT_TYPE_WORKFLOW_EXECUTION_STARTED", workflowExecutionStartedEventAttributes: { workflowType: { name: "runProcess" },
-    taskQueue: { name: "q" }, input: { payloads: [payload(start)] }, workflowTaskTimeout: "30s", originalExecutionRunId: "r", firstExecutionRunId: "r", attempt: 1 } }];
-  for (const [cause, commands] of tasks) {
-    events.push(...cause);
-    const scheduledEventId = String(events.length + 1);
-    const startedEventId = String(events.length + 2);
-    events.push(
-      { eventType: "EVENT_TYPE_WORKFLOW_TASK_SCHEDULED", workflowTaskScheduledEventAttributes: { taskQueue: { name: "q" }, startToCloseTimeout: "30s", attempt: 1 } },
-      { eventType: "EVENT_TYPE_WORKFLOW_TASK_STARTED", workflowTaskStartedEventAttributes: { scheduledEventId } },
-      { eventType: "EVENT_TYPE_WORKFLOW_TASK_COMPLETED", workflowTaskCompletedEventAttributes: { scheduledEventId, startedEventId } },
-      ...commands);
-  }
-  // A second for each Event, so that a Timer of one second is due once it fires.
-  return { events: events.map((event, index) => ({ ...event, eventId: String(index + 1), eventTime: new Date(Date.UTC(2026, 11, 31, 12, 0, index)).toISOString() })) };
-}
 const marked: Event = { eventType: "EVENT_TYPE_WORKFLOW_PROPERTIES_MODIFIED",
   workflowPropertiesModifiedEventAttributes: { workflowTaskCompletedEventId: "4", upsertedMemo: { fields: { changeMark: payload(3) } } } };
 const ofNobody: Event = { eventType: "EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED", workflowExecutionSignaledEventAttributes: { signalName: "of nobody" } };

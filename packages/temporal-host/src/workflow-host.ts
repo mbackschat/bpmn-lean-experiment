@@ -116,6 +116,7 @@ import {
   type EffectRun,
   type ReadOrRefused,
 } from "./host-machine.js";
+import { unansweredType } from "./handler-failures.js";
 import { handlerQueue, scriptQueue, waitingQueue } from "./handler-queue.js";
 import { canonicalJson } from "./canonical-json.js";
 import {
@@ -134,7 +135,7 @@ import {
   type RunUsage,
 } from "./capacity.js";
 import { InputOrigin, answerIn, derivedRefusal, heldOf, judgeCommitted, noCarry, startBound, successorCarry, withDelivery, type ChainFrame, type HeldCarry, type Judged, type PopulationOrigin } from "./chain-candidate.js";
-import { givenBack, lend, linedUp, loanTerms, slotsOf, type Line, type Loan, type LoanTerms } from "./effect-slots.js";
+import { LoanEnd, givenBack, lend, linedUp, loanTerms, slotsOf, type EndedLoan, type Line, type Loan, type LoanTerms } from "./effect-slots.js";
 import { arrivalCause, carriedHolds, changesHeld, heldStepChanged, heldSteps, noHolds, openedHolds, openedLine, malformedRelease, readsAsRelease, releasedWork, rememberedReceipt, stillHeld, usableAnswer, withHold, withoutHold, type HoldCause, type Holds } from "./held-steps.js";
 import { answeredInput, remembered, type RecordedInput } from "./input-ledger.js";
 import { allAnswered, awaitsRoom, dueOffers, firstAgain, handedBack, noOffers, offerPauseMs, offered, timersPerRun, waitingAt } from "./emit-offers.js";
@@ -239,6 +240,23 @@ export function effectFailureCause(error: unknown): HoldCause {
     case unsupportedScriptFormat: return { reason: HoldReason.ScriptLanguage, received: HoldReceived.None };
     default: return { reason: HoldReason.StepFailed, received: HoldReceived.Failure };
   }
+}
+
+/**
+ * What an Activity left that its Worker ended because the handler did not answer (`handler-errors.ts`), `null` for any other end. The
+ * server takes such an end from the attempt that is under way alone, so none is once the Workflow hears of it.
+ */
+export function unanswered(error: unknown): { readonly handlerErrors: number } | null {
+  const end = error instanceof ActivityFailure ? error.cause : undefined;
+  if (!(end instanceof ApplicationFailure) || end.type !== unansweredType) return null;
+  return { handlerErrors: attemptRecord(end.details?.[0])?.handlerErrors ?? 0 };
+}
+
+/** How the loan of a slot ended with the Activity that failed with `error`, `null` where the step has an end of its own. */
+function endedLoan(error: unknown): EndedLoan | null {
+  const [untook, silent] = [untaken(error), unanswered(error)];
+  if (untook !== null) return { by: LoanEnd.Untaken, ...untook };
+  return silent === null ? null : { by: LoanEnd.Unanswered, ...silent };
 }
 
 /**
@@ -796,12 +814,12 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       },
       // Temporal retries every other failure (`transportRetry`).
       (error) => {
-        const left = untaken(error);
-        if (left !== null) {
+        const end = endedLoan(error);
+        if (end !== null) {
           effects.delete(request.key);
-          line = new Map(line).set(request.key, givenBack(line.get(request.key), loan, Date.now(), left.handlerErrors));
+          line = new Map(line).set(request.key, givenBack(line.get(request.key), loan, Date.now(), end));
           reconciled = -1;
-          // Progress, or a Run whose steps nobody serves would write these Events without ever continuing as new.
+          // Progress, or a Run whose steps nobody serves or answers would write these Events without ever continuing as new.
           taken += 1;
           return;
         }
@@ -908,6 +926,21 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     },
   });
 
+  const mayApply = (): boolean => arrivals.length > 0 && halt === null && !ended();
+  /**
+   * Resolves in the next entry into this Workflow's code of the same activation. The SDK gives each entry 5 s, with all the
+   * microtasks it leaves, and enters once more for the conditions that hold until none does (1.27.0, `src/workflow/vm-shared.ts`,
+   * `tryUnblockConditionsAndMicrotasks`). It writes no Event, and a replay enters as often. So one arrival has those 5 s,
+   * however many came with it, and what they have together is the time of the Workflow Task.
+   */
+  const ownEntry = (): Promise<void> => {
+    let entered = false;
+    const next = condition(() => entered);
+    // A condition that holds when it is made resolves at once, in the entry under way.
+    entered = true;
+    return next;
+  };
+
   const rolloverDue = (): boolean => chainRolloverDue(taken, usage(), budget);
   const successor = (current: { readonly state: S; readonly view: HostView }): RunProcessArgs => {
     // Only the main loop registers, and it calls this between registrations, so none crosses into the next Run.
@@ -969,7 +1002,9 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     }
     await condition(() => arrivals.length > 0 || commits !== reconciled || halt !== null || offerDue() ||
       (draining ? effects.size === 0 : rolloverDue()));
-    while (arrivals.length > 0 && halt === null && !ended()) {
+    while (mayApply()) {
+      await ownEntry();
+      if (!mayApply()) break;
       const [arrival] = arrivals.splice(nextArrival(arrivals), 1);
       if (arrival === undefined || instance === null) break;
       taken += 1;

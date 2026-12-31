@@ -81,9 +81,11 @@ test("a held step is told with its reason and takes one more attempt after a war
 
 test("steps no Worker has taken are told by handler as a minimum, and what is not known is said @responsive", async ({ page }) => {
   await openIncidents(page, { incidents: FixtureIncidentCollectionState.Untaken });
-  const untaken = page.getByRole("table", { name: "Steps waiting for a Worker" });
+  const untaken = page.getByRole("table", { name: "Steps waiting for a Worker or a service" });
   await expect(untaken).toContainText(operationsFixtureLabels.element);
   await expect(untaken).toContainText("At least 4 steps in at least 2 Process instances");
+  await expect(untaken).toContainText("This step's service is called again and again, but has not answered in time");
+  await expect(untaken).toContainText("At least since");
   await expect(page.getByText("Whether a Worker has taken every step is not known for 1 Process instance")).toBeVisible();
   await expect(page.getByText("No current incidents.")).toHaveCount(0);
   await assertNoOverflow(page.locator('[data-ui="incident-collection"]'), "incident collection with untaken steps");
@@ -114,7 +116,7 @@ test("what is left of an instance somebody acted on says that it may be over @re
   const owner = page.locator('[data-ui="incident-collection"]');
   await expect(page.getByRole("table", { name: "Current incidents" }).getByText("This incident may no longer be open.")).toHaveCount(1);
   await expect(page.getByRole("table", { name: "Held steps" }).getByText("This step may no longer be held.")).toHaveCount(1);
-  await expect(page.locator('[data-ui="untaken-steps"]')).toContainText("The steps in 1 of these Process instances may no longer be waiting for a Worker.");
+  await expect(page.locator('[data-ui="untaken-steps"]')).toContainText("The steps in 1 of these Process instances may no longer be waiting.");
   await assertNoOverflow(owner, "incident collection after an action");
 });
 

@@ -23,11 +23,11 @@ const render = (over: Partial<PublicUntakenSteps>, openInstance?: (id: string) =
 
 test("a line says in how many of its instances something was done since, so that their steps may be over", () => {
   const single = (steps: number) => render({ handlers: [line({ steps, mayBeOverInstances: 1 })] });
-  assert.ok(single(1).includes("This step may no longer be waiting for a Worker."));
-  assert.ok(single(3).includes("These steps may no longer be waiting for a Worker."));
+  assert.ok(single(1).includes("This step may no longer be waiting."));
+  assert.ok(single(3).includes("These steps may no longer be waiting."));
   const [all, some] = [2, 1].map((mayBeOverInstances) => render({ handlers: [line({ steps: 4, instances: 2, mayBeOverInstances })] }));
-  assert.ok(all!.includes("The steps in 2 of these Process instances may no longer be waiting for a Worker."));
-  assert.ok(some!.includes("The steps in 1 of these Process instances may no longer be waiting for a Worker."));
+  assert.ok(all!.includes("The steps in 2 of these Process instances may no longer be waiting."));
+  assert.ok(some!.includes("The steps in 1 of these Process instances may no longer be waiting."));
   assert.doesNotMatch(render({ handlers: [line()] }), /may no longer/u);
 });
 
@@ -64,8 +64,16 @@ test("a Script that waits is told what can be the cause, which no missing Worker
 test("a Script that Workers take without a process for it is told as that, under words that are true of it too", () => {
   const html = render({ handlers: [line({ handler: null, reason: "notBegun" })] }).replaceAll("&#x27;", "'");
   assert.ok(html.includes("This Script is taken again and again, but gets no process to evaluate it in. The Worker that took it may lack memory, or may not be allowed to start processes. The Worker's log names the reason."), html);
-  assert.ok(html.includes("Steps waiting for a Worker"), html);
+  assert.ok(html.includes("Steps waiting for a Worker or a service"), html);
   assert.doesNotMatch(html, /no Worker has taken/iu);
+});
+
+test("a service that does not answer is told as that, with a time that is only the latest, under words that are true of it too", () => {
+  const html = render({ handlers: [line({ reason: "unanswered" })] }).replaceAll("&#x27;", "'");
+  for (const text of ["This step's service is called again and again, but has not answered in time", "At least since <time", "Steps waiting for a Worker or a service",
+    "or the service they call does not answer", "once a Worker begins it and the service it calls, if any, answers"]) assert.ok(html.includes(text), text);
+  assert.doesNotMatch(html, /no Worker has taken|<button/iu);
+  assert.doesNotMatch(render({ handlers: [line()] }), /At least since/u);
 });
 
 test("what is not known is said, and claims neither that a step waits nor that none does", () => {

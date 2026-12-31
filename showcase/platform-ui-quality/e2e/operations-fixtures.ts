@@ -266,6 +266,9 @@ async function fulfillIncidentCollection(
       return json(route, { incidents: [], untakenSteps: { moreHandlers: 0, unknownInstances: 1, handlers: [{
         handler: descriptor, reason: "notTaken", steps: 4, instances: 2, since: "2026-12-28T00:00:00.000Z",
         places: [{ processId, version, calledProcessId: "Delivery", elementId, among: false }], morePlaces: 0, example: hostingInstance,
+      }, {
+        handler: descriptor, reason: "unanswered", steps: 1, instances: 1, since: "2026-12-28T01:00:00.000Z",
+        places: [{ processId, version, calledProcessId: null, elementId, among: false }], morePlaces: 0, example: hostingInstance,
       }] } });
     }
     case FixtureIncidentCollectionState.Incomplete: {

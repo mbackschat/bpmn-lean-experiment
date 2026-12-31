@@ -24,11 +24,17 @@ export const refusableRetry = {
 } satisfies NonNullable<ActivityOptions["retry"]>;
 
 /**
+ * What an effect's attempt may last beyond the longest call. The server's time for it begins before the Worker's own, so with equal
+ * ones the server would end the longest call first: its handler would hear nothing, and its step would keep the slot.
+ */
+export const attemptEndMs = 300_000;
+
+/**
  * An effect's Activity. Temporal keeps these for every attempt, so they hold what no handler needs to have changed: a Worker that was
  * lost is noticed by its missing heartbeats, and the handler's own time is its Worker's to keep.
  */
 export const effectActivityOptions = {
-  startToCloseTimeout: longestAttemptMs,
+  startToCloseTimeout: longestAttemptMs + attemptEndMs,
   heartbeatTimeout: 60_000,
   retry: transportRetry,
 } satisfies ActivityOptions;

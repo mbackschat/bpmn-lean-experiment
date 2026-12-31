@@ -6,6 +6,10 @@
  * its attempts: a limit there would hold for a step already open whatever is changed later. It heartbeats for the handler, by
  * which the server tells a Worker that was lost from a handler that takes long.
  *
+ * A call that runs out of its time is no error, so nothing would ever end an Activity whose handler takes each call and never
+ * answers, nor the Run that has to wait for it. So the Worker ends such an Activity itself once it is old enough, and the Workflow
+ * calls the handler again by another one, as for a step that no Worker took (`effect-slots.ts`).
+ *
  * Temporal repeats a failed attempt without an end and tells nobody. So the Worker counts the handler's own errors within one run
  * of its effect, and the last one the budget has becomes the run's technical failure, which the kernel takes as any other.
  *
@@ -22,6 +26,7 @@ import { ApplicationFailure, CancelledFailure, CompleteAsyncError, Context, asyn
 import { jsonText } from "./canonical-json.js";
 import { chainCapacity, utf8Bytes } from "./capacity.js";
 import { attemptBeatMs, handlerErrorBudget } from "./handler-contract.js";
+import { handlerTimeoutType, unansweredType } from "./handler-failures.js";
 import { attemptRecord, type AttemptRecord } from "./host-machine.js";
 import { isRecord } from "./population-attempt.js";
 import { EffectResultKind, type EffectResult } from "./port.js";
@@ -76,6 +81,12 @@ async function cancelledBut(context: Context, ...but: readonly string[]): Promis
  */
 const abandoned = (context: Context): Promise<never> => cancelledBut(context, workerShutdown, paused);
 
+const noAnswer = (timeoutMs: number): string => `the handler did not answer within ${String(timeoutMs)} ms`;
+
+/** The end of an Activity whose step gives its slot back, with the count of errors its handler threw. */
+export const unansweredFailure = (timeoutMs: number, handlerErrors: number): ApplicationFailure =>
+  ApplicationFailure.nonRetryable(`${noAnswer(timeoutMs)}, so another Activity calls it again`, unansweredType, { handlerErrors } satisfies AttemptRecord);
+
 /**
  * What `handle` answers for this attempt within `timeoutMs`, or the technical failure its last permitted error is. An attempt whose
  * time is over fails, uncounted, and is abandoned: `handle` may go on, and nothing it does then is heard. `handle` is given the attempt's
@@ -89,9 +100,13 @@ const abandoned = (context: Context): Promise<never> => cancelledBut(context, wo
  * then end unseen by this count, and its answer would reach Event History before anything looked at it. So it is refused for
  * good, and the step is held.
  *
- * `before` is the count that the run's Activities before this one left.
+ * `before` is the count that the run's Activities before this one left. An attempt whose time is over ends the Activity too once
+ * that is `returnedAfterMs` old: the server's clock says how long after it this attempt was due, so no Worker's own matters. Two
+ * go on under the same Activity. A return would drop the details a handler left, so one that gets on by them would begin anew for
+ * ever. And the next Activity would not be paused as this one is, as far as its Worker was told. A handler that throws the Worker's
+ * own failure for such an end is judged the same way by the time its call took, since the Workflow calls it again without a pause.
  */
-export async function attempted(handle: (context: Context) => Promise<EffectResult>, before: number, timeoutMs: number): Promise<EffectResult> {
+export async function attempted(handle: (context: Context) => Promise<EffectResult>, before: number, timeoutMs: number, returnedAfterMs: number): Promise<EffectResult> {
   const context = Context.current();
   let state = attemptRecord(context.info.heartbeatDetails) ?? { handlerErrors: before };
   let settled = false;
@@ -126,11 +141,17 @@ export async function attempted(handle: (context: Context) => Promise<EffectResu
   }) as Context;
   // Neither keeps a process alive that has nothing else to do.
   const beat = setInterval(() => { context.heartbeat(state); }, attemptBeatMs).unref();
-  const time = setTimeout(() => {
+  const begunMs = performance.now();
+  /** The end of a call that had `calledMs` and gave no answer. */
+  const silent = (calledMs: number): ApplicationFailure => {
     // The last details go to the next attempt with the failure.
     context.heartbeat(state);
-    over.abort(ApplicationFailure.retryable(`the handler did not answer within ${String(timeoutMs)} ms`, "HandlerTimeout"));
-  }, timeoutMs).unref();
+    const { scheduledTimestampMs, currentAttemptScheduledTimestampMs } = context.info;
+    const returned = currentAttemptScheduledTimestampMs - scheduledTimestampMs + calledMs >= returnedAfterMs
+      && state.details === undefined && !context.cancellationSignal.aborted;
+    return returned ? unansweredFailure(calledMs, state.handlerErrors) : ApplicationFailure.retryable(noAnswer(calledMs), handlerTimeoutType);
+  };
+  const time = setTimeout(() => { over.abort(silent(timeoutMs)); }, timeoutMs).unref();
   try {
     return await Promise.race([asyncLocalStorage.run(handlers, async () => handle(handlers)), abandoned(context), timedOut]);
   } catch (error) {
@@ -139,6 +160,7 @@ export async function attempted(handle: (context: Context) => Promise<EffectResu
     if (error instanceof CompleteAsyncError) {
       throw ApplicationFailure.nonRetryable("a handler must return its answer: its Activity is not to be completed from outside", error.name);
     }
+    if (error instanceof ApplicationFailure && error.nonRetryable === true && error.type === unansweredType) throw silent(Math.ceil(performance.now() - begunMs));
     if (withdrawn.signal.aborted || (error instanceof ApplicationFailure && error.nonRetryable === true)) throw error;
     // Kept as well, for a heartbeat the handler still sends after it threw.
     state = { ...state, handlerErrors: state.handlerErrors + 1 };
