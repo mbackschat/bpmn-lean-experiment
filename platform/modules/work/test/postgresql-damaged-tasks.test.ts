@@ -47,8 +47,8 @@ test("whatever is damaged of the stored tasks of an instance leaves that instanc
   assert.deepEqual(await read(row), { tasks: 1, unread: 0, reported: 0, failures: [] });
   const counts = { left: 0, read: 0 };
   const judge = async (over: object, name: string) => {
-    const { tasks, unread, reported } = await read({ ...row, ...over });
-    assert.deepEqual([tasks + unread, reported], [1, unread], name);
+    const { tasks, unread, failures } = await read({ ...row, ...over });
+    assert.deepEqual([tasks + unread, failures.map(({ diagnosis }) => diagnosis)], [1, unread === 1 ? [FailureDiagnosis.OpenTasksUnreadable] : []], name);
     counts[unread === 1 ? "left" : "read"] += 1;
   };
   for (const column of ["task_json", "structured_task_json", "unsupported_tasks_json", "public_instance_json"] as const) {
@@ -56,6 +56,12 @@ test("whatever is damaged of the stored tasks of an instance leaves that instanc
   }
   for (const column of ["task_process_instance_id", "element_id", "activation", "claim_generation", "actor_id", "worklist_priority", "work_locator", "observation"]) {
     for (const value of [undefined, "", "other", "-1", "0.5", Buffer.alloc(0), Buffer.of(0xff)]) await judge({ [column]: value }, `${column} ${String(value)}`);
+  }
+  for (const column of ["fresh_at_epoch_ms", "read_at_epoch_ms", "population_ordinal"]) {
+    for (const value of [undefined, "", "other", -1, "-1", 0.5, "999999999999999999", Buffer.of(0xff)]) {
+      await judge({ [column]: value }, `${column} ${String(value)}`);
+      await judge({ [column]: value, unread_cause: "other", unread_since_epoch_ms: value }, `${column} and the time of the first failure ${String(value)}`);
+    }
   }
   for (const unread_cause of ["", "other", "unreadable"]) await judge({ unread_cause }, unread_cause);
   assert.ok(counts.left > 500 && counts.read > 0, JSON.stringify(counts));
