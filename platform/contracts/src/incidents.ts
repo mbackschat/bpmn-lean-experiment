@@ -2,7 +2,7 @@ import type { DeepReadonly } from "@bpmn-lean/contract-types";
 
 import type { PublicAgedReadings } from "./aged-readings.js";
 import { compareStrings } from "./decoder-primitives.js";
-import type { PublicHeldStep, PublicReleaseHeldStepInteraction } from "./held-steps.js";
+import type { PublicListedHeldStep, PublicReleaseHeldStepInteraction } from "./held-steps.js";
 import type { IncidentAuditPage } from "./incident-audit.js";
 import type {
   IncidentActionApiErrorResponse,
@@ -10,6 +10,7 @@ import type {
   IncidentDetailApiErrorResponse,
   IncidentListApiErrorResponse,
 } from "./incident-errors.js";
+import type { LaterActionMark } from "./later-action-mark.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import type { PublicUnreadInstances } from "./unread-instances.js";
 import type { PublicUnsupportedIncident } from "./unsupported-entries.js";
@@ -86,9 +87,9 @@ export type PublicIncident = DeepReadonly<{
  * of the instances registered first.
  */
 export type PublicIncidentSnapshot = DeepReadonly<{
-  incidents: PublicIncident[];
+  incidents: (PublicIncident & LaterActionMark)[];
   unsupportedIncidents?: [PublicUnsupportedIncident, ...PublicUnsupportedIncident[]];
-  heldSteps?: [PublicHeldStep, ...PublicHeldStep[]];
+  heldSteps?: [PublicListedHeldStep, ...PublicListedHeldStep[]];
   untakenSteps?: PublicUntakenSteps;
   unread?: PublicUnreadInstances;
   lostRecords?: number;

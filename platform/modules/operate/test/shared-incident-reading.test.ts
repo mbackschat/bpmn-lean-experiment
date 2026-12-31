@@ -140,6 +140,26 @@ test("a released hold is gone from the next look and an instance after a Cancel 
   }
 });
 
+test("whatever stays of an instance after an action says that it may be over, until the instance is read again", async () => {
+  for (const kind of ["completeTask", "retryIncident", "releaseHeldStep"]) {
+    const { state, reader } = store();
+    const marks = async () => {
+      const { incidents, heldSteps, untakenSteps } = (await reader.read()).value;
+      return [incidents.map(({ mayBeOver }) => mayBeOver), heldSteps?.map(({ mayBeOver }) => mayBeOver), untakenSteps?.handlers.map(({ mayBeOverInstances }) => mayBeOverInstances)];
+    };
+    const none = [[undefined], [undefined, undefined], [undefined]];
+    assert.deepEqual(await marks(), none);
+    state.later.push({ kind, event: null });
+    const marked = [[true], [true, true], [1]];
+    assert.deepEqual(await marks(), marked, `${kind}: an earlier reading`);
+    assert.equal(state.readings, 1);
+    state.generation = "8";
+    assert.deepEqual(await marks(), marked, `${kind}: a new reading`);
+    state.later.length = 0;
+    assert.deepEqual(await marks(), none);
+  }
+});
+
 test("a failed reading reaches only those who waited for it", async () => {
   const { state, look } = store();
   state.isAway = true;

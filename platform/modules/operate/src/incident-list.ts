@@ -1,6 +1,7 @@
 import { comparePublicIncidents, publicHeldSteps, publicUnreadInstances, publicUnsupportedEntries, publicUntakenSteps } from "@bpmn-lean/platform-contracts";
 import type {
   HeldStep,
+  LaterActionMark,
   PublicAgedReadings,
   PublicIncident,
   PublicIncidentSnapshot,
@@ -17,7 +18,7 @@ export type ReadInstance = Readonly<{
   unsupportedIncidents: readonly UnsupportedIncident[];
   heldSteps: readonly HeldStep[];
   untakenSteps: UntakenStepsReading | null;
-}>;
+}> & LaterActionMark;
 
 export type IncidentListParts = Readonly<{
   read: readonly ReadInstance[];
@@ -37,12 +38,12 @@ export type IncidentListParts = Readonly<{
  * takes the place of none that waits. The untaken steps are told by handler, in a bounded number of lines.
  */
 export function currentIncidentList({ read, unread, unnamedSinceEpochMs, lostRecords = 0, lostTaskRecords = 0, aged }: IncidentListParts, shownEntries: number): PublicIncidentSnapshot {
-  const incidents = read.flatMap((instance) => instance.incidents.toSorted(comparePublicIncidents));
+  const incidents = read.flatMap((instance) => instance.incidents.toSorted(comparePublicIncidents).map((incident) => ({ ...incident, ...markOf(instance) })));
   const unsupportedIncidents = publicUnsupportedEntries(read.flatMap(({ hostingInstance, unsupportedIncidents: entries }) =>
     entries.map((entry) => ({ hostingInstance, entry }))));
-  const heldSteps = read.flatMap(({ hostingInstance, heldSteps: held }) => held.map((heldStep) => ({ hostingInstance, heldStep })));
+  const heldSteps = read.flatMap((instance) => instance.heldSteps.map((heldStep) => ({ hostingInstance: instance.hostingInstance, heldStep, ...markOf(instance) })));
   const shownHeldSteps = publicHeldSteps(heldSteps.slice(0, shownEntries));
-  const untakenSteps = publicUntakenSteps(read.map(({ hostingInstance, untakenSteps: reading }) => ({ hostingInstance, reading })));
+  const untakenSteps = publicUntakenSteps(read.map((instance) => ({ hostingInstance: instance.hostingInstance, reading: instance.untakenSteps, ...markOf(instance) })));
   const missing = publicUnreadInstances(unread, unnamedSinceEpochMs);
   return {
     incidents: incidents.slice(0, shownEntries).toSorted(comparePublicIncidents),
@@ -56,4 +57,8 @@ export function currentIncidentList({ read, unread, unnamedSinceEpochMs, lostRec
     ...(lostTaskRecords === 0 ? {} : { lostTaskRecords }),
     ...(aged === null ? {} : { aged }),
   };
+}
+
+function markOf({ mayBeOver }: ReadInstance): LaterActionMark {
+  return mayBeOver === undefined ? {} : { mayBeOver };
 }

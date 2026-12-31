@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   decodeCanonicalWorkAuditTimestamp,
   decodePublicTaskDetail,
+  decodePublicWorkTask,
   decodeWorkAuditPage,
   decodeWorkClaimRequest,
   decodeWorkClaimResult,
@@ -102,6 +103,13 @@ test("a task names the business keys that are known, and that of the original pr
   for (const wrong of [named({}), named({ originalProcess: key }, own), named({ thisProcess: { ...key, businessKey: "" } }), named({ thisProcess: { businessKey: "4711" } }), named({ caller: key }), named(null)]) {
     assert.throws(() => decodeWorkTaskSnapshot(wrong), TypeError);
   }
+});
+
+test("only a task of a list says that it may be over, and only that it may", () => {
+  const listed = (mayBeOver: unknown) => ({ tasks: [{ ...workTask, mayBeOver }] });
+  assert.deepEqual(decodeWorkTaskSnapshot(listed(true)), listed(true));
+  for (const wrong of [false, null, "taskCompleted"]) assert.throws(() => decodeWorkTaskSnapshot(listed(wrong)), TypeError);
+  assert.throws(() => decodePublicWorkTask({ ...workTask, mayBeOver: true }), TypeError, "a task read by itself is known to be open");
 });
 
 test("a snapshot tells tasks it cannot present by step and fixed reason alone, in canonical order", () => {

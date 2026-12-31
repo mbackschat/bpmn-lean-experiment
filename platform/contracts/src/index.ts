@@ -50,6 +50,7 @@ export * from "./incident-errors.js";
 export * from "./list-size.js";
 export * from "./incident-routes.js";
 export * from "./incidents.js";
+export type { LaterActionMark } from "./later-action-mark.js";
 export * from "./internal-failure-report.js";
 export * from "./message-start-publication-decoders.js";
 export * from "./message-start-publication-routes.js";

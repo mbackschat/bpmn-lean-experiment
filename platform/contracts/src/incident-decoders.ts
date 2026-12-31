@@ -19,6 +19,7 @@ import {
   IncidentListApiErrorCodes,
   IncidentSnapshotUnavailableMessage,
 } from "./incident-errors.js";
+import { decodeListEntry } from "./later-action-mark.js";
 import {
   comparePublicIncidents,
 } from "./incidents.js";
@@ -254,7 +255,7 @@ export function decodePublicIncidentSnapshot(
     throw new TypeError("public incident snapshot.incidents must be an array");
   }
   const incidents = incidentsValue.map((incident, index) =>
-    decodePublicIncident(incident, `public incident snapshot.incidents[${index}]`)
+    decodeListEntry(incident, `public incident snapshot.incidents[${index}]`, decodePublicIncident)
   );
   for (let index = 1; index < incidents.length; index += 1) {
     const previous = incidents[index - 1];

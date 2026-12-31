@@ -309,17 +309,17 @@ function withoutEnded(earlier: DecodedRead, rows: readonly ChangeRow[]): Decoded
 /** When an instance was read, and what was done with it since. */
 type Reading = Readonly<{ readEpochMs: number; later: readonly LaterAction[] }>;
 
-/** The parts with the instances whose reading is out of date, and without what an action ended. */
+/** The parts with the instances whose reading is out of date, and without what an action ended. What stays of such an instance may be over too. */
 function withLaterActions(parts: IncidentListParts, readings: DecodedRead["readings"]): IncidentListParts {
   const outdated: PublicUnreadInstance[] = [];
-  const read = parts.read.flatMap((instance) => {
+  const read = parts.read.flatMap((instance): readonly ReadInstance[] => {
     const { hostingInstance } = instance;
     const { readEpochMs, later } = readings.get(hostingInstance.processInstanceId)!;
     if (later.length === 0) return [instance];
     outdated.push({ hostingInstance, cause: onlyCompletesTasks(later) ? UnreadCause.TaskCompleted : UnreadCause.NotReadYet, sinceEpochMs: readEpochMs });
     if (endsInstance(later)) return [];
     const released = later.flatMap(({ event }) => event === null ? [] : [storedReleasedStep(event)]);
-    return [{ ...instance, heldSteps: instance.heldSteps.filter(({ id }) => !released.some((step) => sameJson(step, id))) }];
+    return [{ ...instance, mayBeOver: true, heldSteps: instance.heldSteps.filter(({ id }) => !released.some((step) => sameJson(step, id))) }];
   });
   return outdated.length === 0 ? parts : { ...parts, read, unread: [...parts.unread, ...outdated] };
 }

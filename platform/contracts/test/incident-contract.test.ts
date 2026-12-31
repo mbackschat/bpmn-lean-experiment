@@ -74,6 +74,13 @@ test("decodes the exact incident and canonical snapshot", () => {
   });
 });
 
+test("only an incident of a list says that it may be over, and only that it may", () => {
+  const listed = (mayBeOver: unknown) => ({ incidents: [{ ...incident, mayBeOver }] });
+  assert.deepEqual(decodePublicIncidentSnapshot(listed(true)), listed(true));
+  for (const wrong of [false, null, "retryIncident"]) assert.throws(() => decodePublicIncidentSnapshot(listed(wrong)), TypeError);
+  assert.throws(() => decodePublicIncident({ ...incident, mayBeOver: true }), TypeError, "neither a stored incident nor one read by itself does");
+});
+
 test("decodes an incident of any positive generation and ties its interactions to that generation", () => {
   const generation = 3;
   const laterId = { effectId: occurrence, generation } as const;

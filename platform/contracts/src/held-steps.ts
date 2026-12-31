@@ -10,6 +10,8 @@ import {
 } from "./decoder-primitives.js";
 import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
 import type { PublicEffectOccurrenceId } from "./incidents.js";
+import { decodeListEntry } from "./later-action-mark.js";
+import type { LaterActionMark } from "./later-action-mark.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
@@ -65,6 +67,8 @@ export type HeldStep = DeepReadonly<{
 
 export type PublicHeldStep = Readonly<{ hostingInstance: PublicProcessInstanceIdentity; heldStep: HeldStep }>;
 
+export type PublicListedHeldStep = PublicHeldStep & LaterActionMark;
+
 /** Allows the step of exactly this hold one more attempt. */
 export type PublicReleaseHeldStepInteraction = DeepReadonly<{ kind: "releaseHeldStep"; heldStepId: PublicHeldStepId }>;
 
@@ -99,7 +103,7 @@ export function decodeHeldSteps(value: unknown, label = "held steps"): readonly 
 }
 
 /** The held steps of a public snapshot in canonical order, `null` where the snapshot carries none. */
-export function publicHeldSteps(steps: readonly PublicHeldStep[]): readonly [PublicHeldStep, ...PublicHeldStep[]] | null {
+export function publicHeldSteps(steps: readonly PublicListedHeldStep[]): readonly [PublicListedHeldStep, ...PublicListedHeldStep[]] | null {
   const [first, ...rest] = steps.toSorted(comparePublicHeldSteps);
   return first === undefined ? null : [first, ...rest];
 }
@@ -110,17 +114,9 @@ export function comparePublicHeldSteps(left: PublicHeldStep, right: PublicHeldSt
 }
 
 /** Decodes a snapshot's held steps, which the snapshot carries only when it has some. */
-export function decodePublicHeldSteps(value: unknown, label: string): readonly [PublicHeldStep, ...PublicHeldStep[]] {
+export function decodePublicHeldSteps(value: unknown, label: string): readonly [PublicListedHeldStep, ...PublicListedHeldStep[]] {
   if (!Array.isArray(value)) throw new TypeError(`${label} must be an array`);
-  const [first, ...rest] = value.map((item, index) => {
-    const itemLabel = `${label}[${index}]`;
-    requireObject(item, itemLabel);
-    requireExactKeys(item, itemLabel, ["heldStep", "hostingInstance"]);
-    return {
-      hostingInstance: decodePublicProcessInstanceIdentity(readOwn(item, "hostingInstance"), `${itemLabel}.hostingInstance`),
-      heldStep: decodeHeldStep(readOwn(item, "heldStep"), `${itemLabel}.heldStep`),
-    };
-  });
+  const [first, ...rest] = Array.from(value, (item: unknown, index) => decodeListEntry(item, `${label}[${index}]`, decodePublicHeldStep));
   if (first === undefined) throw new TypeError(`${label} must not be empty`);
   let previous = first;
   for (const current of rest) {
@@ -133,6 +129,15 @@ export function decodePublicHeldSteps(value: unknown, label: string): readonly [
 /** Whether two identities name one hold. A step that is held again has another number, and an instance started anew another life. */
 export function isSameHold(left: PublicHeldStepId, right: PublicHeldStepId): boolean {
   return left.life === right.life && left.number === right.number;
+}
+
+function decodePublicHeldStep(value: unknown, label: string): PublicHeldStep {
+  requireObject(value, label);
+  requireExactKeys(value, label, ["heldStep", "hostingInstance"]);
+  return {
+    hostingInstance: decodePublicProcessInstanceIdentity(readOwn(value, "hostingInstance"), `${label}.hostingInstance`),
+    heldStep: decodeHeldStep(readOwn(value, "heldStep"), `${label}.heldStep`),
+  };
 }
 
 function decodeHeldStep(value: unknown, label: string): HeldStep {

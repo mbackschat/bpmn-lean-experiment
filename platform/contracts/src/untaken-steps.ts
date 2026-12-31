@@ -11,6 +11,7 @@ import {
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
 import { decodeCanonicalUtcInstant } from "./definition-schedule-decoders.js";
+import type { LaterActionMark } from "./later-action-mark.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 
@@ -61,6 +62,8 @@ export type PublicUntakenHandler = DeepReadonly<{
   morePlaces: number;
   /** The instance whose step waits longest. */
   example: PublicProcessInstanceIdentity;
+  /** Of how many of `instances` the steps may be over, as `LaterActionMark` says it of an entry; present exactly when there are any. */
+  mayBeOverInstances?: number;
 }>;
 
 /**
@@ -90,17 +93,17 @@ export function decodeUntakenStepsReading(value: unknown, label = "untaken steps
 
 /** The readings of all open instances as one, `null` where every one is known and none has such a step. A missing reading is an unknown one. */
 export function publicUntakenSteps(
-  readings: readonly Readonly<{ hostingInstance: PublicProcessInstanceIdentity; reading: UntakenStepsReading | null }>[],
+  readings: readonly (LaterActionMark & Readonly<{ hostingInstance: PublicProcessInstanceIdentity; reading: UntakenStepsReading | null }>)[],
 ): PublicUntakenSteps | null {
-  const lines = new Map<string, { hostingInstance: PublicProcessInstanceIdentity; untaken: UntakenSteps }[]>();
+  const lines = new Map<string, UntakenInstance[]>();
   let unknownInstances = 0;
-  for (const { hostingInstance, reading } of readings) {
+  for (const { hostingInstance, reading, mayBeOver = false } of readings) {
     if (reading?.known !== true) unknownInstances += 1;
     for (const untaken of reading?.untaken ?? []) {
       const key = lineKey(untaken);
       const line = lines.get(key);
-      if (line === undefined) lines.set(key, [{ hostingInstance, untaken }]);
-      else line.push({ hostingInstance, untaken });
+      if (line === undefined) lines.set(key, [{ hostingInstance, untaken, mayBeOver }]);
+      else line.push({ hostingInstance, untaken, mayBeOver });
     }
   }
   const handlers = [...lines.values()].map(publicHandler).sort(compareHandlers);
@@ -131,7 +134,10 @@ export function decodePublicUntakenSteps(value: unknown, label: string): PublicU
   return { handlers, moreHandlers, unknownInstances };
 }
 
-function publicHandler(line: readonly Readonly<{ hostingInstance: PublicProcessInstanceIdentity; untaken: UntakenSteps }>[]): PublicUntakenHandler {
+/** What one instance adds to a line. */
+type UntakenInstance = Readonly<{ hostingInstance: PublicProcessInstanceIdentity; untaken: UntakenSteps; mayBeOver: boolean }>;
+
+function publicHandler(line: readonly UntakenInstance[]): PublicUntakenHandler {
   const places = new Map<string, PublicUntakenPlace>();
   for (const { hostingInstance: { definition: { processId, version } }, untaken: { elements, among } } of line) {
     for (const { elementId, calledProcessId } of elements) {
@@ -145,6 +151,7 @@ function publicHandler(line: readonly Readonly<{ hostingInstance: PublicProcessI
   const [first, ...rest] = [...places.values()].sort(comparePlaces);
   if (longest === undefined || first === undefined) throw new TypeError("a line of untaken steps names no step");
   const { handler, reason, since } = longest.untaken;
+  const mayBeOverInstances = line.filter(({ mayBeOver }) => mayBeOver).length;
   return {
     handler,
     reason,
@@ -154,6 +161,7 @@ function publicHandler(line: readonly Readonly<{ hostingInstance: PublicProcessI
     places: [first, ...rest.slice(0, untakenPlacesShown - 1)],
     morePlaces: Math.max(0, places.size - untakenPlacesShown),
     example: structuredClone(longest.hostingInstance),
+    ...(mayBeOverInstances === 0 ? {} : { mayBeOverInstances }),
   };
 }
 
@@ -192,7 +200,8 @@ function decodeUntakenSteps(value: unknown, label: string): UntakenSteps {
 
 function decodePublicHandler(value: unknown, label: string): PublicUntakenHandler {
   requireObject(value, label);
-  requireExactKeys(value, label, ["example", "handler", "instances", "morePlaces", "places", "reason", "since", "steps"]);
+  const isMarked = Object.hasOwn(value, "mayBeOverInstances");
+  requireExactKeys(value, label, ["example", "handler", "instances", ...(isMarked ? ["mayBeOverInstances"] : []), "morePlaces", "places", "reason", "since", "steps"]);
   const items = readOwn(value, "places");
   if (!Array.isArray(items)) throw new TypeError(`${label}.places must be an array`);
   const [first, ...rest] = Array.from(items, (item: unknown, index) => decodePlace(item, `${label}.places[${index}]`));
@@ -204,6 +213,8 @@ function decodePublicHandler(value: unknown, label: string): PublicUntakenHandle
   const steps = requirePositiveSafeInteger(readOwn(value, "steps"), `${label}.steps`);
   const instances = requirePositiveSafeInteger(readOwn(value, "instances"), `${label}.instances`);
   if (instances > steps) throw new TypeError(`${label}.instances must have a step each`);
+  const mayBeOverInstances = isMarked ? requirePositiveSafeInteger(readOwn(value, "mayBeOverInstances"), `${label}.mayBeOverInstances`) : 0;
+  if (mayBeOverInstances > instances) throw new TypeError(`${label}.mayBeOverInstances must be among its instances`);
   return {
     handler: decodeHandler(readOwn(value, "handler"), `${label}.handler`),
     reason: decodeReason(readOwn(value, "reason"), `${label}.reason`),
@@ -213,6 +224,7 @@ function decodePublicHandler(value: unknown, label: string): PublicUntakenHandle
     places: [first, ...rest],
     morePlaces: requireNonnegativeSafeInteger(readOwn(value, "morePlaces"), `${label}.morePlaces`),
     example: decodePublicProcessInstanceIdentity(readOwn(value, "example"), `${label}.example`),
+    ...(isMarked ? { mayBeOverInstances } : {}),
   };
 }
 

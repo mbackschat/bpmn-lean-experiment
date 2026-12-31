@@ -13,6 +13,8 @@ type Claim = Readonly<{ generation: number; actor: string | null }>;
 function store(...groups: readonly string[]) {
   const state = {
     generation: "7", readings: 0, isAway: false,
+    /** How many tasks a parallel review left open in an instance besides its first one, which alone is ever claimed or completed here. */
+    siblings: new Map<string, number>(),
     /** The stored events of committed completions, each under its place as its number, and whose tasks they took from the store. */
     committed: [] as string[], finished: new Set<string>(),
     /** The kinds of the actions that the engine committed for an instance after it was read. */
@@ -26,15 +28,16 @@ function store(...groups: readonly string[]) {
     const claim = state.claims.get(id);
     return { claim_generation: claim === undefined ? null : String(claim.generation), actor_id: state.damagedClaims.has(id) ? "" : claim?.actor == null ? null : Buffer.from(claim.actor) };
   };
-  const taskColumns = (id: string) => ({ task_process_instance_id: Buffer.from(id), element_id: Buffer.from("Review"), activation: "1" });
+  const taskColumns = (id: string, activation = 1) => ({ task_process_instance_id: Buffer.from(id), element_id: Buffer.from("Review"), activation: String(activation) });
+  const openTasks = (id: string) => Array.from({ length: 1 + (state.siblings.get(id) ?? 0) }, (_, index) => index + 1).filter((activation) => activation > 1 || !state.finished.has(id));
   const tasks = () => {
     const open = ids.filter((id) => !state.ended.has(id));
     const context = {
       audit_head: String(state.committed.length), sound: true, now_epoch_ms: "1000", population_head: String(ids.length), served_generation: state.generation, target_population_head: String(ids.length),
-      completed_at: new Date(999), registration_count: String(ids.length), lost_records: "0", open_item_count: String(open.length), not_read_yet_count: "0", task_count: String(open.filter((id) => !state.finished.has(id)).length),
+      completed_at: new Date(999), registration_count: String(ids.length), lost_records: "0", open_item_count: String(open.length), not_read_yet_count: "0", task_count: String(open.flatMap(openTasks).length),
       observed_after_at: new Date(999), last_reading_at: new Date(999), not_read_yet: false, told_population_ordinal: null, task_json: null,
     };
-    return open.length === 0 ? [context] : open.map((id) => {
+    return open.length === 0 ? [context] : open.flatMap((id) => (openTasks(id).length === 0 ? [null] : openTasks(id)).map((activation) => {
       const [ordinal, instance] = [String(ids.indexOf(id) + 1), JSON.stringify({ ...publication.instance, processInstanceId: id })];
       return {
         ...context, told_population_ordinal: ordinal, current_population_ordinal: ordinal, item_population_ordinal: ordinal,
@@ -42,12 +45,12 @@ function store(...groups: readonly string[]) {
         item_state: "succeeded", item_observed_at: new Date(999), unsupported_tasks_json: "[]", unread_cause: null, unread_since_at: null,
         later_actions: state.later.get(id)?.map((kind) => ({ kind, event: null })) ?? null,
         process_instance_id: Buffer.from(id), public_instance_json: instance, work_locator: Buffer.from("private"), observation: "active",
-        task_json: JSON.stringify({ id: { processInstanceId: id, elementId: "Review", activation: 1 }, name: "Review", state: "active",
+        task_json: JSON.stringify({ id: { processInstanceId: id, elementId: "Review", activation }, name: "Review", state: "active",
           metadata: { assignment: { candidates: [{ kind: "group", id: groups[ids.indexOf(id)] }] } } }),
-        structured_task_json: null, worklist_priority: null, ...taskColumns(id), ...claimOf(id),
-        ...(state.finished.has(id) ? { task_json: null, task_process_instance_id: null, element_id: null, activation: null, claim_generation: null, actor_id: null } : {}),
+        structured_task_json: null, worklist_priority: null, ...taskColumns(id, activation ?? 1), ...(activation === 1 ? claimOf(id) : { claim_generation: null, actor_id: null }),
+        ...(activation === null ? { task_json: null, task_process_instance_id: null, element_id: null, activation: null, claim_generation: null, actor_id: null } : {}),
       };
-    });
+    }));
   };
   const changes = (auditHead: number) => {
     const none = { action_kind: null, event_json: null, process_instance_id: null, task_process_instance_id: null, element_id: null, activation: null, claim_generation: null, actor_id: null };
@@ -80,19 +83,22 @@ function store(...groups: readonly string[]) {
     state.claims.delete(id);
   };
   const refuse = async () => assert.fail("a list asks for no single task");
-  const seenBy = (id: string, group: string) => {
+  const listedBy = (id: string, group: string) => {
     const service = new PostgresqlWorkSnapshotService({
       shownTasks: 10, reader, lookup: { find: refuse, isKnownAbsent: refuse }, registrations: { getProcessRegistration: refuse, getClaim: refuse },
       hasUnrecordedInstances: async () => false, actors: new FakeActorResolver({ id, groups: [group] }), authorization: new TaskAuthorizationPolicy(),
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
     });
-    return async () => (await service.listTasks()).value.tasks.map(({ task, claim, claimGeneration }) => [task.id.processInstanceId, claim?.actorId ?? null, claimGeneration]);
+    return async () => (await service.listTasks()).value.tasks;
   };
+  const seenBy = (id: string, group: string) => async () => (await listedBy(id, group)()).map(({ task, claim, claimGeneration }) => [task.id.processInstanceId, claim?.actorId ?? null, claimGeneration]);
   const told = async () => {
     const { tasks: open, unread } = (await reader.read()).value;
     return [open.map(({ task }) => task.id.processInstanceId), unread.map(({ hostingInstance, cause, sinceEpochMs }) => [hostingInstance.processInstanceId, cause, sinceEpochMs])];
   };
-  return { state, seenBy, complete, told };
+  /** Each open task with whether it is told that it may be over. */
+  const marks = async () => (await reader.read()).value.tasks.map(({ task, mayBeOver }) => [`${task.id.processInstanceId}/${String(task.id.activation)}`, mayBeOver ?? false]);
+  return { state, listedBy, seenBy, complete, told, marks };
 }
 
 test("persons of different groups who look at once share one reading, and each gets the own tasks alone", async () => {
@@ -180,6 +186,22 @@ test("an instance is told as not read yet from an operator's action on until it 
     state.ended.add("task-1");
     assert.deepEqual(await told(), [["task-2"], []], "whatever was done with it, it has ended");
   }
+});
+
+test("the other tasks of a parallel review say that they may be over once one of them is completed, until their instance is read again", async () => {
+  const { state, listedBy, complete, marks } = store("reviewers", "reviewers");
+  state.siblings.set("task-1", 2);
+  assert.deepEqual(await marks(), [["task-1/1", false], ["task-1/2", false], ["task-1/3", false], ["task-2/1", false]]);
+  complete("task-1");
+  state.later.set("task-1", ["completeTask"]);
+  const siblings = [["task-1/2", true], ["task-1/3", true], ["task-2/1", false]];
+  assert.deepEqual(await marks(), siblings, "in a reading from before the answer");
+  assert.equal(state.readings, 1);
+  state.generation = "8";
+  assert.deepEqual(await marks(), siblings, "in a new reading of the list that has the old one of the instance");
+  assert.deepEqual((await listedBy("ada", "reviewers")()).map((task) => "mayBeOver" in task), [true, true, false], "none is taken away, since only the engine knows whether the review goes on");
+  state.later.clear();
+  assert.deepEqual(await marks(), siblings.map(([task]) => [task, false]), "the engine was asked after the answer and still has them");
 });
 
 test("reads again where another generation is served or a claim is damaged", async () => {

@@ -15,7 +15,7 @@ export const UnreadCause = {
   /**
    * The instance was registered after the list was read, or an operator did something with it after it was read: a Retry, a
    * Cancel or the release of a held step. One of the next readings asks for it. What was read before is in the list, without what
-   * the action ended.
+   * the action ended, and each entry says that it may be over.
    */
   NotReadYet: "notReadYet",
   /**
