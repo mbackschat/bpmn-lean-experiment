@@ -304,6 +304,7 @@ The Incidents page names an instance that did not answer when the engine asked i
    | `Nondeterminism error` | The present release cannot continue an instance. The line has only a Run ID: search Temporal for it, and the memo of the Workflow there names the Process instance. | Step 3 |
    | `ran out while others were rebuilt` | The instance waits for its turn. | Wait. |
    | `An instance takes longer to be rebuilt from its history than its Workflow Task may last` | It can still answer [after some minutes](../../../docs/TEMPORAL-PROCESS-LIFECYCLE-SPEC.md#one-rebuild-at-a-time). The line has the Workflow ID. | Wait. Only if the log names the same instance again and again for hours, terminate it as in step 4. |
+   | `an instance does not say which Signals it threw` | The engine reads them from its history instead. | Nothing for this line alone. If the page still says after an hour that the engine waits for this instance and no other, terminating does not help: do what [the guide](../../../docs/BACKUP-AND-RESTORE-GUIDE.md#if-the-engine-waits-for-one-instance-without-an-end) says. |
    | another error | | Terminate nothing. Ask whoever maintains the engine. |
    | nothing of the instance | It probably waits for its turn. | Terminate nothing, and wait. |
 
