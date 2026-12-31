@@ -50,7 +50,7 @@ import type {
   PublicUnknownInstances,
 } from "@bpmn-lean/platform-contracts";
 
-import { withAge } from "./answer-age.ts";
+import { thisInstant, withAge } from "./answer-age.ts";
 import type { Aging } from "./answer-age.ts";
 import { browserFetch } from "./browser-fetch.ts";
 
@@ -116,12 +116,12 @@ export class IncidentOperationsApiClient implements IncidentOperationsApi {
 
   async listIncidents(find?: string): Promise<Aging<PublicIncidentSnapshot>> {
     const response = await this.#get(incidentsPath(find));
-    const cameAtMs = performance.now();
+    const cameAt = thisInstant();
     const decoded = await decodeJson(
       response,
       (value) => {
         const answer = decodeIncidentListApiResponse(value);
-        return "error" in answer ? answer : withAge(answer, response.headers, cameAtMs);
+        return "error" in answer ? answer : withAge(answer, response.headers, cameAt);
       },
       "Incident collection response",
     );

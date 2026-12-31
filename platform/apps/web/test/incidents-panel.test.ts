@@ -51,7 +51,7 @@ test("it looks again after five seconds while an entry is awaited or a reading i
 
 test("it looks again before its oldest reading is too old, and tells since when the list may have changed where no answer comes", async (t) => {
   t.mock.method(performance, "now", () => Date.now());
-  const snapshot = (oldestEpochMs: number) => ({ incidents: [], age: { oldestEpochMs, freshForMs: 10_000, cameAtMs: Date.now() } });
+  const snapshot = (oldestEpochMs: number) => ({ incidents: [], age: { oldestEpochMs, freshForMs: 10_000, cameAt: { steadyMs: Date.now(), dateMs: Date.now() } } });
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: opened });
   const page = await open(t, snapshot(1));
   await page.pass(7_999);
@@ -62,7 +62,7 @@ test("it looks again before its oldest reading is too old, and tells since when 
   await page.pass(2_000);
   assert.equal(page.props().oldSinceEpochMs, 1);
   page.state.isAway = false;
-  page.state.snapshot = { incidents: [], age: { oldestEpochMs: 2, freshForMs: 10_000, cameAtMs: Date.now() + 6_000 } };
+  page.state.snapshot = { incidents: [], age: { oldestEpochMs: 2, freshForMs: 10_000, cameAt: { steadyMs: Date.now() + 6_000, dateMs: Date.now() + 6_000 } } };
   await page.pass(6_000);
   assert.deepEqual([page.state.lists, page.props().oldSinceEpochMs], [3, null]);
   page.leave();

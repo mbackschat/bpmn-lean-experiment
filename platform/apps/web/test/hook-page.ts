@@ -51,10 +51,9 @@ export function pageOf<Result>(hook: () => Result, around: (page: ReactElement) 
   return {
     get result() { return result; },
     draw,
-    /** Lets every answer already given arrive, and draws what it changed. */
+    /** Lets every answer already given arrive, and React draw what the hook itself changed. A test that changes what the hook is given calls `draw`. */
     settle: async (): Promise<void> => {
       for (let turn = 0; turn < 5; turn += 1) await new Promise(setImmediate);
-      draw();
     },
     leave: (): void => { flushSync(() => { root.unmount(); }); },
   };

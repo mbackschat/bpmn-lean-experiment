@@ -32,7 +32,7 @@ test("the Overview names the revisions that are missing, and says nothing where 
 
 test("a page that was left open says as of when it shows a running instance, and nothing of one that is over or was just read", () => {
   const note = (ageMs: number, status = "running") => renderToStaticMarkup(createElement(OldInstanceNote, {
-    publication: { age: { oldestEpochMs: Date.UTC(2026, 11, 31, 9), freshForMs: 30_000, cameAtMs: performance.now() - ageMs }, current: { revision: 7, state: { status } } },
+    publication: { age: { oldestEpochMs: Date.UTC(2026, 11, 31, 9), freshForMs: 30_000, cameAt: { steadyMs: performance.now() - ageMs, dateMs: Date.now() - ageMs } }, current: { revision: 7, state: { status } } },
     released: false, onReadAgain: () => undefined,
   })).replaceAll("<!-- -->", "");
   assert.match(note(30_000), /This Process instance is shown as of <time dateTime="2026-12-31T09:00:00\.000Z">[^<]*<\/time>\. It may have gone on since\..*>Read again<\/button>/u);

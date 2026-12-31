@@ -962,7 +962,7 @@ test("the inbox says how old it is and how much of it is shown", () => {
   const followed = render({ tasks: [task], everyInstanceAskedSinceEpochMs: 1_798_372_800_000 });
   assert.match(followed, /Every Process instance behind this list was checked by itself at <time [^>]*>[^<]*<\/time> or later\. Between two such checks the platform goes by the changes that the engine reports\./u);
   assert.doesNotMatch(followed.slice(followed.indexOf("Every Process instance behind") - 80), /role="status"/u, "it changes with every reading, so nobody is told of it");
-  const kept = (ageMs: number) => ({ tasks: [], age: { oldestEpochMs: 1_798_372_800_000, freshForMs: 30_000, cameAtMs: performance.now() - ageMs } });
+  const kept = (ageMs: number) => ({ tasks: [], age: { oldestEpochMs: 1_798_372_800_000, freshForMs: 30_000, cameAt: { steadyMs: performance.now() - ageMs, dateMs: Date.now() - ageMs } } });
   const old = render(kept(30_000));
   assert.match(old, /The oldest reading behind this list is from <time [^>]*>[^<]*<\/time>\. What the list shows may have changed since\./u, "it was young when the server gave it");
   assert.doesNotMatch(render(kept(0)), /The oldest reading behind|no open tasks then/u);

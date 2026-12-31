@@ -12,7 +12,7 @@ import type {
   FlowNodeMetricsResult,
 } from "@bpmn-lean/platform-contracts";
 
-import { withAge } from "./answer-age.ts";
+import { thisInstant, withAge } from "./answer-age.ts";
 import type { Aging } from "./answer-age.ts";
 import { browserFetch } from "./browser-fetch.ts";
 import { snapshotExactDefinition } from "./exact-definition.ts";
@@ -66,10 +66,10 @@ export class FlowNodeMetricsApiClient implements FlowNodeMetricsApi {
       method: "GET",
       headers: { accept: jsonMediaType },
     });
-    const cameAtMs = performance.now();
+    const cameAt = thisInstant();
     if (response.status === 200) {
       try {
-        return withAge(decodeFlowNodeMetricsResult(await readStrictJson(response), definition), response.headers, cameAtMs);
+        return withAge(decodeFlowNodeMetricsResult(await readStrictJson(response), definition), response.headers, cameAt);
       } catch (cause: unknown) {
         if (cause instanceof FlowNodeMetricsProtocolError) throw cause;
         throw new FlowNodeMetricsProtocolError(

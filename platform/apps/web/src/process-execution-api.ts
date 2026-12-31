@@ -19,7 +19,7 @@ import type {
   PublicProcessInstanceIdentity,
 } from "@bpmn-lean/platform-contracts";
 
-import { withAge } from "./answer-age.ts";
+import { thisInstant, withAge } from "./answer-age.ts";
 import type { Aging } from "./answer-age.ts";
 import { browserFetch } from "./browser-fetch.ts";
 import { LatestRequest } from "./latest-request.ts";
@@ -116,7 +116,7 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
         afterRevision,
         limit: publicationPageLimit,
       })), { headers: { accept: jsonMediaType } });
-      const cameAtMs = performance.now();
+      const cameAt = thisInstant();
       this.#requireCurrent(this.#publicationRequests, generation);
       if (response.status !== 200) await this.#throwApiError(response);
       const value = await readStrictJson(response);
@@ -158,7 +158,7 @@ export class ProcessExecutionApiClient implements ProcessExecutionApi {
           return withAge({
             ...decodeExecutionPublicationExport(candidate, identity),
             inLocalMode: !response.headers.has(ProjectionFreshnessHttpHeader.ObservedAfterEpochMs),
-          }, response.headers, cameAtMs);
+          }, response.headers, cameAt);
         } catch (cause: unknown) {
           throw new ProcessExecutionProtocolError(
             "complete execution publication violates the public contract",
