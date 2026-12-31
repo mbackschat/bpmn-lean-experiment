@@ -55,6 +55,15 @@ function Waiting({ entry, openInstance }: Opening & Readonly<{ entry: PublicWait
   );
 }
 
+/** The named steps as one reads them: `a`, `a and b`, or with further runs `a, b, c and 2 other runs of steps`. */
+function Names({ steps, more }: Readonly<{ steps: readonly PublicAwaitedStep[]; more: number }>) {
+  return steps.map((step, index) => (
+    <Fragment key={JSON.stringify([step.occurrence.processInstanceId, step.occurrence.elementId])}>
+      {index === 0 ? null : more === 0 && index === steps.length - 1 ? " and " : ", "}<StepName step={step} />
+    </Fragment>
+  )).concat(more === 0 ? [] : [<Fragment key="more">{more === 1 ? " and 1 other run of a step" : ` and ${more} other runs of steps`}</Fragment>]);
+}
+
 /**
  * What a step waits for and what can be done; `standstillPage` names the page that tells whether messages and new starts stand
  * still. Cancel Process is no way out while Signals are not delivered: the engine does not confirm it until they are.
@@ -116,13 +125,4 @@ function Instance({ instance: { processInstanceId, definition: { processId, vers
 
 function StepName({ step: { occurrence, stepName } }: Readonly<{ step: PublicAwaitedStep }>) {
   return stepName === undefined ? <code>{occurrence.elementId}</code> : <>“{stepName}”</>;
-}
-
-/** The named steps as one reads them: `a`, `a and b`, or with further runs `a, b, c and 2 other runs of steps`. */
-function Names({ steps, more }: Readonly<{ steps: readonly PublicAwaitedStep[]; more: number }>) {
-  return steps.map((step, index) => (
-    <Fragment key={JSON.stringify([step.occurrence.processInstanceId, step.occurrence.elementId])}>
-      {index === 0 ? null : more === 0 && index === steps.length - 1 ? " and " : ", "}<StepName step={step} />
-    </Fragment>
-  )).concat(more === 0 ? [] : [<Fragment key="more">{more === 1 ? " and 1 other run of a step" : ` and ${more} other runs of steps`}</Fragment>]);
 }
