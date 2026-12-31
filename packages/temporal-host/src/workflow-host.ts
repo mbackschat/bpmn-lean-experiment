@@ -217,7 +217,7 @@ import { distinctAddresses, registrationSupersededCode, type RegistrationRefusal
 import { packMessageScan, packReceivers } from "./population-scan.js";
 import type { TaskObservation } from "./process-port.js";
 import { initialCursor, openLog, readPage } from "./publication.js";
-import { waitingTimers } from "./waiting-timers.js";
+import { takenAway, timersBefore, waitingTimers, type TimerArrival } from "./waiting-timers.js";
 import { internStrings } from "./wire-codec.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
@@ -1071,11 +1071,14 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
         return continueAsNew<(next: RunProcessArgs) => Promise<ProcessResult>>(successor(instance));
       }
     }
-    const goesOn = (): boolean => madeUp.some() && held.emits.length === 0;
-    await condition(() => arrivals.length > 0 || goesOn() || commits !== reconciled || halt !== null || offerDue() ||
+    const ready = (): TimerArrival | null => instance === null ? null : madeUp.ready(instance.view, holds, held.emits.length > 0);
+    await condition(() => arrivals.length > 0 || ready() !== null || commits !== reconciled || halt !== null || offerDue() ||
       (draining ? effects.size === 0 : rolloverDue()));
-    const waited = arrivals.length === 0 && goesOn() ? madeUp.next() : null;
-    if (waited !== null) arrivals.push(waited);
+    const waited = arrivals.length === 0 ? ready() : null;
+    if (waited !== null) {
+      madeUp.goes(waited);
+      arrivals.push(waited);
+    }
     while (mayApply()) {
       await ownEntry();
       if (!mayApply()) break;
@@ -1083,12 +1086,18 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       if (arrival === undefined || instance === null) break;
       const wait = awaited(instance.view, arrival);
       let judged: Judged<S> | null = null;
-      if (wait !== null && arrival.kind === ArrivalKind.Timer && held.emits.length > 0 && madeUp.isOverdue(arrival.key)) {
-        judged = judgeArrival(arrival, wait);
-        // It stays among the host's Timers, so it is not set again, and goes with its wait. A Run that may end does not wait for it.
-        if (judged.committed && judged.carry.emits.length > held.emits.length) {
-          madeUp.waits(arrival);
-          continue;
+      if (wait !== null && arrival.kind === ArrivalKind.Timer) {
+        const before = timersBefore(instance.view, holds, arrival.key);
+        const makesUp = held.emits.length > 0 && madeUp.isOverdue(arrival.key);
+        if (makesUp || before.length > 0) judged = judgeArrival(arrival, wait);
+        if (judged?.committed === true) {
+          const settlement = makesUp && judged.carry.emits.length > held.emits.length;
+          const behind = takenAway(before, judged.view);
+          // It stays among the host's Timers, so it is not set again, and goes with its wait. A Run that may end does not wait for it.
+          if (settlement || behind.length > 0) {
+            madeUp.waits(arrival, { settlement, behind });
+            continue;
+          }
         }
       }
       taken += 1;
