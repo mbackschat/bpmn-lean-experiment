@@ -21,6 +21,11 @@ export class PendingVersions {
     return this.#find(processId, version) !== undefined;
   }
 
+  /** Whether a version of one of `processIds` is no longer pending in `now`. */
+  hasEnded(processIds: readonly string[], now: PendingVersions): boolean {
+    return this.#versions.some(({ processId, version }) => version !== null && processIds.includes(processId) && !now.has(processId, version));
+  }
+
   /** Why the engine did not take a pending version when it was last asked. */
   refusal(processId: string, version: number): CallRefusal | null {
     return this.#find(processId, version)?.refusal ?? null;

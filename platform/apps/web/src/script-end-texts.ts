@@ -25,7 +25,7 @@ export function scriptFailureText(failure: ScriptFailure | undefined): string {
 }
 
 const values = "The script is given the values that its step began with, so changing a variable now does not help.";
-const newStart = "cancel the Process instance under Operations, Process instances, correct the model, deploy it and start again.";
+const newStart = "cancel the Process instance under Operations, Process instances, correct the model and deploy it, then every process of another file that calls it, and start again.";
 
 /** What `attempt`, the one operation there is, does to a Script's step, and what is left when it does not help. */
 export function scriptAttemptText(attempt: "Retry" | "One more attempt"): string {

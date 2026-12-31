@@ -446,7 +446,7 @@ test("a process says first how many still use an older version and what that mea
   });
   assert.match(text, /^Calls between processes\nProcesses that call it\n1 process still uses an older version of Check\.\nCheck version 3 is deployed\. Order version 4 still calls Check version 2, even for instances started tomorrow\. Deploy a new version of Order to use version 3\. Existing instances of Order, and starts that name version 4, keep version 2\.\nDeploying Order again would change now:\nCheck: version 3 instead of version 2\n/u);
   assert.match(text, /This process calls the newest version:\nReturn version 1 →calls Check version 3\n/u);
-  assert.match(text, /Older versions that call it\nOnly starts that name one of these versions use it\.\nOrder version 3 calls Check version 1\n7 more older versions are not listed\./u);
+  assert.match(text, /Older versions that call it\nInstances of these versions that still run use it, and so do starts that name one of them\.\nOrder version 3 calls Check version 1\n7 more older versions are not listed\./u);
   assert.match(text, /Instances that wait inside a calling process are not reached from here\. Open the calling process\./u);
 });
 
@@ -509,7 +509,7 @@ test("a chain is told as its present way, with what is available and the files t
 test("an older version gives no advice, a waiting one says for what it waits, and an unknown called version says so", () => {
   const calls = { ...all({ caller: process("Check", 3), path: [{ processId: "Score", version: 1, upload: null }], available: 2 }), changes: all({ processId: "Score", from: [1], to: [2] }), steps: steps(step("Check")) };
   const older = callsText({ numbers: [{ processId: "Check", version: 3, newest: 5 }], calls });
-  assert.match(older, /A newer version of Check is deployed\. Only starts that name version 3 use this one/u);
+  assert.match(older, /A newer version of Check is deployed\. Only instances of version 3 that still run and starts that name it use this one/u);
   assert.match(older, /Score version 1 \(this platform does not know this version\)/u);
   assert.doesNotMatch(older, /Deploy/u);
   assert.doesNotMatch(callsText({ numbers: [{ processId: "Check", version: 3, newest: 5 }, { processId: "Util", version: 1, newest: 1 }], calls }), /Deploy/u, "a neighbour in force changes nothing");

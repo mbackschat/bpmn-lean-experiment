@@ -61,7 +61,7 @@ export async function registerInVersionOrder(
     const declared = waiting.declaredBy(processId, version);
     const by = version < newest ? { processId, file: { processId, version: newest } } : await definitions.replacingFile(definition, declared);
     if (by !== null) {
-      await record(definition, await answerOfPassed(engine, ask, definition, by));
+      await record(definition, await answerOfPassed(engine, ask, definition, declared, by));
       continue;
     }
     try {
@@ -78,7 +78,7 @@ export async function registerInVersionOrder(
   for (const [version, { definition }] of kept) {
     if (version > newest) continue;
     kept.delete(version);
-    await record(definition, await answerOfPassed(engine, ask, definition, { processId, file: { processId, version: newest } }));
+    await record(definition, await answerOfPassed(engine, ask, definition, [processId], { processId, file: { processId, version: newest } }));
   }
   const left = new Map<number, DefinitionCallsUnfitError>();
   for (const [version, { definition, error }] of kept) {
@@ -107,9 +107,9 @@ function withHeldBack({ code, evidence }: CallRefusal, called: readonly string[]
 
 /** What to record for a version that the later registered one `by` passed: the engine's own answer where it has one, as after a lost one. */
 async function answerOfPassed(
-  engine: RegistrationOrderOwners["engine"], ask: RegistrationOrderOwners["ask"], definition: DefinitionMetadata, by: StoredFileProcess,
+  engine: RegistrationOrderOwners["engine"], ask: RegistrationOrderOwners["ask"], definition: DefinitionMetadata, declared: readonly string[], by: StoredFileProcess,
 ): Promise<EngineAnswer> {
   const { processId, version, semanticProfile, sourceOverlay, source } = definition;
   const recorded = await engine.recordedVersion({ processId, version, semanticProfile, sourceOverlay, sourceSha256: source.sha256 }, Date.now() + recordAskedMs);
-  return recorded === null ? { registration: { state: "refused", code: versionReplacedCode, evidence: replacedByWords(processId, by) }, registered: null } : await ask(definition);
+  return recorded === null ? { registration: { state: "refused", code: versionReplacedCode, evidence: replacedByWords(processId, declared, by) }, registered: null } : await ask(definition);
 }

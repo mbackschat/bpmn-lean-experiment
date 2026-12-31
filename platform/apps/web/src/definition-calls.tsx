@@ -142,7 +142,7 @@ function CalledVersions({ answer: { numbers }, calls }: Readonly<{ answer: Defin
       <h3>What this version calls</h3>
       {[...passed.values()].map((caller) => (
         <p key={caller.processId}>
-          A newer version of <code>{caller.processId}</code> is deployed. Only starts that name version {caller.version} use this one, and what it calls stays as it is.
+          A newer version of <code>{caller.processId}</code> is deployed. Only instances of version {caller.version} that still run and starts that name it use this one, and what it calls stays as it is.
         </p>
       ))}
       {behind !== undefined ? <><Effect {...behind} steps={calls.steps} />{calls.steps.cycle === null ? <Update caller={behind.caller} update={calls} /> : null}</>
@@ -268,7 +268,7 @@ function OlderCallers({ callers: { listed, more } }: Readonly<{ callers: Readonl
   return (
     <>
       <h3>Older versions that call it</h3>
-      <p>Only starts that name one of these versions use it.</p>
+      <p>Instances of these versions that still run use it, and so do starts that name one of them.</p>
       <ul className={styles.entries}>
         {listed.map(({ caller, called }) => <li key={keyOf(caller)}><Version of={caller} /> calls {listOf(called.map((one) => <Version of={one} />))}</li>)}
       </ul>

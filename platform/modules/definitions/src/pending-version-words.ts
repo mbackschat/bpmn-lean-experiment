@@ -35,10 +35,13 @@ export function pendingVersionWords({ definition, cause }: DefinitionVersionPend
 const isForOperator = (cause: unknown): boolean => (cause instanceof DiagnosedFailure && cause.diagnosis === FailureDiagnosis.EnginePopulationGone) ||
   cause instanceof DefinitionRegistrationUndecidedError || cause instanceof DefinitionArtifactIntegrityError || cause instanceof PendingVersionUnreadableError;
 
-/** Why a pending version of `processId` came into use no more: which later file brought one of its processes into force. */
-export function replacedByWords(processId: string, { processId: name, file }: StoredFileProcess): string {
-  const later = `Version ${String(file.version)} of \`${file.processId}\``;
-  return file.processId === processId ? `${later}, which was sent later, is in use already.` : `${later}, which was sent later and contains \`${name}\`, is in use already.`;
+/**
+ * Why a pending version of `processId` came into use no more: which later file brought one of its processes into force. That ends the
+ * whole file, so one with other processes besides is told how to use those without putting the replaced one back.
+ */
+export function replacedByWords(processId: string, declared: readonly string[], { processId: name, file }: StoredFileProcess): string {
+  const later = `Version ${String(file.version)} of \`${file.processId}\`, which was sent later${file.processId === name ? "" : ` and contains \`${name}\``}, is in use already.`;
+  return file.processId === processId || declared.length < 2 ? later : `${later} To use the other processes of this file, send it again without \`${name}\`.`;
 }
 
 /** A version of a called process that no caller waits for, since the engine refused it for its own calls. */

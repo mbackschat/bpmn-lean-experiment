@@ -490,6 +490,42 @@ test("without an older version such a caller is taken instead of being refused, 
   assert.deepEqual(asked, ["Check/1", "Order/1", "Shop/1"]);
 });
 
+test("a caller is taken with an earlier version whose reason ended, while the reason of the latest one stands", async () => {
+  const { deploy, deployment, failing, down } = platform();
+  for (const called of ["Check", "Score"]) {
+    failing.set(called, [down, down]);
+    await deploy(file({ id: called }), standardReading);
+  }
+  for (const called of ["Check", "Score"]) assert.equal((await deploy(file({ id: "Order", calls: [called] })))[0], 409);
+  await deployment.reconcileAll({ reportFailure: () => undefined });
+  assert.equal((await deploy(file({ id: "Check" })))[0], 201);
+  assert.deepEqual(await deploy(file({ id: "Shop", calls: ["Order"] })), [201, "Shop version 1 calls Order version 1"]);
+});
+
+test("a version that the engine takes after its sender's caller stopped waiting is not told as held back beside the call of it", async () => {
+  const { deploy, answer, definitions } = await heldBack(true);
+  assert.equal((await deploy(file({ id: "Score" })))[0], 201);
+  const before = await definitions.pendingProcesses();
+  definitions.pendingProcesses = async () => before;
+  assert.deepEqual((await answer(file({ id: "Order", calls: ["Check"] }))).notices, [{ code: "platform.calls", element: "Order version 1", detail: "Check version 2" }]);
+});
+
+test("a lost version brought back under its number puts no version that waits into use", async () => {
+  const first = platform();
+  await first.deploy(file({ id: "Check" }));
+  const order = file({ id: "Order", calls: ["Check"] });
+  await first.deploy(order);
+  const { deploy, deployment, failing, down, asked, state } = platform(first.host);
+  failing.set("Score", [down, down]);
+  await deploy(file({ id: "Score" }), standardReading);
+  assert.equal((await deploy(file({ id: "Check", calls: ["Score"] })))[0], 409);
+  await deployment.reconcileAll({ reportFailure: () => undefined });
+  assert.equal((await deploy(file({ id: "Score" })))[0], 201);
+  asked.length = 0;
+  const { status } = await deployment.deploy({ bytes: order, decisionFiles: [], sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined, asVersion: 1 });
+  assert.deepEqual([status, asked, await state("Check", 2)], ["deployed", ["Order/1"], null]);
+});
+
 test("a caller that waits behind a version which only an operator can help is told that", async () => {
   const { deploy, failing } = platform();
   const gone = (): never => { throw new DiagnosedFailure(FailureDiagnosis.EnginePopulationGone); };
@@ -512,6 +548,18 @@ test("a version held back ends once a file sent later has brought one of its pro
   const page = await calls("Check", 1);
   assert.deepEqual([page.state, page.refusal], ["refused", { code: versionReplacedCode, evidence }]);
   assert.deepEqual(await deploy(file({ id: "Shop", calls: ["Check"] })), [201, "Shop version 1 calls Check version 1 (your upload 1 of Bundle)"]);
+});
+
+test("a file of several processes that ends since one of them was replaced says how to use the others", async () => {
+  const { deploy, deployment, failing, down, state } = platform();
+  failing.set("Score", [down, down]);
+  await deploy(file({ id: "Score" }), standardReading);
+  assert.equal((await deploy(file({ id: "Bundle", calls: ["Score"] }, { id: "Check" })))[0], 409);
+  await deployment.reconcileAll({ reportFailure: () => undefined });
+  assert.equal((await deploy(file({ id: "Check" })))[0], 201);
+  assert.equal((await deploy(file({ id: "Score" })))[0], 201);
+  await deployment.reconcileAll(unreported);
+  assert.deepEqual(await state("Bundle", 1), replaced("Version 1 of `Check`, which was sent later, is in use already. To use the other processes of this file, send it again without `Check`."));
 });
 
 test("a file sent earlier with one of its processes ends no version held back", async () => {

@@ -233,8 +233,9 @@ export const definitionMessageNameTakenCode = "deployment.messageStartName";
 /** The code of a registration in whose reading of the called processes another file was deployed each time. */
 export { engineCalledOvertakenCode as definitionCalledOvertakenCode } from "@bpmn-lean/engine-api";
 
-/** How many deployments an engine takes in all, by its own numbers, and the code of every registration after the last. */
 export { engineCallersWithin as instanceCallersWithin } from "@bpmn-lean/engine-api";
+
+/** How many deployments an engine takes in all, by its own numbers, and the code of every registration after the last. */
 export { engineDeploymentCapacity, engineDeploymentCapacityCode as definitionDeploymentsFullCode } from "@bpmn-lean/engine-api";
 
 /** The code of an undecided registration whose population another version of the project made. */
