@@ -84,6 +84,20 @@ test("an instance whose stored identity is damaged is counted in every list and 
   assert.deepEqual(await listed(), [2, ["a"]]);
 });
 
+test("a record that is damaged after the list was shown refuses the release by its name, and the others are released then", async () => {
+  for (const isLate of [false, true]) {
+    const { service, store, engine, release } = await platform();
+    assert.equal((await service.list()).reading.instances.length, 2);
+    if (isLate) engine.meanwhile = async () => { await store.contradict("b"); };
+    else await store.contradict("b");
+    assert.deepEqual(await release(["a", "b"]), changed(["b", "unreadable"]), isLate ? "while the engine is asked" : "before the click");
+    assert.deepEqual((await store.stored("a")).slice(0, 2), ["active", undefined]);
+    const { reading, failures } = await service.list();
+    assert.deepEqual([reading.instances.length, failures.map((error) => error instanceof DiagnosedFailure && error.processInstanceId)], [1, ["b"]], "the log names it");
+    assert.equal((await release(["a"], { id: releaseId(2) })).kind, "released");
+  }
+});
+
 test("a release asks the engine for each instance between two looks, and the same request again is answered without asking", async () => {
   const { engine, release, store, at } = await platform();
   const released = { kind: "released", recordedAtEpochMs: at.now };

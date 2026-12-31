@@ -86,7 +86,7 @@ export async function exerciseUnknownInstances(store: InstanceReleaseStore): Pro
   assert.deepEqual(unreadable.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId]), [[FailureDiagnosis.InstanceIdentityUnreadable, "searched"]]);
 }
 
-/** What the list offers can be released: an instance whose record a release could not read is counted and told, and the others go. */
+/** What the list offers can be released: an instance whose record a release could not read is counted and told, refuses a release that names it, and the others go. */
 export async function exerciseContradictedInstance(store: InstanceReleaseStore): Promise<void> {
   const { repository } = store;
   const now = await store.now();
@@ -96,7 +96,9 @@ export async function exerciseContradictedInstance(store: InstanceReleaseStore):
     await store.unknown(id, now - 2 * hour, null);
   }
   await store.contradict("b");
-  await assert.rejects(repository.held(["b"]));
+  assert.deepEqual([...(await repository.held(["b"])).readings], [["b", { kind: "unreadable" }]]);
+  assert.deepEqual(await repository.release(write(["a", "b", "c"])), { kind: "refused", refused: { reason: "unknownInstancesChanged", changed: [{ processInstanceId: "b", why: "unreadable" }] } });
+  assert.deepEqual([await repository.stored(releaseId(1)), (await repository.read(day)).unknown], [null, 3], "nothing is released together with one that cannot be read");
   const { unknown, instances, unreadable } = await repository.read(day);
   const offered = instances.map(({ instance }) => instance.processInstanceId);
   assert.deepEqual([unknown, offered, unreadable.map(({ diagnosis, processInstanceId }) => [diagnosis, processInstanceId])],
@@ -197,8 +199,10 @@ export async function exerciseRelease(store: InstanceReleaseStore): Promise<void
     [2, [named("other", 2)], [[FailureDiagnosis.InstanceRecordDamaged, "read"]]], "a damaged record hides itself alone");
   await store.unknown("beside", now - 2 * hour, null);
   const besideNow = await store.stored("beside");
-  await assert.rejects(repository.release(write(["beside", "read"], { releaseId: releaseId(2) })));
-  assert.deepEqual([await repository.stored(releaseId(2)), await store.stored("beside")], [null, besideNow], "nothing is released together with one that cannot be read");
+  assert.deepEqual(await repository.release(write(["beside", "read"], { releaseId: releaseId(2) })), {
+    kind: "refused", refused: { reason: "unknownInstancesChanged", changed: [{ processInstanceId: "read", why: "released" }] },
+  }, "what has become of it is told also where its record cannot be read");
+  assert.deepEqual([await repository.stored(releaseId(2)), await store.stored("beside")], [null, besideNow]);
   await store.watch("read", now, now);
   assert.ok((await repository.dueReleased(10)).includes("read"), "the engine is still asked for it");
   assert.equal((await repository.release(write(["beside"], { releaseId: releaseId(2) }))).kind, "released");

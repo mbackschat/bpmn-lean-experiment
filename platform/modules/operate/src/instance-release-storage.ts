@@ -21,6 +21,32 @@ export function heldKind(
 /** What a release takes over of an instance from the store's row. */
 export type HeldRegistration = Readonly<{ registration: OperateProcessRegistration; headRevision: number }>;
 
+/** How an instance stands, and what a release takes over of one that is unknown. */
+export type HeldInstance = Readonly<{ reading: InstanceEndReading; held: HeldRegistration | null }>;
+
+/** One whose record is damaged is told as that, so that a release that names it can be refused with its name. What it became stays told where it is known. */
+export function heldInstance(kind: () => InstanceEndReading, readHeld: () => HeldRegistration): HeldInstance {
+  try {
+    const reading = kind();
+    return { reading, held: reading.kind === "unknown" ? readHeld() : null };
+  } catch (cause: unknown) {
+    if (!isDamage(cause)) throw cause;
+    return { reading: { kind: "unreadable" }, held: null };
+  }
+}
+
+/** The instances of a release that nothing refuses. */
+export function unknownInstances(rows: Iterable<HeldInstance>): (HeldRegistration & Readonly<{ reading: Extract<InstanceEndReading, { kind: "unknown" }> }>)[] {
+  return [...rows].map(({ reading, held }) => {
+    if (reading.kind !== "unknown" || held === null) throw new Error("a release goes on with an instance that is not unknown");
+    return { ...held, reading };
+  });
+}
+
+function isDamage(cause: unknown): boolean {
+  return cause instanceof ProcessInstanceStoredValueError || cause instanceof UndecodableValueError;
+}
+
 /**
  * The instances of `rows`, each judged by the decoder `readHeld` that a release reads it with. What a release could not read would keep all
  * that are named beside it from being released, so it leaves out only its own instance here.
@@ -37,7 +63,7 @@ export function readUnknownInstances<Stored extends Row>(
         unknownSinceEpochMs: time(row.unknown_since_epoch_ms), lastReadAtEpochMs: row.last_read_at_epoch_ms === null ? null : time(row.last_read_at_epoch_ms),
       });
     } catch (cause: unknown) {
-      if (!(cause instanceof ProcessInstanceStoredValueError || cause instanceof UndecodableValueError)) throw cause;
+      if (!isDamage(cause)) throw cause;
       unreadable.push(new DiagnosedFailure(FailureDiagnosis.InstanceIdentityUnreadable, { processInstanceId, cause }));
     }
   }

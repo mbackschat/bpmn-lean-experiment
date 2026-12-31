@@ -9,9 +9,9 @@ import { readStoredContribution } from "./flow-node-occurrence-storage.js";
 import { namedInstanceSql, readHistoryInstances, readNamedInstances } from "./history-instances.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { byVersion, readingNotedWithinMs, refusedRelease, releasedAskedAgainMs, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
-import type { InstanceEndReading, InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
-import { heldKind, readReleaseAudit, readReleaseRow, readReleases, readUnknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
-import type { HeldRegistration } from "./instance-release-storage.js";
+import type { InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
+import { heldInstance, heldKind, readReleaseAudit, readReleaseRow, readReleases, readUnknownInstances, unknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
+import type { HeldInstance, HeldRegistration } from "./instance-release-storage.js";
 import { lockEnginePopulation } from "./postgresql-engine-population-repository.js";
 import { loseFlowNodeOccurrences } from "./postgresql-flow-node-occurrence-recovery-storage.js";
 import { historyFaultsTable } from "./postgresql-instance-history-state.js";
@@ -142,8 +142,7 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
         return { kind: "stored", release: other };
       }
       // Whoever holds the totals of a version waits for no instance, and two releases take the versions in the same order.
-      for (const { registration, headRevision, reading } of [...rows.values()].toSorted((left, right) => byVersion(left.registration.instance, right.registration.instance))) {
-        if (reading.kind !== "unknown") throw new Error("a release goes on with an instance that is not unknown");
+      for (const { registration, headRevision, reading } of unknownInstances(rows.values()).toSorted((left, right) => byVersion(left.registration.instance, right.registration.instance))) {
         await this.#releaseInstance(session, registration, headRevision);
         await session.query({
           text: `
@@ -256,7 +255,6 @@ export class PostgresqlInstanceReleaseRepository implements InstanceReleaseRepos
 }
 
 type Reader = Pick<PostgresqlSession, "query">;
-type HeldRow = HeldRegistration & Readonly<{ reading: InstanceEndReading }>;
 
 /** What a release takes over of an instance from a row with `registrationSql` and `head_revision`. */
 function heldRegistration(row: PostgresqlRow): HeldRegistration {
@@ -277,7 +275,7 @@ async function lock(session: Reader, processInstanceIds: readonly string[]): Pro
   });
 }
 
-async function readHeld(session: Reader, processInstanceIds: readonly string[]): Promise<Readonly<{ nowEpochMs: number; rows: ReadonlyMap<string, HeldRow> }>> {
+async function readHeld(session: Reader, processInstanceIds: readonly string[]): Promise<Readonly<{ nowEpochMs: number; rows: ReadonlyMap<string, HeldInstance> }>> {
   const { rows: [clock] } = await session.query({ text: `SELECT ${nowSql}::text AS now_epoch_ms` });
   const { rows } = await session.query({
     text: `
@@ -289,14 +287,10 @@ async function readHeld(session: Reader, processInstanceIds: readonly string[]):
     `,
     values: [processInstanceIds.map(encodePostgresqlByteText)],
   });
-  return { nowEpochMs: whole(clock?.now_epoch_ms), rows: new Map(rows.map((row) => {
-    const held = heldRegistration(row);
-    const unknownSinceEpochMs = wholeOrNull(row.unknown_since_epoch_ms);
-    return [held.registration.instance.processInstanceId, {
-      ...held,
-      reading: heldKind({ isReleased: row.execution_status === ExecutionPublicationProjectionStatus.Released, hasStoredEnd: row.has_stored_end === true, unknownSinceEpochMs, lastReadAtEpochMs: wholeOrNull(row.last_read_at_epoch_ms) }),
-    }];
-  })) };
+  return { nowEpochMs: whole(clock?.now_epoch_ms), rows: new Map(rows.map((row) => [storedKey(row), heldInstance(() => heldKind({
+    isReleased: row.execution_status === ExecutionPublicationProjectionStatus.Released, hasStoredEnd: row.has_stored_end === true,
+    unknownSinceEpochMs: wholeOrNull(row.unknown_since_epoch_ms), lastReadAtEpochMs: wholeOrNull(row.last_read_at_epoch_ms),
+  }), () => heldRegistration(row))])) };
 }
 
 async function readStored(session: Reader, releaseId: string): Promise<StoredInstanceRelease | null> {

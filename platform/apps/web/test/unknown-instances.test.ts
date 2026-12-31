@@ -201,13 +201,16 @@ test("each answer to a release has its own sentence, and only one that never cam
   const done = await told({ releaseId, recordedAt: past, released: 2 });
   assert.match(done.message, /^2 Process instances released at .+\.$/u);
   assert.deepEqual([done.tone, done.resubmit], ["success", false]);
-  const changed = (...whys: readonly ("known" | "ended" | "released" | "tooRecent" | "unrecorded")[]) => refused({ reason: "unknownInstancesChanged", changed: whys.map((why, index) => ({ processInstanceId: String(index), why })) });
+  const changed = (...whys: readonly ("known" | "ended" | "released" | "tooRecent" | "unrecorded" | "unreadable")[]) => refused({ reason: "unknownInstancesChanged", changed: whys.map((why, index) => ({ processInstanceId: String(index), why })) });
   const again = "The list has been read again: please check it.";
   for (const [notice, message] of [
     [await changed("known", "known"), `Nothing was released. Temporal knows 2 of these instances again. ${again}`],
     [await changed("ended", "released"), `Nothing was released. The end of 1 of these instances is known by now. Somebody released 1 of these instances already. ${again}`],
     [await changed("tooRecent"), `Nothing was released. 1 of these instances is not missing for an hour yet. ${again}`],
     [await changed("unrecorded"), `Nothing was released. The platform has no record of 1 of these instances. ${again}`],
+    [await changed("unreadable"), `Nothing was released. What the platform stored of the Process instance 0 cannot be read, so it cannot be released. ${again}`],
+    [await changed("unreadable", "known", "unreadable"), `Nothing was released. What the platform stored of the Process instances 0 and 2 cannot be read, so they cannot be released. Temporal knows 1 of these instances again. ${again}`],
+    [await changed(...Array.from({ length: 5 }, () => "unreadable" as const)), `Nothing was released. What the platform stored of the Process instances 0, 1, 2, and 2 more cannot be read, so they cannot be released. ${again}`],
     [await refused({ reason: "populationNotConfirmed", population: "other" }), "Nothing was released. Temporal does not show the engine of this environment at the moment. The section about that engine tells what to check."],
     [await told(new IncidentOperationsApiError(503, "engineUnanswered", "")), "Nothing was released. Temporal did not answer for every instance. Try again in a moment."],
     [await told(new IncidentOperationsApiError(403, "forbidden", "")), "Nothing was released. You may not release instances. Ask someone who may operate them."],

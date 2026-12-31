@@ -834,7 +834,7 @@ The page offers to release every instance that is due when it is first shown, an
 - Temporal answers now that it does not know the instance. An answer that does not come releases nothing (503 `engineUnanswered`).
 - While Temporal shows an older state of the engine, the request confirms with `temporalPutBack: true` that Temporal was put back on purpose and that no other copy of it runs.
 
-Where one does not hold, the answer is 409 with `refused` and its reason: `unknownInstancesChanged` with each instance and why (`known`, `ended`, `released`, `tooRecent` or `unrecorded`), `populationNotConfirmed` with what the look showed, or `temporalStateOlder`. Of two operators who release the same instance, or an operator and an instance that Temporal knows again at the same moment, whoever writes first wins, and the other changes nothing.
+Where one does not hold, the answer is 409 with `refused` and its reason: `unknownInstancesChanged` with each instance and why (`known`, `ended`, `released`, `tooRecent`, `unrecorded` or `unreadable`), `populationNotConfirmed` with what the look showed, or `temporalStateOlder`. What is stored of an `unreadable` one is damaged, so it cannot be released; the page names it, the next list leaves it out, and the others can be released without it. Of two operators who release the same instance, or an operator and an instance that Temporal knows again at the same moment, whoever writes first wins, and the other changes nothing.
 
 A release is final for the platform and sends nothing to Temporal:
 

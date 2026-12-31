@@ -11,9 +11,9 @@ import { FlowNodeOccurrenceProjectionStatus, occurrenceIdentityFromRegistration,
 import { readHistoryInstances } from "./history-instances.js";
 import type { OperateProcessRegistration } from "./incident-contracts.js";
 import { readingNotedWithinMs, refusedRelease, releasedAskedAgainMs, releasedAskedEveryMs, releasedAskedForMs, unknownInstanceCause } from "./instance-release.js";
-import type { InstanceEndReading, InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
-import { heldKind, readReleaseAudit, readReleaseRow, readReleases, readUnknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
-import type { HeldRegistration } from "./instance-release-storage.js";
+import type { InstanceReleaseRepository, InstanceReleaseWrite, InstanceReleaseWritten, StoredInstanceRelease } from "./instance-release.js";
+import { heldInstance, heldKind, readReleaseAudit, readReleaseRow, readReleases, readUnknownInstances, unknownInstances, whole, wholeOrNull } from "./instance-release-storage.js";
+import type { HeldInstance, HeldRegistration } from "./instance-release-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 import { decodeRegistrationRow } from "./sqlite-process-instance-repository.js";
 import { sqliteStepStatisticsTables } from "./sqlite-step-statistics.js";
@@ -105,8 +105,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
       if (refused !== null) return { kind: "refused", refused };
       this.#database.prepare("INSERT INTO instance_releases VALUES (?, ?, ?, ?, ?, ?)")
         .run(releaseId, actorId, nowEpochMs, firstRunId, Number(request.temporalPutBack === true), request.processInstanceIds.length);
-      for (const { registration, headRevision, reading } of held.values()) {
-        if (reading.kind !== "unknown") throw new Error("a release goes on with an instance that is not unknown");
+      for (const { registration, headRevision, reading } of unknownInstances(held.values())) {
         this.#releaseInstance(registration, headRevision);
         this.#database.prepare("INSERT INTO released_instances VALUES (?, ?, ?, ?, ?, ?, NULL)").run(
           registration.instance.processInstanceId, releaseId, unknownInstanceCause(reading.unknownSinceEpochMs, reading.lastReadAtEpochMs, retentionMs),
@@ -182,7 +181,7 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
     };
   }
 
-  #held(processInstanceIds: readonly string[]): ReadonlyMap<string, HeldRegistration & Readonly<{ reading: InstanceEndReading }>> {
+  #held(processInstanceIds: readonly string[]): ReadonlyMap<string, HeldInstance> {
     const read = this.#database.prepare(`
       SELECT process.*, COALESCE(execution.head_revision, 0) AS head_revision, execution.status AS execution_status, ${hasStoredEndSql} IS TRUE AS has_stored_end,
         reading.unknown_since_epoch_ms, reading.read_at_epoch_ms
@@ -190,13 +189,10 @@ export class SqliteInstanceReleaseRepository implements InstanceReleaseRepositor
     `);
     return new Map(processInstanceIds.flatMap((id) => {
       const row = read.get(id);
-      return row === undefined ? [] : [[id, {
-        ...heldRegistration(row),
-        reading: heldKind({
-          isReleased: row.execution_status === ExecutionPublicationProjectionStatus.Released, hasStoredEnd: row.has_stored_end === 1,
-          unknownSinceEpochMs: wholeOrNull(row.unknown_since_epoch_ms), lastReadAtEpochMs: wholeOrNull(row.read_at_epoch_ms),
-        }),
-      }] as const];
+      return row === undefined ? [] : [[id, heldInstance(() => heldKind({
+        isReleased: row.execution_status === ExecutionPublicationProjectionStatus.Released, hasStoredEnd: row.has_stored_end === 1,
+        unknownSinceEpochMs: wholeOrNull(row.unknown_since_epoch_ms), lastReadAtEpochMs: wholeOrNull(row.read_at_epoch_ms),
+      }), () => heldRegistration(row))] as const];
     }));
   }
 
