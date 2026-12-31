@@ -236,12 +236,12 @@ test("an entry that something else of its task writes over is told by the defini
   const byParameter = { target: "Far", from: null };
   for (const { inside, told, left } of [
     { inside: twoOutputs(far + near), told: [], left: ["anna", "bert"] },
-    { inside: twoOutputs(far + near + copied("B", "Far")), told: [{ name: "A", by: [byB], hasOutputParameter: false }], left: ["bert", "bert"] },
+    { inside: twoOutputs(far + near + copied("B", "Far")), told: [{ name: "A", by: [byB] }], left: ["bert", "bert"] },
     { inside: twoOutputs(copied("B", "Far") + near + far), told: [], left: ["anna", "bert"] },
-    { inside: twoOutputs(far + copied("A", "Near") + near + copied("B", "Far")), told: [{ name: "A", by: [{ target: "Far", from: "B" }, { target: "Near", from: "B" }], hasOutputParameter: false }], left: ["bert", "bert"] },
-    { inside: twoOutputs(far + near, writes("Far", "fixed")), told: [{ name: "A", by: [byParameter], hasOutputParameter: true }], left: ["fixed", "bert"] },
+    { inside: twoOutputs(far + copied("A", "Near") + near + copied("B", "Far")), told: [{ name: "A", by: [{ target: "Far", from: "B" }, { target: "Near", from: "B" }] }], left: ["bert", "bert"] },
+    { inside: twoOutputs(far + near, writes("Far", "fixed")), told: [{ name: "A", by: [byParameter] }], left: ["fixed", "bert"] },
     { inside: twoOutputs(far + near, writes("Far", "${A}")), told: [], left: ["anna", "bert"] },
-    { inside: twoOutputs(far + near, writes("Far", "${B}")), told: [{ name: "A", by: [byParameter], hasOutputParameter: true }], left: ["bert", "bert"] },
+    { inside: twoOutputs(far + near, writes("Far", "${B}")), told: [{ name: "A", by: [byParameter] }], left: ["bert", "bert"] },
   ]) {
     const { tasks, open, complete, values } = await started(standard, followed(inside));
     assert.deepEqual(tasks[0]?.overwrittenEntries, told, inside);

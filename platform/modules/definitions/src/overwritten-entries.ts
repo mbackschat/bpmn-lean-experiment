@@ -15,13 +15,15 @@ export function overwrittenEntryNotices(tasks: readonly DefinitionUserTask[]): r
 }
 
 /**
- * Why a form of `catalog` cannot be used as it is, `null` where each field's value goes somewhere. A task with an output parameter is
- * told of by the notice alone.
+ * Why a form of `catalog` cannot be used as it is, `null` where the value of each field that every action shows goes somewhere. It is
+ * certainly lost otherwise, beside an output parameter too, since none computes with an entry (`mapping.expression`). A field that some
+ * action hides is judged by the projection (`keepsItsItem`), and what a parameter does to it is told by the notice alone.
  */
 export function lostFieldRefusal(catalog: HumanTaskCatalogV1 | null, tasks: readonly DefinitionUserTask[]): string | null {
   for (const { elementId, form } of catalog?.tasks ?? []) {
     const lost = tasks.find((task) => task.elementId === elementId)?.overwrittenEntries
-      .find(({ name, hasOutputParameter }) => !hasOutputParameter && form.fields.some(({ key }) => key === name));
+      .find(({ name }) => form.fields.some(({ key, visibleForActions }) => key === name &&
+        (visibleForActions === "all" || form.actions.every(({ id }) => visibleForActions.includes(id)))));
     if (lost !== undefined) {
       return `The form of User Task ${elementId} has the field ${lost.name}, and what a person enters there is lost, because ${writers(lost)}. ` +
         "Give the field one item of its own.";

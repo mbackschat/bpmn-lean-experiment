@@ -31,8 +31,6 @@ export type EngineOverwrittenEntry = Readonly<{
   name: string;
   /** What each copy went to and which entry is copied there last, `null` where an output parameter writes it. */
   by: readonly Readonly<{ target: string; from: string | null }>[];
-  /** Whether the task has an output parameter, whose expression could read the entry where the profile takes more than its plain name. */
-  hasOutputParameter: boolean;
 }>;
 
 type AssignmentFact = "assignee" | "candidateUsers" | "candidateGroups" | "formKey";
@@ -79,7 +77,6 @@ export function definitionUserTasks(program: Program): readonly EngineDefinition
 
 /** `lastInto` has the place in `outputs` of the last one into each target. */
 function overwrittenEntries(outputs: readonly Mapping[], lastInto: ReadonlyMap<string, number>): readonly EngineOverwrittenEntry[] {
-  const hasOutputParameter = outputs.some(({ dialect }) => dialect === MappingDialect.IoParameter);
   return [...new Set(outputs.flatMap(({ sources }) => sources))].flatMap((name) => {
     const copies = outputs.filter(({ sources }) => sources.includes(name));
     // An output parameter with the plain name of the entry in its expression has the same source as the copy.
@@ -89,7 +86,7 @@ function overwrittenEntries(outputs: readonly Mapping[], lastInto: ReadonlyMap<s
       const { dialect, sources } = outputs[lastInto.get(target)!]!;
       return { target, from: dialect === MappingDialect.IoParameter ? null : sources[0] ?? null };
     });
-    return [{ name, by, hasOutputParameter }];
+    return [{ name, by }];
   });
 }
 

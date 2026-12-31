@@ -60,21 +60,30 @@ test("a field that keeps one of its two items is taken without a word", async ()
   assert.deepEqual(result.notices, []);
 });
 
-test("where an output parameter writes over a field's item the form is taken with a notice, which the version tells later too", async () => {
-  // The amount is hidden for some actions, and the reference for none.
-  for (const [field, item] of [["approvedAmount", "Property_ApprovedAmount"], ["requestReference", "Property_RequestReference"]] as const) {
+test("a form with a field over whose item an output parameter writes is refused, unless the parameter passes the entry on", async () => {
+  const result = await platform().deploy(written("Property_RequestReference", "fixed"));
+  assert.equal(result.status, "rejected");
+  assert.match(result.diagnostics[0]?.evidence ?? "",
+    /has the field requestReference, .* is lost, because an output parameter of the task writes Property_RequestReference after it\. Give the field one item of its own\./u);
+  const passedOn = await platform().deploy(written("Property_RequestReference", "${requestReference}"));
+  assert.ok(passedOn.status === "deployed", JSON.stringify(passedOn.diagnostics));
+  assert.deepEqual(passedOn.notices, []);
+});
+
+test("a parameter that computes with an entry is refused by the engine, so an entry written over is certainly lost beside a parameter too", async () => {
+  const { diagnostics } = await platform().deploy(written("Property_RequestReference", "${requestReference.trim()}"));
+  assert.deepEqual(diagnostics.map(({ code }) => code), ["mapping.expression"]);
+});
+
+test("a field that some action hides and the chosen action are taken with a notice where a parameter writes over them, which the version tells later too", async () => {
+  for (const [entry, item] of [["approvedAmount", "Property_ApprovedAmount"], ["resolution", "Property_Resolution"]] as const) {
     const { deploy, service } = platform();
     const result = await deploy(written(item, "fixed"));
     assert.ok(result.status === "deployed", JSON.stringify(result.diagnostics));
-    const told = result.notices.filter(({ code }) => code === notKept);
-    assert.deepEqual(told, [{ code: notKept, element: "ReviewException",
-      detail: `what is entered for ${field} is not kept as such, because an output parameter of the task writes ${item} after it.` }]);
+    assert.deepEqual(result.notices, [{ code: notKept, element: "ReviewException",
+      detail: `what is entered for ${entry} is not kept as such, because an output parameter of the task writes ${item} after it.` }]);
     assert.deepEqual((await service.getNotices({ processId, version: 1 }))?.notices, result.notices);
   }
-  const reading = await platform().deploy(written("Property_RequestReference", "${requestReference}"));
-  assert.ok(reading.status === "deployed" && !reading.notices.some(({ code }) => code === notKept), "a parameter that writes the entry itself keeps it");
-  const computing = await platform().deploy(written("Property_RequestReference", "${requestReference.trim()}"));
-  assert.deepEqual(computing.diagnostics.map(({ code }) => code), ["mapping.expression"], "no parameter computes with an entry under this profile");
 });
 
 test("a lost version whose form is refused by now comes back under its number, can be opened, and tells what its form loses", async () => {
