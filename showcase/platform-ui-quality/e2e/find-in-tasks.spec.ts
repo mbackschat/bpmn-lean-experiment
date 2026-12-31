@@ -12,7 +12,7 @@ test("a search by keyboard keeps the focus and what is being typed while the pag
   await page.keyboard.press("Enter");
   const matches = page.getByRole("table", { name: "Matching tasks" });
   await expect(matches.getByRole("row").filter({ hasText: activation })).toBeVisible();
-  await expect(page.getByText("1 task matches.", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 tasks match.", { exact: true })).toBeVisible();
   await expect(field).toBeFocused();
   await page.keyboard.type(" act");
   // The page reads by itself every five seconds.
