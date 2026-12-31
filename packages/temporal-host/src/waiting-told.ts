@@ -58,6 +58,8 @@ export function toldWaiting({ view, holds, owes, timers, isOut, back }: Waiting)
     if (isHeldBack(key)) return [{ occurrence, dueMs: back.get(key)!, cause: WaitingCause.Calls }];
     const waitsFor = timers.waitsFor(view, holds, key);
     if (waitsFor === null || dueMs === null) return [];
+    const taker = waitsFor.takenBy === null ? null : awaited(view, { key: waitsFor.takenBy });
+    if (taker !== null) return [{ occurrence, dueMs, cause: WaitingCause.EarlierDates, follows: taker.id }];
     if (waitsFor.room) return calls.length === 0 ? [] : [{ occurrence, dueMs, cause: WaitingCause.Calls }];
     const [first] = waitsFor.behind;
     const follows = first === undefined ? null : awaited(view, { key: first });

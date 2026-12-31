@@ -321,7 +321,7 @@ export function CorrelatedMessagePublicationResult({
           return (
             <ResultFrame publication={publication} tone="rejected" title="The instance takes nothing now">
               <p>
-                No Process changed, and Process instance <code>{resolution.outcome.target.processInstanceId}</code> still waits for the Message. It has taken as much as the engine lets it take at one stretch. If it waits for a service too, it takes more once that service has answered: if that takes long, tell whoever runs the service. If it waits for no service, it takes more a moment later. Then send the Message with “New command”: the same command gets this answer again. The instance can be ended with Cancel Process on its page all the same.
+                No Process changed, and Process instance <code>{resolution.outcome.target.processInstanceId}</code> still waits for the Message. It has done as much as the engine lets it do at one stretch. If it waits for a service too, it takes more once that service has answered: if that takes long, tell whoever runs the service. If it waits for no service, it takes more a moment later. Then send the Message with “New command”: the same command gets this answer again. The instance can be ended with Cancel Process on its page all the same.
               </p>
             </ResultFrame>
           );

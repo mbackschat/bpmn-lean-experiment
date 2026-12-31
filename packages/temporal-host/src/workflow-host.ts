@@ -1141,9 +1141,18 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
           const behind = takenAway(before, judged.view);
           // It stays among the host's Timers, so it is not set again, and goes with its wait. A Run that may end does not wait for it.
           if (room || settlement || behind.length > 0) {
-            madeUp.waits(arrival, { room, settlement, behind });
+            madeUp.looked(arrival.key, instance.view, judged.view);
+            madeUp.waits(arrival, { room, settlement, behind, takenBy: null });
             continue;
           }
+        }
+        const takenBy = spent ? madeUp.takerOf(instance.view, holds, arrival.key, (earlier, its) => {
+          const fired = judgeArrival(earlier, its);
+          return fired.committed ? fired.view : null;
+        }) : null;
+        if (takenBy !== null) {
+          madeUp.waits(arrival, { room: false, settlement: false, behind: [], takenBy });
+          continue;
         }
       }
       taken += 1;

@@ -21,7 +21,7 @@ export enum EngineSignalFailureReason {
   KeyMissing = "keyMissing",
   KeyEmpty = "keyEmpty",
   KeyNotText = "keyNotText",
-  /** The receiver had taken as much as the engine lets an instance take at one stretch, and takes the next once a service it waits for has answered, or a moment later where it waits for none. */
+  /** The receiver had done as much as the engine lets an instance do at one stretch, and takes the next once a service it waits for has answered, or a moment later where it waits for none. */
   InstanceFull = "instanceFull",
   /** The new instance got no identity: it is too long, or an instance has it already. */
   NoIdentity = "noIdentity",
