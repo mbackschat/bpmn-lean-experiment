@@ -220,6 +220,7 @@ import { packMessageScan, packReceivers } from "./population-scan.js";
 import type { TaskObservation } from "./process-port.js";
 import { initialCursor, openLog, readPage } from "./publication.js";
 import { takenAway, waitingTimers, type TimerArrival } from "./waiting-timers.js";
+import { heldBack, toldWaiting, type HeldBack } from "./waiting-told.js";
 import { internStrings } from "./wire-codec.js";
 
 /** The kernel's status name for an instance that has not ended (`Kernel.InstanceStatus.statusName`). */
@@ -380,6 +381,10 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
    * it. Such a Run still ends, since each release starts one Activity and is refused past the Run's marks for callers (`WayIn.HoldRelease`).
    */
   const releases = new Set<string>();
+  /** The service steps that this Run leaves to the next one. */
+  let leftBack: HeldBack = new Map();
+  /** The Timers that wait. */
+  const madeUp = waitingTimers();
   const atWork = (key: string): boolean => effects.has(key) || holds.open.some(({ work }) => work.key === key);
   let log = openLog(args.kind === RunKind.Continue ? args.cursor : initialCursor);
   let halt: Halt | null = args.kind === RunKind.Continue ? args.halt : null;
@@ -477,11 +482,16 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   if (!startAnswered) condition(() => instance !== null && !answerOwed()).then(confirmStart, () => undefined);
   const scriptOf = (wait: WaitView): ScriptSource | null => port.scriptOf(program, wait);
   const isScript = (wait: WaitView): boolean => scriptOf(wait) !== null;
+  /** What the snapshot tells of the steps of an instance that goes on: the held ones, those that wait, and those without a slot. */
+  const toldSteps = (view: HostView): Pick<HostSnapshot, "holds" | "waitingSteps" | "lookAgainAtMs" | "slots"> => {
+    const { told, heldBack: waits } = toldWaiting({ view, holds, owes: held.emits.length > 0, timers: madeUp, isOut: (key) => effects.has(key), back: leftBack });
+    // A step that waits for the next Run needs no free slot.
+    return { holds: heldSteps(holds, view, isScript), ...told, slots: slotsOf(line, view, (key) => atWork(key) || waits(key), Date.now()) };
+  };
   setHandler(hostViewQuery, (from) => textPage({
     firstRunId: workflowInfo().firstExecutionRunId, startAnswered,
     revision: log.cursor.revision, view: instance === null ? null : snapshotView(instance.view), halt,
-    owed: over() ? owedSignals(held.emits) : null, holds: over() || instance === null ? [] : heldSteps(holds, instance.view, isScript),
-    slots: over() || instance === null ? { waiting: 0, givenBack: [] } : slotsOf(line, instance.view, atWork, Date.now()),
+    owed: over() ? owedSignals(held.emits) : null, ...(over() || instance === null ? { holds: [], slots: { waiting: 0, givenBack: [] } } : toldSteps(instance.view)),
   } satisfies HostSnapshot, from));
   setHandler(populationSignalQuery, (question) => instance === null || over()
     ? { instanceId: null, receivers: packReceivers([]), refusesVariables: false }
@@ -866,7 +876,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   };
   const timers = new Map<string, CancellationScope>();
   const arrivals: Arrival[] = [];
-  const madeUp = waitingTimers();
 
   /** The number of commits the work was last planned for; -1 when it must be planned again without one. */
   let reconciled = -1;
@@ -948,6 +957,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       releases.delete(key);
       perform(due.get(key)!, loan);
     }
+    // One that gave its slot back is told as such (`slotsOf`).
+    leftBack = draining ? heldBack(leftBack, instance.view, (key) => atWork(key) || releases.has(key) || (line.get(key)?.back ?? null) !== null, Date.now()) : new Map();
   };
 
   const ownerOf = (arrival: Arrival): Map<string, CancellationScope> => {

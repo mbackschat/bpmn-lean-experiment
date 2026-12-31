@@ -13,7 +13,7 @@ import type { RunProcessArgs } from "../src/protocol.ts";
 import { wireProgram } from "./fixtures/boundary-sequence.ts";
 import { firesAt } from "./fixtures/host-views.ts";
 import { hosted, reached, resolutionOf, waitsAt } from "./fixtures/hosted-population.ts";
-import { asyncBefore, flows, service, user } from "./fixtures/service-tasks.ts";
+import { asyncBefore, failingJob, flows, service, user } from "./fixtures/service-tasks.ts";
 import { TemporalStandIn, inOrder } from "./temporal-stand-in.ts";
 
 const load = (module: string): Promise<unknown> => import(new URL(`../dist/${module}.js`, import.meta.url).href);
@@ -22,7 +22,7 @@ const { kernelPort } = await load("kernel-port") as typeof import("../src/kernel
 const { populationPort } = await load("population-port") as typeof import("../src/population-port.ts");
 const { ProcessClient } = await load("client") as typeof import("../src/client.ts");
 const { NotTakenError } = await load("not-taken") as typeof import("../src/not-taken.ts");
-const { chainCapacity } = await load("capacity") as { chainCapacity: { callerWeightBytes: number; populationWeightBytes: number } };
+const { chainCapacity } = await load("capacity") as { chainCapacity: { runWeightBytes: number; callerWeightBytes: number; populationWeightBytes: number } };
 
 const durable = { scheduling: "durable", historyEventBudget: null } as unknown as HostConfig;
 const boundary = (id: string, on: string, when: string, interrupts: boolean): string =>
@@ -44,8 +44,8 @@ function full(which: "first" | "both"): void {
 }
 /** Puts the marks back after the test, and lets a next Run have its room again. */
 function marks(context: TestContext): { readonly back: () => void } {
-  const { callerWeightBytes, populationWeightBytes } = chainCapacity;
-  const back = (): void => { Object.assign(chainCapacity, { callerWeightBytes, populationWeightBytes }); };
+  const { runWeightBytes, callerWeightBytes, populationWeightBytes } = chainCapacity;
+  const back = (): void => { Object.assign(chainCapacity, { runWeightBytes, callerWeightBytes, populationWeightBytes }); };
   context.after(back);
   return { back };
 }
@@ -184,6 +184,59 @@ test("a deadline that withdraws the silent service of a full Run waits neither f
   assert.deepEqual([due("Tick"), waits("Late")], [2, false]);
   await until(31);
   assert.equal(waits("Late"), true);
+});
+
+test("what waits for the service of a full Run is told with that service, a service step too, which waits for no free slot", async (context) => {
+  const { back } = marks(context);
+  const { until, snapshot, send, goesOn, asked, temporal } = await open(await beside([boundary("Tick", "U", each("PT10S"), false), end("End2"), user("V"), service("T")].join(""),
+    ["Tick", "End2"], ["Split", "V"], ["V", "T"], ["T", "Join"]));
+  await until(1);
+  assert.equal("waitingSteps" in snapshot(), false);
+  const begun = temporal.now - 1_000;
+  await until(3);
+  // The Run has to go on in the next one, and is not full yet.
+  chainCapacity.runWeightBytes = 0;
+  assert.equal((await send(completing("V")) as CommandResult).outcome, "committed");
+  await until(5);
+  full("first");
+  await until(35);
+  const { waitingSteps, slots, lookAgainAtMs } = snapshot();
+  const occurrence = (elementId: string) => ({ processInstanceId: "I", elementId, activation: 1 });
+  assert.deepEqual(waitingSteps?.steps.map(({ occurrence: { elementId }, dueMs, cause }) => [elementId, Math.round((dueMs - begun) / 1_000), cause]), [["T", 3, "calls"], ["Tick", 20, "calls"]]);
+  assert.deepEqual([waitingSteps?.awaitedCalls, waitingSteps?.moreSteps, waitingSteps?.moreAwaitedCalls], [[occurrence("S")], 0, 0]);
+  assert.deepEqual([slots, lookAgainAtMs, asked.length], [{ waiting: 0, givenBack: [] }, undefined, 1]);
+  await goesOn(back);
+  assert.deepEqual(["waitingSteps" in snapshot(), asked.length], [false, 2], "the next Run asks the service of `T`");
+});
+
+test("a Timer, a job and a job that failed once are told with the very date that the state of the same moment gives them", async (context) => {
+  marks(context);
+  const { until, send, snapshot, temporal } = await open(await beside([boundary("Once", "U", after("PT20.007S"), false), end("End2"), user("V"), asyncBefore(user("Automatic")), failingJob("R3/PT30S")].join(""),
+    ["Once", "End2"], ["Split", "V"], ["V", "Automatic"], ["Automatic", "End2"], ["Split", "Check"]));
+  await until(2);
+  // Callers are still taken, so the job that `V` leads to opens in a Run whose Timers wait.
+  chainCapacity.populationWeightBytes = 0;
+  assert.equal((await send(completing("V")) as CommandResult).outcome, "committed");
+  await until(40);
+  const state = JSON.parse((temporal.peek("W", "observation", 0) as { readonly text: string }).text) as {
+    readonly openWaits: readonly { readonly id: { readonly elementId: string }; readonly detail: Readonly<Record<string, unknown>> }[] };
+  const dates = state.openWaits.flatMap(({ id: { elementId }, detail }) =>
+    detail["kind"] === "timer" ? [[elementId, detail["deadlineMs"]]] : detail["kind"] === "job" ? [[elementId, detail["dueMs"]]] : []);
+  assert.deepEqual(dates.map(([elementId]) => elementId).sort(), ["Automatic", "Check", "Once"]);
+  assert.deepEqual(snapshot().waitingSteps?.steps.map(({ occurrence: { elementId }, dueMs }) => [elementId, dueMs]).sort(), dates.sort());
+});
+
+test("a missed date that waits for Signals is told so, and a deadline behind it with the date that it follows", async () => {
+  const { awayUntil, until, snapshot } = await open(await beside([boundary("Tick", "U", each("PT1S"), false), throwing("Throw"), end("End2"), boundary("Deadline", "U", after("PT30S"), true)].join(""),
+    ["Tick", "Throw"], ["Throw", "End2"], ["Deadline", "Join"]), false);
+  await awayUntil(10);
+  await until(11);
+  const { waitingSteps, lookAgainAtMs } = snapshot();
+  const [first] = waitingSteps!.steps;
+  assert.deepEqual([first.occurrence.elementId, first.cause, waitingSteps!.steps.length, lookAgainAtMs], ["Tick", "earlierSignals", 1, first.dueMs + 60_000]);
+  await until(31);
+  assert.deepEqual(snapshot().waitingSteps?.steps.map(({ occurrence: { elementId }, ...step }) => [elementId, step.cause, "follows" in step ? step.follows.elementId : null]),
+    [["Tick", "earlierSignals", null], ["Deadline", "earlierDates", "Tick"]]);
 });
 
 test("the kernel judges a Timer that waits for the next Run once, whatever else the instance does", async (context) => {

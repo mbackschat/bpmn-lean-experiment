@@ -481,11 +481,11 @@ A step that is due does not always run at once. Each waiting step has a cause, a
 
 | `cause` | Why the step waits |
 |---|---|
-| `calls` | The engine has done nearly as much for the instance as it may without a fresh start, and cannot make that start while a step of the instance has not finished. What becomes due then waits, a Timer, an automatic step and the repeat of a failed step alike, until every unfinished step has finished. |
+| `calls` | The engine has done nearly as much for the instance as it may without a fresh start, and cannot make that start while a step of the instance has not finished. What becomes due then waits until every unfinished step has finished: service steps and Scripts first, and after some more work of the instance also Timers and automatic steps. A Timer that ends the wait for an unfinished step comes on its date. |
 | `earlierDates` | A Timer waits behind another that is due before it. `follows` names the open Timer step due first among those it waits behind. |
 | `earlierSignals` | The Signals that the instance sent earlier are delivered first. |
 
-A step is listed once it is a minute late, whatever it waits for. The engine tells it from the moment it waits; `engine-api` leaves out the less late ones, and counts none beyond the listed where it left one out.
+A step is listed once it is a minute late, whatever it waits for. The date of a Timer or a job is the one that the instance's state gives it; a service step or a Script is due since the engine first left it waiting, and the repeat of a failed one at the date of that repeat. The engine tells it from the moment it waits; `engine-api` leaves out the less late ones, and counts none beyond the listed where it left one out.
 
 That is no failure and there is no operation on it. The steps go on by themselves, except where dates never end, as in a loop that repeats a date already passed, which only Cancel Process ends. A wait for earlier dates or Signals can last long, as while the engine takes no Messages and new starts. Cancel Process is committed but not confirmed while the engine does not answer the instance's Signals, so the page does not offer it for `earlierSignals`.
 

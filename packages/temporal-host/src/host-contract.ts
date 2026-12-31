@@ -138,7 +138,9 @@ export type ToldHeldStep = HeldStep & { readonly script?: true };
 export enum WaitingCause {
   /**
    * The Run has done nearly as much as one Run may and cannot continue as a new one while an Activity of it is out. A step that
-   * waits so holds no other step up, or the deadline that would withdraw that Activity would wait for ever.
+   * waits so holds no other step up, or the deadline that would withdraw that Activity would wait for ever. So wait Timers and
+   * automatic steps, and the service steps and Scripts that the Run leaves to the next one, but not one that gave its slot back,
+   * which `HostSnapshot.slots` tells of.
    */
   Calls = "calls",
   /** A Timer waits behind another that is due before it. */
@@ -149,7 +151,8 @@ export enum WaitingCause {
 
 /**
  * What a Run tells of its steps that are due and wait, each from the moment it waits: a Query has no clock of its own, so who reads
- * the answer judges how late a step is. The steps and the calls are of one state, and telling them changes neither state nor command.
+ * the answer judges how late a step is. A service step is due since the Run first left it to the next one, the repeat of a failed
+ * step at its date, which may lie ahead. The steps and the calls are of one state, and telling them changes neither state nor command.
  */
 export interface WaitingSteps {
   /** The one due first first, at most 64. */
