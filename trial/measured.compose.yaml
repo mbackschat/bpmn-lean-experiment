@@ -1,0 +1,14 @@
+# PostgreSQL counts its statements, and Temporal its requests; both can be reached by the driver on this machine.
+services:
+  postgresql:
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track_planning=on"]
+  temporal:
+    command:
+      - >-
+        chown temporal:temporal /var/lib/temporal &&
+        exec su temporal -s /bin/sh -c
+        'exec temporal server start-dev --ip 0.0.0.0 --headless --metrics-port 9000
+        --db-filename /var/lib/temporal/temporal.db'
+    ports:
+      - "127.0.0.1:7233:7233"
+      - "127.0.0.1:9000:9000"

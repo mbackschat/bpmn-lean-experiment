@@ -1,0 +1,77 @@
+# Temporal 1.31.2, the server that the development server 1.8.1 has in it, with a PostgreSQL of its own instead of its SQLite file. So that only
+# the store differs, it has one history shard and the settings that the development server gives itself. A server as Temporal delivers it
+# answers 10 list requests a second for a Namespace and not 100.
+services:
+  temporal-postgresql:
+    image: postgres:18.4-bookworm@sha256:882236b897e39051d2368c5ccc6cda944904723506b2dfc97f2a8f5bc9afa382
+    command: ["postgres", "-c", "max_connections=300"]
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: temporal
+      POSTGRES_DB: postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U temporal"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  temporal-schema:
+    image: temporalio/admin-tools:1.31.2@sha256:dbc5fcd6ee8f0f4d808bf765af9a87dea9d8a283abfdcfbd2fc148496ba66107
+    environment:
+      SQL_PASSWORD: temporal
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        tool() { temporal-sql-tool --plugin postgres12 --ep temporal-postgresql -u temporal -p 5432 "$$@"; }
+        tool --db temporal create
+        tool --db temporal setup-schema -v 0.0
+        tool --db temporal update-schema -d /etc/temporal/schema/postgresql/v12/temporal/versioned
+        tool --db temporal_visibility create
+        tool --db temporal_visibility setup-schema -v 0.0
+        tool --db temporal_visibility update-schema -d /etc/temporal/schema/postgresql/v12/visibility/versioned
+    depends_on:
+      temporal-postgresql:
+        condition: service_healthy
+    restart: "no"
+
+  temporal:
+    image: temporalio/server:1.31.2@sha256:b5ecdb8282bededae2a10c36e8d862e27d0bc2d247fc73c5416025997ab4a1da
+    user: "1000:1000"
+    entrypoint: ["/etc/temporal/entrypoint.sh"]
+    command: ["start"]
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_SEEDS: temporal-postgresql
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: temporal
+      BIND_ON_IP: 0.0.0.0
+      NUM_HISTORY_SHARDS: "1"
+      PROMETHEUS_ENDPOINT: 0.0.0.0:9000
+      DYNAMIC_CONFIG_FILE_PATH: /etc/temporal/trial.yaml
+      LOG_LEVEL: warn
+    configs:
+      - source: trial-dynamic-config
+        target: /etc/temporal/trial.yaml
+    depends_on:
+      temporal-schema:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "7233"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+configs:
+  trial-dynamic-config:
+    content: |
+      frontend.namespaceRPS.visibility:
+        - value: 100
+      frontend.persistenceMaxQPS:
+        - value: 10000
+      history.persistenceMaxQPS:
+        - value: 45000
+      history.hostLevelCacheMaxSize:
+        - value: 8096
+      system.forceSearchAttributesCacheRefreshOnRead:
+        - value: true

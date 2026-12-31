@@ -1,0 +1,91 @@
+# Trial, never to land: why Temporal's list comes late beside many steps, with its shipped SQLite store, with SQLite's write-ahead log and with PostgreSQL.
+name: Trial changed lists 2
+
+on:
+  push:
+    branches:
+      - measure/changed-lists-2
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: ${{ matrix.side }} on ${{ matrix.store }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { side: changed, store: sqlite }
+          - { side: changed, store: wal }
+          - { side: changed, store: postgresql }
+          - { side: today, store: sqlite }
+          - { side: today, store: postgresql }
+    steps:
+      - name: Check out this branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out the release of today
+        if: matrix.side == 'today'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 67f3d86aa2ec56ab71cc0f08641408e7c0dd282f
+          path: today
+
+      - name: Say which distribution is measured
+        run: |
+          distribution="$GITHUB_WORKSPACE"
+          if [ "${{ matrix.side }}" = today ]; then distribution="$GITHUB_WORKSPACE/today"; fi
+          files="$distribution/compose.yaml:$GITHUB_WORKSPACE/trial/measured.compose.yaml"
+          if [ "${{ matrix.store }}" != sqlite ]; then files="$files:$GITHUB_WORKSPACE/trial/temporal-${{ matrix.store }}.compose.yaml"; fi
+          echo "COMPOSE_FILE=$files" >> "$GITHUB_ENV"
+          echo "DISTRIBUTION=$distribution" >> "$GITHUB_ENV"
+
+      - name: Resolve pinned toolchain versions
+        id: pins
+        run: |
+          eval "$(./scripts/pinned-toolchain.sh)"
+          printf 'node=%s\npnpm=%s\n' "$required_node_version" "$required_pnpm_version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: ${{ steps.pins.outputs.pnpm }}
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+
+      # The driver takes its steps at the engine itself, with the packages of the release it measures, so that the platform is told nothing of them.
+      - name: Build what the driver takes its steps with
+        run: |
+          cd "$DISTRIBUTION"
+          pnpm install --frozen-lockfile
+          ./scripts/pnpm.sh run build:engine-api
+
+      - name: Build and start the evaluation distribution as the README says
+        run: |
+          docker compose build
+          docker compose up --no-build --wait temporal
+          docker compose exec -T temporal sh -c 'cat /proc/mounts' | grep -E " (/|/var/lib/temporal) " || true
+          for attempt in 1 2 3 4 5; do
+            if docker compose run --rm --no-deps bpmn-worker initialize-fresh-namespace --retention-seconds 604800; then break; fi
+            if [ "$attempt" = 5 ]; then docker compose logs --no-color --tail 40 temporal; exit 1; fi
+            sleep 5
+          done
+          sleep 15
+          docker compose up --no-build --wait
+
+      - name: Measure
+        run: node trial/changed-lists.ts ${{ matrix.side }} ${{ matrix.store }}
+
+      - name: Show what the services said last
+        if: always()
+        run: |
+          docker compose ps --all
+          docker compose logs --no-color --no-log-prefix platform-recovery-worker | grep -v '"event":"trial' | tail -n 25 | cut -c1-700
+          docker compose logs --no-color --no-log-prefix temporal | grep -iE '"level":"(warn|error)"|level=(WARN|ERROR)' | sed -E 's/"ts":"[^"]*"//; s/time=[^ ]*//' | cut -c1-160 | sort | uniq -c | sort -rn | head -n 30
+          docker compose logs --no-color --tail 15 platform-api bpmn-worker | cut -c1-1500
