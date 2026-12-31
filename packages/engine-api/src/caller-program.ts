@@ -33,6 +33,9 @@ export const calledProcessMissingCode = "work.call.calledProcessMissing";
 /** The kernel's refusal of a program in which a called process calls the deploying one again. */
 const rootProcessCalledCode = "work.call.rootProcess";
 
+/** The kernel's refusal of a Business Rule Task in a copy, whose decision tables stay with the deployment it came from. */
+const ruleOfCopyCode = "work.rule.acrossDeployments";
+
 /** The keys of the processes that the program of a document names and does not contain, each once. */
 export const calledElsewhere = (program: JsonValue): readonly string[] => [...new Set(openCalls(program as KernelJson).map(({ key }) => key))];
 /** The keys of the processes that a document's deployment gives a version to, its own first. */
@@ -230,6 +233,13 @@ export function toldOfCopies<Told extends Readonly<{ code: string; element: stri
       const way = wayTo(process).map(names).reduce((path, next) => `${path}, which calls ${next}`);
       return { ...diagnostic, element: null, evidence: `\`${root}\` calls ${way}, and \`${process.key}\` calls \`${root}\`. ` +
         `The engine cannot run a process that is called again by a process it calls, also when an older version of \`${root}\` is meant. Remove one of the calls.` };
+    }
+    if (diagnostic.code === ruleOfCopyCode) {
+      const way = wayTo(process);
+      const together = new Intl.ListFormat("en").format([root, ...way.map(({ key }) => key)].map((key) => `\`${key}\``));
+      return { ...diagnostic, element: null, evidence: `\`${root}\` calls ${way.map(names).reduce((path, next) => `${path}, which calls ${next}`)}. ` +
+        `The Business Rule Task ${author} in the file of \`${process.key}\` needs a decision table, and the engine cannot use one that was deployed with another file than \`${root}\`. ` +
+        `Put ${together} into one BPMN file and deploy it with the DMN files.` };
     }
     const evidence = [...copies].reduce((text, [id, copy]) => text.replaceAll(`@${String(id)}`, ` of ${names(copy)}`), diagnostic.evidence);
     return { ...diagnostic, element: null, evidence: `In ${names(process)}, which \`${root}\` calls, element ${author}: ${evidence}` };
