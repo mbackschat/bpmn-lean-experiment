@@ -28,7 +28,7 @@ import { PostgresqlWorkRepository } from "@bpmn-lean/platform-work";
 import { PostgresqlWorkSnapshotReader } from "@bpmn-lean/platform-work";
 import { PostgresqlWorkSnapshotService } from "@bpmn-lean/platform-work";
 import { WorkAuditOutboxService } from "@bpmn-lean/platform-work";
-import { PostgresqlWorkTaskLookup, WorkMutationService, WorkTaskNotKnownError } from "@bpmn-lean/platform-work";
+import { PostgresqlWorkTaskLookup, WorkMutationService, WorkTaskNotFoundError, WorkTaskNotRecordedYetError } from "@bpmn-lean/platform-work";
 import { WorkTaskDetailService } from "@bpmn-lean/platform-work";
 
 import { emptyWork, storeOpenTasks } from "../support/stored-open-tasks.ts";
@@ -61,6 +61,8 @@ if (baseUrl === undefined) {
     }
     for (const id of ["other-host", "own\u0000host"]) await storeOpenTasks(runtime, id, [openTask(id)]);
 
+    const askedWithoutRecord: string[] = [];
+    let toldWithoutRecord: "none" | "running" | "unknown" | null = null;
     const counted = countingRuntime(runtime);
     const actors = new FakeActorResolver({ id: "demo-user", groups: ["reviewers"] });
     const authorization = new TaskAuthorizationPolicy();
@@ -74,7 +76,10 @@ if (baseUrl === undefined) {
       lookup: new PostgresqlWorkTaskLookup(counted.runtime),
       registrations: repository,
       callersOf: () => [],
-      withoutRecord: async () => assert.fail("every instance here has a record"),
+      withoutRecord: async (processInstanceId) => {
+        askedWithoutRecord.push(processInstanceId);
+        return toldWithoutRecord ?? assert.fail(`${processInstanceId} has a record`);
+      },
       actors,
       authorization,
       operationsAuthorization: new OperationsAuthorizationPolicy("operators"),
@@ -150,7 +155,15 @@ if (baseUrl === undefined) {
     assert.equal(await exact.findVisibleTask(openTask("new-host").id), null);
     currentTasks.set("new-host", openTask("new-host"));
     assert.deepEqual((await exact.findVisibleTask(openTask("new-host").id))?.publicTask.task, openTask("new-host"));
-    await assert.rejects(exact.findVisibleTask(openTask("called").id), WorkTaskNotKnownError, "the new instance may have called it");
+    // Nor is an instance without a record told as gone, unless the engine tells that it is.
+    toldWithoutRecord = "running";
+    await assert.rejects(exact.findVisibleTask(openTask("called").id), WorkTaskNotRecordedYetError);
+    toldWithoutRecord = "unknown";
+    await assert.rejects(exact.findVisibleTask(openTask("called").id), WorkTaskNotFoundError);
+    toldWithoutRecord = "none";
+    assert.equal(await exact.findVisibleTask(openTask("called").id), null);
+    toldWithoutRecord = null;
+    assert.deepEqual(askedWithoutRecord, ["called", "called", "called"]);
 
     const outbox = new WorkAuditOutboxService(repository, {
       record: async () => 1,

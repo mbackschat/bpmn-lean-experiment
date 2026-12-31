@@ -8,6 +8,7 @@ import type { PostgresqlQuery, PostgresqlRow, PostgresqlRuntime } from "@bpmn-le
 import { PostgresqlWorkRepository, PostgresqlWorkSnapshotReader, PostgresqlWorkSnapshotService, PostgresqlWorkTaskLookup } from "@bpmn-lean/platform-work";
 
 import { migratedDatabase } from "../../../../foundation/postgresql-runtime/test/support/migrated-database.ts";
+import { lookAtList } from "../../../../foundation/recovery-runtime/test/support/stored-reading.ts";
 import { beginTaskReading, emptyWork, noForms, storeOpenTasks } from "../support/stored-open-tasks.ts";
 
 const baseUrl = process.env.BPMN_TEST_POSTGRES_URL;
@@ -112,6 +113,8 @@ if (baseUrl === undefined) {
     const early = await beginTaskReading(runtime, "a", answer("Early"));
     await repository.recordObservation("a", "active");
     await early();
+    // Without a look or a reading there is no list at all yet.
+    await lookAtList(runtime);
     assert.deepEqual(await names(), [], "the registration was not known as active when it was asked for");
     const slow = await beginTaskReading(runtime, "a", answer("Slow"));
     await runtime.query({ text: "SELECT pg_sleep(0.005)" });
