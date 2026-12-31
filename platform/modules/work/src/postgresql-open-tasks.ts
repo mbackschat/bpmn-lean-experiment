@@ -8,7 +8,7 @@ import type { BoundHumanTaskDefinitionV1, HumanTaskCatalogReader } from "./human
 import { wasFinishedSince } from "./postgresql-finished-tasks.js";
 import { decodePostgresqlRegistration, encodePostgresqlWorkText } from "./postgresql-work-values.js";
 import type { WorkProcessRegistration } from "./work-contracts.js";
-import { WorkRepositoryIntegrityError } from "./work-contracts.js";
+import { WorkRepositoryIntegrityError, WorkRepositoryStoredValueError } from "./work-contracts.js";
 import { sameJson } from "./work-repository-values.js";
 import { encodeStructuredTask, projectEngineOpenWorkTask } from "./work-task-projection.js";
 
@@ -43,6 +43,7 @@ export class PostgresqlOpenTasks {
     try {
       return decodePostgresqlRegistration(row);
     } catch (damage: unknown) {
+      if (!(damage instanceof WorkRepositoryStoredValueError || damage instanceof WorkRepositoryIntegrityError)) throw damage;
       return { damage };
     }
   }

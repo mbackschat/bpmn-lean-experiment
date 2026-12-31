@@ -1,3 +1,4 @@
+import { UndecodableValueError } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
 
 import { WorkRepositoryIntegrityError } from "./work-contracts.js";
@@ -20,6 +21,7 @@ import {
   requirePositiveSafeInteger,
   requireString,
   sameJson,
+  storedWorkValue,
 } from "./work-repository-values.js";
 
 export function encodePostgresqlWorkText(value: string, label: string): Buffer {
@@ -27,10 +29,10 @@ export function encodePostgresqlWorkText(value: string, label: string): Buffer {
 }
 
 export function decodePostgresqlWorkText(value: unknown, label: string): string {
-  if (!Buffer.isBuffer(value)) throw new TypeError(`${label} must be PostgreSQL bytea`);
+  if (!Buffer.isBuffer(value)) throw new UndecodableValueError(`${label} must be PostgreSQL bytea`);
   const decoded = value.toString("utf8");
   if (!Buffer.from(decoded, "utf8").equals(value)) {
-    throw new TypeError(`${label} must contain exact well-formed UTF-8`);
+    throw new UndecodableValueError(`${label} must contain exact well-formed UTF-8`);
   }
   return requireString(decoded, label);
 }
@@ -44,20 +46,20 @@ export function taskSqlValues(task: WorkTaskReference): readonly unknown[] {
   ];
 }
 
+/** The registration of a row. A damaged one throws a `WorkRepositoryStoredValueError` or, for another instance's identity, a `WorkRepositoryIntegrityError`. */
 export function decodePostgresqlRegistration(row: PostgresqlRow): WorkProcessRegistration {
-  const processInstanceId = decodePostgresqlWorkText(
-    row.process_instance_id,
-    "process_instance_id",
-  );
-  const instance = decodeStoredPublicInstance(row.public_instance_json);
-  if (instance.processInstanceId !== processInstanceId) {
-    throw new WorkRepositoryIntegrityError("stored Process identity disagrees with key");
-  }
-  return {
-    instance,
-    locator: decodePostgresqlWorkText(row.work_locator, "work_locator"),
-    observation: requireObservation(row.observation),
-  };
+  return storedWorkValue(() => {
+    const processInstanceId = decodePostgresqlWorkText(row.process_instance_id, "process_instance_id");
+    const instance = decodeStoredPublicInstance(row.public_instance_json);
+    if (instance.processInstanceId !== processInstanceId) {
+      throw new WorkRepositoryIntegrityError("stored Process identity disagrees with key");
+    }
+    return {
+      instance,
+      locator: decodePostgresqlWorkText(row.work_locator, "work_locator"),
+      observation: requireObservation(row.observation),
+    };
+  });
 }
 
 export function decodePostgresqlClaim(row: PostgresqlRow): WorkClaimSnapshot {

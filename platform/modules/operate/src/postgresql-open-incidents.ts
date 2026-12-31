@@ -3,6 +3,7 @@ import type { HeldStep, PublicIncident, UnsupportedIncident, UntakenStepsReading
 import type { PostgresqlSession } from "@bpmn-lean/platform-postgresql-runtime";
 import type { InstancePart, RecoveryCause } from "@bpmn-lean/platform-recovery-runtime";
 
+import { ProcessInstanceStoredValueError } from "./contracts.js";
 import { OperateIncidentIntegrityError } from "./incident-contracts.js";
 import type { IncidentObservationResult, OperateProcessRegistration } from "./incident-contracts.js";
 import { sameJson, snapshotObservationResult } from "./incident-values.js";
@@ -39,6 +40,7 @@ export class PostgresqlOpenIncidents {
     try {
       return decodePostgresqlOperateRegistration(row);
     } catch (damage: unknown) {
+      if (!(damage instanceof ProcessInstanceStoredValueError)) throw damage;
       return { damage };
     }
   }

@@ -1,4 +1,5 @@
 import {
+  UndecodableValueError,
   decodePublicProcessInstanceIdentity,
   decodePublicFormValue,
   decodeValueVersions,
@@ -56,17 +57,18 @@ export function snapshotPublication(
   };
 }
 
-export function decodeStoredPublicInstance(value: unknown): PublicProcessInstanceIdentity {
+/** What `decode` makes of a stored value. Only a value that cannot be read is told as one: a mistake in a decoder stays the failure it is. */
+export function storedWorkValue<Value>(decode: () => Value): Value {
   try {
-    return decodeCanonicalStoredJson(
-      value,
-      "public_instance_json",
-      decodePublicProcessInstanceIdentity,
-    );
+    return decode();
   } catch (error: unknown) {
-    if (error instanceof WorkRepositoryStoredValueError) throw error;
-    throw new WorkRepositoryStoredValueError(error);
+    // `parseStrictJson` tells a text that is no JSON as a SyntaxError.
+    throw error instanceof UndecodableValueError || error instanceof SyntaxError ? new WorkRepositoryStoredValueError(error) : error;
   }
+}
+
+export function decodeStoredPublicInstance(value: unknown): PublicProcessInstanceIdentity {
+  return storedWorkValue(() => decodeCanonicalStoredJson(value, "public_instance_json", decodePublicProcessInstanceIdentity));
 }
 
 export function snapshotTaskReference(task: WorkTaskReference): WorkTaskReference {
@@ -462,14 +464,14 @@ export function decodeStoredClaimReleaseAction(
 
 export function requireObservation(value: unknown): WorkProcessObservation {
   if (typeof value !== "string" || !observations.has(value as WorkProcessObservation)) {
-    throw new TypeError("Work observation classification is invalid");
+    throw new UndecodableValueError("Work observation classification is invalid");
   }
   return value as WorkProcessObservation;
 }
 
 export function requireString(value: unknown, label: string): string {
   if (typeof value !== "string" || value.length === 0 || !value.isWellFormed()) {
-    throw new TypeError(`${label} must be nonempty well-formed Unicode`);
+    throw new UndecodableValueError(`${label} must be nonempty well-formed Unicode`);
   }
   return value;
 }
@@ -508,7 +510,7 @@ function decodeCanonicalStoredJson<Value>(
   const encoded = requireString(value, label);
   const decoded = decode(parseStrictJson(new TextEncoder().encode(encoded)));
   if (JSON.stringify(decoded) !== encoded) {
-    throw new TypeError(`${label} is not exact canonical JSON`);
+    throw new UndecodableValueError(`${label} is not exact canonical JSON`);
   }
   return decoded;
 }
