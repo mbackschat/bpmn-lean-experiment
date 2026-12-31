@@ -14,7 +14,7 @@
  * that fails may free less, so the need may stay. A receiver that leads into a stretch begins its need: where this Run
  * lacks it, the next Run begins first (`rollsBefore`). And an input taken uses an Update and some history, and may
  * lengthen the carry, so the need: a command, an emit, a deployment, and not a registration, whose shard's count is held
- * at its widest. Each is judged here with the state it would leave, and turned away when the invariant would not hold
+ * at its widest, as is what the ingress remembers of receivers that fail. Each is judged here with the state it would leave, and turned away when the invariant would not hold
  * there. So a broadcast whose receivers all commit and throw nothing reaches them all or is refused first. What may break
  * it: receivers that throw, since the need grows by what they threw, or that fail, one halted because its registration was
  * refused included, which takes a notice and its removal more; an evaluation whose starts pass, since

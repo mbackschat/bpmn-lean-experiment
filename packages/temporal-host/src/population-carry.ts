@@ -277,9 +277,13 @@ export function widestCounts<M>(state: IngressState<M>, registrations: number): 
     ({ count: registryCapacity.registrations, keys: populationCapacity.addressKeys, version }));
 }
 
-/** The bytes the ingress would carry beside its item in flight and its ledger, which yields, with `registered` for its shards' counts. */
+/**
+ * The bytes the ingress would carry beside its item in flight and its ledger, which yields, with `registered` for its shards'
+ * counts. What it remembers of thrown Signals counts at its widest: each receiver that fails adds to it, which no input judged
+ * before could know.
+ */
 export function besideFanOutBytes<M>(frame: IngressFrame, state: IngressState<M>, registered: readonly ShardCount[]): number {
-  return argumentBytes(frame, canonicalBytes({ ...withoutAnswers(state), ledger: [], current: null, registered })) - canonicalBytes(null);
+  return argumentBytes(frame, canonicalBytes({ ...withoutAnswers(state), ledger: [], current: null, registered, notices: widestNotices })) - canonicalBytes(null);
 }
 
 /**

@@ -21,6 +21,7 @@ const { noShards } = await load("population-shards") as typeof import("../src/po
 const population = await load("population") as typeof import("../src/population.ts");
 const { withRegistered } = await load("population-registration") as typeof import("../src/population-registration.ts");
 const carry = await load("population-carry") as typeof import("../src/population-carry.ts");
+const { noNotices, noticesKept, widestNotices, withCutSignals, withFailedSignal } = await load("signal-notices") as typeof import("../src/signal-notices.ts");
 const { RunFence, countedDigits, loads, receiverLoad, updateBudget } = await load("population-fence") as typeof import("../src/population-fence.ts");
 const { Scheduling } = await load("protocol") as typeof import("../src/protocol.ts");
 const { fanOutCapacityCode, historyBudgetCode, populationCapacity } = population;
@@ -289,8 +290,8 @@ for (const [name, begin, short, first] of [
       state = next;
       const fits = fence.fits(state);
       outcomes.add(fits);
-      // The fence counts each shard at its widest and spares a few bytes for digits.
-      const wide = { ...state, registered };
+      // The fence counts each shard and what the ingress remembers of thrown Signals at their widest, and spares a few bytes for digits.
+      const wide = { ...state, registered, notices: widestNotices as unknown as State["notices"] };
       const carried = carry.fittedIngress(port, fits ? frame : { ...frame, continuationBytes: frame.continuationBytes - 3 * countedDigits }, fits ? state : wide);
       assert.equal(carried !== null, fits, `after ${String(count + 1)}`);
     }
@@ -298,6 +299,16 @@ for (const [name, begin, short, first] of [
     assert.deepEqual([...outcomes].sort(), [false, true]);
   });
 }
+
+test("what the ingress comes to remember of failed receivers and cut Signals while a fan-out goes on lengthens nothing that was judged before", () => {
+  const state = scanned(36, 85);
+  const failure = { deploymentId: 1, code: "unknown-variable", atMs: 1, senderId: "S".repeat(300), receiver: { kind: "waits" as const, processInstanceId: "R".repeat(300) } };
+  const failed = Array.from({ length: noticesKept }, (_, index) => ({ ...failure, elementId: `Catch_${String(index)}` })).reduce(withFailedSignal, noNotices);
+  const beside = (notices: typeof failed) => carry.besideFanOutBytes(frame, { ...state, notices }, state.registered);
+  assert.equal(beside(failed), beside(noNotices));
+  assert.equal(beside(withCutSignals(failed, ["C".repeat(900)], 1, [])), beside(noNotices));
+  assert.ok(carry.ingressContinuationBytes(port, frame, { ...state, notices: failed }) - carry.ingressContinuationBytes(port, frame, state) > 4_000, "they lengthen the carry");
+});
 
 test("the next Run begins while the room of a deployment under way is still left", async () => {
   const held = 9_000;
