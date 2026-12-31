@@ -229,8 +229,10 @@ test("an instance awaits its turn until its second one was in vain", async (cont
   assert.equal(awaits("a"), false, "it is rebuilt");
   await leave("b", false);
   assert.equal(awaits("b"), true, "its next Task is on its way");
-  await tick(taskMs);
-  assert.equal(awaits("b"), false, "it went elsewhere");
+  await tick(10 * taskMs);
+  assert.equal(awaits("b"), true, "a look asks many others before it asks this one again");
+  await tick(11 * taskMs);
+  assert.equal(awaits("b"), false, "nobody asked for ten minutes");
   await come("b");
   assert.equal(awaits("b"), true);
   await leave("b", false);

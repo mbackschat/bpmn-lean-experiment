@@ -157,11 +157,14 @@ export class RebuildGate {
     });
   }
 
-  /** Whether an instance of this Worker only waits for its turn, or for the end of the turn it has. One whose turns were in vain, or over which the gate was opened, does not. */
+  /**
+   * Whether an instance of this Worker only waits for its turn, or for the end of the turn it has. One whose turns were in vain, or over
+   * which the gate was opened, does not. One whose Task or Query was given back still does for as long as its rank is kept: a look
+   * asks it again only after all others, which take half a minute for each sixteen.
+   */
   awaits(workflowId: string): boolean {
     const now = performance.now();
-    // A Task that was given back comes again within the time of one.
-    return [...this.#ranks.values()].some((rank) => rank.workflowId === workflowId && rank.vain < vainTurns && !rank.opened && (rank.here || now - rank.seenMs < rank.taskMs));
+    return [...this.#ranks.values()].some((rank) => rank.workflowId === workflowId && rank.vain < vainTurns && !rank.opened && (rank.here || now - rank.seenMs <= rankMs));
   }
 
   async #asked(rebuild: Rebuild): Promise<Word> {

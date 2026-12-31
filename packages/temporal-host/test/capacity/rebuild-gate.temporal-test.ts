@@ -249,6 +249,7 @@ test("one that cannot be built lets the next one pass, a Worker told to stop doe
 
 // Measured for one Run of 3,400 Events: 2.6 to 5.2 s (hosted runs 53009814220 and 53016230607, 2026-12-31). Side by side all eight would be under way for longer than the ten seconds.
 test("eight full Runs get home, of which none would in the time of a Workflow Task beside the others", { timeout: 175_000 }, async (context) => {
+  // Below the marks at which such a Run goes on in the next one (`capacity.ts`), or it would never have so many Events.
   const { queue, chains } = await full(8, 3_000);
   await rebuiltBy(queue, async (warned) => {
     const from = performance.now();
