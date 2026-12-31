@@ -12,6 +12,8 @@ export const ServiceFailureFamily = Object.freeze({
   WorkCompletion: "workCompletion",
   ReadingWish: "readingWish",
   Engine: "engine",
+  /** A list that goes on without the instances whose record cannot be read. */
+  InstanceList: "instanceList",
 } as const);
 
 export type ServiceFailureFamily = typeof ServiceFailureFamily[keyof typeof ServiceFailureFamily];

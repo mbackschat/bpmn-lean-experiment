@@ -3,20 +3,22 @@ import { definitionDecisionFilesTableSql, definitionEngineDeploymentsTableSql, d
 import { decodeStoredSourceOverlayIdentity, sourceOverlaySqlValues } from "./definition-overlay-values.js";
 import { afterCaller, callersInForceSql, isNewer, newestProcessesSql, olderCallersSql, sqliteCalls, reachedByNewestSql, registeredProcessesSql, replacingFileSql, savedOrderSql } from "./definition-calls-sql.js";
 import {
-  decodeCaller, decodeCallerInForce, decodeFileProcess, decodeNewest, decodeProcesses, decodeReached, decodeRefusal, decodeRegistered, noCallsSqlValue, processesOf, processesSqlValues, refusalSqlValue, registeredSqlValues, storedName,
+  decodeCaller, decodeCallerInForce, decodeFileProcess, decodeNewest, decodePending, decodeReached, decodeRegistered, noCallsSqlValue, processesOf, processesSqlValues, refusalSqlValue, registeredSqlValues, storedName,
 } from "./definition-processes.js";
 import type { RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
-import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
 
 import {
+  DamagedEntryKind,
+  UndecodableValueError,
   decodeCanonicalHumanTaskCatalogV1,
   serializeHumanTaskCatalogV1,
 } from "@bpmn-lean/platform-contracts";
 import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
 
-import { failTheList, versionKey } from "./contracts.js";
+import { versionKey } from "./contracts.js";
+import { failTheList, readableEntries, type PassOver } from "./damaged-entries.js";
 import type { NumberedProcess } from "./called-ways.js";
 import type {
   CallRefusal,
@@ -28,7 +30,6 @@ import type {
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
-  PassOver,
   DefinitionNumberRepository,
   DefinitionReference,
   DefinitionRepository,
@@ -51,8 +52,9 @@ import {
 } from "./definition-capabilities.js";
 import type { NewTimerStart } from "./definition-timer-start-contracts.js";
 import { definitionTimerStartsTableSql } from "./definition-timer-start-sqlite-table.js";
-import { decodeEngineRegistration, storedNumbersOf, storedVersionNumber, unplacedFirst } from "./definition-values.js";
+import { decodeEngineRegistration, storedNumbersOf, storedTexts, storedVersionNumber, unplacedFirst } from "./definition-values.js";
 import { insertSqliteTimerStart } from "./sqlite-definition-timer-start-repository.js";
+import { exactRows } from "./sqlite-exact-rows.js";
 import { immediately } from "./sqlite-immediate-transaction.js";
 import {
   DefinitionSchemaResetRequiredError,
@@ -252,7 +254,7 @@ export class SqliteDefinitionRepository implements
   }
 
   async listLatest(passOver: PassOver = failTheList): Promise<ReadonlyArray<DefinitionMetadata>> {
-    return readableItems(this.#database.prepare(`
+    return readableEntries(DamagedEntryKind.DefinitionVersion, exactRows(this.#database.prepare(`
       SELECT ${metadataColumns}
       FROM (${listedDefinitionsSql}) AS definition
       INNER JOIN (
@@ -263,19 +265,19 @@ export class SqliteDefinitionRepository implements
         ON current.process_id = definition.process_id
         AND current.version = definition.version
       ORDER BY definition.process_id ASC
-    `).all(), decodeMetadata, passOver);
+    `)), decodeMetadata, passOver);
   }
 
   async listVersions(
     processId: string,
     passOver: PassOver = failTheList,
   ): Promise<ReadonlyArray<DefinitionMetadata>> {
-    return readableItems(this.#database.prepare(`
+    return readableEntries(DamagedEntryKind.DefinitionVersion, exactRows(this.#database.prepare(`
       SELECT ${metadataColumns}
       FROM (${listedDefinitionsSql}) AS definition
       WHERE definition.process_id = ?
       ORDER BY definition.version ASC
-    `).all(processId), decodeMetadata, passOver);
+    `), processId), decodeMetadata, passOver);
   }
 
   async listPendingEngineRegistrations(
@@ -308,10 +310,7 @@ export class SqliteDefinitionRepository implements
       ORDER BY definition.process_id ASC, definition.version ASC
     `);
     pending.setReadBigInts(true);
-    return pending.all().map((row) => {
-      const reference = decodePendingReference(row);
-      return { ...reference, ...decodeProcesses(reference.processId, row.declared_json, row.called_json), refusal: decodeRefusal(row.refusal_json) };
-    });
+    return pending.all().map((row) => decodePending(decodePendingReference(row), row));
   }
 
   async replacingFile({ processId, version }: DefinitionReference, declared: readonly string[]): Promise<StoredFileProcess | null> {
@@ -393,16 +392,16 @@ export class SqliteDefinitionRepository implements
     return row === undefined ? null : decodeRegistered(row, requireStringField(row, "process_id"));
   }
 
-  async registeredProcessesOf(references: readonly DefinitionReference[]): Promise<ReadonlyArray<RegisteredProcesses>> {
+  async registeredProcessesOf(references: readonly DefinitionReference[], passOver: PassOver = failTheList): Promise<ReadonlyArray<RegisteredProcesses>> {
     const stored = this.#database.prepare(registeredProcessesSql(sqliteCalls, "processes.process_id = ? AND processes.version = ?"));
     return references.flatMap(({ processId, version }) => {
       const row = stored.get(processId, version);
-      return row === undefined ? [] : [decodeRegistered(row, processId)];
+      return readableEntries(DamagedEntryKind.CallsOfVersion, row === undefined ? [] : [row], (one) => decodeRegistered(one, processId), passOver);
     });
   }
 
-  async newestProcesses(processIds: readonly string[]): Promise<ReadonlyArray<NewestProcess>> {
-    return this.#database.prepare(newestProcessesSql(sqliteCalls, "?")).all(namesParameter(processIds)).map((row) => decodeNewest(row, requireStringField(row, "process_id")));
+  async newestProcesses(processIds: readonly string[], passOver: PassOver = failTheList): Promise<ReadonlyArray<NewestProcess>> {
+    return this.#database.prepare(newestProcessesSql(sqliteCalls, "?")).all(namesParameter(processIds)).map((row) => decodeNewest(row, requireStringField(row, "process_id"), passOver));
   }
 
   async reachedByNewest(processIds: readonly string[]): Promise<ReadonlyArray<Readonly<{ by: string; reached: NumberedProcess }>>> {
@@ -418,9 +417,9 @@ export class SqliteDefinitionRepository implements
     };
   }
 
-  async olderCallers(called: readonly string[], limit: number): Promise<Readonly<{ callers: ReadonlyArray<StoredCaller>; total: number }>> {
+  async olderCallers(called: readonly string[], limit: number, passOver: PassOver = failTheList): Promise<Readonly<{ callers: ReadonlyArray<StoredCaller>; total: number }>> {
     const rows = this.#database.prepare(olderCallersSql(sqliteCalls, { called: "?1", limit: "?2" })).all(namesParameter(called), limit);
-    return { callers: rows.map((row) => decodeCaller(row, requireStringField(row, "process_id"))), total: Number(rows[0]?.total ?? 0) };
+    return { callers: readableEntries(DamagedEntryKind.CallsOfVersion, rows, (row) => decodeCaller(row, requireStringField(row, "process_id")), passOver), total: Number(rows[0]?.total ?? 0) };
   }
 
   async storedSources(references: readonly DefinitionReference[]): Promise<ReadonlyMap<string, string>> {
@@ -466,7 +465,7 @@ export class SqliteDefinitionRepository implements
   }
 
   async get(reference: DefinitionReference): Promise<DefinitionMetadata | null> {
-    const row = this.#database.prepare(`
+    const [row] = exactRows(this.#database.prepare(`
       SELECT
         process_id,
         version,
@@ -481,9 +480,9 @@ export class SqliteDefinitionRepository implements
         start_capabilities_json
       FROM definition_versions
       WHERE process_id = ? AND version = ?
-    `).get(reference.processId, reference.version);
+    `), reference.processId, reference.version);
     // A registration names the engine these three, so a damaged one must not become another name.
-    return row === undefined ? null : decodeMetadata(withExactTexts(row, "source_id", "source_overlay_id", "semantic_profile"));
+    return row === undefined ? null : decodeMetadata(storedTexts(row, "source_id", "source_overlay_id", "semantic_profile"));
   }
 
   async getHumanTaskCatalog(
@@ -601,8 +600,8 @@ function encodeBoundCatalog(
 const namesParameter = (names: readonly string[]): string => JSON.stringify(names.map(storedName));
 
 function decodePendingReference(row: Record<string, SQLOutputValue>): PendingDefinitionReference {
-  const processId = requireStringField(withExactTexts(row, "process_id"), "process_id");
-  if (processId.length === 0) throw new TypeError("SQLite definition row has invalid process_id");
+  const processId = requireStringField(storedTexts(row, "process_id"), "process_id");
+  if (processId.length === 0) throw new UndecodableValueError("SQLite definition row has invalid process_id");
   return { processId, version: storedVersionNumber(row.version) };
 }
 
@@ -611,11 +610,11 @@ function decodeMetadata(
 ): DefinitionMetadata {
   const sourceKind = requireStringField(row, "source_kind");
   if (sourceKind !== "bpmnSource") {
-    throw new TypeError("SQLite definition row has invalid source_kind");
+    throw new UndecodableValueError("SQLite definition row has invalid source_kind");
   }
   const decodedAs = requireNullableStringField(row, "source_decoded_as");
   if (decodedAs !== null && decodedAs !== "UTF-8") {
-    throw new TypeError("SQLite definition row has invalid source_decoded_as");
+    throw new UndecodableValueError("SQLite definition row has invalid source_decoded_as");
   }
   return {
     processId: requireStringField(row, "process_id"),
@@ -645,7 +644,7 @@ function requireStringField(
 ): string {
   const value = row?.[field];
   if (typeof value !== "string") {
-    throw new TypeError(`SQLite definition row has invalid ${field}`);
+    throw new UndecodableValueError(`SQLite definition row has invalid ${field}`);
   }
   return value;
 }
@@ -655,10 +654,9 @@ function requirePositiveSafeIntegerField(
   field: string,
 ): number {
   const value = row?.[field];
-  if (typeof value !== "number") {
-    throw new TypeError(`SQLite definition row has invalid ${field}`);
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new UndecodableValueError(`SQLite definition row has invalid ${field}`);
   }
-  requirePositiveSafeInteger(value, field);
   return value;
 }
 
@@ -668,7 +666,7 @@ function requireNonnegativeSafeIntegerField(
 ): number {
   const value = row?.[field];
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw new TypeError(`SQLite definition row has invalid ${field}`);
+    throw new UndecodableValueError(`SQLite definition row has invalid ${field}`);
   }
   return value;
 }
@@ -679,7 +677,7 @@ function requireNullableStringField(
 ): string | null {
   const value = row?.[field];
   if (value !== null && typeof value !== "string") {
-    throw new TypeError(`SQLite definition row has invalid ${field}`);
+    throw new UndecodableValueError(`SQLite definition row has invalid ${field}`);
   }
   return value;
 }

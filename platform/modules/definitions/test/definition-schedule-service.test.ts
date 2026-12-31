@@ -315,7 +315,7 @@ test("an unanswered firing keeps the schedule scheduled, and a cancellation it w
   fixture.host.pauseResults.push({ phase: DefinitionScheduleHostPhase.Firing, paused: true });
   assert.equal((await fixture.service.get(reference()))?.status, DefinitionScheduleState.Scheduled);
   fixture.host.pauseResults.push({ phase: DefinitionScheduleHostPhase.Firing, paused: true });
-  assert.deepEqual((await fixture.service.list({ processId: "Process_Timer", version: 1 })).map((schedule) => schedule.status),
+  assert.deepEqual((await fixture.service.list({ processId: "Process_Timer", version: 1 })).schedules.map((schedule) => schedule.status),
     [DefinitionScheduleState.Scheduled]);
 
   fixture.host.pauseResults.push({
@@ -419,7 +419,7 @@ test("a schedule whose outcome nobody can tell any more leaves the others of its
   fixture.host.occurrenceResults.push({ kind: "listed", occurrences: [{ dueAt: "2026-08-11T12:00:02.250Z", processInstanceId: "timer:later" }] });
   await fixture.service.put({ ...reference(), scheduleId: "schedule-2", dueAt: "2026-08-11T12:00:02.250Z" });
   const forgotten = { phase: DefinitionScheduleHostPhase.OutcomeUnknown, evidence: "No Temporal Schedule holds the identifier.", firingFailed: false };
-  const statuses = async () => (await fixture.service.list(reference())).map(({ scheduleId, status }) => [scheduleId, status]);
+  const statuses = async () => (await fixture.service.list(reference())).schedules.map(({ scheduleId, status }) => [scheduleId, status]);
 
   fixture.host.inspectResults.push(forgotten);
   assert.deepEqual(await statuses(), [["schedule-1", definitionScheduleUnconfirmed], ["schedule-2", DefinitionScheduleState.Scheduled]], "its instant is still to come");
@@ -445,7 +445,7 @@ for (const [what, answer, status, diagnosis] of [
     fixture.host.occurrenceResults.push({ kind: "listed", occurrences: [{ dueAt: "2026-08-11T12:00:02.250Z", processInstanceId: "timer:later" }] });
     await fixture.service.put({ ...reference(), scheduleId: "schedule-2", dueAt: "2026-08-11T12:00:02.250Z" });
     fixture.host.inspectResults.push(answer);
-    const listed = await fixture.service.list(reference());
+    const { schedules: listed } = await fixture.service.list(reference());
     assert.deepEqual(listed.map((entry) => [entry.scheduleId, entry.status, "cancelling" in entry && entry.cancelling]),
       [["schedule-1", status, false], ["schedule-2", DefinitionScheduleState.Scheduled, false]]);
     assert.doesNotMatch(JSON.stringify(listed), /private/u);
@@ -461,7 +461,7 @@ test("a schedule that has its outcome keeps it while its stored file cannot be r
   assert.equal((await fixture.service.delete(reference()))?.status, DefinitionScheduleState.Cancelled);
   fixture.loseArtifacts();
   const failed = fixture.failures.length;
-  assert.deepEqual((await fixture.service.list(reference())).map(({ status }) => status), [DefinitionScheduleState.Cancelled]);
+  assert.deepEqual((await fixture.service.list(reference())).schedules.map(({ status }) => status), [DefinitionScheduleState.Cancelled]);
   assert.equal(fixture.failures.length, failed + 1);
   assert.equal(fixture.failures.at(-1) instanceof DefinitionArtifactIntegrityError, true, "the operator log is told what keeps it from being cleaned up");
 });

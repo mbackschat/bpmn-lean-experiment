@@ -10,8 +10,8 @@ import type {
   DefinitionStartCapabilities,
   DefinitionScheduledTimerStart,
   ExactArtifactStore,
-  PassOver,
 } from "./contracts.js";
+import type { PassOver } from "./damaged-entries.js";
 import type {
   ProcessWorkLocatorFactory,
 } from "./confirmed-process-instance-contracts.js";

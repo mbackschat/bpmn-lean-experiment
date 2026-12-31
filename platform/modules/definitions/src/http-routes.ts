@@ -372,8 +372,7 @@ export class DefinitionHttpRoutes {
 
   async #list(request: Request, url: URL): Promise<Response> {
     requireNoQuery(request, url);
-    let unnamed = 0;
-    const definitions = await this.#deploymentService.listLatestDefinitions(() => { unnamed += 1; });
+    const { definitions, unnamed } = await this.#deploymentService.listLatestDefinitions();
     const result = {
       definitions: definitions.map(toPublicDefinition),
       ...unnamed === 0 ? {} : { unnamed },

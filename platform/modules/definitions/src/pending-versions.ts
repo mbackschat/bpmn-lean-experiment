@@ -1,4 +1,6 @@
 /** The versions that the engine has not taken: which of them waits for which, and which it refused for what they call. */
+import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
+
 import type { CallRefusal, DefinitionReference, PendingDefinitionReference, PendingProcesses, UnfitCall } from "./contracts.js";
 
 type Wait = Extract<UnfitCall, { kind: "pending" }>;
@@ -29,6 +31,11 @@ export class PendingVersions {
   /** Why the engine did not take a pending version when it was last asked. */
   refusal(processId: string, version: number): CallRefusal | null {
     return this.#find(processId, version)?.refusal ?? null;
+  }
+
+  /** Why the record of a pending version cannot be read, `null` where it can. */
+  unreadable(processId: string, version: number): DiagnosedFailure | null {
+    return this.#find(processId, version)?.unreadable ?? null;
   }
 
   /** The processes of the file of a pending version. */

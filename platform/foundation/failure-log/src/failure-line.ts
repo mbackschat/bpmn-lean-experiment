@@ -4,7 +4,8 @@ import { constants } from "node:os";
 import { dirname, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import type { DamagedEntry } from "@bpmn-lean/platform-contracts";
 
 export type FailureFacts = Readonly<Record<string, string | number>>;
 
@@ -12,6 +13,7 @@ export type RenderedFailure = Readonly<{
   name: string;
   message?: string;
   processInstanceId?: string;
+  entry?: DamagedEntry;
   code?: string | number;
   errcode?: number;
   exitCode?: number;
@@ -102,11 +104,22 @@ function className(error: Error): string {
 
 const diagnoses: ReadonlySet<unknown> = new Set(Object.values(FailureDiagnosis));
 
-function diagnosisOf(error: Error): Readonly<{ message?: string; processInstanceId?: string }> {
+function diagnosisOf(error: Error): Pick<RenderedFailure, "message" | "processInstanceId" | "entry"> {
   if (!(error instanceof DiagnosedFailure) || !diagnoses.has(error.diagnosis)) return {};
   return {
     message: error.diagnosis,
     ...(error.processInstanceId === undefined ? {} : { processInstanceId: error.processInstanceId }),
+    ...(error.entry === undefined || !entryKinds.has(error.entry.kind) ? {} : { entry: identityOf(error.entry) }),
+  };
+}
+
+const entryKinds: ReadonlySet<unknown> = new Set(Object.values(DamagedEntryKind));
+
+/** Its identity alone, whatever else the value carries. */
+function identityOf({ kind, processId, version, scheduleId }: DamagedEntry): DamagedEntry {
+  return {
+    kind, ...(typeof processId === "string" ? { processId } : {}), ...(Number.isSafeInteger(version) ? { version: version! } : {}),
+    ...(typeof scheduleId === "string" ? { scheduleId } : {}),
   };
 }
 

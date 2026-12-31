@@ -33,7 +33,31 @@ test("the lists of the processes, of the versions and of the timers go on withou
   context.after(() => { database.close(); });
   database.exec(`UPDATE definition_versions SET start_capabilities_json = '{"timerStarts": []}' WHERE process_id = 'B' AND version = 2`);
   database.exec("UPDATE definition_timer_starts SET engine_timer_json = 'no timer', engine_state = 'active' WHERE process_id = 'A'");
-  platform.failures.length = 0;
   assert.deepEqual(await told(), [[["A", "C"], 1], [[1], 1], [["B", "C"], 1, false]]);
-  assert.equal(platform.failures.length, 3, "each reading that lacks one says why to the log");
+  const [version, timer] = [{ kind: "definitionVersion", processId: "B", version: 2 }, { kind: "timerStart", processId: "A", version: 1 }];
+  assert.deepEqual(platform.damaged, [version, version, timer], "each reading that lacks one names it");
+});
+
+test("a deployment beside an earlier timer that cannot be read is answered, and the timers of its process wait until it can", async (context) => {
+  const clock = { nowMs: Date.parse("2027-01-01T00:00:00.000Z") };
+  const installation = await timerInstallation(context, clock);
+  const engine = timerEngine(clock);
+  const platform = installation.open(installation.file, engine);
+  await platform.deploy(nightly("one"));
+  const database = new DatabaseSync(installation.file);
+  context.after(() => { database.close(); });
+  database.exec("UPDATE definition_timer_starts SET engine_timer_json = 'no timer'");
+  engine.calls.length = 0;
+
+  assert.equal((await platform.deploy(nightly("two")))?.pending, true);
+  assert.deepEqual([engine.calls, platform.damaged], [[], [{ kind: "timerStart", processId: "Nightly", version: 1 }]]);
+  assert.equal((await platform.service.get({ processId: "Nightly", version: 2 }))?.pending, true);
+  await assert.rejects(platform.service.get({ processId: "Nightly", version: 1 }), "nobody may take it for a version without a timer");
+
+  // The statement of the backup guide, "If a single record cannot be read": the engine is asked for all of it anew.
+  database.exec(`UPDATE definition_timer_starts SET schedule_json = NULL, engine_state = NULL, engine_timer_json = NULL, next_due_epoch_ms = NULL,
+    read_at_epoch_ms = NULL, confirmed = 0, writes = writes + 1 WHERE version = 1`);
+  await platform.service.settle("Nightly");
+  assert.equal((await platform.service.get({ processId: "Nightly", version: 2 }))?.pending, false);
+  assert.equal((await platform.service.get({ processId: "Nightly", version: 1 }))?.state, "replaced", "it starts nothing beside the new one");
 });

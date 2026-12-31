@@ -1,9 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 
-import { decodeExactText } from "@bpmn-lean/platform-postgresql-runtime/exact-text";
-
 import type { InstanceSearchChange, InstanceSearchRepository } from "./instance-search.js";
-import { definitionText, instanceSearchColumns, readDefinition, readDeploymentRow, readInstanceSearchRow, readVersionRow, readWaiting, replacedInstanceSearchSql, storedInstanceSearch, whole, wholeOrNull } from "./instance-search-storage.js";
+import { definitionText, instanceSearchColumns, readDeploymentRow, readDue, readInstanceSearchRow, readVersionRow, readWaiting, replacedInstanceSearchSql, storedInstanceSearch, whole, wholeOrNull } from "./instance-search-storage.js";
 import { initializeOperateSchema } from "./sqlite-operate-schema.js";
 
 /** What is told of: each instance without those that were registered since, unless a taking up began to and did not end. Only that registers one the engine began by itself. */
@@ -94,18 +92,16 @@ export class SqliteInstanceSearchRepository implements InstanceSearchRepository 
     }
   }
 
-  async due(nowEpochMs: number, limit: number): ReturnType<InstanceSearchRepository["due"]> {
+  async due(nowEpochMs: number, limit: number, passOver?: Parameters<InstanceSearchRepository["due"]>[2]): ReturnType<InstanceSearchRepository["due"]> {
     // As a blob, since the driver ends a text at its first NUL.
-    return this.#database.prepare(`
+    const due = this.#database.prepare(`
       SELECT CAST(process_instance_id AS BLOB) AS process_instance_id, start_state, definition_json, deployment_id,
         EXISTS (SELECT 1 FROM taken_up_instances AS begun WHERE begun.process_instance_id = unrecorded_instances.process_instance_id)
           OR (definition_json IS NULL AND EXISTS (SELECT 1 FROM process_instances AS held WHERE held.process_instance_id = unrecorded_instances.process_instance_id)) AS begun
       FROM unrecorded_instances
-      WHERE asks_at_epoch_ms <= ? ORDER BY asks_at_epoch_ms, process_instance_id LIMIT ?
-    `).all(nowEpochMs, limit).map((row) => ({
-      processInstanceId: decodeExactText(row.process_instance_id as Uint8Array), committed: row.start_state === "committed",
-      definition: row.definition_json === null ? null : readDefinition(row.definition_json), deploymentId: wholeOrNull(row.deployment_id), begun: row.begun === 1,
-    }));
+      WHERE asks_at_epoch_ms <= ? ORDER BY asks_at_epoch_ms, process_instance_id LIMIT ? OFFSET ?
+    `);
+    return await readDue(limit, async (from) => due.all(nowEpochMs, limit, from), passOver);
   }
 
   async waiting(nowEpochMs: number): ReturnType<InstanceSearchRepository["waiting"]> {

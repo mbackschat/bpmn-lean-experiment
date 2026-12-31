@@ -1,6 +1,6 @@
 /** A timer's row as both stores keep it. Only the process identifier and the truth values have another form in each. */
 import {
-  StartByHandState, TimerStartEngineLack, TimerStartSetter, TimerStartState, decodeTimerLastStart, decodeTimerStartReason, decodeTimerStartSchedule, decodeTimerStartWish, decodeTimerStartsNotMade,
+  StartByHandState, TimerStartEngineLack, TimerStartSetter, TimerStartState, UndecodableValueError, decodeTimerLastStart, decodeTimerStartReason, decodeTimerStartSchedule, decodeTimerStartWish, decodeTimerStartsNotMade, parseStoredJson,
 } from "@bpmn-lean/platform-contracts";
 import type { DefinitionTimer } from "@bpmn-lean/platform-engine-gateway";
 
@@ -94,11 +94,7 @@ function isInstantOrNull(value: unknown): value is string | null {
 }
 
 function parsed(row: Row, field: string): unknown {
-  try {
-    return JSON.parse(text(row, field));
-  } catch {
-    throw invalid(field);
-  }
+  return parseStoredJson(row[field], `${field} of a stored timer`);
 }
 
 function text(row: Row, field: string): string {
@@ -121,6 +117,6 @@ function truth(row: Row, field: string): boolean {
   throw invalid(field);
 }
 
-function invalid(field: string): TypeError {
-  return new TypeError(`a stored timer of a definition version has invalid ${field}`);
+function invalid(field: string): UndecodableValueError {
+  return new UndecodableValueError(`a stored timer of a definition version has invalid ${field}`);
 }

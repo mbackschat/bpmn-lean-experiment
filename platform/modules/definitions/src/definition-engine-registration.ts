@@ -1,4 +1,4 @@
-import { FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { FailureDiagnosis, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 import { DefinitionRegistrationStatus, definitionRegistrationOtherVersionCode, unknownProfileCode } from "@bpmn-lean/platform-engine-gateway";
 import type { DefinitionCompiler, DefinitionVersionRegistrar, RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 
@@ -25,13 +25,13 @@ export async function readPendingVersion(
   pending: PendingDefinitionReference,
 ): Promise<DefinitionMetadata> {
   const { processId, version } = pending;
-  if (version === null) throw new TypeError("a pending definition version is stored under a number no version can have");
+  if (version === null) throw new UndecodableValueError("a pending definition version is stored under a number no version can have");
   const definition = await definitions.get({ processId, version });
-  if (definition === null) throw new TypeError("a pending definition version is not stored under its identity");
+  if (definition === null) throw new UndecodableValueError("a pending definition version is not stored under its identity");
   for (const [name, value] of [["source_id", definition.source.id], ["semantic_profile", definition.semanticProfile]] as const) {
-    if (value.length === 0 || !value.isWellFormed()) throw new TypeError(`a pending definition version has invalid ${name}`);
+    if (value.length === 0 || !value.isWellFormed()) throw new UndecodableValueError(`a pending definition version has invalid ${name}`);
   }
-  if (!sha256Pattern.test(definition.source.sha256)) throw new TypeError("a pending definition version has invalid source_sha256");
+  if (!sha256Pattern.test(definition.source.sha256)) throw new UndecodableValueError("a pending definition version has invalid source_sha256");
   return definition;
 }
 

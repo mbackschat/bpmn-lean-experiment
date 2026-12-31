@@ -15,7 +15,7 @@ test("a deployed application's line names its own files and those of its depende
     await writeFile(join(installed, "package.json"), '{"type":"module"}');
     await mkdir(join(modules, "platform-contracts"), { recursive: true });
     await writeFile(join(modules, "platform-contracts/package.json"), '{"type":"module","exports":"./index.js"}');
-    await writeFile(join(modules, "platform-contracts/index.js"), "export class DiagnosedFailure extends Error {}\nexport const FailureDiagnosis = {};\n");
+    await writeFile(join(modules, "platform-contracts/index.js"), "export class DiagnosedFailure extends Error {}\nexport const DamagedEntryKind = {};\nexport const FailureDiagnosis = {};\n");
     const thrower = "export const fail = () => new Error('stored value');\n";
     await mkdir(join(root, "app/dist"));
     await writeFile(join(root, "app/package.json"), '{"type":"module"}');

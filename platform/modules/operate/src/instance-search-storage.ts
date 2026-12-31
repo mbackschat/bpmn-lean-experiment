@@ -1,7 +1,8 @@
-import { requirePublicationDefinitionIdentity } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, UndecodableValueError, parseStoredJson, requirePublicationDefinitionIdentity } from "@bpmn-lean/platform-contracts";
 import type { PublicationDefinitionIdentity } from "@bpmn-lean/platform-contracts";
 
-import type { InstanceSearchState, UnrecordedInstancesReading } from "./instance-search.js";
+import type { DueInstance, InstanceSearchState, UnrecordedInstancesReading } from "./instance-search.js";
+import { requirePostgresqlByteText } from "./process-instance-values.js";
 
 /** The columns of the search's row both stores keep, in the order in which `storedInstanceSearch` gives their values. */
 const columns = [
@@ -47,16 +48,55 @@ export function readVersionRow(row: Readonly<Record<string, unknown>>): Readonly
   return { definition: readDefinition(row.definition_json), instances: whole(row.instances) };
 }
 
-export function readDefinition(text: unknown): PublicationDefinitionIdentity {
-  return requirePublicationDefinitionIdentity(JSON.parse(String(text)), "the stored definition of an instance");
+function readDefinition(text: unknown): PublicationDefinitionIdentity {
+  return requirePublicationDefinitionIdentity(parseStoredJson(text, "the stored definition of an instance"), "the stored definition of an instance");
 }
 
-/** The versions and deployments of rows that name one each. */
-export function readWaiting(rows: readonly Readonly<Record<string, unknown>>[]): Readonly<{ definitions: readonly PublicationDefinitionIdentity[]; deploymentIds: readonly number[] }> {
+type Row = Readonly<Record<string, unknown>>;
+
+/** What `read` makes of `row`, nothing for a row that cannot be read, of which `passOver` is told. */
+function readableRow<Read>(row: Row, read: (row: Row) => Read, passOver: (cause: UndecodableValueError) => void): readonly Read[] {
+  try {
+    return [read(row)];
+  } catch (error: unknown) {
+    if (!(error instanceof UndecodableValueError)) throw error;
+    passOver(error);
+    return [];
+  }
+}
+
+/** The versions and deployments of rows that name one each. Of one that cannot be read `due` tells: each of its instances is due within a day. */
+export function readWaiting(rows: readonly Row[]): Readonly<{ definitions: readonly PublicationDefinitionIdentity[]; deploymentIds: readonly number[] }> {
+  const untold = (): void => undefined;
   return {
-    definitions: rows.filter(({ definition_json }) => definition_json !== null).map(({ definition_json }) => readDefinition(definition_json)),
-    deploymentIds: rows.filter(({ deployment_id }) => deployment_id !== null).map(({ deployment_id }) => whole(deployment_id)),
+    definitions: rows.filter(({ definition_json }) => definition_json !== null).flatMap((row) => readableRow(row, ({ definition_json }) => readDefinition(definition_json), untold)),
+    deploymentIds: rows.filter(({ deployment_id }) => deployment_id !== null).flatMap((row) => readableRow(row, ({ deployment_id }) => whole(deployment_id), untold)),
   };
+}
+
+/**
+ * The first `limit` rows of the instances due that can be read. `page` gives as many rows from a place on: those that cannot be read stay due and
+ * come first in time, and would else take every place. `passOver` is told of each.
+ */
+export async function readDue(limit: number, page: (from: number) => Promise<readonly Row[]>, passOver: (damaged: DiagnosedFailure) => void = failAll): Promise<readonly DueInstance[]> {
+  const due: DueInstance[] = [];
+  for (let from = 0; ; from += limit) {
+    const rows = await page(from);
+    due.push(...rows.flatMap((row) => readableRow(row, readDueRow, (cause) => { passOver(damagedInstance(row, cause)); })));
+    if (due.length >= limit || rows.length < limit) return due.slice(0, limit);
+  }
+}
+
+const failAll = (damaged: DiagnosedFailure): never => { throw damaged; };
+
+const readDueRow = (row: Row): DueInstance => ({
+  processInstanceId: requirePostgresqlByteText(row, "process_instance_id"), committed: row.start_state === "committed",
+  definition: row.definition_json === null ? null : readDefinition(row.definition_json), deploymentId: wholeOrNull(row.deployment_id), begun: row.begun === true || row.begun === 1,
+});
+
+function damagedInstance(row: Row, cause: UndecodableValueError): DiagnosedFailure {
+  const [processInstanceId] = readableRow(row, (one) => requirePostgresqlByteText(one, "process_instance_id"), () => undefined);
+  return new DiagnosedFailure(FailureDiagnosis.InstanceSearchDamaged, { ...(processInstanceId === undefined ? {} : { processInstanceId }), cause });
 }
 
 export function readDeploymentRow(row: Readonly<Record<string, unknown>>): UnrecordedInstancesReading["deployments"][number] {
@@ -66,7 +106,7 @@ export function readDeploymentRow(row: Readonly<Record<string, unknown>>): Unrec
 
 export function whole(value: unknown): number {
   const number = typeof value === "string" ? Number(value) : value;
-  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 0) throw new TypeError("the stored instance search has a value that is no whole number");
+  if (typeof number !== "number" || !Number.isSafeInteger(number) || number < 0) throw new UndecodableValueError("the stored instance search has a value that is no whole number");
   return number;
 }
 
@@ -75,6 +115,6 @@ export function wholeOrNull(value: unknown): number | null {
 }
 
 function textOrNull(value: unknown): string | null {
-  if (value !== null && (typeof value !== "string" || value.length === 0)) throw new TypeError("the stored instance search has a value that is no text");
+  if (value !== null && (typeof value !== "string" || value.length === 0)) throw new UndecodableValueError("the stored instance search has a value that is no text");
   return value;
 }

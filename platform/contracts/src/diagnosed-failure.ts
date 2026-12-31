@@ -9,7 +9,7 @@ export const FailureDiagnosis = {
   ActionHistoryUndelivered: "A look at the action history was refused, because the recovery Worker had not delivered an action two seconds after the look began; nothing is lost; check that the recovery Worker runs and what it reports",
   BusinessKeysUnreadable: "Business keys of instances could not be read, so a list of tasks, of process instances or, in a search, of incidents shows some entries or all of them without their keys; nothing else is missing from the list, and nothing keeps a task from being worked on; the lists of tasks and of incidents say so once while that lasts, the one of process instances each time; the keys are in the table bpmn_platform.operate_business_keys, in local mode in business_keys",
   DirectStartUndecided: "A start was answered with startUndecided, because its outcome was neither stored nor told by the engine in time; its instance may exist, and nothing was sent again; the same request, or the recovery Worker of the shared platform, asks the engine again; check that the engine runs with a Worker; if it stays so, the README of the platform server says how to look this instance up in Temporal and when a new start is safe",
-  DefinitionEntryDamaged: "What the platform stored of a definition version, of its timer or of one of its planned starts cannot be read, so the list it belongs to only counts it; the others are listed and go on; check the disk; with the local databases, stop the server and copy the whole data directory, and put back a copy of the whole from before the damage",
+  DefinitionEntryDamaged: "This release cannot read what the platform stored of the definition version, timer, planned start or calls that entry names, so lists only count it and what needs it waits; everything else goes on; this line comes once for each entry since the start; what to do is in docs/BACKUP-AND-RESTORE-GUIDE.md, If a single record cannot be read",
   EngineCallsUnfit: "The engine cannot take a saved definition version with the processes it calls as they are now, so the version is not in use; the page Definitions marks it, and its page there says why and what to deploy, after which the version is taken by itself; a later version of the same process takes its place; this line comes once for each reason",
   EngineConnection: "The connection to the engine failed; check PLATFORM_TEMPORAL_ADDRESS and that Temporal is running, then PLATFORM_TEMPORAL_TLS and what belongs to it: the CA and the name of the server's certificate, the client certificate and the API key; an engine Worker with the same settings says at its start what was refused",
   EngineDeploymentsFull: "The engine has taken all deployments that it can ever take, so it refuses every new definition version for good; running instances, starts and timers of the versions it has go on; new versions need an installation with an engine and storage of its own",
@@ -26,7 +26,8 @@ export const FailureDiagnosis = {
   ExecutionHistoryUnknown: "The engine does not know a Process instance whose history the platform has not read whole, so it is not read further; check first that PLATFORM_TEMPORAL_ADDRESS and PLATFORM_TEMPORAL_NAMESPACE name the same server and Namespace as before; otherwise the server deleted the instance some time after its end, or somebody did, or the server lost its data; the platform asks again, at the latest every five minutes, and goes on once the engine knows the instance again",
   IncidentsUnreadable: "The Process instance has incidents that cannot be read",
   InstanceIdentityUnreadable: "The stored identity of the Process instance cannot be read, so it is counted among the unknown instances and not named there, and cannot be released on the page",
-  InstanceRecordDamaged: "The record for the operations or the one for the tasks of a Process instance cannot be read or contradicts its confirmed start; everything else goes on, and the instance itself runs on in the engine, but the lists that need the record only count the instance, without its name; check the disk; with the local databases, stop the server and copy the whole data directory, and if you need the instance here, put back a copy of the whole from before the damage",
+  InstanceRecordDamaged: "The record for the operations or the one for the tasks of a Process instance cannot be read or contradicts its confirmed start; everything else goes on, and the instance itself runs on in the engine, but the lists that need the record only count the instance, without its name; what to do is in docs/BACKUP-AND-RESTORE-GUIDE.md, If a single record cannot be read",
+  InstanceSearchDamaged: "This release cannot read what the search for instances without a record stored of a Process instance, so that instance is not taken up and the lists go on saying that instances are missing; the search goes on with all others; this line comes once for each instance since the start; what to do is in docs/BACKUP-AND-RESTORE-GUIDE.md, If a single record cannot be read",
   InstanceStartDamaged: "The confirmed start of a Process instance contradicts its records for the operations and for the tasks, which agree with each other, so they are taken as right and the instance is shown and used as before; check the disk; with the local databases, stop the server and copy the whole data directory",
   LocalDefinitionsSchema: "The local definitions database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together",
   LocalIncidentAuditSchema: "The local incident audit database does not have the schema of this release; keep the old PLATFORM_DATA_DIRECTORY and set it to a new, empty directory, because the local databases belong together",
@@ -52,18 +53,32 @@ export const FailureDiagnosis = {
 
 export type FailureDiagnosis = typeof FailureDiagnosis[keyof typeof FailureDiagnosis];
 
-/** A failure whose message the operator log shows, with the Process instance it concerns. */
+export const DamagedEntryKind = {
+  DefinitionVersion: "definitionVersion",
+  /** What the platform keeps of a version's calls into other files. */
+  CallsOfVersion: "callsOfVersion",
+  PlannedStart: "plannedStart",
+  TimerStart: "timerStart",
+} as const;
+export type DamagedEntryKind = typeof DamagedEntryKind[keyof typeof DamagedEntryKind];
+
+/** Which stored entry cannot be read, by its identity alone; a part of it that cannot be read itself is absent. */
+export type DamagedEntry = Readonly<{ kind: DamagedEntryKind; processId?: string; version?: number; scheduleId?: string }>;
+
+/** A failure whose message the operator log shows, with the Process instance or the stored entry it concerns. */
 export class DiagnosedFailure extends Error {
   readonly diagnosis: FailureDiagnosis;
   readonly processInstanceId: string | undefined;
+  readonly entry: DamagedEntry | undefined;
 
   constructor(
     diagnosis: FailureDiagnosis,
-    options: Readonly<{ processInstanceId?: string; cause?: unknown }> = {},
+    options: Readonly<{ processInstanceId?: string; entry?: DamagedEntry; cause?: unknown }> = {},
   ) {
     super(diagnosis, Object.hasOwn(options, "cause") ? { cause: options.cause } : undefined);
     this.name = "DiagnosedFailure";
     this.diagnosis = diagnosis;
     this.processInstanceId = options.processInstanceId;
+    this.entry = options.entry;
   }
 }

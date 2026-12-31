@@ -206,12 +206,12 @@ test("a version the engine refuses is recorded, no longer listed, and never regi
       error instanceof DefinitionEngineRegistrationError && error.code === "deployment.messageStartName" &&
       error.definition.version === 1);
     assert.deepEqual(await listedVersions(service, "P"), []);
-    assert.deepEqual(await service.listLatestDefinitions(), []);
+    assert.deepEqual(await service.listLatestDefinitions(), { definitions: [], unnamed: 0 });
     assert.equal((await service.getDefinitionMetadata({ processId: "P", version: 1 }))?.version, 1);
     await deploy(service, "P", "2");
     await service.reconcileAll(unreported);
     assert.deepEqual(engine.requests, ["P/1", "P/2"]);
-    assert.deepEqual((await service.listLatestDefinitions()).map(({ version }) => version), [2]);
+    assert.deepEqual((await service.listLatestDefinitions()).definitions.map(({ version }) => version), [2]);
   });
 });
 

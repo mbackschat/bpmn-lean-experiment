@@ -57,6 +57,7 @@ import { UnproducibleVersion, registerRetainedDefinitionVersion, type EngineAnsw
 import { heldBackFailure, registerInVersionOrder, type HeldBackFailure, type RegistrationOrderOwners } from "./definition-registration-order.js";
 import { readCalledDefinition, readDefinitionCallers, readDefinitionCalls } from "./definition-calls.js";
 import { callNotices, heldBackNotices } from "./call-notices.js";
+import { countingDamaged } from "./damaged-entries.js";
 import { heldBackWords } from "./pending-version-words.js";
 import { PendingVersions } from "./pending-versions.js";
 import { contentOf, deploymentsRunningOut, engineVersions, lostVersions, numberNotices, planNumber, sameContent, unrecordedNumber, type LostDefinitionVersion } from "./engine-numbers.js";
@@ -344,21 +345,18 @@ export class DefinitionDeploymentService {
     return { versions: await lostVersions(versions, this.#repository), unreadable };
   }
 
-  /** `passOver` is told of each process whose current version cannot be read. */
-  async listLatestDefinitions(passOver: () => void = () => undefined): Promise<ReadonlyArray<DefinitionMetadata>> {
-    return (await this.#repository.listLatest((cause) => { this.#reportDamaged(cause); passOver(); })).map(cloneDefinitionMetadata);
+  /** The current version of each process, and of how many processes it cannot be read. */
+  async listLatestDefinitions(): Promise<Readonly<{ definitions: ReadonlyArray<DefinitionMetadata>; unnamed: number }>> {
+    const { readable, unnamed } = await countingDamaged(this.#reportFailure, async (passOver) => await this.#repository.listLatest(passOver));
+    return { definitions: readable.map(cloneDefinitionMetadata), unnamed };
   }
 
   /** Every version but those that the engine refused, the numbers of those it has not taken yet, and how many cannot be read. */
   async listDefinitionVersions(processId: string): Promise<Readonly<{ versions: ReadonlyArray<DefinitionMetadata>; pending: readonly number[]; unnamed: number }>> {
-    let unnamed = 0;
-    const versions = (await this.#repository.listVersions(processId, (cause) => { this.#reportDamaged(cause); unnamed += 1; })).map(cloneDefinitionMetadata);
+    const { readable, unnamed } = await countingDamaged(this.#reportFailure, async (passOver) => await this.#repository.listVersions(processId, passOver));
+    const versions = readable.map(cloneDefinitionMetadata);
     const pending = new Set((await this.#repository.listPendingEngineRegistrations(processId)).map(({ version }) => version));
     return { versions, pending: versions.flatMap(({ version }) => pending.has(version) ? [version] : []), unnamed };
-  }
-
-  #reportDamaged(cause: unknown): void {
-    this.#reportFailure(new DiagnosedFailure(FailureDiagnosis.DefinitionEntryDamaged, { cause }));
   }
 
   async getDefinitionMetadata(
@@ -387,7 +385,7 @@ export class DefinitionDeploymentService {
 
   /** What a stored version calls in other files and who calls it; `null` for a version not stored. */
   async getCalls(reference: DefinitionReference): Promise<DefinitionCallsResponse | null> {
-    return await readDefinitionCalls(this.#repository, reference, async (earlier) => await this.#readDeclared(earlier));
+    return await readDefinitionCalls(this.#repository, reference, async (earlier) => await this.#readDeclared(earlier), this.#reportFailure);
   }
 
   /** The version whose file brought `called` into the program of `hosting`, `null` where the store does not have it; `undefined` for a `hosting` not stored. */
@@ -399,7 +397,7 @@ export class DefinitionDeploymentService {
 
   /** The callers in force of the processes of a stored version's file after `cursor`; `null` for a version not stored. */
   async getCallers(reference: DefinitionReference, cursor: string | null): Promise<DefinitionCallersResponse | null> {
-    return await readDefinitionCallers(this.#repository, reference, cursor, async (earlier) => await this.#readDeclared(earlier));
+    return await readDefinitionCallers(this.#repository, reference, cursor, async (earlier) => await this.#readDeclared(earlier), this.#reportFailure);
   }
 
   /** The DMN files of a stored version with the other holders of their decisions; `null` for a version not stored. */

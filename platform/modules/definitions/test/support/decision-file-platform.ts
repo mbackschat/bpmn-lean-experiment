@@ -67,7 +67,9 @@ export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ ta
       return await super.allocateNext(...version);
     }
   }(databaseFile);
-  const deployment = new DefinitionDeploymentService(engine, artifacts, definitions, null, async (delayMs) => { await sleep(delayMs / 10); });
+  /** What the operator was told of. */
+  const told: unknown[] = [];
+  const deployment = new DefinitionDeploymentService(engine, artifacts, definitions, null, async (delayMs) => { await sleep(delayMs / 10); }, null, (error) => { told.push(error); });
   const deploy = async (bytes: Uint8Array, decisionFiles: readonly Readonly<{ name: string; bytes: Uint8Array }>[] = files) =>
     await deployment.deploy({ bytes, decisionFiles, sourceId: "s", semanticProfile: profile.id, expectedSha256: undefined });
   const instances = new ReservedInstances();
@@ -76,5 +78,5 @@ export function decisionPlatform(engineHost = createMemoryEngineHostRuntime({ ta
     operate: { recordConfirmedProcessInstance: async () => undefined }, work: { recordConfirmedProcessInstance: async () => undefined },
   });
   const starts = new DefinitionStartService(engine, artifacts, definitions, ({ processId, version, startId }) => JSON.stringify([processId, version, startId]), confirmed);
-  return { content, artifacts, host, engine, context, definitions, deployment, deploy, instances, confirmed, starts };
+  return { content, artifacts, host, engine, context, definitions, deployment, deploy, instances, confirmed, starts, told };
 }

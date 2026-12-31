@@ -66,7 +66,7 @@ test("a version that the engine refused does not keep the highest lost one from 
   await assert.rejects(send(platform, named), DefinitionEngineRegistrationError);
   assert.deepEqual(await numbers(platform), [4], "the refused one keeps its number");
   assert.deepEqual(await send(platform, file("three")), [3, "platform.versionRestored 3"]);
-  assert.deepEqual((await platform.deployment.listLatestDefinitions()).map(({ processId, version }) => [processId, version]), [["P", 3]]);
+  assert.deepEqual((await platform.deployment.listLatestDefinitions()).definitions.map(({ processId, version }) => [processId, version]), [["P", 3]]);
   // The refused registration took the engine's fifth number.
   assert.deepEqual([await send(platform, file("three")), await deployments(platform)], [[5], [1, 2, 3, 4, 6]]);
 });

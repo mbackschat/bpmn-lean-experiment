@@ -1,13 +1,14 @@
+import { DamagedEntryKind } from "@bpmn-lean/platform-contracts";
 import type { HumanTaskCatalogV1 } from "@bpmn-lean/platform-contracts";
 import type { RegisteredDefinition } from "@bpmn-lean/platform-engine-gateway";
 import type {
   PostgresqlRuntime,
   PostgresqlSession,
 } from "@bpmn-lean/platform-postgresql-runtime";
-import { readableItems } from "@bpmn-lean/platform-recovery-runtime";
 
 import type { NumberedProcess } from "./called-ways.js";
-import { failTheList, versionKey } from "./contracts.js";
+import { versionKey } from "./contracts.js";
+import { failTheList, readableEntries, type PassOver } from "./damaged-entries.js";
 import type {
   CallRefusal,
   CallerInForce,
@@ -18,7 +19,6 @@ import type {
   DefinitionEngineRegistration,
   DefinitionEngineRegistrationRepository,
   DefinitionMetadata,
-  PassOver,
   DefinitionNumberRepository,
   DefinitionReference,
   DefinitionRepository,
@@ -38,7 +38,7 @@ import type {
 import { byDecisionThenProcess, decisionFileSqlColumns, decisionFileSqlValues, decodeDecisionFiles } from "./definition-decision-files.js";
 import { afterCaller, callersInForceSql, isNewer, newestProcessesSql, olderCallersSql, postgresqlCalls, reachedByNewestSql, registeredProcessesSql, replacingFileSql, savedOrderSql } from "./definition-calls-sql.js";
 import {
-  decodeCaller, decodeCallerInForce, decodeFileProcess, decodeNewest, decodeProcesses, decodeReached, decodeRefusal, decodeRegistered, noCallsSqlValue, processesOf, processesSqlValues, refusalSqlValue, registeredSqlValues, storedName,
+  decodeCaller, decodeCallerInForce, decodeFileProcess, decodeNewest, decodePending, decodeReached, decodeRegistered, noCallsSqlValue, processesOf, processesSqlValues, refusalSqlValue, registeredSqlValues, storedName,
 } from "./definition-processes.js";
 import type { NewTimerStart } from "./definition-timer-start-contracts.js";
 import { decodeEngineRegistration, storedNumbersOf, storedVersionNumber, unplacedFirst } from "./definition-values.js";
@@ -209,7 +209,7 @@ export class PostgresqlDefinitionRepository implements
         ORDER BY process_id ASC
       `,
     });
-    return readableItems(result.rows, decodeDefinitionMetadata, passOver);
+    return readableEntries(DamagedEntryKind.DefinitionVersion, result.rows, decodeDefinitionMetadata, passOver);
   }
 
   async listVersions(
@@ -224,7 +224,7 @@ export class PostgresqlDefinitionRepository implements
       `,
       values: [encodePostgresqlText(processId)],
     });
-    return readableItems(result.rows, decodeDefinitionMetadata, passOver);
+    return readableEntries(DamagedEntryKind.DefinitionVersion, result.rows, decodeDefinitionMetadata, passOver);
   }
 
   async listPendingEngineRegistrations(
@@ -261,10 +261,7 @@ export class PostgresqlDefinitionRepository implements
         ORDER BY definition.process_id ASC, definition.version ASC
       `,
     });
-    return rows.map((row) => {
-      const processId = requireNonemptyByteText(row, "process_id");
-      return { processId, version: storedVersionNumber(row.version), ...decodeProcesses(processId, row.declared_json, row.called_json), refusal: decodeRefusal(row.refusal_json) };
-    });
+    return rows.map((row) => decodePending({ processId: requireNonemptyByteText(row, "process_id"), version: storedVersionNumber(row.version) }, row));
   }
 
   async replacingFile({ processId, version }: DefinitionReference, declared: readonly string[]): Promise<StoredFileProcess | null> {
@@ -310,18 +307,18 @@ export class PostgresqlDefinitionRepository implements
     return row === undefined ? null : decodeRegistered(row, processId);
   }
 
-  async registeredProcessesOf(references: readonly DefinitionReference[]): Promise<ReadonlyArray<RegisteredProcesses>> {
+  async registeredProcessesOf(references: readonly DefinitionReference[], passOver: PassOver = failTheList): Promise<ReadonlyArray<RegisteredProcesses>> {
     if (references.length === 0) return [];
     const { rows } = await this.#runtime.query({
       text: registeredProcessesSql(postgresqlCalls, "(processes.process_id, processes.version) IN (SELECT * FROM unnest($1::bytea[], $2::bigint[]))"),
       values: [references.map(({ processId }) => encodePostgresqlText(processId)), references.map(({ version }) => version)],
     });
-    return rows.map((row) => decodeRegistered(row, requireNonemptyByteText(row, "process_id")));
+    return readableEntries(DamagedEntryKind.CallsOfVersion, rows, (row) => decodeRegistered(row, requireNonemptyByteText(row, "process_id")), passOver);
   }
 
-  async newestProcesses(processIds: readonly string[]): Promise<ReadonlyArray<NewestProcess>> {
+  async newestProcesses(processIds: readonly string[], passOver: PassOver = failTheList): Promise<ReadonlyArray<NewestProcess>> {
     const { rows } = await this.#runtime.query({ text: newestProcessesSql(postgresqlCalls, "$1"), values: [processIds.map(storedName)] });
-    return rows.map((row) => decodeNewest(row, requireNonemptyByteText(row, "process_id")));
+    return rows.map((row) => decodeNewest(row, requireNonemptyByteText(row, "process_id"), passOver));
   }
 
   async reachedByNewest(processIds: readonly string[]): Promise<ReadonlyArray<Readonly<{ by: string; reached: NumberedProcess }>>> {
@@ -339,9 +336,9 @@ export class PostgresqlDefinitionRepository implements
     };
   }
 
-  async olderCallers(called: readonly string[], limit: number): Promise<Readonly<{ callers: ReadonlyArray<StoredCaller>; total: number }>> {
+  async olderCallers(called: readonly string[], limit: number, passOver: PassOver = failTheList): Promise<Readonly<{ callers: ReadonlyArray<StoredCaller>; total: number }>> {
     const { rows } = await this.#runtime.query({ text: olderCallersSql(postgresqlCalls, { called: "$1", limit: "$2" }), values: [called.map(storedName), limit] });
-    return { callers: rows.map((row) => decodeCaller(row, requireNonemptyByteText(row, "process_id"))), total: Number(rows[0]?.total ?? 0) };
+    return { callers: readableEntries(DamagedEntryKind.CallsOfVersion, rows, (row) => decodeCaller(row, requireNonemptyByteText(row, "process_id")), passOver), total: Number(rows[0]?.total ?? 0) };
   }
 
   async storedSources(references: readonly DefinitionReference[]): Promise<ReadonlyMap<string, string>> {

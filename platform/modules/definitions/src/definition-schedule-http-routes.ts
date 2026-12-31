@@ -255,8 +255,7 @@ export class DefinitionScheduleHttpRoutes {
     if (definition === null) {
       return notFound("The definition version was not found.");
     }
-    let unnamed = 0;
-    const schedules = await this.#schedules.list(reference, () => { unnamed += 1; });
+    const { schedules, unnamed } = await this.#schedules.list(reference);
     const result = {
       definition: toPublicDefinition(definition),
       schedules: schedules.map(toPublicSchedule),

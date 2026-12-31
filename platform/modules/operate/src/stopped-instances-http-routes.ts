@@ -17,14 +17,13 @@ type StoppedInstancesHttpRoutesOptions = Readonly<{
   read(after: StoppedInstancesPosition | null): Promise<StoppedInstancesReading>;
   /** Whether recovery Workers follow each instance, so that no stop waits for somebody to look. */
   everyInstance: boolean;
+  /** Told at every reading of each instance that the answer only counts, since its record cannot be read. */
+  reportDamaged(failure: DiagnosedFailure): void;
   reportInternalFailure: InternalFailureReporter;
 }>;
 
 /** Tells the operations group which instances go on no more, since such an instance leaves every other list. */
 export class StoppedInstancesHttpRoutes {
-  /** The damaged ones that were reported, as the page asks again and again. */
-  readonly #reported = new Set<string | undefined>();
-
   constructor(private readonly options: StoppedInstancesHttpRoutesOptions) {}
 
   async handle(request: Request): Promise<Response | null> {
@@ -55,11 +54,7 @@ export class StoppedInstancesHttpRoutes {
     }
     try {
       const { damaged = [], ...reading } = await this.options.read(after);
-      for (const failure of damaged) {
-        if (this.#reported.has(failure.processInstanceId)) continue;
-        this.#reported.add(failure.processInstanceId);
-        reportInternalFailure(this.options.reportInternalFailure, "StoppedInstancesHttpRoutes", request, failure);
-      }
+      for (const failure of damaged) this.options.reportDamaged(failure);
       return jsonResponse(200, decodePublicStoppedInstances({
         ...reading, ...damaged.length === 0 ? {} : { unnamed: damaged.length }, everyInstance: this.options.everyInstance,
       }));

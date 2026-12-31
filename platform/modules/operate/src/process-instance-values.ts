@@ -1,5 +1,7 @@
 import {
+  UndecodableValueError,
   decodePublicProcessInstanceIdentity,
+  parseStoredJson,
 } from "@bpmn-lean/platform-contracts";
 import type { PublicProcessInstanceIdentity } from "@bpmn-lean/platform-contracts";
 import type { PostgresqlRow } from "@bpmn-lean/platform-postgresql-runtime";
@@ -23,10 +25,10 @@ export function encodeProcessInstanceIdentity(
 export function decodeStoredProcessInstanceIdentity(
   encoded: string,
 ): PublicProcessInstanceIdentity {
-  const parsed: unknown = JSON.parse(encoded);
+  const parsed = parseStoredJson(encoded, "stored Process-instance identity");
   const decoded = snapshotProcessInstanceIdentity(parsed);
   if (JSON.stringify(decoded) !== encoded) {
-    throw new TypeError("stored Process-instance identity is not canonical JSON");
+    throw new UndecodableValueError("stored Process-instance identity is not canonical JSON");
   }
   return decoded;
 }
@@ -47,18 +49,18 @@ export function requirePostgresqlByteText(
 ): string {
   const value = row[field];
   if (!(value instanceof Uint8Array)) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   let decoded: string;
   try {
     decoded = decodeExactText(value);
   } catch (error: unknown) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`, {
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`, {
       cause: error,
     });
   }
   if (!decoded.isWellFormed() || (nonempty && decoded.length === 0)) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return decoded;
 }
@@ -78,7 +80,7 @@ export function requirePostgresqlSafeInteger(
     !Number.isSafeInteger(decoded) ||
     decoded < minimum
   ) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return decoded;
 }
@@ -95,7 +97,7 @@ export function requirePostgresqlString(
     !value.isWellFormed() ||
     (nonempty && value.length === 0)
   ) {
-    throw new TypeError(`PostgreSQL stored value has invalid ${field}`);
+    throw new UndecodableValueError(`PostgreSQL stored value has invalid ${field}`);
   }
   return value;
 }

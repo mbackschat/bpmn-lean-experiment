@@ -4,14 +4,16 @@ import type { PublicCallChange, PublicDeploymentStep, PublicFileCycle } from "@b
 import type { NumberedProcess } from "./called-ways.js";
 import { versionKey } from "./contracts.js";
 import type { DefinitionCallRepository, NewestProcess, RegisteredFile } from "./contracts.js";
+import type { PassOver } from "./damaged-entries.js";
 
-export type Steps = Readonly<{ steps: readonly PublicDeploymentStep[]; cycle: PublicFileCycle | null }>;
+/** `isUnknown` where the record of a file on the way is damaged, so that nobody can tell the steps. */
+export type Steps = Readonly<{ steps: readonly PublicDeploymentStep[]; cycle: PublicFileCycle | null; isUnknown: boolean }>;
 
 /**
  * Whether a file, or one that it leads to, calls something older than the newest, what keeps deployments from ending that, and the files
  * behind that it calls, each with the process that it is called for. `seenBy` is the last search that passed it.
  */
-type Standing = { readonly file: RegisteredFile; readonly isBehind: boolean; readonly cycle: PublicFileCycle | null; readonly behind: readonly (readonly [Standing, string])[]; seenBy: number };
+type Standing = { readonly file: RegisteredFile; readonly isUnknown: boolean; readonly isBehind: boolean; readonly cycle: PublicFileCycle | null; readonly behind: readonly (readonly [Standing, string])[]; seenBy: number };
 
 export class NewestFiles {
   readonly #owners: Pick<DefinitionCallRepository, "newestProcesses" | "reachedByNewest">;
@@ -23,10 +25,12 @@ export class NewestFiles {
   readonly #later = new Map<string, RegisteredFile>();
   /** The calls from file to file on that way. */
   readonly #way: Readonly<{ processId: string; from: RegisteredFile; to: RegisteredFile }>[] = [];
+  readonly #passOver: PassOver;
   #searches = 0;
 
-  constructor(owners: Pick<DefinitionCallRepository, "newestProcesses" | "reachedByNewest">) {
+  constructor(owners: Pick<DefinitionCallRepository, "newestProcesses" | "reachedByNewest">, passOver: PassOver) {
     this.#owners = owners;
+    this.#passOver = passOver;
   }
 
   /** Reads the newest versions of `processIds`. */
@@ -34,7 +38,7 @@ export class NewestFiles {
     const asked = [...new Set(processIds)].filter((processId) => !this.#newest.has(processId));
     if (asked.length === 0) return;
     for (const processId of asked) this.#newest.set(processId, null);
-    for (const newest of await this.#owners.newestProcesses(asked)) this.#newest.set(newest.processId, newest);
+    for (const newest of await this.#owners.newestProcesses(asked, this.#passOver)) this.#newest.set(newest.processId, newest);
   }
 
   /** Reads what `changesOf` and `stepsOf` need of these files: the newest versions of all that they call, themselves and through others, one question for each step of the way. */
@@ -78,7 +82,8 @@ export class NewestFiles {
    */
   stepsOf(file: RegisteredFile, processId: string): Steps {
     const standing = this.#standingOf(file);
-    if (!standing.isBehind || standing.cycle !== null) return { steps: [], cycle: standing.isBehind ? standing.cycle : null };
+    if (standing.isBehind && standing.cycle !== null) return { steps: [], cycle: standing.cycle, isUnknown: false };
+    if (standing.isUnknown || !standing.isBehind) return { steps: [], cycle: null, isUnknown: standing.isUnknown };
     const steps: PublicDeploymentStep[] = [];
     const search = this.#searches += 1;
     const visit = (each: Standing, meant: string): void => {
@@ -88,7 +93,7 @@ export class NewestFiles {
       steps.push({ processId: meant, file: each.file.reference.processId });
     };
     visit(standing, processId);
-    return { steps, cycle: null };
+    return { steps, cycle: null, isUnknown: false };
   }
 
   #standingOf(file: RegisteredFile): Standing {
@@ -97,7 +102,7 @@ export class NewestFiles {
     if (known !== undefined) return known;
     const own = file.declared.filter((processId) => !this.#later.has(processId));
     for (const processId of own) this.#later.set(processId, file);
-    let isBehind = false;
+    let [isBehind, isUnknown] = [false, false];
     let cycle: PublicFileCycle | null = null;
     const behind = new Map<Standing, string>();
     for (const called of file.direct ?? []) {
@@ -113,16 +118,21 @@ export class NewestFiles {
       }
       const newest = this.newest(called.processId);
       if (newest === null) continue;
+      if (newest.file === null) {
+        isUnknown = true;
+        continue;
+      }
       this.#way.push({ processId: called.processId, from: file, to: newest.file });
       const beyond = this.#standingOf(newest.file);
       this.#way.pop();
       cycle ??= beyond.cycle;
+      isUnknown ||= beyond.isUnknown;
       if (!beyond.isBehind) continue;
       isBehind = true;
       if (!behind.has(beyond)) behind.set(beyond, called.processId);
     }
     for (const processId of own) this.#later.delete(processId);
-    const standing: Standing = { file, isBehind, cycle, behind: [...behind], seenBy: 0 };
+    const standing: Standing = { file, isUnknown, isBehind, cycle, behind: [...behind], seenBy: 0 };
     this.#standing.set(key, standing);
     return standing;
   }

@@ -234,7 +234,7 @@ test("a start of the local platform reports each open row whose identity cannot 
 
     const reported: unknown[] = [];
     assert.deepEqual(await schedules.listForReconciliation((error) => reported.push(error)), [scheduleReference("b")]);
-    assert.match(String(reported), /^TypeError: SQLite schedule row has invalid version$/u);
+    assert.match(String(reported), /^UndecodableValueError: SQLite schedule row has invalid version$/u);
     database.exec("UPDATE definition_schedules SET version = 1, schedule_id = '' WHERE schedule_id = 'a'");
 
     reported.length = 0;
@@ -244,7 +244,7 @@ test("a start of the local platform reports each open row whose identity cannot 
 
     reported.length = 0;
     assert.deepEqual(await schedules.listForReconciliation((error) => reported.push(error)), [scheduleReference("b")]);
-    assert.match(String(reported), /^TypeError: SQLite schedule row has invalid schedule_id$/u);
+    assert.match(String(reported), /^UndecodableValueError: SQLite schedule row has invalid schedule_id$/u);
 
     reported.length = 0;
     assert.deepEqual(await instances.listForReconciliation((error) => reported.push(error)), ["b"]);

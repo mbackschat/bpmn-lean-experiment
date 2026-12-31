@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 
-import { DiagnosedFailure, FailureDiagnosis, decodeProcessStop, decodePublicProcessInstanceIdentity, maximumNamedStoppedInstances } from "@bpmn-lean/platform-contracts";
+import { DiagnosedFailure, FailureDiagnosis, UndecodableValueError, decodeProcessStop, decodePublicProcessInstanceIdentity, maximumNamedStoppedInstances, parseStoredJson } from "@bpmn-lean/platform-contracts";
 import type { PublicStoppedInstance } from "@bpmn-lean/platform-contracts";
 
 import type { StoppedInstancesReading } from "./stopped-instances-http-routes.js";
@@ -49,6 +49,7 @@ export function stoppedInstancesPage(count: number, rows: readonly StoppedInstan
     try {
       named.push(storedStoppedInstance(row));
     } catch (cause: unknown) {
+      if (!(cause instanceof UndecodableValueError)) throw cause;
       damaged.push(new DiagnosedFailure(FailureDiagnosis.InstanceRecordDamaged, { processInstanceId: row.processInstanceId, cause }));
     }
   }
@@ -58,7 +59,7 @@ export function stoppedInstancesPage(count: number, rows: readonly StoppedInstan
 function storedStoppedInstance({ identityJson, stopped, stopReason, noticedAtEpochMs }: StoppedInstanceRow): PublicStoppedInstance {
   const how = decodeProcessStop(stopped, stopReason ?? undefined, "stored stopped instance");
   return {
-    instance: decodePublicProcessInstanceIdentity(JSON.parse(String(identityJson)), "stored stopped instance.instance"),
+    instance: decodePublicProcessInstanceIdentity(parseStoredJson(identityJson, "stored stopped instance"), "stored stopped instance.instance"),
     stopped: how.stopped, stopReason: how.stopReason ?? null, noticedAt: new Date(noticedAtEpochMs).toISOString(),
   };
 }

@@ -5,6 +5,7 @@ import {
   OperatePostgresqlRecoveryFamily, PostgresqlInstanceSearchRepository, PostgresqlOperateRecoveryCandidateSource, PostgresqlProcessInstanceRepository,
 } from "@bpmn-lean/platform-operate";
 import type { InstanceSearchState } from "@bpmn-lean/platform-operate";
+import type { DiagnosedFailure } from "@bpmn-lean/platform-contracts";
 
 import { exerciseInstanceSearchRepository, orderVersion } from "../support/instance-search-repository-contract.ts";
 import { processPublication } from "../support/process-instance-repository-contract.ts";
@@ -37,6 +38,19 @@ if (baseUrl === undefined) {
       assert.equal(written.filter(Boolean).length, 1);
       assert.equal((await repository.due(1, 10)).length, revision + 1);
     }
+  });
+
+  test("instances found whose rows cannot be read hold up no other, however many are due before it", async () => {
+    await resetOperateDatabase(runtime);
+    const found = ["cut-1", "cut-2", "cut-3", "sound"].map((processInstanceId, index) => ({ processInstanceId, definition: orderVersion(index + 1), deploymentId: null, asksAtEpochMs: index }));
+    assert.equal(await repository.write(0, { state: state(1), found }), true);
+    await runtime.query({
+      text: "UPDATE bpmn_platform.operate_unrecorded_instances SET definition_json = '{' WHERE process_instance_id <> $1", values: [Buffer.from("sound", "utf8")],
+    });
+    const damaged: DiagnosedFailure[] = [];
+    assert.deepEqual((await repository.due(10, 2, (failure) => { damaged.push(failure); })).map(({ processInstanceId }) => processInstanceId), ["sound"]);
+    assert.deepEqual(damaged.map(({ processInstanceId }) => processInstanceId), ["cut-1", "cut-2", "cut-3"]);
+    await assert.rejects(repository.due(10, 2));
   });
 
   test("a step is due where none was made, where the rest is over, and where the clock was put back", async () => {

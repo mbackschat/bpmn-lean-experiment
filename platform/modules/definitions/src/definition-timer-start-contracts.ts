@@ -1,7 +1,8 @@
 import type { StartByHandState, TimerStartEngineLack, TimerStartNotMade, TimerStartSchedule, TimerStartSetter, TimerStartWish } from "@bpmn-lean/platform-contracts";
 import type { DefinitionTimer } from "@bpmn-lean/platform-engine-gateway";
 
-import type { DefinitionReference, PassOver } from "./contracts.js";
+import type { DefinitionReference } from "./contracts.js";
+import type { PassOver } from "./damaged-entries.js";
 
 /** What a new version is stored with beside its metadata; a version stored without it is held, so that it starts nothing by itself. */
 export type NewTimerStart = Readonly<{
@@ -91,7 +92,8 @@ export type TimerStartChangeOutcome =
   | Readonly<{ kind: "unconfirmed"; isRegistered: boolean }>;
 
 export interface DefinitionTimerStartRepository {
-  ofProcess(processId: string): Promise<ProcessTimerStarts>;
+  /** `passOver` is told of each timer that cannot be read; without it one fails the reading. */
+  ofProcess(processId: string, passOver?: PassOver): Promise<ProcessTimerStarts>;
   /** Decides and stores a change (`changedTimers`) while no version of the process can be stored. */
   change(change: TimerStartChange): Promise<TimerStartChangeOutcome>;
   /** Stores `next` in the place of `read`; `false` when somebody wrote the row since `read`. */
@@ -100,7 +102,7 @@ export interface DefinitionTimerStartRepository {
   recordStartByHand(start: StartByHand): Promise<void>;
   /**
    * The timers of the running and the waiting versions and those the engine runs in the place of one it lacks: first the ones that are
-   * not confirmed or lack something, then those with something that did not happen and nobody is done with. Why a timer
+   * not confirmed or lack something, then those with something that did not happen and nobody is done with. Which timer
    * cannot be read goes to `passOver`, and without it the list fails.
    */
   list(limit: number, passOver?: PassOver): Promise<readonly StoredTimerStart[]>;

@@ -54,7 +54,7 @@ export function StoppedInstancesSection({ view, isAged = false, older = "idle", 
         If this page also warns above that the engine takes no further waiting instance, or soon will not, first make room as it says there, or the new one may be stopped as well.
       </p>
       {aged}
-      <UnnamedEntries count={unnamed} one="stopped instance" many="stopped instances">The log of the platform server names what is missing.</UnnamedEntries>
+      <UnnamedEntries count={unnamed} one="stopped instance" many="stopped instances" />
       <DataTable
         aria-label={heading}
         columns={columnsFor(openInstance)}

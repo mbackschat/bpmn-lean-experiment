@@ -84,9 +84,9 @@ test("the page says when there is no timer, when there are more, and nothing of 
   assert.doesNotMatch(markup(null), /No deployed process/u);
 });
 
-test("timers that are missing because their record is damaged are counted, and the page never says then that there are none", () => {
+test("timers that are missing because the platform cannot read their record are counted, and the page never says then that there are none", () => {
   const html = markup({ timerStarts: [], more: false, unnamed: 1 }).replaceAll("<!-- -->", "");
-  assert.match(html, /role="alert">1 timer is missing here, because its record is damaged\..*may go on starting instances/u);
+  assert.match(html, /role="alert">1 timer is missing here, because the platform cannot read its record\..*may go on starting instances/u);
   assert.doesNotMatch(html, /No deployed process/u);
 });
 

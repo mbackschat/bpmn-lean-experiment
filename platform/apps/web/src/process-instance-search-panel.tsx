@@ -466,7 +466,7 @@ export function UnnamedInstances({ unnamed, hasMore, isFiltered }: Readonly<{ un
   const missing = isFiltered ? "may be missing" : unnamed === 1 ? "is missing" : "are missing";
   return (
     <p role="status">
-      {hasMore ? "So far, " : ""}{unnamed === 1 ? `1 Process instance ${missing} here, because its record is damaged.` : `${unnamed} Process instances ${missing} here, because their records are damaged.`}
+      {hasMore ? "So far, " : ""}{unnamed === 1 ? `1 Process instance ${missing} here, because the platform cannot read its record.` : `${unnamed} Process instances ${missing} here, because the platform cannot read their records.`}
       {" "}The log of the platform server names {unnamed === 1 ? "it" : "them"}.
     </p>
   );

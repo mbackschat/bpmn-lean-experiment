@@ -4,6 +4,7 @@ import type {
   DefinitionScheduledTimerStart,
 } from "./contracts.js";
 import {
+  UndecodableValueError,
   decodeCanonicalUtcInstant,
 } from "@bpmn-lean/platform-contracts";
 import {
@@ -63,6 +64,14 @@ export function requireCanonicalDueAt(value: string): string {
     return decodeCanonicalUtcInstant(value, "dueAt");
   } catch {
     throw new DefinitionScheduleValidationError("dueAt must be a canonical UTC instant");
+  }
+}
+
+export function storedDueAt(value: string): string {
+  try {
+    return requireCanonicalDueAt(value);
+  } catch (error: unknown) {
+    throw new UndecodableValueError("a stored planned start has invalid due_at", { cause: error });
   }
 }
 

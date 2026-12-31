@@ -83,6 +83,7 @@ test("for two hours neither kind of round keeps the other from its work by faili
     const engine = { firstRunId: "run-1" };
     const repository = new SqliteInstanceSearchRepository(":memory:", () => Date.now());
     const search = startInstanceSearch(new InstanceSearchService({
+      reportDamaged: (failure) => assert.fail(failure),
       repository,
       population: { known: async () => engine, look: async () => ({ look: "same", bound: true, known: engine, failure: null }) } as never,
       engine: {

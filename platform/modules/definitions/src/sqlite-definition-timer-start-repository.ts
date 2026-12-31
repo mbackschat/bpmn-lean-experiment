@@ -1,10 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
 import type { SQLOutputValue } from "node:sqlite";
-import { readableItems, withExactTexts } from "@bpmn-lean/platform-recovery-runtime";
-import { decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, UndecodableValueError, decodeTimerStartWish } from "@bpmn-lean/platform-contracts";
+import { storedTexts } from "./definition-values.js";
 
-import { failTheList } from "./contracts.js";
-import type { NewDefinitionMetadata, PassOver } from "./contracts.js";
+import { failTheList, readableEntries, type PassOver } from "./damaged-entries.js";
+import type { NewDefinitionMetadata } from "./contracts.js";
 import { confirmedProcessInstancesTableSql, requireDefinitionDatabaseSchemaEpoch } from "./database-schema-epoch.js";
 import { timerReadIntervals } from "./definition-timer-start-contracts.js";
 import type {
@@ -14,6 +14,7 @@ import { changedTimers, heldTimerStart, newTimerStart } from "./definition-timer
 import type { TimerWishBefore } from "./definition-timer-start-rules.js";
 import { decodeTimerStart, timerStartSqlColumnNames, timerStartSqlColumns, timerStartSqlValues } from "./definition-timer-start-values.js";
 import { definitionTimerStartNotesTablesSql, definitionTimerStartsTableSql, latestTimersSql, runningVersionsSql, timerStartNotesSql } from "./definition-timer-start-sqlite-table.js";
+import { exactRows } from "./sqlite-exact-rows.js";
 import { immediately } from "./sqlite-immediate-transaction.js";
 
 const defaultBusyTimeoutMs = 5_000;
@@ -57,8 +58,8 @@ export class SqliteDefinitionTimerStartRepository implements DefinitionTimerStar
     }
   }
 
-  async ofProcess(processId: string): Promise<ProcessTimerStarts> {
-    return this.#ofProcess(processId);
+  async ofProcess(processId: string, passOver?: PassOver): Promise<ProcessTimerStarts> {
+    return this.#ofProcess(processId, passOver);
   }
 
   async change(change: TimerStartChange): Promise<TimerStartChangeOutcome> {
@@ -81,13 +82,13 @@ export class SqliteDefinitionTimerStartRepository implements DefinitionTimerStar
   }
 
   async list(limit: number, passOver: PassOver = failTheList): Promise<readonly StoredTimerStart[]> {
-    return readableItems(this.#database.prepare(`
+    return readableEntries(DamagedEntryKind.TimerStart, exactRows(this.#database.prepare(`
       SELECT timer.*, CAST(timer.process_id AS BLOB) AS exact_process_id, ${timerStartNotesSql} FROM definition_timer_starts AS timer
       LEFT JOIN definition_engine_registrations AS registration USING (process_id, version)
       LEFT JOIN (${runningVersionsSql}) AS running USING (process_id)
       WHERE registration.state IS NOT 'refused' AND (timer.version >= COALESCE(running.version, 0) OR timer.engine_lacks = 'laterVersion')
       ORDER BY timer.confirmed AND timer.engine_lacks IS NULL, timer.needs_attention DESC, timer.process_id, timer.version LIMIT ?
-    `).all(limit), (row) => decodeTimerStart(row, exactProcessId(row)), passOver);
+    `), limit), (row) => decodeTimerStart(row, exactProcessId(row)), passOver);
   }
 
   async listDue(nowEpochMs: number, limit: number): Promise<readonly string[]> {
@@ -113,16 +114,16 @@ export class SqliteDefinitionTimerStartRepository implements DefinitionTimerStar
     if (this.#database.isOpen) this.#database.close();
   }
 
-  #ofProcess(processId: string): ProcessTimerStarts {
+  #ofProcess(processId: string, passOver: PassOver = failTheList): ProcessTimerStarts {
     const versions = this.#database.prepare(`
       SELECT MAX(CASE WHEN registration.state = 'registered' THEN definition.version END) AS running, MAX(definition.version) AS newest
       FROM definition_versions AS definition LEFT JOIN definition_engine_registrations AS registration USING (process_id, version)
       WHERE definition.process_id = ? AND registration.state IS NOT 'refused'
     `).get(processId);
-    const timers = this.#database.prepare(`
+    const timers = readableEntries(DamagedEntryKind.TimerStart, exactRows(this.#database.prepare(`
       SELECT timer.*, ${timerStartNotesSql} FROM definition_timer_starts AS timer LEFT JOIN definition_engine_registrations AS registration USING (process_id, version)
       WHERE timer.process_id = ? AND registration.state IS NOT 'refused' ORDER BY timer.version
-    `).all(processId).map((row) => decodeTimerStart(row, processId));
+    `), processId), (row) => decodeTimerStart(row, processId), passOver);
     const replaced = this.#database.prepare(`
       SELECT version FROM definition_engine_registrations WHERE process_id = ? AND state = 'registered' ORDER BY version DESC LIMIT 1 OFFSET 1
     `).get(processId);
@@ -149,8 +150,8 @@ export class SqliteDefinitionTimerStartRepository implements DefinitionTimerStar
 }
 
 function exactProcessId(row: Record<string, SQLOutputValue>): string {
-  const { exact_process_id: processId } = withExactTexts(row, "exact_process_id");
-  if (typeof processId !== "string" || processId === "") throw new TypeError("a stored timer has invalid process_id");
+  const { exact_process_id: processId } = storedTexts(row, "exact_process_id");
+  if (typeof processId !== "string" || processId === "") throw new UndecodableValueError("a stored timer has invalid process_id");
   return processId;
 }
 

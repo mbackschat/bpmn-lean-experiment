@@ -6,6 +6,7 @@ import {
   readOwn,
   requireArray,
   requireExactKeys,
+  requireListKeys,
   requireNonemptyString,
   requireObject,
   requireNonnegativeSafeInteger,
@@ -49,7 +50,11 @@ export type PublicDeploymentStep = Readonly<{ processId: string; file: string }>
 export type PublicFileCycle = Readonly<{ processId: string; file: string; calledFrom: string }>;
 
 /** The files to deploy in this order until a version reaches the newest of everything, each once; none where it does, or where a `cycle` prevents it. */
-export type PublicDeploymentSteps = PublicPart<PublicDeploymentStep> & Readonly<{ cycle: PublicFileCycle | null }>;
+export type PublicDeploymentSteps = PublicPart<PublicDeploymentStep> & Readonly<{
+  cycle: PublicFileCycle | null;
+  /** Only where the record of a version on the way is damaged: then neither what would change nor what to deploy is known. */
+  isUnknown?: true;
+}>;
 
 /** What deploying again would change and in which order; both are empty where the version already calls the newest of all. */
 export type PublicCallUpdate = Readonly<{ changes: PublicPart<PublicCallChange>; steps: PublicDeploymentSteps }>;
@@ -57,8 +62,11 @@ export type PublicCallUpdate = Readonly<{ changes: PublicPart<PublicCallChange>;
 /** The version of a process that new starts use, which calls a process of the file asked about; with its update where it calls an older one of it. */
 export type PublicCallerInForce = PublicCallUpdate & Readonly<{ caller: PublicProcessVersion; path: readonly PublicProcessVersion[]; available: number | null }>;
 
+/** How many callers this part lacks because the record of their calls is damaged; absent without any. The totals count them. */
+type UnnamedCallers = { unnamed?: number };
+
 /** Those behind come first, then by name; `total` and `behind` count all, listed or not. `nextCursor` asks `definitionCallersPath` for the next ones. */
-export type PublicCallersInForce = Readonly<{ listed: readonly PublicCallerInForce[]; total: number; behind: number; nextCursor: string | null }>;
+export type PublicCallersInForce = Readonly<{ listed: readonly PublicCallerInForce[]; total: number; behind: number; nextCursor: string | null } & UnnamedCallers>;
 
 /** Why the engine did not take a version. `evidence` is told of a pending one, with what to do; a refusal for good has its code alone. */
 export type PublicVersionRefusal = Readonly<{ code: string; evidence: string | null }>;
@@ -95,7 +103,7 @@ export type DefinitionCallsResponse = Readonly<{
   /** What the version calls; `null` where the engine lost it. */
   calls: PublicPart<PublicCalledVersion> & PublicCallUpdate | null;
   callersInForce: PublicCallersInForce;
-  olderCallers: PublicPart<PublicOlderCaller>;
+  olderCallers: PublicPart<PublicOlderCaller> & Readonly<UnnamedCallers>;
 }>;
 
 /** A further part of `callersInForce` of a version's calls. */
@@ -166,10 +174,19 @@ export function decodeDefinitionCallsResponse(value: unknown): DefinitionCallsRe
     }),
     calls: calls === null ? null : decodeCalls(calls),
     callersInForce: decodeCallersInForce(readOwn(value, "callersInForce")),
-    olderCallers: decodePart(readOwn(value, "olderCallers"), "olderCallers", (entry, label) => {
+    olderCallers: decodeOlderCallers(readOwn(value, "olderCallers")),
+  };
+}
+
+function decodeOlderCallers(value: unknown): DefinitionCallsResponse["olderCallers"] {
+  requireObject(value, "olderCallers");
+  const unnamed = requireListKeys(value, "olderCallers", ["listed", "more"]);
+  return {
+    ...decodePart({ listed: readOwn(value, "listed"), more: readOwn(value, "more") }, "olderCallers", (entry, label) => {
       requireExactKeys(entry, label, ["called", "caller"]);
       return { caller: decodeProcessVersion(readOwn(entry, "caller"), `${label}.caller`), called: decodeVersions(readOwn(entry, "called"), `${label}.called`) };
     }),
+    ...unnamed,
   };
 }
 
@@ -202,13 +219,14 @@ function decodeRefusal(value: unknown): PublicVersionRefusal | null {
 function decodeCallersInForce(value: unknown): PublicCallersInForce {
   const label = "callersInForce";
   requireObject(value, label);
-  requireExactKeys(value, label, ["behind", "listed", "nextCursor", "total"]);
+  const unnamed = requireListKeys(value, label, ["behind", "listed", "nextCursor", "total"]);
   const nextCursor = readOwn(value, "nextCursor");
   return {
     listed: decodeEntries(readOwn(value, "listed"), label, decodeCaller),
     total: requireNonnegativeSafeInteger(readOwn(value, "total"), `${label}.total`),
     behind: requireNonnegativeSafeInteger(readOwn(value, "behind"), `${label}.behind`),
     nextCursor: nextCursor === null ? null : decodeDefinitionCallersCursor(nextCursor),
+    ...unnamed,
   };
 }
 
@@ -248,14 +266,16 @@ function decodeChanges(value: unknown, label: string): PublicPart<PublicCallChan
 
 function decodeSteps(value: unknown, label: string): PublicDeploymentSteps {
   requireObject(value, label);
-  requireExactKeys(value, label, ["cycle", "listed", "more"]);
+  const isUnknown = Object.hasOwn(value, "isUnknown");
+  requireExactKeys(value, label, isUnknown ? ["cycle", "isUnknown", "listed", "more"] : ["cycle", "listed", "more"]);
   const cycle = readOwn(value, "cycle");
   const name = (entry: object, member: string, where: string): string => requireNonemptyString(readOwn(entry, member), `${where}.${member}`);
   const { listed, more } = decodePart({ listed: readOwn(value, "listed"), more: readOwn(value, "more") }, label, (step, where) => {
     requireExactKeys(step, where, ["file", "processId"]);
     return { processId: name(step, "processId", where), file: name(step, "file", where) };
   });
-  if (cycle === null) return { listed, more, cycle };
+  if (isUnknown && (readOwn(value, "isUnknown") !== true || cycle !== null || listed.length + more > 0)) throw new TypeError(`${label}.isUnknown contradicts the steps`);
+  if (cycle === null) return { listed, more, cycle, ...isUnknown ? { isUnknown } : {} };
   const where = `${label}.cycle`;
   requireObject(cycle, where);
   requireExactKeys(cycle, where, ["calledFrom", "file", "processId"]);

@@ -332,6 +332,7 @@ function createDomainRecoveryBindings(
     recordedInstances: async (ids) => await confirmedRepository.recordedInstances(ids),
     version: async (processId, version) => await storedVersionRegistration(definitions, processId, version),
     deployments: new EngineDeploymentVersions({ repository: definitions, engine: engine.processOperations }),
+    reportDamaged: (failure) => reportFailure(RecoveryWorkerFamily.OperateInstanceSearch, failure),
     takeUp: takingUp({ operate, work, starts: confirmedPublications, locators: engine.processWork }),
   });
   const engineRegistration = new PostgresqlEngineRegistrationRecoveryStep({

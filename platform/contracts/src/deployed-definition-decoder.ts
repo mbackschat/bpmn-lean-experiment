@@ -17,6 +17,7 @@ import {
   requirePositiveSafeInteger,
   requireString,
 } from "./decoder-primitives.js";
+import { UndecodableValueError } from "./undecodable-value-error.js";
 
 const lowercaseSha256 = /^[0-9a-f]{64}$/u;
 
@@ -61,11 +62,11 @@ export function decodePublicDefinitionStartCapabilities(
   requireExactKeys(value, label, ["messageStarts", "timerStarts"]);
   const messageStarts = readOwn(value, "messageStarts");
   if (!Array.isArray(messageStarts)) {
-    throw new TypeError(`${label}.messageStarts must be an array`);
+    throw new UndecodableValueError(`${label}.messageStarts must be an array`);
   }
   const timerStarts = readOwn(value, "timerStarts");
   if (!Array.isArray(timerStarts)) {
-    throw new TypeError(`${label}.timerStarts must be an array`);
+    throw new UndecodableValueError(`${label}.timerStarts must be an array`);
   }
   return {
     messageStarts: Array.from(messageStarts, (capability, index) =>
@@ -116,7 +117,7 @@ export function decodePublicOperationMessageChannel(
   ]);
   const kind = readOwn(value, "kind");
   if (kind !== "operationMessage") {
-    throw new TypeError(`${label}.kind must be operationMessage`);
+    throw new UndecodableValueError(`${label}.kind must be operationMessage`);
   }
   return {
     kind,
@@ -168,15 +169,15 @@ export function decodeExactPublicSourceIdentity(
   ]);
   const kind = readOwn(value, "kind");
   if (kind !== "bpmnSource") {
-    throw new TypeError(`${label}.kind must be bpmnSource`);
+    throw new UndecodableValueError(`${label}.kind must be bpmnSource`);
   }
   const sha256 = requireString(readOwn(value, "sha256"), `${label}.sha256`);
   if (!lowercaseSha256.test(sha256)) {
-    throw new TypeError(`${label}.sha256 must be a lowercase SHA-256 digest`);
+    throw new UndecodableValueError(`${label}.sha256 must be a lowercase SHA-256 digest`);
   }
   const decodedAs = readOwn(value, "decodedAs");
   if (decodedAs !== null && decodedAs !== "UTF-8") {
-    throw new TypeError(`${label}.decodedAs must be null or UTF-8`);
+    throw new UndecodableValueError(`${label}.decodedAs must be null or UTF-8`);
   }
   return {
     kind,
@@ -201,6 +202,6 @@ export function decodePublicSourceOverlayIdentity(value: unknown, label: string)
   requireExactKeys(value, label, ["id", "sha256"]);
   const id = requireNonemptyString(readOwn(value, "id"), `${label}.id`);
   const sha256 = requireString(readOwn(value, "sha256"), `${label}.sha256`);
-  if (!lowercaseSha256.test(sha256)) throw new TypeError(`${label}.sha256 must be lowercase SHA-256`);
+  if (!lowercaseSha256.test(sha256)) throw new UndecodableValueError(`${label}.sha256 must be lowercase SHA-256`);
   return { id, sha256 };
 }

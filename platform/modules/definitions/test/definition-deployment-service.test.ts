@@ -385,7 +385,7 @@ test("returns exact engine rejection diagnostics and performs zero writes", asyn
     assert.deepEqual(result.diagnostics, rejectedCompilation.diagnostics);
     assert.ok(result.diagnostics.length > 0);
     assert.deepEqual(artifacts.puts, []);
-    assert.deepEqual(await service.listLatestDefinitions(), []);
+    assert.deepEqual(await service.listLatestDefinitions(), { definitions: [], unnamed: 0 });
   });
 });
 
@@ -420,7 +420,7 @@ test("a version the engine refuses to register stays stored but unlisted, and th
     await assert.rejects(deployText(service, "x-1"), (error: unknown) =>
       error instanceof DefinitionEngineRegistrationError && error.code === "deployment.messageStartName" &&
       error.definition.processId === "Process_Refused" && error.definition.version === 1);
-    assert.deepEqual(serviceKeys(await service.listLatestDefinitions()), []);
+    assert.deepEqual(serviceKeys((await service.listLatestDefinitions()).definitions), []);
     assert.equal((await service.getDefinitionMetadata({ processId: "Process_Refused", version: 1 }))?.version, 1);
   });
 });
@@ -447,7 +447,7 @@ test("allocates independent positive ordinals within each process", async () => 
 
     assert.deepEqual(versions, [1, 1, 2]);
     assert.deepEqual(
-      serviceKeys(await processA.listLatestDefinitions()),
+      serviceKeys((await processA.listLatestDefinitions()).definitions),
       ["Process_A/2", "Process_B/1"],
     );
     assert.deepEqual(
@@ -532,7 +532,7 @@ test("aborts metadata insertion when artifact publication conflicts", async () =
       }),
       (error: unknown) => error instanceof ArtifactConflictError,
     );
-    assert.deepEqual(await service.listLatestDefinitions(), []);
+    assert.deepEqual(await service.listLatestDefinitions(), { definitions: [], unnamed: 0 });
   });
 });
 
@@ -578,11 +578,11 @@ test("returns fresh metadata and source values from the read boundary", async ()
     const deployed = await deployText(service, "defensive-source");
     assert.ok(deployed.definition !== undefined);
 
-    const firstList = await service.listLatestDefinitions();
+    const { definitions: firstList } = await service.listLatestDefinitions();
     assert.ok(firstList[0] !== undefined);
     Object.assign(firstList[0].source, { id: "mutated-return" });
     assert.equal(
-      (await service.listLatestDefinitions())[0]?.source.id,
+      (await service.listLatestDefinitions()).definitions[0]?.source.id,
       "defensive-source",
     );
 
@@ -636,7 +636,7 @@ async function deployText(
 function serviceKeys(
   definitions: Awaited<
     ReturnType<DefinitionDeploymentService["listLatestDefinitions"]>
-  >,
+  >["definitions"],
 ): string[] {
   return definitions
     .map(({ processId, version }) => `${processId}/${version}`);

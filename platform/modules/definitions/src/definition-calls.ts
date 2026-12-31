@@ -1,6 +1,6 @@
 /** The page of a version's calls and callers: `DefinitionCallsResponse`. */
 import type { EngineNumberedProcess } from "@bpmn-lean/platform-engine-gateway";
-import { DefinitionEngineState, decodeDefinitionCallersCursor } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, DefinitionEngineState, decodeDefinitionCallersCursor } from "@bpmn-lean/platform-contracts";
 import type {
   DefinitionCallersResponse, DefinitionCallsResponse, HumanTaskCatalogBindingIdentityV1, PublicCalledProcess, PublicCallersInForce, PublicCallUpdate, PublicPart,
   PublicProcessVersion,
@@ -11,6 +11,7 @@ import { versionKey } from "./contracts.js";
 import type {
   CallerPlace, DefinitionCallRepository, DefinitionEngineRegistration, DefinitionEngineRegistrationRepository, DefinitionReference, DefinitionRepository, RegisteredFile, RegisteredProcesses, StoredCaller,
 } from "./contracts.js";
+import { damagedEntry, type PassOver } from "./damaged-entries.js";
 import { NewestFiles } from "./newest-files.js";
 import { PendingVersions } from "./pending-versions.js";
 
@@ -30,26 +31,27 @@ export type ReadDeclared = (reference: DefinitionReference) => Promise<readonly 
  * What one stored version calls and who calls the processes of its file, in any version of them; `null` for a version not stored. It
  * reads and computes no more than it lists: any person opens this page, and the server has one thread for all of them. Only of a version
  * from before the store kept the processes of a file does it read the file: who calls a second one of them is known, but not its name.
+ * A caller whose record is damaged is told to `passOver` and counted, since nobody may take the others for all.
  */
-export async function readDefinitionCalls(owners: DefinitionCallOwners, reference: DefinitionReference, readDeclared: ReadDeclared): Promise<DefinitionCallsResponse | null> {
+export async function readDefinitionCalls(owners: DefinitionCallOwners, reference: DefinitionReference, readDeclared: ReadDeclared, passOver: PassOver): Promise<DefinitionCallsResponse | null> {
   const { processId, version } = reference;
   if (await owners.get(reference) === null) return null;
   const registration = await owners.engineRegistration(reference);
   const pending = registration === null ? new PendingVersions(await owners.pendingProcesses()) : null;
   const waits = pending?.waitsFor(processId, version) ?? null;
   const own = await owners.registeredProcesses(reference);
-  const declared = pending !== null ? pending.declaredBy(processId, version) : await declaredIn(reference, own, registration, readDeclared);
+  const declared = pending !== null ? pending.unreadable(processId, version) === null ? pending.declaredBy(processId, version) : null : await declaredIn(reference, own, registration, readDeclared);
   const names = declared ?? declaredBy(processId, own);
-  const newest = new NewestFiles(owners);
+  const newest = new NewestFiles(owners, passOver);
   const inForce = await readInForce(owners, names, null);
-  const older = await owners.olderCallers(names, listed);
+  const older = await owners.olderCallers(names, listed, passOver);
   const calls = own === null ? [] : callsOf(own);
   const file = own === null ? null : fileOf(own);
   if (file !== null) await newest.readCalledBy([file]);
   await newest.read([...names, ...calls.map(({ way }) => endOf(way).processId)]);
 
   const shownCalls = calls.slice(0, listed);
-  const [callers, olderOnes] = [await waysOf(owners, names, inForce.callers), await waysOf(owners, names, older.callers)];
+  const [callers, olderOnes] = [await waysOf(owners, names, inForce.callers, passOver), await waysOf(owners, names, older.callers, passOver)] as const;
   const named = await naming(owners, [...shownCalls.flatMap(({ way }) => way), ...[...callers, ...olderOnes].flatMap(({ ways }) => ways.flat())]);
   const waiting = pending?.waitingFor(processId, version) ?? [];
   return {
@@ -68,21 +70,21 @@ export async function readDefinitionCalls(owners: DefinitionCallOwners, referenc
     callersInForce: await callersPage(newest, inForce, callers, named),
     olderCallers: {
       listed: olderOnes.map(({ caller, ways }) => ({ caller: callerOf(caller), called: ways.map((way) => named(endOf(way))) })),
-      more: older.total - older.callers.length,
+      more: Math.max(0, older.total - listed), ...lacks(Math.min(older.total, listed) - olderOnes.length),
     },
   };
 }
 
 /** The callers in force after `cursor`, in the order of `readDefinitionCalls`, whose first part it goes on with; `null` for a version not stored. */
-export async function readDefinitionCallers(owners: DefinitionCallOwners, reference: DefinitionReference, cursor: string | null, readDeclared: ReadDeclared): Promise<DefinitionCallersResponse | null> {
+export async function readDefinitionCallers(owners: DefinitionCallOwners, reference: DefinitionReference, cursor: string | null, readDeclared: ReadDeclared, passOver: PassOver): Promise<DefinitionCallersResponse | null> {
   if (await owners.get(reference) === null) return null;
   const { processId, version } = reference;
   const own = await owners.registeredProcesses(reference);
   const names = await declaredIn(reference, own, await owners.engineRegistration(reference), readDeclared) ?? declaredBy(processId, own);
   const inForce = await readInForce(owners, names, cursor === null ? null : placeOf(cursor));
-  const newest = new NewestFiles(owners);
+  const newest = new NewestFiles(owners, passOver);
   await newest.read(names);
-  const callers = await waysOf(owners, names, inForce.callers);
+  const callers = await waysOf(owners, names, inForce.callers, passOver);
   const named = await naming(owners, callers.flatMap(({ ways }) => ways.flat()));
   return { processId, version, callersInForce: await callersPage(newest, inForce, callers, named) };
 }
@@ -111,7 +113,8 @@ const opened = ({ numbers, calls }: RegisteredProcesses): OpenedFile => ({ numbe
 
 /** What deploying the file again as it is would change now, and what to deploy until everything that it reaches is the newest. */
 function updateOf(newest: NewestFiles, file: RegisteredFile, { numbers, ways }: OpenedFile, processId: string): PublicCallUpdate {
-  const { steps, cycle } = newest.stepsOf(file, processId);
+  const { steps, cycle, isUnknown } = newest.stepsOf(file, processId);
+  if (isUnknown) return unknownUpdate;
   return {
     changes: part(newest.changesOf(file, numbers.flatMap((number) => ways.from(number).map(endOf))), listedOfAnUpdate),
     steps: { ...part(steps, listedOfAnUpdate), cycle },
@@ -125,15 +128,26 @@ function fileOf({ reference, numbers, calls }: RegisteredProcesses): RegisteredF
 
 type CallerWays = Readonly<{ caller: StoredCaller; file: OpenedFile; ways: readonly CalledWay[] }>;
 
-/** The ways from each caller to the processes `names`, from the calls stored with its file. */
-async function waysOf(owners: Pick<DefinitionCallRepository, "registeredProcessesOf">, names: readonly string[], callers: readonly StoredCaller[]): Promise<readonly CallerWays[]> {
+/**
+ * The ways from each caller to the processes `names`, from the calls stored with its file. The index that names the callers was made from
+ * these calls, so a file that is missing or tells no such way is damaged like one that cannot be read. `passOver` is told of each one
+ * that the answer lacks, of an unreadable one first by the store with its cause.
+ */
+async function waysOf(
+  owners: Pick<DefinitionCallRepository, "registeredProcessesOf">, names: readonly string[], callers: readonly StoredCaller[], passOver: PassOver,
+): Promise<readonly CallerWays[]> {
   const files = new Map(callers.map(({ file }) => [versionKey(file), file]));
-  const stored = new Map((await owners.registeredProcessesOf([...files.values()])).map((registered) => [versionKey(registered.reference), opened(registered)]));
+  const stored = new Map((await owners.registeredProcessesOf([...files.values()], passOver)).map((registered) => [versionKey(registered.reference), opened(registered)]));
   return callers.flatMap((caller) => {
     const file = stored.get(versionKey(caller.file));
-    return file === undefined ? [] : [{ caller, file, ways: file.ways.from(caller).filter((way) => names.includes(endOf(way).processId)) }];
+    const ways = file?.ways.from(caller).filter((way) => names.includes(endOf(way).processId)) ?? [];
+    if (file !== undefined && ways.length > 0) return [{ caller, file, ways }];
+    passOver(damagedEntry(DamagedEntryKind.CallsOfVersion, { process_id: caller.file.processId, version: caller.file.version }, new TypeError("the stored calls of a caller lack its call")));
+    return [];
   });
 }
+
+const lacks = (count: number): Readonly<{ unnamed?: number }> => count > 0 ? { unnamed: count } : {};
 
 /** One entry more than an answer lists tells whether there is a next part. */
 async function readInForce(owners: DefinitionCallOwners, names: readonly string[], after: CallerPlace | null) {
@@ -151,14 +165,15 @@ async function callersPage(
   await newest.readCalledBy([...behind].flatMap((processId) => newest.newest(processId)?.file ?? []));
   const isNewest = (way: CalledWay): number => newest.available(endOf(way)) === null ? 1 : 0;
   return {
-    ...counts,
+    ...counts, ...lacks(callers.length - opened.length),
     listed: opened.flatMap(({ caller, file, ways }) => {
       const [oldest] = ways.toSorted((left, right) => isNewest(left) - isNewest(right) || endOf(left).version - endOf(right).version);
       if (oldest === undefined) return [];
       const inForce = behind.has(caller.processId) ? newest.newest(caller.processId)?.file : undefined;
+      const update = inForce === undefined ? noUpdate : inForce === null ? unknownUpdate : updateOf(newest, inForce, file, caller.processId);
       return [{
         caller: callerOf(caller), path: oldest.map(named), available: newest.available(endOf(oldest)),
-        ...inForce === undefined ? noUpdate : updateOf(newest, inForce, file, caller.processId),
+        ...update,
       }];
     }),
   };
@@ -202,6 +217,7 @@ export async function readCalledDefinition(
 }
 
 const noUpdate: PublicCallUpdate = { changes: { listed: [], more: 0 }, steps: { listed: [], more: 0, cycle: null } };
+const unknownUpdate: PublicCallUpdate = { ...noUpdate, steps: { ...noUpdate.steps, isUnknown: true } };
 
 const part = <Entry>(entries: readonly Entry[], count: number): PublicPart<Entry> => ({ listed: entries.slice(0, count), more: Math.max(0, entries.length - count) });
 

@@ -4,6 +4,7 @@ import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contract
 import { guardedFailureReport, recoverAtStart } from "@bpmn-lean/platform-recovery-runtime";
 import type { FailureReport, StartRecoveryOptions } from "@bpmn-lean/platform-recovery-runtime";
 
+import { countingDamaged } from "./damaged-entries.js";
 import { readRetainedDefinitionArtifacts, readRetainedDefinitionSource } from "./definition-artifacts.js";
 import type { RetainedDefinitionArtifacts } from "./definition-artifacts.js";
 import { DefinitionArtifactIntegrityError, KeptBackStart, StartKeptBackError } from "./contracts.js";
@@ -187,23 +188,17 @@ export class DefinitionScheduleService {
     }
   }
 
-  /** `passOver` is told of each schedule whose record cannot be read. */
-  async list(
-    reference: DefinitionReference,
-    passOver: () => void = () => undefined,
-  ): Promise<ReadonlyArray<DefinitionSchedule>> {
+  /** The planned starts of a version, and of how many the record cannot be read. */
+  async list(reference: DefinitionReference): Promise<Readonly<{ schedules: ReadonlyArray<DefinitionSchedule>; unnamed: number }>> {
     const selected = cloneDefinitionReference(reference);
     requireDefinitionReference(selected);
-    const schedules = await this.#dependencies.schedules.listForDefinition(selected, (cause) => {
-      this.#reportFailure(new DiagnosedFailure(FailureDiagnosis.DefinitionEntryDamaged, { cause }));
-      passOver();
-    });
-    const result: DefinitionSchedule[] = [];
-    for (const record of schedules) {
+    const { readable, unnamed } = await countingDamaged(this.#reportFailure, async (passOver) => await this.#dependencies.schedules.listForDefinition(selected, passOver));
+    const schedules: DefinitionSchedule[] = [];
+    for (const record of readable) {
       const schedule = await this.#read(record);
-      if (schedule !== null) result.push(schedule);
+      if (schedule !== null) schedules.push(schedule);
     }
-    return result;
+    return { schedules, unnamed };
   }
 
   /**

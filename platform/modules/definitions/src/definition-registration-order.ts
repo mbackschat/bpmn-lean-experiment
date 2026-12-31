@@ -1,11 +1,12 @@
 /** The order in which the engine is asked for pending versions: by process and version, and a called process before its caller. */
-import { DiagnosedFailure, FailureDiagnosis } from "@bpmn-lean/platform-contracts";
+import { DamagedEntryKind, DiagnosedFailure, FailureDiagnosis, UndecodableValueError } from "@bpmn-lean/platform-contracts";
 import type { DefinitionVersionRegistrar } from "@bpmn-lean/platform-engine-gateway";
 
 import { DefinitionCallsUnfitError, PendingVersionUnreadableError, versionReplacedCode } from "./contracts.js";
 import type {
   CallRefusal, DefinitionEngineRegistrationRepository, DefinitionMetadata, DefinitionNumberRepository, DefinitionReference, DefinitionRepository, PendingDefinitionReference, StoredFileProcess,
 } from "./contracts.js";
+import { damagedEntry } from "./damaged-entries.js";
 import { readPendingVersion, type EngineAnswer } from "./definition-engine-registration.js";
 import { PendingVersions } from "./pending-versions.js";
 import { heldBackWords, replacedByWords } from "./pending-version-words.js";
@@ -27,7 +28,7 @@ export type RegistrationOrderOwners = Readonly<{
 /**
  * Registers the pending versions of one process in version order, those up to `through` where it is given, and answers the calls that
  * keep a version of them back. The engine makes the version it takes last a process's current one, so a version is asked for only after
- * every earlier one was answered; a failure that is no answer is thrown, and stops there.
+ * every earlier one was answered; a failure that is no answer is thrown, and stops there. So does a version whose record cannot be read.
  *
  * A version kept back by what it calls holds up no later one: its sender may have sent that very one to be rid of the call. Once a later
  * one is registered the earlier can come no more, as it would take its place, so it ends as refused (`versionReplacedCode`), and only
@@ -42,7 +43,11 @@ export async function registerInVersionOrder(
   const [first] = pending;
   if (first === undefined) return new Map();
   const readable = async (reference: PendingDefinitionReference): Promise<DefinitionMetadata> =>
-    await readPendingVersion(definitions, reference).catch((error: unknown) => { throw new PendingVersionUnreadableError(error); });
+    await readPendingVersion(definitions, reference).catch((error: unknown) => {
+      // A store that fails is asked again; only what it holds keeps the process back.
+      throw error instanceof UndecodableValueError
+        ? new PendingVersionUnreadableError(damagedEntry(DamagedEntryKind.DefinitionVersion, { process_id: reference.processId, version: reference.version }, error)) : error;
+    });
   // One of no usable number comes first; it may be the version of any place, so nothing of its process is asked for.
   if (first.version === null) {
     beforeEach(first);
@@ -58,6 +63,8 @@ export async function registerInVersionOrder(
     beforeEach(reference);
     const definition = await readable(reference);
     const { version } = definition;
+    const damaged = waiting.unreadable(processId, version);
+    if (damaged !== null) throw new PendingVersionUnreadableError(damaged);
     const declared = waiting.declaredBy(processId, version);
     const by = version < newest ? { processId, file: { processId, version: newest } } : await definitions.replacingFile(definition, declared);
     if (by !== null) {

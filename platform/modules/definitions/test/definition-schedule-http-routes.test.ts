@@ -418,10 +418,7 @@ function createFixture(options: FixtureOptions = {}): Readonly<{
     },
     get: async (_reference: DefinitionScheduleReference) =>
       structuredClone(options.getResult === undefined ? scheduled : options.getResult),
-    list: async (_reference: DefinitionReference, passOver: () => void = () => undefined) => {
-      for (let count = 0; count < (options.damaged ?? 0); count += 1) passOver();
-      return [structuredClone(scheduled)];
-    },
+    list: async (_reference: DefinitionReference) => ({ schedules: [structuredClone(scheduled)], unnamed: options.damaged ?? 0 }),
     occurrences: async (_reference: DefinitionReference, from: string | null, limit: number) => {
       occurrenceQueries.push({ from, limit });
       if (options.occurrencesError !== undefined) throw options.occurrencesError;
