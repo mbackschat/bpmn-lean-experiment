@@ -250,7 +250,7 @@ A version offers each Message once, for its channel and correlation key, however
 
 ### Versions without a diagram
 
-`GET /api/v1/definitions/{processId}/versions/{version}/presentation` answers 404 with the new error code `noDiagram` where the file contains no drawing and the platform cannot draw it, as for a file with more than one process or with a call activity. The message says which. It was 500 `internalFailure` before, with a line in the operator log at each look. No migration belongs to it.
+`GET /api/v1/definitions/{processId}/versions/{version}/presentation` answers 404 with the new error code `noDiagram` where the file contains no drawing and the platform cannot draw it, as for a file with more than one process or with a call activity, and where the file's own drawing leaves out a part of the process. The message says which. It was 500 `internalFailure` before, with a line in the operator log at each look. No migration belongs to it.
 
 ### Incidents in called processes
 
