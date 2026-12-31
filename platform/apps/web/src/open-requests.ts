@@ -105,6 +105,11 @@ export class OpenRequests {
     this.#panels.set(kind, panel);
   }
 
+  /** No panel is mounted, as while no version is selected: an answer that comes now is seen by nobody. */
+  hide(): void {
+    this.#panels.clear();
+  }
+
   /** Tells later whether the panel that is mounted now is still the last one, and so still there to show an answer. */
   stillShown(kind: OpenRequestKind): () => boolean {
     const asked = this.#panels.get(kind);

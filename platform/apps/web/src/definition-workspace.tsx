@@ -89,6 +89,9 @@ export function DefinitionWorkspace({
   const [deployOpen, setDeployOpen] = useState(false);
   const [deploying, setDeploying] = useState(false);
   const [startAttempts] = useState(() => new DefinitionStartAttempts(undefined, undefined, new OpenRequests(tabStorage())));
+  const isNothingSelected = selected === null;
+  /* The panels cannot tell this themselves: their effects also end while the workspace is only hidden. */
+  useEffect(() => { if (isNothingSelected) startAttempts.requests.hide(); }, [isNothingSelected, startAttempts]);
   async function submitDeployment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (deploying) return;
