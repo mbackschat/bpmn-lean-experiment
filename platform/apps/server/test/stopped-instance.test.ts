@@ -78,6 +78,7 @@ async function withPlatform(use: (platform: Platform) => Promise<void>): Promise
     hostView: (id: string) => processes.hostView(id),
     failing: (taskQueue: string) => processes.failing(taskQueue),
     instancesSince: (...given: Parameters<typeof processes.instancesSince>) => processes.instancesSince(...given),
+    startVerdict: (workflowId: string) => processes.startVerdict(workflowId),
     retentionMs: () => processes.retentionMs(),
     publication: async (...given: Parameters<typeof processes.publication>) => {
       if (retained === "endedUnreadable") throw new EndedUnreadableError(given[0], new Error("its Workflow Task kept failing"));

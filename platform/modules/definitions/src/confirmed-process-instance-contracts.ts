@@ -1,6 +1,7 @@
 import type { HeldDefinition } from "@bpmn-lean/platform-engine-gateway";
 import type {
   PublicProcessInstanceIdentity,
+  EngineRefusal,
 } from "@bpmn-lean/platform-contracts";
 
 export const ConfirmedProcessInstanceState = {
@@ -129,6 +130,8 @@ export type DirectProcessInstanceDescription = Readonly<{
   status: "matching" | "pending" | "failing" | "notCommitted" | "missing" | "divergent" | "unavailable";
   /** With `divergent` alone: the version the start at the address runs, where it retained one. */
   held?: HeldDefinition;
+  /** With `notCommitted` alone: why the engine refused the start, `null` where its chain does not tell. */
+  refusal?: EngineRefusal | null;
 }>;
 
 export type DirectProcessInstanceDispatchResult =
@@ -137,6 +140,8 @@ export type DirectProcessInstanceDispatchResult =
   | Readonly<{
       status: "rejected" | "integrityFailure";
       evidence: string;
+      /** Only of a start that the engine took and refused, `null` where its chain does not tell why. */
+      refusal?: EngineRefusal | null;
     }>;
 
 /**
@@ -160,6 +165,17 @@ export interface DirectProcessInstanceHost {
   describe(
     reservation: DirectProcessInstanceReservation,
   ): Promise<DirectProcessInstanceDescription>;
+}
+
+/** The engine took the start and refused it, so that nothing runs under its identity; its row ends as `integrityFailure`. */
+export class ConfirmedProcessInstanceRefusedError extends Error {
+  readonly refusal: EngineRefusal | null;
+
+  constructor(processInstanceId: string, refusal: EngineRefusal | null) {
+    super(`the engine refused the start of Process instance ${processInstanceId}: ${refusal === null ? "its reason is no longer known" : `${refusal.outcome} ${refusal.code ?? ""}`.trimEnd()}`);
+    this.name = "ConfirmedProcessInstanceRefusedError";
+    this.refusal = refusal;
+  }
 }
 
 export class ConfirmedProcessInstanceIntegrityError extends Error {

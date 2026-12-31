@@ -436,7 +436,9 @@ for (const verdict of ["commits", "refuses"] as const) {
     if (verdict === "commits") {
       assert.equal((await live).status, DefinitionVersionStartStatus.Started);
     } else {
-      await assert.rejects(live, (error: unknown) => error instanceof DefinitionStartIntegrityError);
+      const answer = await live;
+      assert.ok(answer.status === DefinitionVersionStartStatus.Refused);
+      assert.deepEqual(answer.refusal, { outcome: "rejected", code: "undecided-start-refused" });
     }
     assert.equal(
       (await engine.repository.get("undecided-engine-instance"))?.state,
@@ -486,15 +488,16 @@ test("a start whose engine step fails again and again says so, stays open, and i
   assert.equal(await state(), ConfirmedProcessInstanceState.Confirmed);
 });
 
-test("a lost response over an engine start the kernel refused is an integrity failure, never a confirmed start", async () => {
+test("a lost response over an engine start the kernel refused is told as refused, never as a confirmed start", async () => {
   const engine = await engineStartFixture();
   const held = undecidedStart(engine.processes);
   held.release("refuses", "lost");
 
-  await assert.rejects(
-    engine.service(held.processes, () => "refused-engine-instance").start(engine.reference, { initialVariables: [] }),
-    (error: unknown) => error instanceof DefinitionStartIntegrityError,
-  );
+  const service = engine.service(held.processes, () => "refused-engine-instance");
+  for (const _ of ["first", "repeated"]) {
+    const { status } = await service.start(engine.reference, { initialVariables: [] });
+    assert.equal(status, DefinitionVersionStartStatus.Refused);
+  }
   assert.equal(
     (await engine.repository.get("refused-engine-instance"))?.state,
     ConfirmedProcessInstanceState.IntegrityFailure,
@@ -788,6 +791,7 @@ function holdStart(processes: EngineProcesses, hold: "beforeHostStart" | "afterH
     publication: (workflowId, afterRevision, limit) => processes.publication(workflowId, afterRevision, limit),
     failing: (taskQueue) => processes.failing(taskQueue),
     instancesSince: (...given) => processes.instancesSince(...given),
+    startVerdict: (workflowId) => processes.startVerdict(workflowId),
     retentionMs: () => processes.retentionMs(),
     describe: (workflowId) => processes.describe(workflowId),
   };
@@ -834,6 +838,7 @@ function undecidedStart(processes: EngineProcesses) {
     publication: (workflowId, afterRevision, limit) => processes.publication(workflowId, afterRevision, limit),
     failing: (taskQueue) => processes.failing(taskQueue),
     instancesSince: (...given) => processes.instancesSince(...given),
+    startVerdict: (workflowId) => processes.startVerdict(workflowId),
     retentionMs: () => processes.retentionMs(),
     describe: async (workflowId) => {
       const described = await processes.describe(workflowId);
@@ -866,6 +871,7 @@ function unansweredStart(processes: EngineProcesses) {
     describe: (workflowId) => processes.describe(workflowId),
     failing: (taskQueue) => processes.failing(taskQueue),
     instancesSince: (...given) => processes.instancesSince(...given),
+    startVerdict: (workflowId) => processes.startVerdict(workflowId),
     retentionMs: () => processes.retentionMs(),
   };
   return { processes: held, answer: () => { startAnswered = true; } };

@@ -90,8 +90,14 @@ test("a start the kernel refuses is described notCommitted and its retry answers
     ...await request("user-task-preserved-notation/process.bpmn", "Process_SequentialUserTask", `refused-${randomUUID()}`),
     initialVariables: [{ name: "requester", value: { kind: "string", value: "x".repeat(8_193) } }] });
   assert.equal(started.status, EngineDefinitionStartStatus.Rejected);
-  if (started.status === EngineDefinitionStartStatus.Rejected) assert.equal(started.failure.code, "value-outside-domain");
+  if (started.status === EngineDefinitionStartStatus.Rejected) {
+    assert.equal(started.failure.code, "value-outside-domain");
+    assert.equal(started.verdict?.code, "value-outside-domain");
+  }
   assert.equal(description, EngineStartDescriptionStatus.NotCommitted);
   assert.equal(retried.status, EngineDefinitionStartStatus.Rejected);
-  if (retried.status === EngineDefinitionStartStatus.Rejected) assert.equal(retried.failure.code, "startNotCommitted");
+  if (retried.status === EngineDefinitionStartStatus.Rejected && started.status === EngineDefinitionStartStatus.Rejected) {
+    assert.equal(retried.failure.code, "startNotCommitted");
+    assert.deepEqual(retried.verdict, started.verdict, "the chain keeps the verdict");
+  }
 });

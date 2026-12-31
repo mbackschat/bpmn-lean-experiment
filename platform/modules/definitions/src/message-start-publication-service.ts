@@ -19,6 +19,7 @@ import {
   MessageStartPublicationDeliveryUnavailableError,
   MessageStartPublicationIntegrityError,
   MessageStartPublicationNotFoundError,
+  MessageStartPublicationRefusedError,
   MessageStartPublicationState,
   MessageStartPublicationProgramChangedError,
   MessageStartPublicationUnregisteredError,
@@ -39,6 +40,7 @@ import {
   clonePutMessageStartPublicationRequest,
   equalMessageStart,
   projectMessageStartPublication,
+  refusedMessageStartPublication,
   requirePublicationId,
 } from "./message-start-publication-values.js";
 import { toPublicDefinition } from "./definition-public-values.js";
@@ -125,6 +127,7 @@ export class MessageStartPublicationService {
       return projectMessageStartPublication(await this.#settle(record));
     } catch (error: unknown) {
       if (error instanceof MessageStartPublicationConflictError) return null;
+      if (error instanceof MessageStartPublicationRefusedError) return refusedMessageStartPublication(error);
       throw error;
     }
   }
@@ -165,6 +168,19 @@ export class MessageStartPublicationService {
     request: PutMessageStartPublicationRequest,
     fresh: FreshReading | null = null,
   ): Promise<MessageStartPublication> {
+    try {
+      return await this.#settledAnswer(record, request, fresh);
+    } catch (error: unknown) {
+      if (error instanceof MessageStartPublicationRefusedError) return refusedMessageStartPublication(error);
+      throw error;
+    }
+  }
+
+  async #settledAnswer(
+    record: MessageStartPublicationRecord,
+    request: PutMessageStartPublicationRequest,
+    fresh: FreshReading | null,
+  ): Promise<MessageStartPublication> {
     if (record.state === MessageStartPublicationState.IntegrityFailure || record.state === MessageStartPublicationState.AddressTaken) {
       return await this.#contest(record, request);
     }
@@ -204,9 +220,10 @@ export class MessageStartPublicationService {
         throw new MessageStartPublicationConflictError(heldStartAddress(found.held, start.definition));
       case "missing":
         if (held.state === MessageStartPublicationState.AddressTaken) throw new MessageStartPublicationConflictError(HeldStartAddress.Gone);
-        throw isOwn ? this.#integrityError() : new MessageStartPublicationConflictError(HeldStartAddress.OtherStart);
+        if (!isOwn) throw new MessageStartPublicationConflictError(HeldStartAddress.OtherStart);
+        throw await this.#failure(held, found);
       case "notCommitted":
-        throw this.#integrityError();
+        throw new MessageStartPublicationRefusedError(start, found.refusal ?? null);
       case "pending":
       case "failing":
       case "unavailable":
@@ -303,7 +320,7 @@ export class MessageStartPublicationService {
     record: MessageStartPublicationRecord,
     fresh: FreshReading | null,
   ): Promise<MessageStartPublicationRecord | null> {
-    if (record.state === MessageStartPublicationState.IntegrityFailure) throw this.#integrityError();
+    if (record.state === MessageStartPublicationState.IntegrityFailure) throw await this.#failure(record);
     if (record.state === MessageStartPublicationState.AddressTaken) throw await this.#addressTaken(record);
     const corrupt = messageStartRowFault(record, this.#dependencies.identities);
     if (corrupt !== null) return await this.#refuse(record, corrupt);
@@ -361,6 +378,7 @@ export class MessageStartPublicationService {
       case "rejected":
       case "integrityFailure":
         if (await this.#endDispatched(starting, MessageStartPublicationState.IntegrityFailure) === null) return null;
+        if (result.refusal !== undefined) throw new MessageStartPublicationRefusedError(starting, result.refusal);
         throw new MessageStartPublicationIntegrityError(result.evidence);
       default:
         return assertNever(result);
@@ -391,7 +409,8 @@ export class MessageStartPublicationService {
       case "failing":
         return record;
       case "notCommitted":
-        return await this.#invalidate(record, "the retained start did not commit");
+        if (await this.#move(record, MessageStartPublicationState.IntegrityFailure) === null) return null;
+        throw new MessageStartPublicationRefusedError(record, result.refusal ?? null);
       case "missing":
         return record.state === MessageStartPublicationState.Indeterminate
           ? record
@@ -459,6 +478,23 @@ export class MessageStartPublicationService {
       );
     }
     return current;
+  }
+
+  /**
+   * What became of a publication whose row ended as `integrityFailure`: the engine refused its start, and nobody knows why once the
+   * engine keeps nothing of it, or the row contradicts itself or the catalog and says nothing of the start.
+   */
+  async #failure(record: MessageStartPublicationRecord, found?: MessageStartPublicationDescriptionResult): Promise<Error> {
+    const { processId, version } = record.definition;
+    if (
+      messageStartRowFault(record, this.#dependencies.identities) !== null ||
+      messageStartDefinitionFault(record, await this.#dependencies.definitions.get({ processId, version })) !== null
+    ) {
+      return this.#integrityError();
+    }
+    const { status, refusal } = found ?? await this.#describe(record);
+    if (status === "notCommitted" || status === "missing") return new MessageStartPublicationRefusedError(record, refusal ?? null);
+    return status === "unavailable" ? new MessageStartPublicationDeliveryUnavailableError() : this.#integrityError();
   }
 
   #integrityError(): MessageStartPublicationIntegrityError {

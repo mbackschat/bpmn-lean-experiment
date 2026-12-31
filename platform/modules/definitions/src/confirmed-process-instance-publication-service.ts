@@ -7,6 +7,7 @@ import type { FailureReport, StartRecoveryOptions } from "@bpmn-lean/platform-re
 
 import {
   ConfirmedProcessInstanceIntegrityError,
+  ConfirmedProcessInstanceRefusedError,
   ConfirmedProcessInstanceState,
 } from "./confirmed-process-instance-contracts.js";
 import type {
@@ -126,6 +127,7 @@ export class ConfirmedProcessInstancePublicationService {
           case "rejected":
           case "integrityFailure":
             await this.#transitionToIntegrity(record);
+            if (result.refusal !== undefined) throw new ConfirmedProcessInstanceRefusedError(record.instance.processInstanceId, result.refusal);
             throw new ConfirmedProcessInstanceIntegrityError(
               record.instance.processInstanceId,
               `the prepared start answered ${result.status}: ${result.evidence}`,
@@ -134,7 +136,7 @@ export class ConfirmedProcessInstancePublicationService {
             return assertNever(result);
         }
       } catch (error: unknown) {
-        if (error instanceof ConfirmedProcessInstanceIntegrityError) {
+        if (error instanceof ConfirmedProcessInstanceIntegrityError || error instanceof ConfirmedProcessInstanceRefusedError) {
           throw error;
         }
         this.#reportFailure(error);
@@ -155,6 +157,8 @@ export class ConfirmedProcessInstancePublicationService {
         await this.#deliver(record);
         return await this.#requireStart(record);
       case ConfirmedProcessInstanceState.IntegrityFailure:
+        // Another request of the same start ended the row, and this one is told the same.
+        await this.#describeOnly(record, snapshot, host, true);
         throw new ConfirmedProcessInstanceIntegrityError(
           record.instance.processInstanceId,
           "the durable direct start is already integrityFailure",
@@ -368,10 +372,7 @@ export class ConfirmedProcessInstancePublicationService {
         return record;
       case "notCommitted":
         await this.#transitionToIntegrity(record);
-        throw new ConfirmedProcessInstanceIntegrityError(
-          record.instance.processInstanceId,
-          "the retained start did not commit",
-        );
+        throw new ConfirmedProcessInstanceRefusedError(record.instance.processInstanceId, description.refusal ?? null);
       case "divergent":
         await this.#convergeDefinitiveState(record, ConfirmedProcessInstanceState.AddressTaken);
         throw addressTaken(record);

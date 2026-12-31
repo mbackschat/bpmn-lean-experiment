@@ -15,6 +15,7 @@ import type {
   HumanTaskCatalogV1,
   PublicSourceOverlayIdentity,
   PublicTimerStart,
+  EngineRefusal,
   TimerStartWish,
 } from "@bpmn-lean/platform-contracts";
 
@@ -156,7 +157,10 @@ export type DefinitionDeploymentResult =
 
 export const DefinitionVersionStartStatus = {
   Started: "started",
+  /** Refused before the engine was given the start, which may be sent again. */
   Rejected: "rejected",
+  /** The engine took the start and refused it: nothing runs under this identity, and nothing ever will. */
+  Refused: "refused",
   NotFound: "notFound",
   Conflict: "conflict",
 } as const;
@@ -189,6 +193,13 @@ export type RejectedDefinitionVersionStart = Readonly<{
   failure: DefinitionStartFailure;
 }>;
 
+export type RefusedDefinitionVersionStart = Readonly<{
+  status: typeof DefinitionVersionStartStatus.Refused;
+  definition: DefinitionMetadata;
+  /** `null` where the engine does not tell why any more. */
+  refusal: EngineRefusal | null;
+}>;
+
 export type MissingDefinitionVersionStart = Readonly<{
   status: typeof DefinitionVersionStartStatus.NotFound;
   reference: DefinitionReference;
@@ -216,6 +227,7 @@ export type ConflictingDefinitionVersionStart = Readonly<{
 export type DefinitionVersionStartResult =
   | StartedDefinitionVersionStart
   | RejectedDefinitionVersionStart
+  | RefusedDefinitionVersionStart
   | MissingDefinitionVersionStart
   | ConflictingDefinitionVersionStart;
 

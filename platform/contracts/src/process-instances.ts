@@ -1,9 +1,13 @@
 import type { DeployedDefinitionVersion } from "./definitions.js";
+import type { EngineRefusal } from "./engine-refusals.js";
 
 /** Public outcomes of starting one exact deployed definition version. */
 export const ProcessInstanceStartStatus = {
   Started: "started",
+  /** Refused before the engine was given the start: nothing is stored, and the same start identity may be sent again. */
   Rejected: "rejected",
+  /** The engine took the start and refused it: nothing runs, and the start identity is used up. */
+  Refused: "refused",
 } as const;
 
 export type ProcessInstanceStartStatus =
@@ -38,6 +42,14 @@ export type RejectedProcessInstanceStartResult = Readonly<{
   failure: ProcessInstanceStartFailure;
 }>;
 
+export type RefusedProcessInstanceStartResult = Readonly<{
+  status: typeof ProcessInstanceStartStatus.Refused;
+  definition: DeployedDefinitionVersion;
+  /** `null` once the engine keeps nothing of the start any more, so that nobody can tell why it was refused. */
+  refusal: EngineRefusal | null;
+}>;
+
 export type ProcessInstanceStartResult =
   | StartedProcessInstanceResult
+  | RefusedProcessInstanceStartResult
   | RejectedProcessInstanceStartResult;

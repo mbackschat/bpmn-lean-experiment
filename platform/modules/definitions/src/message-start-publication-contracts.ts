@@ -3,6 +3,7 @@ import type { FailureReport } from "@bpmn-lean/platform-recovery-runtime";
 import type {
   MessageStartPublication,
   PutMessageStartPublicationRequest,
+  EngineRefusal,
 } from "@bpmn-lean/platform-contracts";
 
 import type {
@@ -133,6 +134,8 @@ export type MessageStartPublicationHostStartResult =
   | Readonly<{
       status: "rejected" | "integrityFailure";
       evidence: string;
+      /** As of a direct start (`DirectProcessInstanceDispatchResult`). */
+      refusal?: EngineRefusal | null;
     }>;
 
 /**
@@ -154,6 +157,8 @@ export type MessageStartPublicationDescriptionResult = Readonly<{
   status: "matching" | "pending" | "failing" | "notCommitted" | "missing" | "divergent" | "unavailable";
   /** With `divergent` alone: the version the start at the address runs, where it retained one. */
   held?: HeldDefinition;
+  /** With `notCommitted` alone: why the engine refused the start, `null` where its chain does not tell. */
+  refusal?: EngineRefusal | null;
 }>;
 
 /**
@@ -202,6 +207,19 @@ export class MessageStartPublicationConflictError extends Error {
     super("publication identity is already bound to another immutable request");
     this.name = "MessageStartPublicationConflictError";
     this.held = held;
+  }
+}
+
+/** The engine took the start of `record` and refused it, so that nothing runs; its row ends as `integrityFailure`. */
+export class MessageStartPublicationRefusedError extends Error {
+  readonly record: NewMessageStartPublicationRecord;
+  readonly refusal: EngineRefusal | null;
+
+  constructor(record: NewMessageStartPublicationRecord, refusal: EngineRefusal | null) {
+    super(`the engine refused the start of publication ${record.publicationId}: ${refusal === null ? "its reason is no longer known" : `${refusal.outcome} ${refusal.code ?? ""}`.trimEnd()}`);
+    this.name = "MessageStartPublicationRefusedError";
+    this.record = record;
+    this.refusal = refusal;
   }
 }
 

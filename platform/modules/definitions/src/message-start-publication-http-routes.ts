@@ -210,6 +210,8 @@ function putStatus(
     case MessageStartPublicationStatus.Pending:
     case MessageStartPublicationStatus.Indeterminate:
       return 202;
+    case MessageStartPublicationStatus.Refused:
+      return 422;
     default:
       return assertNever(publication);
   }

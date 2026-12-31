@@ -18,6 +18,7 @@ import {
 
 import type { DefinitionMessageStartCapability } from "./definition-capabilities.js";
 import { storedProfile, withHolder, type GatewayContext, type HeldDefinition } from "./gateway-context.js";
+import { describedRefusal, refusedStart, type RefusedStart } from "./refused-start.js";
 import { recompileStoredDefinition, type StoredDefinitionVersion } from "./stored-definition.js";
 
 export type DefinitionMessageStartIntent = EngineIntent;
@@ -61,7 +62,7 @@ export type DefinitionMessageStartPreparationResult =
 export type DefinitionMessageStartResult =
   | Readonly<{ status: DefinitionMessageStartStatus.Started }>
   | Readonly<{ status: DefinitionMessageStartStatus.AddressTaken }>
-  | Exclude<DefinitionMessageStartPreparationResult, { status: DefinitionMessageStartStatus.Admitted }>;
+  | (Exclude<DefinitionMessageStartPreparationResult, { status: DefinitionMessageStartStatus.Admitted }> & RefusedStart);
 
 export const DefinitionMessageStartDescriptionStatus = EngineStartDescriptionStatus;
 
@@ -69,7 +70,7 @@ export type DefinitionMessageStartDescriptionResult = Readonly<{
   status: EngineStartDescriptionStatus;
   /** Told with `divergent` alone, when the start that holds the address retained its definition. */
   held?: HeldDefinition;
-}>;
+}> & RefusedStart;
 
 export interface DefinitionMessageStartHost {
   prepare(request: DefinitionMessageStartRequest): Promise<DefinitionMessageStartPreparationResult>;
@@ -106,7 +107,8 @@ export class BpmnDefinitionMessageStartGateway implements DefinitionMessageStart
   async describe(request: DefinitionMessageStartDescribeRequest): Promise<DefinitionMessageStartDescriptionResult> {
     const { host } = this.#context;
     const { workflowId, expectedIntent } = request;
-    return await withHolder(host, await describeBpmnDefinitionMessageStart({ host, workflowId, expectedIntent }), workflowId);
+    const status = await describeBpmnDefinitionMessageStart({ host, workflowId, expectedIntent });
+    return { ...await withHolder(host, status, workflowId), ...await describedRefusal(host, status, workflowId) };
   }
 
   #engineRequest(request: DefinitionMessageStartRequest): Omit<EngineDefinitionMessageStartPreparationRequest, "expectedStarts"> {
@@ -148,7 +150,7 @@ function mapStart(result: EngineDefinitionMessageStartResult): DefinitionMessage
     case EngineDefinitionMessageStartStatus.Started:
       return { status: DefinitionMessageStartStatus.Started };
     case EngineDefinitionMessageStartStatus.Rejected:
-      return { status: DefinitionMessageStartStatus.Rejected, evidence: result.failure.evidence };
+      return { status: DefinitionMessageStartStatus.Rejected, evidence: result.failure.evidence, ...refusedStart(result) };
     case EngineDefinitionMessageStartStatus.IntegrityFailure:
       return result.failure.code === engineStartAddressTakenCode
         ? { status: DefinitionMessageStartStatus.AddressTaken }

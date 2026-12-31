@@ -15,6 +15,7 @@ import {
 } from "./message-start-publication-contracts.js";
 import type {
   MessageStartPublicationRecord,
+  MessageStartPublicationRefusedError,
   NewMessageStartPublicationRecord,
 } from "./message-start-publication-contracts.js";
 import { toPublicDefinition } from "./definition-public-values.js";
@@ -59,6 +60,18 @@ export function projectMessageStartPublication(
     default:
       return assertNever(record.state);
   }
+}
+
+/** The publication whose start the engine refused. */
+export function refusedMessageStartPublication({ record, refusal }: MessageStartPublicationRefusedError): MessageStartPublication {
+  return {
+    publicationId: record.publicationId,
+    definition: toPublicDefinition(record.definition),
+    messageStart: toPublicMessageStart(record.messageStart),
+    status: MessageStartPublicationStatus.Refused,
+    instance: null,
+    refusal,
+  };
 }
 
 export function clonePutMessageStartPublicationRequest(

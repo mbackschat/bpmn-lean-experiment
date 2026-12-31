@@ -85,8 +85,8 @@ export { NotTakenError, PopulationGoneError, PopulationStandsError, actionFailed
 /** Bounds what everything an engine operation asks may still send, for a caller that gives up at a known time. */
 export { sendingBefore } from "@bpmn-lean/temporal-host/host";
 export {
-  EngineStartDescriptionStatus, EngineStartReadinessStatus, engineInstanceIdentityReservedCode, engineStartAddressHolder, engineStartAddressTakenCode,
-  type EngineStartReadiness,
+  EngineStartDescriptionStatus, EngineStartReadinessStatus, engineInstanceIdentityReservedCode, engineStartAddressHolder, engineStartAddressTakenCode, engineStartVerdict,
+  type EngineStartReadiness, type EngineStartVerdict,
 } from "./start-dispatch.js";
 export {
   EngineDefinitionStartIntegrityCode,

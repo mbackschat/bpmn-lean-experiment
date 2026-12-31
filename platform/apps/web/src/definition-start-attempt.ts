@@ -45,7 +45,7 @@ const isUndecided = (cause: unknown): boolean => cause instanceof DefinitionApiE
 /**
  * The starts of one page. A start of one version with one business key and one set of values keeps its identity until the server answers with its
  * instance, whatever else is started meanwhile, so sending it again repeats it. One that was rejected stored nothing, and
- * its identity serves on.
+ * its identity serves on. One that the engine refused has used its identity up, so the same values start anew under another.
  */
 export class DefinitionStartAttempts {
   readonly #createStartId: () => string;
@@ -82,7 +82,7 @@ export class DefinitionStartAttempts {
     }
     const result = await this.#sendUntilDecided(startId, held !== undefined, () => api.start(definition, startId, command), onUndecided);
     // A repeat of this start may have been answered before, and the same values started anew since.
-    if (result.status === ProcessInstanceStartStatus.Started && this.#open.get(values) === startId) this.#open.delete(values);
+    if (result.status !== ProcessInstanceStartStatus.Rejected && this.#open.get(values) === startId) this.#open.delete(values);
     return result;
   }
 

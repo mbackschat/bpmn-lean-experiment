@@ -322,7 +322,7 @@ export class DefinitionApiClient {
       "process-instance start response",
     );
     if (
-      (response.status === 422) !== (result.status === ProcessInstanceStartStatus.Rejected)
+      (response.status === 422) !== (result.status !== ProcessInstanceStartStatus.Started)
     ) {
       throw new DefinitionProtocolError(
         "process-instance start HTTP status does not match its result status",

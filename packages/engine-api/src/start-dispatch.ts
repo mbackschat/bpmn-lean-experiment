@@ -147,7 +147,21 @@ export enum StartDispatchKind {
   IntegrityFailure = "integrityFailure",
 }
 
-export type StartRefusal = Readonly<{ kind: StartDispatchKind.Rejected | StartDispatchKind.IntegrityFailure; failure: EngineFailure }>;
+/**
+ * What the engine made of a start that it took and that committed nothing: the kernel's outcome, or the host's under a bound,
+ * and the code. No instance of it runs or ever ran, and its address is used up.
+ */
+export type EngineStartVerdict = Readonly<{ outcome: string; code: string | null }>;
+
+/** `verdict` stands only where the engine took the start, `null` where its chain does not tell the verdict; every other refusal sent nothing. */
+export type StartRefusal = Readonly<{
+  kind: StartDispatchKind.Rejected | StartDispatchKind.IntegrityFailure;
+  failure: EngineFailure;
+  verdict?: EngineStartVerdict | null;
+}>;
+
+/** The verdict of `refusal` as the starts of both kinds pass it on. */
+export const takenVerdict = ({ verdict }: StartRefusal): Readonly<{ verdict?: EngineStartVerdict | null }> => verdict === undefined ? {} : { verdict };
 
 export type StartDispatch = Readonly<{ kind: StartDispatchKind.Started }> | StartRefusal;
 
@@ -226,6 +240,7 @@ async function sendStart(host: EngineHost, prepared: PreparedStart, deployment: 
     return {
       kind: StartDispatchKind.Rejected,
       failure: { code: result.code ?? result.outcome, evidence: `The kernel's verdict on the start was ${result.outcome}.` },
+      verdict: { outcome: result.outcome, code: result.code },
     };
   }
   const described = await host.processes.describe(prepared.workflowId);
@@ -243,7 +258,11 @@ async function sendStart(host: EngineHost, prepared: PreparedStart, deployment: 
     case EngineStartDescriptionStatus.Matching:
       return { kind: StartDispatchKind.Started };
     case EngineStartDescriptionStatus.NotCommitted:
-      return { kind: StartDispatchKind.Rejected, failure: { code: "startNotCommitted", evidence: "The retained start did not commit." } };
+      return {
+        kind: StartDispatchKind.Rejected,
+        failure: { code: "startNotCommitted", evidence: "The retained start did not commit." },
+        verdict: await engineStartVerdict(host, prepared.workflowId),
+      };
     case EngineStartDescriptionStatus.Pending:
       throw new Error(`The start retained under ${prepared.workflowId} is not confirmed yet.`);
   }
@@ -322,6 +341,20 @@ export async function engineStartAddressHolder(host: EngineHost, workflowId: str
   try {
     const described = await host.processes.describe(workflowId);
     return described === null ? null : retainedMemo(described.memo)?.definition ?? null;
+  } catch (error) {
+    reportUnanswered(host, error);
+    return null;
+  }
+}
+
+/**
+ * The verdict on the start under `workflowId`, whose description is `notCommitted`; `null` when the chain does not tell it, is gone,
+ * or did not answer.
+ */
+export async function engineStartVerdict(host: EngineHost, workflowId: string): Promise<EngineStartVerdict | null> {
+  try {
+    const answer = await host.processes.startVerdict(workflowId);
+    return answer === null ? null : { outcome: answer.outcome, code: answer.code };
   } catch (error) {
     reportUnanswered(host, error);
     return null;

@@ -63,6 +63,7 @@ import {
   type HeldDefinition,
   type ProfileRelations,
 } from "./gateway-context.js";
+import { describedRefusal, refusedStart, type RefusedStart } from "./refused-start.js";
 import { registeredDefinition } from "./registered-definition.js";
 import { diagnosedPopulation } from "./diagnosed-population.js";
 import {
@@ -164,11 +165,11 @@ export type DefinitionNoticesReading = Pick<Extract<DefinitionCompilationResult,
 
 /** An engine start result in Product 2's terms: the source and definition identity as Product 2 names them. */
 type PlatformStart<R> = R extends Readonly<{ definition: unknown }>
-  ? Omit<R, "definition" | "locator" | "source"> &
+  ? Omit<R, "definition" | "locator" | "source" | "verdict"> &
     Readonly<{ source: ExactPublicSourceIdentity; definition: DefinitionIdentity }>
   : never;
 
-export type DefinitionStartResult = PlatformStart<EngineDefinitionStartResult>;
+export type DefinitionStartResult = PlatformStart<EngineDefinitionStartResult> & RefusedStart;
 
 export type DefinitionStartPreparationResult =
   | (PlatformStart<Extract<EngineDefinitionStartPreparationResult, { status: EngineDefinitionStartStatus.Admitted }>> &
@@ -184,7 +185,7 @@ export type DefinitionStartDescriptionResult = Readonly<{
   status: EngineStartDescriptionStatus;
   /** Told with `divergent` alone, when the start that holds the address retained its definition. */
   held?: HeldDefinition;
-}>;
+}> & RefusedStart;
 
 export type DefinitionCompilationRequest = Readonly<{
   bytes: Uint8Array;
@@ -383,7 +384,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
   }
 
   async startDefinitionVersion(request: DefinitionVersionStartRequest): Promise<DefinitionStartResult> {
-    return platformStart(await startBpmnDefinitionVersion(this.#engineRequest(request)));
+    return startResult(await startBpmnDefinitionVersion(this.#engineRequest(request)));
   }
 
   async prepareDefinitionVersion(request: DefinitionVersionStartRequest): Promise<DefinitionStartPreparationResult> {
@@ -405,7 +406,7 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
       deployment: request.deployment,
     });
     return readiness.status === EngineStartReadinessStatus.Ready
-      ? { status: readiness.status, send: async () => platformStart(await readiness.send()) }
+      ? { status: readiness.status, send: async () => startResult(await readiness.send()) }
       : readiness;
   }
 
@@ -414,7 +415,8 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
   ): Promise<DefinitionStartDescriptionResult> {
     const { host } = this.#context;
     const status = await describeBpmnDefinitionVersionStart({ host, processInstanceId: request.processInstanceId, expectedIntent: request.expectedIntent });
-    return await withHolder(host, status, engineProcessWorkflowId(host.population.population, request.processInstanceId));
+    const workflowId = engineProcessWorkflowId(host.population.population, request.processInstanceId);
+    return { ...await withHolder(host, status, workflowId), ...await describedRefusal(host, status, workflowId) };
   }
 
   #compilationRequest(request: DefinitionCompilationRequest, profile: EngineProfile): EngineDefinitionCompilationRequest {
@@ -447,6 +449,12 @@ export class BpmnEngineGateway implements DefinitionCompiler, DefinitionVersionR
       limits: this.#context.limits,
     };
   }
+}
+
+function startResult(result: EngineDefinitionStartResult): DefinitionStartResult {
+  if (!("verdict" in result)) return platformStart(result);
+  const { verdict, ...refused } = result;
+  return { ...platformStart(refused), ...refusedStart({ verdict }) };
 }
 
 function platformStart<R extends EngineDefinitionStartResult | EngineDefinitionStartPreparationResult>(
