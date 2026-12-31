@@ -393,8 +393,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
   let log = openLog(args.kind === RunKind.Continue ? args.cursor : initialCursor);
   let halt: Halt | null = args.kind === RunKind.Continue ? args.halt : null;
   let commits = 0;
-  /** When the first step committed that the work was not planned for yet: no wait that is new to the plan opened before. */
-  let committedMs: number | null = null;
   /** The bytes of the present state, and what the steps weigh that this Run judged (`weigh`). */
   let stateBytes = args.kind === RunKind.Continue ? canonicalBytes(args.state) : 0;
   let stepsWeigh = 0;
@@ -605,7 +603,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     held = judged.carry;
     stateBytes = judged.stateBytes;
     commits += 1;
-    committedMs ??= Date.now();
+    dueList.committed(Date.now());
   };
   /**
    * One input through the kernel. The Signals a committed input throws go to the population ingress (`emit`); a
@@ -951,8 +949,6 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
 
   const reconcile = (draining: boolean): void => {
     if (!durable || instance === null) return;
-    const openedMs = committedMs ?? Number.POSITIVE_INFINITY;
-    committedMs = null;
     // The work of a held step counts as live, so the plan neither sleeps for it nor starts it.
     const live = (owned: ReadonlyMap<string, unknown>, kind: WorkKind): ReadonlySet<string> =>
       new Set([...owned.keys(), ...holds.open.flatMap(({ work }) => work.kind === kind ? [work.key] : [])]);
@@ -961,13 +957,14 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     for (const key of plan.cancelTimers) { timers.get(key)?.cancel(); timers.delete(key); }
     for (const key of plan.cancelEffects) { effects.get(key)?.cancel(); effects.delete(key); }
     madeUp.keep(timers);
-    dueList.keep(timers);
+    dueList.keep({ has: (key) => timers.has(key) || effects.has(key) || line.has(key) });
+    dueList.plans([...plan.startEffects, ...plan.evaluateScripts].flatMap(({ key }) => line.has(key) ? [] : [key]));
     for (const arm of plan.armTimers) {
       const { key, timer, deadlineMs } = arm;
       madeUp.set(arm, Date.now(), runRoom[WayIn.LateTimer](used()).room !== Room.Take);
       if (deadlineMs <= Date.now()) {
         timers.set(key, new CancellationScope());
-        dueList.set(arm, moment(), deadlineMs >= openedMs);
+        dueList.set(arm, moment());
         continue;
       }
       own(timers, key, () => sleep(timerDelayMs(deadlineMs, Date.now())),
@@ -1049,6 +1046,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
       case WorkKind.Effect:
         line = new Map(line).set(work.key, { atMs: Date.now(), back: null });
         releases.add(work.key);
+        dueList.released(work.key);
         reconciled = -1;
         break;
       default: assertNever(work);
@@ -1163,8 +1161,8 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
     if (waited !== null) {
       madeUp.goes(waited);
       if (!dueList.follows(waited, moment())) arrivals.push(waited);
-    } else if (arrivals.length === 0 && commits === reconciled && isOpen() && instance !== null) {
-      const next = dueList.next(instance.view, stepsWeigh);
+    } else if (arrivals.length === 0 && commits === reconciled && isOpen()) {
+      const next = dueList.next(stepsWeigh);
       if (next !== null) arrivals.push(next);
     }
     while (mayApply()) {
@@ -1208,8 +1206,7 @@ async function hostProcess<P, S, I, M>(port: KernelPort<P, S, I>, populationPort
         reconciled = -1;
       }
       if (wait === null) continue;
-      settle(arrival, wait, judged);
-      if (arrival.kind === ArrivalKind.Timer) dueList.went(arrival, Date.now());
+      dueList.settles(arrival, Date.now(), () => { settle(arrival, wait, judged); });
     }
   }
 

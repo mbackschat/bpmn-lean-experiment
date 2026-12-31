@@ -109,6 +109,21 @@ test("a row of ten steps behind a person's completion goes before the missed dat
   await world.replays();
 });
 
+test("a person's service and the steps behind it go beside thirty reminders that each lead through a step, and nothing is held", async (context) => {
+  const [ids, ticks] = [range(5).map((index) => `A${String(index)}`), range(30).map(String)];
+  const world = await onLateServer(context, await model(split, user("U"), ...ticks.map((id) => boundary(`Tick${id}`, "U", each("PT1M")) + asyncBefore(plain(`Then${id}`))), end("End2"),
+    user("Q"), asyncBefore(service("S1")), ...ids.map((id) => asyncBefore(plain(id))), user("V"), end("End3"),
+    along(["Start", "Split", "U", "End"], ...ticks.map((id) => [`Tick${id}`, `Then${id}`, "End2"]), ["Split", "Q", "S1", ...ids, "V", "End3"])), { services: 30 });
+  await world.outage(2 * 3_600_000);
+  await world.pass(3_300);
+  world.complete("Q");
+  const tookMs = await world.until(() => world.waits("V").length === 1);
+  assert.ok(tookMs < 2_000, String(tookMs));
+  await world.until(() => ticks.every((id) => caughtUp(world, `Tick${id}`)), 900_000);
+  assert.deepEqual(world.snapshot()!.holds, []);
+  await world.replays();
+});
+
 test("steps that are due as they open take no more than half of the turns from the missed dates, however heavy they are", async (context) => {
   // Each step loops until the kernel's limit, so that it fills a turn alone and is held.
   const loops = range(6).map(String);
@@ -121,6 +136,48 @@ test("steps that are due as they open take no more than half of the turns from t
   const from = world.judged.findIndex(([id]) => id === "J0");
   const between = world.judged.slice(from, world.judged.findIndex(([id]) => id === "J5") + 1).map(([id]) => id === "Tick" ? "date" : "step");
   assert.deepEqual(between, between.map((_, index) => index % 2 === 0 ? "step" : "date"));
+  await world.replays();
+});
+
+/** What each date of a reminder leads through before it ends. */
+const chains: readonly (readonly [string, readonly string[], readonly string[]])[] = [
+  ["one automatic step", ["A"], [asyncBefore(plain("A"))]],
+  ["two automatic steps", ["A", "B"], ["A", "B"].map((id) => asyncBefore(plain(id)))],
+  ["three automatic steps", ["A", "B", "C"], ["A", "B", "C"].map((id) => asyncBefore(plain(id)))],
+  ["a service between automatic steps", ["A", "S1", "B", "C"], [service("S1"), ...["A", "B", "C"].map((id) => asyncBefore(plain(id)))]],
+  ["a Timer of a second between automatic steps", ["A", "Wait", "B", "C"], [`<bpmn:intermediateCatchEvent id="Wait">${timer("PT1S")}</bpmn:intermediateCatchEvent>`, ...["A", "B", "C"].map((id) => asyncBefore(plain(id)))]],
+];
+for (const [what, line, elements] of chains) {
+  test(`three hours of a reminder each minute that leads through ${what} are made up for, and none of it is held`, async (context) => {
+    const world = await onLateServer(context, await model(user("U"), boundary("Tick", "U", each("PT1M")), ...elements, end("End2"), along(["Start", "U", "End"], ["Tick", ...line, "End2"])), { services: 30 });
+    await world.outage(3 * 3_600_000);
+    let most = 0;
+    const tookMs = await world.until(() => {
+      const { holds, view } = world.snapshot()!;
+      assert.deepEqual(holds, [], `held after ${String(world.judged.length)} firings`);
+      most = Math.max(most, view!.openWaits.length);
+      return caughtUp(world) && view!.openWaits.length === 2;
+    }, 120_000);
+    context.diagnostic(`${String(tookMs)} ms, at most ${String(most)} open waits`);
+    assert.ok(most < 32, String(most));
+    await world.replays();
+  });
+}
+
+test("dates and an input that lead through the same steps go through them side by side, and none goes twice or is left", async (context) => {
+  const ids = ["A", "B", "C"];
+  const world = await onLateServer(context, await model(split, user("U"), boundary("Tick", "U", each("PT1M")), user("Q"), xor("Join"), ...ids.map((id) => asyncBefore(plain(id))), end("End2"),
+    along(["Start", "Split", "U", "End"], ["Tick", "Join", ...ids, "End2"], ["Split", "Q", "Join"])));
+  await world.outage(3 * 3_600_000);
+  await world.pass(5_500);
+  world.complete("Q");
+  const dates = world.judged.filter(([id]) => id === "Tick").length;
+  const tookMs = await world.until(() => world.judged.filter(([id]) => id === "C").length > dates);
+  assert.ok(tookMs < 5_000, String(tookMs));
+  await world.until(() => caughtUp(world) && world.snapshot()!.view!.openWaits.length === 2, 120_000);
+  assert.deepEqual(world.snapshot()!.holds, []);
+  const count = (id: string): number => world.judged.filter(([judged]) => judged === id).length;
+  assert.deepEqual(ids.map(count), ids.map(() => count("Tick") + 1));
   await world.replays();
 });
 
