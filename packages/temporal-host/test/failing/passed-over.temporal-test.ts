@@ -1,7 +1,10 @@
 /**
  * A Signal that an instance throws, on the pinned server, while instances that may wait for it do not answer: one that no
- * Worker can replay, whose Query fails at once, and one whose Worker takes each Query and never answers, so that the call runs
- * out of its time. The healthy ones get the Signal, the others are passed over and named, and the population goes on
+ * Worker can replay, whose Query fails at once, and two whose Worker takes everything and never answers, so that the call runs
+ * out of its time. Of these one is at rest, so that the server hands the Worker each Query by itself. The other has a Workflow
+ * Task open: the server holds one Query until that Task is given out anew, and refuses the next with RESOURCE_EXHAUSTED
+ * (`queryworkflow/api.go`, `history.MaxBufferedQueryCount` 1), which says nothing of the instance either. The healthy ones get
+ * the Signal, the others are passed over and named, and the population goes on
  * (`population-silent.ts`). The rules in detail, and Workers with too much to do, are simulated (`passed-over.test.ts`,
  * `population-attempt.test.ts`).
  *
@@ -68,17 +71,34 @@ async function releaseDuring(queue: string, workflowBundle: WorkflowBundleWithSo
   await serving.runUntil(answering.runUntil(work));
 }
 
-/** Takes every Workflow Task and Query on `queue` while `work` goes on, as a Worker that hangs does, and answers none; how many Queries it took. */
-async function hangingDuring(queue: string, work: () => Promise<void>): Promise<number> {
+/** What a Worker that hangs took of one Workflow: Queries by themselves, Workflow Tasks, and Queries within these. */
+interface Taken {
+  queries: number;
+  tasks: number;
+  queriesInTasks: number;
+}
+
+/** Takes every Workflow Task and Query on `queue` while `work` goes on, as a Worker that hangs does, and answers none; what it took, by Workflow ID. */
+async function hangingDuring(context: TestContext, queue: string, work: () => Promise<void>): Promise<ReadonlyMap<string, Taken>> {
   const { client: { connection, workflowService, options: { namespace } } } = environment;
   const over = new AbortController();
-  let queries = 0;
+  const taken = new Map<string, Taken>();
+  const began = performance.now();
   const polling = (async () => {
     while (!over.signal.aborted) {
       // The server refuses a poll without a deadline, and answers one that found no task with an empty token.
-      const { query } = await connection.withAbortSignal(over.signal, () => connection.withDeadline(Date.now() + 30_000, () =>
+      const { query, queries, workflowExecution, startedEventId, attempt } = await connection.withAbortSignal(over.signal, () => connection.withDeadline(Date.now() + 30_000, () =>
         workflowService.pollWorkflowTaskQueue({ namespace, taskQueue: { name: queue }, identity: "hangs" })));
-      if (query != null) queries += 1;
+      const after = `after ${String(Math.round(performance.now() - began))} ms the Worker that hangs took`;
+      const workflowId = workflowExecution?.workflowId ?? "";
+      if (workflowId === "") {
+        context.diagnostic(`${after} nothing`);
+        continue;
+      }
+      const inTask = Object.keys(queries ?? {}).length;
+      context.diagnostic(`${after} ${query == null ? `a Task (started Event ${String(startedEventId)}, attempt ${String(attempt)}) with ${String(inTask)} Queries` : "a Query"} of ${workflowId}`);
+      const before = taken.get(workflowId) ?? { queries: 0, tasks: 0, queriesInTasks: 0 };
+      taken.set(workflowId, query == null ? { ...before, tasks: before.tasks + 1, queriesInTasks: before.queriesInTasks + inTask } : { ...before, queries: before.queries + 1 });
     }
   })().catch((error: unknown) => { if (!over.signal.aborted) throw error; });
   try {
@@ -87,10 +107,13 @@ async function hangingDuring(queue: string, work: () => Promise<void>): Promise<
     over.abort();
     await polling;
   }
-  return queries;
+  return taken;
 }
 
-/** A population in which the instances `names`, by their Process instance identifiers, wait for `S`; the one named `hangs` is served on `hangingQueue`. */
+/** Those served on a queue of their own, on which nobody but a Worker that hangs polls later: one at rest, and one with a Workflow Task open. */
+const hanging: readonly string[] = ["hangs", "busy"];
+
+/** A population in which the instances `names`, by their Process instance identifiers, wait for `S`; those of `hanging` are served on `hangingQueue`. */
 async function listened(...names: readonly string[]) {
   const id = randomUUID();
   // The population is not named `silent`: the fixture's release could not run its ingress either.
@@ -110,16 +133,24 @@ async function listened(...names: readonly string[]) {
         assert.equal(outcome, "committed");
       }
     };
-    await begin(names.filter((instanceId) => instanceId !== "hangs"), new ProcessClient(environment.client, queue));
+    await begin(names.filter((instanceId) => !hanging.includes(instanceId)), new ProcessClient(environment.client, queue));
     const all = async (): Promise<void> => {
       // The registrations count and not the waits: the Worker that makes them ends here.
       await until("the waits of all in the registry", () => population.standing(), ({ waiting }) => waiting?.instances.held === names.length);
     };
-    if (!names.includes("hangs")) return all();
+    const later = names.filter((instanceId) => hanging.includes(instanceId));
+    if (later.length === 0) return all();
     await servedBy(environment.nativeConnection, hangingQueue, [], async () => {
-      await begin(["hangs"], new ProcessClient(environment.client, hangingQueue));
+      await begin(later, new ProcessClient(environment.client, hangingQueue));
       await all();
+      // The registry knows of a wait before the instance heard so, and that word would leave a Task open once this Worker ends.
+      for (const instanceId of later) {
+        await until(`${instanceId} at rest`, async () => (await environment.client.workflow.getHandle(chains.get(instanceId)!).describe()).raw,
+          ({ pendingWorkflowTask, pendingActivities }) => pendingWorkflowTask == null && (pendingActivities ?? []).length === 0);
+      }
     });
+    // Any Temporal Signal opens a Task, also one that the instance does not know.
+    if (names.includes("busy")) await environment.client.workflow.getHandle(chains.get("busy")!).signal("opensTask");
   });
 
   /** What the Message `messageName` did, once the population answers it, and after how many milliseconds, read once a second. */
@@ -177,14 +208,14 @@ async function impatient(work: () => Promise<void>): Promise<void> {
   }
 }
 
-/** For whom the population of `world` says that it waits, once it knows `silentOnes` that do not answer; by what the server shows of the ingress. */
-async function toldWhile(context: TestContext, { population }: Awaited<ReturnType<typeof listened>>, silentOnes: number): Promise<string> {
+/** For whom alone the population of `world` says that it waits, by what the server shows of the ingress. */
+async function toldWhile(context: TestContext, { population }: Awaited<ReturnType<typeof listened>>): Promise<string> {
   const began = performance.now();
   const stand = await until("the name of an instance it waits for", async () => {
     await new Promise((resolve) => setTimeout(resolve, 500));
     return (await population.standing()).stands.flatMap((one) => one.cause === PopulationStandCause.InstanceSilent ? [one] : [])[0];
-  }, (one) => one?.others === silentOnes - 1, 90_000);
-  context.diagnostic(`it names one of ${String(silentOnes)} that it waits for after ${String(Math.round(performance.now() - began))} ms`);
+  }, (one) => one?.others === 0, 90_000);
+  context.diagnostic(`it names one that it waits for after ${String(Math.round(performance.now() - began))} ms`);
   return stand!.chain.workflowId;
 }
 
@@ -206,7 +237,7 @@ test("a thrown Signal reaches the healthy instances beside one no Worker can rep
       assert.equal(failed, instanceId === "silent");
       assert.ok(tookMs < 10_000, "a failure within a third of the time of a call came by itself");
     }
-    const [[resolution, tookMs], named] = await Promise.all([world.published("throws", "N"), toldWhile(context, world, 1)]);
+    const [[resolution, tookMs], named] = await Promise.all([world.published("throws", "N"), toldWhile(context, world)]);
     assert.equal(named, world.chains.get("silent"));
     context.diagnostic(`the Signal was thrown and everybody asked after ${String(tookMs)} ms; looks: ${(await world.looks()).join("; ")}`);
     assert.deepEqual(deliveredTo(resolution), ["one", "two"]);
@@ -223,22 +254,26 @@ test("a thrown Signal reaches the healthy instances beside one no Worker can rep
   });
 });
 
-test("so it does beside one whose Worker never answers as well, and a call that runs out of its time tells so by its gRPC status", { timeout: 175_000 }, async (context) => {
-  const world = await listened("one", "silent", "hangs", "two");
-  const queries = await hangingDuring(world.hangingQueue, () => impatient(() => releaseDuring(world.queue, unreplayable, async () => {
-    const direct = asked(context, "hangs", world.chains.get("hangs")!);
-    const [[resolution, tookMs], named] = await Promise.all([world.published("throws", "N"), toldWhile(context, world, 2)]);
-    assert.ok(["silent", "hangs"].some((instanceId) => world.chains.get(instanceId) === named), named);
+test("so it does beside two whose Worker never answers as well, at rest or with a Workflow Task open, of which nobody is told while the other one is named, and a call that runs out of its time tells so by its gRPC status", { timeout: 175_000 }, async (context) => {
+  const world = await listened("one", "silent", "hangs", "busy", "two");
+  const taken = await hangingDuring(context, world.hangingQueue, () => impatient(() => releaseDuring(world.queue, unreplayable, async () => {
+    // Beside the one of `busy` the server takes no Query of the look's first round.
+    const direct = Promise.all(hanging.map((instanceId) => asked(context, instanceId, world.chains.get(instanceId)!)));
+    const [[resolution, tookMs], named] = await Promise.all([world.published("throws", "N"), toldWhile(context, world)]);
+    // Of the others only their time ran out, or the server had no room, which a healthy one behind a slow Worker shows too.
+    assert.equal(named, world.chains.get("silent"));
     context.diagnostic(`the Signal was thrown and everybody asked after ${String(tookMs)} ms; looks: ${(await world.looks()).join("; ")}`);
     assert.deepEqual(deliveredTo(resolution), ["one", "two"]);
     const { notices: { failed } } = await world.population.standing();
-    assert.deepEqual(failed.map(({ code, count, receiver }) => [code, count, receiver.kind]), [[receiverUnansweredCode, 2, "mayWait"]]);
-    const ranOut = await direct;
-    assert.ok(ranOut.failed && ranOut.tookMs >= 20_000, "it hung");
-    assert.equal(ranOut.codes.length, 1);
-    assert.ok([cancelled, deadlineExceeded].includes(ranOut.codes[0]!), `gRPC ${String(ranOut.codes[0])}`);
+    assert.deepEqual(failed.map(({ code, count, receiver }) => [code, count, receiver.kind]), [[receiverUnansweredCode, 3, "mayWait"]]);
+    for (const ranOut of await direct) {
+      assert.ok(ranOut.failed && ranOut.tookMs >= 20_000, "it hung");
+      assert.equal(ranOut.codes.length, 1);
+      assert.ok([cancelled, deadlineExceeded].includes(ranOut.codes[0]!), `gRPC ${String(ranOut.codes[0])}`);
+    }
     await goesOn(context, world);
   })));
-  context.diagnostic(`the Worker that hangs took ${String(queries)} Queries`);
-  assert.ok(queries >= 2, "it was asked, and not only looked for");
+  const [atRest, atWork] = hanging.map((instanceId) => taken.get(world.chains.get(instanceId)!));
+  assert.ok(atRest !== undefined && atRest.queries >= 2 && atRest.tasks === 0, `at rest, and asked by the test and by the look: ${JSON.stringify(atRest)}`);
+  assert.ok(atWork !== undefined && atWork.queriesInTasks >= 1 && atWork.queries === 0, `asked within its Task: ${JSON.stringify(atWork)}`);
 });
