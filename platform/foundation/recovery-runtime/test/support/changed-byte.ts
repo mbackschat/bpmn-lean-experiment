@@ -8,8 +8,8 @@ export type ChangedPlace = "index" | "table";
 
 const integerSizes = [0, 1, 2, 3, 4, 6, 8, 8, 0, 0];
 
-/** Changes the first byte that `column` has in the one row of `table` that `where` finds. Of a text it is then none of any text, and a small number is another one. */
-export function changeFirstByte(file: string, { table, column, where }: Readonly<{ table: string; column: string; where: string }>, places: readonly ChangedPlace[]): void {
+/** Changes the first byte that `column` has in the one row of `table` that `where` finds. With the `byte` that stands here a text is then none of any text, and a small number is -1. */
+export function changeFirstByte(file: string, { table, column, where }: Readonly<{ table: string; column: string; where: string }>, places: readonly ChangedPlace[], byte = 0xff): void {
   const database = new DatabaseSync(file);
   const [found, ...others] = database.prepare(`SELECT rowid FROM ${table} WHERE ${where}`).all();
   assert.ok(found !== undefined && others.length === 0, `one row of ${table} where ${where}`);
@@ -29,7 +29,7 @@ export function changeFirstByte(file: string, { table, column, where }: Readonly
     const [value, ...more] = Array.from({ length: bytes.readUInt16BE(start + 3) }, (_, cell) => valuesOf(bytes, start + bytes.readUInt16BE(start + 8 + 2 * cell), place))
       .filter(({ rowid }) => rowid === found.rowid).map(({ values }) => values[at]!);
     assert.ok(value !== undefined && more.length === 0 && value.length > 0, `${column} has a byte of its own in the ${place}`);
-    bytes[value.from] = 0xff;
+    bytes[value.from] = byte;
   }
   // Tells the connections that are open that the file is another one.
   bytes.writeUInt32BE(bytes.readUInt32BE(24) + 1, 24);

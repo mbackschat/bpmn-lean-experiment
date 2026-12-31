@@ -102,6 +102,8 @@ The search goes on from the time in the backup, in a round every ten minutes. Wi
 
 “The engine of this environment” must not speak of an older state here. If it does, the backup of Product 2 is newer than that of Temporal: stop, and put back an older one. A start that was planned for a time between the backup and now is told as missed and does not happen any more.
 
+**Reload every page of Product 2 that is still open.** An open history can otherwise mix steps from before and after, and tells of damage in old steps only once it is reloaded.
+
 ## If only Temporal was put back
 
 Product 2 [says so](BPM-PLATFORM-INCIDENT-OPERATIONS-SPEC.md#the-engine-of-this-environment) if it notices, which it does only while Temporal shows less than it saw before.
@@ -135,6 +137,8 @@ The instance itself runs on, with its tasks and incidents, since the engine does
 
 A page says that something “is missing here, because the platform cannot read its record”, or a line in the log names the title of this section. Then Product 2 has a row that it cannot read. Everything else goes on. The log of the server or of the recovery Worker names each such record once after its start. The names are in `entry`, with the kind of the record, the process, the version, the planned start, the release or the number of an audit event, as far as they can be read, or in `processInstanceId`. A page only counts them.
 
+**In local mode, `errcode` 11 or 26 in a line of the log means that the file itself is damaged:** [put back the whole data directory](#local-mode).
+
 A failing disk can be the reason, and a mistake in a new release as well. From inside the two mostly look the same, so keep to this order. Only where the line says that the record may be sound, a mistake is the likely reason: then repair nothing and put nothing back, as the table says.
 
 1. **Was Product 2 updated shortly before?** Then the records are probably whole, above all when many are named at once. Repair nothing and put nothing back. Report the line, or go back to the former release. That one reads the database only as it was before the update, so it needs [the copy from then](#taking-a-backup), and what happened since is lost.
@@ -159,13 +163,16 @@ A failing disk can be the reason, and a mistake in a new release as well. From i
 | `incidentAuditEvent` or `workAuditEvent`, with a shared database | The recovery Worker cannot read an audit event. It delivers every event before it, and none after it. The action history cannot be shown. Tasks are claimed, released and completed as before. With `incidentAuditEvent` the pages also take what an operator does with incidents and held steps, and the cancellation of an instance, and answer that the outcome is not known yet. **But the platform sends none of it to the engine** when its request stands behind the event. It sends all of it once the event can be read, however late that is: a cancellation then ends its instance, also when somebody has repaired it meanwhile, and nobody can withdraw it. | Ask the operators to act on no incident or held step and to cancel no instance until this is over. Repair nothing in the database, for the reason in the row above. After an update, report the line, or go back to the former release. Otherwise [put back Product 2's database](#putting-back-product-2s-database) from a backup from before the damage, which also loses the actions recorded since, or report the line. |
 | `processInstanceId`, and the line speaks of the search | An instance found without a record is not taken up. The lists go on saying that instances are missing. | [Begin the search anew](#beginning-the-search-for-instances-anew). |
 
-In local mode, stop the server first and copy the data directory. The tables are in `definitions.sqlite`, without `bpmn_platform.` before their names, and that of the search is `instance_search` in `process-instances.sqlite`. Write `REINDEX` for `REINDEX TABLE`, `0` for `false`, and for whatever stands in place of `x` here: `x` for `convert_to(x, 'UTF8')`, for `convert_from(x, 'UTF8')` and for `encode(x, 'escape')`, and `lower(hex(x))` for `encode(x, 'hex')`.
+In local mode, stop the server first and copy the data directory. The tables are in `definitions.sqlite`, without `bpmn_platform.` before their names, and that of the search is `instance_search` in `process-instances.sqlite`. Write `REINDEX` for `REINDEX TABLE`, `0` for `false`, and for whatever stands in place of `x` here: `x` for `convert_to(x, 'UTF8')`, `convert_from(x, 'UTF8')`, `encode(x, 'escape')` and `decode(x, 'escape')`, and `lower(hex(x))` for `encode(x, 'hex')`.
 
 If the log still names the record after its repair, when you started the server and the recovery Workers again, repair nothing more by hand and report the line.
 
 ### Before every repair
 
-A failing disk can hide a record that is whole, or take its process or its version from it. No statement finds it by its name then, and the log may name less of it than a repair needs. So first have the database note anew where each record stands. This changes no record. PostgreSQL has [a statement for it](https://www.postgresql.org/docs/18/sql-reindex.html), and nothing is stored in these tables while it runs:
+A failing disk can hide a record that is whole, or take its process or its version from it. No statement finds it by its name then. These steps are the same with a shared database and in local mode:
+
+1. **Stop every server and every recovery Worker of Product 2.** The engine Workers and Temporal go on.
+2. **Have the database note anew where each record stands.** This changes no record, and PostgreSQL has [a statement for it](https://www.postgresql.org/docs/18/sql-reindex.html). If one of the five fails, it has changed nothing. Go on, and report what it said. Until that is solved, a list can show an entry twice.
 
 ```sql
 REINDEX TABLE bpmn_platform.definition_versions;
@@ -175,47 +182,68 @@ REINDEX TABLE bpmn_platform.definition_timer_starts;
 REINDEX TABLE bpmn_platform.definition_schedules;
 ```
 
-If one of them fails, it has changed nothing. Go on with the others and with what follows, and report what it said. Until that is solved, a list can show an entry twice.
-
-Then look for records without their process or version. This query only reads, and mostly shows nothing. Otherwise it shows the table under `record`, what stands there now as `stored` and `version`, what the other records have as `process` and `number`, and the name of the file that was sent:
+3. **Look for records without their process or version.** This query only reads. It shows the table under `record`, what stands there now as `stored` and `version`, and what belongs there as `process` and `number`.
 
 ```sql
-SELECT 'definition_versions' AS record, encode(damaged.process_id, 'hex') AS stored, damaged.version,
-  convert_from(kept.process_id, 'UTF8') AS process, kept.version AS number, encode(damaged.source_id, 'escape') AS file
-FROM bpmn_platform.definition_versions AS damaged
-LEFT JOIN bpmn_platform.definition_processes AS kept ON (kept.version = damaged.version OR kept.process_id = damaged.process_id)
-  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_versions AS known WHERE known.process_id = kept.process_id AND known.version = kept.version)
-WHERE NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_processes AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version)
-  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_engine_registrations AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version)
-UNION ALL
-SELECT 'definition_timer_starts', encode(damaged.process_id, 'hex'), damaged.version,
-  convert_from(kept.process_id, 'UTF8'), kept.version, encode(kept.source_id, 'escape')
-FROM bpmn_platform.definition_timer_starts AS damaged
-LEFT JOIN bpmn_platform.definition_versions AS kept ON (kept.version = damaged.version OR kept.process_id = damaged.process_id)
-  AND kept.start_capabilities_json LIKE '%"timerStarts":[{%"' || damaged.start_event_id || '"%'
-  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_timer_starts AS known WHERE known.process_id = kept.process_id AND known.version = kept.version)
-WHERE NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_versions AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version)
-  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_processes AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version)
-UNION ALL
-SELECT 'definition_schedules', encode(damaged.process_id, 'hex'), damaged.version,
-  convert_from(kept.process_id, 'UTF8'), kept.version, encode(damaged.source_id, 'escape')
-FROM bpmn_platform.definition_schedules AS damaged
-LEFT JOIN bpmn_platform.definition_versions AS kept ON (kept.version = damaged.version OR kept.process_id = damaged.process_id)
-  AND kept.source_sha256 = damaged.source_sha256
-WHERE NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_versions AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version)
-  AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_processes AS own WHERE own.process_id = damaged.process_id AND own.version = damaged.version);
+WITH versions AS (
+  SELECT own.process_id, own.version, encode(own.process_id, 'hex') AS stored, encode(own.process_id, 'escape') AS process, own.start_capabilities_json AS starts, own.source_sha256 AS file,
+    EXISTS (SELECT 1 FROM bpmn_platform.definition_versions AS one WHERE one.process_id = own.process_id AND one.version = own.version - 1) AS follows,
+    EXISTS (SELECT 1 FROM bpmn_platform.definition_processes AS one WHERE one.process_id = own.process_id AND one.version = own.version) AS declared,
+    EXISTS (SELECT 1 FROM bpmn_platform.definition_engine_registrations AS one WHERE one.process_id = own.process_id AND one.version = own.version) AS answered
+  FROM bpmn_platform.definition_versions AS own
+), named AS (
+  SELECT process_id, version, encode(process_id, 'hex') AS stored, encode(process_id, 'escape') AS process, encode(convert_to(declared_json, 'UTF8'), 'escape') AS names
+  FROM bpmn_platform.definition_processes
+), processes AS (
+  SELECT own.*, replace(own.names, '"' || own.process || '"', '') <> own.names AS fits,
+    EXISTS (SELECT 1 FROM bpmn_platform.definition_versions AS one WHERE one.process_id = own.process_id AND one.version = own.version - 1) AS follows,
+    EXISTS (SELECT 1 FROM bpmn_platform.definition_versions AS one WHERE one.process_id = own.process_id AND one.version = own.version) AS stands
+  FROM named AS own
+), used AS (
+  SELECT process_id, version FROM versions UNION SELECT process_id, version FROM named UNION SELECT process_id, version FROM bpmn_platform.definition_engine_registrations
+), found AS (
+  SELECT 'definition_versions' AS record, damaged.stored, damaged.version, kept.process, kept.version AS number
+  FROM versions AS damaged LEFT JOIN processes AS kept ON kept.fits AND NOT kept.stands
+    AND ((kept.version = damaged.version AND NOT damaged.follows)
+      OR (kept.process = damaged.process AND (kept.version = 1 OR kept.follows) AND damaged.version <> 1 AND NOT damaged.follows))
+  WHERE NOT damaged.declared AND NOT damaged.answered
+  UNION
+  SELECT 'definition_processes', damaged.stored, damaged.version, kept.process, kept.version
+  FROM processes AS damaged JOIN versions AS kept ON NOT kept.declared
+    AND ((kept.version = damaged.version AND NOT damaged.fits AND replace(damaged.names, '"' || kept.process || '"', '') <> damaged.names)
+      OR (kept.process = damaged.process AND damaged.fits AND (kept.version = 1 OR kept.follows) AND damaged.version <> 1 AND NOT damaged.follows))
+  WHERE NOT damaged.stands
+  UNION
+  SELECT 'definition_timer_starts', encode(damaged.process_id, 'hex'), damaged.version, CASE WHEN kept.declared OR kept.answered THEN kept.process END, kept.version
+  FROM bpmn_platform.definition_timer_starts AS damaged LEFT JOIN versions AS kept ON (kept.version = damaged.version OR kept.process_id = damaged.process_id)
+    AND kept.starts LIKE '%"timerStarts":[{%"' || damaged.start_event_id || '"%'
+    AND NOT EXISTS (SELECT 1 FROM bpmn_platform.definition_timer_starts AS one WHERE one.process_id = kept.process_id AND one.version = kept.version)
+  WHERE NOT EXISTS (SELECT 1 FROM used WHERE used.process_id = damaged.process_id AND used.version = damaged.version)
+  UNION
+  SELECT 'definition_schedules', encode(damaged.process_id, 'hex'), damaged.version, CASE WHEN kept.declared OR kept.answered THEN kept.process END, kept.version
+  FROM bpmn_platform.definition_schedules AS damaged LEFT JOIN versions AS kept ON (kept.version = damaged.version OR kept.process_id = damaged.process_id)
+    AND kept.file = damaged.source_sha256
+  WHERE NOT EXISTS (SELECT 1 FROM used WHERE used.process_id = damaged.process_id AND used.version = damaged.version)
+), counted AS (
+  SELECT found.*, count(*) OVER (PARTITION BY record, stored, version) + count(*) OVER (PARTITION BY record, process, number) = 2 AS fits FROM found
+)
+SELECT DISTINCT record, stored, version, CASE WHEN fits THEN process END AS process, CASE WHEN fits AND process IS NOT NULL THEN number END AS number
+FROM counted ORDER BY record, stored, version;
 ```
 
-Write `process` and `number` back into the table that it names, with `stored` and `version` of the same line behind `WHERE`:
+4. **Write back each line that has a `process`:** `process` and `number` into the table that it names, with `stored` and `version` of the same line behind `WHERE`. PostgreSQL has to answer `UPDATE 1`. `UPDATE 0` means that something was mistyped.
 
 ```sql
-UPDATE bpmn_platform.definition_versions SET process_id = convert_to('Score', 'UTF8'), version = 2
+UPDATE bpmn_platform.definition_versions SET process_id = decode('Score', 'escape'), version = 2
 WHERE encode(process_id, 'hex') = 'ff636f7265' AND version = 2;
 ```
 
-If the query shows a record several times, the right line is the one with the ID of a process in the file that it names. If it shows a record without a `process`, or if the query or the `UPDATE` fails, nothing here repairs that record. Then report the line. If it is a version that holds up others, only [putting back Product 2's database](#putting-back-product-2s-database), in local mode [the whole data directory](#local-mode), from a copy from before the damage ends the wait until that is solved, and loses what happened since.
+5. **Run the query again,** and write back what it shows now, until no line has a `process`.
+6. **Write nothing for a line without a `process`, and report it.** Such a record can even be whole: that of a version that has waited since before an update can look the same. If the log names it and other versions wait for it, only [putting back Product 2's database](#putting-back-product-2s-database), in local mode [the whole data directory](#local-mode), from a copy from before the damage ends the wait. That loses what happened since.
+7. **Start the servers and the recovery Workers again.** What waited comes into use by itself, which can take five minutes.
+8. **Open the page of the record.** Go on with the repair in the table if the page still lacks it or the log names it again.
 
-Then start the servers and the recovery Workers again. What waited comes into use by itself, which can take five minutes. Go on with the repair in the table only if the log names the record again.
+If the query shows nothing, that does not prove that nothing is damaged. It cannot see a name or a number that became that of another record.
 
 ### Bringing a waiting version on
 
@@ -865,7 +893,7 @@ The second one unpacks the backup into a new folder and then moves it to its pla
     set -e
     cd /var/lib/temporal
     if ls temporal.db* 2> /dev/null; then echo "error: a state of Temporal is there already"; exit 1; fi
-    new="$(mktemp -d ./incoming_XXXXXX)"
+    new="$(mktemp -d ./incoming_)"
     tar -C "$new" -xf -
     mv "$new"/temporal.db* .
     rmdir "$new"
@@ -1001,7 +1029,7 @@ To start on the copy, set [a new `BEFORE`](#what-to-set-first-with-compose), and
     set -e
     cd /var/lib/postgresql
     if [ -e "$BEFORE" ]; then echo "error: $BEFORE is there already"; exit 1; fi
-    new="$(mktemp -d ./incoming_XXXXXX)"
+    new="$(mktemp -d ./incoming_)"
     tar -C "$new" -xpf -
     mkdir "$BEFORE"
     mv 18 "$BEFORE"/

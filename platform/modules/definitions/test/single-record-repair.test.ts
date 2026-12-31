@@ -12,7 +12,7 @@ import { inLocalMode } from "../../../../scripts/backup-guide-commands.ts";
 import { changeFirstByte } from "../../../foundation/recovery-runtime/test/support/changed-byte.ts";
 import { registerSingleRecordRepairContract } from "./support/single-record-repair-contract.ts";
 
-registerSingleRecordRepairContract("the local store", ["index", "table", "index and table"], ["process_id", "version"], async () => {
+registerSingleRecordRepairContract("the local store", { places: ["index", "table", "index and table"], lostVersion: -1 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "bpmn-lean-single-record-"));
   const file = join(root, "definitions.sqlite");
   const [definitions, timers, schedules] = [new SqliteDefinitionRepository(file), new SqliteDefinitionTimerStartRepository(file), new SqliteDefinitionScheduleRepository(file)];
@@ -23,8 +23,8 @@ registerSingleRecordRepairContract("the local store", ["index", "table", "index 
       put: async ({ sha256, bytes }) => { content.set(sha256, Uint8Array.from(bytes)); return { status: "stored" }; },
       get: async (sha256) => content.get(sha256)?.slice() ?? null,
     },
-    damage: async ({ table, column, processId, version }, place) => {
-      changeFirstByte(file, { table, column, where: `process_id = '${processId}' AND version = ${version}` }, (["index", "table"] as const).filter((one) => place.includes(one)));
+    damage: async ({ table, column, processId, version, byte }, place) => {
+      changeFirstByte(file, { table, column, where: `process_id = '${processId}' AND version = ${version}` }, (["index", "table"] as const).filter((one) => place.includes(one)), byte);
     },
     run: async (statement) => {
       const database = new DatabaseSync(file);
