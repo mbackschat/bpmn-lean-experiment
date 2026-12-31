@@ -59,7 +59,9 @@ test("a held step says when, why and what had arrived in fixed words, and carrie
     const step = { ...held, id: { ...id, occurrence: { ...id.occurrence, role } } };
     assert.deepEqual(decodeHeldSteps([step]), [step]);
   }
+  assert.deepEqual(decodeHeldSteps([{ ...held, script: true }]), [{ ...held, script: true }]);
   for (const invalid of [
+    { ...held, script: false },
     { ...held, message: "the handler's text" },
     { ...held, reason: "the handler's text" },
     { ...held, received: "value" },

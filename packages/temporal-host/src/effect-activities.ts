@@ -14,21 +14,21 @@ import { attempted } from "./handler-errors.js";
 import { malformedEffectResult } from "./host-contract.js";
 import type { EffectRequest } from "./host-machine.js";
 import { readEffectResult } from "./kernel-port.js";
-import type { EffectResult } from "./port.js";
+import type { EffectResult, ScriptResult } from "./port.js";
 
 /**
  * A handler's `answer` as the Workflow gets it, its outputs in name order. One beyond the effect-result bound fails the
  * Activity for good, and its step is held for it, rather than Temporal refusing an oversized payload after
  * the fact; so does one the kernel cannot read: the handler acted already, so a retry would
- * only act again.
+ * only act again. `ofScript` says that the answer is a Script's.
  */
-export function accepted(answer: EffectResult): EffectResult {
+export function accepted(answer: ScriptResult, ofScript: boolean): ScriptResult {
   const text = jsonText(answer);
   if (text !== null && utf8Bytes(text) > chainCapacity.effectResultBytes) {
     const code = capacityCode(CapacityBound.EffectResult);
     throw ApplicationFailure.nonRetryable(code, code);
   }
-  const read = text === null ? { refusal: "it is no JSON value" } : readEffectResult(JSON.parse(text));
+  const read = text === null ? { refusal: "it is no JSON value" } : readEffectResult(JSON.parse(text), ofScript);
   if ("refusal" in read) throw ApplicationFailure.nonRetryable(`${malformedEffectResult}: ${read.refusal}`, malformedEffectResult);
   return read.result;
 }
@@ -51,7 +51,7 @@ export function createEffectActivities({ handler, timeoutMs = handlerTimeoutMs }
   return {
     executeEffect: async ({ key, ...request }, handlerErrors = 0) => {
       const run = async (context: Context): Promise<EffectResult> => handler(request, given(idempotencyKey(key), context));
-      return accepted(await attempted(run, handlerErrors, timeoutMs));
+      return accepted(await attempted(run, handlerErrors, timeoutMs), false);
     },
   };
 }

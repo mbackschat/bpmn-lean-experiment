@@ -6,7 +6,7 @@ import { accepted } from "./effect-activities.js";
 import { attemptBeatMs } from "./handler-contract.js";
 import type { ScriptRequest } from "./host-machine.js";
 import { isCount, isRecord } from "./population-attempt.js";
-import { EffectResultKind, type EffectResult } from "./port.js";
+import { EffectResultKind, ScriptFailure, type ScriptResult } from "./port.js";
 import { ScriptBroken, ScriptNotBegun, ScriptProcessLost, scriptProcesses, type ScriptProcesses, type ScriptTimes } from "./script-processes.js";
 
 /**
@@ -35,13 +35,19 @@ function timesOf(scriptTimeoutMs: number, attemptMs: number): Pick<ScriptTimes, 
   return { timeoutMs, beginWithinMs: attemptMs - timeoutMs - spare / 2, overrunMs: spare / 4 };
 }
 
+/** What the log says of a Script whose process went on after it failed. */
+function evaluated(failure: ScriptFailure, timeoutMs: number): string {
+  if (failure === ScriptFailure.Time) return `it did not end at its limit of ${String(timeoutMs)} ms`;
+  return failure === ScriptFailure.Name ? "the instance has a variable named undefined, NaN or Infinity" : "it threw an error";
+}
+
 /** What a Script's attempts hand on in their heartbeat details, as those of a handler do (`handler-errors.ts`). */
 interface ScriptRecord {
   readonly lostProcesses: number;
 }
 const lostBefore = (found: unknown): number => isRecord(found) && isCount(found["lostProcesses"]) ? found["lostProcesses"] : 0;
 
-export function createScriptActivity(scriptTimeoutMs: number, processes: ScriptProcesses = scriptProcesses, stoppingMs = stoppingScriptMs): { readonly evaluateScript: (request: ScriptRequest) => Promise<EffectResult> } {
+export function createScriptActivity(scriptTimeoutMs: number, processes: ScriptProcesses = scriptProcesses, stoppingMs = stoppingScriptMs): { readonly evaluateScript: (request: ScriptRequest) => Promise<ScriptResult> } {
   return {
     evaluateScript: async (request) => {
       const context = Context.current();
@@ -63,18 +69,26 @@ export function createScriptActivity(scriptTimeoutMs: number, processes: ScriptP
       else cancellationSignal.addEventListener("abort", cancelled, { once: true });
       // The answer to a heartbeat tells of a cancellation.
       const beat = setInterval(() => { context.heartbeat(record); }, attemptBeatMs);
-      const technicalFailure = (message: string): EffectResult => {
-        // Temporal takes a returned failure for a success, and the kernel's has no text, so nothing else tells the reason.
-        context.log.warn(`a Script failed: ${message}`, { elementId: request.occurrence.elementId });
-        return { kind: EffectResultKind.TechnicalFailure };
+      // Temporal takes a returned failure for a success, so only this line tells it in the log. It has no word of the Script's.
+      const logged = (code: ScriptFailure, message: string): void => {
+        context.log.warn(`a Script failed: ${message}`, { elementId: request.occurrence.elementId, code });
+      };
+      const technicalFailure = (scriptFailure: ScriptFailure, message: string): ScriptResult => {
+        logged(scriptFailure, message);
+        return { kind: EffectResultKind.TechnicalFailure, scriptFailure };
       };
       try {
-        return accepted(await processes.evaluate(request, { ...timesOf(scriptTimeoutMs, startToCloseTimeoutMs), signal: over.signal, waitSignal: waiting.signal }));
+        const times = timesOf(scriptTimeoutMs, startToCloseTimeoutMs);
+        const result = accepted(await processes.evaluate(request, { ...times, signal: over.signal, waitSignal: waiting.signal }), true);
+        if ("scriptFailure" in result) {
+          logged(result.scriptFailure, evaluated(result.scriptFailure, times.timeoutMs));
+        }
+        return result;
       } catch (error) {
-        if (error instanceof ScriptBroken) return technicalFailure(error.message);
+        if (error instanceof ScriptBroken) return technicalFailure(error.failure, error.message);
         if (error instanceof ScriptProcessLost) {
           record = { lostProcesses: record.lostProcesses + 1 };
-          if (record.lostProcesses >= lostProcessBudget) return technicalFailure(`its process was ended from outside ${String(record.lostProcesses)} times`);
+          if (record.lostProcesses >= lostProcessBudget) return technicalFailure(ScriptFailure.Lost, `its process was ended from outside ${String(record.lostProcesses)} times`);
           context.heartbeat(record);
           throw error;
         }

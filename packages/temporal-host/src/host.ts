@@ -23,6 +23,7 @@ export {
   type ProcessResult,
   type ReleaseReceipt,
   type RunProcessArgs,
+  type ToldHeldStep,
 } from "./host-contract.js";
 export { canonicalJson } from "./canonical-json.js";
 export { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
@@ -65,6 +66,7 @@ export {
   FailingReason, PopulationPart, PopulationStandCause, failingChainsShown,
   type FailingChain, type FailingChains, type FailingPart, type PopulationStand, type PopulationStanding,
 } from "./failing-step.js";
+export { scriptFailureReason, type ScriptFailureReason } from "./script-ends.js";
 export { sendLimitEpochMs, sendingBefore } from "./send-limit.js";
 export {
   TimerDriverState, TimerNotMadeReason,

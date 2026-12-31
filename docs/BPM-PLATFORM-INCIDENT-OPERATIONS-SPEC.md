@@ -108,6 +108,8 @@ type PublicEffectIncident = DeepReadonly<{
     descriptor: { protocol: string; operation: string };
     arguments: [];
   };
+  /** Present exactly when the step is a Script and the engine told how it failed. */
+  scriptFailure?: "scriptEnded" | "scriptLost" | "scriptMemory" | "scriptName" | "scriptThrew" | "scriptTime";
 }>;
 
 type PublicRetryIncidentInteraction = DeepReadonly<{
@@ -251,9 +253,17 @@ An old reading decides nothing. Every action and every opened entry goes [by its
 
 ### Incidents Product 2 cannot present
 
-The engine admits incidents this contract cannot carry: of an asynchronous job, of a Timer, of an effect with arguments, of a called Process, and of a Multi-Instance Activity as a whole. One such incident does not keep the others from the list (owner, 2026-12-27). The snapshot carries `unsupportedIncidents` exactly when there is one, and each entry holds only the hosting instance, the Process instance and element of the step, and one fixed reason: `job`, `timer`, `effectArguments`, `calledProcess` or `occurrenceRole`. It holds no value of the incident and offers no action. The page lists the entries below the incidents, each with its reason in words, and never calls the list empty while there is one. Two equal entries are two open incidents of one step.
+The engine admits incidents this contract cannot carry: of an asynchronous job, of a Timer, of an effect with arguments, of a called Process, and of a Multi-Instance Activity as a whole. One such incident does not keep the others from the list (owner, 2026-12-27). The snapshot carries `unsupportedIncidents` exactly when there is one, and each entry holds only the hosting instance, the Process instance and element of the step, and one fixed reason: `job`, `timer`, `effectArguments`, `calledProcess` or `occurrenceRole`. The notice of a failed Script carries `scriptFailure` as an incident does, and the page then shows [why the Script stopped](#why-a-script-stopped) in place of the reason. A notice holds no value of the incident and offers no action. The page lists the entries below the incidents, each with its reason in words, and never calls the list empty while there is one. Two equal entries are two open incidents of one step.
 
 The gateway's [entry-facts.ts](../platform/foundation/engine-gateway/src/entry-facts.ts) alone decides what is presented, for incidents and for User Tasks. A test holds it to the engine's published schema, so a new kind of incident fails the test until it has a reason. A list shows all notices. In shared mode they count toward the number of entries that is stored for one instance, for the reader as for the writer. A notice is told only of an entry that follows the engine's published schema: the engine API reads each task and incident whole, and every other wait by its identity and form, before anything is decided about it ([open-waits.ts](../packages/engine-api/src/open-waits.ts)). A state that does not follow the schema is `unreadable`, for the work list as for the incident list, and never a notice, an empty list or a closed instance. The list goes on without that instance and [says so](#instances-a-list-could-not-read); the operator log of the server names the instance and the damaged place once, when the instance begins to be missing. An engine that does not answer is `unavailable` instead.
+
+### Why a Script stopped
+
+An incident, a notice and a held step of a Script each say in one or two sentences what happened and what to change. The engine tells it in fixed words only, so the pages never show a text of the Script, of its error or of a value; the sentence for a thrown error says that the text is not shown and why.
+
+A Script is given the values that its step began with. So no sentence asks to correct a variable and try again: that does not help. The pages name what does: cancel the Process instance, correct the model, deploy it and start again. Only two causes say when another attempt can end differently: the time limit, if the computer was overloaded, and a process that was ended from outside, if the computer has more free memory by then. A Retry or one more attempt runs the same Script again and calls no handler, so the warning about a write that happens twice and about the handler's idempotency key is shown for other steps alone.
+
+A Script with a variable in sight fails as a notice, because [an effect with arguments](#incidents-product-2-cannot-present) has no Retry and no Cancel on this page. Its way out is to cancel the whole instance under Process instances.
 
 ### Held steps
 
@@ -275,8 +285,11 @@ type PublicHeldStep = DeepReadonly<{
     heldAt: string;
     reason:
       | "answerRefused" | "answerTooLarge" | "answerUnreadable" | "limitReached"
-      | "scriptLanguage" | "stepFailed" | "unknown";
+      | "scriptEnded" | "scriptHostObject" | "scriptLanguage" | "scriptLost" | "scriptMemory" | "scriptName"
+      | "scriptResult" | "scriptThrew" | "scriptTime" | "scriptValue" | "stepFailed" | "unknown";
     received: "answer" | "failure" | "none" | "unknown";
+    /** Present exactly when the step is a Script. */
+    script?: true;
   };
 }>;
 
@@ -288,7 +301,7 @@ type PublicReleaseHeldStepInteraction = DeepReadonly<{
 
 The snapshot carries `heldSteps` exactly when a step is held, ordered by hosting Process-instance ID and number. Each entry tells the Process, the step, since when, the reason and what had arrived; it never holds a value or a text of the step's handler. Held steps count toward the ceilings of the incidents, in all and per instance. Whoever may not read the incidents may not read or release a held step either, and receives the same 403.
 
-The one operation is to allow the step one more attempt. It calls the handler again, so a write outside the Process can happen again; the button's text, the note beside it and the confirmation say so, in the words used for a [repeated repair](#repeated-repairs). The call has the same idempotency key, so the note also says that a handler which keeps its answers under that key brings the same unusable answer until the kept one is repaired too, and the confirmation repeats it. If the engine cannot use that attempt either, the step is held again under a new number.
+The one operation is to allow the step one more attempt. For a [Script](#why-a-script-stopped) it runs the Script again. For any other step it calls the handler again, so a write outside the Process can happen again; the button's text, the note beside it and the confirmation say so, in the words used for a [repeated repair](#repeated-repairs). The call has the same idempotency key, so the note also says that a handler which keeps its answers under that key brings the same unusable answer until the kept one is repaired too, and the confirmation repeats it. If the engine cannot use that attempt either, the step is held again under a new number.
 
 The release is an action like Retry and Cancel: it is stored and audited before it is sent, and an answer says only what it proves. That the hold is over proves that no such hold stands now, not that nothing was allowed: another release may have used it, or this one where the engine no longer remembers it.
 
@@ -966,7 +979,7 @@ Snapshot list accepts only its list union, detail adds only `notFound`, action a
 
 The primary navigation label `Process instances` becomes `Operations`. Its content owns three React Aria tabs: Process instances, Incidents, and Audit. The existing M2 search remains the Process instances tab without changing its API or semantics.
 
-The Incidents tab opens on the responsive collection. A row contains Process ID, Process-instance ID, Service Task element ID, activation, generation, and available action labels, but no mutation control. Selecting it replaces the collection with a full-width detail. Overview shows exact public identity, effect descriptor, and currently published actions. Diagram uses the existing definition presentation route and highlights the exact effect element. Audit shows retained platform action facts for that incident. Back returns focus to the exact row when present or the collection heading otherwise.
+The Incidents tab opens on the responsive collection. A row contains Process ID, Process-instance ID, Service Task element ID, activation, generation, and available action labels, but no mutation control. While the list holds an incident of a Script, a further column says why each step stopped. Selecting it replaces the collection with a full-width detail. Overview shows exact public identity, effect descriptor, for a Script why it stopped and what a Retry does, and currently published actions. Diagram uses the existing definition presentation route and highlights the exact effect element. Audit shows retained platform action facts for that incident. Back returns focus to the exact row when present or the collection heading otherwise.
 
 The top-level Audit tab is a paged platform-event collection, not an incident-state view. It shows Recorded at, actor, hosting Process instance, complete incident occurrence, action kind, and outcome; it offers the exact audit request filters, loading, empty, error, and next-page states. Its copy states that rows record platform actions and do not prove that an incident is currently open. Applying filters moves focus to the results heading or empty/error status. Paging appends in insertion order and moves focus to the first newly appended row; if no row is added, focus moves to the collection status. It reuses the shared responsive collection/card contract with no horizontal scrolling at the two governed desktop widths.
 

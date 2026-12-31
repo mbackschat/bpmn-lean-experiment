@@ -261,6 +261,7 @@ export {
   failingEngineInstances,
   observeEngineProcessIncidents,
   releaseEngineHold,
+  engineScriptFailure,
   submitEngineIncidentOperation,
   type EngineFailing,
   type EngineFailingInstance,
@@ -275,6 +276,7 @@ export {
   type EngineIncidentOperation,
   type EngineIncidentOperationRequest,
   type EngineProcessCancellationRequest,
+  type EngineScriptFailure,
 } from "./process-operations.js";
 export {
   EngineInstanceStart, type EngineInstanceStartAnswer,

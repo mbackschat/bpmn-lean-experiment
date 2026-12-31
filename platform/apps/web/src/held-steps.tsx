@@ -20,6 +20,7 @@ import {
 import type { HeldStepReleaseNotice } from "./held-step-release.ts";
 import { IncidentActionOperation, retainedIncidentActionLabel } from "./incident-action-operation.ts";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
+import { scriptAttemptText } from "./script-end-texts.ts";
 import styles from "./held-steps.module.css";
 
 export type HeldStepReleases = Readonly<{
@@ -70,6 +71,9 @@ export function useHeldStepReleases(
 }
 
 const warningId = "held-step-release-warning";
+const scriptNoteId = "held-step-script-note";
+
+const isScript = ({ heldStep }: PublicHeldStep): boolean => heldStep.script === true;
 
 /** The steps that wait because the engine could not use what their attempt brought, each with the one operation there is on it. */
 export function HeldSteps({ entries, releases }: Readonly<{ entries: readonly PublicListedHeldStep[]; releases: HeldStepReleases }>) {
@@ -89,10 +93,15 @@ export function HeldSteps({ entries, releases }: Readonly<{ entries: readonly Pu
       {entries.length === 0 ? null : (
         <>
           <p>The engine could not use what these steps brought. Each one waits, and the rest of its Process goes on.</p>
-          <p className={styles.warning} id={warningId}>
-            One more attempt calls the handler of the step again, and anything the handler writes outside this Process can be written again.
-            The call has the same idempotency key: a handler that keeps its answers under that key brings the same answer until the kept one is repaired too.
-          </p>
+          {entries.every(isScript) ? null : (
+            <p className={styles.warning} id={warningId}>
+              One more attempt calls the handler of the step again, and anything the handler writes outside this Process can be written again.
+              The call has the same idempotency key: a handler that keeps its answers under that key brings the same answer until the kept one is repaired too.
+            </p>
+          )}
+          {entries.some(isScript) ? (
+            <p className={styles.warning} id={scriptNoteId}>{`Of a step that is a script: ${scriptAttemptText("One more attempt")}`}</p>
+          ) : null}
         </>
       )}
       {notice === null ? null : <p className={styles[notice.tone]} role={notice.tone === "error" ? "alert" : "status"}>{notice.message}</p>}
@@ -127,8 +136,14 @@ export function HeldSteps({ entries, releases }: Readonly<{ entries: readonly Pu
           if (asked !== null) releases.release(asked);
         }}
       >
-        <p>This allows one attempt, not a series. It calls the handler of the step again, and anything the handler writes outside this Process can be written again.</p>
-        <p>A handler that keeps its answers brings the same one until the kept one is repaired too.</p>
+        {asked !== null && isScript(asked) ? (
+          <p>{`This allows one attempt, not a series. ${scriptAttemptText("One more attempt")}`}</p>
+        ) : (
+          <>
+            <p>This allows one attempt, not a series. It calls the handler of the step again, and anything the handler writes outside this Process can be written again.</p>
+            <p>A handler that keeps its answers brings the same one until the kept one is repaired too.</p>
+          </>
+        )}
         <p>If the engine cannot use that attempt either, the step is held again.</p>
       </ConfirmationDialog>
     </section>
@@ -164,7 +179,7 @@ function columnsFor(releases: HeldStepReleases, ask: (held: PublicHeldStep) => v
     id: "action", header: "Action", responsiveLabel: "Action", cardWidth: DataTableCardWidth.Full,
     cell: (held) => releases.allowed(held) ? "One more attempt is allowed" : (
       <Button
-        aria-describedby={warningId}
+        aria-describedby={isScript(held) ? scriptNoteId : warningId}
         isDisabled={releases.busy || releases.notice?.resubmit === true}
         onPress={() => { ask(held); }}
       >

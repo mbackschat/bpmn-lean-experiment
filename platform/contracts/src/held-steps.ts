@@ -14,6 +14,7 @@ import { decodeListEntry } from "./later-action-mark.js";
 import type { LaterActionMark } from "./later-action-mark.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
+import { ScriptFailure } from "./script-failures.js";
 
 /** What part of a step's work an occurrence names besides the step itself, which has none. */
 export const HeldStepRole = {
@@ -30,7 +31,16 @@ export const HeldStepReason = {
   AnswerTooLarge: "answerTooLarge",
   AnswerUnreadable: "answerUnreadable",
   LimitReached: "limitReached",
+  ScriptEnded: ScriptFailure.Ended,
+  ScriptHostObject: "scriptHostObject",
   ScriptLanguage: "scriptLanguage",
+  ScriptLost: ScriptFailure.Lost,
+  ScriptMemory: ScriptFailure.Memory,
+  ScriptName: ScriptFailure.Name,
+  ScriptResult: "scriptResult",
+  ScriptThrew: ScriptFailure.Threw,
+  ScriptTime: ScriptFailure.Time,
+  ScriptValue: "scriptValue",
   StepFailed: "stepFailed",
   Unknown: "unknown",
 } as const;
@@ -56,13 +66,15 @@ export type PublicHeldStepId = DeepReadonly<{
 
 /**
  * A step that rests because the engine could not use what its attempt brought, while the rest of its instance goes on. It
- * is no incident: the Process knows nothing of it, and it has neither a Retry nor a generation.
+ * is no incident: the Process knows nothing of it, and it has neither a Retry nor a generation. `script` is present exactly
+ * when the step is a Script, so that one more attempt calls no handler.
  */
 export type HeldStep = DeepReadonly<{
   id: PublicHeldStepId;
   heldAt: string;
   reason: HeldStepReason;
   received: HeldStepReceived;
+  script?: true;
 }>;
 
 export type PublicHeldStep = Readonly<{ hostingInstance: PublicProcessInstanceIdentity; heldStep: HeldStep }>;
@@ -142,12 +154,15 @@ function decodePublicHeldStep(value: unknown, label: string): PublicHeldStep {
 
 function decodeHeldStep(value: unknown, label: string): HeldStep {
   requireObject(value, label);
-  requireExactKeys(value, label, ["heldAt", "id", "reason", "received"]);
+  const isScript = Object.hasOwn(value, "script");
+  requireExactKeys(value, label, ["heldAt", "id", "reason", "received", ...(isScript ? ["script"] : [])]);
+  if (isScript && readOwn(value, "script") !== true) throw new TypeError(`${label}.script must be true where it is present`);
   return {
     id: decodePublicHeldStepId(readOwn(value, "id"), `${label}.id`),
     heldAt: decodeCanonicalUtcInstant(readOwn(value, "heldAt"), `${label}.heldAt`),
     reason: requireMember(HeldStepReason, readOwn(value, "reason"), `${label}.reason`),
     received: requireMember(HeldStepReceived, readOwn(value, "received"), `${label}.received`),
+    ...(isScript ? { script: true } : {}),
   };
 }
 

@@ -85,8 +85,23 @@ export enum HoldReason {
   AnswerUnreadable = "answerUnreadable",
   /** The step would have taken the instance over a bound of its chain. */
   LimitReached = "limitReached",
+  /** The Script ended the process it ran in. */
+  ScriptEnded = "scriptEnded",
+  /** The Script used `execution` or `Java`. */
+  ScriptHostObject = "scriptHostObject",
   /** The host runs no Script of its language. */
   ScriptLanguage = "scriptLanguage",
+  /** The Script's process was ended from outside again and again. */
+  ScriptLost = "scriptLost",
+  ScriptMemory = "scriptMemory",
+  /** The Script names a variable whose name JavaScript keeps for itself. */
+  ScriptName = "scriptName",
+  /** The Script's result is outside what the engine stores. */
+  ScriptResult = "scriptResult",
+  ScriptThrew = "scriptThrew",
+  ScriptTime = "scriptTime",
+  /** The Script read a variable whose value no Script can be handed. */
+  ScriptValue = "scriptValue",
   /** What did the step failed for good, or the kernel refused to go on from a firing. */
   StepFailed = "stepFailed",
   Unknown = "unknown",
@@ -109,6 +124,9 @@ export interface HeldStep {
   readonly received: HoldReceived;
   readonly occurrence: OccurrenceId;
 }
+
+/** A held step as a caller sees it. `script` is present exactly when the step is a Script, so that one more attempt calls no handler. */
+export type ToldHeldStep = HeldStep & { readonly script?: true };
 
 /**
  * The holds a chain hands its next Run, and the effects that wait for a slot (`effect-slots.ts`): `open` and `line` name the work
@@ -196,7 +214,7 @@ export interface HostSnapshot {
   readonly view: SnapshotView | null;
   readonly halt: Halt | null;
   /** The open instance's held steps, in the order they were held. */
-  readonly holds: readonly HeldStep[];
+  readonly holds: readonly ToldHeldStep[];
   /**
    * How many of the open instance's service steps wait for a slot, and those that gave one back because no Worker took them,
    * each since when, and whether one took an attempt before that. They may have another slot now or wait (`effect-slots.ts`).

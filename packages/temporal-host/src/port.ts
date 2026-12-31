@@ -212,6 +212,25 @@ export type EffectResult =
   | { readonly kind: EffectResultKind.TechnicalFailure }
   | { readonly kind: EffectResultKind.Unsupported; readonly code: string };
 
+/**
+ * How a Script failed, the message of its technical failure and so its incident's `cause`. CIB keeps an exception's text there; a
+ * code of this form is none (CIB-LIM-0171).
+ */
+export enum ScriptFailure {
+  /** It ended the process it ran in, for no reason the host knows. */
+  Ended = "script-process-ended",
+  /** Its process was ended from outside as often as `lostProcessBudget` allows. */
+  Lost = "script-process-lost",
+  Memory = "script-memory-exceeded",
+  /** A variable it would see has a name JavaScript keeps for itself. */
+  Name = "script-name-unbindable",
+  Threw = "script-error-thrown",
+  Time = "script-time-exceeded",
+}
+
+/** What a Script's evaluation gave. How it failed is the host's own code; a handler's answer has none and is not read with one. */
+export type ScriptResult = EffectResult | { readonly kind: EffectResultKind.TechnicalFailure; readonly scriptFailure: ScriptFailure };
+
 /** One decoded stimulus: its command identifier and the kernel input. */
 export interface DecodedStimulus<I> {
   readonly commandId: string;
@@ -242,10 +261,10 @@ export interface KernelPort<P, S, I> {
   readonly route: (input: I) => Route;
   /** The firing of the timer due at `deadlineMs`, applied at logical time `atMs`. */
   readonly timerInput: (timer: OccurrenceId, deadlineMs: number, atMs: number) => I;
-  /** The effect result of an answer as JSON carries it, its outputs in the kernel's order, or why the kernel cannot read it. */
-  readonly readEffectResult: (answer: unknown) => { readonly result: EffectResult } | { readonly refusal: string };
+  /** The effect result of an answer as JSON carries it, a Script's if `ofScript`, its outputs in the kernel's order, or why the kernel cannot read it. */
+  readonly readEffectResult: (answer: unknown, ofScript: boolean) => { readonly result: ScriptResult } | { readonly refusal: string };
   /** The arrival of `result`, which `readEffectResult` read; any other may throw. */
-  readonly effectInput: (effect: OccurrenceId, result: EffectResult, atMs: number) => I;
+  readonly effectInput: (effect: OccurrenceId, result: ScriptResult, atMs: number) => I;
   readonly step: (program: P, before: S | null, input: I) => StepResult<S>;
   readonly hostView: (program: P, state: S) => HostView;
   /** The logical time `state` was committed at, before which the kernel takes no input. */

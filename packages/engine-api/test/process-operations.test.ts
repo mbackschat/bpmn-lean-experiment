@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { scriptProtocol } from "@bpmn-lean/kernel";
 import {
   EngineDefinitionStartStatus,
   EngineFailingReason,
@@ -15,6 +16,7 @@ import {
   EngineStandCause,
   EngineIncidentObservationStatus,
   EngineIncidentOperationKind,
+  engineScriptFailure,
   EngineUntakenReason,
   cancelEngineProcess,
   engineProcessLocatorForCanonicalProcess,
@@ -92,6 +94,15 @@ test("a technical failure shows as one open incident with its generation", async
   assert.deepEqual(observed.incidents[0]?.id, occurrence);
   assert.equal(observed.incidents[0]?.detail.kind, "incident");
   assert.equal(observed.incidents[0]?.detail["generation"], 1);
+});
+
+test("only a Script's incident tells how it failed, and only by the engine's own code", () => {
+  const detail = (protocol: string, cause?: string) => ({ kind: "incident", generation: 1, cancellable: true,
+    effect: { protocol, operation: "javascript", arguments: [], failures: 1, send: null }, ...(cause === undefined ? {} : { cause }) }) as const;
+  assert.deepEqual(["script-error-thrown", "script-memory-exceeded", "script-name-unbindable", "script-process-ended", "script-process-lost", "script-time-exceeded", "script-host-object", "any text", undefined]
+    .map((cause) => engineScriptFailure(detail(scriptProtocol, cause))), ["scriptThrew", "scriptMemory", "scriptName", "scriptEnded", "scriptLost", "scriptTime", null, null, null]);
+  assert.equal(engineScriptFailure(detail("another", "script-error-thrown")), null);
+  assert.equal(engineScriptFailure({ kind: "incident", generation: 1, cancellable: true, job: { phase: "before", flow: null, dueMs: 0 }, cause: "script-error-thrown" }), null);
 });
 
 test("Retry of the open generation commits and closes the incident", async () => {

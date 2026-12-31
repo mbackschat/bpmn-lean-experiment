@@ -157,6 +157,41 @@ for (const [name, outcome, reason] of [
   });
 }
 
+const scriptThenUser = () => wireProgram("message", [], `<bpmn:scriptTask id="S" scriptFormat="javascript"><bpmn:script>1</bpmn:script></bpmn:scriptTask>
+  ${user("V")}${flows(["Start", "S"], ["S", "V"], ["V", "End"])}`);
+const failures = ["script-error-thrown", "script-memory-exceeded", "script-name-unbindable", "script-process-ended", "script-process-lost", "script-time-exceeded"] as const;
+
+test("a Script's step is held by the way it ended, is told as a Script's, and a handler that writes the same code is not believed", async () => {
+  const ends = [["script-host-object", "scriptHostObject", "none"], ["script-result-unrepresentable", "scriptResult", "answer"],
+    ["script-value-unrepresentable", "scriptValue", "none"], ["another", "answerRefused", "answer"]] as const;
+  for (const [code, reason, received] of ends) {
+    const { host } = await arrivalHost(await scriptThenUser());
+    assert.deepEqual([(await host.arrive("W", answered("S", { kind: "unsupported", code }))).code, (await host.hostView("W")).holds],
+      [reason, [{ number: 1, atMs: 5_000, reason, received, occurrence: release(1, "S", "").occurrence, script: true }]]);
+    const handler = await arrivalHost(await serviceThenUser());
+    await handler.host.arrive("W", answered("S", { kind: "unsupported", code }));
+    assert.deepEqual((await handler.host.hostView("W")).holds.map((hold) => [hold.reason, hold.received, hold.script]), [["answerRefused", "answer", undefined]]);
+  }
+  const { host } = await arrivalHost(await scriptThenUser());
+  assert.equal((await host.arrive("W", answered("S", { kind: "technicalFailure", scriptFailure: "what somebody wrote" }))).code, "answerUnreadable");
+});
+
+test("how a Script failed is the cause of its incident, or the reason of its held step where the program has no incidents", async () => {
+  const causeIn = async (host: MemoryProcessHost) => (await host.observation("W") as unknown as
+    { openWaits: { detail: { kind: string; cause?: string } }[] }).openWaits.map(({ detail }) => [detail.kind, detail.cause]);
+  const reasons = ["scriptThrew", "scriptMemory", "scriptName", "scriptEnded", "scriptLost", "scriptTime"];
+  for (const [index, scriptFailure] of failures.entries()) {
+    const failed = answered("S", { kind: "technicalFailure", scriptFailure });
+    const { host } = await arrivalHost(await scriptThenUser());
+    for (let run = 0; run < 3 && (await causeIn(host))[0]![0] === "effect"; run += 1) assert.equal((await host.arrive("W", failed)).outcome, "committed");
+    assert.deepEqual(await causeIn(host), [["incident", scriptFailure]]);
+    const program = await scriptThenUser() as { readonly options: object };
+    const without = await arrivalHost({ ...program, options: { ...program.options, technicalFailure: "hostFailure" } } as unknown as JsonValue);
+    await without.host.arrive("W", failed);
+    assert.deepEqual((await without.host.hostView("W")).holds.map((hold) => [hold.reason, hold.received, hold.script]), [[reasons[index], "failure", true]]);
+  }
+});
+
 test("a held step goes with the commit that closes its wait, and only the instance goes on", async () => {
   const { host, clock, waits } = await arrivalHost(await model(service("S"), user("V"), user("Late"),
     `<bpmn:boundaryEvent id="Deadline" attachedToRef="S">${timer("PT1M")}</bpmn:boundaryEvent><bpmn:endEvent id="E2"/>`,

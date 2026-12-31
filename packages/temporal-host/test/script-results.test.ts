@@ -53,6 +53,8 @@ test("a Script's failed run is answered again for each run its job has left, unt
   const stimuli = (withScriptResults(json, { stimuli: [start] } as never, options) as { stimuli: { commandId: string }[] }).stimuli;
   assert.deepEqual(stimuli.map((stimulus) => stimulus.commandId),
     ["start", "script-result:A:1:0:null", "script-result:A:1:0:2", "script-result:A:1:0:1"]);
+  assert.deepEqual((stimuli.at(-1) as unknown as { outcome: unknown }).outcome, { kind: "technicalFailure", message: "script-error-thrown" },
+    "as the host tells the kernel, or its incident would differ between the two");
 });
 
 test("a promise that a Script rejects and nobody handles is no error of the process that records the results", async (context) => {

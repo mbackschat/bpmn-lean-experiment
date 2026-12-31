@@ -49,6 +49,31 @@ test("a held step shows its Process, step, time, reason and what had arrived, wi
   assert.equal(render([]), "");
 });
 
+test("a held Script says why it stopped and that another attempt runs it again, and nothing of a handler or of a corrected value", () => {
+  const script = (number: number, reason = "scriptThrew") => ({ ...heldStep(number), heldStep: { ...heldStep(number).heldStep, reason, script: true } }) as PublicListedHeldStep;
+  const html = render([script(1), script(2, "limitReached")]);
+  assert.ok(html.includes(heldStepReasonText.scriptThrew) && html.includes(heldStepReasonText.limitReached));
+  assert.doesNotMatch(html, /handler|idempotency/u);
+  const id = /<p[^>]* id="([^"]+)"[^>]*>Of a step that is a script: One more attempt runs the same script again\. The script is given the values that its step began with, so changing a variable now does not help\. If it ends the same way, cancel the Process instance under Operations, Process instances, correct the model, deploy it and start again\.<\/p>/u
+    .exec(html)?.[1];
+  assert.ok(id !== undefined);
+  assert.equal(html.split(`aria-describedby="${id}"`).length, 3);
+  const both = render([held, script(2)]);
+  assert.match(both, /calls the handler of the step again/u);
+  assert.equal(both.split(`aria-describedby="${id}"`).length, 2);
+
+  const page = pageOf(() => (HeldSteps as (props: Section) => ReactElement | null)({
+    entries: [script(1)], releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined } }));
+  const { columns, rows } = partsOf(page.result).find((props) => props.columns !== undefined)!;
+  columns!.at(-1)!.cell(rows![0]!).props.onPress!();
+  page.draw();
+  const dialog = partsOf(page.result).find((props) => props.isOpen === true) as { children?: ReactNode };
+  const asked = renderToStaticMarkup(createElement("div", null, dialog.children));
+  assert.match(asked, /This allows one attempt, not a series\. One more attempt runs the same script again\./u);
+  assert.doesNotMatch(asked, /handler/u);
+  page.leave();
+});
+
 test("a held step says that it may be over only where something was done in its instance since", () => {
   const line = "This step may no longer be held.";
   const html = render([held, { ...heldStep(2), mayBeOver: true }]);

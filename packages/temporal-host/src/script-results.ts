@@ -15,20 +15,20 @@ import { MessageChannel, Worker, receiveMessageOnPort } from "node:worker_thread
 import { admittingPort } from "./admitting-port.js";
 import { hostWork, WorkKind, type ScriptRequest } from "./host-machine.js";
 import { kernelPort } from "./kernel-port.js";
-import { EffectResultKind, type EffectResult, type JsonValue } from "./port.js";
+import { EffectResultKind, type JsonValue, type ScriptResult } from "./port.js";
 import type { ScriptOptions } from "./script-handler.js";
 import type { RecordedOrder } from "./script-results-thread.js";
 
 type Stimulus = { readonly [key: string]: JsonValue };
 
-function outcomeJson(result: EffectResult): JsonValue {
+function outcomeJson(result: ScriptResult): JsonValue {
   switch (result.kind) {
     case EffectResultKind.Success:
       return { kind: "success", outputs: result.outputs.map(({ name, value }) => ({ name, value })) };
     case EffectResultKind.BusinessFailure:
       return { kind: "businessFailure", code: result.code, message: result.message, outputs: result.outputs.map(({ name, value }) => ({ name, value })) };
     case EffectResultKind.TechnicalFailure:
-      return { kind: "technicalFailure" };
+      return { kind: "technicalFailure", ...("scriptFailure" in result ? { message: result.scriptFailure } : {}) };
     case EffectResultKind.Unsupported:
       return { kind: "unsupported", code: result.code };
   }
@@ -40,14 +40,14 @@ const threadMs = 30_000;
 let thread: Worker | undefined;
 
 /** The Script's result, for which this thread stands still: the callers' own runs are synchronous. */
-function evaluated(request: ScriptRequest, options: ScriptOptions): EffectResult {
+function evaluated(request: ScriptRequest, options: ScriptOptions): ScriptResult {
   thread ??= new Worker(new URL("./script-results-thread.js", import.meta.url));
   thread.unref();
   const { port1, port2 } = new MessageChannel();
   const sent = new Int32Array(new SharedArrayBuffer(4));
   thread.postMessage({ request, options, answer: port2, sent } satisfies RecordedOrder, [port2]);
   Atomics.wait(sent, 0, 0, options.timeoutMs + threadMs);
-  const reply = receiveMessageOnPort(port1)?.message as { readonly result: EffectResult } | { readonly fault: unknown } | undefined;
+  const reply = receiveMessageOnPort(port1)?.message as { readonly result: ScriptResult } | { readonly fault: unknown } | undefined;
   port1.close();
   if (reply === undefined) throw new Error("the thread of the recorded Scripts gave no answer");
   if ("fault" in reply) throw reply.fault;

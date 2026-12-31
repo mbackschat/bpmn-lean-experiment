@@ -102,6 +102,18 @@ test("a repeated Retry is offered with the warning that the handler runs and may
   }
 });
 
+test("a Script's incident says why it stopped, what a Retry does and what else is left, and warns of no handler", () => {
+  for (const generation of [1, 2]) {
+    const of = incidentOf(generation);
+    const html = render({ incident: { ...of, incident: { ...of.incident, scriptFailure: "scriptTime" } } });
+    assert.match(html, /The script did not end within its time limit\. Another attempt can end differently only if the computer was overloaded\./u);
+    assert.match(html, /Retry runs the same script again\. The script is given the values that its step began with, so changing a variable now does not help\. If it ends the same way, cancel the Process instance/u);
+    assert.match(html, />Retry<\/button>/u);
+    assert.doesNotMatch(html, /handler/u);
+  }
+  assert.doesNotMatch(render({}), /script/u);
+});
+
 test("a repeated Retry whose outcome is uncertain is submitted again under the same warning on every tab", () => {
   for (const tab of tabs) {
     for (const notice of notices.filter(({ retryable }) => retryable)) {

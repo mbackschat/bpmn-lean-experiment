@@ -33,7 +33,7 @@ const scripted = (source: string, context: readonly Binding[] = []): ScriptReque
   script: { format: "javascript", source, resultVariable: "result", resultBounds: { textBytes: 8_192, canonicalBytes: 16_384 } },
 } as ScriptRequest);
 const written = (value: number) => ({ kind: "success", outputs: [{ name: "result", value: { kind: "integer", value } }] });
-const technicalFailure = { kind: "technicalFailure" };
+const technicalFailure = (scriptFailure: string) => ({ kind: "technicalFailure", scriptFailure });
 
 /** Processes of this test alone, which end by themselves soon after it. */
 const own = (limits: Partial<ScriptProcessLimits> = {}, entry?: URL) => new ScriptProcesses({ ...scriptProcessLimits, idleMs: 2_000, ...limits }, entry);
@@ -63,8 +63,8 @@ async function ends(pid: number, withinMs: number): Promise<boolean> {
 for (const [what, source, expected] of [
   ["rejects a promise that nobody handles", "Promise.reject(new Error('x')); 7", written(7)],
   ["reads a missing name in an async function", "(async function () { return missing; })(); 7", written(7)],
-  ["never ends its microtasks", "const next = () => { Promise.resolve().then(next); }; next(); 7", technicalFailure],
-  ["never returns", "for (;;);", technicalFailure],
+  ["never ends its microtasks", "const next = () => { Promise.resolve().then(next); }; next(); 7", technicalFailure("script-time-exceeded")],
+  ["never returns", "for (;;);", technicalFailure("script-time-exceeded")],
 ] as const) {
   test(`a Script that ${what} has its own end, and the next one its answer`, async () => {
     assert.deepEqual(await shared.evaluate(scripted(source), { ...patient, timeoutMs: 300 }), expected);
@@ -76,7 +76,7 @@ test("a Script that fills its memory ends its process alone and is told so, and 
   const processes = own({ places: 1 });
   const error = await failing(processes.evaluate(scripted("const kept = []; for (;;) kept.push(kept.length + 0.5);"), { ...patient, timeoutMs: 20_000 }));
   assert.ok(error instanceof ScriptBroken, String(error));
-  assert.equal(error.message, "the Script needed more than the 64 MB of memory it may use");
+  assert.deepEqual([error.failure, error.message], ["script-memory-exceeded", "the Script needed more than the 64 MB of memory it may use"]);
   assert.deepEqual(await processes.evaluate(scripted("1 + 1"), patient), written(2));
 });
 
@@ -191,13 +191,16 @@ test("Linux ends a Script process before the Worker when the machine runs short 
   await once(entry, "exit");
 });
 
-/** One attempt of the Activity over `processes`, and the heartbeat details it left. */
+/** One attempt of the Activity over `processes`, the heartbeat details it left and what the Worker's log says of it. */
 function attempt(processes: InstanceType<typeof ScriptProcesses>, source: string, { heartbeatDetails, stoppingMs }: { heartbeatDetails?: unknown; stoppingMs?: number } = {}) {
-  const environment = new MockActivityEnvironment({ heartbeatDetails });
+  const logged: { readonly message: string; readonly meta: Readonly<Record<string, unknown>> }[] = [];
+  const quiet = (): void => undefined;
+  const logger = { log: quiet, trace: quiet, debug: quiet, info: quiet, error: quiet, warn: (message: string, meta = {}): void => { logged.push({ message, meta }); } };
+  const environment = new MockActivityEnvironment({ heartbeatDetails }, { logger });
   const left: unknown[] = [];
   environment.on("heartbeat", (details: unknown) => { left.push(details); });
   const { evaluateScript: activity } = createScriptActivity(300, processes, stoppingMs);
-  return { environment, left, outcome: environment.run(activity, scripted(source)).then((answer: unknown) => answer, (error: unknown) => error) };
+  return { environment, left, logged, outcome: environment.run(activity, scripted(source)).then((answer: unknown) => answer, (error: unknown) => error) };
 }
 
 test("a process ended from outside is repeated twice, and the third time is the Script's technical failure", async () => {
@@ -211,13 +214,30 @@ test("a process ended from outside is repeated twice, and the third time is the 
     assert.deepEqual(heartbeatDetails, { lostProcesses: lost });
   }
   // An attempt that ended for another reason leaves the count as it is, so Temporal's own number of attempts is no measure.
-  assert.deepEqual(await attempt(processes, "killed", { heartbeatDetails }).outcome, technicalFailure);
+  assert.deepEqual(await attempt(processes, "killed", { heartbeatDetails }).outcome, technicalFailure("script-process-lost"));
 });
 
 test("a Script that ends its process is a technical failure at once, and a process that cannot begin fails an attempt that is repeated", async () => {
-  assert.deepEqual(await attempt(own({ places: 1 }, standIn), "exits").outcome, technicalFailure);
+  assert.deepEqual(await attempt(own({ places: 1 }, standIn), "exits").outcome, technicalFailure("script-process-ended"));
   const error = await attempt(own({}, new URL("./fixtures/script-processes/missing.ts", import.meta.url)), "1").outcome;
   assert.ok(error instanceof ScriptNotBegun && !(error instanceof ApplicationFailure), String(error));
+});
+
+test("each way a Script fails is one line in the Worker's log, with its code and without a word of the Script's", async () => {
+  const processes = own({ places: 1 });
+  const broken = own({ places: 1 }, standIn);
+  for (const [by, source, code, message] of [
+    [processes, "throw new Error('the secret of ' + 'the Script')", "script-error-thrown", "a Script failed: it threw an error"],
+    [processes, "for (;;); 'secret'", "script-time-exceeded", "a Script failed: it did not end at its limit of 300 ms"],
+    [broken, "exits", "script-process-ended", "a Script failed: the Script ended its process (code 3)"],
+  ] as const) {
+    const { logged, outcome } = attempt(by, source);
+    assert.deepEqual(await outcome, technicalFailure(code), source);
+    assert.deepEqual(logged.map(({ message: line, meta }) => [line, meta["elementId"], meta["code"]]), [[message, "Script", code]]);
+    assert.doesNotMatch(JSON.stringify(logged), /secret/u);
+  }
+  const good = attempt(processes, "1");
+  assert.deepEqual([await good.outcome, good.logged], [written(1), []]);
 });
 
 test("a Script under way while its Worker stops may end within the time for it, and is then ended and repeated", async () => {

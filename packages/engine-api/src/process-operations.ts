@@ -9,7 +9,8 @@
  * command, so no check here can go stale between a read and the command's arrival. The Workflow judges a release the same
  * way, by the life, the number and the occurrence it names.
  */
-import { CapacityBound, NotTakenError, capacityCode, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type UntakenReading, type WaitingRoom } from "@bpmn-lean/temporal-host/host";
+import { scriptProtocol } from "@bpmn-lean/kernel";
+import { CapacityBound, NotTakenError, capacityCode, scriptFailureReason, workflowClosed, workflowUnknown, type FailingPart, type FailingReason, type PopulationSighting, type PopulationStand, type ReleaseReceipt, type ScriptFailureReason, type UntakenReading, type WaitingRoom } from "@bpmn-lean/temporal-host/host";
 
 import { commandIdentifierRefusal } from "./command-identifier.js";
 import { requireWireString, type EngineOccurrenceId } from "./common.js";
@@ -28,7 +29,7 @@ import {
   type EngineHeldStep,
   type EngineHoldId,
 } from "./process-observation.js";
-import type { EngineIncidentWait, EngineObservationIntegrityError } from "./open-waits.js";
+import type { EngineIncidentDetail, EngineIncidentWait, EngineObservationIntegrityError } from "./open-waits.js";
 import { engineProcessLocatorWorkflowId, parseEngineProcessLocator, type EngineProcessLocator } from "./process-locator.js";
 import { retainedInstanceId } from "./start-dispatch.js";
 
@@ -49,6 +50,16 @@ export type EngineIncidentObservationResult =
       status: EngineIncidentObservationStatus.Closed | EngineIncidentObservationStatus.Unknown |
         EngineIncidentObservationStatus.Unavailable;
     }>;
+
+export type EngineScriptFailure = `${ScriptFailureReason}`;
+
+/**
+ * How the Script of an open incident failed, `null` for any other incident and for a cause that is not the engine's own: a
+ * cause can hold what somebody wrote, and none of that is told on.
+ */
+export function engineScriptFailure({ effect, cause }: EngineIncidentDetail): EngineScriptFailure | null {
+  return effect?.protocol === scriptProtocol && cause !== undefined ? scriptFailureReason(cause) : null;
+}
 
 export type EngineIncidentObservationRequest = Readonly<{
   host: EngineHost;
