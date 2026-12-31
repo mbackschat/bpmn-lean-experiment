@@ -17,12 +17,16 @@ import {
   cureGaps,
   failedJobs,
   githubRemote,
+  hostedDispatch,
+  laneStarted,
   measureRefusal,
   parseArguments,
+  publishes,
   startRefusal,
   stateDirectory,
   unansweredRuns,
   uncommitted,
+  type Host,
   type Run,
   type StartState,
 } from "./hosted-start.ts";
@@ -138,7 +142,7 @@ test("the rule tests run five files a process, and a named file that does not ex
 });
 
 const ready: StartState = {
-  lanes: ["showcase"], branch: "integrate/next-1", receipt: true, compileGreen: false, compilesEverything: true, started: new Set(), running: new Set(),
+  lanes: ["showcase"], branch: "integrate/next-1", receipt: true, compileGreen: false, compilesEverything: true, openPullRequest: false, started: new Set(),
 };
 
 test("a lane starts only for a checked commit on a branch of its own, the compile lane first and each once", () => {
@@ -156,18 +160,92 @@ test("a lane starts only for a checked commit on a branch of its own, the compil
   refuses({ branch: null }, /named branch/u);
   refuses({ branch: "main" }, /main/u);
   refuses({ branch: "tracks-c" }, /track branch/u);
+  // A push to a branch with an open pull request starts every lane at once, before any compile stage is green.
+  refuses({ openPullRequest: true }, /pull request/u);
   refuses({ started: new Set(["showcase"]) }, /already/u);
-  refuses({ running: new Set([LANES.get("showcase")!.workflow]) }, /already/u);
-  refuses({ compileGreen: true }, /already/u);
 });
 
-test("the measuring mode starts one workflow on a measuring branch and nowhere else", () => {
-  for (const branch of ["measure/a", "trial/a", "probe/a"]) assert.equal(measureRefusal(branch, ["x.yml"]), null);
-  assert.equal(measureRefusal("probe/a", ["verify"]), null);
-  for (const branch of [null, "main", "tracks-c", "integrate/next-1", "measured/a", "x/probe/a"]) assert.match(measureRefusal(branch, ["verify"]) ?? "", /measure\/\*/u);
-  assert.match(measureRefusal("probe/a", []) ?? "", /one workflow/u);
-  assert.match(measureRefusal("probe/a", ["verify", "platform"]) ?? "", /one workflow/u);
-  assert.match(measureRefusal("probe/a", ["nope"]) ?? "", /unknown/u);
+test("a lane counts as started once GitHub lists a run of it for the commit", () => {
+  const jobs = (replaced: string) => () => [{ name: "replace CIB evidence (shard 1 of 4)", conclusion: replaced }];
+  const started = (lane: string, runs: readonly Run[], replaced = "skipped") => laneStarted(lane, runs, jobs(replaced));
+  assert.equal(started("showcase", []), false);
+  for (const conclusion of ["success", "failure", "cancelled"]) assert.equal(started("showcase", [run(1, "2", conclusion)]), true, conclusion);
+  // A pull request's finished run may have skipped every job; an unfinished one would be cancelled by another.
+  assert.equal(started("showcase", [run(1, "2", "success", { event: "pull_request" })]), false);
+  assert.equal(started("showcase", [run(1, "2", "", { event: "pull_request", status: "in_progress" })]), true);
+  // Two lanes share verify.yml, and only one of them replaces the CIB evidence.
+  assert.equal(started("verify", [run(1, "2", "failure")]), true);
+  assert.equal(started("verify-cib", [run(1, "2", "failure")]), false);
+  assert.equal(started("verify", [run(1, "2", "success")], "success"), false);
+  assert.equal(started("verify-cib", [run(1, "2", "success")], "success"), true);
+  assert.equal(started("verify-cib", [run(1, "2", "", { status: "queued" })]), true);
+});
+
+/** A GitHub that does what it is asked, with the given answers. */
+function stand(answers: Partial<Host> = {}): { host: Host; log: string[] } {
+  const log: string[] = [];
+  const host: Host = {
+    branchTip: () => "abc", remoteTip: () => "abc", runs: () => [], say: (line) => log.push(line),
+    push: (sha) => log.push(`push ${sha}`), run: (workflow, inputs) => log.push(`run ${workflow} ${inputs.join()}`.trim()),
+    ...answers,
+  };
+  return { host, log };
+}
+const two = [{ lane: "platform", workflow: "a.yml", inputs: [] }, { lane: "ui", workflow: "b.yml", inputs: ["x=1"] }];
+
+test("the pushed and dispatched commit is the checked one, and a branch that moved stops the start", () => {
+  const { host, log } = stand();
+  assert.equal(hostedDispatch(host, "abc", two), true);
+  assert.deepEqual(log.filter((line) => /^(?:push|run) /u.test(line)), ["push abc", "run a.yml", "run b.yml x=1"]);
+  const moved = stand({ branchTip: () => "def" });
+  assert.throws(() => hostedDispatch(moved.host, "abc", two), /moved/u);
+  assert.deepEqual(moved.log, [], "nothing is pushed");
+  let asked = 0;
+  const later = stand({ remoteTip: () => (asked += 1) === 1 ? "abc" : "def" });
+  assert.throws(() => hostedDispatch(later.host, "abc", two), /no longer holds/u);
+  assert.deepEqual(later.log.filter((line) => line.startsWith("run ")), ["run a.yml"]);
+});
+
+test("a dispatch that answers an error is settled by the runs that exist, and the others still start", () => {
+  const failing = (runs: Host["runs"]) => {
+    const made = stand({ runs });
+    const run = made.host.run;
+    const host: Host = { ...made.host, run: (workflow, inputs) => { run(workflow, inputs); if (workflow === "a.yml") throw new Error("HTTP 502\nmore"); } };
+    return { host, log: made.log };
+  };
+  let asked = 0;
+  const exists = failing((workflow) => workflow === "a.yml" && (asked += 1) > 1 ? [7] : []);
+  assert.equal(hostedDispatch(exists.host, "abc", two), true);
+  assert.match(exists.log.join("\n"), /platform: .*error.*run 7 exists and counts as started/u);
+  assert.ok(exists.log.includes("run b.yml x=1"));
+  const none = failing(() => []);
+  assert.equal(hostedDispatch(none.host, "abc", two), false);
+  assert.match(none.log.join("\n"), /platform: NOT started.*HTTP 502(?!\nmore)/u);
+  assert.ok(none.log.includes("run b.yml x=1"));
+});
+
+test("the measuring mode starts one workflow that can only read, on a measuring branch", () => {
+  const sourceOf = (workflow: string): string | null => workflow === "x.yml" ? "permissions:\n  contents: read\n" : workflow === "w.yml" ? "permissions:\n  packages: write\n" : null;
+  const refusal = (branch: string | null, targets: readonly string[], openPullRequest = false) => measureRefusal({ branch, targets, openPullRequest, sourceOf });
+  for (const branch of ["measure/a", "trial/a", "probe/a"]) assert.equal(refusal(branch, ["x.yml"]), null);
+  for (const branch of [null, "main", "tracks-c", "integrate/next-1", "measured/a", "x/probe/a"]) assert.match(refusal(branch, ["x.yml"]) ?? "", /measure\/\*/u);
+  assert.match(refusal("probe/a", []) ?? "", /one workflow/u);
+  assert.match(refusal("probe/a", ["x.yml", "x.yml"]) ?? "", /one workflow/u);
+  assert.match(refusal("probe/a", ["verify"]) ?? "", /unknown workflow/u);
+  assert.match(refusal("probe/a", ["gone.yml"]) ?? "", /unknown workflow/u);
+  assert.match(refusal("probe/a", ["w.yml"]) ?? "", /publish/u);
+  assert.match(refusal("probe/a", ["x.yml"], true) ?? "", /pull request/u);
+});
+
+test("a workflow that may write, or holds a secret of its own, could publish", () => {
+  const of = (name: string) => publishes(read(`.github/workflows/${name}`));
+  assert.deepEqual(["evaluation-distribution.yml", "cib-evidence-branch.yml", "verify.yml", "platform-quality.yml"].map(of), [true, true, false, false]);
+  assert.equal(publishes("permissions: write-all\n"), true);
+  assert.equal(publishes("      id-token: write # to sign\n"), true);
+  assert.equal(publishes("      actions: write\n"), false);
+  assert.equal(publishes("    name:\n      write\n"), false);
+  assert.equal(publishes("env:\n  TOKEN: ${{ secrets.NPM_TOKEN }}\n"), true);
+  assert.equal(publishes("env:\n  TOKEN: ${{ secrets.GITHUB_TOKEN }}\npermissions:\n  contents: read\n"), false);
 });
 
 test("the compile stage is green only when its compile step itself succeeded", () => {
@@ -206,10 +284,10 @@ test("the command line is refused unless every word of it is understood", () => 
   assert.deepEqual(parseArguments(["check", "--cured", "12=abc,def", "--cured", "13=abc"]), { command: "check", cures: new Map([[12, ["abc", "def"]], [13, ["abc"]]]) });
   assert.deepEqual(parseArguments(["test", "a.test.ts"]), { command: "test", files: ["a.test.ts"] });
   assert.deepEqual(parseArguments(["start", "verify", "platform"]), { command: "start", lanes: ["verify", "platform"] });
-  assert.deepEqual(parseArguments(["start", "--measure", "x.yml", "-f", "a=1"]), { command: "measure", lanes: ["x.yml"], inputs: ["a=1"] });
+  assert.deepEqual(parseArguments(["start", "--measure", "x.yml"]), { command: "measure", lanes: ["x.yml"] });
   for (const words of [
     [], ["push"], ["check", "--force"], ["check", "--without-rules"], ["check", "--cured"], ["check", "--cured", "12"], ["check", "--cured", "x=abc"], ["check", "--cured", "12="],
-    ["test"], ["test", "a", "b", "c", "d", "e", "f"], ["test", "-x"], ["start", "--force", "verify"], ["start", "verify", "-f", "a=1"], ["start", "--measure", "x.yml", "-f"],
+    ["test"], ["test", "a", "b", "c", "d", "e", "f"], ["test", "-x"], ["start", "--force", "verify"], ["start", "verify", "-f", "a=1"], ["start", "--measure", "x.yml", "-f", "a=1"],
   ]) assert.throws(() => parseArguments(words), JSON.stringify(words));
 });
 
