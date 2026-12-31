@@ -43,7 +43,9 @@ test("a snapshot tells each held step apart from its incidents, in canonical ord
   assert.deepEqual(decodePublicIncidentSnapshot(snapshot), snapshot);
   assert.equal(publicHeldSteps([]), null);
   const [first, second] = heldSteps;
-  for (const invalid of [[], null, [second, first], [first, first], [{ ...first, incident: {} }]]) {
+  const marked = { incidents: [], heldSteps: [first, { ...second, mayBeOver: true }] };
+  assert.deepEqual(decodePublicIncidentSnapshot(marked), marked);
+  for (const invalid of [[], null, [second, first], [first, first], [{ ...first, incident: {} }], [{ ...first, mayBeOver: false }]]) {
     assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], heldSteps: invalid }), TypeError);
   }
 });

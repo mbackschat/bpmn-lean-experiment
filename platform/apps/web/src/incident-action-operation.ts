@@ -186,7 +186,7 @@ export async function* endedIncidentActionNotices(
   } catch (cause: unknown) {
     if (cause instanceof IncidentOperationsApiError && cause.code === "notFound") {
       yield {
-        message: `${ended} This incident is no longer current. If the step failed again, Incidents lists that failure as a new generation.`,
+        message: `${ended} This incident is no longer current. If the step failed again, that failure is a new incident with a higher generation.`,
         currentness: "over",
       };
       return;

@@ -12,9 +12,9 @@ export const actionHeadsSql = `
 
 /**
  * A SELECT of the actions that the engine committed for the instances of one generation after their reading began. Such a reading
- * is out of date, whichever action it was. Nobody marks it: the view `committed_instance_actions` has every audited action of
- * both modules, so that one that is added to them later is found here too. No clocks are compared, for the reason that
- * `postgresql-finished-tasks.ts` of the Work module gives. `items` is the table of the list's items and `generation` the SQL of its number.
+ * is out of date, whichever action it was. Nobody marks it: the view `committed_instance_actions` has every action that is recorded in
+ * `work_completions` or `operate_incident_actions`, one of a new kind too, and none that is recorded elsewhere. No clocks are compared,
+ * for the reason that `postgresql-finished-tasks.ts` of the Work module gives. `items` is the table of the list's items and `generation` the SQL of its number.
  */
 export function laterActionsSql(items: string, generation: string): string {
   return `${laterSql("work", "work_action_head", items, generation)} UNION ALL ${laterSql("operate", "operate_action_head", items, generation)}`;

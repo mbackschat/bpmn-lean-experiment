@@ -1,14 +1,13 @@
 /** The Incidents page as a whole: when it says that there is nothing, and what stands first on it. */
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { createElement } from "react";
-import type { ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { build } from "vite";
 
-const { IncidentsOverview } = await loadPage();
+import { loadIncidentsPage } from "./incidents-page.ts";
+
+const { IncidentsOverview } = await loadIncidentsPage();
 
 const instance = { processInstanceId: "order-1", definition: { processId: "Order", version: 3 } };
 const [nobody, one] = [{ count: 0, first: [] }, { count: 1, first: [instance] }];
@@ -23,7 +22,7 @@ const engine = { parts: [], more: false, ingress: { known: true, stands: [], wai
 const failing = { instances: [{ instance, start: false, reason: "failed", since: null }], unnamed: 0, more: false, engine };
 
 const render = (over: object): string => renderToStaticMarkup(createElement(IncidentsOverview, {
-  incidents: [], unsupported: [], held: [], untaken: null, unread: null, aged: null, lostRecords: null, lostTaskRecords: null, omitted: {}, failing: { ...failing, instances: [] }, losses: whole, stopped: null, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
+  incidents: [], unsupported: [], held: [], untaken: null, unread: null, aged: null, lostRecords: null, lostTaskRecords: null, omitted: {}, notReadSinceMs: null, failing: { ...failing, instances: [] }, losses: whole, stopped: null, engine: null, search: null, unknown: null, instanceReleases: { notice: null, busy: false, release: () => undefined, resubmit: () => undefined }, loading: false, shown: true, error: null, announcement: null,
   heading: { current: null }, releases: { notice: null, busy: false, allowed: () => false, release: () => undefined, resubmit: () => undefined },
   onSelect: () => undefined, rowRef: () => ({ current: null }), ...over,
 })).replaceAll("<!-- -->", "");
@@ -91,16 +90,29 @@ test("unknown instances and released ones that run again stand before the incide
   assert.ok(html.indexOf("Instances Temporal does not know") > html.indexOf("Charge"));
 });
 
-test("new instances that were not read yet keep the page from calling itself empty, and are no alarm", () => {
+test("instances whose reading is to come keep the page from calling itself empty, and are no alarm", () => {
   const unread = { causes: [{ cause: "notReadYet", processInstances: 2, sinceEpochMs: 1 }] };
   const html = render({ unread, incidents: [incident] });
-  const line = "2 Process instances have not been read yet. If they have incidents, held steps or untaken steps, these are added here by themselves.";
-  assert.ok(html.indexOf("Charge") < html.indexOf(line));
-  assert.doesNotMatch(render({ unread }), /No current incidents\.|incomplete|role="alert"/u);
+  const line = "Updating 2 Process instances. Some entries may have changed.";
+  assert.ok(0 < html.indexOf(line) && html.indexOf("Charge") < html.indexOf(line));
+  assert.ok(render({ unread }).includes("Checking 2 Process instances for incidents, held steps and untaken steps."));
+  assert.doesNotMatch(render({ unread }), /No current incidents\.|incomplete|not been read|role="alert"/u);
   const completed = { causes: [...unread.causes, { cause: "taskCompleted", processInstances: 1, sinceEpochMs: 1 }] };
   assert.ok(render({ unread: completed, incidents: [incident] }).includes(line), "a completed task is no reason for a line beside entries");
-  assert.ok(render({ unread: completed }).includes("3 Process instances have not been read yet."), "but no page is empty while an answer is to come");
+  assert.ok(render({ unread: completed }).includes("Checking 3 Process instances for"), "but no page is empty while an answer is to come");
   assert.doesNotMatch(render({ unread: completed }), /No current incidents\.|incomplete/u);
+});
+
+test("an incident says that it may be over only where something was done in its instance since", () => {
+  const line = "Something was done in this Process instance just now, so this may be over.";
+  assert.ok(render({ incidents: [{ ...incident, mayBeOver: true }] }).includes(line));
+  assert.doesNotMatch(render({ incidents: [incident] }), /may be over/u);
+});
+
+test("a list that could not be read again says since when, and shows what it had", () => {
+  const html = render({ incidents: [incident], notReadSinceMs: Date.UTC(2026, 11, 28, 12) });
+  assert.match(html, /role="status">This list could not be read again since <time dateTime="2026-12-28T12:00:00\.000Z">[^<]*<\/time>\. It is shown as it was then\.</iu);
+  assert.ok(html.indexOf("could not be read again") < html.indexOf("Charge"));
 });
 
 test("the losses with a deadline stand before the incidents, and those without one behind what goes wrong now", () => {
@@ -138,7 +150,6 @@ test("reading the page again adds only the note that takes no room", () => {
   assert.doesNotMatch(render({ loading: true, shown: false }), note);
 });
 
-/** Builds the page without the detail of one incident, whose diagram needs a browser. */
 test("a list says how old it is and how much of it is shown, and an old empty one is not called empty now", () => {
   const aged = { processInstances: 3, ofProcessInstances: 512, oldestEpochMs: 1_798_372_800_000, nothingReadSinceEpochMs: null };
   const listed = render({ incidents: [incident], aged, omitted: { incidents: 41, heldSteps: undefined } });
@@ -150,30 +161,3 @@ test("a list says how old it is and how much of it is shown, and an old empty on
   assert.match(silent, /There were no incidents then\./u);
   assert.doesNotMatch(silent, /No current incidents/u);
 });
-
-async function loadPage(): Promise<Readonly<{ IncidentsOverview: ComponentType<Record<string, unknown>> }>> {
-  const dependencies = ["react/jsx-runtime", "react", "@bpmn-lean/platform-contracts", "@bpmn-lean/platform-ui-kit"] as const;
-  const detail = /incident-detail-load/u;
-  const built = await build({
-    configFile: false,
-    logLevel: "silent",
-    build: {
-      minify: false,
-      ssr: fileURLToPath(new URL("../src/incidents-panel.tsx", import.meta.url)),
-      target: "esnext",
-      write: false,
-      rollupOptions: { external: (id) => dependencies.includes(id as typeof dependencies[number]) || detail.test(id) },
-    },
-  });
-  if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected Incidents page build result.");
-  const chunk = built.output.find((entry) => entry.type === "chunk");
-  if (chunk === undefined) throw new Error("The Incidents page test bundle is missing.");
-  let runnable = chunk.code.replaceAll(/import \{ ([\w, ]+) \} from ['"]([^'"]+)['"];/gu, (statement, names: string, source: string) =>
-    detail.test(source) ? names.split(", ").map((name) => `const ${name} = () => null;`).join("") : statement);
-  for (const dependency of dependencies) {
-    for (const quote of ["'", '"']) {
-      runnable = runnable.replaceAll(`${quote}${dependency}${quote}`, JSON.stringify(import.meta.resolve(dependency)));
-    }
-  }
-  return await import(`data:text/javascript;base64,${Buffer.from(runnable).toString("base64")}`) as Awaited<ReturnType<typeof loadPage>>;
-}

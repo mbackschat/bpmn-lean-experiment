@@ -7,6 +7,7 @@ import {
   requirePositiveSafeInteger,
 } from "./decoder-primitives.js";
 import { decodePublicAgedReadings } from "./aged-readings.js";
+import { decodeListEntry } from "./later-action-mark.js";
 import { decodePublicProcessInstanceIdentity } from "./process-instance-decoders.js";
 import { decodePublicUnreadInstances } from "./unread-instances.js";
 import { decodePublicUnsupportedEntries, decodeUnsupportedTask } from "./unsupported-entries.js";
@@ -111,7 +112,7 @@ export function decodeWorkTaskSnapshot(value: unknown): WorkTaskSnapshot {
     throw new TypeError("Work task snapshot.tasks must be an array");
   }
   const tasks = tasksValue.map((task, index) =>
-    decodePublicWorkTask(task, `Work task snapshot.tasks[${index}]`)
+    decodeListEntry(task, `Work task snapshot.tasks[${index}]`, decodePublicWorkTask)
   );
   const identities = tasks.map(({ hostingInstance, task: { id } }) =>
     JSON.stringify([hostingInstance.processInstanceId, id.processInstanceId, id.elementId, id.activation]));

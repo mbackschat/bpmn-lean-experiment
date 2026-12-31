@@ -11,6 +11,8 @@ export enum FixtureWorkState {
   Unsupported = "unsupported",
   Incomplete = "incomplete",
   NewInstance = "newInstance",
+  /** Somebody answered a task beside the first one, in the same Process instance. */
+  Reviewed = "reviewed",
   Aged = "aged",
   Silent = "silent",
 }
@@ -120,6 +122,10 @@ export async function installPublicApiFixtures(
       }
       if (work === FixtureWorkState.NewInstance && Date.now() < (newUntil ??= Date.now() + 3_000)) {
         return json(route, { tasks: candidates.slice(1), unread: { causes: [{ cause: "notReadYet", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] } });
+      }
+      if (work === FixtureWorkState.Reviewed) {
+        const [first, ...others] = candidates;
+        return json(route, { tasks: [{ ...first, mayBeOver: true }, ...others], unread: { causes: [{ cause: "taskCompleted", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] } });
       }
       if (work === FixtureWorkState.Incomplete) {
         return json(route, { tasks: candidates, unread: { causes: [{ cause: "unanswered", processInstances: 1, sinceEpochMs: 1_798_372_800_000 }] } });

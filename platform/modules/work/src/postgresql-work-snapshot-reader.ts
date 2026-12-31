@@ -337,18 +337,23 @@ function withChanges(earlier: DecodedRead, rows: readonly ChangeRow[]): DecodedR
   };
 }
 
-/** The list of the reading: with the instances whose reading is out of date, and without the tasks of those that somebody cancelled. */
+/**
+ * The list of the reading: with the instances whose reading is out of date, and without the tasks of those that somebody cancelled. Any
+ * other task of such an instance may be over too, as one is that waited beside a completed one, and says so.
+ */
 function withLaterActions({ read, instances }: DecodedRead): ProjectionRead<SystemWorkSnapshot> {
   const changed = [...instances.values()].filter(({ later }) => later.length > 0);
   if (changed.length === 0) return read;
   const { value } = read;
+  const marked = new Set(changed.map(({ hostingInstance }) => hostingInstance.processInstanceId));
   const over = new Set(changed.filter(({ later }) => endsInstance(later)).map(({ hostingInstance }) => hostingInstance.processInstanceId));
   const isOpen = ({ processInstanceId }: PublicUnreadInstance["hostingInstance"]) => !over.has(processInstanceId);
   return {
     ...read,
     value: {
       ...value,
-      tasks: value.tasks.filter(({ registration }) => isOpen(registration.instance)),
+      tasks: value.tasks.filter(({ registration }) => isOpen(registration.instance))
+        .map((item) => marked.has(item.registration.instance.processInstanceId) ? { ...item, mayBeOver: true } : item),
       unsupportedTasks: value.unsupportedTasks.filter(({ hostingInstance }) => isOpen(hostingInstance)),
       unread: [...value.unread, ...changed.map(({ hostingInstance, readEpochMs, later }) =>
         ({ hostingInstance, cause: onlyCompletesTasks(later) ? UnreadCause.TaskCompleted : UnreadCause.NotReadYet, sinceEpochMs: readEpochMs }))],

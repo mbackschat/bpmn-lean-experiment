@@ -21,6 +21,15 @@ const render = (over: Partial<PublicUntakenSteps>, openInstance?: (id: string) =
   untaken: { handlers: [], moreHandlers: 0, unknownInstances: 0, ...over }, ...(openInstance === undefined ? {} : { openInstance }),
 }));
 
+test("a line says in how many of its instances something was done since, so that their steps may be over", () => {
+  const single = "Something was done in this Process instance just now, so this may be over.";
+  assert.ok(render({ handlers: [line({ mayBeOverInstances: 1 })] }).includes(single));
+  const [all, some] = [2, 1].map((mayBeOverInstances) => render({ handlers: [line({ steps: 4, instances: 2, mayBeOverInstances })] }));
+  assert.ok(all!.includes("Something was done in 2 of these Process instances just now, so their steps may be over."));
+  assert.ok(some!.includes("Something was done in 1 of these Process instances just now, so its steps may be over."));
+  assert.doesNotMatch(render({ handlers: [line()] }), /may be over/u);
+});
+
 test("a line tells the handler, the reason, a minimum of steps, since when and where, and offers no operation", () => {
   const html = render({ handlers: [line({ steps: 4, instances: 2, places: [place, { ...place, elementId: "Zip", among: true }], morePlaces: 5 })] });
   for (const text of ["<code>ship</code> of <code>urn:p</code>", "No Worker has taken this step since it became due", "At least 4 steps in at least 2 Process instances",

@@ -77,23 +77,33 @@ export function OmittedEntries({ entries, children }: Readonly<{
 }
 
 /**
- * The line about instances that no reading of the list has come to yet, because they are new or an operator just did something with
- * them. It stands behind the entries, so that they stay in their place when it comes and goes, and is not announced, because on a busy
- * platform it changes with every reading.
+ * The line about instances whose next reading is to come, because they are new or an operator just did something with them. Nothing here
+ * tells the two apart, so it does not say that one was never read. It stands behind the entries, so that they stay in their place when it
+ * comes and goes, and is not announced, because on a busy platform it changes with every reading.
  *
  * An instance of which only a task was completed counts where the list `isEmpty`, which would else seem to say that nothing follows.
- * Beside entries it would make the line come and go with everybody's work, for an instance that lost nothing but that task.
+ * Beside entries the line would come and go with everybody's work, and those of the instance say it of themselves.
  */
 export function NewInstances({ unread, entries, isEmpty }: Readonly<{
-  unread: PublicUnreadInstances | null | undefined; entries: "open tasks" | "incidents, held steps or untaken steps"; isEmpty: boolean;
+  unread: PublicUnreadInstances | null | undefined; entries: "new tasks" | "incidents, held steps and untaken steps"; isEmpty: boolean;
 }>) {
   const count = (unread?.causes ?? [])
     .filter(({ cause }) => cause === UnreadCause.NotReadYet || (isEmpty && cause === UnreadCause.TaskCompleted))
     .reduce((sum, { processInstances }) => sum + processInstances, 0);
   if (count === 0) return null;
+  const instances = count === 1 ? "1 Process instance" : `${count} Process instances`;
   return (
     <div className={styles.notices} data-ui="new-instances">
-      <p>{count === 1 ? "1 Process instance has" : `${count} Process instances have`} not been read yet. If {count === 1 ? "it has" : "they have"} {entries}, {count === 1 ? "they" : "these"} are added here by themselves.</p>
+      <p>{isEmpty ? `Checking ${instances} for ${entries}.` : `Updating ${instances}. Some entries may have changed.`}</p>
+    </div>
+  );
+}
+
+/** The line about a list that the server did not give again. It stands before the entries, which are as they were at `sinceMs`. */
+export function NotReadAgain({ sinceMs }: Readonly<{ sinceMs: number | null }>) {
+  return sinceMs === null ? null : (
+    <div className={styles.notices} data-ui="not-read-again">
+      <p role="status">This list could not be read again since <Since epochMs={sinceMs} />. It is shown as it was then.</p>
     </div>
   );
 }

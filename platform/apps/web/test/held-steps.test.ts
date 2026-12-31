@@ -48,6 +48,13 @@ test("a held step shows its Process, step, time, reason and what had arrived, wi
   assert.equal(render([]), "");
 });
 
+test("a held step says that it may be over only where something was done in its instance since", () => {
+  const line = "Something was done in this Process instance just now, so this may be over.";
+  const html = render([held, { ...heldStep(2), mayBeOver: true }]);
+  assert.equal(html.split(line).length, 2);
+  assert.ok(html.indexOf(line) > html.lastIndexOf("Charge</code>"));
+});
+
 test("a hold whose permission was given offers no second one, and an uncertain release closes every other", () => {
   const allowed = render([held, heldStep(2)], { allowed: ({ heldStep: { id } }) => id.number === 1 });
   assert.match(allowed, /One more attempt is allowed/u);
@@ -80,6 +87,11 @@ test("after an unknown outcome the list tells what it shows, which may be older 
   for (const list of [unread([another]), listOf([], { unread: { causes: [{ cause: "taskCompleted" }] } })]) {
     assert.match((await told(list)).message, /not held in that way any more/u);
   }
+  // The list shows the holds of the instances known longest, and counts the others.
+  for (const list of [listOf([], { omittedHeldSteps: 1 }), listOf([heldStep(2)], { omittedHeldSteps: 40 })]) {
+    assert.match((await told(list)).message, / The list does not show every held step, and not this one, so whether it is still held is not known\.$/u);
+  }
+  assert.match((await told(listOf([held], { omittedHeldSteps: 1 }))).message, /The list still shows this hold/u);
   assert.match((await told(null)).message, /could not be read again/u);
   assert.equal(still.resubmit, false, "an ended release is not submitted again");
 });
@@ -87,8 +99,9 @@ test("after an unknown outcome the list tells what it shows, which may be older 
 test("a release of a hold that is over never says that nothing was allowed, or that the step is held as an older list shows it", async () => {
   const over = answered({ state: "rejected", engineResult: { kind: "heldStepOver" } });
   // Another operator's release used the hold, and the stored list, not read since, still shows it at the second click.
-  for (const [list, rest] of [[listOf([held]), / The list still shows it and is older than this answer\. If the step is held again, it appears there as a new entry\.$/u],
-    [listOf([]), / If the step is held again, it appears in the list as a new entry\.$/u], [null, / The held steps could not be read again\.$/u]] as const) {
+  for (const [list, rest] of [[listOf([held]), / The list still shows it and is older than this answer\. If the step is held again, it appears in the list as a new entry\.$/u],
+    [listOf([]), / If the step is held again, it appears in the list as a new entry\.$/u],
+    [listOf([], { omittedHeldSteps: 1 }), / If the step is held again, that is a new entry, which may not appear at once, since the list does not show every held step\.$/u], [null, / The held steps could not be read again\.$/u]] as const) {
     const { message, tone, resubmit } = (await notices(async () => over, async () => list)).at(-1)!;
     assert.deepEqual([tone, resubmit], ["error", false]);
     assert.match(message, /^Step Charge is not held in that way any more: an attempt was allowed, or the step went on or ended\./u);

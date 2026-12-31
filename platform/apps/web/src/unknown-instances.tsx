@@ -8,15 +8,15 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import { InstanceList } from "./history-losses.tsx";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
-import { LatestRequest } from "./latest-request.ts";
+import { usePagePart } from "./page-part.ts";
+import type { PartView } from "./page-part.ts";
 import { releaseOf, submitInstanceRelease } from "./unknown-instance-release.ts";
 import type { InstanceReleaseNotice } from "./unknown-instance-release.ts";
 import styles from "./unknown-instances.module.css";
 
 const heading = "Instances Temporal does not know";
 
-/** The last answer, `"unknown"` where it did not come, `null` before the first one. */
-export type UnknownInstancesView = PublicUnknownInstances | "unknown" | null;
+export type UnknownInstancesView = PartView<PublicUnknownInstances>;
 
 /** Whether the view asks for something to be done. Past releases ask for nothing. */
 export function tellsUnknownInstance(view: UnknownInstancesView): boolean {
@@ -25,19 +25,7 @@ export function tellsUnknownInstance(view: UnknownInstancesView): boolean {
 
 /** Reads the unknown instances beside the incidents: neither reading waits for the other or fails with it. */
 export function useUnknownInstances(api: Pick<IncidentOperationsApi, "readUnknownInstances">) {
-  const [view, setView] = useState<UnknownInstancesView>(null);
-  const requests = useRef(new LatestRequest());
-  const load = useCallback(async (): Promise<void> => {
-    const generation = requests.current.begin();
-    let next: UnknownInstancesView;
-    try {
-      next = await api.readUnknownInstances();
-    } catch {
-      next = "unknown";
-    }
-    if (requests.current.isCurrent(generation)) setView(next);
-  }, [api]);
-  return { view, load };
+  return usePagePart(useCallback(async () => await api.readUnknownInstances(), [api]));
 }
 
 export type InstanceReleases = Readonly<{

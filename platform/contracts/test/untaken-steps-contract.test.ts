@@ -28,8 +28,8 @@ const own = (...elementIds: readonly [string, ...string[]]) =>
 const steps = (over: Partial<UntakenSteps> = {}): UntakenSteps =>
   ({ handler: ship, reason: "notTaken", steps: 1, since: at(30), elements: own("Ship"), among: false, ...over });
 const reading = (...untaken: readonly UntakenSteps[]): UntakenStepsReading => ({ known: true, untaken });
-const of = (...readings: readonly (readonly [string, UntakenStepsReading | null, number?])[]) =>
-  publicUntakenSteps(readings.map(([id, one, version]) => ({ hostingInstance: hosting(id, version), reading: one })));
+const of = (...readings: readonly (readonly [string, UntakenStepsReading | null, number?, true?])[]) =>
+  publicUntakenSteps(readings.map(([id, one, version, mayBeOver]) => ({ hostingInstance: hosting(id, version), reading: one, ...(mayBeOver && { mayBeOver }) })));
 
 test("the instances of one handler are one line: its steps, its longest wait and where to look, the longest wait first", () => {
   const told = of(
@@ -66,6 +66,18 @@ test("a line names three places and counts the others, and a list a hundred line
   assert.deepEqual([many.handlers.length, many.moreHandlers, many.handlers[0]?.handler?.operation], [100, 3, "102"]);
   assert.deepEqual(decodePublicIncidentSnapshot({ incidents: [], untakenSteps: many }).untakenSteps, many);
   assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], untakenSteps: { ...many, handlers: many.handlers.slice(1) } }), TypeError);
+});
+
+test("a line says of how many of its instances the steps may be over, and only where there are any", () => {
+  const told = of(["a", reading(steps()), 1, true], ["b", reading(steps())], ["c", reading(steps(), steps({ handler: null })), 1, true])!;
+  assert.deepEqual(told.handlers.map(({ instances, mayBeOverInstances }) => [instances, mayBeOverInstances]), [[3, 2], [1, 1]]);
+  const snapshot = { incidents: [], untakenSteps: told };
+  assert.deepEqual(decodePublicIncidentSnapshot(snapshot), snapshot);
+  assert.ok(!("mayBeOverInstances" in of(["b", reading(steps())])!.handlers[0]!));
+  for (const wrong of [0, 4, true]) {
+    const untakenSteps = { ...told, handlers: [{ ...told.handlers[0], mayBeOverInstances: wrong }, told.handlers[1]] };
+    assert.throws(() => decodePublicIncidentSnapshot({ incidents: [], untakenSteps }), TypeError);
+  }
 });
 
 test("what is not known of an instance is counted and never passes for none, a reading that was never stored included", () => {

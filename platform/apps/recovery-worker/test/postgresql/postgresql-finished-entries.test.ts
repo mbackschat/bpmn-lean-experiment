@@ -1,8 +1,9 @@
-/** What somebody dealt with leaves both shared lists at once, and its instance is told as not read yet until it is read again. */
+/** What somebody dealt with leaves both shared lists at once. Until its instance is read again, that is told as out of date and what is left of it as perhaps over. */
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 
+import type { IncidentAuditActionKind } from "@bpmn-lean/platform-contracts";
 import { PostgresqlIncidentActionRepository } from "@bpmn-lean/platform-operate";
 import type { BoundIncidentAction, IncidentActionBinding, IncidentActionResult } from "@bpmn-lean/platform-operate";
 import type { PostgresqlRuntime } from "@bpmn-lean/platform-postgresql-runtime";
@@ -23,7 +24,7 @@ if (baseUrl === undefined) {
   test("finished entries require the explicit real-database witness", { skip: "BPMN_TEST_POSTGRES_URL is not set" });
 } else {
   const { runtime, create, migrate, drop } = migratedDatabase(baseUrl, "finished-entries");
-  const { start, lists, turn } = snapshotLists(runtime);
+  const { start, lists, reviewed, turn, round } = snapshotLists(runtime);
 
   before(async () => {
     await create();
@@ -189,30 +190,34 @@ if (baseUrl === undefined) {
     await operate((interaction.kind === "cancelIncidentProcess" ? { ...common, incident, interaction } : { ...common, interaction }) as IncidentActionBinding, "committed");
   };
   const [both, held] = [["held-1", "held-2"], ["held-2"]];
-  for (const [name, action, cause, incidents, steps, tasks] of [
-    ["a Retry", async (id) => { await retry(id, "committed"); }, "notReadYet", held, both, both],
-    ["a completed task", async (id) => { await complete(id, "committed"); }, "taskCompleted", both, both, held],
-    ["the release of a held step", async (id) => { await act(id, { kind: "releaseHeldStep", heldStepId: heldStep(id).id }); }, "notReadYet", both, held, both],
-    ["the Cancel of an instance", async (id) => { await act(id, { kind: "cancelInstance", processInstanceId: id }); }, "notReadYet", held, held, held],
-    ["the Cancel at an incident", async (id) => { await act(id, { kind: "cancelIncidentProcess", incidentId: failedEffect(id).incident.id, processInstanceId: id }); }, "notReadYet", held, held, held],
-  ] as const satisfies readonly (readonly [string, (id: string) => Promise<void>, string, readonly string[], readonly string[], readonly string[]])[]) {
-    test(`${name} is seen in both lists at the next look, and its instance is told as not read yet until a reading that began afterwards`, async () => {
+  type Family = readonly [commit: (id: string) => Promise<void>, cause: string, incidents: readonly string[], heldSteps: readonly string[], tasks: readonly string[]];
+  // Every kind of action that the two action tables hold. The compiler asks for a new one here.
+  const families: Readonly<Record<IncidentAuditActionKind | "completeTask", Family>> = {
+    completeTask: [async (id) => { await complete(id, "committed"); }, "taskCompleted", both, both, held],
+    retryIncident: [async (id) => { await retry(id, "committed"); }, "notReadYet", held, both, both],
+    releaseHeldStep: [async (id) => { await act(id, { kind: "releaseHeldStep", heldStepId: heldStep(id).id }); }, "notReadYet", both, held, both],
+    cancelInstance: [async (id) => { await act(id, { kind: "cancelInstance", processInstanceId: id }); }, "notReadYet", held, held, held],
+    cancelIncidentProcess: [async (id) => { await act(id, { kind: "cancelIncidentProcess", incidentId: failedEffect(id).incident.id, processInstanceId: id }); }, "notReadYet", held, held, held],
+  };
+  for (const [kind, [commit, cause, incidents, steps, tasks]] of Object.entries(families)) {
+    test(`${kind}: both lists lack at the next look what it ended, and say of the rest of its instance that it may be over, until a reading that began afterwards`, async () => {
       const [own, shared] = [lists(), lists({ sharedForMs: 60_000 })];
       await start("held-1", "held-2");
       for (const list of own) await turn(list);
       const seen = async ([incidentList, workList]: typeof own) => {
         const [first, second] = [await incidentList.read(), await workList.read()];
         const causes = [first, second].map(({ unread }) => unread.map(({ cause, processInstances }) => [cause, processInstances]));
-        return [first.told.toSorted(), first.held.toSorted(), second.told.toSorted(), ...causes];
+        return [first.told.toSorted(), first.held.toSorted(), second.told.toSorted(), first.mayBeOver, second.mayBeOver, ...causes];
       };
-      const whole = [both, both, both, [], []];
-      const outdated = [incidents, steps, tasks, [[cause, 1]], [[cause, 1]]];
+      const whole = [both, both, both, [], [], [], []];
+      const ofIt = (ids: readonly string[]) => ids.filter((id) => id === "held-1");
+      const outdated = [incidents, steps, tasks, ofIt([...incidents, ...steps]), ofIt(tasks), [[cause, 1]], [[cause, 1]]];
       assert.deepEqual(await seen(shared), whole);
       // Their readings begin before the action and are stored after it.
       await runtime.query({ text: "SELECT pg_sleep(0.003)" });
       const early = [];
       for (const list of own) for (const key of await list.list(1)) early.push(await list.prepare(key));
-      await action("held-1");
+      await commit("held-1");
       for (const each of [own, shared]) assert.deepEqual(await seen(each), outdated);
       for (const answer of early) if ("apply" in answer && answer.apply !== undefined) await runtime.transaction(answer.apply);
       for (const each of [own, shared]) assert.deepEqual(await seen(each), outdated, "a reading from before the action does not end it");
@@ -222,6 +227,29 @@ if (baseUrl === undefined) {
       for (const each of [own, shared]) assert.deepEqual(await seen(each), whole);
     });
   }
+
+  test("the tasks beside a completed one of a parallel review say that they may be over, and are gone with the reading that finds the review over", async () => {
+    const [, own] = lists();
+    const [, shared] = lists({ sharedForMs: 60_000 });
+    await start("parallel", "open");
+    await turn(own);
+    const told = async () => {
+      const seen = [];
+      for (const list of [own, shared]) {
+        const { told: open, mayBeOver, unread } = await list.read();
+        seen.push([open.toSorted(), mayBeOver, unread.map(({ cause }) => cause)]);
+      }
+      return seen;
+    };
+    const whole = [["open", "parallel", "parallel", "parallel"], [], []];
+    assert.deepEqual(await told(), [whole, whole]);
+    await complete("parallel", "committed");
+    reviewed.add("parallel");
+    const outdated = [["open", "parallel", "parallel"], ["parallel", "parallel"], ["taskCompleted"]];
+    assert.deepEqual(await told(), [outdated, outdated], "nothing but the next reading tells whether the review goes on");
+    await round(own);
+    assert.deepEqual(await told(), [[["open"], [], []], [["open"], [], []]]);
+  });
 
   test("a late repeat of a Retry and the engine's commit of it never wait for each other", { timeout: 20_000 }, async () => {
     await start("done");

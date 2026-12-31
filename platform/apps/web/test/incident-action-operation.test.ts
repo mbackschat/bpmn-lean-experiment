@@ -252,7 +252,7 @@ test("an action whose generation is over is told so, and that a later failure is
   });
   await notices.next();
   assert.deepEqual((await notices.next()).value, {
-    message: "Retry rejected with rejected. This incident is no longer current. If the step failed again, Incidents lists that failure as a new generation.",
+    message: "Retry rejected with rejected. This incident is no longer current. If the step failed again, that failure is a new incident with a higher generation.",
     currentness: "over",
   });
   assert.equal((await notices.next()).done, true);

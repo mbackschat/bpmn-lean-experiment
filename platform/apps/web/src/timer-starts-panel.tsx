@@ -88,7 +88,7 @@ export function TimerStartsPanel({ api, openInstance }: TimerStartsPanelProps) {
         setUnread(null);
         const change = pendingChange.current;
         if (change === null) return;
-        const later = noticeOfReading(change, list.timerStarts);
+        const later = noticeOfReading(change, list);
         setNotice((shown) => shown?.message === later.message ? shown : later);
         if (!list.timerStarts.some((timer) => timer.pending && timerName(timer) === timerName(change.timer))) pendingChange.current = null;
       } catch (cause: unknown) {

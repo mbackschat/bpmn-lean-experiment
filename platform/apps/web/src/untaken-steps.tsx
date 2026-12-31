@@ -2,6 +2,7 @@ import type { PublicUntakenHandler, PublicUntakenSteps, UntakenStepHandler, Unta
 import { Button, ButtonVariant, DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
+import { LineMark } from "./entry-mark.tsx";
 import styles from "./untaken-steps.module.css";
 
 const reasonText: Readonly<Record<UntakenStepReason, string>> = {
@@ -55,7 +56,9 @@ function columnsFor(openInstance: ((processInstanceId: string) => void) | undefi
     cell: ({ reason }) => reasonText[reason],
   }, {
     id: "steps", header: "Steps", responsiveLabel: "Steps",
-    cell: ({ steps, instances }) => `At least ${counted(steps, "step", "steps")} in at least ${counted(instances, "Process instance", "Process instances")}`,
+    cell: (line) => (
+      <>{`At least ${counted(line.steps, "step", "steps")} in at least ${counted(line.instances, "Process instance", "Process instances")}`}<LineMark instances={line.instances} mayBeOverInstances={line.mayBeOverInstances} /></>
+    ),
   }, {
     id: "since", header: "Longest since", responsiveLabel: "Longest since",
     cell: ({ since }) => <time dateTime={since}>{new Date(since).toLocaleString()}</time>,

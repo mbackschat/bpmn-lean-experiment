@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import type { Ref } from "react";
 
-import type { PublicIncident } from "@bpmn-lean/platform-contracts";
+import type { LaterActionMark, PublicIncident } from "@bpmn-lean/platform-contracts";
 import {
   Button,
   ButtonVariant,
@@ -11,11 +11,12 @@ import {
 } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
+import { EntryMark } from "./entry-mark.tsx";
 import { incidentKey } from "./incident-key.ts";
 import styles from "./incident-collection.module.css";
 
 export type IncidentCollectionProps = Readonly<{
-  incidents: readonly PublicIncident[];
+  incidents: readonly (PublicIncident & LaterActionMark)[];
   onSelect: (incident: PublicIncident) => void;
   rowRef: (incident: PublicIncident) => Ref<HTMLButtonElement>;
 }>;
@@ -26,7 +27,7 @@ export function IncidentCollection({
   onSelect,
   rowRef,
 }: IncidentCollectionProps) {
-  const columns: readonly DataTableColumn<PublicIncident>[] = [{
+  const columns: readonly DataTableColumn<PublicIncident & LaterActionMark>[] = [{
     id: "processId",
     header: "Process ID",
     responsiveLabel: "Process ID",
@@ -49,7 +50,7 @@ export function IncidentCollection({
     id: "element",
     header: "Service Task element",
     responsiveLabel: "Service Task element",
-    cell: (row) => <code>{row.incident.id.effectId.elementId}</code>,
+    cell: (row) => <><code>{row.incident.id.effectId.elementId}</code><EntryMark mayBeOver={row.mayBeOver} /></>,
   }, {
     id: "activation",
     header: "Activation",

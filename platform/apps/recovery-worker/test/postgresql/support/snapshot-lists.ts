@@ -25,9 +25,10 @@ const attempt = { get deadlineEpochMs() { return Date.now() + 10_000; } };
 
 /**
  * Each list as its Workers and its reader have it. The engine answers with one incident and one task for every instance but the
- * ones named `silent…`, and with a held step for those named `held…`.
+ * ones named `silent…`, with a held step for those named `held…`, and for those named `parallel…` with the three tasks of a review, or
+ * with none once it is in `reviewed`.
  */
-function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanceRepository, work: PostgresqlWorkRepository, sharing: Readonly<{ sharedForMs?: number }>) {
+function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanceRepository, work: PostgresqlWorkRepository, reviewed: ReadonlySet<string>, sharing: Readonly<{ sharedForMs?: number }>) {
   const incidents = new PostgresqlOperateRecoveryCandidateSource(runtime);
   const incidentStep = new PostgresqlIncidentSnapshotRecoveryStep({
     runtime, maxIncidentsPerProcess: 10,
@@ -43,8 +44,9 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     gateway: {
       observeOpenWork: async ({ hostingProcessInstanceId: id }) => id.startsWith("silent") ? { status: "unavailable" } : {
         status: "open", unsupportedTasks: [],
-        openUserTasks: [{ id: { processInstanceId: id, elementId: "Review", activation: 1 }, name: "Review", state: "active",
-          metadata: { assignment: { candidates: [{ kind: "group", id: "reviewers" }] } } }],
+        openUserTasks: (!id.startsWith("parallel") ? [1] : reviewed.has(id) ? [] : [1, 2, 3]).map((activation) => ({
+          id: { processInstanceId: id, elementId: "Review", activation }, name: "Review", state: "active", metadata: { assignment: { candidates: [{ kind: "group", id: "reviewers" }] } },
+        })),
       },
     },
   });
@@ -58,7 +60,8 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     end: async (id: string) => { await operate.recordObservation(id, "closed"); },
     read: async () => {
       const { value, freshness } = await incidentReader.read();
-      return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.causes ?? [], lost: value.lostRecords ?? 0, lostTasks: value.lostTaskRecords ?? 0, held: (value.heldSteps ?? []).map(({ hostingInstance }) => hostingInstance.processInstanceId), aged: value.aged, from: freshness!.observedAfterEpochMs };
+      return { told: value.incidents.map(({ hostingInstance }) => hostingInstance.processInstanceId), unread: value.unread?.causes ?? [], lost: value.lostRecords ?? 0, lostTasks: value.lostTaskRecords ?? 0,
+        mayBeOver: [...value.incidents, ...value.heldSteps ?? []].filter(({ mayBeOver }) => mayBeOver).map(({ hostingInstance }) => hostingInstance.processInstanceId), held: (value.heldSteps ?? []).map(({ hostingInstance }) => hostingInstance.processInstanceId), aged: value.aged, from: freshness!.observedAfterEpochMs };
     },
   }, {
     name: "work", tables: workSnapshotTables, registrations: "bpmn_platform.work_processes",
@@ -68,7 +71,8 @@ function listsOver(runtime: PostgresqlRuntime, operate: PostgresqlProcessInstanc
     end: async (id: string) => { await work.recordObservation(id, "closed"); },
     read: async () => {
       const { value, freshness } = await workReader.read();
-      return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId), claims: value.tasks.map(({ claim }) => [claim.claim?.actorId ?? null, claim.claimGeneration]), unread: publicUnreadInstances(value.unread)?.causes ?? [], lost: value.lostRecords ?? 0, aged: value.aged, from: freshness!.observedAfterEpochMs };
+      return { told: value.tasks.map(({ registration }) => registration.instance.processInstanceId),
+        mayBeOver: value.tasks.filter(({ mayBeOver }) => mayBeOver).map(({ registration }) => registration.instance.processInstanceId), claims: value.tasks.map(({ claim }) => [claim.claim?.actorId ?? null, claim.claimGeneration]), unread: publicUnreadInstances(value.unread)?.causes ?? [], lost: value.lostRecords ?? 0, aged: value.aged, from: freshness!.observedAfterEpochMs };
     },
   }] as const;
 }
@@ -88,7 +92,8 @@ export function snapshotLists(runtime: PostgresqlRuntime) {
     }
   };
 
-  const lists = (sharing: Readonly<{ sharedForMs?: number }> = {}) => listsOver(runtime, operate, work, sharing);
+  const reviewed = new Set<string>();
+  const lists = (sharing: Readonly<{ sharedForMs?: number }> = {}) => listsOver(runtime, operate, work, reviewed, sharing);
 
   /** Asks every candidate once, in a new round when the last one is older than `refreshAfterMs`. */
   async function turn({ list, prepare }: SnapshotList, refreshAfterMs = maxAgeMs): Promise<void> {
@@ -110,7 +115,7 @@ export function snapshotLists(runtime: PostgresqlRuntime) {
       FROM ${tables.generations} AS header ORDER BY generation
     `,
   })).rows;
-  return { start, lists, turn, round, rounds };
+  return { start, lists, reviewed, turn, round, rounds };
 }
 
 export function heldStep(processInstanceId: string) {

@@ -66,7 +66,9 @@ export function projectWorkTaskSnapshot(
   const unsupportedTasks = permitted ? publicUnsupportedEntries(system.unsupportedTasks) : null;
   const unread = publicUnreadInstances(system.unread, system.unnamedSinceEpochMs);
   return {
-    tasks: tasks.slice(0, shownTasks).map((item) => publicWorkTask(item, isTaskClaimable(decideTask(item, actors, authorization)))),
+    tasks: tasks.slice(0, shownTasks).map((item) => ({
+      ...publicWorkTask(item, isTaskClaimable(decideTask(item, actors, authorization))), ...(item.mayBeOver === undefined ? {} : { mayBeOver: item.mayBeOver }),
+    })),
     ...(tasks.length > shownTasks ? { omittedTasks: tasks.length - shownTasks } : {}),
     ...(system.lostRecords === undefined ? {} : { lostRecords: system.lostRecords }),
     ...(system.aged === undefined ? {} : { aged: system.aged }),

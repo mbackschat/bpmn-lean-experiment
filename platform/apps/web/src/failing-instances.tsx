@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback } from "react";
 
 import type { FailingInstanceReason, PublicFailingInstance, PublicFailingInstances } from "@bpmn-lean/platform-contracts";
 import { Button, ButtonVariant, DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
@@ -6,7 +6,8 @@ import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import styles from "./failing-instances.module.css";
 import type { IncidentOperationsApi } from "./incident-operations-api.ts";
-import { LatestRequest } from "./latest-request.ts";
+import { usePagePart } from "./page-part.ts";
+import type { PartView } from "./page-part.ts";
 
 // Temporal keeps the end of the first attempt alone; a later one may end otherwise.
 export const failingReasonText: Readonly<Record<FailingInstanceReason, string>> = {
@@ -17,8 +18,7 @@ export const failingReasonText: Readonly<Record<FailingInstanceReason, string>> 
 
 const heading = "Steps the engine fails to carry out";
 
-/** The last answer, `"unknown"` where it did not come, `null` before the first one. */
-export type FailingInstancesView = PublicFailingInstances | "unknown" | null;
+export type FailingInstancesView = PartView<PublicFailingInstances>;
 
 /** Whether the view tells of an instance, so that the page is not empty. */
 export function tellsFailingInstance(view: FailingInstancesView): boolean {
@@ -27,19 +27,7 @@ export function tellsFailingInstance(view: FailingInstancesView): boolean {
 
 /** Reads the failing instances beside the incidents: neither reading waits for the other or fails with it. */
 export function useFailingInstances(api: Pick<IncidentOperationsApi, "listFailingInstances">) {
-  const [view, setView] = useState<FailingInstancesView>(null);
-  const requests = useRef(new LatestRequest());
-  const load = useCallback(async (): Promise<void> => {
-    const generation = requests.current.begin();
-    let next: FailingInstancesView;
-    try {
-      next = await api.listFailingInstances();
-    } catch {
-      next = "unknown";
-    }
-    if (requests.current.isCurrent(generation)) setView(next);
-  }, [api]);
-  return { view, load };
+  return usePagePart(useCallback(async () => await api.listFailingInstances(), [api]));
 }
 
 /** The instances whose step the engine itself fails to carry out. No operation of the platform reaches one, so none is offered. */

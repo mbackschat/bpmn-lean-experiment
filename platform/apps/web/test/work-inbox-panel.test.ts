@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, isValidElement } from "react";
 import type { ComponentType, ReactElement, ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -23,10 +23,11 @@ import type {
   WorkCompletionView,
   WorkInboxPanelProps,
 } from "../src/work-inbox-panel.tsx";
+import { createQueryClient } from "../src/query-client.ts";
 import { TaskDetailCurrentness } from "../src/task-detail-reading.ts";
 import type { WorkTaskDetailWorkspaceProps, WorkTaskFormProps } from "../src/work-task-detail-workspace.tsx";
 import type { WorkTaskPageProps } from "../src/work-task-page.tsx";
-import { pageOf } from "./hook-page.ts";
+import { pageOf, visibleBrowser } from "./hook-page.ts";
 
 const stylesSource = await readFile(
   new URL("../src/work-inbox.module.css", import.meta.url),
@@ -174,7 +175,7 @@ const task: PublicWorkTask = {
 };
 
 test("renders one global task inbox through TanStack Query and native table semantics", () => {
-  const client = new QueryClient();
+  const client = createQueryClient();
   client.setQueryData(["work", "tasks"], { tasks: [task] });
   const html = renderToStaticMarkup(createElement(QueryClientProvider, {
     client,
@@ -194,7 +195,7 @@ test("renders one global task inbox through TanStack Query and native table sema
 });
 
 test("names in each row the instance its task belongs to, and the called one the task is in where that is another", () => {
-  const client = new QueryClient();
+  const client = createQueryClient();
   const own = { ...task, task: { ...task.task, id: { ...task.task.id, processInstanceId: "host-2" } }, hostingInstance: { ...task.hostingInstance, processInstanceId: "host-2" } };
   client.setQueryData(["work", "tasks"], { tasks: [task, own] });
   const html = renderToStaticMarkup(createElement(QueryClientProvider, {
@@ -206,7 +207,7 @@ test("names in each row the instance its task belongs to, and the called one the
 });
 
 test("shows the business keys as lines of their own below the instances, which stay named", () => {
-  const client = new QueryClient();
+  const client = createQueryClient();
   const keyed = { ...task, businessKeys: { thisProcess: { processId: "Check credit", businessKey: "K-88" }, originalProcess: { processId: "Order", businessKey: "4711" } } };
   client.setQueryData(["work", "tasks"], { tasks: [keyed] });
   const html = renderToStaticMarkup(createElement(QueryClientProvider, {
@@ -219,7 +220,7 @@ test("shows the business keys as lines of their own below the instances, which s
 });
 
 test("reflows the task row without horizontal scrolling", () => {
-  const client = new QueryClient();
+  const client = createQueryClient();
   client.setQueryData(["work", "tasks"], { tasks: [task] });
   const html = renderToStaticMarkup(createElement(QueryClientProvider, {
     client,
@@ -505,7 +506,7 @@ test("uses the complete hosting and semantic occurrence as table row identity", 
 });
 
 test("omits the inbox table when the current actor snapshot is empty", () => {
-  const client = new QueryClient();
+  const client = createQueryClient();
   client.setQueryData(["work", "tasks"], { tasks: [] });
   const html = renderToStaticMarkup(createElement(QueryClientProvider, {
     client,
@@ -517,7 +518,7 @@ test("omits the inbox table when the current actor snapshot is empty", () => {
 });
 
 test("an inbox whose only open task cannot be shown says so with step and reason, never that it is empty", () => {
-  const client = new QueryClient();
+  const client = createQueryClient();
   const unsupported = { hostingInstance: task.hostingInstance, entry: { processInstanceId: "called-1", elementId: "Approve", reason: "assignee" } };
   client.setQueryData(["work", "tasks"], { tasks: [], unsupportedTasks: [unsupported, unsupported] });
   const html = renderToStaticMarkup(createElement(QueryClientProvider, {
@@ -535,7 +536,7 @@ test("an incomplete inbox says so beside its tasks, and never that it is empty; 
   const sinceEpochMs = Date.UTC(2026, 11, 27, 12);
   const causes = [{ cause: "unanswered", processInstances: 1, sinceEpochMs }, { cause: "unreadable", processInstances: 2, sinceEpochMs }];
   const render = (snapshot: object) => {
-    const client = new QueryClient();
+    const client = createQueryClient();
     client.setQueryData(["work", "tasks"], snapshot);
     return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) }));
   };
@@ -554,37 +555,105 @@ test("an incomplete inbox says so beside its tasks, and never that it is empty; 
     .includes("1 of 3 are named: those that could not be read for the longest time."));
 });
 
-test("new instances that were not read yet are told in a line behind the tasks, without alarm, table or time", () => {
+test("instances whose reading is to come are told in a line behind the tasks, without alarm, table or time", () => {
   const sinceEpochMs = Date.UTC(2026, 11, 28, 12);
   const render = (snapshot: object) => {
-    const client = new QueryClient();
+    const client = createQueryClient();
     client.setQueryData(["work", "tasks"], snapshot);
     return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) })).replaceAll("<!-- -->", "");
   };
   const yet = (processInstances: number) => ({ cause: "notReadYet", processInstances, sinceEpochMs });
-  const one = "1 Process instance has not been read yet. If it has open tasks, they are added here by themselves.";
-  const some = "2 Process instances have not been read yet. If they have open tasks, these are added here by themselves.";
+  const checking = "Checking 1 Process instance for new tasks.";
   const empty = render({ tasks: [], unread: { causes: [yet(1)] } });
-  assert.ok(empty.includes(one));
-  assert.doesNotMatch(empty, /No current tasks|incomplete|role="(?:status|alert)"|<time/u);
+  assert.ok(empty.includes(checking));
+  assert.doesNotMatch(empty, /No current tasks|incomplete|not been read|role="(?:status|alert)"|<time/u);
   const operations = render({ tasks: [task], unread: { causes: [yet(2)] } });
-  assert.ok(operations.indexOf("Current tasks") < operations.indexOf(some), "the tasks stay in their place when the line comes and goes");
+  assert.ok(operations.indexOf("Current tasks") < operations.indexOf("Updating 2 Process instances. Some entries may have changed."), "the tasks stay in their place when the line comes and goes");
   assert.doesNotMatch(operations, /incomplete|could not be read/u);
   const both = render({ tasks: [task], unread: {
     causes: [yet(1), { cause: "unanswered", processInstances: 1, sinceEpochMs }], instances: [{ hostingInstance: task.hostingInstance, cause: "unanswered", sinceEpochMs }],
   } });
   assert.match(both, /This list is incomplete[\s\S]*1 Process instance does not answer/u);
-  assert.ok(both.includes(one));
+  assert.ok(both.includes("Updating 1 Process instance. Some entries may have changed."));
   const completed = { causes: [{ cause: "taskCompleted", processInstances: 1, sinceEpochMs }] };
-  assert.doesNotMatch(render({ tasks: [task], unread: completed }), /not been read yet|incomplete/u, "the line does not come and go with everybody's work");
+  assert.doesNotMatch(render({ tasks: [task], unread: completed }), /Updating|Checking|incomplete/u, "the line does not come and go with everybody's work");
   const last = render({ tasks: [], unread: completed });
-  assert.ok(last.includes(one), "whoever completed the last task learns that the next one may follow");
+  assert.ok(last.includes(checking), "whoever completed the last task learns that the next one may follow");
   assert.doesNotMatch(last, /No current tasks|incomplete/u);
+  const marked = render({ tasks: [{ ...task, mayBeOver: true }, { ...task, task: { ...task.task, id: { ...task.task.id, activation: 2 } } }], unread: completed });
+  assert.equal(marked.split("Something was done in this Process instance just now, so this may be over.").length, 2, "the task beside the completed one says it of itself alone");
+});
+
+test("the inbox looks again five seconds after each answer while it is seen, and tells a list that cannot be read once, with its tasks in place", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.UTC(2026, 11, 28, 12) });
+  const browser = visibleBrowser(t);
+  let [reads, isAway] = [0, false];
+  const api = { ...inertApi(), listTasks: async () => {
+    reads += 1;
+    if (isAway) throw new Error("The current Work snapshot is unavailable.");
+    return { tasks: [task] };
+  } };
+  const client = createQueryClient();
+  const page = pageOf(() => (WorkInboxPanel as (props: WorkInboxPanelProps) => ReactElement)({ api }), (inner) => createElement(QueryClientProvider, { client, children: inner }));
+  const pass = async (ms: number) => { t.mock.timers.tick(ms); await page.settle(); t.mock.timers.tick(0); await page.settle(); };
+  const html = () => browser.markup(page.result).replaceAll("<!-- -->", "");
+  await pass(0);
+  assert.equal(reads, 1);
+  await pass(5_000);
+  assert.equal(reads, 2);
+  browser.look(false);
+  await pass(60_000);
+  assert.equal(reads, 2, "nobody sees it");
+  browser.look(true);
+  await pass(0);
+  assert.equal(reads, 3, "whoever comes back sees what is so now");
+  isAway = true;
+  // A browser that takes itself for offline still asks, since else nobody would learn that the list is old.
+  onlineManager.setOnline(false);
+  await pass(5_000);
+  assert.doesNotMatch(html(), /could not be read again|role="alert"/u, "one failure passes unnoticed");
+  await pass(5_000);
+  const line = /This list could not be read again since <time dateTime="2026-12-28T12:01:05\.000Z">/iu;
+  for (let again = 0; again < 2; again += 1) {
+    assert.match(html(), line);
+    assert.match(html(), /Review request/u);
+    assert.doesNotMatch(html(), /role="alert"/u);
+    await pass(5_000);
+  }
+  isAway = false;
+  onlineManager.setOnline(true);
+  await pass(5_000);
+  assert.doesNotMatch(html(), /could not be read again/u);
+  page.leave();
+});
+
+test("a list that the person asked for and did not get is told at once, and one that never came by its reason", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.UTC(2026, 11, 28, 12) });
+  const browser = visibleBrowser(t);
+  for (const known of [true, false]) {
+    const client = createQueryClient();
+    if (known) client.setQueryData(["work", "tasks"], { tasks: [task] });
+    const api = { ...inertApi(), listTasks: async () => { throw new Error("The current Work snapshot is unavailable."); } };
+    const page = pageOf(() => (WorkInboxPanel as (props: WorkInboxPanelProps) => ReactElement)({ api }), (inner) => createElement(QueryClientProvider, { client, children: inner }));
+    const settle = async () => { for (let turn = 0; turn < 3; turn += 1) { t.mock.timers.tick(0); await page.settle(); } };
+    await settle();
+    const html = () => browser.markup(page.result);
+    if (known) {
+      assert.doesNotMatch(html(), /could not be read again|role="alert"/u);
+      const refresh = elementsOf(page.result).find(({ children }) => children === "Refresh") as Readonly<{ onPress: () => void }> | undefined;
+      refresh!.onPress();
+      await settle();
+      assert.match(html(), /could not be read again since/u);
+    } else {
+      assert.match(html(), /role="alert"[^>]*>The current Work snapshot is unavailable\./u);
+    }
+    page.leave();
+  }
 });
 
 test("an inbox whose platform lost records says how many above its tasks, and does not call itself empty", () => {
   const render = (snapshot: object) => {
-    const client = new QueryClient();
+    const client = createQueryClient();
     client.setQueryData(["work", "tasks"], snapshot);
     return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) })).replaceAll("<!-- -->", "");
   };
@@ -598,7 +667,7 @@ test("an inbox whose platform lost records says how many above its tasks, and do
 
 test("an inbox that lacks instances without a record says so above its tasks, sends nobody to a page, and does not call itself empty", () => {
   const render = (snapshot: object) => {
-    const client = new QueryClient();
+    const client = createQueryClient();
     client.setQueryData(["work", "tasks"], snapshot);
     return renderToStaticMarkup(createElement(QueryClientProvider, { client, children: createElement(WorkInboxPanel, { api: inertApi() }) }));
   };
@@ -621,7 +690,7 @@ test("falls back to the collection heading when the selected task disappears", (
 test("surfaces a complete task snapshot failure without hidden query retries", () => {
   assert.match(
     workInboxSource,
-    /queryFn: \(\) => api\.listTasks\(\),[\s\S]*refetchInterval: 5_000,[\s\S]*retry: false,/u,
+    /queryFn: \(\) => api\.listTasks\(\),[\s\S]*retry: false,/u,
   );
 });
 
@@ -811,7 +880,7 @@ test("a form that an ended completion outdated cannot be submitted before the ta
 test("a link opens its task by its own identity, whatever the list holds", () => {
   const link = workTaskRowId(task);
   const render = (reading: PublicTaskDetail | null, search: string = link) => {
-    const client = new QueryClient();
+    const client = createQueryClient();
     client.setQueryData(["work", "tasks"], { tasks: [] });
     if (reading !== null) client.setQueryData(["work", "linked-task", search], reading);
     return renderToStaticMarkup(createElement(QueryClientProvider, {
@@ -833,7 +902,7 @@ test("a link opens its task by its own identity, whatever the list holds", () =>
 });
 
 test("the inbox says how old it is and how much of it is shown", () => {
-  const client = new QueryClient();
+  const client = createQueryClient();
   const aged = { processInstances: 1, ofProcessInstances: 512, oldestEpochMs: 1_798_372_800_000, nothingReadSinceEpochMs: null };
   const render = (snapshot: object) => {
     client.setQueryData(["work", "tasks"], snapshot);

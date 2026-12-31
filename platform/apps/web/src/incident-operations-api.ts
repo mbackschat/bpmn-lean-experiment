@@ -56,7 +56,8 @@ export type IncidentOperationsApi = Readonly<{
   listFailingInstances(): Promise<PublicFailingInstances>;
   /** How many histories lack steps and how many may come to. */
   readHistoryLosses(): Promise<PublicHistoryLosses>;
-  listStoppedInstances(): Promise<PublicStoppedInstances>;
+  /** The stopped instances noticed last, or those before `cursor`, which an answer gave. */
+  listStoppedInstances(cursor?: string): Promise<PublicStoppedInstances>;
   readEnginePopulation(): Promise<PublicEnginePopulation>;
   readInstanceSearch(): Promise<PublicInstanceSearch>;
   readUnknownInstances(): Promise<PublicUnknownInstances>;

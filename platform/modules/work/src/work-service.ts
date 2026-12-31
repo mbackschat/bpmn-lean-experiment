@@ -8,6 +8,7 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   HumanTaskCatalogBindingIdentityV1,
+  LaterActionMark,
   PublicAgedReadings,
   PublicUnreadInstance,
   PublicUnsupportedTask,
@@ -80,7 +81,7 @@ export type SystemWorkTask = Readonly<{
   task: PublicWorkTask["task"];
   claim: WorkClaimSnapshot;
   structuredTask: BoundHumanTaskDefinitionV1 | null;
-}>;
+}> & LaterActionMark;
 
 /** Every open task before actor policy: the ones Work presents and the notices of the ones it cannot. */
 export type SystemWorkSnapshot = Readonly<{

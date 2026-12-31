@@ -7,6 +7,7 @@ import type {
   PublicApiErrorCode as LegacyPublicApiErrorCode,
   PublicApiErrorResponse,
 } from "./definitions.js";
+import type { LaterActionMark } from "./later-action-mark.js";
 import type { PublicProcessInstanceIdentity } from "./process-instances.js";
 import type { PublicUnreadInstances } from "./unread-instances.js";
 import type { PublicUnsupportedTask } from "./unsupported-entries.js";
@@ -108,7 +109,7 @@ export type PublicWorkTask = DeepReadonly<{
  * are to be worked on: the ones the reader has claimed, then by priority, then those of the instance registered first.
  */
 export type WorkTaskSnapshot = DeepReadonly<{
-  tasks: PublicWorkTask[];
+  tasks: (PublicWorkTask & LaterActionMark)[];
   unsupportedTasks?: [PublicUnsupportedTask, ...PublicUnsupportedTask[]];
   unread?: PublicUnreadInstances;
   unrecordedInstances?: true;
