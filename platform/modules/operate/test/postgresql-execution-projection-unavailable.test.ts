@@ -240,6 +240,7 @@ test("says why an instance is not shown where nothing is damaged, and nothing of
   const why = async (changed: Row) => { const read = await freshnessOf(changed); return read !== null && "kind" in read && read.kind === "unavailable" ? read.why : assert.fail("it is shown"); };
   assert.match((await why({ now_epoch_ms: "3721000", confirmed_at_epoch_ms: "1000" })) ?? "", /last confirmed 62 minutes ago/u);
   assert.match((await why({ confirmed_at_epoch_ms: null })) ?? "", /does not know when the state of this Process instance was last confirmed/u);
+  assert.equal(await why({ now_epoch_ms: "1798723380000", confirmed_at_epoch_ms: "0" }), "The platform has not read the whole history of this Process instance yet.");
   assert.match((await why({ confirmed_at_epoch_ms: "1001" })) ?? "", /confirmed at a time that is still to come/u);
   assert.match((await why(behind)) ?? "", /has not read the whole history of this Process instance yet/u);
   assert.equal(await why({ confirmed_at_epoch_ms: "-1" }), undefined);
