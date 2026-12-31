@@ -1,6 +1,6 @@
 name: Verify
-# A branch that is never merged. It measures one compiled copy of the derived decoders' error wrapping, and the law of an
-# effect's result split at its technical failure, each against the commit it starts from.
+# A branch that is never merged. It measures the law of an effect's result split by outcome, and runs the axiom scan on the
+# kernel with that split and the one compiled copy of the decoders' error wrapping.
 on:
   workflow_dispatch:
 permissions:
@@ -8,18 +8,12 @@ permissions:
 env:
   BEFORE: 7730cbc7861b28868f5f51641f43b57bc1afd118
   CODEC: e172660692f54f0cb1570626a357bb3556a78ba8
+  WORK: 7827fd0ea8275b3e499629df5a4dcc838f6ed015
 jobs:
-  codec:
-    name: codec before and after (${{ matrix.replica }})
+  work:
+    name: heartbeats of an effect's result
     runs-on: ubuntu-latest
-    timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { replica: 1, order: "before now now before" }
-          - { replica: 2, order: "now before before now" }
-          - { replica: 3, order: "before now now before" }
+    timeout-minutes: 60
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,57 +34,59 @@ jobs:
       - name: Set up Lean
         uses: ./.github/actions/set-up-lean
 
-      - name: Compile the codec before and after and compare its C
-        continue-on-error: true
+      - name: Build what the law imports
         run: |
           set -eu
-          lscpu | grep -E 'Model name|^CPU\(s\)'
           for side in before now; do
             git clone --quiet --no-hardlinks . "$RUNNER_TEMP/$side"
             git -C "$RUNNER_TEMP/$side" checkout --quiet "$BEFORE"
           done
-          git -C "$RUNNER_TEMP/now" checkout --quiet "$CODEC" -- Kernel/IL/Codec/Value.lean
+          git -C "$RUNNER_TEMP/now" checkout --quiet "$WORK" -- Kernel/Laws/Work.lean
           for side in before now; do
-            (cd "$RUNNER_TEMP/$side" && ./scripts/lake.sh build -v Kernel.IL.Codec:c.o Kernel.IL.Codec.Stimulus:c.o Kernel.IL.Codec.Decision:c.o Kernel.IL.Codec.Value:c.o) > "$RUNNER_TEMP/$side.log" 2>&1 || { grep -A30 error "$RUNNER_TEMP/$side.log" | head -120; exit 1; }
+            (cd "$RUNNER_TEMP/$side" && ./scripts/lake.sh build Kernel.Laws.Work) > "$RUNNER_TEMP/$side.log" 2>&1 || { grep -A40 error "$RUNNER_TEMP/$side.log" | head -160; exit 1; }
+            grep 'Built Kernel.Laws.Work ' "$RUNNER_TEMP/$side.log"
           done
-          python3 -u scripts/codec-trial.py cost "$RUNNER_TEMP/before" "$RUNNER_TEMP/now"
 
-      - name: Keep the generated C
-        if: matrix.replica == 1
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: codec-c
-          path: |
-            ${{ runner.temp }}/before/.lake/build/ir/Kernel/IL/Codec.c
-            ${{ runner.temp }}/now/.lake/build/ir/Kernel/IL/Codec.c
-          retention-days: 3
-
-      - name: Build before and after clean, twice each
-        env:
-          ORDER: ${{ matrix.order }}
+      - name: Measure each law's heartbeats
         run: |
           set -eu
-          reference=$(node scripts/kernel-build-budget.ts calibrate | tail -1)
-          echo "REFERENCE CPU $reference"
-          mkdir -p "$RUNNER_TEMP/logs"
-          round=0
-          for side in $ORDER; do
-            round=$((round + 1))
-            tree="$RUNNER_TEMP/round-$round-$side"
-            git clone --quiet --no-hardlinks "$RUNNER_TEMP/$side" "$tree"
-            git -C "$tree" checkout --quiet "$BEFORE"
-            cp "$RUNNER_TEMP/$side/Kernel/IL/Codec/Value.lean" "$tree/Kernel/IL/Codec/Value.lean"
-            log="$RUNNER_TEMP/logs/$round-$side.log"
-            status=0
-            (cd "$tree" && /usr/bin/time -f "BUILD wall %e s user %U s system %S s" ./scripts/lake.sh build Kernel kernelRun) > "$log" 2>&1 || status=$?
-            if [ "$status" -ne 0 ]; then grep -A30 error "$log" | head -120; exit "$status"; fi
-            echo "TREE_$side=$tree" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP/now"
+          for law in effectResult_keeps effectSucceeded_keeps workerFailed_keeps technicalFailure_keeps; do
+            python3 -u "$GITHUB_WORKSPACE/scripts/heartbeat-trial.py" "$law" Kernel/Laws/Work.lean
           done
-          python3 -u scripts/codec-trial.py builds "$reference" "$RUNNER_TEMP"/logs/*.log
 
-      - name: Compare what both kernels refuse
+  axioms:
+    name: both changes built, and their axioms
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Resolve pinned Node version
+        id: pins
         run: |
-          python3 -u scripts/codec-trial.py decode "$TREE_before" "$TREE_now"
-          printf 'import Kernel\n#print axioms Kernel.Codec.mapError_eq_mapErrorOnce\n' > "$RUNNER_TEMP/axioms.lean"
-          cd "$TREE_now"
-          ./scripts/lake.sh env lean "$RUNNER_TEMP/axioms.lean"
+          eval "$(./scripts/pinned-toolchain.sh)"
+          printf 'node=%s\n' "$required_node_version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ steps.pins.outputs.node }}
+
+      - name: Set up Lean
+        uses: ./.github/actions/set-up-lean
+
+      - name: Build the kernel with both changes and scan its axioms
+        run: |
+          set -eu
+          git clone --quiet --no-hardlinks . "$RUNNER_TEMP/both"
+          cd "$RUNNER_TEMP/both"
+          git checkout --quiet "$CODEC"
+          git checkout --quiet "$WORK" -- Kernel/Laws/Work.lean
+          ./scripts/lake.sh build Kernel kernelRun > "$RUNNER_TEMP/both.log" 2>&1 || { grep -A40 error "$RUNNER_TEMP/both.log" | head -160; exit 1; }
+          tail -1 "$RUNNER_TEMP/both.log"
+          ./scripts/lake.sh run scripts/kernel-axioms.lean --self-test
+          ./scripts/lake.sh run scripts/kernel-axioms.lean
