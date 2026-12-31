@@ -1,6 +1,7 @@
 import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 import type { EngineRefusal, EngineRefusalReason } from "@bpmn-lean/platform-contracts";
 
+import { keyBeforeWait, waitWithoutKey } from "./message-key-texts.ts";
 import { anyVariableNamed, tooMuchForScript } from "./script-end-texts.ts";
 
 const tell = "Tell whoever maintains the process model.";
@@ -27,6 +28,10 @@ function reasonText(reason: EngineRefusalReason): string {
       return `After this Message the instance would run more steps at once than the engine can take, as in a loop that does not end. ${tell}`;
     case CompletionRefusalReason.TooManyTimers:
       return "After this Message the instance would wait for more Timers at once than the engine can keep. Send the Message again once other waiting steps of the instance are over; if that does not help, tell whoever maintains the process model.";
+    case CompletionRefusalReason.KeyMissing:
+    case CompletionRefusalReason.KeyEmpty:
+    case CompletionRefusalReason.KeyNotText:
+      return `After this Message the instance would ${waitWithoutKey(reason)} ${tell.slice(0, -1)} ${keyBeforeWait}.`;
   }
 }
 

@@ -35,6 +35,15 @@ export const noHolds: Holds = { issued: 0, open: [] };
 
 const scriptRequestCode = capacityCode(CapacityBound.ScriptRequest);
 
+/** The kernel's codes for a wait whose correlation key has no value, an empty one or no text, in this order. */
+export const keyUnusableCodes = ["correlation-key-unbound", "correlation-key-empty", "correlation-key-type"] as const;
+
+/** Why a step that `refusal` refused is held; `kernels` is the reason where the kernel gave a code without one of its own. */
+function refusedReason({ capacity, code }: Pick<StepRefusal, "capacity" | "code">, kernels: HoldReason): HoldReason {
+  if (capacity) return code === scriptRequestCode ? HoldReason.TooMuchForScript : HoldReason.LimitReached;
+  return keyUnusableCodes.some((unusable) => unusable === code) ? HoldReason.KeyUnusable : kernels;
+}
+
 /** The host's code of the way a Script ended without a result, `null` where `result` has none. */
 function scriptEnd(result: ScriptResult): string | null {
   if (result.kind === EffectResultKind.Unsupported) return result.code;
@@ -46,15 +55,13 @@ function scriptEnd(result: ScriptResult): string | null {
  * Script's (`ofScript`) is the way it ended, if it gave no result; a handler may write the same code and means nothing by it.
  */
 export function arrivalCause(arrival: InputArrival, refusal: Pick<StepRefusal, "capacity" | "code">, ofScript: boolean): HoldCause {
-  const { capacity } = refusal;
-  const overBound = refusal.code === scriptRequestCode ? HoldReason.TooMuchForScript : HoldReason.LimitReached;
   switch (arrival.kind) {
     case ArrivalKind.Timer:
-      return { reason: capacity ? overBound : HoldReason.StepFailed, received: HoldReceived.None };
+      return { reason: refusedReason(refusal, HoldReason.StepFailed), received: HoldReceived.None };
     case ArrivalKind.Effect: {
-      const code = ofScript && !capacity ? scriptEnd(arrival.result) : null;
+      const code = ofScript && !refusal.capacity ? scriptEnd(arrival.result) : null;
       const ended = code === null ? null : scriptHoldCause(code);
-      return ended ?? { reason: capacity ? overBound : HoldReason.AnswerRefused,
+      return ended ?? { reason: refusedReason(refusal, HoldReason.AnswerRefused),
         received: arrival.result.kind === EffectResultKind.TechnicalFailure ? HoldReceived.Failure : HoldReceived.Answer };
     }
   }

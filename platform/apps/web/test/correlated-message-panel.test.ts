@@ -168,6 +168,9 @@ test("a Message that the engine refused says that nothing changed, why, and that
     [CompletionRefusalReason.TooMuchForScript]: /leads to a Script that names more text/u,
     [CompletionRefusalReason.TooManySteps]: /run more steps at once than the engine can take/u,
     [CompletionRefusalReason.TooManyTimers]: /wait for more Timers at once than the engine can keep\. .*once other waiting steps of the instance are over/u,
+    [CompletionRefusalReason.KeyMissing]: /finds it by a value, such as an order number, and that value is missing\. Tell whoever maintains the process model that the model has to set this value/u,
+    [CompletionRefusalReason.KeyEmpty]: /and that value is empty\./u,
+    [CompletionRefusalReason.KeyNotText]: /and that value is not a text, but for example a number\./u,
   };
   for (const [reason, why] of Object.entries(reasons)) {
     const html = outcome({ kind: Refused, target, refusal: { outcome: "unsupported", code: "engine.code", reason: reason as keyof typeof reasons } });

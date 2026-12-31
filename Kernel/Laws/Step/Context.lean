@@ -81,6 +81,23 @@ theorem inputCtx_queries (hooks : Hooks) (program : Program) (before : Option St
     exact ⟨rfl, rfl⟩
   cases input <;> simp only [inputCtx, kept, issuerContext, context, and_self]
 
+/-- The context `Step.step` gives every hook evaluates as the issuer context of some issuer and answers. -/
+theorem inputCtx_evaluate (hooks : Hooks) (program : Program) (before : Option State) (input : Input) :
+    ∃ issuer answers, (inputCtx hooks program before input).evaluate = (issuerContext hooks program issuer answers).evaluate := by
+  have kept : ∀ (ctx : Ctx) chain resumed, (withTakeOrder ctx before chain resumed).evaluate = ctx.evaluate :=
+    fun ctx chain resumed => by
+      obtain ⟨_, same⟩ := withTakeOrder_cases ctx before chain resumed
+      rw [same]
+  refine ⟨(inputHead input).2.2.2.1, inputAnswers input, ?_⟩
+  cases input <;> simp only [inputCtx, kept, issuerContext, context]
+
+/-- An issuer context reads an Event Sub-Process's start as the hooks record, and evaluates as they do for its issuer,
+with its answers set. -/
+theorem issuerContext_queries (hooks : Hooks) (program : Program) (issuer : Option Issuer) (answers : Answers) :
+    (issuerContext hooks program issuer answers).eventStart = hooks.eventStart ∧
+      (issuerContext hooks program issuer answers).evaluate = fun reads => hooks.evaluate issuer { reads with answers } := by
+  simp only [issuerContext, context, and_self]
+
 /-- `Step.timerItem?` restated: a Timer or job firing's item is its deadline's, its job's, or its Timer's. -/
 theorem timerItem?_eq {ctx : Ctx} {state : State} {occurrence : OccurrenceRef} :
     timerItem? ctx state occurrence =

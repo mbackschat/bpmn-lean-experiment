@@ -26,6 +26,7 @@ export {
   type ToldHeldStep,
 } from "./host-contract.js";
 export { canonicalJson } from "./canonical-json.js";
+export { keyUnusableCodes } from "./held-steps.js";
 export { CapacityBound, Refuser, canonicalBytes, capacityCode, chainCapacity } from "./capacity.js";
 export { EarlierUnreadError, NotTakenError, chainMovedOnCode, endsByItself, registrationRefusedForGood } from "./not-taken.js";
 export {

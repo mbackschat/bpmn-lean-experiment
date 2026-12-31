@@ -115,14 +115,19 @@ test("messageReceivers reaches a waiting catch by channel, by name only under na
 });
 
 test("messageReceivers answers a reached catch's modeled key outside the key domain as the publication's refusal", () => {
-  const keyedOrder = message({ messageRef: "M_Order", name: text("Order"), interfaceRef: "I", operationRef: "O", correlation: [criterion("OrderKey", variable("orderId"))] });
-  const deployed = { ...program("Keyed", [start("S"), catchEvent("C", keyedOrder), end("E")], [flow("f1", "S", "C"), flow("f2", "C", "E")]), variables: ["orderId"] };
+  const keyedBy = (name: string): Json => {
+    const keyedOrder = message({ messageRef: "M_Order", name: text("Order"), interfaceRef: "I", operationRef: "O", correlation: [criterion("OrderKey", variable(name))] });
+    return { ...program("Keyed", [start("S"), catchEvent("C", keyedOrder), end("E")], [flow("f1", "S", "C"), flow("f2", "C", "E")]), variables: ["orderId", "first"] };
+  };
   const sent: Json = {
     ...publication({ channel: { kind: "operationMessage", messageId: "M_Order", interfaceId: "I", interfaceOperationId: "O" } }),
     criteria: [{ target: { kind: "processVariable", name: "OrderKey" }, expected: { kind: "string", value: "o-7" } }],
   };
-  const answer = (variables: Json[], businessKey: string | null = null): unknown =>
-    fixture("messageReceivers", [deployed], { stimuli: [{ ...begin("bk-1"), variables }], publication: { ...sent, ...(businessKey === null ? {} : { businessKey }) } });
+  // No step leaves such a wait open, so the instance waits by `first` and the scan reads it as waiting by `orderId`.
+  const answer = (variables: Json[], businessKey: string | null = null): unknown => fixture("messageReceivers", [keyedBy("first"), keyedBy("orderId")], {
+    stimuli: [{ ...begin("bk-1"), variables: [{ name: "first", value: { kind: "string", value: "f" } }, ...variables] }],
+    publication: { ...sent, ...(businessKey === null ? {} : { businessKey }) },
+  });
   assert.deepEqual(answer([]), { outcome: "unsupported", code: "correlation-key-unbound" });
   assert.deepEqual(answer([{ name: "orderId", value: { kind: "string", value: "" } }]), { outcome: "unsupported", code: "correlation-key-empty" });
   assert.deepEqual(answer([], "bk-2"), [], "a catch the business key excludes is not reached");

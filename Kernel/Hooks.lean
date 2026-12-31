@@ -641,19 +641,32 @@ def item? {α : Type} (ctx : Ctx) (state : State) (occurrence : OccurrenceRef) (
     Option OpenItem :=
   (itemDetail? ctx state occurrence detail).map (·.1)
 
-/-- The subscription the element `id` opens its item with: a boundary's, a catch Event's or an Event Sub-Process
-start's; an Activity's own subscription (a Receive Task) is the work feature's. Subscriptions and Correlation share it
-here because features never import each other; Subscriptions asks it of an open item's element and of an element a
-ranking names. -/
+/-- The subscription `element` itself opens its item with: a catch Event's or an Event Sub-Process start's. An Activity's
+own subscription (a Receive Task) is the work feature's. -/
+def ownSubscription? (ctx : Ctx) (element : Element) : Option Subscription :=
+  (element.event?.bind (·.2.catch?)) <|>
+    ((element.start?.bind (·.1.parent)).bind ctx.program.element? |>.bind (·.scope?) |>.bind fun (_, payload) =>
+      (ctx.eventStart payload).map (·.1))
+
+/-- The subscription the element `id` opens its item with: a boundary's or its own (`ownSubscription?`). Subscriptions
+and Correlation share it here because features never import each other; Subscriptions asks it of an open item's element
+and of an element a ranking names. -/
 def subscription? (ctx : Ctx) (id : ElementId) : Option Subscription :=
   match ctx.program.boundary? id with
   | some (_, boundary) => some boundary.subscription
-  | none =>
-    let element := ctx.program.element? id
-    let catchEvent := element.bind (·.event?) |>.bind fun (_, event) => event.catch?
-    let eventStart := element.bind (·.start?) |>.bind (·.1.parent) |>.bind ctx.program.element?
-      |>.bind (·.scope?) |>.bind fun (_, payload) => (ctx.eventStart payload).map (·.1)
-    catchEvent <|> eventStart
+  | none => (ctx.program.element? id).bind (ownSubscription? ctx)
+
+/-- Every element of the program that opens an item with a subscription, with that subscription: all `subscription?`
+finds (`Laws.Hooks.subscription?_listed`), in one pass over the program. -/
+def subscribers (ctx : Ctx) : List (ElementId × Subscription) :=
+  ctx.program.elements.flatMap fun element =>
+    (((element.envelope?.map (·.boundaries)).getD []).map fun boundary => (boundary.id, boundary.subscription)) ++
+      (ownSubscription? ctx element).toList.map (element.header.id, ·)
+
+/-- The correlation keys a trigger models, which a publication is matched with: the one reading of them, which
+`Hooks.correlates` asks of a waiting item and the commit of every subscriber (`Step.keyedElements`). -/
+def Trigger.modeledKeys (trigger : Trigger) : List CorrelationCriterion :=
+  (trigger.message?.map (·.correlation)).getD []
 
 /-- The one way a boundary fires: an interrupting boundary first cancels the occurrence `host` it hangs on, if any; then
 the boundary's occurrence, the reservation `reserved` or a fresh one, begins and leaves on its flows in `scope`

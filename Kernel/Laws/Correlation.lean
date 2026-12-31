@@ -2,6 +2,7 @@ module
 
 public import Kernel.Hooks
 public import Kernel.State.Criteria
+public import Kernel.Laws.Hooks
 public import Kernel.Laws.State.Chain
 public import Kernel.Feature.Correlation
 import all Kernel.Feature.Correlation
@@ -14,7 +15,7 @@ delivery's or publication's API criteria, independent of `Kernel.Feature.Correla
 the theorems that the kernel's variable criteria are the law's, which are stated of that evaluator: what
 one criterion means for a waiting item, that the criteria form a conjunction, which criteria the command is refused for
 before any waiting item or start is asked, which a start refuses, that a criterion reaching a start installs
-nothing, and the verdict on a modeled key's value
+nothing, the verdict on a modeled key's value and which open items refuse a publication for one
 ([population semantics](../../docs/kernel/semantics/POPULATION-SEMANTICS-SPEC.md#message-key-correlation)). Nothing executable imports this module.
 
 Each law is followed by its non-vacuity witness: values that satisfy it and, where the law could otherwise hold of
@@ -241,10 +242,12 @@ def StartInstallsOnly (written : List (String × Value)) (started : State) (root
 
 /-! ## A modeled key's value -/
 
-/-- The verdict on a modeled key evaluated when a delivery is matched (`messageCorrelation = modeledKey`): a non-empty
-String is the key; an empty String, another value and an unbound variable, BPMN's uninitialized key (§8.4.2), lie
-outside the key domain and are `unsupported`, never a mismatch or a semantic failure; any other evaluation failure
-rolls the command back, and an unsupported evaluation stays unsupported. -/
+/-- The verdict on a modeled key evaluated at a commit and when a delivery is matched (`messageCorrelation =
+modeledKey`): a non-empty String is the key; an empty String, another value and an unbound variable lie outside the key
+domain and are `unsupported`, never a mismatch or a semantic failure; any other evaluation failure rolls the command
+back, and an unsupported evaluation stays unsupported. An unbound variable is not read as the key BPMN calls not yet
+initialized (§8.4.2), which the first Message would set: the state does not tell a key never set from one whose
+variable was removed. -/
 def KeyVerdict (evaluation : Evaluation) (verdict : Except Failure String) : Prop :=
   match evaluation with
   | .value value =>
@@ -259,6 +262,118 @@ def KeyVerdict (evaluation : Evaluation) (verdict : Except Failure String) : Pro
       (code ≠ "unknown-variable" ∧ verdict = .error (.rolledBack code))
   | .unsupported code => verdict = .error (.unsupported code)
   | .request request => verdict = .error (.request request)
+
+/-! ## Which waits refuse a publication -/
+
+/-- Two contexts that read the keys of the element `id`'s wait alike: of one program, with one reading of an Event
+Sub-Process's start, whose evaluators answer the same for every key the wait's subscription models. -/
+structure KeysAlike (one other : Ctx) (id : ElementId) : Prop where
+  program : one.program = other.program
+  eventStart : one.eventStart = other.eventStart
+  keys : ∀ subscription, subscription? one id = some subscription → ∀ criterion ∈ subscription.trigger.modeledKeys,
+    ∀ context, one.evaluate context criterion.value = other.evaluate context criterion.value
+
+/-- A wait that models a key is refused for its keys alone: whatever admitted criteria it is asked with
+(`criteriaRefusal`), the failure is the one evaluating the keys gives. -/
+theorem keys_refuse {one other : Ctx} {context : EvalContext} {bound : List CorrelationCriterion}
+    {first second : List CorrelationMatch} {failure : Failure} (keyed : bound ≠ [])
+    (alike : ∀ criterion ∈ bound, one.evaluate context criterion.value = other.evaluate context criterion.value)
+    (admitted : criteriaRefusal [.modeledKey] false first = none)
+    (admitted' : criteriaRefusal [.modeledKey] false second = none)
+    (refused : Feature.Correlation.correlationMatches one context bound first = .error failure) :
+    Feature.Correlation.correlationMatches other context bound second = .error failure := by
+  have same : ∀ bound : List CorrelationCriterion,
+      (∀ criterion ∈ bound, one.evaluate context criterion.value = other.evaluate context criterion.value) →
+        bound.mapM (Feature.Correlation.keyValue one context) = bound.mapM (Feature.Correlation.keyValue other context) := by
+    intro bound
+    induction bound with
+    | nil => exact fun _ => rfl
+    | cons criterion rest next =>
+      intro alike
+      rw [List.mapM_cons, List.mapM_cons, next fun other inside => alike other (List.mem_cons_of_mem _ inside)]
+      unfold Feature.Correlation.keyValue
+      rw [alike criterion List.mem_cons_self]
+  have keyed : bound.isEmpty = false := List.isEmpty_eq_false_iff.mpr keyed
+  unfold Feature.Correlation.correlationMatches at refused ⊢
+  rw [same bound alike] at refused
+  cases evaluated : bound.mapM (Feature.Correlation.keyValue other context) with
+  | error found =>
+    rw [evaluated, admitted, keyed] at refused
+    rw [admitted', keyed]
+    exact refused
+  | ok keys =>
+    rw [evaluated, admitted, keyed] at refused
+    simp only [bind, Except.bind, pure, Except.pure, Bool.false_and, Bool.false_eq_true, ite_false] at refused
+    split at refused <;> cases refused
+
+/-- **Which open items refuse a publication the command admits**: one whose subscription models a key, for that key, and
+an item no element declares a wait for (`message-wait-without-subscription`), on whichever criteria and in whichever
+context that reads the keys alike. No other open item refuses one, so a wait `Hooks.correlates` learns to refuse for any
+other reason fails here. -/
+theorem correlates_refused {one other : Ctx} {item : OpenItem} {channel : MessageChannel}
+    {first second : List CorrelationMatch} {state : State} {failure : Failure} (alike : KeysAlike one other item.element)
+    (admitted : criteriaRefusal [one.program.options.messageCorrelation] false first = none)
+    (admitted' : criteriaRefusal [one.program.options.messageCorrelation] false second = none)
+    (refused : Feature.Correlation.correlates one item channel first state = .error failure) :
+    item.kind.view.channel = some channel ∧
+      Feature.Correlation.correlates other item channel second state = .error failure ∧
+      (failure = .semanticFailure .invariant "message-wait-without-subscription" ∨
+        ∃ subscription, subscription? one item.element = some subscription ∧ subscription.trigger.modeledKeys ≠ []) := by
+  unfold Feature.Correlation.correlates at refused ⊢
+  rw [← Laws.Hooks.subscription?_congr alike.program alike.eventStart, ← alike.program]
+  cases waits : item.kind.view.channel with
+  | none => rw [waits] at refused; cases refused
+  | some channel' =>
+    by_cases apart : channel' = channel
+    case neg =>
+      rw [waits] at refused
+      split at refused
+      · rename_i held _ same _
+        obtain rfl := Option.some.inj same
+        simp [apart] at refused
+      · rename_i held same _
+        obtain rfl := Option.some.inj same
+        simp [apart] at refused
+      · cases refused
+    subst apart
+    refine ⟨rfl, ?_⟩
+    have here : (channel' != channel') = false := bne_self_eq_false _
+    cases subscribed : subscription? one item.element with
+    | none =>
+      rw [waits, subscribed] at refused
+      simp only [Option.map_none, here, Bool.false_eq_true, ite_false] at refused ⊢
+      split at refused
+      · exact ⟨refused, .inl (Except.error.inj refused).symm⟩
+      · split at refused
+        · cases refused
+        · split at refused
+          · cases refused
+          · rename_i mode
+            rw [mode] at admitted
+            unfold Feature.Correlation.criteriaHold at refused
+            rw [admitted] at refused
+            cases refused
+    | some subscription =>
+      rw [waits, subscribed] at refused
+      simp only [Option.map_some, here, Bool.false_eq_true, ite_false] at refused ⊢
+      split at refused
+      · cases refused
+      · rename_i keyed
+        simp only [keyed, Bool.false_eq_true, ite_false]
+        unfold Feature.Correlation.correlationAccepts at refused ⊢
+        rw [← alike.program]
+        cases mode : one.program.options.messageCorrelation with
+        | apiCriteria =>
+          rw [mode] at refused admitted
+          unfold Feature.Correlation.criteriaHold at refused
+          dsimp only at refused
+          rw [admitted] at refused
+          cases refused
+        | modeledKey =>
+          rw [mode] at refused admitted admitted' keyed
+          have keyed : subscription.trigger.modeledKeys ≠ [] := fun none_ => keyed (by rw [none_]; rfl)
+          exact ⟨keys_refuse keyed (fun criterion inside => alike.keys _ subscribed criterion inside _) admitted admitted' refused,
+            .inr ⟨subscription, rfl, keyed⟩⟩
 
 /-! ## Non-vacuity
 

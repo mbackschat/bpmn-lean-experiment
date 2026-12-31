@@ -19,28 +19,13 @@ def occurrence (program : Program) (state : State) (item : OpenItem) : Occurrenc
     activation := ((state.occurrence? item.id.occurrence).map (·.activation.number)).getD 0
     role := ((state.occurrence? item.id.occurrence).map (·.role)).getD .element }
 
-/-- The code a refusal carries; a request is no refusal and carries none. -/
-def refusalCode (failure : Failure) : Option String := failure.code?
-
-/-- The first request a scan reached, before any refusal, so a publication that asks the host is left to `refusalOf`'s
-harness failure whatever else it refuses; otherwise the refusal with the least code in the codes' string order, so the
-code a publication reports never depends on the order its candidates are scanned in. Of two refusals with one code the
-first is kept, which only a scan's refusal kinds could tell apart, and a scan refuses only as `unsupported`. -/
-def leastRefusal (refusals : List Failure) : Option Failure :=
-  match refusals.find? fun failure => (refusalCode failure).isNone with
-  | some request => some request
-  | none => refusals.foldl (init := none) fun least failure => match least with
-    | some kept => match refusalCode failure, refusalCode kept with
-      | some code, some keptCode => if code < keptCode then some failure else some kept
-      | _, _ => some kept
-    | none => some failure
-
 /-- The open Message subscriptions of one instance of `program` a publication reaches, each with the channel its
 delivery names: those on the publication's channel, or, for a name, those that resolved that name when they opened
 (only under `MessageNames.addresses`, CIB-LIM-0022), that belong, when the publication carries a business key, to an
 instance with that key, a called instance's own (CIB `processInstanceBusinessKey`), and that accept the criteria
 (`Hooks.correlates`). A reached subscription whose acceptance is refused, a modeled key outside the key domain, refuses
-the publication with the least such refusal (`leastRefusal`): the refusal is the command's, never read as no match.
+the publication with the least such refusal (`Step.leastRefusal`): the refusal is the command's, never read as no match. No
+step opens such a subscription (`Step.usableKeys`), so this is the backstop for a state no step of this kernel made.
 Criteria `criteriaRefusal` refuses are the command's refusal too, which the caller decides before this scan. -/
 def messageReceivers (hooks : Hooks) (program : Program) (state : State) (publication : Publication) :
     Except Failure (List (OccurrenceRef × MessageChannel)) :=
@@ -61,7 +46,7 @@ def messageReceivers (hooks : Hooks) (program : Program) (state : State) (public
   let refusals := verdicts.filterMap fun (_, _, verdict) => match verdict with
     | .error failure => some failure
     | .ok _ => none
-  match leastRefusal refusals with
+  match Step.leastRefusal refusals with
   | some failure => .error failure
   | none => .ok (verdicts.filterMap fun (target, channel, verdict) => match verdict with
     | .ok true => some (target, channel)
@@ -174,7 +159,7 @@ def publish (hooks : Hooks) (registry : List Deployment) (instances : List Insta
     instances.zipIdx.map fun (member, index) =>
       if scope.any (·.deploymentId != member.deployment.deploymentId) then .ok []
       else (·.map (index, ·)) <$> messageReceivers hooks member.deployment.program member.state publication
-  if let some failure := leastRefusal (scans.filterMap fun scan => match scan with
+  if let some failure := Step.leastRefusal (scans.filterMap fun scan => match scan with
       | .error failure => some failure
       | .ok _ => none) then
     return (instances, ← refusalOf failure, none)

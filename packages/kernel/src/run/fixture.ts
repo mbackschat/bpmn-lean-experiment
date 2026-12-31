@@ -22,20 +22,20 @@ import {
   ActivationRole, childScope, freshIssueOf, type InstanceName, type Issue, issuerLead, ListenerEvent, type ListenerHolder, ListenerHolderTag, listenerKey,
   occurrenceId, type OccurrenceName, pushUnit, roleMember, rootScope, type UnitKey, unitRoot, type UnitRoot, UnitRootTag, type UnitStep, UnitStepTag,
 } from "../state.js";
-import { FanOutEntryTag, cascadeInstanceId, startedInstanceId, type FanOutEntry } from "../population/contract.js";
+import { FanOutEntryTag, cascadeInstanceId, startedInstanceId, type Deployment, type FanOutEntry } from "../population/contract.js";
 import { sha256 } from "../population/instance-names.js";
 import {
   FanOutNextTag, PendingTag, fanOutBegin, fanOutNext, fanOutPass, fanOutRecord, fanOutSnapshot, linearizeReceivers, reachOccurrence,
   signalReceiversOf, type Emission, type FanOutMachine, type FanOutNext, type Pending,
 } from "../population/signals.js";
-import { messageReceivers, messageStartCandidates } from "../population/messages.js";
+import { messageReceivers, messageStartCandidates, publish } from "../population/messages.js";
 import { conditionalStartVerdict } from "../population/conditions.js";
 import {
   compactRegistryOf, compactRegistryProject, deploymentSummary, type CompactRegistry, type DeploymentSummary,
 } from "../population/deploy.js";
 import { timerStartCheck } from "../population/timers.js";
 import {
-  decoded, fanOutEntryJson, failureFields, harnessRecorded, natural, publicationFromJson, receiverFromJson, receiverJson,
+  decoded, fanOutEntryJson, failureFields, harnessRecorded, natural, publicationFromJson, receiverFromJson, receiverJson, resolutionJson,
 } from "./population.js";
 import { arrayField, field, nullable, referenceJson, requiredString } from "./wire.js";
 
@@ -240,7 +240,7 @@ export function transientHooks(hooks: Hooks, input: unknown): Hooks {
 }
 
 /**
- * What a step under `transientHooks` left: the instance root's variables, the names the journal's writes set and the open
+ * What a step left, one under `transientHooks` too: the instance root's variables, the names the journal's writes set and the open
  * elements, or the failure's `{outcome, code}`.
  */
 export function transientWritesAnswer(outcome: Outcome): JsonValue {
@@ -262,6 +262,19 @@ export function messageReceiversAnswer(hooks: Hooks, program: Program, state: St
   return receivers.ok
     ? receivers.value.map(([ref, channel]) => ({ occurrence: referenceJson(ref), channel: channelToJson(channel) }))
     : failureFields(harnessRecorded(receivers.failure));
+}
+
+/** `publish` of a `publication` at time 0 over instances in `states`, all of the one deployment of `program`: its resolution. */
+export function publishAnswer(hooks: Hooks, program: Program, states: readonly State[], input: unknown): JsonValue {
+  const { key } = deploymentSummary(program);
+  const deployment: Deployment = {
+    deploymentId: 1, definitionRef: key, key, versions: [[key, 1]], deployedAtMs: 0, program,
+    ref: { sourceId: key, sourceSha256: key, overlay: null, profile: key },
+  };
+  const published = publish(hooks, [deployment], states.map((state) => ({ deployment, state })), 0,
+    publicationFromJson(field(input, "publication", where), where));
+  if (!published.ok) throw new Error(`${where}: ${published.error}`);
+  return resolutionJson(published.value[1]);
 }
 
 /** `messageStartCandidates` of a program for the address of a `publication`: each start with its channel. */

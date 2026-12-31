@@ -676,7 +676,7 @@ theorem step_eq {hooks : Hooks} {program : Program} {before : Option State} {inp
               (.ofRoot .seed))
           admitHead hooks ctx .start payload.transients
           let unit := UnitKey.ofRoot .input
-          boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule initial
+          checkedCommit hooks ctx none =<< orderJournal ctx.program.options.branchSchedule initial
             (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit initial (← microStep hooks ctx unit
             (.input .start) (some start) State.root (beginRoot hooks ctx start payload.trigger)
             initial))
@@ -723,7 +723,7 @@ theorem onRunning_eq {hooks : Hooks} {ctx : Ctx} {input : Input} {before : Optio
           let start ← advanceClock at? { state with journal := [], intents := [], transitions := ∅, offerRounds := ∅, outboxes := ∅, draft := {}, writes := [], completionBase := state.nextOrder }
           admitHead hooks ctx tag transients
           let unit := UnitKey.ofRoot .input
-          boundIdentities ctx.program.options.bounds.instanceIdentityBytes =<< orderJournal ctx.program.options.branchSchedule start
+          checkedCommit hooks ctx before =<< orderJournal ctx.program.options.branchSchedule start
             (settleFrom hooks ctx (closureBound ctx) (closureWorkBound ctx) unit start
             (← microStep hooks ctx unit (.input tag) none State.root transition start))) := by
   unfold onRunning; rfl

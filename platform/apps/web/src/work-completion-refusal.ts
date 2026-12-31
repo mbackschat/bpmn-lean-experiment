@@ -1,6 +1,7 @@
 import { CompletionRefusalReason } from "@bpmn-lean/platform-contracts";
 import type { WorkCompletionResult } from "@bpmn-lean/platform-contracts";
 
+import { keyBeforeWait, waitWithoutKey } from "./message-key-texts.ts";
 import { anyVariableNamed, tooMuchForScript } from "./script-end-texts.ts";
 import { entriesExpectedMessage, refusalWithoutEntries } from "./work-refusal-without-entries.ts";
 
@@ -39,6 +40,10 @@ function reasonMessage(reason: CompletionRefusalReason): string {
       return "After this task the Process would run more steps at once than the engine can take, as in a loop that does not end, or would pass long business keys to many called Processes. Nothing was changed, and the task stays open. Check your entries, since another choice may lead past it, and shorten a business key among them; if that does not help, tell whoever maintains the process model.";
     case CompletionRefusalReason.TooManyTimers:
       return "After this task the Process instance would wait for more Timers at once than the engine can keep. Nothing was changed, and the task stays open. Complete it again once other waiting steps of the instance are over; if that does not help, tell whoever maintains the process model.";
+    case CompletionRefusalReason.KeyMissing:
+    case CompletionRefusalReason.KeyEmpty:
+    case CompletionRefusalReason.KeyNotText:
+      return `After this task the Process instance would ${waitWithoutKey(reason)} Nothing was changed, and the task stays open. If the task asks for the value, enter it; if it does not or that does not help, tell whoever maintains the process model ${keyBeforeWait}.`;
     case CompletionRefusalReason.EntriesExpected:
       return entriesExpectedMessage;
   }

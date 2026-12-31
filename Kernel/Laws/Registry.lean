@@ -277,4 +277,12 @@ theorem hooks_eventStart : Registry.hooks.eventStart = fun payload => (Feature.S
   funext payload
   simp only [Registry.hooks, Registry.startReading]
 
+/-- Data evaluates every expression, for every issuer alike. -/
+theorem hooks_evaluate : Registry.hooks.evaluate = fun _ => Feature.Data.evaluate := by
+  simp only [Registry.hooks]
+
+/-- Correlation decides whether a publication reaches an open item. -/
+theorem hooks_correlates : Registry.hooks.correlates = Feature.Correlation.correlates := by
+  simp only [Registry.hooks]
+
 end Kernel.Laws.Registry

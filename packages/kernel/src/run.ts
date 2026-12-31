@@ -115,7 +115,7 @@ import {
   type Declared, type DeploymentSource,
 } from "./run/population.js";
 import {
-  conditionalVerdictAnswer, fanOutScript, instanceIdAnswer, linearizedAnswer, listenerKeysAnswer, messageReceiversAnswer, nameDigestAnswer, boolFlag, nullableAt,
+  conditionalVerdictAnswer, fanOutScript, instanceIdAnswer, linearizedAnswer, listenerKeysAnswer, messageReceiversAnswer, nameDigestAnswer, publishAnswer, boolFlag, nullableAt,
   projectedPart, reachAnswers, signalAddressJson, signalReceiversAnswer, startCandidatesAnswer, timerChecks,
   transientHooks, transientWritesAnswer,
 } from "./run/fixture.js";
@@ -876,6 +876,17 @@ function onlyProgram(programs: readonly Program[]): Program {
   return program;
 }
 
+/**
+ * The program a fixture commits its instances under and the one it then reads them under: the same one, or, where a
+ * fixture names two, the second. A step leaves no wait open whose key this kernel cannot use (`usableKeys`), so a state
+ * with such a wait is made by reading an instance under a program that models another key than its own.
+ */
+function madeAndRead(programs: readonly Program[]): readonly [Program, Program] {
+  const [made, read = made, ...rest] = programs;
+  if (made === undefined || read === undefined || rest.length > 0) throw new Error("fixture-program-count");
+  return [made, read];
+}
+
 /** The instance state after `stimuli`, each of which must commit; a fixture's population question is asked of a committed state only. */
 function committedState(program: Program, stimuli: readonly unknown[]): State {
   let current: State | null = null;
@@ -1007,8 +1018,21 @@ const fixtureEntries: Readonly<Record<string, (fixture: unknown, input: unknown)
     return transientWritesAnswer(step(transientHooks(hooks, input), program, committedState(program, arrayField(input, "stimuli", "fixture")), stimulus));
   },
   messageReceivers: (fixture, input) => {
-    const program = onlyProgram(fixturePrograms(fixture));
-    return messageReceiversAnswer(hooks, program, committedState(program, arrayField(input, "stimuli", "fixture")), input);
+    const [made, read] = madeAndRead(fixturePrograms(fixture));
+    return messageReceiversAnswer(hooks, read, committedState(made, arrayField(input, "stimuli", "fixture")), input);
+  },
+  step: (fixture, input) => {
+    const [made, read] = madeAndRead(fixturePrograms(fixture));
+    const [, stimulus] = stimulusOf(field(input, "stimulus", "fixture"), "fixture");
+    return transientWritesAnswer(step(hooks, read, committedState(made, arrayField(input, "stimuli", "fixture")), stimulus));
+  },
+  publish: (fixture, input) => {
+    const [made, read] = madeAndRead(fixturePrograms(fixture));
+    const states = arrayField(input, "instances", "fixture").map((stimuli) => {
+      if (!Array.isArray(stimuli)) throw new Error("fixture: Array expected");
+      return committedState(made, stimuli);
+    });
+    return publishAnswer(hooks, read, states, input);
   },
   signalStartReceivers: (fixture, input) => {
     const address = decodeSignalAddress(field(input, "address", "fixture"));

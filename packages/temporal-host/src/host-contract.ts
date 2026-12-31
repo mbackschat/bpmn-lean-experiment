@@ -83,6 +83,8 @@ export enum HoldReason {
   AnswerRefused = "answerRefused",
   AnswerTooLarge = "answerTooLarge",
   AnswerUnreadable = "answerUnreadable",
+  /** The step leads to a wait for a Message whose correlation key the instance's data does not give (`keyUnusableCodes`). */
+  KeyUnusable = "keyUnusable",
   /** The step would have taken the instance over a bound of its chain. */
   LimitReached = "limitReached",
   /** The step leads to a Script that would have to be handed more than the bound on its request. */

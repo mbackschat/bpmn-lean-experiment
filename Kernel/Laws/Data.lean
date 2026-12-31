@@ -864,4 +864,9 @@ theorem declared_data {ctx : Ctx} (evaluates : ctx.evaluate = Feature.Data.evalu
     (constructs : ctx.construct = Feature.Data.construct Feature.Data.evaluate) : Laws.Hooks.Declared ctx :=
   ⟨fun same => by rw [evaluates]; exact evaluate_reads same, fun same => by rw [constructs]; exact construct_reads same⟩
 
+/-- A variable read takes nothing from the answers its input carries. -/
+theorem evaluate_variable (context : EvalContext) (answers : Answers) (name : String) :
+    Feature.Data.evaluate { context with answers } (.variable name) = Feature.Data.evaluate context (.variable name) := by
+  simp only [Feature.Data.evaluate]
+
 end Kernel.Laws.Data

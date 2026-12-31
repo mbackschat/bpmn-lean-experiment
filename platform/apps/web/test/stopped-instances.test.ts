@@ -141,6 +141,13 @@ test("where a new version is advised, the page says what to deploy for a step in
   assert.deepEqual([told({}), told({ receiver: begins }), told({ receiver: begins, reason: SignalFailureReason.VersionLost })], [true, true, false]);
 });
 
+test("a Signal after which its receiver would wait for a Message without the value it is found by says what is wrong with that value", () => {
+  for (const [reason, fault] of [[SignalFailureReason.KeyMissing, "is missing"], [SignalFailureReason.KeyEmpty, "is empty"], [SignalFailureReason.KeyNotText, "is not a text, but for example a number"]] as const) {
+    assert.ok(render(FailedSignalsSection, saying({ failedSignals: [failed({ last: new Date().toISOString(), reason })] }))
+      .includes(`After it, the instance would wait for a Message that finds it by a value, such as an order number, and that value ${fault}. Tell whoever maintains the process model that the model has to set this value`), reason);
+  }
+});
+
 test("a lost version that a Signal could not ask is told as a Process that may not have started, never as one that did not", () => {
   const html = render(FailedSignalsSection, saying({ failedSignals: [failed({ last: new Date().toISOString(), elementId: null, process: null, reason: SignalFailureReason.VersionLost, receiver: { kind: "mayStart" } })] }));
   for (const text of ["A Process whose version the engine lost may not have been started", "which Signals start that Process", "Everybody else was reached", "Deploy it again, so that later Signals start it"]) assert.ok(html.includes(text), text);

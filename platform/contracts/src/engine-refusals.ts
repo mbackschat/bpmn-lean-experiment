@@ -21,6 +21,9 @@ const reasons: Readonly<Record<EngineRefusalReason, true>> = {
   [CompletionRefusalReason.TooMuchForScript]: true,
   [CompletionRefusalReason.TooManySteps]: true,
   [CompletionRefusalReason.TooManyTimers]: true,
+  [CompletionRefusalReason.KeyMissing]: true,
+  [CompletionRefusalReason.KeyEmpty]: true,
+  [CompletionRefusalReason.KeyNotText]: true,
 };
 
 export function isEngineRefusalReason(reason: unknown): reason is EngineRefusalReason {
