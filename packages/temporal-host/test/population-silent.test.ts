@@ -8,6 +8,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { PopulationStandCause } from "@bpmn-lean/temporal-host/host";
+
 import type { CommandAnswer, PopulationRefusal } from "../src/population-contract.ts";
 import type { EndedFor, Silence, Silent } from "../src/population-silent.ts";
 import { chainOf, hosted as roles, reached, waitsAt } from "./fixtures/hosted-population.ts";
@@ -45,7 +47,15 @@ test("a Message whose scan meets an instance that does not answer is refused aft
   const events = run().info.historyLength;
   const first = publishing("m1");
   const other = publishing("other", "nobody waits for this");
-  const [refused, minutes] = await timed(host, first);
+  const began = temporal.now;
+  const stands = async () => (await settled(calling(() => population.standing()))).stands;
+  await passes(host, 1);
+  assert.deepEqual(await stands(), []);
+  await passes(host, 2);
+  const [stand, ...more] = await stands();
+  assert.deepEqual([stand?.cause === PopulationStandCause.InstanceSilent && [stand.chain.workflowId, stand.others, stand.sinceMs - began < minute], more], [["One", 0, true], []]);
+  const [refused, sinceThen] = await timed(host, first);
+  const minutes = sinceThen + 3;
   assert.deepEqual(resolutionOf(refused), { kind: "rejected", code });
   assert.ok(minutes >= 10 && minutes < 12, String(minutes));
   assert.deepEqual(resolutionOf((await timed(host, other))[0]), { kind: "noMatch" });

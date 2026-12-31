@@ -54,6 +54,13 @@ test("what the engine says of itself is told once for each cause, and nothing wi
     assert.deepEqual(decodePublicFailingInstances(listed(ingress)), listed(ingress));
   }
   const step = { cause: "stepWaits", since: early };
+  const silent = { cause: "instanceSilent", since: early, instance: instance("silent"), others: 2 };
+  for (const told of [[silent, step], [{ ...silent, instance: null, others: 0 }]]) {
+    assert.deepEqual(decodePublicFailingInstances(listed({ known: true, stands: told, ...quiet })), listed({ known: true, stands: told, ...quiet }));
+  }
+  for (const wrong of [{ ...silent, since: null }, { ...silent, others: -1 }, { ...silent, workflowId: "private" }, { cause: "instanceSilent", since: early }, { ...step, instance: null, others: 0 }]) {
+    assert.throws(() => decodePublicFailingInstances(listed({ known: true, stands: [wrong], ...quiet })), TypeError);
+  }
   assert.throws(() => decodePublicFailingInstances(listed({ known: false, stands: [step], ...quiet })), /does not know/u);
   assert.throws(() => decodePublicFailingInstances(listed({ known: true, stands: [step, step], ...quiet })), /canonical strict order/u);
   assert.throws(() => decodePublicFailingInstances(listed({ known: true, stands: [{ cause: "somethingElse", since: null }], ...quiet })), /cause is not public/u);

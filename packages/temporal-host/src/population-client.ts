@@ -72,6 +72,7 @@ import {
   type TakenCommand,
 } from "./population-contract.js";
 import { PopulationStandCause, type PopulationStand, type PopulationStanding } from "./failing-step.js";
+import { isAbsent } from "./not-found.js";
 import type { JsonValue } from "./port.js";
 import { noNotices } from "./signal-notices.js";
 import { requireIngress } from "./population-creation.js";
@@ -79,10 +80,11 @@ import { PopulationGoneError, PopulationStandsError, populationAbsentCode, popul
 import { nextRunCode } from "./population.js";
 import type { DeploymentVersions } from "./population-registration.js";
 import { shardLostCode } from "./population-shards.js";
-import { receiverUnansweredCode, silenceLimit } from "./population-silent.js";
+import { receiverUnansweredCode, silenceLimit, silenceToldAfterMs } from "./population-silent.js";
 import { askByShard, keyShardOf, type DeploymentRequestRecord } from "./population-keys.js";
-import { runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
+import { decodedPayload, runHistoryEvents, workflowInput, type RunHistoryEvent } from "./run-history.js";
 import { sendingBefore } from "./send-limit.js";
+import { isLook, silentIn } from "./silent-places.js";
 import { isServersNotFound } from "./status-detail.js";
 import type { PopulationHost, PopulationSighting } from "./process-port.js";
 import { populationSighting } from "./population-sighting.js";
@@ -603,19 +605,49 @@ export class PopulationClient implements PopulationHost {
     }
   }
 
-  async standing(): Promise<PopulationStanding> {
+  standing(): Promise<PopulationStanding> {
+    return sendingBefore(Date.now() + operatorMs, () => this.toldOfItself());
+  }
+
+  private async toldOfItself(): Promise<PopulationStanding> {
     try {
-      const { standing, stepSinceMs, deploymentSinceMs, waiting, notices } = await sendingBefore(Date.now() + operatorMs, () =>
-        this.asked(() => this.ingress().query(populationStandingQuery)));
-      const waits = (cause: PopulationStandCause, sinceMs: number | null): readonly PopulationStand[] =>
+      const { standing, stepSinceMs, deploymentSinceMs, waiting, notices } = await this.asked(() => this.ingress().query(populationStandingQuery));
+      const waits = (cause: PopulationStandCause.StepWaits | PopulationStandCause.DeploymentWaits, sinceMs: number | null): readonly PopulationStand[] =>
         sinceMs !== null && Date.now() - sinceMs >= standsAfterMs() ? [{ cause, sinceMs }] : [];
       const codes = standing.map((code): PopulationStand =>
         ({ cause: code === shardLostCode ? PopulationStandCause.ShardLost : PopulationStandCause.ActionFailed, sinceMs: null }));
       // A step may wait for what a code tells or for something else, which nobody could tell apart here.
-      const stands = [...codes, ...waits(PopulationStandCause.StepWaits, stepSinceMs), ...waits(PopulationStandCause.DeploymentWaits, deploymentSinceMs)];
+      const silent = stepSinceMs === null || Date.now() - stepSinceMs < silenceToldAfterMs() ? [] : await this.silentInstance(stepSinceMs);
+      const stands = [...codes, ...silent, ...waits(PopulationStandCause.StepWaits, stepSinceMs), ...waits(PopulationStandCause.DeploymentWaits, deploymentSinceMs)];
       return { stands, waiting, notices };
     } catch (error) {
       if (error instanceof PopulationGoneError) return { stands: [{ cause: PopulationStandCause.Gone, sinceMs: null }], waiting: null, notices: noNotices };
+      throw error;
+    }
+  }
+
+  /** The instance that the ingress's step, under way since `sinceMs`, waits for, as the server shows its pending Activity; nothing where that names none. */
+  private async silentInstance(sinceMs: number): Promise<readonly PopulationStand[]> {
+    const { workflowService, options: { namespace } } = this.client;
+    const { pendingActivities } = await workflowService.describeWorkflowExecution({ namespace, execution: { workflowId: populationIngressWorkflowId(this.population) } });
+    for (const { activityType, heartbeatDetails } of pendingActivities ?? []) {
+      const [payload] = heartbeatDetails?.payloads ?? [];
+      if (payload === undefined || !isLook(activityType?.name)) continue;
+      const left = await decodedPayload<unknown>(this.client, { type: "activity", namespace, isLocal: false }, payload);
+      const found = silentIn(activityType.name, left, Date.now());
+      if (found === null) continue;
+      const { workflowId, others } = found;
+      return [{ cause: PopulationStandCause.InstanceSilent, sinceMs, chain: { workflowId, memo: await this.memoOf(workflowId) }, others }];
+    }
+    return [];
+  }
+
+  /** The memo of the chain `workflowId`, `null` where it has none or the server holds no such chain any more. */
+  private async memoOf(workflowId: string): Promise<Readonly<Record<string, JsonValue>> | null> {
+    try {
+      return ((await this.client.workflow.getHandle(workflowId).describe()).memo ?? null) as Readonly<Record<string, JsonValue>> | null;
+    } catch (error) {
+      if (await isAbsent(this.client, workflowId, error)) return null;
       throw error;
     }
   }

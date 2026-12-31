@@ -43,6 +43,8 @@ export const EngineStandCause = {
   ShardLost: "shardLost",
   /** A call that the engine needs fails for good. */
   ActionFailed: "actionFailed",
+  /** It waits for an instance that does not answer, and goes on by itself. */
+  InstanceSilent: "instanceSilent",
   /** What it does now takes too long. */
   StepWaits: "stepWaits",
   /** A new deployment takes too long. */
@@ -51,8 +53,14 @@ export const EngineStandCause = {
 
 export type EngineStandCause = typeof EngineStandCause[keyof typeof EngineStandCause];
 
-/** `since` is `null` where the engine keeps no time of it. */
-export type PublicEngineStand = DeepReadonly<{ cause: EngineStandCause; since: string | null }>;
+/**
+ * `since` is `null` where the engine keeps no time of it. An instance that does not answer is named, `null` where the platform
+ * has no record of it, and `others` counts those more that the engine knows by now not to answer.
+ */
+export type PublicEngineStand = DeepReadonly<
+  | { cause: Exclude<EngineStandCause, typeof EngineStandCause.InstanceSilent>; since: string | null }
+  | { cause: typeof EngineStandCause.InstanceSilent; since: string; instance: PublicProcessInstanceIdentity | null; others: number }
+>;
 
 /** How many the engine holds of something of which it takes only `limit`. */
 export type PublicRoom = DeepReadonly<{ held: number; limit: number }>;
@@ -260,9 +268,14 @@ function decodeIngress(value: unknown, label: string): PublicEngineIngress {
   const stands = Array.from(items, (item: unknown, index): PublicEngineStand => {
     const at = `${label}.stands[${index}]`;
     requireObject(item, at);
-    requireExactKeys(item, at, ["cause", "since"]);
     const cause = causeOrder.find((one) => one === readOwn(item, "cause"));
     if (cause === undefined) throw new TypeError(`${at}.cause is not public`);
+    if (cause === EngineStandCause.InstanceSilent) {
+      requireExactKeys(item, at, ["cause", "instance", "others", "since"]);
+      return { cause, since: decodeCanonicalUtcInstant(readOwn(item, "since"), `${at}.since`), instance: decodeNamed(readOwn(item, "instance"), `${at}.instance`),
+        others: requireNonnegativeSafeInteger(readOwn(item, "others"), `${at}.others`) };
+    }
+    requireExactKeys(item, at, ["cause", "since"]);
     return { cause, since: decodeSince(readOwn(item, "since"), at) };
   });
   const waiting = readOwn(value, "waiting") === null ? null : decodeWaitingRoom(readOwn(value, "waiting"), `${label}.waiting`);

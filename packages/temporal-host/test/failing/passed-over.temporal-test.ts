@@ -7,6 +7,7 @@
  *
  * The look gives an instance up after ten minutes. Here it does after ten seconds, by the seam `silenceLimit`, so this does not
  * show that a healthy instance which answers late, within the ten minutes, keeps the Signal, nor how many attempts ten minutes take.
+ * An operator hears of the instance after a fifth of that time, so after two seconds here instead of two minutes.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -18,6 +19,7 @@ import type { TestWorkflowEnvironment } from "@temporalio/testing";
 import { Worker, type WorkflowBundleWithSourceMap } from "@temporalio/worker";
 
 import { ProcessClient, Scheduling } from "@bpmn-lean/temporal-host/client";
+import { PopulationStandCause } from "@bpmn-lean/temporal-host/host";
 import { createCachedLocalEnvironment } from "@bpmn-lean/temporal-host/testing";
 import { loadWorkflowBundle, workerParts } from "@bpmn-lean/temporal-host/worker";
 
@@ -173,6 +175,17 @@ async function impatient(work: () => Promise<void>): Promise<void> {
   }
 }
 
+/** For whom the population of `world` says that it waits, once it knows `silentOnes` that do not answer; by what the server shows of the ingress. */
+async function toldWhile(context: TestContext, { population }: Awaited<ReturnType<typeof listened>>, silentOnes: number): Promise<string> {
+  const began = performance.now();
+  const stand = await until("the name of an instance it waits for", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return (await population.standing()).stands.flatMap((one) => one.cause === PopulationStandCause.InstanceSilent ? [one] : [])[0];
+  }, (one) => one?.others === silentOnes - 1, 90_000);
+  context.diagnostic(`it names one of ${String(silentOnes)} that it waits for after ${String(Math.round(performance.now() - began))} ms`);
+  return stand!.chain.workflowId;
+}
+
 const deliveredTo = ({ entries }: Resolution): readonly (string | undefined)[] =>
   entries.flatMap(({ kind, target }) => kind === "delivered" ? [target?.processInstanceId] : []).sort();
 
@@ -191,7 +204,8 @@ test("a thrown Signal reaches the healthy instances beside one no Worker can rep
       assert.equal(failed, instanceId === "silent");
       assert.ok(tookMs < 10_000, "a failure within a third of the time of a call came by itself");
     }
-    const [resolution, tookMs] = await world.published("throws", "N");
+    const [[resolution, tookMs], named] = await Promise.all([world.published("throws", "N"), toldWhile(context, world, 1)]);
+    assert.equal(named, world.chains.get("silent"));
     context.diagnostic(`the Signal was thrown and everybody asked after ${String(tookMs)} ms; looks: ${(await world.looks()).join("; ")}`);
     assert.deepEqual(deliveredTo(resolution), ["one", "two"]);
     assert.ok(tookMs >= silenceLimit.ms, "not before the wait for it was over");
@@ -211,7 +225,8 @@ test("so it does beside one whose Worker never answers as well, and a call that 
   const world = await listened("one", "silent", "hangs", "two");
   const queries = await hangingDuring(world.hangingQueue, () => impatient(() => releaseDuring(world.queue, unreplayable, async () => {
     const direct = asked(context, "hangs", world.chains.get("hangs")!);
-    const [resolution, tookMs] = await world.published("throws", "N");
+    const [[resolution, tookMs], named] = await Promise.all([world.published("throws", "N"), toldWhile(context, world, 2)]);
+    assert.ok(["silent", "hangs"].some((instanceId) => world.chains.get(instanceId) === named), named);
     context.diagnostic(`the Signal was thrown and everybody asked after ${String(tookMs)} ms; looks: ${(await world.looks()).join("; ")}`);
     assert.deepEqual(deliveredTo(resolution), ["one", "two"]);
     const { notices: { failed } } = await world.population.standing();

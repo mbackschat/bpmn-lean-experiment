@@ -20,7 +20,11 @@ type Ingress = PublicFailingInstances["engine"]["ingress"];
 const standing = (parts: readonly PublicStandingEnginePart[], more = false, ingress: Ingress = { known: true, stands: [], waiting: null, cutSignals: [], failedSignals: [] }): View =>
   ({ instances: [], unnamed: 0, more: false, engine: { parts, more, ingress } });
 const saying = (...stands: readonly PublicEngineStand[]): View => standing([], false, { known: true, stands, waiting: null, cutSignals: [], failedSignals: [] });
-const render = (view: View): string => renderToStaticMarkup(createElement(StandingEngineSection, { view })).replaceAll("<!-- -->", "");
+const render = (view: View, openInstance?: (processInstanceId: string) => void): string =>
+  renderToStaticMarkup(createElement(StandingEngineSection, { view, ...(openInstance === undefined ? {} : { openInstance }) })).replaceAll("<!-- -->", "");
+const instance = { processInstanceId: "order-1", definition: { processId: "Order", version: 3, sourceDigest: "a".repeat(64), deploymentId: "d" } } as unknown as NonNullable<Extract<PublicEngineStand, { cause: "instanceSilent" }>["instance"]>;
+/** One stand of each cause, without a time where the engine may keep none. */
+const standOf = (cause: EngineStandCause): PublicEngineStand => cause === EngineStandCause.InstanceSilent ? { cause, since: "2026-12-28T00:00:00.000Z", instance, others: 0 } : { cause, since: null };
 
 test("a standing ingress is told in plain words, with the reason, since when, and what an operator can and must not do", () => {
   const html = render(standing([part()]));
@@ -60,8 +64,22 @@ test("an engine that fails at no step and stands all the same says why, since wh
   const lost = read(saying({ cause: "shardLost", since: null }));
   assert.match(lost, /Reset that one alone, to its last Workflow Task and without leaving out Updates.*Beyond that, do not end or reset/u);
   assert.doesNotMatch(lost, /first stop all engine Workers|It began/u);
-  assert.equal(new Set(Object.values(EngineStandCause).map((cause) => read(saying({ cause, since: null })))).size, Object.values(EngineStandCause).length);
+  assert.equal(new Set(Object.values(EngineStandCause).map((cause) => read(saying(standOf(cause))))).size, Object.values(EngineStandCause).length);
   assert.equal(tellsStandingEngine(saying({ cause: "gone", since: null })), true);
+});
+
+test("an instance that the engine waits for is named with the way to its page, how many more there are, and what a person can do", () => {
+  const silent = standOf("instanceSilent") as Extract<PublicEngineStand, { cause: "instanceSilent" }>;
+  const read = (stand: PublicEngineStand, opens = true) => render(saying(stand), opens ? () => undefined : undefined).replaceAll(/\s+/gu, " ");
+  const one = read(silent);
+  for (const text of ["Messages and new starts stand still", "The engine waits for an instance that does not answer:", "<code>Order</code> version 3", "Open Process instance order-1",
+    '<time dateTime="2026-12-28T00:00:00.000Z">', "goes on by itself", "at least ten minutes", "Cancel Process", "go back to the release before", "first stop all engine Workers of the present one",
+    "A Message from outside is refused then: send it again as a new one once the instance answers.", "A Signal that an instance sent", "log of the engine Worker"]) assert.ok(one.includes(text), text);
+  assert.doesNotMatch(one, /at least \d+ more|15 minutes/u);
+  assert.match(read({ ...silent, others: 1 }), /and at least 1 more that does not answer/u);
+  assert.match(read({ ...silent, others: 1_200 }), /and at least 1,200 more that do not answer/u);
+  assert.match(read({ ...silent, instance: null }, false), /An instance that the platform cannot name/u);
+  assert.equal(tellsStandingEngine(saying(silent)), true, "the page is not empty");
 });
 
 test("an engine that stands tells by what a completion without an answer is known to count, and of which tasks that is so", () => {
@@ -80,7 +98,7 @@ test("an engine that did not answer is not said to go on, unless its failing ent
   assert.doesNotMatch(render(standing([part()], false, silent)), /go on is not known/u);
 });
 
-async function loadSection(): Promise<Readonly<{ StandingEngineSection: ComponentType<Readonly<{ view: View }>>; tellsStandingEngine: (view: View) => boolean }>> {
+async function loadSection(): Promise<Readonly<{ StandingEngineSection: ComponentType<Readonly<{ view: View; openInstance?: (processInstanceId: string) => void }>>; tellsStandingEngine: (view: View) => boolean }>> {
   const built = await build({
     configFile: false,
     logLevel: "silent",

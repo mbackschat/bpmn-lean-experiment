@@ -472,7 +472,7 @@ export function IncidentsOverview({
       {tellsForeignEngine(engine) ? <EnginePopulationSection view={engine} /> : null}
       {tellsUnrecordedInstance(search) ? <InstanceSearchSection view={search} /> : null}
       {tellsUnknownInstance(unknown) ? unknownSection : null}
-      <StandingEngineSection view={failing} />
+      <StandingEngineSection view={failing} {...opening} />
       <WaitingRoomSection view={failing} />
       {urgent ? lossesSection : null}
       {incidents.length === 0 ? null : <IncidentCollection {...(find === undefined ? {} : { label: "Matching incidents" })} incidents={incidents} onSelect={onSelect} rowRef={rowRef} />}

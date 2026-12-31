@@ -304,7 +304,8 @@ export interface PopulationHost {
   result(commandId: string): Promise<PopulationResult>;
   /**
    * Why the population does not go on, how near it is to taking no further instance that waits, and which Signals did not reach everybody. The ingress answers from what it does now, so a Workflow that
-   * cannot be replayed is found by the step that waits for it, once that took fifteen minutes, and one nobody asks is not.
+   * cannot be replayed is found by the step that waits for it, once that took fifteen minutes, and one nobody asks is not. An
+   * instance that does not answer is named after two minutes, from what the server shows of the ingress.
    * It takes a Worker, and fails after five seconds without an answer.
    */
   standing(): Promise<PopulationStanding>;

@@ -1,4 +1,5 @@
 import {
+  EngineStandCause,
   PublicApiErrorCode,
   compareFailingInstances,
   compareStandingEngineParts,
@@ -8,11 +9,11 @@ import {
 } from "@bpmn-lean/platform-contracts";
 import type {
   EnginePart,
-  EngineStandCause,
   FailingInstanceReason,
   InternalFailureReporter,
   PublicApiErrorResponse,
   PublicEngineIngress,
+  PublicEngineStand,
   PublicFailedSignal,
   PublicFailingInstance,
   PublicFailingInstances,
@@ -34,7 +35,10 @@ export type FailingInstancesReading = Readonly<{
   engine: Readonly<{ parts: readonly Readonly<{ part: EnginePart; reason: FailingInstanceReason; sinceEpochMs: number | null }>[]; more: boolean;
     ingress: Readonly<{
       known: boolean;
-      stands: readonly Readonly<{ cause: EngineStandCause; sinceEpochMs: number | null }>[];
+      stands: readonly (
+        | Readonly<{ cause: Exclude<EngineStandCause, typeof EngineStandCause.InstanceSilent>; sinceEpochMs: number | null }>
+        | Readonly<{ cause: typeof EngineStandCause.InstanceSilent; sinceEpochMs: number; processInstanceId: string | null; others: number }>
+      )[];
       waiting: PublicWaitingRoom | null;
       cutSignals: readonly Readonly<{ atEpochMs: number; processInstanceId: string | null; reached: number }>[];
       failedSignals: readonly Readonly<{
@@ -150,7 +154,10 @@ export class FailingInstancesHttpRoutes {
       receiver: "processInstanceId" in receiver ? { kind: receiver.kind, instance: await named(receiver.processInstanceId) } : receiver,
       sender: await named(senderId),
     })));
-    return { known, waiting, stands: stands.map(({ cause, sinceEpochMs }) => ({ cause, since: instant(sinceEpochMs) })),
+    const standing = await Promise.all(stands.map(async (stand): Promise<PublicEngineStand> => stand.cause === EngineStandCause.InstanceSilent
+      ? { cause: stand.cause, since: new Date(stand.sinceEpochMs).toISOString(), instance: await named(stand.processInstanceId), others: stand.others }
+      : { cause: stand.cause, since: instant(stand.sinceEpochMs) }));
+    return { known, waiting, stands: standing,
       cutSignals: cuts, failedSignals: failures };
   }
 

@@ -164,6 +164,13 @@ async function mergedOn(read: SnapshotReaders, at: Extract<SnapshotCursor, { kin
 const isAsked = ({ chain }: Merged): boolean => chain !== undefined;
 const roundsOf = ({ rounds = 0 }: Merged): number => rounds;
 
+/** The chains that an attempt which stood at `place` asked in vain so far, and when the last attempt that asked anybody was scheduled; `null` before one did. */
+export function unansweredIn({ merge, silence }: SnapshotPlace): Readonly<{ workflowIds: readonly string[]; seenMs: number }> | null {
+  return silence === undefined ? null : {
+    workflowIds: merge.least.flatMap((chain) => !isAsked(chain) && (chain.tries ?? 0) > 0 ? [chain.entry[0]] : []), seenMs: silence.seenMs,
+  };
+}
+
 /**
  * The chains of `least` to ask side by side in the round `round`: those not asked in vain in it yet go first, and in the first
  * round one that is known to be silent goes last. Every other round asks from the other end, since a Worker that spends all

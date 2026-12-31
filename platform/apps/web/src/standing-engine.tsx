@@ -1,10 +1,12 @@
-import type { EnginePart, EngineStandCause, PublicStandingEnginePart } from "@bpmn-lean/platform-contracts";
+import { EngineStandCause } from "@bpmn-lean/platform-contracts";
+import type { EnginePart, PublicEngineStand, PublicStandingEnginePart } from "@bpmn-lean/platform-contracts";
 import { DataTable, DataTableCardWidth, DataTableResponsiveMode } from "@bpmn-lean/platform-ui-kit";
 import type { DataTableColumn } from "@bpmn-lean/platform-ui-kit";
 
 import styles from "./failing-instances.module.css";
 import { failingReasonText } from "./failing-instances.tsx";
 import type { FailingInstancesView } from "./failing-instances.tsx";
+import { NamedInstance } from "./named-instance.tsx";
 
 const heading = "Messages and new starts stand still";
 
@@ -27,7 +29,7 @@ const effectText: Readonly<Record<EnginePart, string>> = {
 const activity = "The pending Activity of the Workflow runPopulationIngress in Temporal";
 const mostlyWaits = `Mostly it waits for a Process instance or for a part of its own that the present release cannot continue. ${activity} names the Workflow that did not answer. Where it tells only that its time ran out, its input names the number of the record.`;
 
-const standText: Readonly<Record<EngineStandCause, Readonly<{ what: string; then: string }>>> = {
+const standText: Readonly<Record<Exclude<EngineStandCause, typeof EngineStandCause.InstanceSilent>, Readonly<{ what: string; then: string }>>> = {
   gone: {
     what: "What takes them in the engine has ended, or was never set up.",
     then: "Nothing takes the place of one that ended: this environment takes no Message, Signal, Timer start or new deployment any more, and a new one needs another Task Queue or Namespace. A start or a step, Cancel Process included, is never confirmed any more if it changes which Messages or Signals a Process waits for, or sends a Signal. One that never was is made with the engine Worker's command create-population.",
@@ -47,7 +49,7 @@ const standText: Readonly<Record<EngineStandCause, Readonly<{ what: string; then
   },
 };
 
-const anotherRelease: ReadonlySet<EngineStandCause> = new Set(["stepWaits", "deploymentWaits"]);
+const anotherRelease: ReadonlySet<EngineStandCause> = new Set(["instanceSilent", "stepWaits", "deploymentWaits"]);
 
 /** Whether the view tells that the engine stands, so that the page is not empty. */
 export function tellsStandingEngine(view: FailingInstancesView): boolean {
@@ -55,7 +57,7 @@ export function tellsStandingEngine(view: FailingInstancesView): boolean {
 }
 
 /** What stands of the engine itself, which all instances share. No operation of the platform reaches it, so none is offered. */
-export function StandingEngineSection({ view }: Readonly<{ view: FailingInstancesView }>) {
+export function StandingEngineSection({ view, openInstance }: Readonly<{ view: FailingInstancesView; openInstance?: OpenInstance }>) {
   // One sentence for both is enough, and the section of the instances says it.
   if (view === null || view === "unknown") return null;
   const { parts, more, ingress: { known, stands } } = view.engine;
@@ -91,11 +93,7 @@ export function StandingEngineSection({ view }: Readonly<{ view: FailingInstance
         The page of the Process instance tells it. Operator history names the action ID of the completion. If a record in History has the same ID as
         its Command ID, the completion counts. If none has, it did not count up to the last step shown there, and it still may.
       </p>
-      {stands.map(({ cause, since }) => (
-        <p key={cause}>
-          <strong>{standText[cause].what}</strong>{since === null ? null : <> It began at <time dateTime={since}>{new Date(since).toLocaleString()}</time>.</>} {standText[cause].then}
-        </p>
-      ))}
+      {stands.map((stand) => <Stand key={stand.cause} stand={stand} {...(openInstance === undefined ? {} : { openInstance })} />)}
       {parts.length === 0 ? null : (
         <p>
           The engine fails at its own steps below. The log of the engine Worker tells the cause. The engine tries again by itself, at the latest
@@ -124,6 +122,33 @@ export function StandingEngineSection({ view }: Readonly<{ view: FailingInstance
       {more ? <p role="status">There are more than these.</p> : null}
       {unanswered}
     </section>
+  );
+}
+
+type OpenInstance = (processInstanceId: string) => void;
+
+function Stand({ stand, openInstance }: Readonly<{ stand: PublicEngineStand; openInstance?: OpenInstance }>) {
+  const began = stand.since === null ? null : <> It began at <time dateTime={stand.since}>{new Date(stand.since).toLocaleString()}</time>.</>;
+  if (stand.cause !== EngineStandCause.InstanceSilent) {
+    const { what, then } = standText[stand.cause];
+    return <p><strong>{what}</strong>{began} {then}</p>;
+  }
+  const { instance, others } = stand;
+  return (
+    <>
+      <p>
+        <strong>The engine waits for an instance that does not answer:</strong> <NamedInstance instance={instance} {...(openInstance === undefined ? {} : { openInstance })} />
+        {others === 0 ? null : `, and at least ${others.toLocaleString("en")} more that ${others === 1 ? "does" : "do"} not answer`}.{began}
+      </p>
+      <p>
+        If this began with a new release of the engine, that release probably cannot continue what the one before began: go back to the release before, as told below.
+        Otherwise wait. The engine goes on by itself once the instance answers, and else gives it up, after at least ten minutes and later if there are many. The log of
+        the engine Worker tells why it does not answer. Cancel Process on its page gets no answer either.
+      </p>
+      <p>
+        A Message from outside is refused then: send it again as a new one once the instance answers. A Signal that an instance sent goes to all others, and this page names the last instance that may have missed it.
+      </p>
+    </>
   );
 }
 

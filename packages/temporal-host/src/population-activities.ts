@@ -337,6 +337,8 @@ function unlessCancelled(): void {
 interface ScanPlace extends Gathered, AskedDeployments, Pick<ScanPage, "heard"> {
   readonly at: ScanCursor;
   readonly silence?: Silence;
+  /** The silence the attempt before ended at, until this one asked: for whoever looks from outside (`silent-places.ts`), never for the next attempt. */
+  readonly before?: Silence;
 }
 
 function isScanPlace(left: unknown): left is ScanPlace {
@@ -371,7 +373,7 @@ function openPage({ left, leave, note }: NotingAttempt<ScanPlace>, silent: Silen
   };
   const place = (at: ScanCursor): ScanPlace => ({ at, asked: page.fill.asked, chains: [...chains], starts: [...starts], ...page.lost, ...heardBy(page) });
   // The silence stands only once this attempt found it too: one that never came to ask the instance says nothing of it.
-  if (left?.silence !== undefined) note(place(left.at));
+  if (left?.silence !== undefined) note({ ...place(left.at), before: left.silence });
   return page;
 }
 

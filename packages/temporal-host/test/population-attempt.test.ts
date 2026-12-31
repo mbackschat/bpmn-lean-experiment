@@ -18,6 +18,7 @@ const load = (module: string): Promise<unknown> => import(new URL(`../dist/${mod
 const { createPopulationActivities } = await load("population-activities") as typeof import("../src/population-activities.ts");
 const { snapshotPage } = await load("population-snapshot") as typeof import("../src/population-snapshot.ts");
 const { scanPageBytes, scanPageEnvelopeBytes, scanPageWorkflows } = await load("population-scan") as typeof import("../src/population-scan.ts");
+const { silentIn } = await load("silent-places") as typeof import("../src/silent-places.ts");
 const registry = await load("population-registry") as typeof import("../src/population-registry.ts");
 const { canonicalJson } = await load("canonical-json") as typeof import("../src/canonical-json.ts");
 const { canonicalBytes } = await load("capacity") as typeof import("../src/capacity.ts");
@@ -425,6 +426,28 @@ test("the Worker's log names each instance a thrown Signal passed over, at most 
     // The SDK adds what tells the Activity.
     const { silentWorkflow, processInstanceId, signal: thrown } = lines[0]!;
     assert.deepEqual([silentWorkflow, processInstanceId, thrown], [chainId(inOrder[0]!), identity(inOrder[0]!), "S"]);
+  }
+});
+
+test("the heartbeats of a look tell who did not answer, also while its next attempt still asks, and not once nobody asked for an hour", async () => {
+  for (const [name, request] of [["askReceivers", requests[0]![1]], ["readSnapshot", everybody], ["findFirstReceiver", requests[2]![1]]] as const) {
+    let held: unknown;
+    /** What the server shows as the attempt asks the first instance, at once and an hour later. */
+    const shown: (readonly [string | undefined, string | undefined])[] = [];
+    for (const attempt of [1, 2]) {
+      const attemptAtMs = startedAtMs + attempt * 1_000;
+      const environment = new MockActivityEnvironment({ attempt, currentAttemptScheduledTimestampMs: attemptAtMs, startToCloseTimeoutMs: attemptMs, ...(held === undefined ? {} : { heartbeatDetails: held }) }, {
+        client: queryClient(async (workflowId, query, args) => {
+          if (query !== "signalReceivers") return world().workflow.getHandle(workflowId).query({ name: query } as never, ...args as []);
+          if (shown.length < attempt) shown.push([silentIn(name, held, attemptAtMs)?.workflowId, silentIn(name, held, attemptAtMs + 3_600_000)?.workflowId]);
+          throw deadline();
+        }),
+      });
+      environment.on("heartbeat", (details: unknown) => { held = encoded(details); });
+      await assert.rejects(environment.run(createPopulationActivities(() => 0)[name] as (given: unknown) => Promise<unknown>, { ...request as object, openShards, silent: [] }));
+    }
+    const [[before], [silent, later]] = shown as [typeof shown[number], typeof shown[number]];
+    assert.deepEqual([before, Array.from({ length: chains }, (_, index) => chainId(index)).includes(silent ?? ""), later], [undefined, true, undefined], name);
   }
 });
 
